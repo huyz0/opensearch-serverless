@@ -1,6 +1,6 @@
 # 0136: EBS mode: block volumes as the durable tier, with pluggable state, shard copy and log durability
 
-**Status:** Proposed. Built on the long-lived branch `feature/ebs-mode`, not on `main`, until the owner moves it (Huy, 2026-12-07). Two independent reviews rejected round 1 and round 2. Their findings are answered in "Changes after review" at the end.
+**Status:** Proposed. Built on the long-lived branch `feature/ebs-mode`, not on `main`, until the owner moves it (Huy, 2026-12-07). Two independent reviews rejected round 1 and round 2; in round 3 one accepted and one asked for small changes, all made. Their findings are answered in "Changes after review" at the end.
 
 ## Context
 
@@ -32,8 +32,8 @@ Bootstrap configuration names the provider for each plug (node-local, like the s
 
 - **Same contract as S3 registers.** Every existing protocol runs unchanged on any backend that passes the conformance kit: name claims and tombstones, alias mutations, bucket joins and bucket commits, change stripes, shard heads and commit registers. No multi-key transaction is introduced, so none is assumed.
 - **Fencing is unchanged:** conditional writes on shard heads and commit registers, as today (for a handoff, [ADR 0108](0108-a-moving-shard-is-opened-before-its-head-changes-hands.md)). The state store needs no node-epoch argument. Moving heads off the state store, for example onto writer logs, is out of scope. It would need terms, log sealing, head discovery and truncation, with a model check, in its own ADR.
-- **No routing table.** Placement stays computed by rendezvous over membership. Node attributes carried in membership records weight the rendezvous: free disk, drain, zone. Weights are quantised, with hysteresis, so drift does not move shards. That is O(nodes) state. There are no per-shard placement overrides.
-- **No global copy-state map.** Each node keeps one holdings record, chunked registers naming the shard commits it holds, rewritten when a copy completes or is dropped. That is O(its holdings) per node, never a cluster-wide table. Routing learns live holdings over the transport.
+- **No routing table.** Placement stays computed by rendezvous over membership. Node attributes carried in membership records weight the rendezvous: free disk, drain, zone. Weights are quantised, with hysteresis, so drift does not move shards. That is O(nodes) state, with no full routing table. Weights alone cannot move one large shard off a full node, so a sparse override set may be needed. If it is, it gets its own ADR.
+- **No global copy-state map.** Each node keeps one holdings record: chunked registers naming the **shards** (not commits) it holds a copy of. It is rewritten only when that set changes, at placement rate, not publish rate. That is O(its holdings) per node, never a cluster-wide table. Which commit each holder has travels over the transport; repair reads the commit from the commit register.
 
 ### 3. The built-in `state` role: per-key registers on an ordered-range multi-Raft
 
@@ -43,7 +43,7 @@ The contract is per-key linearizability, so keys partition freely. There is no t
 - **Root group.** 3 or 5 voters across 3 AZs hold the range map, which records each range's boundaries, the nodes hosting it and a map epoch. Membership records live here too. It is the only single-leader component and stays O(nodes) plus the range count.
 - **Ranges.** Each range is a 3-replica Raft group, one replica per AZ. A client caches the range map. A replica answers a key outside its range with a redirect that carries the map epoch.
 - **Linearizable reads.** A read goes through ReadIndex, a leader quorum check, so a deposed leader or a removed replica never serves a stale shard head or commit register. Lease reads are allowed only under a stated clock-drift bound, and only if the simulation tests cover them.
-- **Generations travel with the key.** A register's generation is stored in its value record. It is never taken from a Raft log index or a per-group counter, so it survives splits and moves unchanged.
+- **Generations travel with the key.** A register's generation is stored in its value record. It is never taken from a Raft log index or a per-group counter, so it survives splits and moves unchanged. A register created after a delete draws a random first generation, as object-store registers do, because the stored one went with the delete.
 - **Split and move** are Raft membership changes: add a learner, catch up, promote, remove the old replica. The root group records the new ranges with a map-epoch bump. A write in flight during a move gets a redirect, and that write's outcome is ambiguous like any other error.
 - **Write rate.** It is today's register write rate: commit-register swaps per publish, fewer with node packs and node-level commits, plus admin. As an unmeasured example, 100,000 shards publishing once a second spread over 1,024 ranges is about 100 writes a second per group.
 - **Idle cost.** An idle index makes zero state operations: readers watch, they do not poll. An idle Raft group quiesces and sends no heartbeats, so the idle cost is per range, not per index.
@@ -57,11 +57,15 @@ This is not OpenSearch cluster state. That is one manager holding all index meta
 
 - **A commit is published only when it is safe.** The writer swaps the commit register only after the commit's files are on the minimum copy count (default 2) in at least 2 AZs, the writer included. The log is truncated past a commit only after that swap. An AZ loss then loses no acked, committed data.
 - **Scale-in drains first.** A leaving node marks itself draining by CAS on its membership record. A draining node confirms no copies. The leaving node asks non-draining holders to confirm, and pin, commit ≥ N for each of its shards. It leaves only when the minimum count is confirmed without itself. A node holding a pin cannot itself leave until that shard has the minimum count elsewhere. A pin is released when the decommission completes, or when the decommissioning node's membership record is gone, whichever comes first.
-- **A lost node is repaired from its holdings record.** When a node's membership ends without a drain, whether by a crash or an AZ loss, the nodes that take over its shards read its holdings record. That costs O(that node's holdings). They copy each listed shard that is now below the minimum count. Nothing scans all shards.
+- **A holder records before it counts.** A holder writes the shard into its holdings record, after the copy is fsynced, before it confirms the copy to the writer. So a counted copy is always in some holdings record.
+- **A lost node is repaired from its holdings record.** When a node's membership ends without a drain, whether by a crash or an AZ loss, the repair coordinator reads its holdings record. The coordinator is the rendezvous winner over live nodes for the dead node's id. That costs O(that node's holdings). It copies each listed shard that is now below the minimum count. Nothing scans all shards. The dead node's holdings record and its membership tombstone stay until every listed shard is confirmed repaired, so a coordinator crash hands the work to the next winner. Pins it held are released only then.
 - **The quorum log is fenced per node log.** There is one log per node. Its ensemble, the peer replicas holding it, is recorded in a register CAS'd whenever it changes, and the register carries the node's log epoch. Replicas refuse appends below that epoch. With 3 replicas across 3 AZs, the write quorum and the seal quorum are each 2, so they intersect. A successor bumps the epoch and seals on a seal quorum before it replays. Moving one shard off a live node does not seal its log: shard ownership is still fenced by the shard head, and replay ignores entries below the head's term. The details go in their own ADR before slice 5 is built.
 - **Housekeeping:** per-node GC against live manifests and pins, a checksum scrub that repairs from a peer, and disk watermarks fed into the rendezvous weights.
 
 ### 5. Order of work, each slice behind its own spec
+
+Until slice 3 lands, data on local disk is only a cache. In the hybrid mode of slice 2, S3 stays the durable copy of every segment, and the slice-2 spec says so.
+
 
 1. `StateStore` trait, an adapter over `BlobStore` registers, an in-memory backend, and a conformance kit with a planted fault for every check. No caller moves, and request counts are unchanged.
 2. `ShardCopier` with peer pull, in a hybrid mode: state on S3, data on local disk.
@@ -76,6 +80,8 @@ This is not OpenSearch cluster state. That is one manager holding all index meta
 - **Harder, and traded:**
   - "S3 requests are the bill" becomes "state operations, cross-AZ bytes and provisioned IOPS are the bill" in this mode. As a rough example, at AWS's inter-AZ rate of about $0.01/GB each way, a node ingesting 10 MB/s with log copies in two other AZs moves about 52 TB a month across AZs, roughly $1,000 a month. Reader copies across AZs add to that. The meter needs cost classes for each mode before EBS slices can carry request-budget rows.
   - "Nodes own nothing" no longer holds: an AZ loss means re-copying data, not a cold start.
+  - Publish-after-copies adds a cross-AZ copy to every refresh's visibility. The minimum copy count is an index setting. A value of 1 skips the wait and gives up AZ-loss durability for committed data the log has already trimmed, so the log keeps such commits until a second copy exists.
+  - Raft uses leader election internally. It never decides shard ownership, which stays with conditional writes on shard heads.
 - **Rules out for EBS mode:** a mixed Java/Rust fleet. The Java shell speaks only the S3 layout.
 - **Invariants:** "fencing by conditional create, never a lock or lease" holds as conditional writes on the state backend. A Raft backend uses leader leases internally, and they never decide ownership.
 
@@ -107,3 +113,19 @@ Both reviews rejected the first text. Answers:
   - New checks: listing after a delete, across two clients, at the exact page boundary, from a cursor before the prefix, and with sizes; conflicts name the generation actually held; `max_value` is accepted and one byte more is refused.
   - Each check has a planted fault, or the test file says why it has none.
   - The non-atomic race fault uses a barrier, not a sleep.
+
+## Changes after review (round 3, 2026-12-07)
+
+One review accepted and one asked for small changes. Both sets are made:
+
+- **Holdings records name shards, not commits,** and change at placement rate (section 2).
+- **Records are written before a copy counts.** The repair coordinator is named, and a dead node's record stays until repair completes (section 4).
+- **Hybrid mode keeps S3 as the durable copy** until slice 3 (section 5).
+- **Publish latency and the copy-count setting** are in Consequences.
+- **The no-overrides ban is replaced** by a sparse override set behind its own ADR (section 2).
+- **Raft first generation after a delete** is random (section 3).
+- **Kit:**
+  - `Conflict(None)` counts as ambiguous, and the race repeats until a round has a winner.
+  - The kit now checks oversize creates, reads back a full `max_value` register, and checks a listed size after a swap and a cursor between keys.
+  - The lost-update fault is deterministic.
+  - The module doc says the kit is necessary, not sufficient.

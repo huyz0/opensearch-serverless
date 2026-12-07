@@ -45,13 +45,20 @@ enum Fault {
     RaceLostUpdate,
     SizeBoundTooHigh,
     AcceptsOversize,
+    CreateAcceptsOversize,
+    BigValueTruncated,
+    ListStaleSize,
+    ListCursorMustExist,
+    RaceAlwaysAmbiguous,
 }
 
 struct Toy {
     map: Mutex<BTreeMap<String, (u64, Vec<u8>)>>,
     ghosts: Mutex<BTreeSet<String>>,
+    created_len: Mutex<BTreeMap<String, usize>>,
     fault: Fault,
     barrier: Barrier,
+    written: Barrier,
     first_racer: AtomicBool,
 }
 
@@ -60,8 +67,10 @@ impl Toy {
         Self {
             map: Mutex::new(BTreeMap::new()),
             ghosts: Mutex::new(BTreeSet::new()),
+            created_len: Mutex::new(BTreeMap::new()),
             fault,
             barrier: Barrier::new(RACERS),
+            written: Barrier::new(RACERS),
             first_racer: AtomicBool::new(true),
         }
     }
@@ -89,7 +98,9 @@ impl Toy {
     }
 
     // Every racer checks before any writes: the barrier makes the
-    // check-then-write race certain instead of likely.
+    // check-then-write race certain instead of likely. With a lost update,
+    // the racer that claims the win writes first and the rest overwrite it
+    // after the second barrier, so the winner's value is always lost.
     fn racy_swap(&self, key: &str, expected: u64, value: &[u8]) -> BlobResult<SwapOutcome> {
         let checked = self.held(key) == expected;
         self.barrier.wait();
@@ -97,13 +108,24 @@ impl Toy {
             return Ok(SwapOutcome::Conflict(None));
         }
         let next = self.next(expected)?;
-        self.map
-            .lock()
-            .unwrap()
-            .insert(key.into(), (next, value.into()));
         let first = self.first_racer.swap(false, Ordering::SeqCst);
-        if self.fault == Fault::RaceLostUpdate && !first {
-            return Ok(SwapOutcome::Conflict(None));
+        let write = || {
+            self.map
+                .lock()
+                .unwrap()
+                .insert(key.into(), (next, value.into()));
+        };
+        if self.fault == Fault::RaceLostUpdate {
+            if first {
+                write();
+            }
+            self.written.wait();
+            if !first {
+                write();
+                return Ok(SwapOutcome::Conflict(None));
+            }
+        } else {
+            write();
         }
         Ok(SwapOutcome::Applied(next))
     }
@@ -122,6 +144,10 @@ impl StateStore for Toy {
         let Some((g, v)) = map.get(key) else {
             return Ok(None);
         };
+        let v = match self.fault {
+            Fault::BigValueTruncated if v.len() > 64 => &v[..64],
+            _ => &v[..],
+        };
         let Some(front) = buf.get_mut(..v.len()) else {
             return Err(BlobError::InvalidArgument("does not fit"));
         };
@@ -133,8 +159,12 @@ impl StateStore for Toy {
     }
 
     fn swap(&self, key: &str, expected: u64, value: &[u8]) -> BlobResult<SwapOutcome> {
+        let racing = key.contains("/race/");
+        if racing && self.fault == Fault::RaceAlwaysAmbiguous && expected != ABSENT_GENERATION {
+            return Err(BlobError::Unavailable);
+        }
         let racy = matches!(self.fault, Fault::NonAtomicSwap | Fault::RaceLostUpdate);
-        if racy && key.ends_with("race") {
+        if racy && racing {
             return self.racy_swap(key, expected, value);
         }
         let over = match self.fault {
@@ -182,11 +212,16 @@ impl StateStore for Toy {
     fn create(&self, key: &str, value: &[u8]) -> BlobResult<SwapOutcome> {
         let over = match self.fault {
             Fault::SizeBoundTooHigh => 1024,
+            Fault::CreateAcceptsOversize => usize::MAX,
             _ => self.max_value(),
         };
         if value.len() > over {
             return Err(BlobError::InvalidArgument("too long"));
         }
+        self.created_len
+            .lock()
+            .unwrap()
+            .insert(key.into(), value.len());
         let mut map = self.map.lock().unwrap();
         if let Some((held, _)) = map.get(key)
             && self.fault != Fault::CreateOverwrites
@@ -233,15 +268,23 @@ impl StateStore for Toy {
                 truncated: false,
             });
         }
+        let map = self.map.lock().unwrap();
         let after = match self.fault {
             Fault::ListIgnoresCursor => None,
+            Fault::ListCursorMustExist => start_after.filter(|a| map.contains_key(*a)),
             _ => start_after,
         };
-        let map = self.map.lock().unwrap();
         let ghosts = self.ghosts.lock().unwrap();
+        let created = self.created_len.lock().unwrap();
         let mut all: BTreeMap<&str, u64> = map
             .iter()
-            .map(|(k, (_, v))| (k.as_str(), (v.len() as u64).saturating_add(8)))
+            .map(|(k, (_, v))| {
+                let len = match (self.fault, created.get(k)) {
+                    (Fault::ListStaleSize, Some(n)) => *n,
+                    _ => v.len(),
+                };
+                (k.as_str(), (len as u64).saturating_add(8))
+            })
             .collect();
         for g in ghosts.iter() {
             all.entry(g.as_str()).or_insert(8);
@@ -336,6 +379,14 @@ fn each_planted_fault_is_caught_by_its_check() {
         (Fault::RaceLostUpdate, "race_winner_holds"),
         (Fault::SizeBoundTooHigh, "max_value_accepted"),
         (Fault::AcceptsOversize, "over_max_value_refused"),
+        (
+            Fault::CreateAcceptsOversize,
+            "over_max_value_create_refused",
+        ),
+        (Fault::BigValueTruncated, "max_value_reads_back"),
+        (Fault::ListStaleSize, "list_size_after_swap"),
+        (Fault::ListCursorMustExist, "list_cursor_between_keys"),
+        (Fault::RaceAlwaysAmbiguous, "race_never_settles"),
     ];
     for (fault, want) in cases {
         assert_eq!(violation(fault).check, want, "{fault:?}");

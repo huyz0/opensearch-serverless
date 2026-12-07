@@ -3,7 +3,10 @@
 //! checks the backend's `max_value`, and [`check_shared`] runs the
 //! cross-client checks against two clients of one store. Each returns the
 //! first violation found. A new backend passes all three before any role
-//! uses it. `tests/state_conformance_faults.rs` plants faulty backends and
+//! uses it. The kit is necessary, not sufficient: its sequential checks
+//! cannot catch a backend that serves stale reads from a lagging replica;
+//! a consensus backend also needs a linearizability checker over
+//! concurrent histories. `tests/state_conformance_faults.rs` plants faulty backends and
 //! lists, for each check, the fault that makes it fail, or why none can.
 //!
 //! An `Err` from a write is ambiguous (it may have applied), so the kit
@@ -126,7 +129,7 @@ pub fn check(store: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
     let g2 = swaps(store, &reg, g1)?;
     let g3 = delete_and_recreate(store, &reg, g1, g2)?;
     let g4 = swap_creates(store, &key(prefix, "fresh"))?;
-    race(store, &key(prefix, "race"))?;
+    race(store, &key(prefix, "race/"))?;
     let listed = listing(store, &key(prefix, "list/"))?;
     let _ = store.delete(&reg, g3);
     let _ = store.delete(&key(prefix, "fresh"), g4);
@@ -144,25 +147,32 @@ pub fn check(store: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
 /// The first [`Violation`] found.
 pub fn check_size_bound(store: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
     let k = key(prefix, "big");
+    let over = key(prefix, "big-over");
     let max = store.max_value();
-    // ALLOC: max_value() bytes once, then one more; test support only.
+    // ALLOC: max_value() bytes, plus one more and a read buffer of the same
+    // size; test support only.
     let mut value = vec![b'v'; max];
+    let mut buf = vec![0u8; max.saturating_add(1)];
     let g = applied("max_value_accepted", store.create(&k, &value))?;
+    match store.read(&k, &mut buf) {
+        Ok(Some(r)) if r.generation == g && buf.get(..r.len) == Some(&value[..]) => {}
+        other => return fail("max_value_reads_back", other.map(|r| r.map(|r| r.len))),
+    }
     value.push(b'v');
     if let Ok(SwapOutcome::Applied(g2)) = store.swap(&k, g, &value) {
         let _ = store.delete(&k, g2);
         return fail("over_max_value_refused", max);
     }
-    let mut buf = [0u8; 8];
+    if let Ok(SwapOutcome::Applied(g2)) = store.create(&over, &value) {
+        let _ = store.delete(&over, g2);
+        return fail("over_max_value_create_refused", max);
+    }
     let held = match store.read(&k, &mut buf) {
-        Ok(Some(r)) => Some(r.generation),
-        // A buffer smaller than the value: the register is there; the
-        // generation is checked by the delete below.
-        Err(BlobError::InvalidArgument(_)) => Some(g),
+        Ok(Some(r)) => Some((r.generation, r.len)),
         Ok(None) => None,
         Err(e) => return fail("over_max_value_refused", e),
     };
-    if held != Some(g) || !ok("over_max_value_refused", store.delete(&k, g))? {
+    if held != Some((g, max)) || !ok("over_max_value_refused", store.delete(&k, g))? {
         return fail("over_max_value_refused", (held, g));
     }
     Ok(())
@@ -243,7 +253,11 @@ fn swaps(store: &dyn StateStore, reg: &str, g: u64) -> Checked<u64> {
     }
     expect_value(store, reg, (g2, b"b"), "swap_current_applies")?;
     let none = key(reg, "-none");
-    conflicts("swap_absent_key_conflicts", store.swap(&none, g, b"x"))?;
+    conflicts_naming(
+        "swap_absent_key_conflicts",
+        store.swap(&none, g, b"x"),
+        ABSENT_GENERATION,
+    )?;
     if let Some(found) = read_value(store, &none, "swap_absent_key_conflicts")? {
         return fail("swap_absent_key_conflicts", found);
     }
@@ -314,7 +328,23 @@ fn swap_creates(store: &dyn StateStore, fresh: &str) -> Checked<u64> {
     Ok(g2)
 }
 
-fn race(store: &dyn StateStore, reg: &str) -> Checked<()> {
+/// Rounds the race may take before one has a winner.
+pub const RACE_ROUNDS: usize = 5;
+
+// Races until a round has a winner: a round where every racer's answer was
+// ambiguous (an error or `Conflict(None)`) proves nothing about atomicity,
+// though its outcome is still checked.
+fn race(store: &dyn StateStore, prefix: &str) -> Checked<()> {
+    for round in ["0", "1", "2", "3", "4"].iter().take(RACE_ROUNDS) {
+        if race_round(store, &key(prefix, round))? {
+            return Ok(());
+        }
+    }
+    fail("race_never_settles", RACE_ROUNDS)
+}
+
+// One round; true when a racer won.
+fn race_round(store: &dyn StateStore, reg: &str) -> Checked<bool> {
     let g = applied("race", store.create(reg, b"0"))?;
     // ALLOC: one outcome a racer, RACERS of them.
     let outcomes: Vec<_> = std::thread::scope(|s| {
@@ -333,35 +363,37 @@ fn race(store: &dyn StateStore, reg: &str) -> Checked<()> {
         racers.into_iter().map(|(v, r)| (v, r.join())).collect()
     });
     let mut winner = None;
-    let mut errors = 0usize;
+    let mut ambiguous = 0usize;
     for (value, outcome) in outcomes {
         match outcome {
             Ok(Ok(SwapOutcome::Applied(g2))) if winner.is_none() => winner = Some((g2, value)),
             Ok(Ok(SwapOutcome::Applied(g2))) => return fail("race_one_applies", (winner, g2)),
-            Ok(Ok(SwapOutcome::Conflict(_))) => {}
-            Ok(Err(_)) => errors = errors.saturating_add(1),
+            Ok(Ok(SwapOutcome::Conflict(Some(_)))) => {}
+            Ok(Ok(SwapOutcome::Conflict(None)) | Err(_)) => {
+                ambiguous = ambiguous.saturating_add(1);
+            }
             Err(_) => return fail("race", "a racer panicked"),
         }
     }
     let found = read_value(store, reg, "race_winner_holds")?;
     let holds = match (winner, &found) {
         (Some((g2, v)), Some((held, value))) => *held == g2 && value[..] == [v],
-        // Every racer lost, some on errors: an ambiguous write may have
-        // applied once, so the register holds the start or one racer's
-        // value at a later generation.
-        (None, Some((held, value))) if errors > 0 => {
+        // No racer won, some ambiguously: one of their writes may have
+        // applied, so the register holds the start or one racer's value
+        // at a later generation.
+        (None, Some((held, value))) if ambiguous > 0 => {
             (*held == g && value[..] == *b"0")
                 || (*held > g && value.len() == 1 && RACER_VALUES.contains(&value[0]))
         }
         _ => false,
     };
     if !holds {
-        return fail("race_winner_holds", (winner, found, errors));
+        return fail("race_winner_holds", (winner, found, ambiguous));
     }
     if let Some((held, _)) = found {
         let _ = store.delete(reg, held);
     }
-    Ok(())
+    Ok(winner.is_some())
 }
 
 type Page = (Vec<(String, u64)>, bool);
@@ -423,6 +455,10 @@ fn listing(store: &dyn StateStore, prefix: &str) -> Checked<Vec<(String, u64)>> 
     if after != want(&[b, c], false) {
         return fail("list_after_cursor", after);
     }
+    let between = page(Some(&key(prefix, "aa")), 10)?;
+    if between != want(&[b, c], false) {
+        return fail("list_cursor_between_keys", between);
+    }
     let short = page(None, 2)?;
     if short != want(&[a, b], true) {
         return fail("list_page_bound", short);
@@ -430,6 +466,14 @@ fn listing(store: &dyn StateStore, prefix: &str) -> Checked<Vec<(String, u64)>> 
     let exact = page(None, 3)?;
     if exact != want(&[a, b, c], false) {
         return fail("list_page_exact", exact);
+    }
+    // ALLOC: one short key.
+    let (ka, ga) = made[1].clone();
+    let ga2 = applied("list_size_after_swap", store.swap(&ka, ga, b"aaaa"))?;
+    made[1].1 = ga2;
+    let grown = page(None, 10)?;
+    if grown != want(&[("a", 4), b, c], false) {
+        return fail("list_size_after_swap", grown);
     }
     let (kb, gb) = made.remove(2);
     if !ok("list_after_delete", store.delete(&kb, gb))? {
@@ -439,7 +483,7 @@ fn listing(store: &dyn StateStore, prefix: &str) -> Checked<Vec<(String, u64)>> 
         );
     }
     let rest = page(None, 10)?;
-    if rest != want(&[a, c], false) {
+    if rest != want(&[("a", 4), c], false) {
         return fail("list_after_delete", rest);
     }
     Ok(made)
