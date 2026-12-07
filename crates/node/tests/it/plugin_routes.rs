@@ -283,6 +283,80 @@ fn the_status_route_lists_each_plugin_and_why_one_is_refused() {
     server.shutdown();
 }
 
+#[test]
+fn plugin_status_distinguishes_reserved_points_and_unimplemented_capabilities() {
+    use oss_ext::Capability;
+    use oss_ext::host::{Backend, HostError, Who};
+
+    struct Plugin;
+    impl NativeInstance for Plugin {
+        fn manifest(&self) -> Vec<u8> {
+            br#"{"plugin":{"id":"test","version":"1.0.0","api":"1.0"},
+                "points":[{"name":"rest","version":1},{"name":"query","version":1}],
+                "capabilities":["search","identity","log","metrics"]}"#
+                .to_vec()
+        }
+
+        fn call(&self, _: &str, _: &[u8], _: usize) -> Result<Vec<u8>, CallError> {
+            panic!("status must not call a plugin");
+        }
+    }
+
+    struct SearchOnly;
+    impl Backend for SearchOnly {
+        fn supports(&self, capability: &Capability) -> bool {
+            *capability == Capability::Search
+        }
+
+        fn call(&self, _: &Who<'_>, _: &str, _: &[u8]) -> Result<Vec<u8>, HostError> {
+            panic!("status must not perform a host operation");
+        }
+    }
+
+    let linked = HashMap::from([(
+        "test".to_owned(),
+        Arc::new(Plugin) as Arc<dyn NativeInstance>,
+    )]);
+    let policy = r#"{"plugins":[{"id":"test","tier":"native","grants":["search","identity","log","metrics"]}]}"#;
+    let router = install(
+        Router::new(),
+        policy,
+        &linked,
+        &(Arc::new(SearchOnly) as Arc<dyn Backend>),
+        || 0,
+        &oss_node::lifecycle_bus::Bus::default(),
+    )
+    .expect("installs");
+    let server = served(router);
+    let reply = support::request(
+        server.local_addr(),
+        "GET",
+        oss_node::plugins::STATUS_PATH,
+        None,
+    );
+    assert_eq!(reply.status, 200);
+    let status: serde_json::Value = serde_json::from_str(&reply.text()).expect("json");
+    let plugin = &status["plugins"][0];
+    assert_eq!(plugin["state"], "ready");
+    assert_eq!(
+        plugin["points"],
+        serde_json::json!([
+            {"name": "rest", "version": 1, "activation": "registry"},
+            {"name": "query", "version": 1, "activation": "reserved"}
+        ])
+    );
+    assert_eq!(
+        plugin["capabilities"],
+        serde_json::json!([
+            {"name": "search", "implemented": true},
+            {"name": "identity", "implemented": false},
+            {"name": "log", "implemented": false},
+            {"name": "metrics", "implemented": false}
+        ])
+    );
+    server.shutdown();
+}
+
 // docs/specs/plugin-system AC-3: no policy loads nothing; a bad policy is refused whole.
 #[test]
 fn an_empty_policy_loads_nothing_and_a_bad_one_is_refused() {

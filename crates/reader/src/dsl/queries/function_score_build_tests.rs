@@ -328,6 +328,7 @@ fn the_seed_is_salted_with_the_shard() {
                 index,
                 uuid: "u",
                 shard,
+                ltr: crate::search_ltr::LtrScope::Unresolved,
             }),
             volatile: None,
             unmapped: crate::unmapped::Unmapped::Lenient,

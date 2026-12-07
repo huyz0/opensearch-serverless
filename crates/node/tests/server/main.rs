@@ -60,6 +60,8 @@ mod boot_ip_search;
 mod boot_knn_binary_encoder;
 mod boot_knn_byte_vectors;
 mod boot_knn_default_method;
+mod boot_knn_exact_only;
+mod boot_knn_faiss_admission;
 mod boot_knn_model_fields;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_lease_load;
@@ -70,6 +72,7 @@ mod boot_log_window;
 mod boot_mapping_meta;
 mod boot_ml_containers;
 mod boot_ml_memory;
+mod boot_native_ann_cost;
 mod boot_page_cache;
 mod boot_peer_view;
 mod boot_plugin_switches;
@@ -102,6 +105,8 @@ mod by_query_rig;
 mod by_query_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod cluster_assemble;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+mod count_global;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod data_stream_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -183,6 +188,8 @@ mod pinned_shard;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod pipeline_assemble;
 mod pipeline_geo;
+#[cfg(all(unix, feature = "plugins-native"))]
+mod plugin_preferences;
 mod plugin_settings;
 mod plugins_builtin;
 mod plugins_idle;
@@ -275,6 +282,7 @@ mod stock_restore_search;
 mod stock_restore_settings;
 mod stored_script_route;
 mod stored_search_template;
+mod tasks_cancel_selectors;
 mod tasks_cancel_wait;
 mod tasks_forward;
 mod tasks_group_by;

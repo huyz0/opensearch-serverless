@@ -6,6 +6,7 @@
 //! reclaim intent, and so does a shard a point in time pinned, which [`DeleteService::drain`] takes once due.
 
 mod heads;
+mod params;
 mod pins;
 mod timer;
 
@@ -14,14 +15,14 @@ use std::time::Duration;
 
 use oss_blob::BlobStore;
 use oss_coordinator::indices::admin::{
-    BACKING_INDEX_PREFIX, check_name, delete_ack, delete_failed, no_such_index, write_index_refusal,
+    BACKING_INDEX_PREFIX, DELETE_ACK, check_name, delete_failed, no_such_index, write_index_refusal,
 };
 use oss_coordinator::route::resolve::Refusal;
 use oss_meta::{
     AliasClock, AliasMutations, DescriptorStore, IndexLifecycle, MetaError, PitClock,
     PointInTimeStore, ReclaimQueue, Target,
 };
-use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{Exception, JSON, Meta, Method, Request, Response, RestError, RouteError, Router};
 
 pub use heads::NodeHeads;
 pub use pins::{NoSnapshots, NodePins, SnapshotPins, StoreSnapshotPins};
@@ -33,14 +34,6 @@ const ALIAS_TTL_MILLIS: i64 = 30_000;
 /// Buffers a delete holds: the lifecycle's, its alias mutations' three, the
 /// pins' one and the snapshot pins' one.
 const BUFFERS: usize = 6;
-
-/// The query parameters a delete accepts and has nothing to do for.
-const PARAMS: &[&str] = &[
-    "timeout",
-    "master_timeout",
-    "cluster_manager_timeout",
-    "ignore_unavailable",
-];
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
     RestError::exception(status, Exception::new(kind, reason))
@@ -163,22 +156,61 @@ impl DeleteService {
         .with_repurge_pinned(true)
     }
 
+    fn delete_root(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let missing = params::check(req)?;
+        let index = req
+            .param("index")
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| {
+                refuse(
+                    400,
+                    "action_request_validation_exception",
+                    "Validation Failed: 1: index / indices is missing;",
+                )
+            })?;
+        self.delete_selected(&index, missing, req, resp)
+    }
+
     /// `DELETE /{index}`.
     pub fn delete(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let missing = params::check(req)?;
         let index = req
             .path_param("index")
             .ok_or_else(|| RestError::illegal_argument("an index is required"))?;
-        let single = single_name(&index)?;
+        self.delete_selected(&index, missing, req, resp)
+    }
+
+    fn delete_selected(
+        &self,
+        index: &str,
+        missing: params::MissingIndex,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let single = single_name(index)?;
         req.body()
             .reserve(self.buffer_bytes.saturating_mul(BUFFERS))?;
-        let ignore_unavailable = req.param("ignore_unavailable").is_some_and(|v| v == "true");
         match self.delete_named(single, req.principal().unwrap_or_default()) {
             Ok(()) => {}
-            // `IndicesOptions`: a name that is not there is skipped, not refused.
-            Err(e) if ignore_unavailable && e.status() == 404 => {}
+            Err(e) if e.status() == 404 => match missing {
+                params::MissingIndex::Ignored => {}
+                params::MissingIndex::Concrete => return Err(e),
+                params::MissingIndex::RequiredExpression => {
+                    // ALLOC: bounded index name and fixed metadata for the empty resolution.
+                    let exception = Exception::new(
+                        "index_not_found_exception",
+                        format!("no such index [{single}]"),
+                    )
+                    .with_meta("index", Meta::Str(single.to_owned()))
+                    .with_meta("resource.id", Meta::Str(single.to_owned()))
+                    .with_meta("resource.type", Meta::Str("index_expression".to_owned()))
+                    .with_meta("index_uuid", Meta::Str("_na_".to_owned()));
+                    return Err(RestError::exception(404, exception));
+                }
+            },
             Err(e) => return Err(e),
         }
-        resp.send(200, JSON, delete_ack(&index).as_bytes())
+        resp.send(200, JSON, DELETE_ACK.as_bytes())
     }
 
     /// Deletes `index` as the route does, for the index state management
@@ -321,10 +353,18 @@ impl DeleteService {
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: Arc<DeleteService>) -> Result<Router, RouteError> {
-    router.route(
-        Method::Delete,
-        "/{index}",
-        PARAMS,
-        move |req: &mut Request<'_>, resp: &mut Response<'_>| service.delete(req, resp),
-    )
+    let root = Arc::clone(&service);
+    router
+        .route(
+            Method::Delete,
+            "/",
+            params::NAMES,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| root.delete_root(req, resp),
+        )?
+        .route(
+            Method::Delete,
+            "/{index}",
+            params::NAMES,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.delete(req, resp),
+        )
 }

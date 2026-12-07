@@ -16,7 +16,7 @@ use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::{bool_value, float_value, int_value};
 use crate::failure::Failure;
 
-pub use options::MethodParameters;
+pub use options::{MethodParameters, Rescore};
 
 /// The largest `k` (`KNNQueryBuilder.K_MAX`).
 pub const MAX_K: usize = 10_000;
@@ -30,6 +30,21 @@ pub enum Mode {
     MinScore(f32),
     /// Every document within this distance (`max_distance`).
     MaxDistance(f32),
+}
+
+/// The float scoring spaces of the `knn_score` script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptSpace {
+    /// Squared Euclidean distance.
+    L2,
+    /// Manhattan distance.
+    L1,
+    /// Chebyshev distance.
+    LInf,
+    /// Cosine similarity.
+    Cosine,
+    /// Inner product.
+    InnerProduct,
 }
 
 /// A parsed `knn` query.
@@ -51,11 +66,12 @@ pub struct Knn {
     /// `method_parameters`, checked against the field's method when the query
     /// is built.
     pub method_parameters: Option<MethodParameters>,
+    /// An explicit `rescore` option.
+    pub rescore: Option<Rescore>,
     /// `expand_nested_docs`, which only a nested field takes.
     pub expand_nested_docs: bool,
-    /// The space a `knn_score` script named, which the field must be mapped
-    /// in: the script scores in that space and nothing else is recorded.
-    pub script_space: Option<crate::mapping::Space>,
+    /// The space selected by a `knn_score` script.
+    pub script_space: Option<ScriptSpace>,
 }
 
 /// `[knn] <name> doesn't support values of type: <token>`.
@@ -142,7 +158,7 @@ struct Params {
     max_distance: Option<f32>,
     ignore_unmapped: Option<bool>,
     method_parameters: Option<MethodParameters>,
-    rescore: Option<Option<f32>>,
+    rescore: Option<Rescore>,
     expand_nested_docs: Option<bool>,
 }
 
@@ -293,7 +309,9 @@ pub fn parse_knn(p: &mut Parser<'_>) -> Result<More, DslError> {
     if let Some(method) = &found.method_parameters {
         options::check_method(method)?;
     }
-    options::check_rescore(found.rescore.flatten())?;
+    if let Some(Rescore::Enabled(factor)) = found.rescore {
+        options::check_rescore(factor)?;
+    }
     let boost = found.boost.unwrap_or(1.0);
     if boost < 0.0 {
         return Err(DslError::unsupported("a negative [knn] boost"));
@@ -308,6 +326,7 @@ pub fn parse_knn(p: &mut Parser<'_>) -> Result<More, DslError> {
         boost,
         ignore_unmapped: found.ignore_unmapped.unwrap_or(false),
         method_parameters: found.method_parameters,
+        rescore: found.rescore,
         expand_nested_docs: found.expand_nested_docs.unwrap_or(false),
         script_space: None,
     })))

@@ -16,7 +16,7 @@ Two design reviews and a tie-break (2026-12-03) chose the shape. A node answers 
   - Elsewhere than Linux the measured fields are zeros too.
 - `GET /_cluster/stats` and `/_cluster/stats/nodes/{node_id}` answer `ClusterStatsResponse`'s body from the live leases: `_nodes` counts, `cluster_name`, `cluster_uuid` `_na_`, `timestamp`, `status` `green`, `indices.shards.total` the sum of the shards the leases hold, `nodes.count` by role, `nodes.versions`, and the answering node's `os` and `process` figures. `indices.count`, `docs` and `store` are 0: nothing counts them cluster-wide at a constant cost. An unreadable membership answers 503, as the other membership routes do.
 - `/_nodes/usage`, `/_nodes/hot_threads` and `/_nodes/reload_secure_settings` stay 501.
-- With security on, `/_nodes/stats`, `/_nodes/stats/{metric}` and `/_nodes/{node_id}/stats` share the nodes info patterns and so their action, `cluster:monitor/nodes/info`; `/_nodes/{node_id}/stats/{metric}` is `cluster:monitor/nodes/stats` and `_cluster/stats` `cluster:monitor/stats`, as in stock. Stock's monitor roles hold both nodes actions.
+- With security on, each node-stats path requires `cluster:monitor/nodes/stats` and the cluster-stats paths require `cluster:monitor/stats`.
 
 No switch: the old behaviour was a refusal, and the new one adds no store request.
 
@@ -27,7 +27,7 @@ No switch: the old behaviour was a refusal, and the new one adds no store reques
 - AC-3: `/_nodes/stats/jvm,os` keeps only those two sections; `/_nodes/_local/stats/nope` answers 400 "unrecognized metric"; a name matching no node answers `total` 0.
 - AC-4: `/_nodes/<another live node>/stats` answers 501 naming that node's `_nodes/_local/stats`; `/_nodes/usage` and `/_nodes/hot_threads` still answer 501.
 - AC-5: `GET /_cluster/stats` answers 200 with `nodes.count.total` the live nodes, a count for each role, `nodes.versions`, `indices.shards.total` the sum of the leases' held shards, `indices.count` 0, and no store request; an unreadable membership answers 503.
-- AC-6: with security on, `/_nodes/{node_id}/stats/{metric}` needs `cluster:monitor/nodes/stats`, `_cluster/stats` needs `cluster:monitor/stats`, and the shorter stats paths the nodes info action.
+- AC-6: every node-stats path requires `cluster:monitor/nodes/stats`. `/_cluster/stats` and its node selector variant require `cluster:monitor/stats`.
 
 ## Test plan
 

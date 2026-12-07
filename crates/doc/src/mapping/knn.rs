@@ -53,9 +53,22 @@ impl KnnMethod {
     /// the space type, the name and the parameters in the order Java's
     /// `HashMap` holds the two this method takes.
     pub fn write_json(&self, out: &mut String) {
-        out.push_str("{\"engine\":");
-        super::json::write_str(out, self.engine.as_deref().unwrap_or("lucene"));
-        out.push_str(",\"space_type\":");
+        self.render(out, false);
+    }
+
+    pub(super) fn write_omitted_engine(&self, out: &mut String) {
+        self.render(out, true);
+    }
+
+    fn render(&self, out: &mut String, preserve_omission: bool) {
+        let omitted = preserve_omission && self.engine.is_none();
+        out.push('{');
+        if !omitted {
+            out.push_str("\"engine\":");
+            super::json::write_str(out, self.engine.as_deref().unwrap_or("lucene"));
+            out.push(',');
+        }
+        out.push_str("\"space_type\":");
         super::json::write_str(out, self.space.as_deref().unwrap_or("l2"));
         out.push_str(",\"name\":");
         super::json::write_str(out, &self.name);
@@ -66,7 +79,7 @@ impl KnnMethod {
                 out.push('{');
                 let mut first = true;
                 // The order Java's `HashMap` holds the keys in.
-                let order: &[&str] = if self.engine.as_deref() == Some("faiss") {
+                let order: &[&str] = if omitted || self.engine.as_deref() == Some("faiss") {
                     &["ef_search", "ef_construction", "m", "encoder"]
                 } else {
                     &["ef_construction", "m"]
@@ -175,7 +188,7 @@ pub fn parse_method(node: &Json) -> Result<KnnMethod, MappingError> {
                 Json::Null => engine_null = true,
                 Json::Str(s) => {
                     let lower = s.to_ascii_lowercase();
-                    if !matches!(lower.as_str(), "lucene" | "faiss" | "nmslib") {
+                    if !matches!(lower.as_str(), "lucene" | "faiss" | "nmslib" | "extended") {
                         // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                         return Err(MappingError::mapper_parsing(&format!(
                             "Invalid engine: {s}"
@@ -290,6 +303,22 @@ pub fn resolve(
     }
     match method.engine.as_deref() {
         Some("lucene") => {}
+        Some("extended") => {
+            if !matches!(method.name.as_str(), "ivf" | "disk_hnsw")
+                || space != "l2"
+                || method
+                    .params
+                    .as_ref()
+                    .is_none_or(|params| !params.is_empty())
+            {
+                return Err(MappingError::unsupported(
+                    "extended k-NN requires ivf or disk_hnsw, l2, and default parameters",
+                ));
+            }
+            check_dimension(dimension, "extended")?;
+            check_set(name, dimension)?;
+            return Ok(Some(resolved));
+        }
         Some("faiss") => {
             let kept = super::knn_faiss::resolve(name, dimension, method, space, resolved)?;
             return Ok(Some(kept));
@@ -393,37 +422,60 @@ pub(super) fn check_set(name: &str, dimension: i32) -> Result<(), MappingError> 
     Ok(())
 }
 
-use super::{FieldType, Mapping, ParseOptions, Value};
+use super::{FieldType, Leaf, Mapping, ParseOptions, Value};
+
+pub(super) fn is_native_ann(leaf: &Leaf) -> bool {
+    leaf.ty() == FieldType::Knn
+        && matches!(leaf.get("method"), Some(Value::Method(m)) if m.engine.as_deref() == Some("extended"))
+}
+
+pub(super) fn native_ann_template_error() -> MappingError {
+    MappingError::illegal_argument(
+        "native ANN fields must be defined in properties, outside dynamic templates",
+    )
+}
 
 impl Mapping {
-    /// A `knn_vector` field is accepted only by a caller that indexes it,
-    /// and a method only on an index with `index.knn` set
-    /// (`TypeParser.validateFromFlat`).
-    pub(super) fn check_knn(&self, options: ParseOptions) -> Result<(), MappingError> {
+    /// Applies the index's vector mode. Exact-only vectors always use doc
+    /// values; ANN methods and models require `index.knn=true`.
+    pub(super) fn apply_knn_mode(
+        &mut self,
+        options: ParseOptions,
+        stored: bool,
+        previous: Option<&Mapping>,
+    ) -> Result<(), MappingError> {
+        if options.knn == Some(false) {
+            return super::knn_exact::apply(&mut self.root, previous.map(|p| &p.root));
+        }
         for (name, leaf) in self.leaves() {
             if leaf.ty() != FieldType::Knn {
                 continue;
             }
-            if !options.knn_models && leaf.get("model_id").and_then(Value::text).is_some() {
-                // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
+            let has_model = leaf.get("model_id").and_then(Value::text).is_some();
+            if options.knn.is_none() {
+                // ALLOC: error path; a name bounded by the mapping.
+                return Err(MappingError::unsupported(&format!(
+                    "field type [knn_vector] on field [{name}]"
+                )));
+            }
+            if !stored && leaf.get("doc_values").is_some_and(Value::flag) {
+                // ALLOC: error path; a name bounded by the mapping.
+                return Err(MappingError::unsupported(&format!(
+                    "[doc_values] on field [{name}]"
+                )));
+            }
+            if is_native_ann(leaf)
+                && matches!(leaf.get("data_type"), Some(Value::Str(kind)) if kind == "BYTE")
+            {
+                return Err(MappingError::unsupported(
+                    "extended k-NN requires float vectors",
+                ));
+            }
+            if has_model && !options.knn_models {
+                // ALLOC: error path; a name bounded by the mapping.
                 return Err(MappingError::unsupported(&format!(
                     "knn_vector [{name}] with a model_id"
                 )));
-            }
-            match options.knn {
-                None => {
-                    // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                    return Err(MappingError::unsupported(&format!(
-                        "field type [knn_vector] on field [{name}]"
-                    )));
-                }
-                Some(false) => {
-                    return Err(MappingError::illegal_argument(
-                        "Cannot set modelId or method parameters when index.knn setting is false",
-                    )
-                    .failed_to_parse());
-                }
-                Some(true) => {}
             }
         }
         Ok(())

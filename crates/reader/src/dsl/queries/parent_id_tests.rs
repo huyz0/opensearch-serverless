@@ -42,6 +42,7 @@ fn built(mapping: &str, body: &str) -> Result<Clause, Failure> {
             index: "qa",
             uuid: "u",
             shard: 0,
+            ltr: crate::search_ltr::LtrScope::Unresolved,
         }),
         volatile: None,
         unmapped: crate::unmapped::Unmapped::Lenient,

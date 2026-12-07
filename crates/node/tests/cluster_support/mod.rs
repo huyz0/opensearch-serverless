@@ -70,16 +70,42 @@ pub fn rig() -> Rig {
 
 /// The rig, its cluster state answers refused past `state_bytes` when given.
 pub fn rig_with(state_bytes: Option<usize>) -> Rig {
+    rig_with_options(state_bytes, None, None)
+}
+
+/// The rig with a plugin's loaded setting declarations.
+pub fn rig_with_plugin_settings(
+    settings: Arc<oss_node::plugin_gates::settings::PluginSettings>,
+) -> Rig {
+    rig_with_options(None, Some(settings), None)
+}
+
+/// A fixture whose shard listing reads through the supplied descriptor bound.
+pub fn rig_with_list_record_bytes(bytes: usize) -> Rig {
+    rig_with_options(None, None, Some(bytes))
+}
+
+fn rig_with_options(
+    state_bytes: Option<usize>,
+    settings: Option<Arc<oss_node::plugin_gates::settings::PluginSettings>>,
+    list_record_bytes: Option<usize>,
+) -> Rig {
     let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 28, 5));
     let fake = Arc::new(Fake::default());
     fake.nodes.store(3, Ordering::SeqCst);
     let names = || DescriptorStore::new(Arc::clone(&store), "", DeleteMode::Conditional);
-    let cluster = Arc::new(
-        ClusterService::new(Arc::clone(&store), "", 250)
-            .expect("cluster")
-            .with_registry(oss_node::settings::registry().expect("registry")),
-    );
-    let cat = Arc::new(CatService::new(names().expect("names")));
+    let cluster = ClusterService::new(Arc::clone(&store), "", 250)
+        .expect("cluster")
+        .with_registry(oss_node::settings::registry().expect("registry"));
+    let cluster = Arc::new(match settings {
+        Some(settings) => cluster.with_plugin_settings(settings),
+        None => cluster,
+    });
+    let cat = CatService::new(names().expect("names"));
+    let cat = Arc::new(match list_record_bytes {
+        Some(bytes) => cat.with_list_record_bytes(bytes),
+        None => cat,
+    });
     let health = Arc::new(HealthService::new(
         Arc::clone(&fake) as Arc<dyn HealthSource>,
         "test-cluster",

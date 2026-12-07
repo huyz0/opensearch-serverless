@@ -75,16 +75,19 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
     // more like this query) is rewritten here first.
     let rewritten;
     let query = if sort.is_some() || options.min_score.is_some() || options.terminate_after > 0 {
-        let searcher = IndexSearcher::new(segments, norms).map_err(ShardError::engine)?;
+        let searcher = IndexSearcher::new(segments, norms).map_err(ShardError::lucene)?;
         let ctx = lucene_search::values_source::ValuesContext::new(&searcher);
         // ALLOC: one rewritten copy of the query, when a leaf moved.
         rewritten = lucene_search::rescorer::rewrite_rescore_clauses(query, &ctx)
-            .map_err(ShardError::engine)?;
+            .map_err(ShardError::lucene)?;
         rewritten.as_ref().unwrap_or(query)
     } else {
         query
     };
     if options.terminate_after > 0 {
+        if window == 0 {
+            return collect_count_cutoff(segments, norms, query, limit, options);
+        }
         return collect_terminated(
             segments,
             shard,
@@ -109,7 +112,7 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
                 &[],
                 options.min_score,
             )
-            .map_err(ShardError::engine)?;
+            .map_err(ShardError::lucene)?;
             let max_score =
                 (options.track_scores && !top.max_score.is_nan()).then_some(top.max_score);
             let score_at = kinds.iter().position(|k| *k == KeyKind::Score);
@@ -132,11 +135,11 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
         // No hits wanted (`size: 0`, an aggregation's usual shape): matches
         // are only counted, and only until the count is past `limit`.
         _ if window == 0 && options.min_score.is_none() => {
-            let searcher = IndexSearcher::new(segments, norms).map_err(ShardError::engine)?;
+            let searcher = IndexSearcher::new(segments, norms).map_err(ShardError::lucene)?;
             let mut counter = CountUpTo::new(limit);
             searcher
                 .search_collector(query, &mut counter)
-                .map_err(ShardError::engine)?;
+                .map_err(ShardError::lucene)?;
             let (total, exact) = reported(counter.counted, counter.relation(), limit);
             Ok(Top {
                 total,
@@ -155,16 +158,16 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
                     let (docs, counted) = search_boolean_query_multi_segment_min_score(
                         segments, query, norms, window, limit, min,
                     )
-                    .map_err(ShardError::engine)?;
+                    .map_err(ShardError::lucene)?;
                     scored = docs;
                     (&scored, counted)
                 }
                 None => {
                     let searcher =
-                        IndexSearcher::new(segments, norms).map_err(ShardError::engine)?;
+                        IndexSearcher::new(segments, norms).map_err(ShardError::lucene)?;
                     searcher
                         .search_collector(query, &mut collector)
-                        .map_err(ShardError::engine)?;
+                        .map_err(ShardError::lucene)?;
                     (collector.top_docs(), collector.total_hits())
                 }
             };
@@ -190,6 +193,33 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
     }
 }
 
+/// Counts through one match beyond the cutoff to distinguish a full count
+/// from early termination. Min-score filtering precedes the cutoff.
+fn collect_count_cutoff(
+    segments: &[OpenSegment<'_>],
+    norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
+    query: &BooleanQuery,
+    limit: u64,
+    options: TopOptions,
+) -> Result<Top, ShardError> {
+    let (observed, terminated) = crate::search_terminate::count(
+        segments,
+        norms,
+        query,
+        options.min_score,
+        options.terminate_after,
+    )?;
+    let (total, exact) = reported(observed, TotalHitsRelation::EqualTo, limit);
+    Ok(Top {
+        total,
+        exact,
+        terminated: Some(terminated),
+        max_score: None,
+        // ALLOC: empty.
+        hits: Vec::new(),
+    })
+}
+
 /// The top `window` of the first `n` matches in index order, by score:
 /// `terminate_after`'s collector chain. The caller has refused what it does
 /// not serve (a sort, `min_score`, a window of 0, a total below `n`).
@@ -213,7 +243,7 @@ fn collect_terminated<S: BlobStore + 'static>(
         false,
         n,
     )
-    .map_err(ShardError::engine)?;
+    .map_err(ShardError::lucene)?;
     let scored: Vec<Hit> = top
         .hits
         .iter()
@@ -280,9 +310,9 @@ pub(crate) fn populate_scores(
     if kinds.contains(&KeyKind::Score) || top.hits.is_empty() {
         return Ok(());
     }
-    let searcher = IndexSearcher::new(segments, norms).map_err(ShardError::engine)?;
-    let scored = crate::fetch::explain::explain_hits(&searcher, query, &top.hits)
-        .map_err(ShardError::engine)?;
+    let searcher = IndexSearcher::new(segments, norms).map_err(ShardError::lucene)?;
+    let scored = crate::fetch::explain::explain_hits_with_cause(&searcher, query, &top.hits)
+        .map_err(ShardError::lucene)?;
     for (hit, e) in top.hits.iter_mut().zip(&scored) {
         hit.score = Some(e.value);
     }

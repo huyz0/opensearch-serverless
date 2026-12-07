@@ -24,8 +24,9 @@ src/lucene/invert.rs	port	lucene/core/src/java/org/apache/lucene/index/IndexingC
 src/lucene/encode.rs	port	server/src/main/java/org/opensearch/index/mapper/Uid.java@429b4cbc	encodeId (numeric, URL-safe base64 with escape, UTF-8); Lucene SmallFloat.intToByte4 and NumericUtils sortable encodings
 src/fast/mod.rs	new		the plan-based fast path in front of the complete one: per-shard FastIngest over lucene-engine ingest
 src/fast/plan.rs	new		a mapping compiled to the ingest plan blob, naming only fields the indexer has numbered
-src/lucene/builder.rs	new		the Lucene document under construction: stored values, postings, doc values and points
-src/mapping/knn.rs	new		the k-NN plugin's knn_vector mapper for a float vector in a Lucene HNSW graph: KNNVectorFieldMapper.TypeParser, KNNMethodContext.parse and the Lucene method validation (opensearch-project/k-NN 3.10.0.0)
+src/lucene/builder.rs	new		the Lucene document under construction: stored values, postings, doc values and points; float vector binary doc values follow KNNVectorAsCollectionOfFloatsSerializer (opensearch-project/k-NN 3.10.0.0)
+src/mapping/knn.rs	new		the k-NN plugin's knn_vector mapper for a float vector in a Lucene HNSW graph: KNNVectorFieldMapper.TypeParser, KNNMethodContext.parse and the Lucene method validation; FlatVectorFieldMapper forces binary doc values for an exact-only index (opensearch-project/k-NN 3.10.0.0)
+src/mapping/knn_exact.rs	new		FlatVectorFieldMapper admission and binary doc-values mapping for an index with ANN disabled (opensearch-project/k-NN 3.10.0.0)
 src/mapping/knn_faiss.rs	new		the faiss engine's float HNSW method validation: KNNMethodContext validation, the Faiss method and encoder components and the nmslib deprecation (opensearch-project/k-NN 3.10.0.0)
 src/mapping/intern.rs	new		a node-wide table of parsed mappings by descriptor text, so shards of one mapping share one parse; the shell shares mappings through its SharedMappings and MapperService hook
 src/mapping/read.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java@429b4cbc	the parameter parsers of Parameter (boolParam, intParam, boostParam, stringParam, restrictedStringParam, metaParam) and the k-NN builder's own, split out of field.rs
@@ -69,6 +70,7 @@ src/geometry/polygon_split/mod.rs	port	server/src/main/java/org/opensearch/commo
 src/geometry/polygon_split/graph.rs	port	server/src/main/java/org/opensearch/common/geo/GeoPolygonDecomposer.java@3.10.0	Edge (its constructor's and setNext's checks), position, intersection, intersections with the stable sort by INTERSECTION_ORDER
 src/geometry/polygon_split/compose.rs	port	server/src/main/java/org/opensearch/common/geo/GeoPolygonDecomposer.java@3.10.0	compose, edges, holes, component (connected components split at a shared point), coordinates, assign (Arrays.binarySearch), buildPolygon
 src/geometry/prepare.rs	port	server/src/main/java/org/opensearch/index/mapper/GeoShapeIndexer.java@3.10.0	prepareForIndexing
+src/geometry/traversal.rs	port	libs/geo/src/main/java/org/opensearch/geometry/GeometryCollection.java@3.10.0	first-member altitude and stack-safe traversal of collection members
 src/geometry/query.rs	port	server/src/main/java/org/opensearch/index/query/VectorGeoShapeQueryProcessor.java@3.10.0	the decomposers as the query processors call them (GeoLineDecomposer.decomposeMultiLine, GeoPolygonDecomposer.decomposeMultiPolygon with orientation true), then GeoShapeUtils.toLuceneLine and toLucenePolygon
 src/document/shape.rs	port	server/src/main/java/org/opensearch/index/mapper/AbstractGeometryFieldMapper.java@3.10.0	parse (failed to parse field wrapping, ignore_malformed); GeoShapeIndexer.indexShape (LuceneGeometryIndexer: a box across the dateline as two, circle and ring refused); GeoShapeUtils.toLucenePolygon/toLuceneLine; GeoShapeFieldMapper.addDocValuesFields (one doc value a value)
 src/document/percolator.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorFieldMapper.java@429b4cbc	parse and processQuery: one query a document, read as a value, checked and analysed by an injected analyser; its extracted terms (f\0v), extraction result, NUMERIC minimum and _field_names indexed; a replay analyses again or indexes failed
@@ -81,3 +83,11 @@ src/mapping/alias.rs	port	server/src/main/java/org/opensearch/index/mapper/Field
 tests/field_alias.rs	new		alias fields in a mapping and a document (docs/specs/field-alias)
 src/lucene/builtin.rs	new		the keyword, whitespace, simple and stop analyzers a text field may name (docs/specs/builtin-analyzers)
 src/mapping/analyzers.rs	new		the check that a built-in analyzer reads and searches a field alike (docs/specs/builtin-analyzers)
+src/mapping/knn_origin.rs	new		borrow stored mapper trees to retain omitted-engine provenance without changing records
+tests/knn_engine_origin.rs	new		stored engine omission, parameter retention, fixed-field echoes and public privilege boundary
+src/mapping/render.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java	leaf parameter rendering moved unchanged from mapping/field.rs, with stored omitted-engine provenance
+src/mapping/knn_admission.rs	new		fresh Faiss HNSW refusal, borrowed exact-location legacy eligibility, retained dynamic-template prefixes and lazy comparison reservation
+src/mapping/parsing.rs	new		mapping parse policy moved from mapping/mod.rs, with a per-update legacy admission context
+src/mapping/knn_template_compare.rs	new		indexed borrowed-member comparison preserving duplicate-key relative order and array priority
+tests/knn_faiss_admission.rs	new		fresh refusals, legacy eligibility, conditional reservation, template priority and duplicate-key semantics
+tests/knn_faiss_compare_memory.rs	new		production comparator heap measured against its callback reservation for empty, wide and deep objects

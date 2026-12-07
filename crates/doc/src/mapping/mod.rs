@@ -1,5 +1,4 @@
-//! An index's mapping: read from a request or a descriptor, merged with an update, and written
-//! back in the form `MapperService` keeps.
+//! Mapping request/descriptor parsing, merge and rendering as `MapperService` keeps it.
 //!
 //! Ported from `MapperService.merge`, `DocumentMapperParser.parse`, `RootObjectMapper` and the
 //! field mappers in `field` (server, OpenSearch 3.10), for the field types this writer indexes.
@@ -26,15 +25,21 @@ mod intern;
 mod join;
 pub mod json;
 mod knn;
+mod knn_admission;
 mod knn_encoder;
+pub(crate) mod knn_exact;
 mod knn_faiss;
+mod knn_origin;
+mod knn_template_compare;
 mod merge;
 mod nested;
 mod numbers;
 mod object;
 mod options;
 mod params;
+mod parsing;
 mod read;
+mod render;
 mod root_options;
 mod templates;
 mod types;
@@ -120,7 +125,7 @@ impl Mapping {
     ///
     /// As [`Mapping::parse`].
     pub fn parse_with(text: &[u8], options: ParseOptions) -> Result<Self, MappingError> {
-        Self::parse_inner(text, options, false, false)
+        Self::parse_inner(text, options, false, false, None)
     }
 
     /// As [`Mapping::parse_with`], for an index that pins analyzers (ADR
@@ -131,32 +136,7 @@ impl Mapping {
     ///
     /// As [`Mapping::parse`].
     pub fn parse_pinned(text: &[u8], options: ParseOptions) -> Result<Self, MappingError> {
-        Self::parse_inner(text, options, true, false)
-    }
-
-    fn parse_inner(
-        text: &[u8],
-        options: ParseOptions,
-        pinned: bool,
-        stored: bool,
-    ) -> Result<Self, MappingError> {
-        let mapping = Self::parse_unwrapped(text)
-            .and_then(|m| m.check_join().map(|()| m))
-            .map_err(MappingError::failed_to_parse)?;
-        mapping.check_knn(options)?;
-        if !stored {
-            mapping.check_new_knn_encoders()?;
-        }
-        mapping.check_nested(options)?;
-        mapping.check_aliases()?;
-        mapping.check_geo(options)?;
-        mapping.check_percolator(options)?;
-        if !pinned {
-            mapping.check_ext_analyzers()?;
-        }
-        // `MapperService` checks the limits after the parse, unwrapped.
-        mapping.check_limits()?;
-        Ok(mapping)
+        Self::parse_inner(text, options, true, false, None)
     }
 
     /// A pinned analyzer name is accepted only by a caller whose index pins
@@ -253,7 +233,7 @@ impl Mapping {
     pub fn from_descriptor(text: Option<&str>) -> Result<Self, MappingError> {
         match text {
             None => Ok(Mapping::default()),
-            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, false, true),
+            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, false, true, None),
         }
     }
 
@@ -267,7 +247,7 @@ impl Mapping {
     pub fn from_descriptor_pinned(text: Option<&str>) -> Result<Self, MappingError> {
         match text {
             None => Ok(Mapping::default()),
-            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, true, true),
+            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, true, true, None),
         }
     }
 
@@ -307,6 +287,8 @@ impl Mapping {
     /// # Errors
     ///
     /// The Java's messages for conflicting fields and exceeded limits.
+    /// Changes to a native ANN index mapping require a new index so the
+    /// accepted WAL records can still be parsed under the same mapping.
     pub fn merge(&self, update: &Mapping) -> Result<Mapping, MappingError> {
         let root = self.root.merge(&update.root, "")?;
         let routing_required = match (self.routing_required, update.routing_required) {
@@ -337,6 +319,14 @@ impl Mapping {
         merged.check_join()?;
         merged.check_aliases()?;
         merged.check_limits()?;
+        // Takeover parses the logged source against the current mapping.
+        // Explicit and automatic growth can index previously ignored values
+        // and put an accepted block over the portable native flush ceiling.
+        if self != &merged && self.has_native_ann() && self.to_json() != merged.to_json() {
+            return Err(MappingError::illegal_argument(
+                "native ANN index mappings are fixed for WAL replay; create a new index and reindex",
+            ));
+        }
         Ok(merged)
     }
 

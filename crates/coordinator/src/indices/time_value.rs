@@ -17,6 +17,15 @@ const HOURS: i64 = 60 * MINUTES;
 const DAYS: i64 = 24 * HOURS;
 
 impl TimeValue {
+    /// Wraps a duration already expressed in milliseconds.
+    #[must_use]
+    pub fn from_millis(duration: i64) -> Self {
+        Self {
+            duration,
+            unit_nanos: MILLIS,
+        }
+    }
+
     /// The duration in nanoseconds, saturating as `TimeUnit.toNanos` does.
     pub fn nanos(&self) -> i64 {
         self.duration.saturating_mul(self.unit_nanos)
@@ -79,6 +88,15 @@ fn one_fraction_digit(value: f64) -> String {
 /// The Java's message for a missing or unrecognised unit, a negative
 /// duration, a fractional one and text that is not a number.
 pub fn parse(text: &str, setting: &str) -> Result<TimeValue, String> {
+    parse_with_cause(text, setting).map_err(|(reason, _)| reason)
+}
+
+/// Reads a time value and preserves the text that failed numeric conversion.
+///
+/// # Errors
+///
+/// The stock error reason and the numeric input when a number format exception caused it.
+pub fn parse_with_cause(text: &str, setting: &str) -> Result<TimeValue, (String, Option<String>)> {
     // ALLOC: one lower-cased copy of a short value.
     let normalized = text.to_lowercase();
     let normalized = normalized.trim();
@@ -127,23 +145,35 @@ pub fn parse(text: &str, setting: &str) -> Result<TimeValue, String> {
         });
     }
     // ALLOC: one short string or list, bounded by the request body.
-    Err(format!(
-        "failed to parse setting [{setting}] with value [{text}] as a time value: unit is missing or unrecognized"
+    Err((
+        format!(
+            "failed to parse setting [{setting}] with value [{text}] as a time value: unit is missing or unrecognized"
+        ),
+        None,
     ))
 }
 
-fn whole_number(input: &str, number: &str, setting: &str) -> Result<i64, String> {
+fn whole_number(input: &str, number: &str, setting: &str) -> Result<i64, (String, Option<String>)> {
     match number.parse::<i64>() {
         // ALLOC: one short string or list, bounded by the request body.
-        Ok(value) if value < -1 => Err(format!(
-            "failed to parse setting [{setting}] with value [{input}] as a time value: negative durations are not supported"
+        Ok(value) if value < -1 => Err((
+            format!(
+                "failed to parse setting [{setting}] with value [{input}] as a time value: negative durations are not supported"
+            ),
+            None,
         )),
         Ok(value) => Ok(value),
         // ALLOC: one short string or list, bounded by the request body.
-        Err(_) if number.parse::<f64>().is_ok() => Err(format!(
-            "failed to parse [{input}], fractional time values are not supported"
-        )),
-        // ALLOC: one short string or list, bounded by the request body.
-        Err(_) => Err(format!("failed to parse [{input}]")),
+        Err(_) => {
+            let reason = if number.parse::<f64>().is_ok() {
+                // ALLOC: one short string, bounded by the request input.
+                format!("failed to parse [{input}], fractional time values are not supported")
+            } else {
+                // ALLOC: one short string, bounded by the request input.
+                format!("failed to parse [{input}]")
+            };
+            // ALLOC: one numeric string, bounded by the request input.
+            Err((reason, Some(number.to_owned())))
+        }
     }
 }

@@ -424,8 +424,7 @@ pub fn routes(router: Router, service: &Arc<SecurityService>) -> Result<Router, 
     Ok(router)
 }
 
-/// Every security route: the document API, `authinfo`, the configuration
-/// routes and the account routes.
+/// Registers the security document, authinfo, configuration, and account routes.
 ///
 /// # Errors
 ///
@@ -435,12 +434,14 @@ pub fn all(
     service: &Arc<SecurityService>,
     state: &Arc<SecurityState>,
 ) -> Result<Router, RouteError> {
-    let router = routes(router, service)?;
-    let router = authinfo_route(router, state)?;
-    let router = config_routes(router, service, state)?;
-    let router = dashboards_routes(router, service)?;
-    let router = probe_routes(router, service)?;
-    account_routes(router, service, state)
+    router.mount_for("security", |router| {
+        let router = routes(router, service)?;
+        let router = authinfo_route(router, state)?;
+        let router = config_routes(router, service, state)?;
+        let router = dashboards_routes(router, service)?;
+        let router = probe_routes(router, service)?;
+        account_routes(router, service, state)
+    })
 }
 
 /// `GET /_plugins/_security/authinfo`: who the caller is, its roles and

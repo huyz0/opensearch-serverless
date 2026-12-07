@@ -34,6 +34,33 @@ fn a_create_stores_the_settings_the_node_reads() {
             .as_deref(),
         Some("small")
     );
+    let exposed = call(&r, "GET", "/s/_settings/number_of_routing_shards", None);
+    assert_eq!(exposed.status, 200, "{}", exposed.text());
+    let settings: serde_json::Value = serde_json::from_str(&exposed.text()).unwrap();
+    assert_eq!(
+        settings["s"]["settings"]["index"]["number_of_routing_shards"],
+        "8"
+    );
+}
+
+#[test]
+fn a_new_three_shard_index_keeps_the_stock_routing_scale() {
+    let r = rig();
+    let created = call(
+        &r,
+        "PUT",
+        "/three",
+        Some(r#"{"settings":{"number_of_shards":3}}"#),
+    );
+    assert_eq!(created.status, 200, "{}", created.text());
+    let text = settings_text(&r, "three");
+    let settings: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(settings["index.number_of_routing_shards"], 768);
+    assert_eq!(settings["index.serverless.routing.shards"], 768);
+    let exposed = call(&r, "GET", "/three/_settings?flat_settings=true", None);
+    assert_eq!(exposed.status, 200, "{}", exposed.text());
+    assert!(!exposed.text().contains("index.serverless.routing.shards"));
+    assert!(!exposed.text().contains("index.number_of_routing_shards"));
 }
 
 // docs/specs/index-create-settings AC-2

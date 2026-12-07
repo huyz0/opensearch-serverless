@@ -27,7 +27,8 @@ use oss_format::WalRecord;
 
 pub use commit::{Copies, Copy, find_copies, local_checkpoint, mask_bytes};
 pub use source::{
-    CommitAccess, ExtensionRefusal, OverlaySource, Ready, build_ready, build_ready_with,
+    CommitAccess, ExtensionRefusal, OverlaySource, Ready, build_ready, build_ready_for_index,
+    build_ready_with,
 };
 pub use view::{Masks, combine};
 
@@ -235,6 +236,26 @@ impl Overlay {
         copies: &Copies,
         modules: &[(String, Arc<dyn Analyze>)],
     ) -> Result<Self, BuildError> {
+        Self::build_over_for_index(
+            mapping,
+            records,
+            local_checkpoint,
+            max_bytes,
+            copies,
+            modules,
+            true,
+        )
+    }
+
+    pub(super) fn build_over_for_index(
+        mapping: &Mapping,
+        records: &[WalRecord<'_>],
+        local_checkpoint: i64,
+        max_bytes: usize,
+        copies: &Copies,
+        modules: &[(String, Arc<dyn Analyze>)],
+        index_knn: bool,
+    ) -> Result<Self, BuildError> {
         // Nothing is allocated for the index until both caps have passed.
         let (kept, ids) = latest(records, local_checkpoint, copies)?;
         let estimate = estimate_kept(&kept);
@@ -252,6 +273,9 @@ impl Overlay {
                 IndexWriter::open(&directory, Vec::new(), "Lucene104", VERSION).map_err(engine)?;
             writer.enable_explicit_documents().map_err(engine)?;
             let mut indexer = Indexer::new();
+            if !index_knn {
+                indexer = indexer.with_exact_knn();
+            }
             for (name, module) in modules {
                 indexer = indexer.with_module(name, Arc::clone(module));
             }
@@ -276,9 +300,10 @@ impl Overlay {
                 let block = match read {
                     Some(f) => f.finish(r.seq_no(), r.primary_term(), r.version()),
                     None => {
-                        let parsed = document::parse(current, r.id(), source)
-                            // ALLOC: one message on a failed build.
-                            .map_err(|e| refuse(format!("{e:?}")))?;
+                        let parsed =
+                            document::parse_replayed_with_knn(current, r.id(), source, index_knn)
+                                // ALLOC: one message on a failed build.
+                                .map_err(|e| refuse(format!("{e:?}")))?;
                         let meta = Meta {
                             id: r.id(),
                             seq_no: r.seq_no(),

@@ -65,6 +65,7 @@ pub struct Indexer {
     /// Whether a document's `_source` is stored with its vectors masked, for
     /// a writer whose segments list the vector fields as derived.
     derived_source: bool,
+    exact_knn: bool,
     /// The pinned analyzers of this index by the name a mapping gives them.
     modules: HashMap<String, Arc<dyn Analyze>>,
     /// Where a field's `model_id` becomes a model, when the node serves them.
@@ -93,11 +94,19 @@ impl Indexer {
             // ALLOC: one entry a field of the index, at most the mapping's total fields limit plus the metadata fields.
             slots: HashMap::new(),
             derived_source: false,
+            exact_knn: false,
             // ALLOC: one entry a pin, at most four.
             modules: HashMap::new(),
             models: None,
             offsets: false,
         }
+    }
+
+    /// Writes float vectors as binary doc values for an exact-only index.
+    #[must_use]
+    pub fn with_exact_knn(mut self) -> Self {
+        self.exact_knn = true;
+        self
     }
 
     /// Resolves each `model_id` a mapping names through `models`.
@@ -189,7 +198,7 @@ impl Indexer {
                         "no model for field [{name}]"
                     )));
                 }
-                (None, _) => numbers.vector_graph(name, v.m, v.beam_width),
+                (None, _) => numbers::configure_vector(numbers, name, v)?,
             }
         }
         // ALLOC: one entry a new field, bounded as `slots`.
@@ -329,25 +338,18 @@ impl Indexer {
         let n = self.meta(numbers, MetaField::PrimaryTerm)?;
         out.doc_value(n, meta.primary_term);
         let n = self.meta(numbers, MetaField::Source)?;
-        let vector_fields: Vec<&str> = doc
-            .fields
-            .iter()
-            .filter(|(_, v)| self.derived_source && matches!(v, FieldValue::Vector(_)))
-            .map(|(name, _)| name.as_str())
-            .collect();
-        let nested_fields = if self.derived_source {
-            derived::nested_vector_fields(doc)
-        } else {
-            Vec::new()
-        };
         out.stored(
             n,
-            Stored::Binary(if vector_fields.is_empty() && nested_fields.is_empty() {
-                // ALLOC: the document's source, kept as `_source`; bounded by the HTTP body bound.
-                meta.source.to_vec()
-            } else {
-                derived::mask_nested_vectors(meta.source, &vector_fields, &nested_fields)?
-            }),
+            Stored::Binary(derived::stored_source(
+                meta.source,
+                doc,
+                self.derived_source,
+                |name| {
+                    self.exact_knn
+                        && leaf(mapping.root(), name)
+                            .is_some_and(|field| field.uses_exact_knn_values(false))
+                },
+            )?),
         );
         let n = self.meta(numbers, MetaField::Version)?;
         out.doc_value(n, meta.version);
@@ -389,7 +391,11 @@ impl Indexer {
                 // ALLOC: error path; one message.
                 MappingError::illegal_state(&format!("no mapper for field [{name}]"))
             })?;
-            let mut spec = Spec::of(leaf);
+            let mut spec = if leaf.uses_exact_knn_values(!self.exact_knn) {
+                Spec::exact_vector()
+            } else {
+                Spec::of(leaf)
+            };
             let model = self.model_of(leaf, value, &mut spec)?;
             if !spec.adds_anything() {
                 continue;
@@ -429,6 +435,9 @@ impl Indexer {
         match (spec.shape, value) {
             (Shape::Vector, FieldValue::Vector(components)) => {
                 out.vector(name, components, spec.vector.is_some_and(|v| v.byte));
+            }
+            (Shape::ExactVector, FieldValue::Vector(components)) => {
+                out.exact_vector(number, name, components)?;
             }
             (Shape::GeoPoint, FieldValue::GeoPoint { lat, lon }) => {
                 out.geo_point(number, spec, *lat, *lon)?;

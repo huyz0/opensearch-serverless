@@ -4,7 +4,7 @@
 //! Ported from `serverless/shell/src/main/java/org/opensearch/serverless/rest/StoredScriptHandler.java`
 //! (its put, get and delete routes), over `oss-meta`'s [`DocSet`] under
 //! `scripts/`, the Java's container. A script is stored without being
-//! compiled: this node runs none.
+//! compiled when saved. Discovery describes the available execution contexts.
 
 use std::sync::Arc;
 
@@ -15,6 +15,26 @@ use oss_meta::{DocSet, MetaError};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
 
 use crate::route_util::{read_body, refuse};
+
+#[path = "script_route/discovery.rs"]
+mod discovery;
+
+/// Mounts the stored scripts and discovery routes for the combined node.
+#[cfg(feature = "reader")]
+pub(crate) fn mount(
+    router: Router,
+    store: &Arc<dyn BlobStore>,
+    config: &crate::assemble::Config,
+    source: &Arc<crate::stored_script_source::ScriptSource>,
+) -> Result<Router, crate::assemble::AssembleError> {
+    use crate::assemble::AssembleError;
+
+    let scripts = ScriptService::new(store, &config.base, config.pit_buffer_bytes)
+        .map_err(|error| AssembleError::Store(error.to_string()))?
+        .with_source(Arc::clone(source))
+        .with_installed_contexts(config.ingest_pipelines);
+    routes(router, &Arc::new(scripts)).map_err(AssembleError::Route)
+}
 
 /// The query parameters a script request accepts and has nothing to do for.
 const PARAMS: &[&str] = &["master_timeout", "cluster_manager_timeout", "timeout"];
@@ -128,6 +148,7 @@ fn push_quoted(out: &mut String, s: &str) {
 pub struct ScriptService {
     docs: DocSet,
     buffer_bytes: usize,
+    discovery: discovery::InstalledContexts,
     /// The node's stored-script cache, told of each put and delete.
     source: Option<Arc<crate::stored_script_source::ScriptSource>>,
 }
@@ -147,6 +168,7 @@ impl ScriptService {
         Ok(Self {
             docs: DocSet::new(Arc::clone(store), base, DocKind::StoredScript)?,
             buffer_bytes,
+            discovery: discovery::InstalledContexts::default(),
             source: None,
         })
     }
@@ -156,6 +178,17 @@ impl ScriptService {
     #[must_use]
     pub fn with_source(mut self, source: Arc<crate::stored_script_source::ScriptSource>) -> Self {
         self.source = Some(source);
+        self
+    }
+
+    /// Gives discovery the script contexts installed by the combined node.
+    #[cfg(feature = "reader")]
+    pub(crate) fn with_installed_contexts(mut self, ingest: bool) -> Self {
+        self.discovery = discovery::InstalledContexts {
+            ingest,
+            // Combined assembly mounts the built-in Alerting execution route.
+            alerting: true,
+        };
         self
     }
 
@@ -274,7 +307,7 @@ fn failed(e: &MetaError) -> RestError {
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<ScriptService>) -> Result<Router, RouteError> {
-    let mut router = router;
+    let mut router = discovery::routes(router, service.discovery)?;
     for method in [Method::Put, Method::Post, Method::Get, Method::Delete] {
         let service = Arc::clone(service);
         router = router.route(

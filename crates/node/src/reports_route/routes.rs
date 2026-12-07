@@ -31,7 +31,8 @@ pub(crate) fn mount(
 ) -> Result<Router, crate::assemble::AssembleError> {
     let service = ReportsService::new(store, &config.base, config.pit_buffer_bytes);
     let router = router.gated(Some(Arc::clone(&config.live.reports)));
-    routes(router, &Arc::new(service))
+    router
+        .mount_for("reports", |router| routes(router, &Arc::new(service)))
         .map(|router| router.gated(None))
         .map_err(crate::assemble::AssembleError::Route)
 }

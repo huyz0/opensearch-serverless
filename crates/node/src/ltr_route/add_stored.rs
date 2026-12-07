@@ -68,14 +68,24 @@ impl LtrService {
         // ALLOC: one feature per match, at most the store's feature cap.
         let mut added: Vec<Value> = Vec::new();
         for feature in chosen {
-            if let Some(source) =
-                self.read(&store, Object::Feature, feature, &mut marker, &mut doc)?
-                && let Some(f) = source.get("feature")
+            if let Some(source) = self.read(
+                &store,
+                Object::Feature,
+                feature,
+                (&mut marker, &mut doc),
+                |n| req.body().reserve(n),
+            )? && let Some(f) = source.get("feature")
             {
                 added.push(f.clone());
             }
         }
-        let mut set = match self.read(&store, Object::FeatureSet, &name, &mut marker, &mut doc)? {
+        let mut set = match self.read(
+            &store,
+            Object::FeatureSet,
+            &name,
+            (&mut marker, &mut doc),
+            |n| req.body().reserve(n),
+        )? {
             Some(stored) => FeatureSet::from_stored(&stored).map_err(bad)?,
             // ALLOC: one name, once.
             None => FeatureSet {

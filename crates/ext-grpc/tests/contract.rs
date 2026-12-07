@@ -180,6 +180,7 @@ fn the_point_and_status_tables_are_the_catalogue_and_the_status_codes() {
         assert_eq!(row[2], tiers.join(", "), "{} tiers", p.name);
         assert_eq!(row[3], p.max_in.to_string(), "{} max_in", p.name);
         assert_eq!(row[4], p.max_out.to_string(), "{} max_out", p.name);
+        assert_eq!(row[5], p.activation().name(), "{} activation", p.name);
     }
     let codes = table_rows(&doc, "## Status codes");
     let all = [

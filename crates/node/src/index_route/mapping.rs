@@ -9,7 +9,8 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use oss_coordinator::indices::admin::check_name;
-use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan_with};
+use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan_with_reservation};
+use oss_mem::{MemoryBudget, Pool};
 use oss_meta::{MetaError, Target};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
@@ -53,6 +54,17 @@ const PUT_PARAMS: &[&str] = &[
 
 /// The acknowledgement of an update.
 const ACKNOWLEDGED: &[u8] = br#"{"acknowledged":true}"#;
+
+fn knn_from_descriptor(settings: &[u8], budget: &MemoryBudget) -> Result<bool, RestError> {
+    if settings.is_empty() {
+        return Ok(true);
+    }
+    let _permit = budget
+        .try_reserve(Pool::RequestBodies, settings.len().saturating_mul(64))
+        .map_err(|error| RestError::circuit_breaking(&error, "index settings"))?;
+    // ALLOC: parsing this descriptor's bounded settings under the request permit.
+    Ok(crate::writer::stored_codec::of(settings).index_knn)
+}
 
 pub(super) fn not_found(index: &str) -> RestError {
     crate::get_route::index_not_found(index)
@@ -112,7 +124,7 @@ impl IndexService {
         check_name(&index, false).map_err(refusal)?;
         let body = read_body(req, MAX_BODY_BYTES, "the mapping body is too large")?;
         req.body().reserve(self.buffer_bytes)?;
-        self.update_mapping(&index, &body, &|_| {})?;
+        self.update_mapping(&index, &body, &req.body().budget(), &|_| {})?;
         resp.send(200, JSON, ACKNOWLEDGED)
     }
 
@@ -123,6 +135,7 @@ impl IndexService {
         &self,
         index: &str,
         body: &[u8],
+        budget: &MemoryBudget,
         between: &dyn Fn(u32),
     ) -> Result<(), RestError> {
         if body.is_empty() {
@@ -135,14 +148,49 @@ impl IndexService {
             let Target::Index(record) = target else {
                 return Err(not_found(index));
             };
+            let index_knn = self
+                .knn_on()
+                .then(|| knn_from_descriptor(record.settings, budget))
+                .transpose()?;
             let options = ParseOptions {
-                knn: self.knn_on().then_some(true),
+                knn: index_knn,
                 knn_models: self.knn_on() && self.model_refs.is_some(),
                 geo: self.geo,
                 percolator: cfg!(feature = "reader"),
                 ..ParseOptions::default()
             };
-            let planned = plan_with(record.mapping.as_deref(), Some(body), options);
+            let mut comparison = None;
+            let mut comparison_error = None;
+            let planned = plan_with_reservation(
+                record.mapping.as_deref(),
+                Some(body),
+                options,
+                &mut |bytes| {
+                    // Each comparison has released its arrays before the next call.
+                    drop(comparison.take());
+                    match budget.try_reserve(Pool::RequestBodies, bytes) {
+                        Ok(permit) => {
+                            comparison = Some(permit);
+                            Ok(())
+                        }
+                        Err(error) => {
+                            comparison_error = Some(RestError::circuit_breaking(
+                                &error,
+                                "legacy template comparison",
+                            ));
+                            Err(oss_writer::mapping::MappingError::of_kind(
+                                "circuit_breaking_exception",
+                                "legacy template comparison was not admitted",
+                            ))
+                        }
+                    }
+                },
+            );
+            // The comparator's arrays have been freed before the plan returns.
+            drop(comparison);
+            if let Some(error) = comparison_error {
+                return Err(error);
+            }
             let merged = match planned.map_err(refusal)? {
                 MappingPlan::Unchanged => return Ok(()),
                 MappingPlan::Replace(text) => text,
@@ -271,110 +319,5 @@ fn mapping_failure(e: &oss_doc::mapping::MappingError) -> Exception {
 }
 
 #[cfg(test)]
-mod tests {
-    //! docs/specs/node-index-mapping-put AC-5: a lost swap.
-
-    use std::sync::Arc;
-
-    use oss_blob::{BlobStore, Emulator};
-    use oss_meta::{DeleteMode, DescriptorStore, PitClock};
-
-    use super::*;
-
-    const BUF: usize = 1 << 16;
-
-    fn store() -> Arc<Emulator> {
-        Arc::new(Emulator::new(1 << 24, 5))
-    }
-
-    fn descriptors(store: &Arc<Emulator>) -> DescriptorStore {
-        DescriptorStore::new(
-            Arc::clone(store) as Arc<dyn BlobStore>,
-            "",
-            DeleteMode::Conditional,
-        )
-        .expect("names")
-    }
-
-    fn service(store: &Arc<Emulator>) -> IndexService {
-        let clock: PitClock = Arc::new(|| 1);
-        IndexService::new(descriptors(store), clock, BUF)
-    }
-
-    fn create(store: &Arc<Emulator>) {
-        let mut record = oss_format::IndexRecord::new("logs", "u1", 1);
-        record.mapping = Some(Cow::Borrowed(r#"{"properties":{"a":{"type":"keyword"}}}"#));
-        let mut buf = vec![0u8; BUF];
-        descriptors(store)
-            .create(&record, 1, &mut buf)
-            .expect("created");
-    }
-
-    fn stored(store: &Arc<Emulator>) -> (String, i64) {
-        let mut buf = vec![0u8; BUF];
-        let record = descriptors(store)
-            .get("logs", &mut buf)
-            .expect("read")
-            .expect("there");
-        (
-            record.mapping.as_deref().unwrap_or("").to_owned(),
-            record.mapping_version,
-        )
-    }
-
-    #[test]
-    fn a_swap_lost_to_another_update_reads_again_and_keeps_both_fields() {
-        let store = store();
-        create(&store);
-        let svc = service(&store);
-        let rival = service(&store);
-        let before = stored(&store).1;
-        let lost = std::cell::Cell::new(false);
-        svc.update_mapping(
-            "logs",
-            br#"{"properties":{"b":{"type":"integer"}}}"#,
-            &|_| {
-                if !lost.replace(true) {
-                    rival
-                        .update_mapping(
-                            "logs",
-                            br#"{"properties":{"c":{"type":"integer"}}}"#,
-                            &|_| {},
-                        )
-                        .expect("the rival wins the first swap");
-                }
-            },
-        )
-        .expect("the second attempt wins");
-        let (mapping, version) = stored(&store);
-        for field in ["\"a\"", "\"b\"", "\"c\""] {
-            assert!(mapping.contains(field), "{field} in {mapping}");
-        }
-        assert_eq!(version, before + 2, "one move for each update");
-    }
-
-    #[test]
-    fn four_lost_swaps_are_a_conflict() {
-        let store = store();
-        create(&store);
-        let svc = service(&store);
-        let rival = service(&store);
-        let n = std::cell::Cell::new(0_u32);
-        let err = svc
-            .update_mapping(
-                "logs",
-                br#"{"properties":{"b":{"type":"integer"}}}"#,
-                &|attempt| {
-                    n.set(n.get() + 1);
-                    let body = format!(r#"{{"properties":{{"r{attempt}":{{"type":"integer"}}}}}}"#);
-                    rival
-                        .update_mapping("logs", body.as_bytes(), &|_| {})
-                        .expect("the rival wins");
-                },
-            )
-            .expect_err("every swap is lost");
-        assert_eq!(n.get(), ATTEMPTS, "each attempt was tried");
-        assert!(format!("{err:?}").contains("409"), "{err:?}");
-        assert!(!stored(&store).0.contains("\"b\""), "{}", stored(&store).0);
-    }
-}
+#[path = "mapping_tests.rs"]
+mod tests;

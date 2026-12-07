@@ -1,0 +1,18 @@
+[package]
+name = "oss-plugin-preferences"
+description = "Per-caller preferences through the native Rust plugin SDK"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+oss-plugin-sdk = { workspace = true }
+
+[lints]
+workspace = true

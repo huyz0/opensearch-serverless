@@ -425,6 +425,8 @@ pub fn mount(
     .map_err(|e| AssembleError::Store(e.to_string()))?;
     let service = Arc::new(service);
     tick::spawn(&service, tick::period_from_env());
-    let router = routes(router, Arc::clone(&service)).map_err(AssembleError::Route)?;
+    let router = router
+        .mount_for("geospatial", |router| routes(router, Arc::clone(&service)))
+        .map_err(AssembleError::Route)?;
     Ok((router, service))
 }

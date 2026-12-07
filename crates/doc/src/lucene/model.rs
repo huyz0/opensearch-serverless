@@ -71,6 +71,7 @@ impl Indexer {
             m: 0,
             beam_width: 0,
             byte: false,
+            native: None,
             model: Some(ModelSpec {
                 quantizer,
                 crc: model.crc(),

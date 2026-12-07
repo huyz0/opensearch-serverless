@@ -120,18 +120,109 @@ fn a_knn_search_is_counted_and_a_filtered_one_is_counted_as_filtered() {
     );
 }
 
+#[test]
+fn stats_replay_stock_query_modes_and_filter_counters() {
+    let r = rig(true);
+    let recording: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/stock-plugins/stats-query-modes-recording.json"
+    ))
+    .expect("stock recording");
+    let deltas = recording["counter_deltas"].as_object().expect("counters");
+    let names = deltas.keys().cloned().collect::<Vec<_>>().join(",");
+    let path = format!("/_plugins/_knn/stats/{names}");
+    let before = get(&r, &path);
+    assert_eq!(before.status, 200, "{}", before.text());
+    for case in recording["queries"].as_array().expect("stock queries") {
+        let mut parameters = case["parameters"].clone();
+        parameters["vector"] = serde_json::json!([1, 2, 3]);
+        let query = serde_json::json!({"query": {"knn": {"v": parameters}}}).to_string();
+        let result = support::request(
+            r.server.local_addr(),
+            "POST",
+            "/vec/_search",
+            Some(query.as_bytes()),
+        );
+        assert_eq!(
+            u64::from(result.status),
+            case["status"].as_u64().unwrap(),
+            "{}",
+            result.text()
+        );
+    }
+    let after = get(&r, &path);
+    assert_eq!(after.status, 200, "{}", after.text());
+    let before = before.text();
+    let after = after.text();
+    // Other tests share the process counters. The counter unit test checks
+    // exact deltas using a fresh counter bank.
+    for (name, delta) in deltas {
+        let observed = number(&after, name)
+            .checked_sub(number(&before, name))
+            .expect("counters are monotonic");
+        assert!(observed >= delta.as_u64().unwrap(), "{name}");
+    }
+}
+
 // AC-3
 #[test]
-fn a_named_stat_answers_alone_an_unknown_one_is_400_and_another_node_is_404() {
+fn stats_selectors_filter_the_local_response_without_storage() {
     let r = rig(true);
-    let one = get(&r, "/_plugins/_knn/stats/hit_count");
-    assert_eq!(one.status, 200, "{}", one.text());
-    let v: serde_json::Value = serde_json::from_str(&one.text()).expect("json");
-    assert_eq!(v["nodes"][support::NODE].as_object().expect("obj").len(), 1);
-    assert_eq!(get(&r, "/_plugins/_knn/stats/nope").status, 400);
-    let local = get(&r, &format!("/_plugins/_knn/{}/stats", support::NODE));
-    assert_eq!(local.status, 200, "{}", local.text());
-    assert_eq!(get(&r, "/_plugins/_knn/other-node/stats").status, 404);
+    let before = r.store.store().meter().total();
+    let ask = |path: &str, status| {
+        let reply = get(&r, path);
+        assert_eq!(reply.status, status, "{path}: {}", reply.text());
+        serde_json::from_str::<serde_json::Value>(&reply.text()).expect("stats JSON")
+    };
+
+    let recording: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/stock-plugins/stats-selection-recording.json"
+    ))
+    .expect("stock recording");
+    assert_eq!(recording["opensearch"], "3.10.0");
+    assert_eq!(recording["knn"], "3.10.0.0");
+    for case in recording["cases"].as_array().expect("stock cases") {
+        let path = case["path"]
+            .as_str()
+            .unwrap()
+            .replace("{local_node}", support::NODE);
+        let status = u16::try_from(case["status"].as_u64().unwrap()).unwrap();
+        let mut expected = case["body"].clone();
+        if let Some(nodes) = expected
+            .get_mut("nodes")
+            .and_then(|value| value.as_object_mut())
+            && let Some(local) = nodes.remove("{local_node}")
+        {
+            nodes.insert(support::NODE.to_owned(), local);
+        }
+        assert_eq!(ask(&path, status), expected, "{path}");
+    }
+
+    let all = ask("/_plugins/_knn/stats/_all", 200);
+    assert_eq!(all["circuit_breaker_triggered"], false);
+    assert!(
+        all["nodes"][support::NODE]
+            .get("knn_query_requests")
+            .is_some()
+    );
+
+    let local = ask(
+        &format!(
+            "/_plugins/_knn/other-node,{}*/stats/hit_count",
+            support::NODE
+        ),
+        200,
+    );
+    assert_eq!(local["_nodes"]["successful"], 1);
+
+    let empty_nodes = ask("/_plugins/_knn/stats?nodeId=,,&stat=hit_count", 200);
+    assert_eq!(empty_nodes["_nodes"]["successful"], 1);
+    let invalid = ask("/_plugins/_knn/stats/_all%2Chit_count", 400);
+    assert_eq!(
+        invalid["error"]["reason"],
+        "Request /_plugins/_knn/stats/_all,hit_count contains _all and individual stats"
+    );
+    ask("/_plugins/_knn/_local/stats?node=other", 400);
+    assert_eq!(r.store.store().meter().total(), before);
 }
 
 // AC-4

@@ -73,10 +73,7 @@ fn resolved(features: Vec<Feature>) -> Arc<Resolved> {
         &names,
     )
     .expect("parses");
-    Arc::new(Resolved {
-        evaluator,
-        features,
-    })
+    Arc::new(Resolved::new(evaluator, features, None))
 }
 
 impl Models for Fixed {
@@ -97,7 +94,7 @@ impl Models for Fixed {
             "fs_bm25" => vec![feature("d", &[], r#"{"term":{"x0":"w1"}}"#)],
             _ => features(),
         };
-        Ok(Arc::new(FeatureSet { features }))
+        Ok(Arc::new(FeatureSet::new(features, None)))
     }
 
     fn max_window(&self) -> usize {

@@ -3,6 +3,9 @@
 #[path = "cluster_support/mod.rs"]
 mod cluster_support;
 
+#[path = "cluster_routes/describe.rs"]
+mod describe;
+
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};

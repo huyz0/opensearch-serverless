@@ -16,8 +16,34 @@ mod plan_tests;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+use plan::plan_excluding;
 pub use plan::{Member, Range, plan, plan_skipping, planned_bytes};
 pub use primed::Primed;
+
+/// Whether the reader stages native Disk HNSW inputs on this cache.
+pub fn stages_disk_hnsw(cache: &lucene_store::PageCache) -> bool {
+    cfg!(unix) && cache.has_disk() && (1..u64::MAX).contains(&cache.config().local_input_budget)
+}
+
+/// Open ranges for this cache, omitting native graph payloads when staging is enabled.
+pub fn plan_for_cache(
+    files: &crate::shard_files::ShardFiles,
+    cache: &lucene_store::PageCache,
+    resident: &dyn Fn(&str) -> bool,
+    config: &OpenPrefetch,
+) -> Vec<Range> {
+    let staged = stages_disk_hnsw(cache);
+    let page = u64::try_from(cache.config().page_size).unwrap_or(u64::MAX);
+    plan::plan_excluding(
+        files,
+        &|name| cache.is_pinned_name(name),
+        resident,
+        &|name| staged && (name.ends_with(".dhc") || name.ends_with(".dhn")),
+        page,
+        config,
+    )
+}
 
 /// How the open's files are prefetched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

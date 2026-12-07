@@ -8,15 +8,14 @@ use crate::support::{request, start};
 use oss_reader::ltr::models::install;
 
 fn search(body: &str) -> (u16, String) {
+    search_at("/compat-term/_search", body)
+}
+
+fn search_at(path: &str, body: &str) -> (u16, String) {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| install(Arc::new(Fake)));
     let node = start();
-    let r = request(
-        node.addr(),
-        "POST",
-        "/compat-term/_search",
-        Some(body.as_bytes()),
-    );
+    let r = request(node.addr(), "POST", path, Some(body.as_bytes()));
     (r.status, r.text())
 }
 
@@ -48,6 +47,57 @@ fn each_hit_carries_the_feature_values_in_set_order() {
     assert_eq!(count(&body, r#"{"name":"food"}"#), 4, "{body}");
     // the logging query adds nothing to a score
     assert_eq!(count(&body, r#""_score":0.0"#), 5, "{body}");
+    assert_eq!(count(&body, r#""matched_queries":["logged"]"#), 5, "{body}");
+}
+
+#[test]
+fn a_named_feature_set_reports_its_raw_score_including_zero_when_all_features_miss() {
+    let (status, body) = search_at(
+        "/compat-term/_search?include_named_queries_score=true",
+        &logged(r#"{"name":"log1","named_query":"logged"}"#),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        count(&body, r#""matched_queries":{"logged":5.0}"#),
+        3,
+        "{body}"
+    );
+    assert_eq!(
+        count(&body, r#""matched_queries":{"logged":3.0}"#),
+        1,
+        "{body}"
+    );
+    assert_eq!(
+        count(&body, r#""matched_queries":{"logged":0.0}"#),
+        1,
+        "{body}"
+    );
+}
+
+#[test]
+fn a_named_feature_set_is_logged_under_constant_score_with_an_empty_active_list() {
+    let (status, body) = search_at(
+        "/compat-term/_search?include_named_queries_score=true",
+        r#"{"query":{"constant_score":{"filter":{"sltr":{"_name":"logged","featureset":"fs","params":{"w":3},"active_features":[]}}}},"ext":{"ltr_log":{"log_specs":{"name":"training","named_query":"logged"}}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(count(&body, r#""_score":1.0"#), 5, "{body}");
+    assert_eq!(
+        count(&body, r#""matched_queries":{"logged":5.0}"#),
+        3,
+        "{body}"
+    );
+    assert_eq!(count(&body, r#"{"name":"food","value":3.0}"#), 1, "{body}");
+}
+
+#[test]
+fn a_feature_set_query_can_still_be_validated_without_resolving_the_store() {
+    let (status, body) = search_at(
+        "/compat-term/_validate/query",
+        r#"{"query":{"sltr":{"featureset":"fs","params":{"w":3}}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#""valid":true"#), "{body}");
 }
 
 #[test]

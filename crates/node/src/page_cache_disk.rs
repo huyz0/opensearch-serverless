@@ -46,10 +46,32 @@ pub(crate) fn build(
         })?);
         settings.disk_dir = Some(dir.clone());
         settings.disk_budget = *bytes;
+        settings.local_input_budget = config.disk_hnsw_spill_bytes;
         settings.eviction_chances = config.page_cache_eviction_chances;
     }
     set_resident_bound(config.resident_page_bytes, budget)?;
     let cache = PageCache::new(settings).map_err(|e| AssembleError::Memory(e.to_string()))?;
+    #[cfg(target_os = "linux")]
+    let cache = {
+        let mut cache = cache;
+        let budget = budget.clone();
+        cache.set_local_heap_admission(move |bytes| {
+            let bytes = usize::try_from(bytes)
+                .map_err(|e| lucene_store::Error::Io(std::io::Error::other(e)))?;
+            let hold = budget.try_reserve(Pool::OpenIndexes, bytes).map_err(|e| {
+                // ALLOC: one circuit-breaker message for the refused slice.
+                lucene_store::Error::local_input_shortfall(
+                    format!("exact scoring local input needs {bytes} B: {e:?}"),
+                    u64::try_from(e.in_use).unwrap_or(u64::MAX),
+                    u64::try_from(e.requested).unwrap_or(u64::MAX),
+                    u64::try_from(e.limit).unwrap_or(u64::MAX),
+                )
+            })?;
+            // ALLOC: a reservation guard for the local slice.
+            Ok(Box::new(hold))
+        });
+        cache
+    };
     Ok((Arc::new(cache), records))
 }
 

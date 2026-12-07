@@ -144,3 +144,21 @@ fn replayed_updates_and_deletes_leave_one_live_document_an_id_and_none_after_a_d
     s.refresh().expect("commits");
     assert_eq!(live_docs(&dir), 1, "the delete removed b's");
 }
+
+#[test]
+fn repeatedly_replaying_older_records_cannot_undo_an_expired_delete() {
+    let dir = ByteBuffersDirectory::new();
+    let mut engine = shard(&dir).with_gc_deletes(None);
+    let older = index("a", 1, 0, 2, 1);
+    assert!(engine.replay(&older).unwrap());
+    engine.refresh().unwrap();
+    assert!(
+        engine
+            .replay(&WalRecord::deletion("a".to_owned(), 1, 2, 2))
+            .unwrap()
+    );
+    assert!(!engine.replay(&older).unwrap());
+    engine.refresh().unwrap();
+    assert!(!engine.replay(&older).unwrap());
+    assert!(engine.get("a", true).unwrap().is_none());
+}

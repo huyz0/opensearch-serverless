@@ -216,6 +216,11 @@ pub(crate) fn top<S: BlobStore + 'static>(
     ),
     options: TopOptions,
 ) -> Result<Top, ShardError> {
+    if window == 0 && options.terminate_after > 0 {
+        return collect_top(
+            segments, shard, norms, query, sort, window, from, limit, after, options,
+        );
+    }
     if let Some(plan) = collapse {
         // ALLOC: the groups' hits, at most the window.
         return plan.collect(

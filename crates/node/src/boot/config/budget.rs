@@ -2,7 +2,7 @@
 
 use oss_mem::{BudgetConfig, ConfigError as BudgetError, Pool};
 
-use super::NodeConfig;
+use super::{NodeConfig, WRITE_BUFFER_PERCENT};
 
 /// What the `extensions` and `training` pools take from the page cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +63,7 @@ impl NodeConfig {
         BudgetConfig::new(self.memory_bytes)
             .with_pool(Pool::RequestBodies, share(20))?
             .with_pool(Pool::QueryExecution, share(15))?
-            .with_pool(Pool::WriteBuffers, share(15))?
+            .with_pool(Pool::WriteBuffers, share(WRITE_BUFFER_PERCENT))?
             .with_pool(Pool::PageCache, cache.saturating_sub(knn_models))?
             .with_pool(Pool::Training, training)?
             .with_pool(Pool::KnnModels, knn_models)?

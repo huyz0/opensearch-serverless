@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 blake2 = "0.10"
+self_cell = { workspace = true }
 smallvec = "1.16"
 oss-types = { workspace = true }
 oss-blob = { workspace = true }

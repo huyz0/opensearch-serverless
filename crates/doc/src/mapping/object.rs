@@ -101,6 +101,10 @@ impl Object {
         &self.children
     }
 
+    pub(super) fn children_mut(&mut self) -> &mut [(String, Mapper)] {
+        &mut self.children
+    }
+
     /// A child by simple name.
     pub fn child(&self, name: &str) -> Option<&Mapper> {
         let i = self

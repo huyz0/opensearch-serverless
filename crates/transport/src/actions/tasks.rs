@@ -4,11 +4,16 @@
 //! `GET /_tasks/{id}` that reaches another node is sent to the one the id
 //! names. The call is this project's own: no Java node sends or answers it.
 
+pub mod bulk_cancel;
+
 use crate::error::WireError;
 use crate::stream::{Input, Output};
 
 /// `internal:serverless/tasks/call`.
 pub const TASKS_ACTION: &str = "internal:serverless/tasks/call";
+
+/// Delete one retained task result with the same task-number and viewer encoding.
+pub const TASK_DELETE_RESULT_ACTION: &str = "internal:serverless/tasks/delete_result";
 
 /// The number a listing request carries; no task has it.
 pub const LIST: u64 = 0;
@@ -97,6 +102,39 @@ impl TaskRequest {
             number,
             actions,
             viewer,
+        })
+    }
+}
+
+/// Deletes a retained result over the separate signed transport action.
+pub struct DeleteTaskResultRequest {
+    /// The signed REST task number. Negative values can never name local work.
+    pub number: i64,
+    /// The identity vouchsafed by the sending node.
+    pub viewer: Option<String>,
+}
+
+impl DeleteTaskResultRequest {
+    /// Writes the signed number and optional viewer.
+    ///
+    /// # Errors
+    ///
+    /// The write limit was reached.
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        out.long(self.number)?;
+        out.optional_string(self.viewer.as_deref())
+    }
+
+    /// Reads the signed number and optional viewer.
+    ///
+    /// # Errors
+    ///
+    /// The input is truncated or the viewer is malformed.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        const WHAT: &str = "a task result deletion";
+        Ok(Self {
+            number: input.long(WHAT)?,
+            viewer: input.optional_string(WHAT)?,
         })
     }
 }

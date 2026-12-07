@@ -1,6 +1,7 @@
 //! The vector generator and the files of a vector index.
 
 use super::*;
+use lucene_store::{DataInput, SliceInput, codec_util};
 
 fn unit(n: u64) -> f32 {
     n as f32 / (1u64 << 24) as f32
@@ -109,21 +110,50 @@ fn segment(spec: Spec) -> (usize, String, usize) {
             .1
             .clone()
     };
-    // Every segment's `.si` holds its document count before three zero bytes
-    // and the 0xff of its (absent) sort.
     let count: usize = files
         .iter()
         .filter(|(n, _)| n.ends_with(".si"))
-        .map(|(_, si)| {
-            (0..=u8::MAX)
-                .find(|n| si.windows(8).any(|w| w == [0, 0, 0, *n, 0, 0, 0, 0xff]))
-                .map_or(0, usize::from)
-        })
+        .map(|(_, si)| document_count(si))
         .sum();
     let fnm = file(".fnm");
     // Every field's doc-values generation is written as -1 (eight 0xff bytes).
     let no_gen = fnm.windows(8).filter(|w| *w == [0xff; 8]).count();
     (count, String::from_utf8_lossy(&fnm).into_owned(), no_gen)
+}
+
+fn document_count(si: &[u8]) -> usize {
+    let mut input = SliceInput::new(si);
+    codec_util::check_header(&mut input, "Lucene90SegmentInfo", 0, 0).expect("segment header");
+    let mut id = [0; codec_util::ID_LENGTH];
+    input.read_bytes(&mut id).expect("segment id");
+    let info = lucene_index::segment_info::parse(si, &id).expect("valid segment info");
+    usize::try_from(info.doc_count).expect("non-negative document count")
+}
+
+#[test]
+fn a_checksum_that_contains_a_zero_count_does_not_replace_the_document_count() {
+    let info = lucene_index::segment_info::SegmentInfo {
+        id: [0; 16],
+        version: VERSION,
+        min_version: Some(VERSION),
+        doc_count: 30,
+        is_compound_file: false,
+        has_blocks: true,
+        // Fixed input makes the valid checksum start with 0xff.
+        diagnostics: vec![("nonce".to_owned(), "57".to_owned())],
+        files: Vec::new(),
+        attributes: Vec::new(),
+        index_sort: None,
+    };
+    let si = lucene_index::segment_info::write(&info, "");
+    let parsed = lucene_index::segment_info::parse(&si, &info.id).expect("valid checksum");
+    assert_eq!(parsed.doc_count, 30);
+    assert!(
+        si[si.len() - codec_util::FOOTER_LENGTH..]
+            .windows(8)
+            .any(|w| w == [0, 0, 0, 0, 0, 0, 0, 0xff])
+    );
+    assert_eq!(document_count(&si), 30);
 }
 
 /// Whether any file of `spec`'s index (uncompounded) ending in `ext` holds `needle`.

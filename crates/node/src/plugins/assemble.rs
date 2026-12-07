@@ -4,16 +4,18 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use oss_ext::host::Backend;
 use oss_ext::native::NativeInstance;
-use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
-use serde_json::{Value, json};
+use oss_rest::{Method, Request, Response, RestError, RouteError, RouteRegistration, Router};
 
 use super::builtin::Builtin;
+#[cfg(feature = "plugins-native")]
 use super::policy::PolicyTier;
-use super::registry::{Registry, State, Taken};
+#[cfg(feature = "writer")]
+use super::registry::State;
+use super::registry::{Registry, Taken};
+use super::status::Status;
 use super::{Dispatcher, Policy, mount};
 
 /// The status route's path.
@@ -28,76 +30,14 @@ pub enum InstallError {
     Route(RouteError),
 }
 
-fn tier_name(t: PolicyTier) -> &'static str {
-    match t {
-        PolicyTier::Native => "native",
-        PolicyTier::Wasm => "wasm",
-        PolicyTier::Grpc => "grpc",
-    }
-}
-
 /// The built-in plugins with a route served now, and how many each has.
-pub(super) fn served(routes: &[oss_rest::GatedRoute]) -> Vec<(&'static Builtin, usize)> {
+pub(super) fn served(routes: &[RouteRegistration]) -> Vec<(&'static Builtin, usize)> {
     super::builtin::present(
         routes
             .iter()
-            .filter(|(_, _, gate)| gate.as_ref().is_none_or(|g| g.load(Ordering::Relaxed)))
-            .map(|(_, pattern, _)| *pattern),
+            .filter(|route| route.live())
+            .filter_map(|route| route.owner),
     )
-}
-
-/// The status document: each plugin, whether it serves, why not, and its
-/// breaker, and what its event queue has delivered and dropped (null when it
-/// subscribed to no event). Answered from memory; it makes no store request.
-fn status(
-    builtins: &[(&'static Builtin, usize)],
-    registry: &Registry,
-    events: &Dispatcher,
-) -> Value {
-    // A built-in plugin is served by its own handlers: no breaker, no event
-    // queue, no metering of the plugin system's.
-    let built: Vec<Value> = builtins
-        .iter()
-        .map(|(b, routes)| {
-            json!({
-                "id": b.id,
-                "tier": "builtin",
-                "state": "ready",
-                "reason": null,
-                "breaker": null,
-                "events": null,
-                "host_allocs": null,
-                "unmetered": null,
-                "routes": routes,
-            })
-        })
-        .collect(); // ALLOC: one entry per built-in plugin.
-    let plugins: Vec<Value> = built
-        .into_iter()
-        .chain(registry.plugins().iter().map(|p| plugin_status(p, events)))
-        .collect();
-    json!({ "plugins": plugins })
-}
-
-fn plugin_status(p: &super::registry::Plugin, events: &Dispatcher) -> Value {
-    let (state, reason) = match p.state() {
-        State::Ready => ("ready", None),
-        State::Refused(why) => ("refused", Some(why.as_str())),
-    };
-    let metering = p.instance().and_then(|i| i.metering());
-    let counts = events
-        .counts(p.id())
-        .map(|c| json!({ "delivered": c.delivered, "dropped": c.dropped }));
-    json!({
-        "id": p.id(),
-        "tier": tier_name(p.entry().tier),
-        "state": state,
-        "reason": reason,
-        "breaker": format!("{:?}", p.guard().state()).to_ascii_lowercase(),
-        "events": counts,
-        "host_allocs": metering.map(|m| m.host_allocs),
-        "unmetered": metering.map(|m| m.unmetered),
-    })
 }
 
 /// Reads `policy_text`, loads the plugins it names from `linked`, and mounts
@@ -122,17 +62,30 @@ pub fn install(
     };
     // Every built-in route stays taken whatever its switch says: it is
     // registered, and the switch can turn it on while the node runs.
-    let routes = router.gated_routes();
+    let routes: Vec<_> = router.registrations().collect();
+    // The membership-backed handlers only mount on writer builds.
+    #[cfg(feature = "writer")]
+    let late_get_routes = [crate::nodes_route::dangling::PATH]
+        .into_iter()
+        .chain(crate::nodes_route::LATE_METRIC_ROUTES.iter().copied());
+    #[cfg(not(feature = "writer"))]
+    let late_get_routes = std::iter::empty::<&str>();
     let builtin: Vec<Taken> = routes
         .iter()
-        .map(|(method, pattern, _)| Taken {
-            method: method.map(|m| m.as_str().to_owned()),
-            pattern: (*pattern).to_owned(),
-            holder: super::builtin::holder(pattern).map_or_else(
+        .map(|route| Taken {
+            method: route.method.map(|m| m.as_str().to_owned()),
+            pattern: route.pattern.to_owned(),
+            holder: route.owner.map_or_else(
                 || "a built-in route".to_owned(),
-                |b| format!("the built-in plugin {}", b.id),
+                |owner| format!("the built-in plugin {owner}"),
             ),
         })
+        .chain(late_get_routes.map(|path| Taken {
+            // ALLOC: one startup reservation for each late built-in route.
+            method: Some(Method::Get.as_str().to_owned()),
+            pattern: path.to_owned(),
+            holder: "a built-in route".to_owned(),
+        }))
         .collect();
     let reserved: Vec<&str> = super::builtin::BUILTINS.iter().map(|b| b.id).collect();
     let registry = Arc::new(Registry::load_beside(
@@ -143,21 +96,14 @@ pub fn install(
     let events = Arc::new(Dispatcher::start(&registry, now));
     bus.set(Arc::clone(&events) as Arc<dyn crate::lifecycle_bus::Events>);
     bus.publish("node.started", "", "", now());
-    let seen = Arc::clone(&registry);
-    let lanes = Arc::clone(&events);
+    let status = Status::new(&registry);
     router
         .route(
             Method::Get,
             STATUS_PATH,
             &[],
             move |_: &mut Request<'_>, resp: &mut Response<'_>| -> Result<(), RestError> {
-                resp.send(
-                    200,
-                    JSON,
-                    status(&served(&routes), &seen, &lanes)
-                        .to_string()
-                        .as_bytes(),
-                )
+                status.send(resp, &served(&routes), &events)
             },
         )
         .map_err(InstallError::Route)

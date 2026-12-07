@@ -84,28 +84,47 @@ impl Routes for Local {
 pub(crate) struct Matches {
     pub(crate) hits: Mutex<Vec<Hit>>,
     pub(crate) queries: Mutex<Vec<String>>,
-    /// While true the search waits, holding a walk where a test can see it.
-    gate: Mutex<bool>,
+    gate: Mutex<MatchGate>,
     opened: Condvar,
+}
+
+#[derive(Default)]
+struct MatchGate {
+    closed: bool,
+    entered: bool,
 }
 
 impl Matches {
     /// Holds every walk at its first search until [`Matches::open`].
     pub(crate) fn close(&self) {
-        *self.gate.lock().unwrap() = true;
+        *self.gate.lock().unwrap() = MatchGate {
+            closed: true,
+            entered: false,
+        };
     }
 
     /// Lets the held walks go.
     pub(crate) fn open(&self) {
-        *self.gate.lock().unwrap() = false;
+        self.gate.lock().unwrap().closed = false;
         self.opened.notify_all();
+    }
+
+    /// Whether a walk entered the closed gate before the deadline.
+    pub(crate) fn wait_until_entered(&self, timeout: Duration) -> bool {
+        let (gate, _) = self
+            .opened
+            .wait_timeout_while(self.gate.lock().unwrap(), timeout, |gate| !gate.entered)
+            .unwrap();
+        gate.closed && gate.entered
     }
 }
 
 impl ShardMatches for Matches {
     fn newest(&self, _: &str, _: u32, query: &str) -> Result<Option<i64>, RestError> {
         let mut closed = self.gate.lock().unwrap();
-        while *closed {
+        closed.entered = true;
+        self.opened.notify_all();
+        while closed.closed {
             closed = self.opened.wait(closed).unwrap();
         }
         drop(closed);

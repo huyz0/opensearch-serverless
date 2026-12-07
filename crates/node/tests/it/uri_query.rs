@@ -1,6 +1,6 @@
 //! docs/specs/uri-query: the `q` URL parameter on `_search` and `_count`.
 
-use crate::support::{Node, request, start};
+use crate::support::{Node, request, request_with, start};
 #[cfg(feature = "coordinator")]
 use crate::support::{put_shard_copy, put_variant};
 
@@ -89,14 +89,129 @@ fn a_count_with_q_counts_that_query() {
     let (status, text) = search(&node, "/compat-term/_count?q=title:brown", None);
     assert_eq!(status, 200, "{text}");
     assert_eq!(count_of(&text), want);
+    let (status, text) = search(&node, "/compat-term/_count?q=title:brown", Some(""));
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(count_of(&text), want);
     let (status, text) = search(
         &node,
-        "/compat-term/_count?q=title:brown",
-        Some(r#"{"query":{"match_all":{}}}"#),
+        "/compat-term/_count",
+        Some(r#"{"query":{"query_string":{"query":"title:brown"}}}"#),
     );
     assert_eq!(status, 200, "{text}");
-    let (_, all) = search(&node, "/compat-term/_count", None);
-    assert_eq!(count_of(&text), count_of(&all), "a body query wins over q");
+    assert_eq!(count_of(&text), want);
+}
+
+#[test]
+fn a_count_rejects_the_url_query_family_when_the_body_supplies_the_query() {
+    let node = start();
+    for (method, path, body, reason) in [
+        (
+            "GET",
+            "/compat-term/_count?q=title:brown",
+            "{}",
+            "request [/compat-term/_count] contains unrecognized parameter: [q]",
+        ),
+        (
+            "POST",
+            "/compat%2Dterm/_count?q=title:brown&lenient=true&df=title",
+            r#"{"query":{"match_all":{}}}"#,
+            "request [/compat-term/_count] contains unrecognized parameters: [df], [lenient], [q]",
+        ),
+        (
+            "POST",
+            "/compat-term/_count?analyzer=standard&analyze_wildcard=true&default_operator=and",
+            " ",
+            "request [/compat-term/_count] contains unrecognized parameters: [analyze_wildcard], [analyzer], [default_operator]",
+        ),
+    ] {
+        let reply = request(node.addr(), method, path, Some(body.as_bytes()));
+        assert_eq!(reply.status, 400, "{}", reply.text());
+        let error: serde_json::Value = serde_json::from_slice(&reply.body).expect("JSON");
+        assert_eq!(error["error"]["type"], "illegal_argument_exception");
+        assert_eq!(error["error"]["reason"], reason);
+    }
+}
+
+#[test]
+fn a_count_rejects_a_url_query_companion_without_q() {
+    let node = start();
+    let (status, text) = search(&node, "/compat-term/_count?df=title", None);
+    assert_eq!(status, 400, "{text}");
+    let error: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(error["error"]["type"], "illegal_argument_exception");
+    assert_eq!(
+        error["error"]["reason"],
+        "request [/compat-term/_count] contains unrecognized parameter: [df]"
+    );
+}
+
+#[test]
+fn a_count_reports_unknown_and_unconsumed_parameters_together() {
+    let node = start();
+    let (status, text) = search(&node, "/compat-term/_count?q=x&zzz=1", Some("{}"));
+    assert_eq!(status, 400, "{text}");
+    let error: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(
+        error["error"]["reason"],
+        "request [/compat-term/_count] contains unrecognized parameters: [q], [zzz]"
+    );
+}
+
+#[test]
+fn a_count_distinguishes_an_empty_chunked_body_from_a_json_object() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let node = start();
+    for (chunks, status) in [("0\r\n\r\n", "200"), ("2\r\n{}\r\n0\r\n\r\n", "400")] {
+        let mut stream = TcpStream::connect(node.addr()).expect("connects");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("read timeout");
+        stream
+            .write_all(
+                format!(
+                    "POST /compat-term/_count?q=title:brown HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{chunks}"
+                )
+                .as_bytes(),
+            )
+            .expect("writes the chunked request");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).expect("reads reply");
+        let (head, body) = response.split_once("\r\n\r\n").expect("HTTP response");
+        assert_eq!(
+            head.lines().next().and_then(|line| line.split(' ').nth(1)),
+            Some(status),
+            "{response}"
+        );
+        if status == "400" {
+            assert!(body.contains("unrecognized parameter: [q]"), "{body}");
+        }
+    }
+}
+
+#[test]
+fn a_count_uses_the_inflated_body_to_detect_request_content() {
+    let node = start();
+    let empty: &[u8] =
+        b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    let object: &[u8] =
+        b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xab\xae\x05\x00\x43\xbf\xa6\xa3\x02\x00\x00\x00";
+    for (body, status) in [(empty, 200), (object, 400)] {
+        let reply = request_with(
+            node.addr(),
+            "POST",
+            "/compat-term/_count?q=title:brown",
+            Some(body),
+            None,
+            &[("Content-Encoding", "gzip")],
+        );
+        assert_eq!(reply.status, status, "{}", reply.text());
+        if status == 400 {
+            assert!(reply.text().contains("unrecognized parameter: [q]"));
+        }
+    }
 }
 
 // AC-5

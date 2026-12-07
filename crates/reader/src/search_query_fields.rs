@@ -8,6 +8,9 @@ pub(crate) fn has_points(query: &BooleanQuery) -> bool {
     fn walk(c: &Clause) -> bool {
         match c {
             // A knn query's answer is fixed documents, not points.
+            Clause::Extended(e) if let ExtendedQuery::Function(q) = &**e => {
+                q.value_source().queries().into_iter().any(walk)
+            }
             Clause::Extended(e) => !matches!(**e, ExtendedQuery::DocAndScore(_)),
             Clause::Boolean(b) => has_points(b),
             Clause::Boost(b) => walk(&b.inner),
@@ -86,6 +89,11 @@ pub(crate) fn scored_fields(query: &BooleanQuery) -> Vec<String> {
             Clause::Extended(e) => {
                 match &**e {
                     ExtendedQuery::FunctionScore(q) => walk(q.wrapped_query(), out),
+                    ExtendedQuery::Function(q) => {
+                        for feature in q.value_source().queries() {
+                            walk(feature, out);
+                        }
+                    }
                     // Its expansion is a multi-phrase over the same field.
                     ExtendedQuery::MultiPhrasePrefix(q) if !out.contains(&q.field) => {
                         // ALLOC: one name a scored field, at most the query's terms.

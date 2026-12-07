@@ -7,7 +7,7 @@
 //! the index, which returns their `open_indexes` charge; the next search
 //! opens afresh.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use oss_blob::BlobStore;
 use oss_reader::knn::stats;
@@ -18,10 +18,12 @@ use super::{SearchService, open_shard::set_key, send};
 
 /// The parameters these routes take.
 const PARAMS: &[&str] = &["timeout"];
+const STATS_PARAMS: &[&str] = &["timeout", "nodeId", "stat"];
+const CLUSTER_STATS: &[&str] = &["circuit_breaker_triggered", "model_index_status"];
 
 /// The stats a request may name, each with the value of a node that keeps no
 /// native graph cache: the Lucene engine's graphs live in the segment files.
-fn node_stats(node: &stats::Snapshot) -> Map<String, Value> {
+fn node_stats(node: &stats::QueryCounts) -> Map<String, Value> {
     let mut m = Map::new();
     let mut put = |name: &str, v: Value| {
         m.insert(name.to_owned(), v);
@@ -30,8 +32,8 @@ fn node_stats(node: &stats::Snapshot) -> Map<String, Value> {
         "eviction_count",
         "miss_count",
         "graph_memory_usage",
-        "graph_memory_usage_percentage",
         "graph_index_requests",
+        "graph_index_errors",
         "graph_query_requests",
         "graph_query_errors",
         "hit_count",
@@ -45,66 +47,127 @@ fn node_stats(node: &stats::Snapshot) -> Map<String, Value> {
         "training_requests",
         "training_errors",
         "training_memory_usage",
-        "training_memory_usage_percentage",
     ] {
         put(zero, json!(0));
     }
     put("cache_capacity_reached", json!(false));
+    put("graph_memory_usage_percentage", json!(0.0));
+    put("training_memory_usage_percentage", json!(0.0));
     put("indexing_from_model_degraded", json!(false));
     put("indices_in_cache", json!({}));
     put("faiss_initialized", json!(false));
     put("nmslib_initialized", json!(false));
-    put("lucene_initialized", json!(node.queries > 0));
-    put("knn_query_requests", json!(node.queries));
-    put("knn_query_with_filter_requests", json!(node.filtered));
+    put(
+        "lucene_initialized",
+        json!(
+            node.top_k.queries > 0 || node.min_score.queries > 0 || node.max_distance.queries > 0
+        ),
+    );
+    for (name, filtered, counts) in [
+        (
+            "knn_query_requests",
+            "knn_query_with_filter_requests",
+            node.top_k,
+        ),
+        (
+            "min_score_query_requests",
+            "min_score_query_with_filter_requests",
+            node.min_score,
+        ),
+        (
+            "max_distance_query_requests",
+            "max_distance_query_with_filter_requests",
+            node.max_distance,
+        ),
+    ] {
+        put(name, json!(counts.queries));
+        put(filtered, json!(counts.filtered));
+    }
     m
 }
 
-impl<S: BlobStore + 'static> SearchService<S> {
-    /// `GET /_plugins/_knn[/{node}]/stats[/{stat}]`.
-    fn knn_stats(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        if let Some(node) = req.path_param("node")
-            && !matches!(&*node, "_local" | "_all")
-            && node != self.node_id
-        {
-            return Err(RestError::exception(
-                404,
-                oss_rest::Exception::new(
-                    "failed_node_exception",
-                    // ALLOC: error path; one message.
-                    format!("Failed node [{node}]"),
-                ),
-            ));
-        }
-        let mut stats = node_stats(&stats::snapshot());
-        if let Some(stat) = req.path_param("stat") {
-            let Some(value) = stats.remove(&*stat) else {
-                if matches!(&*stat, "circuit_breaker_triggered" | "model_index_status") {
-                    return self.knn_stat_body(resp, Map::new());
-                }
-                return Err(RestError::illegal_argument(format!(
-                    "Request contains unrecognized stat: [{stat}]"
-                )));
-            };
-            let mut only = Map::new();
-            only.insert(stat.into_owned(), value);
-            return self.knn_stat_body(resp, only);
-        }
-        self.knn_stat_body(resp, stats)
-    }
+fn selectors(raw: &str) -> impl Iterator<Item = &str> + Clone {
+    raw.trim_end_matches(',').split_terminator(',')
+}
 
-    fn knn_stat_body(
-        &self,
-        resp: &mut Response<'_>,
-        node: Map<String, Value>,
-    ) -> Result<(), RestError> {
-        let body = json!({
-            "_nodes": {"total": 1, "successful": 1, "failed": 0},
+fn matches_node(pattern: &str, name: &str) -> bool {
+    let Some((prefix, rest)) = pattern.split_once('*') else {
+        return pattern == name;
+    };
+    let (middle, suffix) = rest.rsplit_once('*').unwrap_or(("", rest));
+    let Some(mut remaining) = name
+        .strip_prefix(prefix)
+        .and_then(|name| name.strip_suffix(suffix))
+    else {
+        return false;
+    };
+    for part in middle.split('*') {
+        let Some((_, tail)) = remaining.split_once(part) else {
+            return false;
+        };
+        remaining = tail;
+    }
+    true
+}
+
+impl<S: BlobStore + 'static> SearchService<S> {
+    /// `GET /_plugins/_knn[/{nodeId}]/stats[/{stat}]`.
+    fn knn_stats(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let stat = req.path_param("stat").or_else(|| req.param("stat"));
+        let stat = stat.as_deref().unwrap_or("");
+        let names = selectors(stat);
+        let all = stat.is_empty()
+            || (names.clone().next().is_some() && names.clone().all(|name| name == "_all"));
+        let mut stats = node_stats(&stats::by_mode());
+        if !all {
+            if names.clone().any(|name| name == "_all") {
+                let path = oss_rest::decode_component(req.raw_path(), false)?;
+                // ALLOC: error path; one message bounded by the request path.
+                return Err(RestError::illegal_argument(format!(
+                    "Request {path} contains _all and individual stats"
+                )));
+            }
+            let known = |name: &str| stats.contains_key(name) || CLUSTER_STATS.contains(&name);
+            if names.clone().any(|name| !known(name)) {
+                req.body().reserve(stat.len().saturating_mul(64))?;
+                // ALLOC: one borrowed entry per invalid selector, reserved above.
+                let invalid: BTreeSet<_> = names.clone().filter(|name| !known(name)).collect();
+                // ALLOC: at most one entry per supported node or cluster stat.
+                let valid: Vec<_> = stats
+                    .keys()
+                    .map(String::as_str)
+                    .chain(CLUSTER_STATS.iter().copied())
+                    .filter(|candidate| names.clone().any(|name| name == *candidate))
+                    .collect();
+                let path = oss_rest::decode_component(req.raw_path(), false)?;
+                return Err(oss_rest::unrecognized_names(
+                    &path,
+                    "stat",
+                    &invalid,
+                    valid.iter().copied(),
+                ));
+            }
+        }
+        let selected = |name: &str| all || names.clone().any(|stat| stat == name);
+        stats.retain(|name, _| selected(name));
+        let node = req.path_param("nodeId").or_else(|| req.param("nodeId"));
+        let node = node.as_deref().unwrap_or("");
+        let local = node.trim_end_matches(',').is_empty()
+            || selectors(node)
+                .any(|name| matches!(name, "_local" | "_all") || matches_node(name, &self.node_id));
+        let count = usize::from(local);
+        // ALLOC: one response with a fixed set of stats and at most one node.
+        let mut body = json!({
+            "_nodes": {"total": count, "successful": count, "failed": 0},
             "cluster_name": "opensearch",
-            "circuit_breaker_triggered": false,
-            "model_index_status": null,
-            "nodes": { self.node_id.as_str(): node },
+            "nodes": if local { json!({ self.node_id.as_str(): stats }) } else { json!({}) },
         });
+        if selected("circuit_breaker_triggered") {
+            body["circuit_breaker_triggered"] = json!(false);
+        }
+        if selected("model_index_status") {
+            body["model_index_status"] = Value::Null;
+        }
         resp.send(200, JSON, body.to_string().as_bytes())
     }
 
@@ -181,41 +244,42 @@ pub fn routes<S: BlobStore + 'static>(
     router: Router,
     service: &Arc<SearchService<S>>,
 ) -> Result<Router, RouteError> {
-    let mut router = router;
-    for path in [
-        "/_plugins/_knn/stats",
-        "/_plugins/_knn/stats/{stat}",
-        "/_plugins/_knn/{node}/stats",
-        "/_plugins/_knn/{node}/stats/{stat}",
-    ] {
-        let service = Arc::clone(service);
-        router = router.route(
-            Method::Get,
-            path,
-            PARAMS,
-            move |q: &mut Request<'_>, r: &mut Response<'_>| service.knn_stats(q, r),
-        )?;
-    }
-    let warm = Arc::clone(service);
-    let clear = Arc::clone(service);
-    let clear_post = Arc::clone(service);
-    router
-        .route(
-            Method::Get,
-            "/_plugins/_knn/warmup/{index}",
-            PARAMS,
-            move |q: &mut Request<'_>, r: &mut Response<'_>| warm.knn_warmup(q, r),
-        )?
-        .route(
-            Method::Post,
-            "/_plugins/_knn/clear_cache/{index}",
-            PARAMS,
-            move |q: &mut Request<'_>, r: &mut Response<'_>| clear_post.knn_clear(q, r),
-        )?
-        .route(
-            Method::Get,
-            "/_plugins/_knn/clear_cache/{index}",
-            PARAMS,
-            move |q: &mut Request<'_>, r: &mut Response<'_>| clear.knn_clear(q, r),
-        )
+    router.mount_for("knn", |mut router| {
+        for path in [
+            "/_plugins/_knn/stats",
+            "/_plugins/_knn/stats/{stat}",
+            "/_plugins/_knn/{nodeId}/stats",
+            "/_plugins/_knn/{nodeId}/stats/{stat}",
+        ] {
+            let service = Arc::clone(service);
+            router = router.route(
+                Method::Get,
+                path,
+                STATS_PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| service.knn_stats(q, r),
+            )?;
+        }
+        let warm = Arc::clone(service);
+        let clear = Arc::clone(service);
+        let clear_post = Arc::clone(service);
+        router
+            .route(
+                Method::Get,
+                "/_plugins/_knn/warmup/{index}",
+                PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| warm.knn_warmup(q, r),
+            )?
+            .route(
+                Method::Post,
+                "/_plugins/_knn/clear_cache/{index}",
+                PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| clear_post.knn_clear(q, r),
+            )?
+            .route(
+                Method::Get,
+                "/_plugins/_knn/clear_cache/{index}",
+                PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| clear.knn_clear(q, r),
+            )
+    })
 }

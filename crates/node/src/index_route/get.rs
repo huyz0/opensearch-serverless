@@ -140,6 +140,7 @@ pub(crate) fn settings_of(
         // ALLOC: the stored settings, bounded by the descriptor.
         let mut held = Vec::new();
         flat_members(&top, "", &mut held);
+        let mut inferred_routing = false;
         for (key, value) in held {
             let key = if key.starts_with("index.") {
                 key
@@ -147,7 +148,14 @@ pub(crate) fn settings_of(
                 // ALLOC: one key, bounded by the descriptor.
                 format!("index.{key}")
             };
-            out.insert(key, text_of(&value));
+            if key == oss_format::SHARED_ROUTING_SHARDS {
+                inferred_routing = true;
+            } else {
+                out.insert(key, text_of(&value));
+            }
+        }
+        if inferred_routing {
+            out.remove(oss_format::ROUTING_SHARDS);
         }
     }
     Ok(out)
@@ -337,6 +345,7 @@ pub(super) fn routes(router: Router, service: &Arc<IndexService>) -> Result<Rout
         ("/{index}", View::Full),
         ("/{index}/_settings", View::Settings),
         ("/{index}/_settings/{name}", View::Settings),
+        ("/{index}/_setting/{name}", View::Settings),
     ] {
         let read = Arc::clone(service);
         router = router.route(

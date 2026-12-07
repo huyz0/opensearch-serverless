@@ -5,6 +5,7 @@
 //! `revoke`, `enrol`, `release`, `read`, `enrolledIds`, `forgetNodeLog`,
 //! `selfLeaseValidAt`, `selfLeaseLapsedAt`, `current`).
 
+mod count;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,6 +16,8 @@ use oss_format::{
     MAX_LEASE_BYTES, MAX_NODE_ID_BYTES, NodeLease, decode_members, encode_members, java_order,
     lease_digest_key, lease_key, members_index_key,
 };
+
+mod view;
 
 use super::refresh::View;
 use super::{
@@ -450,23 +453,6 @@ impl Membership {
     pub fn own(&self) -> Option<NodeLease> {
         lock(&self.own_lease).clone()
     }
-
-    /// The members as last refreshed, and this node itself while its own
-    /// lease is unexpired, even before a refresh has seen it.
-    pub fn current(&self) -> Arc<[NodeLease]> {
-        let seen = Arc::clone(&lock(&self.observed));
-        let own = lock(&self.own_lease);
-        match own.as_ref() {
-            Some(own)
-                if !own.is_expired_at(self.clock.now_millis())
-                    && !seen.iter().any(|m| m.node_id == own.node_id) =>
-            {
-                // ALLOC: the members and this node, once a call that adds it.
-                seen.iter().cloned().chain([own.clone()]).collect()
-            }
-            _ => seen,
-        }
-    }
 }
 
 /// A few to a few tens of milliseconds, growing with the attempt, so
@@ -477,7 +463,6 @@ fn jitter(attempt: u32) -> Duration {
     let random = std::collections::hash_map::RandomState::new().hash_one(attempt);
     Duration::from_millis(1u64.saturating_add(random.checked_rem(upper).unwrap_or(0)))
 }
-
 #[cfg(test)]
 mod tests {
     use super::jitter;

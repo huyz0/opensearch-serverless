@@ -63,8 +63,8 @@ use crate::writer::{
 };
 use crate::{handlers::Registry, health_route::StoreHealth, index_cache::IndexCache};
 
-pub use config::commits::Logged;
-pub use config::{MIN_MEMORY_BYTES, NodeConfig, StoreChoice};
+pub(crate) use config::WRITE_BUFFER_PERCENT;
+pub use config::{MIN_MEMORY_BYTES, NodeConfig, StoreChoice, commits::Logged};
 pub use error::BootError;
 use pack_collect::collect_packs;
 use renew::{Cadence, Renewal};

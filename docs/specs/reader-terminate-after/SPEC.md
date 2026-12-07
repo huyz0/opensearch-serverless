@@ -12,7 +12,9 @@ Parity task R10.4 (search features); invariant I-13. The search body's `terminat
 - the shard's `terminated_early` is true when a match past the `n`th, or a segment after the one holding it, ended the collection;
 - the response writes `"terminated_early":<bool>` right after `"timed_out"`, on one shard and, as the OR of the shards' flags, over several (`SearchPhaseController`); it is absent when the key was not asked.
 
-Refused (400, "[terminate_after] with ... is not supported by this node yet"): a `size` of 0 (its count is `Weight.count` per segment, a different collector), `min_score`, `track_scores`, any sort, `search_after`, aggregations, a `track_total_hits` below `n`, and a query with nothing to score (a filter-only bool, a lone `constant_score` or `match_all`), which Lucene collects in ranges and cuts elsewhere.
+Refused (400, "[terminate_after] with ... is not supported by this node yet"): `min_score` with a positive result window, `track_scores`, any sort, `search_after`, aggregations, a `track_total_hits` below `n`, and a query with nothing to score when hits were requested (a filter-only bool, a lone `constant_score` or `match_all`), which Lucene collects in ranges and cuts elsewhere.
+
+With `size:0` and `terminate_after`, the search collector follows OpenSearch cutoff behavior at segment boundaries. It can count whole segments from supported query weights without fetching any documents. With `min_score` it counts matches after score filtering. [Zero-window cutoff specification](../zero-window-search-cutoff/SPEC.md).
 
 ## Acceptance criteria
 

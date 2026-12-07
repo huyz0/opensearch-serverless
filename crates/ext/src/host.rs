@@ -114,6 +114,12 @@ pub struct Who<'a> {
 
 /// The node's side: does what an operation names, for `who`.
 pub trait Backend: Send + Sync {
+    /// Whether this backend implements a capability. This is queried during
+    /// registration and must perform no I/O. Calls still require a grant and a budget.
+    fn supports(&self, _capability: &Capability) -> bool {
+        false
+    }
+
     /// Runs `op` with `input`. The caller has already judged the grant and
     /// the budget.
     ///

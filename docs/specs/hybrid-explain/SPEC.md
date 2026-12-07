@@ -15,3 +15,9 @@ With `explain` on, stock's normalised `_score` differs from its own plain one in
 - AC-1: each hit carries "combined score of:" with one detail a sub-query, the root's value the best of them, and no hit is explained without `explain`.
 - AC-2: an explain over a sub-query this node cannot explain as stock does is refused by name with 501.
 - AC-3: an `explain` adds no object-store request to a cold search.
+- AC-4: A hybrid explain with a reachable k-NN sub-query returns the existing
+  typed 501 before ANN preparation. When vectors are still cold on an open
+  shard, the refusal changes neither k-NN counters nor metered operations or
+  bytes. A subsequent valid query can still warm and search those vectors.
+  The refusal can precede vector mapping errors for a parsed query, such
+  as a vector whose dimension does not match the field.

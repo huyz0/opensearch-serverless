@@ -23,7 +23,7 @@ impl Geometry {
             Geometry::MultiLine(v) => v.iter().try_for_each(|l| line(l, f)),
             Geometry::Polygon(p) => polygon_z(p, f),
             Geometry::MultiPolygon(v) => v.iter().try_for_each(|p| polygon_z(p, f)),
-            Geometry::Collection(v) => v.iter().try_for_each(|g| g.each_z(f)),
+            Geometry::Collection(_) => self.try_for_each_leaf(|g| g.each_z(f)),
         }
     }
 }

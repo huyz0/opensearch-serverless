@@ -1,11 +1,16 @@
 //! docs/specs/alias-routes: add, remove and read the aliases of named indices.
 
+#[path = "alias_route/head_selectors.rs"]
+mod head_selectors;
+
 use crate::support;
 
+use std::borrow::Cow;
 use std::net::TcpListener;
 use std::sync::Arc;
 
 use oss_blob::{BlobStore, Emulator, S3Op};
+use oss_format::IndexRecord;
 use oss_mem::MemoryBudget;
 use oss_meta::{DeleteMode, DescriptorStore, PitClock};
 use oss_node::alias_route::{AliasService, routes};
@@ -22,6 +27,10 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_with_alias_buffer(BUF, MemoryBudget::new(&support::budget_config()))
+}
+
+fn rig_with_alias_buffer(alias_bytes: usize, budget: MemoryBudget) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let clock: PitClock = Arc::new(|| 1_234_567);
     let descriptors = || {
@@ -33,11 +42,10 @@ fn rig() -> Rig {
         .expect("names")
     };
     let indices = Arc::new(IndexService::new(descriptors(), Arc::clone(&clock), BUF));
-    let aliases = Arc::new(AliasService::new(descriptors(), clock, BUF, TTL));
+    let aliases = Arc::new(AliasService::new(descriptors(), clock, alias_bytes, TTL));
     let router = index_routes(Router::new(), indices).expect("routes");
     let router = routes(router, Arc::clone(&aliases)).expect("routes");
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-    let budget = MemoryBudget::new(&support::budget_config());
     let server =
         Server::start(listener, support::server_config(), router, &budget).expect("starts");
     let r = Rig {
@@ -68,7 +76,50 @@ fn members(r: &Rig, alias: &str) -> serde_json::Value {
     serde_json::from_str(&reply.text()).expect("json")
 }
 
+#[test]
+fn plural_alias_mutations_match_singular_responses_and_store_costs() {
+    let mutate = |segment: &str| {
+        let r = rig();
+        let path = format!("/a/{segment}/sample");
+        let mut costs = Vec::new();
+        for (method, body) in [
+            ("PUT", None),
+            ("POST", Some(r#"{"is_write_index":true}"#)),
+            ("DELETE", None),
+        ] {
+            let before = S3Op::ALL.map(|op| r.store.meter().count(op));
+            let reply = call(&r, method, &path, body);
+            assert_eq!(
+                (reply.status, reply.text().as_str()),
+                (200, ACK),
+                "{method} {path}"
+            );
+            let after = S3Op::ALL.map(|op| r.store.meter().count(op));
+            costs.push(
+                after
+                    .into_iter()
+                    .zip(before)
+                    .map(|(a, b)| a - b)
+                    .collect::<Vec<_>>(),
+            );
+            assert_eq!(r.store.meter().count(S3Op::List), 0);
+            if method == "POST" {
+                assert_eq!(
+                    members(&r, "sample"),
+                    serde_json::json!({"a": {"aliases": {"sample": {"is_write_index": true}}}}),
+                );
+            }
+        }
+        assert_eq!(call(&r, "GET", "/_alias/sample", None).status, 404);
+        costs
+    };
+    assert_eq!(mutate("_aliases"), mutate("_alias"));
+}
+
 // AC-1
+#[path = "alias_route/write_identifiers.rs"]
+mod write_identifiers;
+
 #[test]
 fn an_add_creates_the_alias_and_it_reads_back() {
     let r = rig();
@@ -175,6 +226,79 @@ fn an_index_reads_its_own_aliases() {
     assert_eq!(got, serde_json::json!({"a": {"aliases": {"two": {}}}}));
     assert_eq!(call(&r, "GET", "/c/_alias/two", None).status, 404);
     assert_eq!(call(&r, "GET", "/nope/_alias", None).status, 404);
+}
+
+#[test]
+fn index_scoped_alias_head_checks_status_body_and_store_cost() {
+    let r = rig();
+    assert_eq!(call(&r, "PUT", "/a/_alias/live", None).status, 200);
+    assert_eq!(call(&r, "PUT", "/b/_alias/other", None).status, 200);
+    let descriptors = DescriptorStore::new(
+        Arc::clone(&r.store) as Arc<dyn BlobStore>,
+        "",
+        DeleteMode::Conditional,
+    )
+    .expect("names");
+    let mut stale = IndexRecord::new("stale", "stale-uuid", 1);
+    stale.aliased_by.push(Cow::Borrowed("other"));
+    descriptors
+        .create(&stale, 1, &mut vec![0; BUF])
+        .expect("index with a stale alias hint");
+    let meter = r.store.meter();
+
+    for (path, status, gets) in [
+        ("/a/_alias/live?local=true", 200, 2),
+        ("/c/_alias/live", 404, 1),
+        ("/a/_alias/other", 404, 1),
+        ("/stale/_alias/other", 404, 2),
+        ("/missing/_alias/live", 404, 1),
+        ("/a/_alias/live?unknown=true", 400, 0),
+    ] {
+        let before = S3Op::ALL.map(|operation| meter.count(operation));
+        let reply = call(&r, "HEAD", path, None);
+        assert_eq!(reply.status, status, "{path}");
+        assert!(reply.body.is_empty(), "{path}");
+        for (operation, before) in S3Op::ALL.into_iter().zip(before) {
+            let expected = if operation == S3Op::Get { gets } else { 0 };
+            assert_eq!(
+                meter.count(operation) - before,
+                expected,
+                "{path} {operation:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unnamed_index_alias_head_does_not_read_alias_records() {
+    let r = rig();
+    assert_eq!(call(&r, "PUT", "/a/_alias/one", None).status, 200);
+    assert_eq!(call(&r, "PUT", "/a/_alias/two", None).status, 200);
+    let meter = r.store.meter();
+
+    for (path, status, gets) in [
+        ("/a/_alias?local=true", 200, 1),
+        ("/c/_alias", 200, 1),
+        ("/missing/_alias", 404, 1),
+        ("/a/_alias?unknown=true", 400, 0),
+    ] {
+        let before = S3Op::ALL.map(|operation| meter.count(operation));
+        let reply = call(&r, "HEAD", path, None);
+        assert_eq!(reply.status, status, "{path}");
+        assert!(reply.body.is_empty(), "{path}");
+        if status == 200 {
+            assert_eq!(reply.header("content-length"), None);
+            assert_eq!(reply.header("transfer-encoding"), None);
+        }
+        for (operation, before) in S3Op::ALL.into_iter().zip(before) {
+            let expected = if operation == S3Op::Get { gets } else { 0 };
+            assert_eq!(
+                meter.count(operation) - before,
+                expected,
+                "{path} {operation:?}"
+            );
+        }
+    }
 }
 
 // AC-6

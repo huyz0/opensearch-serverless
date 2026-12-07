@@ -38,12 +38,9 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
 
-/// The node as OpenSearch's clients see it: its create-index answer also
-/// names the shard count, and its delete answer the index, which stock
-/// OpenSearch's do not (docs/compatibility.md, "Differs"), so the replay
-/// compares the rest. With
-/// its last field set, the hits of an unsorted search that returns every
-/// match are listed by `_id` (see `geo::by_id`).
+/// The node as OpenSearch's clients see it. With the last field set, the
+/// hits of an unsorted search that returns every match are listed by
+/// _id (see geo::by_id).
 struct Shell(HttpTarget, Option<String>, bool);
 
 impl Target for Shell {
@@ -61,18 +58,6 @@ impl Target for Shell {
         }
         let request = &sent;
         let mut response = self.0.send(request)?;
-        let create = request.method.as_str() == "PUT"
-            && request.path.matches('/').count() == 1
-            && response.status == 200;
-        if create && let Some(object) = response.body.as_mut().and_then(|b| b.as_object_mut()) {
-            object.remove("shards");
-        }
-        let delete = request.method.as_str() == "DELETE"
-            && request.path.matches('/').count() == 1
-            && response.status == 200;
-        if delete && let Some(object) = response.body.as_mut().and_then(|b| b.as_object_mut()) {
-            object.remove("index");
-        }
         if self.2 && request.path.ends_with("/_search") {
             geo::by_id(request, &mut response);
         }
@@ -180,6 +165,36 @@ fn replay_full(fixture: Fixture, knn: bool, security: bool, nested: bool) -> Vec
 /// [`replay_full`] with `geo_point` fields accepted on or off.
 fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bool) -> Vec<String> {
     let fixtures = vec![fixture];
+    with_assembled(knn, security, nested, geo, |raw| {
+        let mut target = Shell(
+            raw,
+            security.then(|| format!("admin:{ADMIN_PASSWORD}")),
+            geo,
+        );
+        let report = run_suite(&mut target, &fixtures);
+        let failed: Vec<String> = report
+            .fixtures
+            .iter()
+            .flat_map(|f| {
+                f.steps
+                    .iter()
+                    .filter(|s| s.outcome != StepOutcome::Passed)
+                    .map(move |s| format!("{} / {}: {:?}", f.name, s.name, s.outcome))
+            })
+            .collect();
+        failed
+    })
+}
+
+/// A raw HTTP target over the same assembled fixture used by the replays.
+/// The callback runs while the server, store and budget remain held.
+fn with_assembled<R>(
+    knn: bool,
+    security: bool,
+    nested: bool,
+    geo: bool,
+    call: impl FnOnce(HttpTarget) -> R,
+) -> R {
     let store = Arc::new(Emulator::new(1 << 28, 9));
     let budget = MemoryBudget::new(
         &BudgetConfig::new(256 << 20)
@@ -224,25 +239,9 @@ fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bo
             &budget,
         )
         .expect("starts");
-    let mut target = Shell(
-        HttpTarget {
-            addr: running.addr(),
-        },
-        security.then(|| format!("admin:{ADMIN_PASSWORD}")),
-        geo,
-    );
-    let report = run_suite(&mut target, &fixtures);
-    let failed: Vec<String> = report
-        .fixtures
-        .iter()
-        .flat_map(|f| {
-            f.steps
-                .iter()
-                .filter(|s| s.outcome != StepOutcome::Passed)
-                .map(move |s| format!("{} / {}: {:?}", f.name, s.name, s.outcome))
-        })
-        .collect();
-    failed
+    call(HttpTarget {
+        addr: running.addr(),
+    })
 }
 
 #[test]
@@ -343,6 +342,8 @@ mod geo;
 mod hybrid;
 #[path = "node_cluster/knn_admin.rs"]
 mod knn_admin;
+#[path = "node_cluster/knn_faiss_admission.rs"]
+mod knn_faiss_admission;
 #[path = "node_cluster/knn_nested.rs"]
 mod knn_nested;
 #[path = "node_cluster/security.rs"]
@@ -393,28 +394,6 @@ fn an_assembled_node_answers_every_knn_search_fixture_as_the_stock_plugin_did() 
         .into_iter()
         .flat_map(|f| replay_with(f, true))
         .collect();
-    assert!(
-        failed.is_empty(),
-        "{} differ:\n{}",
-        failed.len(),
-        failed.join("\n")
-    );
-}
-
-#[test]
-fn an_assembled_node_answers_the_faiss_search_options_as_the_stock_plugin_did() {
-    let mut fixtures: Vec<Fixture> = load_dir(&root().join("compat/knn-options"))
-        .expect("fixtures load")
-        .into_iter()
-        .filter(|(_, f)| f.name == "knn search over a faiss hnsw index")
-        .map(|(_, f)| f)
-        .collect();
-    assert_eq!(fixtures.len(), 1);
-    let mut fixture = fixtures.remove(0);
-    // The plugin's stats, warmup, cache and model routes have their own tests.
-    fixture.steps.truncate(24);
-    support::normalise_columns(&mut fixture);
-    let failed = replay_with(fixture, true);
     assert!(
         failed.is_empty(),
         "{} differ:\n{}",

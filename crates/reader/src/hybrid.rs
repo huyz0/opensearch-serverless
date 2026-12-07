@@ -198,6 +198,18 @@ pub fn search<S: BlobStore + 'static>(
         boost: 1.0,
         ..BoolQuery::default()
     }));
+    let subs = should_len(&count_query);
+    // Refused before any pass runs, and built once, only for an explain.
+    let explained = if source.explain {
+        let subs = match &count_query {
+            Query::Bool(b) => b.should.as_slice(),
+            _ => &[],
+        };
+        crate::hybrid_explain::prepare(shard, index, subs, source.now_millis, analyzer, pinned)?
+    } else {
+        // ALLOC: empty, no allocation.
+        Vec::new()
+    };
     let shared = shared_knn(
         shard,
         index,
@@ -206,20 +218,6 @@ pub fn search<S: BlobStore + 'static>(
         analyzer,
         pinned,
     )?;
-    let subs = should_len(&count_query);
-    // Refused before any pass runs, and built once, only for an explain.
-    let explained = if source.explain {
-        let subs = match &count_query {
-            // ALLOC: one sub-query a clone, at most five, only for an explain.
-            Query::Bool(b) => b.should.clone(),
-            // ALLOC: empty, no allocation.
-            _ => Vec::new(),
-        };
-        crate::hybrid_explain::prepare(shard, index, &subs, source.now_millis, analyzer, pinned)?
-    } else {
-        // ALLOC: empty, no allocation.
-        Vec::new()
-    };
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
     let mut union: Vec<Hit> = Vec::new();
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.

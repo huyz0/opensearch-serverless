@@ -90,13 +90,10 @@ fn the_stock_runner_steps_replay_on_a_booted_cluster() {
         let wait = matches!(i, 61 | 62 | 64);
         found.extend(replay(&cluster, i, step, wait));
     }
-    // The differences left: the create answer of the index route also names
-    // `shards` (the gap of steps 25, 28 and 29), and the plugin's history is
-    // off here until the cost of its writes is measured.
+    // The plugin's history stays off until the cost of its writes is measured.
     assert_eq!(
         found,
         [
-            "step 59: .shards: extra",
             "step 66: .defaults.plugins.index_state_management.history.enabled: wanted \"true\", got \"false\"",
         ],
         "{}",

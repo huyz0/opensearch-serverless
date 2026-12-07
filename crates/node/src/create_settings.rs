@@ -4,15 +4,14 @@
 
 use oss_rest::{Exception, RestError};
 
+pub(crate) use oss_format::{ROUTING_SHARDS, SHARED_ROUTING_SHARDS};
+
 use crate::time_value::time_millis;
 
 /// `index.refresh_interval`: how long a write may wait to be published.
 pub(crate) const REFRESH_INTERVAL: &str = "index.refresh_interval";
 /// `index.routing_partition_size`: the shards one routing value spreads over.
 pub(crate) const PARTITION_SIZE: &str = "index.routing_partition_size";
-/// `index.number_of_routing_shards`: the shard count routing is computed over.
-pub(crate) const ROUTING_SHARDS: &str = "index.number_of_routing_shards";
-
 /// `index.default_pipeline`: the pipeline a write that names none runs.
 pub(crate) const DEFAULT_PIPELINE: &str = "index.default_pipeline";
 /// `index.final_pipeline`: the pipeline every write runs last.
@@ -48,6 +47,19 @@ const READ: [&str; 9] = [
     SEARCH_DEFAULT_PIPELINE,
     SPLIT_MAX_UNIT_BYTES,
 ];
+
+/// Records stock's implicit routing count on an ordinary multi-shard create.
+pub(crate) fn record_routing_default(settings: &mut Vec<(String, String)>, shards: u32) {
+    if shards > 1
+        && let Err(at) = settings.binary_search_by(|(key, _)| key.as_str().cmp(ROUTING_SHARDS))
+    {
+        // ALLOC: two settings with the same count in the existing descriptor.
+        let count = oss_format::stock_default_routing_shards(shards).to_string();
+        settings.insert(at, (ROUTING_SHARDS.to_owned(), count.clone()));
+        settings.push((SHARED_ROUTING_SHARDS.to_owned(), count));
+        settings.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    }
+}
 
 /// Whether `key` is a setting a create reads or stores.
 pub(crate) fn is_known(key: &str) -> bool {

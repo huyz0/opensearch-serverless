@@ -47,16 +47,11 @@ impl Models for Fixed {
         let weights: Vec<String> = names.iter().map(|n| format!(r#""{n}":1.0"#)).collect();
         let definition = format!("{{{}}}", weights.join(","));
         let evaluator = Evaluator::parse("model/linear", &definition, &names).expect("parses");
-        Ok(Arc::new(Resolved {
-            evaluator,
-            features,
-        }))
+        Ok(Arc::new(Resolved::new(evaluator, features, None)))
     }
 
     fn feature_set(&self, _: Option<&str>, _: &str) -> Result<Arc<FeatureSet>, ResolveError> {
-        Ok(Arc::new(FeatureSet {
-            features: features(),
-        }))
+        Ok(Arc::new(FeatureSet::new(features(), None)))
     }
 
     fn max_window(&self) -> usize {

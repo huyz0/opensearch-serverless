@@ -57,6 +57,10 @@ fn a_route_with_no_row_and_a_prefix_route_need_all_access() {
 // actions, as stock's are; multi get checks its body before reading documents.
 #[test]
 fn the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_body() {
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/_cluster/settings/_describe"),
+        Rule::Cluster("cluster:monitor/settings/describe")
+    );
     for method in [Method::Get, Method::Head] {
         assert_eq!(
             rule_of(false, Some(method), "/"),
@@ -67,6 +71,8 @@ fn the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_bod
         "/_nodes",
         "/_nodes/{node_id}",
         "/_nodes/{node_id}/{metric}",
+        "/_nodes/{node_id}/info/{metric}",
+        "/_nodes/stats/info/{metric}",
         "/_cat/nodes",
         "/_cat/plugins",
         "/_cat/thread_pool",
@@ -80,13 +86,23 @@ fn the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_bod
             Rule::Cluster("cluster:monitor/state")
         );
     }
-    // docs/specs/node-stats AC-6: `/_nodes/stats` and `/_nodes/{id}/stats`
-    // share the nodes info patterns; the stats-only paths are stock's actions.
-    assert_eq!(
-        rule_of(false, Some(Method::Get), "/_nodes/{node_id}/stats/{metric}"),
-        Rule::Cluster("cluster:monitor/nodes/stats")
-    );
-    for pattern in ["/_cluster/stats", "/_cluster/stats/nodes/{node_id}"] {
+    for pattern in [
+        "/_nodes/stats",
+        "/_nodes/stats/{metric}",
+        "/_nodes/stats/stats/{metric}",
+        "/_nodes/stats/{metric}/{index_metric}",
+        "/_nodes/{node_id}/stats/{metric}/{index_metric}",
+        "/_nodes/{node_id}/stats",
+        "/_nodes/{node_id}/stats/{metric}",
+    ] {
+        assert_eq!(rule_of(false, Some(Method::Get), pattern), NODES_STATS);
+    }
+    for pattern in [
+        "/_cluster/stats",
+        "/_cluster/stats/nodes/{node_id}",
+        "/_cluster/stats/{metric}/nodes/{node_id}",
+        "/_cluster/stats/{metric}/{index_metric}/nodes/{node_id}",
+    ] {
         assert_eq!(
             rule_of(false, Some(Method::Get), pattern),
             Rule::Cluster("cluster:monitor/stats")
@@ -97,6 +113,13 @@ fn the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_bod
             rule_of(false, Some(Method::Post), pattern),
             Rule::Body("indices:data/read/mget")
         );
+    }
+}
+
+#[test]
+fn either_named_index_settings_path_has_the_same_authorization() {
+    for pattern in ["/{index}/_settings/{name}", "/{index}/_setting/{name}"] {
+        assert_eq!(rule(Some(Method::Get), pattern), Some(Rule::AllAccess));
     }
 }
 
@@ -112,6 +135,14 @@ fn every_repository_and_snapshot_route_needs_all_access() {
             assert_eq!(rule_of(false, Some(method), pattern), Rule::AllAccess);
         }
     }
+}
+
+#[test]
+fn repository_cleanup_has_its_stock_action() {
+    assert_eq!(
+        rule(Some(Method::Post), "/_snapshot/{repo}/_cleanup"),
+        Some(Rule::Cluster("cluster:admin/repository/_cleanup")),
+    );
 }
 
 #[test]

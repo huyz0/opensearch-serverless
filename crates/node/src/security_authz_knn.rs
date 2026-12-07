@@ -17,12 +17,12 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
     ),
     (
         &[Method::Get],
-        "/_plugins/_knn/{node}/stats",
+        "/_plugins/_knn/{nodeId}/stats",
         Rule::Cluster("cluster:admin/knn_stats_action"),
     ),
     (
         &[Method::Get],
-        "/_plugins/_knn/{node}/stats/{stat}",
+        "/_plugins/_knn/{nodeId}/stats/{stat}",
         Rule::Cluster("cluster:admin/knn_stats_action"),
     ),
     (

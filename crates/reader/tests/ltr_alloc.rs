@@ -28,6 +28,12 @@ fn scoring_a_hit_allocates_nothing() {
     let models = [
         ("model/linear", r#"{"f1":2.0,"f2":-1.0}"#, 2),
         ("model/xgboost+json", XGBOOST, 4),
+        (
+            "model/xgboost+json",
+            r#"[{"nodeid":0,"depth":0,"split":"f1","split_condition":1,"yes":4,"no":8,"missing":8,
+            "children":[{"nodeid":4,"leaf":2},{"nodeid":8,"leaf":5}]}]"#,
+            1,
+        ),
         ("model/ranklib", RANKLIB, 2),
         ("model/ranklib", FOREST, 1),
     ]
@@ -58,6 +64,6 @@ fn scoring_a_hit_allocates_nothing() {
             break;
         }
     }
-    assert_eq!(quietest, 0, "scoring 12,000 hits called the allocator");
+    assert_eq!(quietest, 0, "scoring 15,000 hits called the allocator");
     assert!(sum.is_finite());
 }

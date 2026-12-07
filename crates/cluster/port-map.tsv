@@ -58,3 +58,5 @@ src/lease/ledger.rs	new		the cluster-wide count of death verdicts a minute, one 
 src/lease/nudge.rs	new		a flag that asks this node to renew at its next tick, set by a dead notice or a revoked renewal (ADR 0113 stage 2); the Java has no heartbeat
 src/lease/stamp.rs	new		the lifetime a node stamps on its own lease, longer under the anchor (ADR 0113 stage 2); the Java stamps the lease time only
 src/lease/dead_hold.rs	new		a dead lease naming epochs kept between refreshes by a node that cannot reap it (docs/specs/dead-lease-read-backoff); the Java reads it every refresh
+src/lease/membership/count.rs	new		counts live cached leases without cloning the fleet for a response
+src/lease/membership/view.rs	new		borrowed membership inspection alongside the existing owned snapshot

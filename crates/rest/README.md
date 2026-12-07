@@ -18,6 +18,10 @@ malformed at every stage. The HTTP edge rejects invalid UTF-8 and illegal HTTP
 control bytes with 400 before admission; the raw tenant parser also retains its
 invalid-encoding check. The accessor allocates nothing.
 
+Routes that choose query parameters based on decoded body content can register deferred validation. They call `Request::check_query_params` before performing the operation, while the edge still parses and bounds the query string.
+
+`Response::send_head` sends a HEAD response with an unknown representation length. It omits the framing headers.
+
 ## Deployment
 
 Run nodes behind a buffering load balancer or proxy (ALB, or NGINX with request and response buffering on). It absorbs slow internet clients, so each worker thread only talks to a fast local peer. The node's own slow-peer cutoff (`min_transfer_rate` 8 KiB/s, `slow_grace` 10 s) is a safety net; it charges only time spent blocked on the peer, never time the node spends processing or holding back a big bulk. See [ADR 0006](../../docs/adr/0006-http-stack.md).

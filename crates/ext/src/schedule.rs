@@ -244,6 +244,10 @@ impl ScheduleBackend {
 }
 
 impl Backend for ScheduleBackend {
+    fn supports(&self, capability: &crate::Capability) -> bool {
+        matches!(capability, crate::Capability::Schedule) || self.rest.supports(capability)
+    }
+
     fn call(&self, who: &Who<'_>, op: &str, input: &[u8]) -> Result<Vec<u8>, HostError> {
         match op {
             "schedule.put" => {

@@ -34,7 +34,7 @@ impl super::Node {
 /// A handler that refuses until it is given the real one: the server must
 /// listen (and so have an address for the lease) before the roles that
 /// answer exist.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Late(Arc<OnceLock<Arc<dyn Handler>>>);
 
 impl Late {

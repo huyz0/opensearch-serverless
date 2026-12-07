@@ -84,9 +84,8 @@ pub(crate) fn differences() -> Vec<String> {
 /// - 20, 21, 26, 27: the recording's policy holds actions this node refuses at put
 ///   (`force_merge`, `close`, `open`, `shrink`, `allocation`, `index_priority`,
 ///   `notification`, size conditions), so the policy is not stored.
-/// - 25, 28, 29: the create answer of the index route also names `shards`.
 /// - 32: a wildcard is not served (resolving one would list).
-const GAPS: &[usize] = &[11, 20, 21, 23, 25, 26, 27, 28, 29, 32, 43];
+const GAPS: &[usize] = &[11, 20, 21, 23, 26, 27, 32, 43];
 
 // AC-13
 #[test]

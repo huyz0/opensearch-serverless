@@ -6,9 +6,11 @@ use std::sync::{Arc, Once};
 use crate::support::{request, start};
 use oss_reader::ltr::Evaluator;
 use oss_reader::ltr::models::{Feature, FeatureSet, Models, ResolveError, Resolved, install};
+use serde_json::{Value, json};
 
 const ANIMAL: &str = r#"{"constant_score":{"filter":{"term":{"tag":"animal"}},"boost":5}}"#;
 const FOOD: &str = r#"{"constant_score":{"filter":{"term":{"tag":"food"}},"boost":{{w}}}}"#;
+const STOCK: &str = include_str!("../../../../fixtures/stock-plugins/ltr-xgboost.json");
 
 pub(crate) struct Fake;
 
@@ -29,19 +31,34 @@ fn features() -> Vec<Feature> {
 
 impl Models for Fake {
     fn resolve(&self, store: Option<&str>, name: &str) -> Result<Arc<Resolved>, ResolveError> {
-        if store.is_some() || name != "lin" {
+        if store.is_some() || !matches!(name, "lin" | "dump" | "zero") {
             return Err(ResolveError::NotFound(format!(
                 "model [{name}] does not exist"
             )));
         }
         let features = features();
         let names: Vec<String> = features.iter().map(|f| f.name.clone()).collect();
-        let evaluator = Evaluator::parse("model/linear", r#"{"animal":2.0,"food":1.0}"#, &names)
-            .expect("parses");
-        Ok(Arc::new(Resolved {
-            evaluator,
-            features,
-        }))
+        let evaluator = if name == "lin" {
+            Evaluator::parse("model/linear", r#"{"animal":2.0,"food":1.0}"#, &names)
+        } else {
+            let fixture: Value = serde_json::from_str(STOCK).expect("recording");
+            let upload = format!("upload {name}");
+            let step = fixture["steps"]
+                .as_array()
+                .expect("steps")
+                .iter()
+                .find(|step| step["name"] == upload)
+                .expect("recorded upload");
+            let mut definition = step["request"]["body"]["model"]["model"]["definition"].clone();
+            if name == "zero" {
+                definition["splits"][0]["split"] = json!("food");
+            } else {
+                definition[0]["split"] = json!("food");
+            }
+            Evaluator::parse("model/xgboost+json", &definition.to_string(), &names)
+        }
+        .expect("parses");
+        Ok(Arc::new(Resolved::new(evaluator, features, None)))
     }
 
     fn feature_set(&self, _: Option<&str>, name: &str) -> Result<Arc<FeatureSet>, ResolveError> {
@@ -50,9 +67,7 @@ impl Models for Fake {
                 "feature set [{name}] does not exist"
             )));
         }
-        Ok(Arc::new(FeatureSet {
-            features: features(),
-        }))
+        Ok(Arc::new(FeatureSet::new(features(), None)))
     }
 
     fn max_window(&self) -> usize {
@@ -61,11 +76,15 @@ impl Models for Fake {
 }
 
 fn run(inner: &str, window: u32) -> (u16, String) {
+    run_search(inner, window, "")
+}
+
+fn run_search(inner: &str, window: u32, ext: &str) -> (u16, String) {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| install(Arc::new(Fake)));
     let node = start();
     let body = format!(
-        r#"{{"size":10,"query":{{"constant_score":{{"filter":{{"match_all":{{}}}},"boost":2}}}},"rescore":{{"window_size":{window},"query":{{{inner}}}}}}}"#
+        r#"{{"size":10,"query":{{"constant_score":{{"filter":{{"match_all":{{}}}},"boost":2}}}},"rescore":{{"window_size":{window},"query":{{{inner}}}}}{ext}}}"#
     );
     let r = request(
         node.addr(),
@@ -111,6 +130,45 @@ fn an_sltr_rescore_reorders_the_window_by_the_models_score() {
         assert_eq!(*score, want, "{id}: {body}");
     }
     assert!(got[..3].iter().all(|(_, s)| *s == 10.0), "{body}");
+}
+
+#[test]
+fn stock_xgboost_rescore_distinguishes_missing_and_zero() {
+    for (model, extra, matching, missing) in [
+        ("dump", "", 2.0, 5.0),
+        ("dump", r#","active_features":["animal"]"#, 5.0, 5.0),
+        ("zero", "", 2.0, 2.0),
+    ] {
+        let inner = format!(
+            r#""rescore_query":{{"sltr":{{"model":"{model}","params":{{"w":0}}{extra}}}}},"query_weight":0"#
+        );
+        let log = r#","ext":{"ltr_log":{"log_specs":{"name":"training","rescore_index":0}}}"#;
+        let (status, body) = run_search(&inner, 10, log);
+        assert_eq!(status, 200, "{body}");
+        let hits = scores(&body);
+        assert_eq!(hits.len(), 5, "{body}");
+        for (id, score) in &hits {
+            assert_eq!(*score, if id == "4" { matching } else { missing }, "{body}");
+        }
+        if missing > matching {
+            assert_eq!(hits.last().expect("five hits").0, "4", "{body}");
+        }
+        if extra.is_empty() {
+            let response: Value = serde_json::from_str(&body).expect("valid search response");
+            let hits = response["hits"]["hits"].as_array().expect("hits");
+            for hit in hits {
+                let feature = if hit["_id"] == "4" {
+                    json!({"name": "food", "value": 0.0})
+                } else {
+                    json!({"name": "food"})
+                };
+                assert_eq!(
+                    hit["fields"]["_ltrlog"][0]["training"][1], feature,
+                    "{body}"
+                );
+            }
+        }
+    }
 }
 
 // AC-8: hits outside the window keep the first pass's score and order

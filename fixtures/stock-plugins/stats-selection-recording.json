@@ -1,0 +1,137 @@
+{
+  "opensearch": "3.10.0",
+  "knn": "3.10.0.0",
+  "cases": [
+    {
+      "path": "/_plugins/_knn/stats/hit_count,miss_count",
+      "status": 200,
+      "body": {
+        "_nodes": {
+          "total": 1,
+          "successful": 1,
+          "failed": 0
+        },
+        "cluster_name": "opensearch",
+        "nodes": {
+          "{local_node}": {
+            "miss_count": 0,
+            "hit_count": 0
+          }
+        }
+      }
+    },
+    {
+      "path": "/_plugins/_knn/stats/_all,hit_count",
+      "status": 400,
+      "body": {
+        "error": {
+          "root_cause": [
+            {
+              "type": "illegal_argument_exception",
+              "reason": "Request /_plugins/_knn/stats/_all,hit_count contains _all and individual stats"
+            }
+          ],
+          "type": "illegal_argument_exception",
+          "reason": "Request /_plugins/_knn/stats/_all,hit_count contains _all and individual stats"
+        },
+        "status": 400
+      }
+    },
+    {
+      "path": "/_plugins/_knn/stats/missing_z,hit_count,missing_a",
+      "status": 400,
+      "body": {
+        "error": {
+          "root_cause": [
+            {
+              "type": "illegal_argument_exception",
+              "reason": "request [/_plugins/_knn/stats/missing_z,hit_count,missing_a] contains unrecognized stats: [missing_a], [missing_z]"
+            }
+          ],
+          "type": "illegal_argument_exception",
+          "reason": "request [/_plugins/_knn/stats/missing_z,hit_count,missing_a] contains unrecognized stats: [missing_a], [missing_z]"
+        },
+        "status": 400
+      }
+    },
+    {
+      "path": "/_plugins/_knn/stats?stat=hit_count,model_index_status&nodeId=_local",
+      "status": 200,
+      "body": {
+        "_nodes": {
+          "total": 1,
+          "successful": 1,
+          "failed": 0
+        },
+        "cluster_name": "opensearch",
+        "model_index_status": null,
+        "nodes": {
+          "{local_node}": {
+            "hit_count": 0
+          }
+        }
+      }
+    },
+    {
+      "path": "/_plugins/_knn/stats/hit_count?stat=miss_count",
+      "status": 200,
+      "body": {
+        "_nodes": {
+          "total": 1,
+          "successful": 1,
+          "failed": 0
+        },
+        "cluster_name": "opensearch",
+        "nodes": {
+          "{local_node}": {
+            "hit_count": 0
+          }
+        }
+      }
+    },
+    {
+      "path": "/_plugins/_knn/unknown,{local_node}/stats/hit_count",
+      "status": 200,
+      "body": {
+        "_nodes": {
+          "total": 1,
+          "successful": 1,
+          "failed": 0
+        },
+        "cluster_name": "opensearch",
+        "nodes": {
+          "{local_node}": {
+            "hit_count": 0
+          }
+        }
+      }
+    },
+    {
+      "path": "/_plugins/_knn/unknown/stats/hit_count",
+      "status": 200,
+      "body": {
+        "_nodes": {
+          "total": 0,
+          "successful": 0,
+          "failed": 0
+        },
+        "cluster_name": "opensearch",
+        "nodes": {}
+      }
+    },
+    {
+      "path": "/_plugins/_knn/unknown/stats/model_index_status",
+      "status": 200,
+      "body": {
+        "_nodes": {
+          "total": 0,
+          "successful": 0,
+          "failed": 0
+        },
+        "cluster_name": "opensearch",
+        "model_index_status": null,
+        "nodes": {}
+      }
+    }
+  ]
+}

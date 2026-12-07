@@ -24,6 +24,33 @@ use crate::fetch::explain;
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
 use crate::search::ShardError;
 
+/// Refuse query families this document-explanation endpoint cannot explain.
+/// Call before opening a shard so an unsupported query never warms vector files.
+/// Parsed-query and authorization checks remain the caller's responsibility.
+///
+/// # Errors
+/// A typed400 refusal for a percolate or reachable vector query. This can
+/// precede shard lookup and vector mapping validation.
+pub fn preflight(source: &SearchSource) -> Result<(), ShardError> {
+    if let Some(q) = &source.query {
+        if !crate::percolate::nodes(q, false).is_empty() {
+            return Err(refused("a percolate query"));
+        }
+        if crate::knn::any(q) {
+            return Err(refused("a knn query"));
+        }
+    }
+    Ok(())
+}
+
+fn refused(what: &str) -> ShardError {
+    ShardError::bad_request(Failure::plain(
+        "illegal_argument_exception",
+        // ALLOC: error path; one message.
+        format!("explain of {what} is not supported by this node yet"),
+    ))
+}
+
 /// The explanation of document `id` for `source`'s query on `shard`; none
 /// when the shard holds no live document of that id that `visible`, the
 /// filter document-level security sets when there is one, matches.
@@ -39,6 +66,7 @@ pub fn explain_id<S: BlobStore + 'static>(
     id: &str,
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
 ) -> Result<Option<Explanation>, ShardError> {
+    preflight(source)?;
     let meta = &shard.meta;
     let analyzer = Analyzer::standard(None);
     let cx = QueryContext {
@@ -52,24 +80,6 @@ pub fn explain_id<S: BlobStore + 'static>(
         volatile: None,
         unmapped: crate::unmapped::Unmapped::Lenient,
     };
-    let refused = |what: &str| {
-        ShardError::bad_request(Failure::plain(
-            "illegal_argument_exception",
-            // ALLOC: error path; one message.
-            format!("explain of {what} is not supported by this node yet"),
-        ))
-    };
-    if let Some(q) = &source.query {
-        // Refused before the pass would run every stored query.
-        if !crate::percolate::nodes(q, false).is_empty() {
-            return Err(refused("a percolate query"));
-        }
-        let knn = crate::knn::prepare(shard, Some(q), &cx, false)
-            .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?;
-        if knn.is_some() {
-            return Err(refused("a knn query"));
-        }
-    }
     let query = match &source.query {
         Some(q) => to_lucene(q, &cx),
         None => to_lucene(&crate::dsl::Query::MatchAll { boost: 1.0 }, &cx),

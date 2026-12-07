@@ -1,8 +1,13 @@
 //! The objects of a store as the plugin's API shapes them: a feature set
 //! and a model, read from a request, checked, and written back.
 
-use oss_reader::ltr::{Evaluator, MAX_FEATURES, ModelError};
+use oss_reader::ltr::{Evaluator, MAX_FEATURES};
+use oss_rest::RestError;
 use serde_json::{Map, Value, json};
+
+use super::normalizers;
+
+const STRUCTURED_DEFINITION: &str = "_serverless_structured_definition";
 
 /// A feature set: its name and the features, in order.
 pub(super) struct FeatureSet {
@@ -12,6 +17,35 @@ pub(super) struct FeatureSet {
 
 /// A refusal's reason, the `illegal_argument_exception` of a 400.
 pub(super) type Reason = String;
+
+/// Bounds one materialization of JSON and its serialized strings.
+pub(super) fn model_json_bytes(body: &[u8]) -> usize {
+    // Each object can allocate a full map node. Arrays start with a handful
+    // of Value slots, and each separator can grow a map or an array.
+    let mut bytes = body.len().saturating_mul(8);
+    let mut quoted = false;
+    let mut escaped = false;
+    for &byte in body {
+        if quoted {
+            if byte == b'"' && !escaped {
+                quoted = false;
+            }
+            escaped = byte == b'\\' && !escaped;
+        } else {
+            let extra = match byte {
+                b'"' => {
+                    quoted = true;
+                    0
+                }
+                b'{' => 1024,
+                b'[' | b',' => 192,
+                _ => 0,
+            };
+            bytes = bytes.saturating_add(extra);
+        }
+    }
+    bytes
+}
 
 fn bad<T>(reason: impl Into<String>) -> Result<T, Reason> {
     Err(reason.into())
@@ -189,6 +223,8 @@ pub(super) struct Model {
     pub(super) name: String,
     kind: String,
     definition: String,
+    structured: bool,
+    normalizers: Option<Value>,
 }
 
 impl Model {
@@ -196,9 +232,9 @@ impl Model {
     /// is the path's when given, else the body's.
     pub(super) fn from_body(
         path_name: Option<&str>,
-        body: &Value,
+        mut body: Value,
     ) -> Result<(Self, Option<Value>), Reason> {
-        let Some(outer) = body.get("model").and_then(Value::as_object) else {
+        let Some(outer) = body.get_mut("model").and_then(Value::as_object_mut) else {
             return bad("the body must hold a [model] object");
         };
         let body_name = outer.get("name").and_then(Value::as_str);
@@ -218,9 +254,10 @@ impl Model {
         let Some(kind) = inner.get("type").and_then(Value::as_str) else {
             return bad("a model needs a [type]");
         };
-        let definition = match inner.get("definition") {
-            Some(Value::String(s)) => s.clone(),
-            Some(v @ Value::Object(_)) => v.to_string(),
+        let (definition, structured) = match inner.get("definition") {
+            Some(Value::String(s)) => (s.clone(), false),
+            Some(v @ Value::Object(_)) => (v.to_string(), true),
+            Some(v @ Value::Array(_)) if kind == "model/xgboost+json" => (v.to_string(), true),
             _ => return bad("a model needs a [definition], a string or an object"),
         };
         // ALLOC: two strings, once, bounded by the body.
@@ -229,27 +266,77 @@ impl Model {
                 name: name.to_owned(),
                 kind: kind.to_owned(),
                 definition,
+                structured,
+                normalizers: inner.get("feature_normalizers").cloned(),
             },
-            outer.get("feature_set").cloned(),
+            outer.remove("feature_set"),
         ))
     }
 
+    /// The temporary memory needed to validate the definition.
+    pub(super) fn reserve_parse<E>(
+        &self,
+        features: usize,
+        mut reserve: impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if self.kind == "model/xgboost+json" {
+            reserve(oss_reader::ltr::parse_tokenizer_bytes())?;
+            reserve(oss_reader::ltr::parse_scratch_bytes(
+                &self.definition,
+                features,
+            ))
+        } else {
+            reserve(self.definition.len().saturating_mul(32))
+        }
+    }
+
     /// Checks that the definition parses against the set's features.
-    pub(super) fn check(&self, set: &FeatureSet) -> Result<(), Reason> {
-        Evaluator::parse(&self.kind, &self.definition, &set.names())
-            .map(|_| ())
-            .map_err(|e: ModelError| e.reason().to_owned())
+    pub(super) fn check(&self, set: &FeatureSet) -> Result<Map<String, Value>, Reason> {
+        let names = set.names();
+        Evaluator::parse(&self.kind, &self.definition, &names)
+            .map_err(|e| e.reason().to_owned())?;
+        normalizers::canonical(self.normalizers.as_ref(), &names)
     }
 
     /// The stored document, the set embedded as the plugin keeps it.
-    pub(super) fn stored(&self, set: &FeatureSet) -> Value {
+    pub(super) fn stored(&self, set: &FeatureSet, normalizers: Map<String, Value>) -> Value {
         let mut inner = Map::new();
         inner.insert("type".into(), json!(self.kind));
         inner.insert("definition".into(), json!(self.definition));
+        if self.structured {
+            // Keep the text readable by older readers. Only REST exports use the marker.
+            inner.insert(STRUCTURED_DEFINITION.into(), Value::Bool(true));
+        }
+        if !normalizers.is_empty() {
+            inner.insert("feature_normalizers".into(), Value::Object(normalizers));
+        }
         json!({
             "name": self.name,
             "type": "model",
             "model": {"name": self.name, "model": inner, "feature_set": set.body()},
         })
     }
+}
+
+/// Restores the uploaded definition's shape in a model GET response.
+pub(super) fn export_model(
+    mut source: Value,
+    mut reserve: impl FnMut(usize) -> Result<(), RestError>,
+) -> Result<Value, RestError> {
+    let unreadable = || super::refuse(500, "ltr_store_failure", "a stored model is unreadable");
+    let inner = source
+        .pointer_mut("/model/model")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(unreadable)?;
+    if inner.remove(STRUCTURED_DEFINITION) == Some(Value::Bool(true)) {
+        let definition = inner.get_mut("definition").ok_or_else(unreadable)?;
+        let text = definition.as_str().ok_or_else(unreadable)?;
+        reserve(model_json_bytes(text.as_bytes()))?;
+        // ALLOC: the expanded definition, reserved above.
+        *definition = serde_json::from_str(text).map_err(|_| unreadable())?;
+    }
+    inner
+        .entry("feature_normalizers")
+        .or_insert_with(|| Value::Object(Map::new()));
+    Ok(source)
 }

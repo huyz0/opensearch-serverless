@@ -16,6 +16,12 @@ const UNITS: [(&str, u64); 6] = [
 ];
 
 impl ByteValue {
+    /// Wraps a count already expressed in bytes.
+    #[must_use]
+    pub fn from_bytes(bytes: u64) -> Self {
+        Self(bytes)
+    }
+
     /// The size in bytes.
     #[must_use]
     pub fn bytes(self) -> u64 {

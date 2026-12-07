@@ -13,7 +13,7 @@ The by-query and reindex follow-up: `wait_for_completion=false` on `_delete_by_q
 - A cancelled task finishes with the counts so far and `"canceled":"by user request"` in its response; the task's `completed` is true.
 - A task id that names another node is answered by that node: the read or cancel is sent over the transport (`internal:serverless/tasks/call`, signed, to the node's lease this node already holds, so no request to the store) and the node's status and body are relayed. The node that runs the task answers only from its own tasks, so a call is never forwarded twice. With no lease for the node, or no forwarding wired, the id is 404 "cannot reach" naming the node; a failed call is 503.
 - Refused: a malformed id (400), a 33rd running task (429), `wait_for_completion` on `GET /_tasks/{id}` (400, unsupported).
-- Not served: cluster-wide listing (`GET /_tasks` lists this node's tasks), `detailed`, `group_by`, `parent_task_id`, `timeout`, `POST /_tasks/_cancel` without an id, a result after a restart.
+- Not served: cluster-wide listing (`GET /_tasks` lists this node's tasks), `detailed`, `group_by`, `parent_task_id`, `timeout`, a result after a restart.
 
 ## Acceptance criteria
 
@@ -30,12 +30,18 @@ The by-query and reindex follow-up: `wait_for_completion=false` on `_delete_by_q
 - AC-11: `GET /_tasks/{id}` of a running by-query task carries core's `status`, updated after each document by the walk (`total` the documents visited so far; `deleted`, `updated` or `created` by the action; `canceled` once a cancel was asked for), the finished task's read keeps the final counts, a listing and a cancel leave it out unless the listing is `detailed=true` (this node's tasks under `nodes=_all` too, not a peer's), the changes split as the request's own response splits them (`updated`, `created`, `deleted`), the counts of a running task are read field by field and so approximate, and a scheduled run has none. Cost: one relaxed atomic store a count a document; no request.
 - AC-12: a listing and a cancel name their node with its lease's `name`, `transport_address`, `host`, `ip`, `roles` and, when it has a zone, `attributes`, and fall back to the node id as the name when no lease is held.
 - AC-13: a by-query task belongs to the user who submitted it: `/_tasks` (list, `nodes=_all`, get, cancel, wait) and the finished result show and stop it only for that user, anyone else gets an empty listing or the 404 of a missing task, and every call this node makes to a peer for a caller names that user (`viewer`) so the owner reaches it through any node. A scheduled run and a plugin's job have no such owner ([job-framework](../job-framework/SPEC.md) AC-23). With security off every caller is the one anonymous user. A peer that predates the field sees no owned task, so an owner reading through it gets 404 until it is upgraded.
-- AC-14: `POST /_tasks/{id}/_cancel` takes `wait_for_completion` (`true` or `false`, else 400), `timeout` and `reason`. With `wait_for_completion=true` the cancel is made once, then the task is read as `GET /_tasks/{id}?wait_for_completion=true` reads it until it has ended (a task gone from the finished set has ended too), and the answer is the cancel's own; the deadline is a 504 `timeout_exception`, and a cancel that is refused (a task that is not running, another user's) answers at once without waiting. `reason` is accepted and not recorded. `actions`, `nodes` and `parent_task_id` on a cancel stay refused as unrecognized, and so does the cancel with no id; two independent reviews (2026-12-05) agreed on the first set and split on the filters, which stay refused. Cost: as AC-10, no blob request.
+- AC-14: `POST /_tasks/{id}/_cancel` takes `wait_for_completion` (`true` or `false`, else 400), `timeout` and `reason`. With `wait_for_completion=true` the cancel is made once, then the task is read as `GET /_tasks/{id}?wait_for_completion=true` reads it until it has ended (a task gone from the finished set has ended too), and the answer is the cancel's own; the deadline is a 504 `timeout_exception`, and a cancel that is refused (a task that is not running, another user's) answers at once without waiting. `reason` is accepted and not recorded. A cancel by ID refuses `actions`, `nodes` and `parent_task_id` as unrecognized parameters. The [bulk cancellation route](../bulk-task-cancel/SPEC.md) accepts these selectors. Cost: as AC-10, no blob request.
 - AC-15: `GET /_tasks` takes `group_by`: `nodes` (the default, tasks under their node), `none` (`{"tasks":[...]}`) or `parents` (`{"tasks":{id:task}}`; no task has a parent, so each is a root); any other value is a 400. `parent_task_id` and `wait_for_completion` on the listing stay refused as unrecognized (two independent reviews, 2026-12-05, agreed). Cost: as AC-10, no blob request.
 
 ## Test plan
 
 `crates/node/src/by_query/tasks/tests.rs` unit tests for the registry bounds with an injected clock; `crates/node/tests/server/tasks_route.rs` over the by-query rig, the walk held on a gate the test opens so a running task and a cancel are observable.
+
+Cancellation wait tests acknowledge that the worker entered the closed match
+gate before expecting a timeout. Successful waits use a fresh held task and
+observe its cancellation while incomplete before releasing it. A task ID or a
+fixed sleep does not establish either execution state; the public deadlines
+and expected statuses remain unchanged.
 
 ## S3 request budget
 

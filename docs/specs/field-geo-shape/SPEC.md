@@ -30,6 +30,8 @@ The "Geospatial" row of [java-dependencies](../../java-dependencies.md) and [geo
 
 - AC-9: `geo_bounding_box` and `geo_distance` on a `geo_shape` field return the documents whose shapes the box or the circle meets, after the validation and coercion they make on a `geo_point` field: over documents written through the node, the grid points, boxes, the box across the box's edge, a box across the dateline (a WKT `BBOX`) and a line, by ids worked out from the geometry. A field of neither type keeps the refusal `type [t] for field [f] is not supported for [q] queries. Must be one of [geo_point] or [geo_shape]`.
 
+- AC-10: The existing WKT fixture at the accepted collection-depth limit parses, validates, prepares and formats on the ordinary test thread stack. Collections above the limit retain the Java refusal, and validation visits coordinates in input order.
+
 ## Differs
 
 - A `copy_to` from a `geo_shape` into a field that is not a `geo_shape` is refused as unsupported, even for a `null` value; the Java re-parses the value's tokens as the target's.

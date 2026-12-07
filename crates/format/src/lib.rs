@@ -114,7 +114,9 @@ pub use doc_set::{
     doc_set_marker_key,
 };
 pub use error::FormatError;
-pub use index_record::{EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord};
+pub use index_record::{
+    EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord, ROUTING_SHARDS, SHARED_ROUTING_SHARDS,
+};
 pub use key_owner::index_of_key;
 pub use keys::{
     CHANGES_PREFIX, CLUSTER_CONFIG_KEY, DESCRIPTORS_PREFIX, FileExtent, MANIFEST, MARKERS_PREFIX,
@@ -188,7 +190,7 @@ pub use snapshot_keys::{
     snapshot_state_key_of_hash,
 };
 pub use snapshot_pins::{MAX_SNAPSHOT_RECORD_BYTES, snapshot_pinned_indexes};
-pub use snapshot_record::{SnapshotIndex, SnapshotSummary};
+pub use snapshot_record::{SnapshotIndex, SnapshotSummary, visit_snapshot_file_totals};
 pub use snapshot_restore::{RestoreIndex, RestoreShard};
 pub use snapshot_state::SnapshotState;
 pub use snapshot_write::{IndexCapture, ShardCapture, SnapshotDraft};
@@ -201,7 +203,8 @@ pub use stock::{
     ShardGeneration as StockShardGeneration, StockFile, StockFileCheck, StockIndex,
     StockIndexMetadata, StockNative, StockRefusal, StockShardSnapshot, StockSnapshot,
     StockSnapshotInfo, VERSION_ID as STOCK_VERSION_ID, checksum_string as stock_checksum_string,
-    from_json as stock_blob_from_json, global_metadata_json as stock_global_metadata_json,
+    default_routing_shards as stock_default_routing_shards, from_json as stock_blob_from_json,
+    global_metadata_json as stock_global_metadata_json,
     index_metadata_json as stock_index_metadata_json, is_blob_name, lucene_version_of,
     shard_snapshot_json as stock_shard_snapshot_json,
     snapshot_info_json as stock_snapshot_info_json, to_json as stock_blob_to_json,

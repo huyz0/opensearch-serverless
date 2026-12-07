@@ -62,8 +62,8 @@ pub(crate) fn register(
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(store_error)?;
     let router = cluster_route::routes(router, Arc::new(settings)).map_err(AssembleError::Route)?;
-    let router = cat_route::routes(router, Arc::new(CatService::new(descriptors)))
-        .map_err(AssembleError::Route)?;
+    let cat = CatService::new(descriptors).with_list_record_bytes(config.pit_buffer_bytes);
+    let router = cat_route::routes(router, Arc::new(cat)).map_err(AssembleError::Route)?;
     let router = if config.snapshots {
         let service = Arc::new(SnapshotService::new(
             Arc::clone(store),
@@ -120,12 +120,7 @@ pub(crate) fn register(
     };
     let router = extensions(router, store, config, budget)?;
     let router = plugin_routes(config, router)?;
-    let scripts =
-        crate::script_route::ScriptService::new(store, &config.base, config.pit_buffer_bytes)
-            .map_err(store_error)?
-            .with_source(Arc::clone(source));
-    let router =
-        crate::script_route::routes(router, &Arc::new(scripts)).map_err(AssembleError::Route)?;
+    let router = crate::script_route::mount(router, store, config, source)?;
     let router = {
         let models = Arc::new(crate::ltr_route::StoreModels::new(
             store,

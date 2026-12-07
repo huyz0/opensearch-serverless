@@ -18,13 +18,17 @@ use crate::mapping::{Mapping, MappingError};
 mod commit;
 mod count;
 mod digest;
+mod flush;
 mod get;
 mod growth;
+mod knn_mode;
 mod merge;
 mod percolate;
 mod replay;
+mod retention;
 mod soft;
 
+pub use flush::{FlushCredit, FlushGate};
 pub use get::Fetched;
 pub use merge::{MergeGate, MergeGuard, MergeSettings};
 use soft::soft_delete;
@@ -104,12 +108,15 @@ pub struct Shard<'d> {
     dir: &'d dyn Directory,
     writer: IndexWriter<'d>,
     indexer: Indexer,
+    index_knn: bool,
     fast: FastIngest,
     mapping: Arc<Mapping>,
     growth: Option<Mapping>,
     versions: VersionMap,
+    gc_deletes_millis: Option<u64>,
     reader: Option<DirectoryReader>,
     merging: Option<merge::Merging>,
+    native_flush: Option<flush::NativeFlush>,
     merge_failures: u64,
     primary_term: i64,
     max_seq_no: i64,
@@ -149,12 +156,15 @@ impl<'d> Shard<'d> {
             dir,
             writer,
             indexer: Indexer::new(),
+            index_knn: true,
             fast: FastIngest::new(),
             mapping: mapping.into(),
             growth: None,
             versions: VersionMap::default(),
+            gc_deletes_millis: Some(GC_DELETES_MILLIS),
             reader: None,
             merging: None,
+            native_flush: None,
             merge_failures: 0,
             primary_term,
             max_seq_no,
@@ -238,18 +248,6 @@ impl<'d> Shard<'d> {
             .saturating_add(self.versions.ram_bytes())
     }
 
-    fn current(&self, id: &str, uid: &[u8]) -> Result<Option<Current>, Refused> {
-        if let Some(c) = self.versions.get(id, (self.clock)(), GC_DELETES_MILLIS) {
-            return Ok(Some(c));
-        }
-        match &self.reader {
-            Some(r) => {
-                lookup::find(r, uid).map_err(|e| Refused::Mapping(MappingError::illegal_state(&e)))
-            }
-            None => Ok(None),
-        }
-    }
-
     fn next_seq_no(&mut self) -> i64 {
         self.max_seq_no = self.max_seq_no.saturating_add(1);
         self.max_seq_no
@@ -289,6 +287,8 @@ impl<'d> Shard<'d> {
         docs: Vec<ExplicitDocument>,
         vectors: Vec<Vec<DocumentVector>>,
     ) -> Result<(), Refused> {
+        self.before_native_block(&docs, &vectors)
+            .map_err(Refused::Mapping)?;
         let has_vectors = vectors.iter().any(|v| !v.is_empty());
         match (replaces, has_vectors) {
             (false, false) if trusted => self.writer.add_explicit_documents_trusted(docs),
@@ -345,19 +345,23 @@ impl<'d> Shard<'d> {
         };
         // The plan reads the source when it can; whatever it declines, and every error, is the
         // complete path's. An empty id has no key, and takes the complete path's error order.
-        let fast = uid(id)
+        let key = uid(id);
+        let fast = key
+            .as_ref()
             .ok()
             .filter(|_| routing.is_none())
-            .and_then(|k| self.fast.prepare(&self.indexer, &self.mapping, source, &k));
+            .and_then(|k| self.fast.prepare(&self.indexer, &self.mapping, source, k));
         let trusted = fast.is_some();
         let parsed = match fast {
             Some(_) => None,
             None => Some(self.parse_new(id, routing, source)?),
         };
-        let key = uid(id).map_err(Refused::Mapping)?;
+        let key = key.map_err(Refused::Mapping)?;
         // The Java publishes a document's mapping update before the engine
         // plans it, so the update holds even when the write conflicts.
         if let Some(grown) = parsed.as_ref().and_then(|p| p.grown.as_ref()) {
+            self.enable_native_flush(merge::native_bytes_per_doc(grown.root()) != 0)
+                .map_err(|e| Self::engine(&e))?;
             // ALLOC: the grown mapping, bounded by the total fields limit; this shard's own.
             self.mapping = Arc::new(grown.clone());
             self.fast.invalidate();
@@ -450,6 +454,8 @@ impl<'d> Shard<'d> {
         let tombstone = self
             .indexer
             .tombstone(&mut self.writer, id, seq_no, self.primary_term, p.version)
+            .map_err(Refused::Mapping)?;
+        self.before_native_block(std::slice::from_ref(&tombstone), &[])
             .map_err(Refused::Mapping)?;
         // ALLOC: one tombstone a delete.
         let docs = vec![tombstone];

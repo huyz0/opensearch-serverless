@@ -3,6 +3,12 @@
 #[path = "cluster_support/mod.rs"]
 mod cluster_support;
 
+#[path = "nodes_routes/index_metrics.rs"]
+mod index_metrics;
+
+#[path = "nodes_routes/cluster_stats_selectors.rs"]
+mod cluster_stats_selectors;
+
 use std::sync::atomic::Ordering;
 
 use cluster_support::{Rig, call, get, rig, sent};
@@ -85,6 +91,30 @@ fn nodes_info_filters_by_node_and_metric_as_stock_reads_the_path() {
     );
 }
 
+#[test]
+fn node_info_read_path_alias_selects_the_same_nodes_and_metrics() {
+    let r = two_nodes();
+    assert_eq!(
+        json(&r, "/_nodes/_local/info/http"),
+        json(&r, "/_nodes/_local/http"),
+    );
+    assert_eq!(
+        json(&r, "/_nodes/n2/info/transport"),
+        json(&r, "/_nodes/n2/transport"),
+    );
+}
+
+#[test]
+fn the_explicit_info_path_keeps_node_selectors_and_metrics_separate() {
+    let r = two_nodes();
+    let info = json(&r, "/_nodes/n1/info/stats");
+    assert_eq!(info["nodes"]["n1"]["version"], "3.10.0");
+    assert!(info["nodes"]["n1"].get("timestamp").is_none());
+    assert!(info["nodes"]["n1"].get("indices").is_none());
+    let absent = json(&r, "/_nodes/stats/info/http");
+    assert_eq!(absent["_nodes"]["total"], 0);
+}
+
 // docs/specs/stock-discovery AC-12
 #[test]
 fn the_nodes_apis_not_served_are_refused_not_read_as_a_node_name() {
@@ -138,6 +168,9 @@ fn cat_nodes_draws_stock_columns_and_refuses_when_the_membership_is_unreadable()
     assert_eq!(get(&r, "/_cat/nodes").status, 503);
     assert_eq!(get(&r, "/_nodes").status, 503);
 }
+
+#[path = "nodes_routes/response_format.rs"]
+mod response_format;
 
 #[test]
 fn filter_path_keeps_the_named_keys_on_any_route_and_leaves_errors_whole() {
@@ -204,17 +237,6 @@ fn the_root_answers_the_stock_info_body_and_head_with_no_store_request() {
     assert_eq!(head.status, 200);
     assert!(head.text().is_empty(), "{}", head.text());
     assert!(requests.is_empty(), "{requests:?}");
-}
-
-#[test]
-fn error_trace_is_taken_on_any_route_and_changes_nothing() {
-    let r = rig();
-    for target in ["/", "/_cluster/settings", "/_cluster/health"] {
-        let plain = get(&r, target);
-        let traced = get(&r, &format!("{target}?error_trace=true"));
-        assert_eq!(traced.status, plain.status, "{target}: {}", traced.text());
-        assert_eq!(traced.text(), plain.text(), "{target}");
-    }
 }
 
 // docs/specs/node-stats AC-1, AC-2
@@ -293,62 +315,6 @@ fn node_stats_answer_the_asking_node_alone_with_every_section_and_no_store_reque
             "{n1}"
         );
     }
-}
-
-// docs/specs/node-stats AC-3, AC-4
-#[test]
-fn node_stats_filter_by_metric_and_refuse_a_peer() {
-    let r = two_nodes();
-    let two = json(&r, "/_nodes/stats/jvm,os");
-    let n1 = two["nodes"]["n1"].as_object().expect("n1");
-    assert!(n1.contains_key("jvm") && n1.contains_key("os"), "{two}");
-    assert!(
-        !n1.contains_key("indices") && !n1.contains_key("process"),
-        "{two}"
-    );
-    let local = json(&r, "/_nodes/_local/stats/process");
-    assert!(local["nodes"]["n1"]["process"].is_object(), "{local}");
-    assert!(local["nodes"]["n1"].get("jvm").is_none(), "{local}");
-    let bad = get(&r, "/_nodes/_local/stats/nope");
-    assert_eq!(bad.status, 400, "{}", bad.text());
-    assert!(bad.text().contains("unrecognized metric"), "{}", bad.text());
-    let none = json(&r, "/_nodes/nosuch/stats");
-    assert_eq!(none["_nodes"]["total"], 0);
-    assert_eq!(none["nodes"], serde_json::json!({}));
-    let peer = get(&r, "/_nodes/n2/stats");
-    assert_eq!(peer.status, 501, "{}", peer.text());
-    assert!(
-        peer.text().contains("_nodes/_local/stats"),
-        "{}",
-        peer.text()
-    );
-}
-
-// docs/specs/node-stats AC-5
-#[test]
-fn cluster_stats_count_the_live_nodes_from_their_leases() {
-    let r = two_nodes();
-    {
-        let mut members = r.fake.members.lock().expect("lock");
-        members[0].held = 3;
-        members[1].held = 4;
-    }
-    let v = json(&r, "/_cluster/stats");
-    assert_eq!(v["_nodes"]["total"], 2, "{v}");
-    assert_eq!(v["cluster_name"], "test-cluster");
-    assert_eq!(v["status"], "green");
-    assert_eq!(v["nodes"]["count"]["total"], 2, "{v}");
-    assert_eq!(v["nodes"]["count"]["search"], 2, "{v}");
-    assert_eq!(v["nodes"]["count"]["ingest"], 1, "{v}");
-    assert_eq!(v["nodes"]["count"]["data"], 0, "{v}");
-    assert_eq!(v["nodes"]["versions"], serde_json::json!(["3.10.0"]));
-    assert_eq!(v["indices"]["shards"]["total"], 7, "{v}");
-    assert_eq!(v["indices"]["count"], 0, "{v}");
-    assert!(v["indices"]["docs"]["count"].is_u64(), "{v}");
-    assert!(v["indices"]["store"]["size_in_bytes"].is_u64(), "{v}");
-    r.fake.unreadable.store(true, Ordering::SeqCst);
-    let down = get(&r, "/_cluster/stats");
-    assert_eq!(down.status, 503, "{}", down.text());
 }
 
 fn text(r: &Rig, target: &str) -> String {
@@ -471,3 +437,6 @@ fn the_role_that_says_a_node_answers_heartbeats_is_shown_on_no_route() {
     assert_eq!(rows[0]["node.roles"], "ingest,search");
     assert_eq!(rows[0]["node.role"], "is");
 }
+
+#[path = "nodes_routes/dangling.rs"]
+mod dangling;

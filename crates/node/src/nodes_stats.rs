@@ -1,4 +1,4 @@
-//! `GET /_nodes[/{node_id}]/stats[/{metric}]` and `GET /_cluster/stats`, in
+//! Nodes and cluster statistics over the live local scrape, in
 //! the shape of `NodesStatsResponse` and `ClusterStatsResponse`
 //! (server/src/main/java/org/opensearch/action/admin/cluster/) at 3.10.0
 //! (docs/specs/node-stats). A node answers for itself alone: it never asks a
@@ -13,10 +13,18 @@ use std::sync::Arc;
 
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
 
-use super::{INFO_PARAMS, NodesService, host_of};
+use super::{NodesService, host_of};
 use crate::info_route::STOCK_VERSION;
 use crate::proc_stats::Sample;
 use crate::route_util::refuse;
+
+#[path = "nodes_stats/projection.rs"]
+mod projection;
+
+use projection::Projection;
+
+#[path = "nodes_stats/cluster/mod.rs"]
+mod cluster;
 
 /// The metrics stock's nodes stats takes. The ones past the sections this
 /// node draws select nothing more.
@@ -49,26 +57,15 @@ const METRICS: &[&str] = &[
     "admission_control",
     "caches",
     "remote_store",
+    "native_memory",
+    "native_allocator",
+    "concurrency_limiter",
 ];
 
 /// The names that select the asking node, beside its own id and name: no
 /// node is elected, so the cluster manager a client asks for is the one it
 /// asked.
 const SELF_NAMES: &[&str] = &["_all", "*", "_local", "_master", "_cluster_manager"];
-
-/// The zeros of stock's `indices` section, as `NodeIndicesStats` draws it.
-const INDICES: &str = "{\"docs\":{\"count\":0,\"deleted\":0},\"store\":{\"size_in_bytes\":0,\"reserved_in_bytes\":0},\
-\"indexing\":{\"index_total\":0,\"index_time_in_millis\":0,\"index_current\":0,\"index_failed\":0,\"delete_total\":0,\"delete_time_in_millis\":0,\"delete_current\":0,\"noop_update_total\":0,\"is_throttled\":false,\"throttle_time_in_millis\":0},\
-\"get\":{\"total\":0,\"time_in_millis\":0,\"exists_total\":0,\"exists_time_in_millis\":0,\"missing_total\":0,\"missing_time_in_millis\":0,\"current\":0},\
-\"search\":{\"open_contexts\":0,\"query_total\":0,\"query_time_in_millis\":0,\"query_current\":0,\"fetch_total\":0,\"fetch_time_in_millis\":0,\"fetch_current\":0,\"scroll_total\":0,\"scroll_time_in_millis\":0,\"scroll_current\":0,\"suggest_total\":0,\"suggest_time_in_millis\":0,\"suggest_current\":0},\
-\"merges\":{\"current\":0,\"current_docs\":0,\"current_size_in_bytes\":0,\"total\":0,\"total_time_in_millis\":0,\"total_docs\":0,\"total_size_in_bytes\":0},\
-\"refresh\":{\"total\":0,\"total_time_in_millis\":0,\"external_total\":0,\"external_total_time_in_millis\":0,\"listeners\":0},\
-\"flush\":{\"total\":0,\"periodic\":0,\"total_time_in_millis\":0},\
-\"query_cache\":{\"memory_size_in_bytes\":0,\"total_count\":0,\"hit_count\":0,\"miss_count\":0,\"cache_size\":0,\"cache_count\":0,\"evictions\":0},\
-\"fielddata\":{\"memory_size_in_bytes\":0,\"evictions\":0},\
-\"request_cache\":{\"memory_size_in_bytes\":0,\"evictions\":0,\"hit_count\":0,\"miss_count\":0},\
-\"segments\":{\"count\":0,\"memory_in_bytes\":0,\"terms_memory_in_bytes\":0,\"stored_fields_memory_in_bytes\":0,\"term_vectors_memory_in_bytes\":0,\"norms_memory_in_bytes\":0,\"points_memory_in_bytes\":0,\"doc_values_memory_in_bytes\":0,\"index_writer_memory_in_bytes\":0,\"version_map_memory_in_bytes\":0,\"fixed_bit_set_memory_in_bytes\":0},\
-\"translog\":{\"operations\":0,\"size_in_bytes\":0,\"uncommitted_operations\":0,\"uncommitted_size_in_bytes\":0}}";
 
 /// A zero JVM memory pool.
 const POOL: &str =
@@ -94,18 +91,46 @@ enum Chosen {
 }
 
 impl NodesService {
-    /// `/_nodes[/{node_id}]/stats[/{metric}]`, given the path's node names
-    /// and metrics.
-    pub(super) fn stats(
+    /// Reads a stock metric selection against the local scrape.
+    fn stats(
         &self,
+        req: &mut Request<'_>,
         resp: &mut Response<'_>,
-        path: &str,
-        nodes: Option<&str>,
-        metrics: Option<&str>,
+        fixed_node: Option<&str>,
     ) -> Result<(), RestError> {
-        let members = self.members()?;
-        let wants = metrics_of(path, metrics)?;
-        let chosen = self.choose(&members, nodes)?;
+        let budget = req.body().budget();
+        let native_bytes = oss_mem::Pool::ALL
+            .into_iter()
+            .fold(0usize, |sum, pool| sum.saturating_add(budget.in_use(pool)));
+        let params = req.raw_path().len().saturating_add(req.raw_query().len());
+        // Budget the decoded selectors, sorting and stock spelling suggestions
+        // before parsing either a valid or invalid request.
+        req.body()
+            .reserve(params.saturating_mul(64).saturating_add(8 << 10))?;
+        let node = req.path_param("node_id").or_else(|| req.param("nodeId"));
+        let metric = req.path_param("metric").or_else(|| req.param("metric"));
+        let index_metric = req
+            .path_param("index_metric")
+            .or_else(|| req.param("index_metric"));
+        let path = oss_rest::decode_component(req.raw_path(), false)
+            .unwrap_or_else(|_| std::borrow::Cow::Borrowed(req.raw_path()));
+        let wants = Projection::new(&path, metric.as_deref(), index_metric.as_deref())?;
+        wants.validate_params(req)?;
+        req.body().reserve(16 << 10)?;
+        let nodes = fixed_node.or(node.as_deref());
+        let mut selection = Ok((Chosen::Nobody, None));
+        let available = self.source.visit_members(&mut |view| {
+            let members = view.iter();
+            let own = members.clone().find(|lease| lease.node_id == self.local);
+            // ALLOC: at most one local lease, covered by the reply reservation.
+            selection = self
+                .choose(members, own, nodes)
+                .map(|chosen| (chosen, own.cloned()));
+        });
+        if !available {
+            return Err(super::membership_unavailable());
+        }
+        let (chosen, own) = selection?;
         let now = epoch_millis();
         // ALLOC: one node's answer, a few kilobytes.
         let mut out = Vec::with_capacity(8 << 10);
@@ -117,9 +142,8 @@ impl NodesService {
         write_json_str(&mut out, &self.cluster)?;
         out.write_all(b",\"nodes\":{")?;
         if let Chosen::Me = chosen {
-            let own = members.iter().find(|l| l.node_id == self.local);
             let sample = self.sampler.sample();
-            self.node_stats(&mut out, own, &sample, now, &wants)?;
+            self.node_stats(&mut out, own.as_ref(), &sample, (now, native_bytes), &wants)?;
         }
         out.write_all(b"}}")?;
         resp.send(200, JSON, &out)
@@ -127,20 +151,22 @@ impl NodesService {
 
     /// The node a request's names select: refused when one is another live
     /// node, which only that node can measure.
-    fn choose(&self, members: &[NodeLease], nodes: Option<&str>) -> Result<Chosen, RestError> {
-        let Some(nodes) = nodes else {
+    fn choose<'a>(
+        &self,
+        members: impl Iterator<Item = &'a NodeLease> + Clone,
+        own: Option<&NodeLease>,
+        nodes: Option<&str>,
+    ) -> Result<Chosen, RestError> {
+        let Some(nodes) = nodes.filter(|names| !names.trim_matches(',').is_empty()) else {
             return Ok(Chosen::Me);
         };
         let mut chosen = Chosen::Nobody;
         for name in nodes.split(',') {
-            let own = members
-                .iter()
-                .find(|l| l.node_id == self.local)
-                .is_some_and(|l| l.display_name() == name);
-            if SELF_NAMES.contains(&name) || name == self.local || own {
+            let own_name = own.is_some_and(|lease| lease.display_name() == name);
+            if SELF_NAMES.contains(&name) || name == self.local || own_name {
                 chosen = Chosen::Me;
             } else if let Some(peer) = members
-                .iter()
+                .clone()
                 .find(|l| l.node_id == name || l.display_name() == name)
             {
                 // ALLOC: error path; one message.
@@ -163,8 +189,8 @@ impl NodesService {
         out: &mut Vec<u8>,
         own: Option<&NodeLease>,
         s: &Sample,
-        now: i64,
-        wants: &dyn Fn(&str) -> bool,
+        (now, native_bytes): (i64, usize),
+        wants: &Projection<'_>,
     ) -> Result<(), RestError> {
         let address = own.map_or("", |l| l.address.as_str());
         let host = host_of(address);
@@ -194,13 +220,14 @@ impl NodesService {
             write_json_str(&mut *out, zone)?;
         }
         out.push(b'}');
-        if wants("indices") {
-            write!(out, ",\"indices\":{INDICES}")?;
+        wants.write_indices(out)?;
+        if wants.has("caches") {
+            wants.write_caches(out)?;
         }
-        if wants("os") {
+        if wants.has("os") {
             write_os(out, s, now)?;
         }
-        if wants("process") {
+        if wants.has("process") {
             write!(
                 out,
                 ",\"process\":{{\"timestamp\":{now},\"open_file_descriptors\":{},\"max_file_descriptors\":{},\
@@ -208,7 +235,7 @@ impl NodesService {
                 s.open_fds, s.max_fds, s.cpu_percent, s.cpu_millis, s.virtual_bytes
             )?;
         }
-        if wants("jvm") {
+        if wants.has("jvm") {
             let uptime = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
             write!(
                 out,
@@ -222,92 +249,27 @@ impl NodesService {
                 p = percent(s.resident, s.mem_total),
             )?;
         }
-        if wants("thread_pool") {
+        if wants.has("thread_pool") {
             write!(out, ",\"thread_pool\":{THREAD_POOL}")?;
         }
-        if wants("fs") {
+        if wants.has("fs") {
             write!(out, ",\"fs\":{FS}")?;
         }
-        if wants("transport") {
+        if wants.has("transport") {
             write!(out, ",\"transport\":{TRANSPORT}")?;
         }
-        if wants("http") {
+        if wants.has("http") {
             write!(out, ",\"http\":{HTTP}")?;
         }
-        if wants("breaker") {
+        if wants.has("breaker") {
             out.write_all(b",\"breakers\":{}")?;
         }
+        write!(
+            out,
+            ",\"native_memory\":{{\"total_estimated_bytes\":{native_bytes}}}"
+        )?;
         out.push(b'}');
         Ok(())
-    }
-
-    /// `GET /_cluster/stats[/nodes/{node_id}]`: the live leases' counts and
-    /// the answering node's figures.
-    pub(super) fn cluster_stats(
-        &self,
-        req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
-        let _ = req;
-        let members = self.members()?;
-        let now = epoch_millis();
-        let s = self.sampler.sample();
-        let shards = members
-            .iter()
-            .filter_map(|l| u64::try_from(l.held).ok())
-            .fold(0u64, u64::saturating_add);
-        let n = members.len();
-        let count = |role: &str| {
-            members
-                .iter()
-                .filter(|l| l.roles().iter().any(|r| r == role))
-                .count()
-        };
-        // ALLOC: the answer, a few kilobytes.
-        let mut out = Vec::with_capacity(4 << 10);
-        write!(
-            out,
-            "{{\"_nodes\":{{\"total\":{n},\"successful\":{n},\"failed\":0}},\"cluster_name\":"
-        )?;
-        write_json_str(&mut out, &self.cluster)?;
-        write!(
-            out,
-            ",\"cluster_uuid\":\"_na_\",\"timestamp\":{now},\"status\":\"green\",\"indices\":{{\"count\":0,\
-             \"shards\":{{\"total\":{shards},\"primaries\":{shards},\"replication\":0.0}},\
-             \"docs\":{{\"count\":0,\"deleted\":0}},\"store\":{{\"size_in_bytes\":0,\"reserved_in_bytes\":0}},\
-             \"fielddata\":{{\"memory_size_in_bytes\":0,\"evictions\":0}},\
-             \"query_cache\":{{\"memory_size_in_bytes\":0,\"total_count\":0,\"hit_count\":0,\"miss_count\":0,\"cache_size\":0,\"cache_count\":0,\"evictions\":0}},\
-             \"completion\":{{\"size_in_bytes\":0}},\"segments\":{{\"count\":0,\"memory_in_bytes\":0}}}},\
-             \"nodes\":{{\"count\":{{\"total\":{n}"
-        )?;
-        for role in [
-            "cluster_manager",
-            "data",
-            "ingest",
-            "remote_cluster_client",
-            "search",
-            "warm",
-            "ml",
-        ] {
-            write!(out, ",\"{role}\":{}", count(role))?;
-        }
-        let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-        write!(
-            out,
-            "}},\"versions\":[\"{STOCK_VERSION}\"],\"os\":{{\"available_processors\":{cpus},\"allocated_processors\":{cpus},\
-             \"mem\":{{\"total_in_bytes\":{t},\"free_in_bytes\":{f},\"used_in_bytes\":{u},\"free_percent\":{fp},\"used_percent\":{up}}}}},\
-             \"process\":{{\"cpu\":{{\"percent\":{c}}},\"open_file_descriptors\":{{\"min\":{d},\"max\":{d},\"avg\":{d}}}}},\
-             \"jvm\":{{\"max_uptime_in_millis\":0,\"versions\":[],\"mem\":{{\"heap_used_in_bytes\":0,\"heap_max_in_bytes\":0}},\"threads\":0}},\
-             \"fs\":{{\"total_in_bytes\":0,\"free_in_bytes\":0,\"available_in_bytes\":0}},\"plugins\":[]}}}}",
-            t = s.mem_total,
-            f = s.mem_available,
-            u = s.mem_total.saturating_sub(s.mem_available),
-            fp = percent(s.mem_available, s.mem_total),
-            up = percent(s.mem_total.saturating_sub(s.mem_available), s.mem_total),
-            c = s.cpu_percent,
-            d = s.open_fds,
-        )?;
-        resp.send(200, JSON, &out)
     }
 }
 
@@ -332,31 +294,6 @@ fn write_os(out: &mut Vec<u8>, s: &Sample, now: i64) -> Result<(), RestError> {
     Ok(())
 }
 
-/// Whether a stats answer keeps a metric.
-type Wants = Box<dyn Fn(&str) -> bool>;
-
-/// The metrics a stats request keeps: every one when none are named.
-///
-/// # Errors
-///
-/// A name that is no metric of stock's: 400, as `_nodes` refuses one.
-fn metrics_of(path: &str, metrics: Option<&str>) -> Result<Wants, RestError> {
-    let Some(metrics) = metrics.filter(|m| m.split(',').all(|x| x != "_all")) else {
-        return Ok(Box::new(|_| true));
-    };
-    if let Some(bad) = metrics.split(',').find(|m| !METRICS.contains(m)) {
-        // ALLOC: error path; one message.
-        return Err(refuse(
-            400,
-            "illegal_argument_exception",
-            format!("request [{path}] contains unrecognized metric: [{bad}]"),
-        ));
-    }
-    // ALLOC: the metric names of one request.
-    let named: Vec<String> = metrics.split(',').map(str::to_owned).collect();
-    Ok(Box::new(move |m| named.iter().any(|n| n == m)))
-}
-
 /// `part` of `whole` as a whole percent, 0 when there is no whole.
 fn percent(part: u64, whole: u64) -> u64 {
     part.saturating_mul(100)
@@ -372,34 +309,65 @@ fn epoch_millis() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// Registers `GET /_nodes/{node_id}/stats/{metric}`, `GET /_cluster/stats`
-/// and `GET /_cluster/stats/nodes/{node_id}`; the shorter stats paths are the
-/// nodes info routes'.
+const STATS_PARAMS: &[&str] = &[
+    "timeout",
+    "level",
+    "groups",
+    "fields",
+    "completion_fields",
+    "fielddata_fields",
+    "include_segment_file_sizes",
+    "nodeId",
+    "metric",
+    "index_metric",
+    "detailed",
+    "include_all",
+    "top",
+];
+
+/// Registers the node stats and cluster stats routes.
 ///
 /// # Errors
 ///
 /// A route registered twice.
 pub(super) fn routes(router: Router, service: &Arc<NodesService>) -> Result<Router, RouteError> {
     let mut router = router;
-    {
-        let service = Arc::clone(service);
-        router = router.route(
-            Method::Get,
-            "/_nodes/{node_id}/stats/{metric}",
-            INFO_PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
-                let nodes = req.path_param("node_id").map(|n| n.into_owned());
-                let metrics = req.path_param("metric").map(|m| m.into_owned());
-                service.stats(resp, req.raw_path(), nodes.as_deref(), metrics.as_deref())
-            },
-        )?;
-    }
-    for path in ["/_cluster/stats", "/_cluster/stats/nodes/{node_id}"] {
+    for path in [
+        "/_nodes/stats",
+        "/_nodes/stats/{metric}",
+        "/_nodes/{node_id}/stats",
+        "/_nodes/{node_id}/stats/{metric}",
+        "/_nodes/stats/{metric}/{index_metric}",
+        "/_nodes/{node_id}/stats/{metric}/{index_metric}",
+    ] {
         let service = Arc::clone(service);
         router = router.route(
             Method::Get,
             path,
-            INFO_PARAMS,
+            STATS_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.stats(req, resp, None),
+        )?;
+    }
+    // When the node is named "stats", stock gives its stats path
+    // precedence over the cluster-wide index submetric route.
+    let stats = Arc::clone(service);
+    router = router.route(
+        Method::Get,
+        "/_nodes/stats/stats/{metric}",
+        STATS_PARAMS,
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| stats.stats(req, resp, Some("stats")),
+    )?;
+    for path in [
+        "/_cluster/stats",
+        "/_cluster/stats/nodes/{node_id}",
+        "/_cluster/stats/{metric}/nodes/{node_id}",
+        "/_cluster/stats/{metric}/{index_metric}/nodes/{node_id}",
+    ] {
+        let service = Arc::clone(service);
+        router = router.route(
+            Method::Get,
+            path,
+            &["timeout", "nodeId", "metric", "index_metric"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.cluster_stats(req, resp),
         )?;
     }

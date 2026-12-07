@@ -15,11 +15,14 @@ use crate::dsl::pit::{PitRef, parse_pit};
 use crate::dsl::query::{Query, parse_inner, parse_top};
 use crate::dsl::search_after::{AfterValue, parse_search_after};
 use crate::dsl::sort::{SortKey, parse_sort};
-use crate::dsl::tokens::{Kind, Parser, Recorder};
+use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::{bool_value, float_value, int_value, is_time_value, non_negative};
 use crate::fetch::docvalue_fields::{DocValueField, parse_docvalue_fields};
 use crate::fetch::highlight_parse::{HighlightSpec, parse_highlight};
 use crate::fetch::source_filter::{SourceFilter, parse_source};
+
+#[path = "source/body.rs"]
+mod body;
 
 /// `SearchService.DEFAULT_SIZE`.
 pub const DEFAULT_SIZE: usize = 10;
@@ -279,56 +282,6 @@ impl SearchSource {
             self.source.skip = true;
         }
         Ok(())
-    }
-
-    /// `SearchSourceBuilder.parseXContent(parser, true)` over a recorded
-    /// body; an empty body is the default source. A `wrapper` query and a
-    /// `terms` lookup are refused: nothing would charge or read for them.
-    pub fn parse(rec: &Recorder) -> Result<Self, DslError> {
-        Self::parse_from(rec, rec.parser())
-    }
-
-    /// [`SearchSource::parse`], leaning on `host` for the memory a
-    /// `wrapper` query decodes into and the documents a `terms` lookup
-    /// reads.
-    pub fn parse_hosted<'r>(
-        rec: &'r Recorder,
-        host: &'r std::cell::RefCell<dyn crate::dsl::tokens::ParseHost + 'r>,
-    ) -> Result<Self, DslError> {
-        crate::dsl::queries::terms_lookup::parse_hosted(rec, host)
-    }
-
-    pub(crate) fn parse_from<'r>(rec: &'r Recorder, mut p: Parser<'r>) -> Result<Self, DslError> {
-        let mut source = SearchSource::default();
-        if rec.is_empty() {
-            return Ok(source);
-        }
-        let token = p.next_token();
-        if token != Some(Kind::StartObject) {
-            return Err(DslError::parsing(
-                p.location(),
-                // ALLOC: error path; one message.
-                format!(
-                    "Expected [START_OBJECT] but found [{}]",
-                    token.map_or("null", Kind::name)
-                ),
-            ));
-        }
-        let mut name = "";
-        while let Some(token) = p.next_token() {
-            match token {
-                Kind::EndObject => break,
-                Kind::FieldName => name = p.text(),
-                k if k.is_value() => source.value(&p, name, k)?,
-                Kind::StartObject => source.object(&mut p, name)?,
-                Kind::StartArray => source.array(&mut p, name)?,
-                k => return Err(unknown_key(&p, k, name)),
-            }
-        }
-        // The tokenizer refuses anything after the root value, so nothing
-        // follows the main object here.
-        source.apply_stored_fields()?;
-        Ok(source)
     }
 
     fn value(&mut self, p: &Parser<'_>, name: &str, kind: Kind) -> Result<(), DslError> {

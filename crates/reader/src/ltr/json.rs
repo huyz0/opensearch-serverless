@@ -1,16 +1,15 @@
 //! Reading a definition's JSON through the search body's token recorder.
 
-use oss_rest::json::{Limits, Tokenizer};
+use oss_rest::json::{JsonError, Limits, Token, TokenSink, Tokenizer};
 
 use super::ModelError;
 use crate::dsl::error::DslError;
-use crate::dsl::tokens::{Kind, Parser, Recorder};
+use crate::dsl::tokens::{Kind, Parser, Recorder, TOKEN_BYTES};
 
 /// Records `text`, bounded by its own length (a token and a byte of text
 /// each cost at most a few bytes).
 pub(crate) fn record(text: &str) -> Result<Recorder, ModelError> {
-    let limit = text.len().saturating_mul(32).saturating_add(1 << 12);
-    let mut rec = Recorder::new(limit);
+    let mut rec = recorder(text.len());
     let mut tokenizer = Tokenizer::new(Limits::default());
     let bad = |e: DslError| match e {
         // ALLOC: bounded by the definition, at most MAX_DEFINITION_BYTES.
@@ -20,6 +19,48 @@ pub(crate) fn record(text: &str) -> Result<Recorder, ModelError> {
     tokenizer.feed(text.as_bytes(), &mut rec).map_err(bad)?;
     tokenizer.finish(&mut rec).map_err(bad)?;
     Ok(rec)
+}
+
+pub(super) fn recorder(bytes: usize) -> Recorder {
+    Recorder::new(bytes.saturating_mul(32).saturating_add(1 << 12))
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Counts {
+    tokens: usize,
+    text: usize,
+}
+
+impl TokenSink for Counts {
+    type Error = JsonError;
+
+    fn token(&mut self, token: Token<'_>) -> Result<(), JsonError> {
+        let (count, text) = match token {
+            Token::Key(text) | Token::Number(text) => (1, text.len()),
+            Token::Str { text, last } => (usize::from(last), text.len()),
+            Token::Bool(true) => (1, 4),
+            Token::Bool(false) => (1, 5),
+            _ => (1, 0),
+        };
+        self.tokens = self.tokens.saturating_add(count);
+        self.text = self.text.saturating_add(text);
+        Ok(())
+    }
+}
+
+pub(super) fn recorder_bytes(definition: &str) -> usize {
+    let mut counts = Counts::default();
+    let mut tokenizer = Tokenizer::new(Limits::default());
+    // An invalid definition stops both passes at or before the same token.
+    let _ = tokenizer
+        .feed(definition.as_bytes(), &mut counts)
+        .and_then(|()| tokenizer.finish(&mut counts));
+    counts
+        .tokens
+        .saturating_mul(2)
+        .max(8)
+        .saturating_mul(TOKEN_BYTES)
+        .saturating_add(counts.text.saturating_mul(2).max(8))
 }
 
 /// A number token as `f32`.

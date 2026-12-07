@@ -3,20 +3,18 @@
 //!
 //! A script of another language is `function_score` with that one function
 //! replacing the query's score. A `knn_score` script is the plugin's exact
-//! search, served as a radial `knn` query of threshold 0 filtered by the
-//! query, which scores every matching document that holds a vector.
+//! search. Its scorer reads the values of the documents its query matches.
 
 use lucene_engine::function_score::{Combine, ScoreMode};
 
 use super::More;
 use super::function_score::{Entry, Function, FunctionScore};
 use super::function_score_script::{Param, ScriptScore, finish};
-use super::knn::{Knn, Mode};
+use super::knn::{Knn, Mode, ScriptSpace};
 use crate::dsl::error::DslError;
 use crate::dsl::query::parse_inner;
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::float_value;
-use crate::mapping::Space;
 
 /// What the `script` object held.
 enum Script {
@@ -26,7 +24,7 @@ enum Script {
     Knn {
         field: String,
         vector: Vec<f32>,
-        space: Space,
+        space: ScriptSpace,
     },
 }
 
@@ -128,12 +126,12 @@ fn script(p: &mut Parser<'_>) -> Result<Script, DslError> {
         ));
     };
     let space = match text("space_type") {
-        Some("l2") => Space::L2,
-        Some(_) => {
-            return Err(refuse(
-                "a [knn_score] [space_type] other than [l2] is not supported by this node yet",
-            ));
-        }
+        Some("l2") => ScriptSpace::L2,
+        Some("l1") => ScriptSpace::L1,
+        Some("linf") => ScriptSpace::LInf,
+        Some("cosinesimil") => ScriptSpace::Cosine,
+        Some("innerproduct") => ScriptSpace::InnerProduct,
+        Some(_) => return Err(refuse("unsupported [knn_score] [space_type]")),
         None => {
             return Err(DslError::illegal(
                 "[script_score] [knn_score] requires the param [space_type]",
@@ -216,6 +214,7 @@ pub fn parse(p: &mut Parser<'_>) -> Result<More, DslError> {
                 boost,
                 ignore_unmapped: false,
                 method_parameters: None,
+                rescore: None,
                 expand_nested_docs: false,
                 script_space: Some(space),
             }))

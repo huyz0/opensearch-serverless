@@ -22,6 +22,15 @@ pub struct MethodParameters {
     pub nprobes: Option<i32>,
 }
 
+/// An explicit request to disable rescoring or enable it with an optional factor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rescore {
+    /// `rescore: false`.
+    Disabled,
+    /// `rescore: true` or an object, with its factor when one was supplied.
+    Enabled(Option<f32>),
+}
+
 /// Where the parser's current token ends, which is where OpenSearch's
 /// `parser.getCurrentLocation()` stands once it has read the token.
 fn token_end(p: &Parser<'_>) -> Location {
@@ -121,16 +130,16 @@ pub fn method_parameters(p: &mut Parser<'_>) -> Result<MethodParameters, DslErro
 }
 
 /// The `rescore` value, whose first token the parser is on: `true`, `false`
-/// or an object with `oversample_factor`. The oversample factor, if one was
-/// given, is returned for its range check.
-pub fn rescore(p: &mut Parser<'_>, kind: Kind) -> Result<Option<f32>, DslError> {
+/// or an object with `oversample_factor`.
+pub fn rescore(p: &mut Parser<'_>, kind: Kind) -> Result<Rescore, DslError> {
     match kind {
-        Kind::Bool => Ok(None),
+        Kind::Bool if p.text() == "false" => Ok(Rescore::Disabled),
+        Kind::Bool => Ok(Rescore::Enabled(None)),
         Kind::StartObject => {
             let mut factor = None;
             loop {
                 match p.next_token() {
-                    Some(Kind::EndObject) | None => return Ok(factor),
+                    Some(Kind::EndObject) | None => return Ok(Rescore::Enabled(factor)),
                     Some(Kind::FieldName) if p.text() == "oversample_factor" => {
                         if !matches!(p.next_token(), Some(Kind::Number)) {
                             return Err(DslError::unsupported(

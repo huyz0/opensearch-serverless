@@ -1,5 +1,6 @@
 rust_path	kind	java_source	note
 src/lib.rs	new		role selection by Cargo feature; the shell selects roles by node settings
+src/health_route/params.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterHealthAction.java@3.10.0	shared health options and separate CAT response formatting
 src/open_indexes.rs	new		the open indexes, least recently searched closed first, one first open an index at a time (ADR 0014); the Java's ShardReaders keeps every reader
 src/main.rs	new		process entry point
 src/search.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestSearchAction.java@3.10.0	prepareRequest's size and from parameters and the index lookup's IndexNotFoundException; open shards are kept, never polled, each charged to the open_indexes pool
@@ -51,6 +52,10 @@ src/update_decide.rs	new		one attempt of an update: read, plan and decide the wr
 src/update_bulk.rs	new		the bulk update items resolved over the writer role
 src/get_route.rs	new		the _doc and _source get routes over the writer role; the Java has the REST actions in OpenSearch core
 src/refresh_route.rs	new		the _refresh route over the writer role's shards; the Java has the REST action in OpenSearch core
+src/refresh_route/root.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestRefreshAction.java@3.10.0	bounded deployment descriptor selection before refreshing shard owners
+src/refresh_route/root/options.rs	port	server/src/main/java/org/opensearch/action/support/IndicesOptions.java@3.10.0	refresh index expansion flags and missing selector errors
+tests/server/get_route/root_refresh.rs	new		root Refresh wire fixtures
+src/refresh_route/broadcast.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportBroadcastReplicationAction.java@3.10.0	refresh shard success and failure counts, grouped diagnostics and availability
 src/maintenance_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestFlushAction.java@3.10.0	the paths and parameters of RestFlushAction, RestForceMergeAction and RestClearIndicesCacheAction and the _shards answer; nothing is done (an acked write is durable, merges run after each commit, no cache is stale)
 src/resolve_route.rs	port	server/src/main/java/org/opensearch/action/admin/indices/resolve/ResolveIndexAction.java@3.10.0	the answer's indices, aliases and data_streams, each sorted by name; names read as _cat/indices reads them (a list or one trailing-* prefix), attributes always open, no remote clusters
 src/writer/get.rs	new		the role's get of a shard it holds and its index lookup
@@ -64,15 +69,30 @@ src/time_value.rs	port	server/src/main/java/org/opensearch/common/unit/TimeValue
 src/search_frozen.rs	new		the search of a point in time over a view's frozen shard, split from search.rs; the Java opens the context its PIT id names in the engine
 src/admin_assemble.rs	new		registers the settings and index table routes every node serves, over the registers under the base
 src/cat_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ListIndicesHandler.java@429b4cbc	_cat/indices and _list/indices over the descriptors: the walk, the named resolution and the pattern cap; no system-index test, as no plugin owns an index here
+src/cat_help.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestCatAction.java@3.10.0	CAT help body and route order over the CAT APIs registered on the node
+src/node_tests.rs	new		unit tests for role selection and role names
+tests/server/security_authz/cat_help.rs	new		authorization socket assertions for the endpoint
 src/cat_shards.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestShardsAction.java@3.10.0	_cat/shards over the descriptors: a started primary a live shard, store read from each live commit only when drawn; and the shared commit reads of the cat tables
+src/cat_shards/listing.rs	port	server/src/main/java/org/opensearch/rest/action/list/RestShardsListAction.java@3.10.0	List inventory and metered logical shard pages
+src/cat_shards/descriptor_reads.rs	new		bounded descriptor fan-out with pooled register buffers and decode admission
+src/cat_shards/selection.rs	new		bounded index selector and alias member planning
+src/cat_shards/params.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestShardsAction.java@3.10.0	validation of shard listing options before descriptor reads
+tests/server/security_authz/list_shards.rs	new		assembled list authorization checks
 src/cluster_state_index.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexMetadata.java@3.10.0	_cluster/state index sections: an index's metadata (API context), its blocks and its routing entries, from the descriptor
 src/cluster_state_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterStateAction.java@3.10.0	_cluster/state from the leases and the index descriptors: no manager, every live shard a started primary on no node, no shard read
 src/cluster_plugin_defaults.rs	new		the defaults block of include_defaults for the plugins this node runs; the Java answers it from the plugin's registered settings
 src/cluster_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterSettingsHandler.java@429b4cbc	the register read and write; the plugin check and the node-local apply are not here
+src/cluster_route/describe.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterDescribeSettingsAction.java@3.10.0	describes declared setting metadata from this node's registries
+tests/cluster_routes/describe.rs	new		stock settings definition wire selection and validation fixtures
 src/health_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterHealthHandler.java@429b4cbc	the route, the wait loop and the answer; the judging is oss-coordinator; the source reads the membership and heads
 src/route_util.rs	new		a refusal as the edge error, a flag, a table sent: shared by the cluster, health and cat routes
-src/index_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	the create and exists routes over the descriptor store; delete is not here; GET /{index} and the settings reads are in index_route/get.rs, the mapping routes in index_route/mapping.rs
-src/index_delete/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	the delete route over IndexLifecycle, and the reclaim drain
+src/route_util/descriptor_reads.rs	new		request-admitted descriptor reads using the existing metered worker fan-out
+src/route_util/writer.rs	new		a refusal as the edge error, a flag, a table sent: shared by the cluster, health and cat routes
+src/index_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	create and exists over descriptors; ordinary multi-shard creates record MetadataCreateIndexService.calculateNumRoutingShards via oss-format; get and mapping routes are separate
+src/index_delete/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	the delete route over IndexLifecycle, and the reclaim drain; root query index uses the stock RestDeleteIndexAction route
+tests/server/index_delete/options.rs	new		stock root delete and destructive parameter refusal socket tests
+src/index_delete/params.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestDeleteIndexAction.java@3.10.0	checks acknowledgement and index options before either delete path mutates storage
+tests/server/security_authz/root_delete.rs	new		authorization socket assertions for the endpoint
 src/index_delete/heads.rs	new		ShardHeads over the shard head registers
 src/index_delete/pins.rs	new		ShardPins over the live points in time, with a snapshot source hook
 src/index_delete/timer.rs	new		the thread that drains the reclaim queue each interval
@@ -83,6 +103,8 @@ src/writer/tail.rs	new		the seam the write path tells the tail overlay through; 
 src/writer/opener.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/ShardReconciler.java	the open of a shard no writer has published yet: win its head, open under its term; a shard with a history is refused until takeover lands
 src/writer/refresh.rs	new		a refresh that publishes the commit it makes visible; the Java shell refreshes and publishes on separate paths
 src/cluster_owner.rs	new		owner by rendezvous over the held leases and the forward of a group as one BulkRequest; the Java splits this across FleetPlacement and ForwardedBulkAction
+src/cluster_owner/refresh.rs	new		owner failure classification for forwarded refresh operations
+tests/roles/cluster_owner/refresh.rs	new		refresh classification across the cluster transport seam
 src/boot/mod.rs	new		starts a node from configuration; the Java node is built by the OpenSearch bootstrap and a plugin, with no equivalent single entry
 src/boot/config.rs	new		environment configuration; the Java reads opensearch.yml
 src/boot/renew.rs	new		the lease renewal thread; the Java renews on a scheduled executor
@@ -100,8 +122,14 @@ src/shard_matches/search.rs	new		the by-query search answered by the node's own 
 src/shard_matches/mod.rs	new		the search half of a document walk, shared by by-query and alerting
 src/by_query/reindex.rs	new		the reindex change: a read from the source, the optional script, a write to the destination, through the bulk machinery
 src/writer/publish_age.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/BackgroundReconciler.java	the per-index publish age: refresh_interval bounds the oldest unpublished write; -1 leaves it to the operation count
-src/search_count.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestCountAction.java	_count as the exact total of a size-0 search of the query
+src/search_count.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestCountAction.java	_count reads the URL query family only without content and returns the exact total of a size-0 search; URL cutoff and termination status use the search collector and coordinator
+src/search_count/global.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestCountAction.java@3.10.0	the deployment-wide Count request selects bounded concrete targets and shares indexed Count execution
+src/search_count/cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestCountAction.java@3.10.0	CAT count help and result table using the Count route
+tests/server/security_authz/unscoped_count.rs	new		authorization for deployment count
+src/search_count/termination.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestCountAction.java@3.10.0	URL cutoff parsing and termination response fields
 src/search_explain.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestExplainAction.java	_explain of one document on its routed shard, its answer and 404
+tests/knn_explain_preflight.rs	new		GET and POST document explain refuse reachable vector query forms before execution or warm BlobStore reads; lexical explanations still work
+tests/nodes_routes/response_format.rs	new		cluster health and CAT response format socket fixtures
 src/search_uri_query.rs	port	server/src/main/java/org/opensearch/rest/action/RestActions.java	urlParamsToQueryBuilder: the q URL parameter and its companions as one query_string query
 src/search_validate.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestValidateQueryAction.java	_validate/query as whether the query builds over the mapping, with no explanation
 src/writer/dead_logs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/shard/ShardSettlement.java	collectNodeLog reads: the fenced epochs, the shard names in the headers, the commit checkpoint
@@ -146,9 +174,13 @@ src/ingest_run.rs	new		the ingest pipelines a write runs: one snapshot of the se
 src/index_assemble.rs	new		builds the index service a node serves creates with from its settings
 src/knn_setting.rs	new		the node setting that accepts the knn_vector type; the shell has it by installing the k-NN plugin
 src/template_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/TemplateHandler.java	the _index_template and _component_template routes over the document sets
+src/template_route/simulation.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestSimulateIndexTemplateAction.java@3.10.0	template previews from request-local candidates and two read-only snapshots
+tests/server/security_authz/template_preview.rs	new		authorization socket assertions for the endpoint
 src/pipeline_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/PipelineHandler.java	the _ingest/pipeline put, get and delete routes over the document set; simulate is not here
 src/usage_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/UsageHandler.java@feature/serverlessshell	GET /_serverless/usage: node id, clock, and each index's cost units, requests and bytes
 src/snapshot_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SnapshotHandler.java	the read-only _snapshot routes over the snapshot reader
+src/snapshot_route/status.rs	new		the stock RestSnapshotsStatusAction paths and parameters over native capture records
+src/snapshot_route/status/render.rs	new		the stock snapshot status projection from native index and shard records
 src/tenants.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/usage/Guardrails.java@feature/serverlessshell	the node side of the tenant levels: roll the ledger up by tenant, step the policy every 10 s, report; no levels act yet
 src/writer/tenant_hooks.rs	new		what the tenant levels hang on a writer role: who is told an index's bucket group when a shard of it opens, and how far a shard's publish age is stretched
 src/snapshot_take_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/snapshot/SnapshotOperations.java@bf347adb	handleCreate and capture: the order of a take and its cleanup
@@ -207,9 +239,13 @@ src/warm_boot.rs	new		when a warming node is let in: at the ready share of the b
 src/warm_boot/tests.rs	new		tests of the three ways a warming node is let in
 src/boot/tail/joining.rs	new		the warm-up of a joining reader on its own thread, ending when enough is in or the wait runs out
 src/warm_setting.rs	new		the per-index switch that leaves an index out of warm copy
-src/alias_route/mod.rs	new		alias add, remove and read routes over the alias mutation protocol; names are literal, the Java's patterns need a listing
+src/alias_route/mod.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetAliasesAction.java@3.10.0	alias reads and existence checks over literal names; writes use the serverless alias mutation protocol; unnamed HEAD checks just the concrete index descriptor
+src/alias_route/read_selector.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetAliasesAction.java@3.10.0	literal alias index selection and membership checks for HEAD
+tests/server/alias_route/head_selectors.rs	new		stock REST socket regression fixtures
 src/alias_route/change.rs	new		one alias change: add or remove a member by compare-and-swap, retried while another writer swaps the alias
 src/alias_route/parse.rs	new		the names, write flag and action list an alias request asks for
+tests/server/alias_route/write_identifiers.rs	new		stock alias identifier socket assertions
+tests/server/security_authz/write_identifiers.rs	new		stock alias identifier socket assertions
 src/alias_route/cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestAliasAction.java@3.10.0	the columns and aliases of the cat alias table for one named alias, from the alias read; the bare route needs a listing and is refused
 src/boot/config/tests/resident.rs	new		tests for the resident page bound and search queue settings
 src/data_stream_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/DataStreamHandler.java	the put, get and delete routes over the stream's alias record; names are literal, the Java's patterns and comma lists need a listing, and the backing index has no `_data_stream_timestamp` mapper
@@ -219,6 +255,9 @@ src/rollover_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/ser
 src/rollover_route/count.rs	new		the document count `max_docs` asks of the old index, over this node's search
 src/rollover_route/render.rs	new		the body of a rollover answer as core renders it
 src/script_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/StoredScriptHandler.java	the put, get and delete routes over the scripts document set; the Java compiles a script at put, this node stores it uncompiled and refuses a named context
+src/script_route/discovery.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestGetScriptLanguageAction.java@3.10.0	capabilities of the installed native script engines
+src/script_route/discovery_catalog.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestGetScriptContextAction.java@3.10.0	stock method signatures for the matching serverless execution contexts
+tests/server/security_authz/script_discovery.rs	new		tests of the separate script discovery permissions in assembly
 src/boot/config/tests/proactive.rs	new		tests for the proactive takeover reaper switch
 src/settings_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/SettingsUpdateHandler.java	the update of one index: the registry behind the coordinator's decisions, the descriptor swap and the settings version; the all-indices form is the second route
 src/extension_modules.rs	new		the analyzers an index's pins name, loaded once a distinct module when a shard opens, called under the recorded limits or a replay's
@@ -231,6 +270,7 @@ src/extension_host.rs	new		the node's one WASM host, shared by every user of mod
 src/search_modules.rs	new		what loads the modules an index pins for a search node
 src/writer/growth.rs	new		the writer role holds a group's new fields in the descriptor before the group is logged (MappingGrowthPath is the library), split out of the writer module to keep it under the size limit
 src/index_route/mapping.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/MappingUpdateHandler.java	the _mapping read of IndexAdminHandler and the update: one concrete index, the descriptor swap tried ATTEMPTS times over coordinator plan; the action gate and the reconciler refresh are not ported here
+tests/server/index_route/knn_engine_origin.rs	new		stored omitted-engine metadata round-trip and atomic refusal through public mapping routes; exact register operations and tagged-wire bytes
 src/search_queue.rs	new		the node side of the bounded search queue (ADR 0056); the shell has no queue off the workers
 src/boot/config/search_queue.rs	new		the search queue and connection settings
 src/boot/config/store_debug.rs	new		`StoreChoice`'s Debug, split out of config.rs to hold its size
@@ -282,6 +322,8 @@ src/snapshot_global_capture.rs	new		reads the global state a take records (ADR 0
 src/snapshot_restore_global.rs	new		the global-state step of a restore (ADR 0068); the Java shell makes the matching change on its own branch
 src/stored_template_source.rs	new		reads the mustache script a template request names out of the stored-script set; stock resolves it through ScriptService over the cluster state, the Java shell over its StoredScriptStore
 src/search_alias.rs	new		the alias source of a search and its registry-backed reader; stock resolves an alias to its indexes in the index-name expression resolver
+src/search_alias/visibility.rs	new		bounded extraction of an index descriptor's hidden visibility setting
+src/search_alias/catalog.rs	new		bounded deployment Count descriptor selection
 src/search_multi.rs	new		a search over a list of indexes or an alias of several, merged by the coordinator; stock resolves the index-name expression to the shards of every index
 src/coordinate_plan.rs	new		which shards a search visits (routing narrowing); stock resolves the shards from the routing values in OperationRouting
 src/pack_holds.rs	new		the live points in time and snapshots as holds on a node pack's index incarnations, read once a pass on the first question; stock's NodePackCollector reads each snapshot's referenced blobs
@@ -297,9 +339,12 @@ src/search_shard_action/tests/ranges.rs	new		tests of the forwarded range answer
 src/ltr_setting.rs	new		serverless.ltr.enabled
 src/ltr_route/mod.rs	new		the learning to rank feature store service over document sets; the Java plugin (o19s) is ported natively by ADR 0071
 src/ltr_route/objects.rs	new		the feature set and model objects as the plugin shapes them
+src/ltr_route/retrieve.rs	new		reads and pages stored features, feature sets, and stock-shaped model exports
+src/ltr_route/normalizers.rs	port	src/main/java/com/o19s/es/ltr/feature/store/StoredFeatureNormalizers.java	OpenSearch LTR 3.10.0.0 standard and min-max definitions, validation and export
 src/ltr_route/stores.rs	new		create, delete and list the stores
 src/ltr_route/routes.rs	new		the route table under /_ltr and /_plugins/_ltr
 src/ltr_route/models.rs	new		the node model cache: a TTL, marker version check and byte budget over the stored models
+src/ltr_route/models/lookup.rs	new		shares cold loads and marker refreshes between concurrent requests on a node
 src/boot/config/ltr.rs	new		the learning to rank bounds read from the environment
 src/search_shard_action/rare.rs	new		a rare_terms partial as the forwarded answer, with the hashes of its filter
 src/search_shard_action/multi.rs	new		a multi_terms partial as the forwarded answer
@@ -308,8 +353,15 @@ src/ltr_route/stats.rs	new		_stats and _clearcache of the learning to rank plugi
 src/ltr_route/add_stored.rs	new		_addfeatures/{query}: stored features copied into a feature set by name or prefix
 src/by_query/plan.rs	new		a validated by-query or reindex request, run inline or as a task
 src/by_query/tasks.rs	new		the node-local task registry, bounded, with no blob request
+src/by_query/tasks/bulk_cancel.rs	new		node-local cancellation of matching registered tasks
+src/by_query/tasks/bulk_cancel/tests.rs	new		coverage of cancellation admission, owner scope and retained responses
 src/by_query/tasks/slot.rs	new		the guard a background task holds and how scheduled runs register as tasks
-src/by_query/tasks_route.rs	new		GET /_tasks, GET /_tasks/{id} and cancel
+src/by_query/tasks_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestDeleteTaskAction.java@3.10.0	stock read, cancel and delete task routes over the node-local registry
+tests/server/security_authz/task_result_delete.rs	new		stock REST socket regression fixtures
+src/by_query/task_cancel_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCancelTasksAction.java@3.10.0	bulk cancellation route and stock task response groups
+src/by_query/task_cancel_route/selectors.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCancelTasksAction.java@3.10.0	task, node and action selector parsing
+src/by_query/node_selectors.rs	port	server/src/main/java/org/opensearch/cluster/node/DiscoveryNodes.java@3.10.0	ordered lease selection and validated role filters
+src/by_query/task_cancel_route/report.rs	new		streamed task grouping and per-node failure envelopes
 src/by_query/tasks_all.rs	new		GET /_tasks?nodes=_all: every node's running tasks in one body, with the peers that did not answer named
 src/by_query/tasks_all/tests.rs	new		the cluster-wide listing over fake peers
 src/by_query/tasks/tests.rs	new		the registry bounds, with the clock passed in
@@ -410,6 +462,7 @@ src/async_search/tests.rs	new		the service against the stock recording
 src/jobs/manage.rs	new		extending, deleting and counting jobs
 src/security_route/admin.rs	new		securityconfig, permissionsinfo, closed routes and the cache flush
 src/plugins/assemble.rs	new		reading the policy, loading the registry and mounting the plugins and the status route
+src/plugins/status.rs	new		streaming policy plugin activation, host capabilities and runtime status
 src/plugins/builtin.rs	new		the built-in plugins, core code served by its own handlers and listed beside the policy's plugins: learning to rank
 src/plugins/cat_route.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestPluginsAction.java@3.10.0	the columns and their names; rows for the answering node's built-in plugins only, under the stock plugin names
 src/boot/config/plugin_policy.rs	new		the OSS_PLUGINS variable
@@ -635,11 +688,12 @@ tests/it/plugin_topics.rs	new		the declared topics and the announce route throug
 src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
 src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/writer/hand_back/warm.rs	new		the warm move's first half, before the pause: the owed commit published and the new owner asked to prepare the shard; the shell has no warm move
-src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes; RestClusterManagerAction's row with no elected manager
+src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes; RestClusterManagerAction's row with no elected manager; the explicit info path shares the node and metric selector
+src/nodes_route/path.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	node selector and metrics path parsing for node information
 src/info_route.rs	port	server/src/main/java/org/opensearch/rest/action/RestMainAction.java@3.10.0	the body of MainResponse#toXContent rendered once at start; the version is the one the shell builds on, the build hash the lease build version
 src/mget_route.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestMultiGetAction.java@3.10.0	MultiGetRequest#add's docs and ids, each answered by the document get's fetch and writer; failures in place as MultiGetResponse writes them
 src/boot/config/activation.rs	new		the pinned indexes setting parsed beside the rest of the configuration
-src/index_route/get.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexDescriptorRendering.java	GET /{index} and the index settings reads rendered from the descriptor; wildcards and _all are 501, include_defaults lists the registered index settings
+src/index_route/get.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexDescriptorRendering.java	GET /{index} and the index settings reads rendered from the descriptor; wildcards and _all are 501, include_defaults lists the registered index settings; the stock singular named setting path shares the settings handler
 src/writer/prepare.rs	new		the new owner remembering the term and generation a holder asked it to prepare, bounded and expiring; the shell has no warm move
 src/prepare_handler.rs	new		the new owner's handler of a placement prepare; a Java node knows no such action
 src/boot/placement.rs	new		the placement prepare handler slot, filled once the writer role exists
@@ -701,6 +755,10 @@ src/by_query/tasks/progress.rs	new		a running by-query task's counts for core's 
 src/by_query/tasks/text.rs	new		task registry helpers: action filter, 404, kept-answer bound, node description
 src/search_shards_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterSearchShardsAction.java@3.10.0	_search_shards: each shard a search of the indices visits, a started primary on no node, as ClusterSearchShardsResponse#toXContent writes it
 src/nodes_stats.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesStatsAction.java@3.10.0	_nodes/stats for the asking node alone and _cluster/stats from the leases, in the shape of NodesStatsResponse and ClusterStatsResponse, with what is not measured as zeros of stock's types
+src/nodes_stats/projection.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesStatsAction.java@3.10.0	metric and index metric validation and projection over the local scrape
+src/health_route/source.rs	new		health source definitions and a borrowed live membership view
+src/nodes_route/late_metric_tests.rs	new		configured plugin collision test for core stats routes
+tests/nodes_routes/index_metrics.rs	new		socket fixtures for stock Nodes Stats index metrics
 src/proc_stats.rs	new		the process's and host's figures read from /proc for the stats routes, where stock reads them from the JVM
 src/by_query/tasks/answer.rs	new		a node's answer to a task call and the forwarding of a call to the node a task id names
 src/by_query/tasks/owner_tests.rs	new		the owner-only reach of a peer's call and of a listing of every node
@@ -773,4 +831,16 @@ src/sql_route/stats.rs	new		the SQL statement counters and the _sql/stats read (
 src/rollover_route/size.rs	new		the committed bytes of each shard of the old index, for the size conditions (docs/specs/rollover-size)
 tests/server/rollover_size.rs	new		the size conditions over shards with known commit sizes (docs/specs/rollover-size)
 tests/server/tasks_cancel_wait.rs	new		a cancel that waits for the task to end (docs/specs/node-tasks AC-14)
+src/index_route/mapping_tests.rs	new		conditional mapping swaps and per-attempt admission; moved existing tests plus lost Faiss template eligibility after a rival update
+tests/server/index_route/knn_faiss_admission.rs	new		fresh engine refusals, exact metadata costs, mixed-update atomicity and ordinary large updates without comparison scratch
+tests/server/boot_knn_faiss_admission.rs	new		stored shared component definitions receive fresh Faiss HNSW admission at concrete index creation
+src/writer/stored_codec.rs	new		selects the shard stored-field codec from its descriptor
+src/writer/delete_retention.rs	new		selects the in-memory delete version age from the index descriptor
+src/nodes_route/dangling.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/dangling/RestListDanglingIndicesAction.java@3.10.0	dangling inventory envelope from cached live-node membership
+src/nodes_stats/cluster/mod.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/stats/ClusterStatsResponse.java@3.10.0	cluster response projection over the held membership
+src/nodes_stats/cluster/selection.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterStatsAction.java@3.10.0	metric validation and selection for cluster statistics
+tests/nodes_routes/cluster_stats_selectors.rs	new		cluster stats selector and validation wire fixtures
+src/nodes_stats/cluster/node_selectors.rs	port	server/src/main/java/org/opensearch/cluster/node/DiscoveryNodes.java@3.10.0	resolves ordered node name, host, attribute and role selectors over held leases
+src/snapshot_route/error_contract_tests.rs	new		exercise HTTP error contracts shared by snapshot and repository routes
+src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCleanupRepositoryAction.java@3.10.0	repository cleanup route and timeout parameters
 tests/server/tasks_group_by.rs	new		a task listing grouped by node, flat or by parent (docs/specs/node-tasks AC-15)

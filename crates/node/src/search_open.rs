@@ -30,10 +30,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// searched indexes no search holds until it fits; refused when none is
     /// left to close.
     fn charge(&self, bytes: usize) -> Result<Reservation, oss_mem::Exhausted> {
+        let mut trimmed_ranges = false;
         loop {
             match self.budget.try_reserve(Pool::OpenIndexes, bytes) {
                 Ok(charge) => return Ok(charge),
                 Err(e) => {
+                    if !trimmed_ranges && !never_fits(&e) {
+                        trimmed_ranges = true;
+                        if self.cache.evict_idle_local_heap_inputs() {
+                            continue;
+                        }
+                    }
                     let closed = {
                         let mut set = self.lock();
                         // Closing what cannot make room would only cost

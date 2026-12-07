@@ -90,6 +90,22 @@ pub fn build_ready_with(
     max_bytes: usize,
     modules: &[(String, Arc<dyn Analyze>)],
 ) -> Result<Ready, BuildError> {
+    build_ready_for_index(commit, mapping_json, records, max_bytes, modules, true)
+}
+
+/// As [`build_ready_with`], applying the index's vector mode to the tail.
+///
+/// # Errors
+///
+/// As [`build_ready_with`].
+pub fn build_ready_for_index(
+    commit: &DirectoryReader,
+    mapping_json: &str,
+    records: &[WalRecord<'_>],
+    max_bytes: usize,
+    modules: &[(String, Arc<dyn Analyze>)],
+    index_knn: bool,
+) -> Result<Ready, BuildError> {
     let checkpoint = local_checkpoint(commit);
     let ids = candidate_ids(records, checkpoint)?;
     let copies = find_copies(commit, &ids)?;
@@ -101,8 +117,9 @@ pub fn build_ready_with(
     }
     // ALLOC: one message on a failed build.
     .map_err(|e| BuildError::Engine(format!("mapping: {e:?}")))?;
-    let overlay =
-        Overlay::build_over_with(&mapping, records, checkpoint, max_bytes, &copies, modules)?;
+    let overlay = Overlay::build_over_for_index(
+        &mapping, records, checkpoint, max_bytes, &copies, modules, index_knn,
+    )?;
     Ok(Ready::new(overlay, copies))
 }
 
@@ -114,6 +131,11 @@ pub trait CommitAccess: Send + Sync {
 
     /// The mapping's JSON source, as the index's descriptor gave it.
     fn mapping_json(&self) -> &str;
+
+    /// Whether the index uses ANN for new vector fields.
+    fn index_knn(&self) -> bool {
+        true
+    }
 
     /// The name of the index the commit belongs to.
     fn index_name(&self) -> &str;

@@ -19,20 +19,7 @@ pub fn prepare(geometry: &Geometry, orientation: bool) -> Result<Geometry, Mappi
                 "circle geometry is not supported",
             ));
         }
-        Geometry::Collection(shapes) => {
-            if shapes.is_empty() {
-                return Ok(Geometry::Collection(Vec::new()));
-            }
-            let mut out = shapes
-                .iter()
-                .map(|s| prepare(s, orientation))
-                .collect::<Result<Vec<_>, _>>()?;
-            if out.len() == 1 {
-                out.pop().unwrap_or(Geometry::Collection(Vec::new()))
-            } else {
-                Geometry::collection_of(out)?
-            }
-        }
+        Geometry::Collection(shapes) => prepare_collection(shapes, orientation)?,
         Geometry::Line(line) => lines(std::slice::from_ref(line))?,
         Geometry::MultiLine(multi) => lines(multi)?,
         Geometry::MultiPoint(points) => match points.as_slice() {
@@ -45,6 +32,56 @@ pub fn prepare(geometry: &Geometry, orientation: bool) -> Result<Geometry, Mappi
         Geometry::Point(p) => Geometry::Point(point(p)),
         Geometry::Rectangle(r) => Geometry::Rectangle(*r),
     })
+}
+
+struct Collection<'a> {
+    remaining: std::slice::Iter<'a, Geometry>,
+    prepared: Vec<Geometry>,
+}
+
+impl<'a> Collection<'a> {
+    fn new(members: &'a [Geometry]) -> Self {
+        Self {
+            remaining: members.iter(),
+            prepared: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, member: Geometry) {
+        // ALLOC: one prepared geometry per completed input member.
+        self.prepared.push(member);
+    }
+
+    fn finish(mut self) -> Result<Geometry, MappingError> {
+        match self.prepared.len() {
+            0 => Ok(Geometry::Collection(self.prepared)),
+            1 => Ok(self.prepared.swap_remove(0)),
+            _ => Geometry::collection_of(self.prepared),
+        }
+    }
+}
+
+fn prepare_collection(shapes: &[Geometry], orientation: bool) -> Result<Geometry, MappingError> {
+    let mut current = Collection::new(shapes);
+    let mut parents = Vec::new();
+    loop {
+        match current.remaining.next() {
+            Some(Geometry::Collection(members)) => {
+                // ALLOC: one frame per collection level, bounded by the parsed value.
+                parents.push(current);
+                current = Collection::new(members);
+            }
+            Some(leaf) => current.push(prepare(leaf, orientation)?),
+            None => {
+                let prepared = current.finish()?;
+                let Some(parent) = parents.pop() else {
+                    return Ok(prepared);
+                };
+                current = parent;
+                current.push(prepared);
+            }
+        }
+    }
 }
 
 /// A point normalized, its altitude dropped.

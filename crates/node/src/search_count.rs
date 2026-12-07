@@ -2,9 +2,10 @@
 //!
 //! Ported from `RestCountAction`
 //! (server/src/main/java/org/opensearch/rest/action/search/RestCountAction.java)
-//! at OpenSearch 3.10.0 for a body of `query` alone. The count is the exact
+//! at OpenSearch 3.10.0 for a body of `query` alone. The count is the
 //! total of the search of that query with no hits, answered with the
-//! search's own `_shards` object, so a sharded index counts through the
+//! search's own `_shards` object. A cutoff stops each shard independently.
+//! A sharded index counts through the
 //! coordinator's merge as a search does.
 
 #[cfg(feature = "coordinator")]
@@ -18,12 +19,26 @@ use oss_reader::search::{hits_bytes, search_with};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use std::sync::Arc;
 
+use super::body::{parse_recorded_count_source, record_body};
 use super::multi::Targets;
-use super::{Answer, SearchService, read_source, send, uri_query};
+use super::{Answer, SearchService, send, uri_query};
+
+#[path = "search_count/termination.rs"]
+mod termination;
+use termination::{min_score_param, terminate_after_param, termination_field};
+
+#[cfg(feature = "coordinator")]
+#[path = "search_count/cat.rs"]
+mod cat;
+#[cfg(feature = "coordinator")]
+#[path = "search_count/global.rs"]
+mod global;
 
 /// The URL parameters `_count` takes.
 const COUNT_PARAMS: &[&str] = &[
+    "index",
     "min_score",
+    "terminate_after",
     "q",
     "df",
     "default_operator",
@@ -38,26 +53,6 @@ const COUNT_PARAMS: &[&str] = &[
     "expand_wildcards",
 ];
 
-/// What `_cat/count` takes, as stock's cat `RestCountAction` does: the `q`
-/// family, the table's options, and the hints the shell reads and ignores.
-#[cfg(feature = "coordinator")]
-const CAT_COUNT_PARAMS: &[&str] = &[
-    "q",
-    "df",
-    "default_operator",
-    "analyzer",
-    "analyze_wildcard",
-    "lenient",
-    "format",
-    "v",
-    "h",
-    "s",
-    "help",
-    "local",
-    "master_timeout",
-    "cluster_manager_timeout",
-];
-
 /// The routes of `_count` on one index, by GET and POST, and of
 /// `_cat/count`.
 pub(super) fn routes<S: BlobStore + 'static>(
@@ -69,13 +64,22 @@ pub(super) fn routes<S: BlobStore + 'static>(
         let mut router = router;
         for path in ["/_cat/count", "/_cat/count/{index}"] {
             let cat = Arc::clone(&service);
-            router = router.route(
+            router = router.route_with_deferred_query_params(
                 Method::Get,
                 path,
-                CAT_COUNT_PARAMS,
+                cat::CAT_COUNT_PARAMS,
                 move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                     cat.handle_cat_count(req, resp)
                 },
+            )?;
+        }
+        for method in [Method::Get, Method::Post] {
+            let count = Arc::clone(&service);
+            router = router.route_with_deferred_query_params(
+                method,
+                "/_count",
+                COUNT_PARAMS,
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| count.handle_count(req, resp),
             )?;
         }
         router
@@ -85,13 +89,13 @@ pub(super) fn routes<S: BlobStore + 'static>(
     let router = super::explain::termvectors::routes(router, &service)?;
     let get = Arc::clone(&service);
     router
-        .route(
+        .route_with_deferred_query_params(
             Method::Get,
             "/{index}/_count",
             COUNT_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| get.handle_count(req, resp),
         )?
-        .route(
+        .route_with_deferred_query_params(
             Method::Post,
             "/{index}/_count",
             COUNT_PARAMS,
@@ -103,26 +107,24 @@ pub(super) fn routes<S: BlobStore + 'static>(
 /// `ignore_unavailable` is set.
 const NO_COUNT: &[u8] =
     br#"{"count":0,"_shards":{"total":0,"successful":0,"skipped":0,"failed":0}}"#;
+const NO_COUNT_WITH_CUTOFF: &[u8] =
+    br#"{"terminated_early":null,"count":0,"_shards":{"total":0,"successful":0,"skipped":0,"failed":0}}"#;
 
-const NOT_SUPPORTED: &str =
-    "a _count body takes only [query]; other keys are not supported by this node yet";
-
-/// The `min_score` URL parameter: a float, where `-1` and no parameter mean no minimum, as
-/// `RestCountAction` reads it.
-fn min_score_param(req: &Request<'_>) -> Result<Option<f32>, RestError> {
-    let Some(raw) = req.param("min_score") else {
-        return Ok(None);
+fn count_options(
+    req: &Request<'_>,
+    read_cutoffs: bool,
+    uses_url_query: bool,
+) -> Result<(Option<f32>, u64), Answer> {
+    let cutoffs = if read_cutoffs {
+        (
+            min_score_param(req).map_err(Answer::Rest)?,
+            terminate_after_param(req).map_err(Answer::Rest)?,
+        )
+    } else {
+        (None, 0)
     };
-    match raw.trim().parse::<f32>() {
-        Ok(v) if v.is_finite() => Ok(if (v - -1.0).abs() < f32::EPSILON {
-            None
-        } else {
-            Some(v)
-        }),
-        _ => Err(RestError::illegal_argument(format!(
-            "Failed to parse float parameter [min_score] with value [{raw}]"
-        ))),
-    }
+    uri_query::check_count_query_params(req, uses_url_query)?;
+    Ok(cutoffs)
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -147,7 +149,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         };
         let first = indexes.first().map_or("", String::as_str);
         self.coordinate_bytes(first, visit, source, started)
-            .map(|bytes| count_of_search(&bytes))
+            .map(|bytes| count_of_search(&bytes, source.terminate_after))
     }
 
     /// Handles one `_count`.
@@ -156,50 +158,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        match self.count_body(req)? {
+        match self.count_body(req, true)? {
             Ok(body) => resp.send(200, JSON, &body),
             Err(e) => send(resp, &e),
         }
-    }
-
-    /// `GET /_cat/count[/{index}]`: the count `_count` answers, drawn as
-    /// stock's one-row table of when it ran and how many matched.
-    #[cfg(feature = "coordinator")]
-    pub fn handle_cat_count(
-        &self,
-        req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
-        let format = req.param("format");
-        // `v` reads as the other cat tables read it.
-        let verbose = req
-            .param("v")
-            .is_some_and(|v| !matches!(&*v, "false" | "0" | "off" | "no"));
-        let columns = req.param("h");
-        let sort = req.param("s");
-        // An unknown column or sort key is refused before anything is read.
-        oss_coordinator::cat::count::check((columns.as_deref(), sort.as_deref()))
-            .map_err(RestError::illegal_argument)?;
-        let body = match self.count_body(req)? {
-            Ok(body) => body,
-            Err(e) => return send(resp, &e),
-        };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let answer = oss_coordinator::cat::count::answer(
-            count_in(&body),
-            now,
-            (format.as_deref(), verbose),
-            (columns.as_deref(), sort.as_deref()),
-        )
-        .map_err(RestError::illegal_argument)?;
-        let kind = if answer.structured {
-            JSON
-        } else {
-            "text/plain; charset=UTF-8"
-        };
-        resp.send(200, kind, answer.body.as_bytes())
     }
 
     /// The `_count` answer of `req` as its JSON body, or the search
@@ -207,32 +169,69 @@ impl<S: BlobStore + 'static> SearchService<S> {
     pub(super) fn count_body(
         &self,
         req: &mut Request<'_>,
+        read_cutoffs: bool,
     ) -> Result<Result<Vec<u8>, Box<SearchError>>, RestError> {
-        match self.count_answer(req) {
+        match self.count_answer(req, read_cutoffs) {
             Ok(body) => Ok(Ok(body)),
             Err(Answer::Rest(e)) => Err(e),
             Err(Answer::Search(e)) => Ok(Err(e)),
         }
     }
 
-    fn count_answer(&self, req: &mut Request<'_>) -> Result<Vec<u8>, Answer> {
-        let targets = self.resolve_targets(req).map_err(Answer::Rest)?;
+    fn count_answer(&self, req: &mut Request<'_>, read_cutoffs: bool) -> Result<Vec<u8>, Answer> {
+        let rec = record_body(req)?;
+        let url_query = uri_query::count_query(req)?;
+        let global = match (req.path_param("index"), req.param("index")) {
+            (Some(_), _) => false,
+            (None, Some(index)) if !matches!(index.as_ref(), "" | "_all" | "*") => {
+                req.body().reserve(index.len()).map_err(Answer::Rest)?;
+                req.rename_path_param("index", index.into_owned());
+                false
+            }
+            _ => {
+                req.body().reserve(1).map_err(Answer::Rest)?;
+                req.rename_path_param("index", "*".to_owned());
+                true
+            }
+        };
+        #[cfg(feature = "coordinator")]
+        let options = global.then(|| global::GlobalOptions::of(req)).transpose()?;
+        let (min_score, terminate_after) =
+            match count_options(req, read_cutoffs, url_query.is_some()) {
+                Ok(options) => options,
+                Err(error) => {
+                    // Syntax errors in the query take precedence, but a rejected
+                    // request never rewrites an indexed query by fetching its document.
+                    let view = self.security_view(req)?;
+                    return match parse_recorded_count_source(
+                        req,
+                        &rec,
+                        view.as_ref(),
+                        super::body::Docs::SyntaxOnly,
+                    ) {
+                        Err(Answer::Search(e)) if e.status == 404 => Err(error),
+                        Err(body_error) => Err(body_error),
+                        Ok(_) => Err(error),
+                    };
+                }
+            };
+        let targets = if global {
+            Targets::Nothing
+        } else {
+            self.resolve_targets(req).map_err(Answer::Rest)?
+        };
         #[cfg(feature = "coordinator")]
         let started = Instant::now();
         let view = self.security_view(req)?;
-        let mut source = read_source(req, view.as_ref(), self.lookup_docs())?;
+        let mut source = parse_recorded_count_source(req, &rec, view.as_ref(), self.lookup_docs())?;
+        drop(rec);
         let Some(index) = req.path_param("index") else {
             return Err(Answer::Rest(RestError::illegal_argument(
                 "_count without an index is not supported by this node yet",
             )));
         };
-        uri_query::apply(req, &mut source, true)?;
-        let query_only = SearchSource {
-            query: source.query.clone(),
-            ..SearchSource::default()
-        };
-        if source != query_only {
-            return Err(Answer::Rest(RestError::illegal_argument(NOT_SUPPORTED)));
+        if let Some(query) = url_query {
+            source.query = Some(query);
         }
         // Held until the count is built; a request processor may narrow
         // it. No index's default pipeline runs over several indexes.
@@ -241,13 +240,29 @@ impl<S: BlobStore + 'static> SearchService<S> {
         } else {
             None
         };
-        source.min_score = min_score_param(req).map_err(Answer::Rest)?;
+        source.min_score = min_score;
         source.size = 0;
+        source.terminate_after = terminate_after;
         source.track_total_hits = Some(u64::from(i32::MAX.cast_unsigned()));
         super::scope::narrow(&mut source, view.as_ref())?;
+        #[cfg(feature = "coordinator")]
+        if let Some(options) = options {
+            return self.count_global(req, &source, options, started);
+        }
+        #[cfg(not(feature = "coordinator"))]
+        if global {
+            return Err(Answer::Rest(RestError::illegal_argument(
+                "a deployment-wide count needs the coordinator role",
+            )));
+        }
         if matches!(targets, Targets::Nothing) {
             // ALLOC: one short answer.
-            return Ok(NO_COUNT.to_vec());
+            let answer = if terminate_after == 0 {
+                NO_COUNT
+            } else {
+                NO_COUNT_WITH_CUTOFF
+            };
+            return Ok(answer.to_vec());
         }
         if let Targets::Many(indexes) = &targets {
             #[cfg(feature = "coordinator")]
@@ -279,7 +294,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         &source,
                         started,
                     )
-                    .map(|bytes| count_of_search(&bytes));
+                    .map(|bytes| count_of_search(&bytes, source.terminate_after));
             }
             Ok(_) => {}
             Err(e) => return Err(e),
@@ -308,33 +323,23 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 ))));
             }
         };
+        let termination = termination_field(
+            terminate_after,
+            Some(hits.terminated_early.unwrap_or(false)),
+        );
         // ALLOC: one short answer.
         Ok(format!(
-            "{{\"count\":{},\"_shards\":{{\"total\":1,\"successful\":1,\"skipped\":0,\"failed\":0}}}}",
+            "{{{termination}\"count\":{},\"_shards\":{{\"total\":1,\"successful\":1,\"skipped\":0,\"failed\":0}}}}",
             hits.total
         )
         .into_bytes())
     }
 }
 
-/// The count a `_count` body leads with.
-#[cfg(feature = "coordinator")]
-fn count_in(body: &[u8]) -> u64 {
-    const COUNT: &[u8] = b"{\"count\":";
-    body.strip_prefix(COUNT)
-        .unwrap_or_default()
-        .iter()
-        .take_while(|b| b.is_ascii_digit())
-        .fold(0u64, |n, d| {
-            n.saturating_mul(10)
-                .saturating_add(u64::from(d.saturating_sub(b'0')))
-        })
-}
-
 /// The `_count` answer for a search response: its exact total and its
 /// `_shards` object, copied as the search wrote it.
 #[cfg(feature = "coordinator")]
-fn count_of_search(response: &[u8]) -> Vec<u8> {
+fn count_of_search(response: &[u8], terminate_after: u64) -> Vec<u8> {
     const TOTAL: &[u8] = b"\"hits\":{\"total\":{\"value\":";
     const SHARDS: &[u8] = b"\"_shards\":";
     let total = find(response, TOTAL).map(|at| {
@@ -350,9 +355,23 @@ fn count_of_search(response: &[u8]) -> Vec<u8> {
         let from = at.saturating_add(SHARDS.len());
         object_len(response.get(from..)?).and_then(|n| response.get(from..from.saturating_add(n)))
     });
-    // ALLOC: one answer, a count and a `_shards` object.
+    const EARLY: &[u8] = b"\"terminated_early\":";
+    let terminated = find(response, EARLY)
+        .and_then(|at| response.get(at.saturating_add(EARLY.len())..))
+        .and_then(|tail| {
+            if tail.starts_with(b"true") {
+                Some(true)
+            } else if tail.starts_with(b"false") {
+                Some(false)
+            } else {
+                None
+            }
+        });
+    // ALLOC: one answer, a cutoff flag, a count and a `_shards` object.
     let mut out = Vec::new();
-    out.extend_from_slice(b"{\"count\":");
+    out.push(b'{');
+    out.extend_from_slice(termination_field(terminate_after, terminated).as_bytes());
+    out.extend_from_slice(b"\"count\":");
     out.extend_from_slice(total.as_deref().unwrap_or(b"0"));
     out.extend_from_slice(b",\"_shards\":");
     out.extend_from_slice(shards.unwrap_or(b"{}"));

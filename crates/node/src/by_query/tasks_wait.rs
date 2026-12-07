@@ -84,35 +84,62 @@ pub(super) fn wait_for(
     timeout: Duration,
     mut read: impl FnMut() -> Result<(u16, String), RestError>,
 ) -> Result<(u16, String), RestError> {
-    let _slot = Slot::take()?;
-    let longest = Duration::from_secs(WAIT_MAX_SECS.load(Ordering::Relaxed));
-    let deadline = Instant::now()
-        .checked_add(timeout.min(longest))
-        .unwrap_or_else(Instant::now);
-    let mut pause = FIRST;
-    loop {
-        let refused = match read() {
-            Ok((200, body)) if ended(&body) => return Ok((200, body)),
-            Ok((200, _)) => None,
-            Ok(other) => return Ok(other),
-            Err(error) if error.status() == 503 => Some(error),
-            Err(error) => return Err(error),
-        };
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(refused.unwrap_or_else(|| {
-                RestError::exception(
-                    504,
-                    Exception::new(
-                        "timeout_exception",
-                        // ALLOC: error path; one message.
-                        format!("Timed out waiting for completion of [{id}]"),
-                    ),
-                )
-            }));
+    Wait::start(timeout)?.until(id, || match read()? {
+        (200, body) if !ended(&body) => Ok(None),
+        result => Ok(Some(result)),
+    })
+}
+
+/// A slot and deadline for waiting on the task registry.
+pub(super) struct Wait {
+    _slot: Slot,
+    deadline: Instant,
+}
+
+impl Wait {
+    /// Reserves the wait before cancellation changes the registry.
+    pub(super) fn start(timeout: Duration) -> Result<Self, RestError> {
+        let slot = Slot::take()?;
+        let longest = Duration::from_secs(WAIT_MAX_SECS.load(Ordering::Relaxed));
+        let deadline = Instant::now()
+            .checked_add(timeout.min(longest))
+            .unwrap_or_else(Instant::now);
+        Ok(Self {
+            _slot: slot,
+            deadline,
+        })
+    }
+
+    /// Checks for completion under this deadline and retries temporary refusals.
+    pub(super) fn until<T>(
+        self,
+        id: &str,
+        mut read: impl FnMut() -> Result<Option<T>, RestError>,
+    ) -> Result<T, RestError> {
+        let mut pause = FIRST;
+        loop {
+            let refused = match read() {
+                Ok(Some(answer)) => return Ok(answer),
+                Ok(None) => None,
+                Err(error) if error.status() == 503 => Some(error),
+                Err(error) => return Err(error),
+            };
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(refused.unwrap_or_else(|| {
+                    RestError::exception(
+                        504,
+                        Exception::new(
+                            "timeout_exception",
+                            // ALLOC: error path; one message.
+                            format!("Timed out waiting for completion of [{id}]"),
+                        ),
+                    )
+                }));
+            }
+            std::thread::sleep(pause.min(left));
+            pause = pause.saturating_mul(2).min(LONGEST);
         }
-        std::thread::sleep(pause.min(left));
-        pause = pause.saturating_mul(2).min(LONGEST);
     }
 }
 

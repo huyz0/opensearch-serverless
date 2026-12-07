@@ -6,6 +6,7 @@
 //! `oss_coordinator::cluster::settings`'s; this reads the register and writes
 //! it.
 
+mod describe;
 #[path = "query_settings.rs"]
 mod query_settings;
 
@@ -336,7 +337,7 @@ impl ClusterService {
     }
 }
 
-/// The routes of the cluster settings.
+/// The routes of cluster settings and remote transport information.
 ///
 /// # Errors
 ///
@@ -346,9 +347,27 @@ pub fn routes(router: Router, service: Arc<ClusterService>) -> Result<Router, Ro
     router
         .route(
             Method::Get,
+            "/_remote/info",
+            &[],
+            |_: &mut Request<'_>, response: &mut Response<'_>| {
+                // Replication reads remote object stores without a cluster transport connection.
+                response.send(200, JSON, b"{}")
+            },
+        )?
+        .route(
+            Method::Get,
             "/_cluster/settings",
             READ_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| read.read(req, resp),
+        )?
+        .route(
+            Method::Get,
+            "/_cluster/settings/_describe",
+            &["settings"],
+            {
+                let service = Arc::clone(&service);
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| service.describe(req, resp)
+            },
         )?
         .route(Method::Put, "/_cluster/settings", READ_PARAMS, {
             let service = Arc::clone(&service);

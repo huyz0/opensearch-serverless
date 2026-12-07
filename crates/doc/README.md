@@ -16,3 +16,22 @@ quantization. Historical descriptors load through `Mapping::from_descriptor`
 and retain their existing full-float Lucene HNSW semantics; request parsing
 cannot enable that historical exception. An old dynamic template cannot
 materialize another binary-labelled field. See [the contract](../../docs/specs/knn-binary-encoder/SPEC.md).
+
+Stored mappings retain omitted vector engine tokens and their method parameters
+when unrelated fields change. The internal origin marker is not a stored
+format; fixed-field echoes retain the stored interpretation. Fresh request
+validation/defaults remain separate. See `docs/specs/knn-stored-engine-origin`.
+
+New fields selecting Faiss HNSW, including an omitted method engine, are
+refused because the writer has no native Faiss graph implementation. Select
+`engine: lucene` explicitly for new HNSW fields. Methodless mappings retain
+their existing behavior. Stored descriptors keep their historical labels and
+Lucene graph format; updates may echo existing fields without gaining permission
+to add another Faiss field. Legacy dynamic templates retain their existing
+priority when kept, while new non-Faiss templates may follow them. Replacing
+the list with a nonempty non-Faiss list needs no compatibility exception;
+restoring a Faiss template is a new unsupported contract. The existing merge
+treats `dynamic_templates: []` as omitted and retains the old list. Identical
+echoes are no-ops; reordered semantic echoes may rewrite the descriptor at
+GET1/PUT1, without rewriting vector files. Template comparison scratch is reserved lazily through
+`Mapping::parse_update_with_reservation`. See [admission and migration](../../docs/specs/knn-faiss-hnsw-admission/SPEC.md).

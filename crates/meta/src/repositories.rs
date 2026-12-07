@@ -6,6 +6,10 @@
 //! held snapshot names it, which is the shell's `SnapshotStore.list` over the
 //! two discovery-marker prefixes.
 
+mod cleanup;
+
+pub use cleanup::RepositoryCleanup;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 

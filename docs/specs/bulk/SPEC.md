@@ -39,5 +39,5 @@ None: the behaviour is stock's.
 ## Risks
 
 - A routing formula that differs from stock's puts a document on another shard than a Java writer would, which splits an id across shards: AC-4 compares every fixture item's shard.
-- Stock computes a default `index.number_of_routing_shards` at index creation (768 for three shards); the shell does not, and the Rust writer routes as the shell does, so a fixture that spreads ids over shards sets it. An index created by stock and read by the shell would route differently in both, which this keeps rather than changes.
+- The writer honors the descriptor's explicit `index.number_of_routing_shards`. New ordinary multi-shard REST creates persist the stock default (768 for three primaries). Older descriptors that omit it continue routing by their primary count. [ADR 0132](../../adr/0132-new-ordinary-indexes-record-stock-routing-shards.md)
 - A budget too small for one large document stalls it: an oversized request gets the whole budget at the front (AC-3).

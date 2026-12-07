@@ -422,6 +422,22 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The next field name with any escapes left in place.
+    pub(crate) fn next_raw_field(&mut self) -> Result<Option<Cow<'a, str>>, FormatError> {
+        self.decode = false;
+        let field = self.next_field();
+        self.decode = true;
+        field
+    }
+
+    /// Skips the next value without decoding strings and returns its bytes.
+    pub(crate) fn raw_value(&mut self) -> Result<&'a [u8], FormatError> {
+        self.skip_whitespace();
+        let start = self.at;
+        self.skip_value()?;
+        Ok(self.bytes.get(start..self.at).unwrap_or_default())
+    }
+
     /// A field-shaped error naming this reader's record.
     pub(crate) fn error(&self, reason: &'static str) -> FormatError {
         self.corrupt(reason)

@@ -14,6 +14,7 @@ mod capacity;
 mod configure;
 mod dead_log_pass;
 mod dead_logs;
+mod delete_retention;
 mod fanout;
 mod gate;
 mod get;
@@ -55,6 +56,7 @@ mod routes;
 mod slot;
 mod snapshot;
 mod split;
+pub(crate) mod stored_codec;
 mod tail;
 mod takeover;
 mod target;
@@ -112,7 +114,7 @@ pub use proactive::{
 pub use publish_age::publish_age_of;
 pub use publish_timer::PublishTimer;
 pub use publishing::{CheckpointAge, PublishPass, Publishing};
-pub use routes::{NOT_OWNER, PrepareOutcome, Routes};
+pub use routes::{NOT_OWNER, PrepareOutcome, RefreshFailure, Routes};
 pub use split::{INDEX_SPLIT_MAX_UNIT_BYTES, SPLIT_ENABLED, SPLIT_SETTINGS};
 pub use split::{SplitContext, SplitDone, SplitSwitch};
 pub use tail::{CommitSink, RefreshVisibility, TailSink};
@@ -208,6 +210,8 @@ pub struct WriterRole {
         oss_writer::index::MergeSettings,
         Arc<merging::NodeMergeGate>,
     )>,
+    /// The node-wide write buffer pool used during a native segment flush.
+    native_flush: Option<Arc<dyn oss_writer::index::FlushGate>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -251,6 +255,7 @@ impl WriterRole {
             pipeline_depth: AtomicUsize::new(1),
             fanout_threads: AtomicUsize::new(0),
             merging: OnceLock::new(),
+            native_flush: None,
         }
     }
 

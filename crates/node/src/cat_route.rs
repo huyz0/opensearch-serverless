@@ -88,9 +88,10 @@ const SHARDS_PARAMS: &[&str] = &[
 /// Serves the index tables over the descriptors.
 pub struct CatService {
     pub(crate) descriptors: DescriptorStore,
+    pub(crate) list_record_bytes: usize,
 }
 
-fn unavailable(e: &MetaError) -> RestError {
+pub(crate) fn unavailable(e: &MetaError) -> RestError {
     match e {
         MetaError::TooManyMatches { .. } => {
             // ALLOC: error path; the refusal's words.
@@ -132,7 +133,10 @@ fn row(table: &mut Table<9>, sized: &mut Vec<Sized>, record: &IndexRecord<'_>) {
 impl CatService {
     /// A service over `descriptors`.
     pub fn new(descriptors: DescriptorStore) -> Self {
-        Self { descriptors }
+        Self {
+            descriptors,
+            list_record_bytes: DESCRIPTOR_BUFFER,
+        }
     }
 
     /// `GET /_cat/indices[/{index}]` and `GET /_list/indices[/{index}]`.
@@ -489,5 +493,6 @@ pub fn routes(router: Router, service: Arc<CatService>) -> Result<Router, RouteE
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.segments(req, resp),
         )?;
     }
+    let router = crate::cat_shards::list_routes(router, &service)?;
     crate::index_stats::routes(router, &service)
 }

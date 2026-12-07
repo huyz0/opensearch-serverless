@@ -26,8 +26,15 @@ impl Shard<'_> {
     pub fn replay(&mut self, record: &WalRecord<'_>) -> Result<bool, Refused> {
         let id = record.id();
         let key = uid(id).map_err(Refused::Mapping)?;
-        let current = self.current(id, &key)?;
         let sequenced = record.has_sequence_identity();
+        let current = if sequenced {
+            match self.versions.latest(id) {
+                Some(current) => Some(current),
+                None => self.committed_current(&key)?,
+            }
+        } else {
+            self.current(id, &key)?
+        };
         if sequenced && current.is_some_and(|c| c.seq_no >= record.seq_no()) {
             // Stale or already held: only the high-water mark may move.
             self.max_seq_no = self.max_seq_no.max(record.seq_no());
@@ -59,6 +66,8 @@ impl Shard<'_> {
                 .indexer
                 .tombstone(&mut self.writer, id, seq_no, primary_term, version)
                 .map_err(Refused::Mapping)?;
+            self.before_native_block(std::slice::from_ref(&tombstone), &[])
+                .map_err(Refused::Mapping)?;
             // ALLOC: one tombstone a replayed delete.
             let docs = vec![tombstone];
             if live {
@@ -86,7 +95,7 @@ impl Shard<'_> {
                     // A logged write was checked when it was accepted: its
                     // percolator value is analysed again where the node can,
                     // and indexed as `failed` where it cannot.
-                    document::parse_checked(
+                    document::parse_checked_with_knn(
                         &self.mapping,
                         id,
                         routing,
@@ -95,11 +104,14 @@ impl Shard<'_> {
                             Some(a) => document::PercolatorPolicy::Replayed(a.as_ref()),
                             None => document::PercolatorPolicy::Trusted,
                         },
+                        self.index_knn,
                     )
                     .map_err(Refused::Mapping)?,
                 ),
             };
             if let Some(grown) = parsed.as_ref().and_then(|p| p.grown.as_ref()) {
+                self.enable_native_flush(super::merge::native_bytes_per_doc(grown.root()) != 0)
+                    .map_err(|e| Self::engine(&e))?;
                 // ALLOC: the grown mapping, bounded by the total fields limit.
                 self.mapping = Arc::new(grown.clone());
                 self.fast.invalidate();

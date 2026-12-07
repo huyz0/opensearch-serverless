@@ -25,6 +25,7 @@ use crate::mapping::{Engine, KnnField, Space};
 use model::{check_model_method, check_model_query, model_field};
 
 mod byte;
+mod exact;
 pub mod explain;
 mod model;
 pub mod models;
@@ -32,6 +33,8 @@ mod nested;
 pub mod sample;
 pub mod stats;
 mod traversal;
+pub use traversal::native_ann_bytes;
+pub(crate) use traversal::reaches_vector;
 
 /// The answer of each `knn` node of a query.
 #[derive(Default)]
@@ -159,7 +162,7 @@ fn scopes(query: &Query) -> HashMap<usize, String> {
 /// Whether `query` holds a `knn` query of either mode where a search reaches
 /// one: the places [`nodes`] looks. A search with one reads vectors, so the
 /// vector files are brought in before it starts.
-fn any(query: &Query) -> bool {
+pub(crate) fn any(query: &Query) -> bool {
     let mut found = false;
     visit(query, None, &mut |_, _| found = true);
     found
@@ -210,6 +213,8 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
         }
         None => (field, None),
     };
+    exact::check_storage(knn, field)?;
+    traversal::check_extended(knn, scope, cx, field.engine)?;
     let dimension = field.dimension;
     if usize::try_from(dimension).ok() != Some(knn.vector.len()) {
         // ALLOC: error path; one message.
@@ -220,14 +225,6 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
     }
     if field.byte {
         byte::check_query(knn)?;
-    }
-    if knn.script_space.is_some_and(|space| space != field.space) {
-        // ALLOC: error path; one message.
-        return Err(illegal(format!(
-            "[script_score] the [knn_score] script's [space_type] is not the space of [{}], which is [{}]",
-            knn.field,
-            field.space.name()
-        )));
     }
     if let Some(method) = &knn.method_parameters {
         match nlist {
@@ -307,7 +304,8 @@ pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
     if let Some(query) = query {
         traversal::validate(query, cx)?;
     }
-    if query.is_some_and(any) {
+    traversal::require_disk_staging(&nodes, cx.mapping, shard.directory.cache())?;
+    if query.is_some_and(|q| traversal::uses_legacy_warm(q, cx)) {
         crate::vector_warm::warm(shard);
     }
     let percolates = query
@@ -360,7 +358,7 @@ pub fn run(
         }
         let scope = results.scopes.get(&addr).map(String::as_str);
         check(knn, cx, scope)?;
-        stats::record(knn.filter.is_some());
+        stats::record(knn.mode, knn.filter.is_some());
         let target = byte::target_of(knn, cx);
         // A nested field inside the `nested` query that parents it ranks the
         // best child of each parent.
@@ -468,8 +466,13 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     }
     let scope = cx.knn.and_then(|r| r.scope(knn));
     let field = check(knn, cx, scope)?;
+    if field.exact_only {
+        return exact::query(knn, cx, scope);
+    }
     let min_score = threshold(knn.mode, field.space)?;
-    stats::record(knn.filter.is_some());
+    if knn.script_space.is_none() {
+        stats::record(knn.mode, knn.filter.is_some());
+    }
     let leaf = KnnLeafQuery::new(
         knn.field.clone(),
         byte::target_of(knn, cx),

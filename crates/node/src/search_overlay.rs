@@ -216,6 +216,13 @@ impl<S: BlobStore + 'static> CommitAccess for Held<S> {
         self.shard.meta.mapping.json()
     }
 
+    fn index_knn(&self) -> bool {
+        !matches!(
+            self.shard.meta.settings.get("index.knn"),
+            Some(oss_format::Setting::Value(value)) if value.trim() == "false"
+        )
+    }
+
     fn index_name(&self) -> &str {
         &self.index
     }

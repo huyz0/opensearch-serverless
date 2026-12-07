@@ -7,7 +7,8 @@ use super::types::FieldType;
 /// What a caller of [`Mapping::parse_with`] indexes beyond the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParseOptions {
-    /// `None`: `knn_vector` is unsupported (default); `Some(flag)`: indexed, `index.knn` is `flag`.
+    /// `None` disables `knn_vector`. `Some(false)` permits exact-only fields.
+    /// `Some(true)` permits ANN fields.
     pub knn: Option<bool>,
     /// Whether a `knn_vector` that names a `model_id` is indexed: the caller
     /// holds the models. Off, such a mapping is unsupported.

@@ -11,7 +11,7 @@ use oss_writer::publish::Published;
 use super::OpenRefused;
 use super::publishing::Key;
 use super::slot::ShardSlot;
-use super::{Publishing, WriterRole, lock};
+use super::{Publishing, RefreshFailure, WriterRole, lock};
 
 impl WriterRole {
     /// Refreshes a shard on this node when it holds it, and otherwise asks
@@ -21,10 +21,19 @@ impl WriterRole {
     ///
     /// As [`WriterRole::refresh`], or the owner not answering.
     pub fn refresh_owned(&self, index: &IndexInfo, shard: u32) -> Result<(), String> {
+        self.refresh_owned_outcome(index, shard)
+            .map_err(RefreshFailure::into_message)
+    }
+
+    pub(crate) fn refresh_owned_outcome(
+        &self,
+        index: &IndexInfo,
+        shard: u32,
+    ) -> Result<(), RefreshFailure> {
         match self.owner(index, shard) {
-            Owner::Local => self.refresh(index, shard),
+            Owner::Local => self.refresh_outcome(index, shard),
             Owner::Node(node) => {
-                let done = self.routes.refresh_remote(&node, index, shard);
+                let done = self.routes.refresh_remote_outcome(&node, index, shard);
                 if done.is_err() {
                     self.unsteer(&index.uuid, shard);
                 }
@@ -40,6 +49,11 @@ impl WriterRole {
     ///
     /// The shard not held, or the engine's or the publish's.
     pub fn refresh(&self, index: &IndexInfo, shard: u32) -> Result<(), String> {
+        self.refresh_outcome(index, shard)
+            .map_err(RefreshFailure::into_message)
+    }
+
+    fn refresh_outcome(&self, index: &IndexInfo, shard: u32) -> Result<(), RefreshFailure> {
         let slot = match self.slot(&index.uuid, shard) {
             Some(slot) => slot,
             None if self.asleep(&index.uuid, shard) => {
@@ -58,21 +72,25 @@ impl WriterRole {
                     // A live node holds it: the refresh goes where a write
                     // would have, and the next call finds it.
                     self.learn_holder(index, shard, &holder);
-                    let done = self.routes.refresh_remote(&holder, index, shard);
+                    let done = self.routes.refresh_remote_outcome(&holder, index, shard);
                     if done.is_err() {
                         lock(&self.redirects).remove(&(index.uuid.clone(), shard));
                     }
                     return done;
                 }
-                Err(refused) => return Err(refused.reason),
+                Err(refused) => return Err(RefreshFailure::Failed(refused.reason)),
             },
         };
         let (committed, max_seq_no, tail_searchable) = {
             let mut held = lock(&slot);
-            // ACKED: the raw mark is at least the acknowledged one, so a write
-            // still in flight only makes the shard look unpublished, and the
-            // skip below then errs toward publishing.
-            (held.refresh()?, held.max_seq_no(), held.tail_searchable())
+            (
+                held.refresh().map_err(RefreshFailure::Failed)?,
+                // ACKED: the raw mark is at least the acknowledged one, so a write
+                // still in flight only makes the shard look unpublished, and the
+                // skip below then errs toward publishing.
+                held.max_seq_no(),
+                held.tail_searchable(),
+            )
         };
         let Some(publishing) = &self.publishing else {
             return Ok(());
@@ -99,7 +117,9 @@ impl WriterRole {
                 return Ok(());
             }
         }
-        let done = self.publish_shard(publishing, &key, &index.name, &slot, false)?;
+        let done = self
+            .publish_shard(publishing, &key, &index.name, &slot, false)
+            .map_err(RefreshFailure::Failed)?;
         if let Some((done, max_seq_no)) = done {
             self.staged(&index.uuid, shard, &done.manifest);
             self.offer_split(&index.name, &index.uuid, shard, &done.manifest);

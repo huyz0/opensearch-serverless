@@ -78,6 +78,7 @@ mod stock_export;
 mod stock_export_fence;
 mod stock_export_take;
 mod stock_fan;
+pub use stock_fan::fan_out;
 mod stock_plan;
 mod stock_read;
 mod stock_restore;
@@ -116,7 +117,9 @@ pub use pit::{CaptureError, PitClock, PointInTimeStore, new_id};
 pub use plugin_jobs::PluginJobStore;
 pub use probe::PROBE_PREFIX;
 pub use registry_rev::set_revs_default;
-pub use repositories::{MAX_SNAPSHOT_MARKERS, Removal, RepositoryWriteError, RepositoryWriter};
+pub use repositories::{
+    MAX_SNAPSHOT_MARKERS, Removal, RepositoryCleanup, RepositoryWriteError, RepositoryWriter,
+};
 pub use routing::{
     DEFAULT_ROUTING_CACHE_BYTES, DEFAULT_ROUTING_CACHE_MILLIS, DEFAULT_ROUTING_CACHE_PRUNE_ABOVE,
     RoutingCache,
@@ -126,7 +129,8 @@ pub use snapshot_capture::DescribedIndex;
 pub use snapshot_restore::{CopyBuffers, RestoreError, SnapshotRestorer};
 pub use snapshot_take::{Reservation, SnapshotTaker, TakeError};
 pub use snapshots::{
-    MAX_REPOSITORIES, RestoreRead, SnapshotRead, SnapshotReadError, SnapshotReader,
+    MAX_REPOSITORIES, MAX_SNAPSHOT_STATUS_CANDIDATES, RestoreRead, SnapshotRead, SnapshotReadError,
+    SnapshotReader, SnapshotStatusRecord,
 };
 pub use stock_export::{ExportError, ExportTarget, ExportedFile};
 pub use stock_export_take::{

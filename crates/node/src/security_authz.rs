@@ -50,10 +50,9 @@ const GET_POST: &[Method] = &[Method::Get, Method::Post];
 const POST: &[Method] = &[Method::Post];
 const GET_HEAD: &[Method] = &[Method::Get, Method::Head];
 const SQL: Rule = Rule::Body("indices:data/read/search");
+const HEALTH: Rule = Rule::Cluster("cluster:monitor/health");
 const NODES_INFO: Rule = Rule::Cluster("cluster:monitor/nodes/info");
 const NODES_STATS: Rule = Rule::Cluster("cluster:monitor/nodes/stats");
-const CLUSTER_STATS: Rule = Rule::Cluster("cluster:monitor/stats");
-const HEALTH: Rule = Rule::Cluster("cluster:monitor/health");
 /// What stock's `_cat/cluster_manager` asks for: the cluster state.
 const CLUSTER_STATE: Rule = Rule::Cluster("cluster:monitor/state");
 const WRITES: &[Method] = &[Method::Put, Method::Post];
@@ -76,17 +75,12 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     ),
     (GET, "/_cluster/health", HEALTH),
     (GET, "/_cluster/settings", CLUSTER_STATE),
+    (
+        GET,
+        "/_cluster/settings/_describe",
+        Rule::Cluster("cluster:monitor/settings/describe"),
+    ),
     (GET_HEAD, "/", Rule::Cluster("cluster:monitor/main")),
-    (GET, "/_nodes", NODES_INFO),
-    (GET, "/_nodes/{node_id}", NODES_INFO),
-    (GET, "/_nodes/{node_id}/{metric}", NODES_INFO),
-    (GET, "/_nodes/{node_id}/stats/{metric}", NODES_STATS),
-    (GET, "/_cluster/stats", CLUSTER_STATS),
-    (GET, "/_cluster/stats/nodes/{node_id}", CLUSTER_STATS),
-    (GET, "/_cat/nodes", NODES_INFO),
-    (GET, "/_cat/plugins", NODES_INFO),
-    (GET, "/_cat/thread_pool", NODES_INFO),
-    (GET, "/_cat/thread_pool/{thread_pool_patterns}", NODES_INFO),
     (GET, "/_cat/cluster_manager", CLUSTER_STATE),
     (GET, "/_cat/master", CLUSTER_STATE),
     (
