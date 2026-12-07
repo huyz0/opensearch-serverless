@@ -76,10 +76,10 @@ pub(super) fn wire_layouts(
     search: &SearchService<Shared>,
     routes: crate::descriptor_routes::DescriptorRoutes,
 ) {
+    let routes = Arc::new(routes);
+    search.set_knn_effort_source(routes.clone());
     #[cfg(feature = "coordinator")]
-    search.set_layout_source(Arc::new(routes));
-    #[cfg(not(feature = "coordinator"))]
-    let _ = (search, routes);
+    search.set_layout_source(routes);
 }
 
 #[cfg(test)]

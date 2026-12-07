@@ -19,6 +19,20 @@ impl ShardError {
         }
     }
 
+    /// Failure during vector or percolate preparation. A refused residency
+    /// reservation is retryable; existing validation failures stay HTTP 400.
+    pub(crate) fn of_prepared_query(failure: Failure, index: &str, uuid: &str) -> Self {
+        let status = if failure.kind == "circuit_breaking_exception" {
+            429
+        } else {
+            400
+        };
+        Self {
+            status,
+            failure: crate::lucene_query::shard_failure(failure, index, uuid),
+        }
+    }
+
     /// A filter or an aggregation's queries that did not plan: the client's
     /// fault, except an `AggregationExecutionException`, which stock answers
     /// as a server error.

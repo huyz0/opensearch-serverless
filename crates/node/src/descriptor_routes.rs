@@ -13,7 +13,7 @@ use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, Purpose, WriteBloc
 use oss_writer::mapping::Mapping;
 use oss_writer::mapping::json::{Json, parse};
 
-use crate::index_cache::{IndexCache, Lookup};
+use crate::index_cache::{CachedIndex, IndexCache, Lookup, Stamp};
 
 mod doc_alias;
 use crate::writer::Routes;
@@ -143,6 +143,15 @@ impl DescriptorRoutes {
             Some(Lookup::Miss(stamp)) => Some(stamp),
             Some(Lookup::Uncached) | None => None,
         };
+        self.read_index(name, purpose, stamp)
+    }
+
+    fn read_index(
+        &self,
+        name: &str,
+        purpose: Option<Purpose>,
+        stamp: Option<Stamp>,
+    ) -> Result<Option<IndexInfo>, Exception> {
         // ALLOC: one buffer a lookup, buffer_bytes.
         let mut buf = vec![0u8; self.buffer_bytes];
         let Ok(held) = self.descriptors.resolve(name, &mut buf) else {
@@ -150,11 +159,20 @@ impl DescriptorRoutes {
         };
         match held.target {
             Target::Index(record) => {
-                let info = info(&record);
-                if let (Some(cache), Some(stamp), Some(info)) = (&self.cache, stamp, &info) {
-                    cache.keep(name, info, stamp);
+                let Some((info, effort)) = info(&record) else {
+                    return Ok(None);
+                };
+                if let (Some(cache), Some(stamp)) = (&self.cache, stamp) {
+                    cache.keep(
+                        name,
+                        &CachedIndex::Routing {
+                            info: info.clone(),
+                            effort,
+                        },
+                        stamp,
+                    );
                 }
-                Ok(info)
+                Ok(Some(info))
             }
             // The alias is read again on every request and never kept; its
             // member is looked up, and fenced, as an index named directly.
@@ -163,7 +181,7 @@ impl DescriptorRoutes {
                     return Ok(None);
                 };
                 let member = doc_alias::member(&alias, purpose)?;
-                Ok(Routes::index(self, member))
+                self.lookup(member, None)
             }
             Target::Alias(_) | Target::Absent => Ok(None),
         }
@@ -201,17 +219,22 @@ impl Routes for DescriptorRoutes {
 
 /// The index a descriptor describes; none for one a restore has not
 /// finished, or whose layout does not read.
-fn info(record: &IndexRecord<'_>) -> Option<IndexInfo> {
-    descriptor_info(record, true).map(|(info, _)| info)
+fn info(record: &IndexRecord<'_>) -> Option<(IndexInfo, Option<usize>)> {
+    let (info, settings) = descriptor_info(record, true)?;
+    Some((info, knn_effort(&settings)))
 }
 
 /// Index options used by refresh, which does not route document IDs.
 /// The decoded visibility also controls wildcard refresh selection.
 pub(crate) fn refresh_info(record: &IndexRecord<'_>) -> Option<(IndexInfo, bool)> {
-    descriptor_info(record, false)
+    let (info, settings) = descriptor_info(record, false)?;
+    Some((info, is_on(&settings, "index.hidden")))
 }
 
-fn descriptor_info(record: &IndexRecord<'_>, documents: bool) -> Option<(IndexInfo, bool)> {
+fn descriptor_info(
+    record: &IndexRecord<'_>,
+    documents: bool,
+) -> Option<(IndexInfo, Vec<(String, Json)>)> {
     // An index a restore has not finished takes no write.
     if oss_format::is_restoring(record.settings) {
         return None;
@@ -227,7 +250,6 @@ fn descriptor_info(record: &IndexRecord<'_>, documents: bool) -> Option<(IndexIn
             .as_deref()
             .and_then(|text| Mapping::from_descriptor(Some(text)).ok())
             .is_some_and(|m| m.routing_required());
-    let hidden = !documents && is_on(&settings, "index.hidden");
     let info = IndexInfo {
         // ALLOC: two names a lookup.
         name: record.name.to_string(),
@@ -249,7 +271,74 @@ fn descriptor_info(record: &IndexRecord<'_>, documents: bool) -> Option<(IndexIn
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
     };
-    Some((info, hidden))
+    Some((info, settings))
+}
+
+fn knn_effort(settings: &[(String, Json)]) -> Option<usize> {
+    number(settings, oss_format::KNN_EF_SEARCH)
+        .filter(|&effort| effort >= 2 && i32::try_from(effort).is_ok())
+        .and_then(|effort| usize::try_from(effort).ok())
+}
+
+#[cfg(feature = "reader")]
+impl crate::search::KnnEffortSource for DescriptorRoutes {
+    fn effort(
+        &self,
+        index: &str,
+        uuid: &str,
+        budget: &oss_mem::MemoryBudget,
+    ) -> Result<Option<Option<usize>>, oss_mem::Exhausted> {
+        // Without a confirmation cache, querying a setting would cost a
+        // descriptor read every time. Use the opened descriptor in that mode.
+        let Some(cache) = self.cache.as_ref() else {
+            return Ok(None);
+        };
+        match cache.lookup_knn_effort(index, uuid) {
+            Lookup::Hit(effort) => return Ok(effort),
+            Lookup::Uncached => return Ok(None),
+            Lookup::Miss(_) => {}
+        }
+        let _fill = cache.lock_effort_fill(index);
+        let stamp = match cache.lookup_knn_effort(index, uuid) {
+            Lookup::Hit(effort) => return Ok(effort),
+            Lookup::Miss(stamp) => stamp,
+            Lookup::Uncached => return Ok(None),
+        };
+        let _descriptor = budget.try_reserve(oss_mem::Pool::RequestBodies, self.buffer_bytes)?;
+        // ALLOC: one descriptor buffer, reserved above.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        let Ok(held) = self.descriptors.resolve(index, &mut buf) else {
+            return Ok(None);
+        };
+        let Target::Index(record) = held.target else {
+            return Ok(None);
+        };
+        if record.uuid != uuid {
+            return Ok(None);
+        }
+        // Short JSON keys use more bytes in the parser's objects than on
+        // the wire. Reserve for the settings before parsing them.
+        let _settings = budget.try_reserve(
+            oss_mem::Pool::RequestBodies,
+            record.settings.len().saturating_mul(64),
+        )?;
+        if oss_format::is_restoring(record.settings) {
+            return Ok(None);
+        }
+        let effort = match parse(record.settings) {
+            Ok(Json::Obj(settings)) => knn_effort(&settings),
+            _ => None,
+        };
+        cache.keep(
+            index,
+            &CachedIndex::Effort {
+                uuid: uuid.to_owned(),
+                effort,
+            },
+            stamp,
+        );
+        Ok(Some(effort))
+    }
 }
 
 #[cfg(all(feature = "reader", feature = "coordinator"))]
@@ -282,5 +371,26 @@ mod tests {
         let routes = DescriptorRoutes::new(descriptors, 4096);
         assert!(routes.index("whole").is_some());
         assert!(routes.index("half").is_none());
+    }
+
+    #[test]
+    fn refresh_visibility_and_search_effort_read_the_same_descriptor() {
+        let mut record = IndexRecord::new("hidden", "u1", 2);
+        record.mapping = Some(r#"{"_routing":{"required":true}}"#.into());
+        record.settings = br#"{"index.hidden":true,"index.knn.algo_param.ef_search":"128"}"#;
+
+        let (routing, effort) = info(&record).expect("document routing");
+        assert!(routing.routing_required);
+        assert_eq!(effort, Some(128));
+        let (refresh, hidden) = refresh_info(&record).expect("refresh routing");
+        assert!(hidden);
+        assert!(!refresh.routing_required);
+        assert_eq!(routing.uuid, refresh.uuid);
+        assert_eq!(routing.shards, refresh.shards);
+
+        record.settings =
+            br#"{"index.hidden":false,"index.knn.algo_param.ef_search":"2147483648"}"#;
+        assert_eq!(info(&record).expect("document routing").1, None);
+        assert!(!refresh_info(&record).expect("refresh routing").1);
     }
 }

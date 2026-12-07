@@ -335,6 +335,10 @@ With `OSS_WRITE_PIPELINE_DEPTH` above 1, several groups of one shard wait for th
 
 `POST /_plugins/_knn/clear_cache/{index}` follows the stock 3.10 method and recorded response. **Differs:** GET is retained for earlier Rust clients (stock answers 405). Both require the index action `indices:admin/knn_clear_cache_action`. The operation releases only this node's open shard handles; shared page-cache pages remain, and a search holding a handle finishes. A warm clear makes no object-store request, while a cold clear makes the normal open reads to discover shards. Literal and comma-separated index names are served; aliases and wildcard expansion are not served by this handler ([contract](specs/knn-clear-cache-post/SPEC.md)).
 
+## Lucene HNSW query effort
+
+An explicit `method_parameters.ef_search` above `k` widens the graph search on Lucene HNSW fields. Results still contain at most `k` hits or matching parents. Without explicit query effort, a live search uses the confirmed `index.knn.algo_param.ef_search`, or `k` when the setting is absent. Stock uses a creation-version default. Rust observes settings updates within the descriptor confirmation window. A widened request that exceeds the request memory or resident pager budget returns 429 before ANN traversal. [Contract and evidence](specs/knn-lucene-search-effort/SPEC.md). For explicit plain Lucene float HNSW, query-level `rescore` widens this first pass using the stock factor and keeps final `k`. [Rescore contract](specs/knn-lucene-rescore/SPEC.md).
+
 ## k-NN stats selection
 
 The stats endpoint reads a comma-separated selection from the path or query. Node selectors apply to the answering reader's published ID. Its local counters require zero object-store requests. [Stats selection contract](specs/knn-stats-selection/SPEC.md).

@@ -202,6 +202,8 @@ pub struct KnnField {
     pub disk_hnsw: bool,
     /// Whether the index stores the values without an ANN graph.
     pub exact_only: bool,
+    /// Whether the stored method is plain float Lucene HNSW for rescoring.
+    pub supports_rescore: bool,
 }
 
 impl KnnField {
@@ -230,6 +232,7 @@ impl KnnField {
             byte: false,
             disk_hnsw: false,
             exact_only: false,
+            supports_rescore: false,
         }
     }
 }

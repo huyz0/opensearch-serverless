@@ -94,7 +94,7 @@ pub fn tenancy_settings_with(tenancy: &Tenancy, extra: &[(String, String)]) -> V
     }
     for (key, value) in extra {
         member(key, &|o| {
-            if value.bytes().all(|b| b.is_ascii_digit()) && !value.is_empty() {
+            if crate::settings::unsigned_json_integer(value) {
                 o.extend_from_slice(value.as_bytes());
             } else {
                 let _ = oss_rest::write_json_str(o, value);

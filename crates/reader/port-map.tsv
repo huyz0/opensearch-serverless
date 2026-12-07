@@ -106,6 +106,7 @@ src/search_sort_value.rs	new		a hit's sort value, split out of search.rs
 src/search_top.rs	port	server/src/main/java/org/opensearch/search/query/TopDocsCollectorContext.java@3.10.0	the score and field top-docs collectors with the exact-count threshold, shared by a search's hits and each top_hits; size 0 counts through EmptyTopDocsCollectorContext's early-terminating TotalHitCountCollector (CountUpTo)
 src/search_top_count_tests.rs	new		tests of search_top.rs's CountUpTo
 src/search.rs	port	server/src/main/java/org/opensearch/search/query/QueryPhase.java@3.10.0	the query phase over lucene-rust with TopDocsCollectorContext's counting and DefaultSearchContext's result window; the reported total is SearchPhaseController.TopDocsStats.getTotalHits
+src/search_budget.rs	new		reservation for the shard collector and its prepared query state
 src/open_cost.rs	new		what an open shard keeps in the heap, estimated before opening (ADR 0014); the Java's ShardReaders keeps readers unbounded
 src/aggs/mod.rs	new		module root: aggregations on one shard
 src/aggs/metric/mod.rs	new		module root: the served metrics and the state each holds
@@ -293,6 +294,8 @@ src/dsl/queries/geo_distance_tests.rs	new		tests of geo_distance.rs
 src/dsl/queries/knn.rs	new		the k-NN plugin's knn query parser, written to the answers the stock 3.10.0 node recorded (fixtures/compat/knn-search); its Java source is not in this repository
 src/dsl/queries/knn_tests.rs	new		tests of knn.rs, against messages recorded from the stock node
 src/knn/mod.rs	new		the knn query run over a shard's segments as Lucene's AbstractKnnVectorQuery.rewrite does; lucene-rust holds the search
+src/knn/radial.rs	new		radial vector thresholds and the per-segment radial query
+src/knn/effort.rs	new		k-NN 3.10.0.0 KNNQueryFactory and IndexHyperParametersUtil Lucene query and index candidate width, plus the serverless request reservation
 src/knn/traversal.rs	new		validate prepared and inline vector query locations before warming, retaining the existing top-k executor boundary
 src/knn/tests.rs	new		knn queries over a three-segment shard with vectors
 src/empty_commit.rs	new		the commit of an index nobody wrote to, built once by the engine and served from memory; the Java shell has no reader for it

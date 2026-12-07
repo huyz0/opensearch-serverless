@@ -63,6 +63,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
 
     /// The open shard 0 of `index`, opened now if it is not yet, for an
     /// index of one shard: the HTTP search serves no other.
+    #[cfg(any(test, not(feature = "coordinator")))]
     pub(super) fn shard(&self, index: &str) -> Result<Arc<Held<S>>, Answer> {
         self.open_shard(index, 0, true)
     }

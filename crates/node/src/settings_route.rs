@@ -190,7 +190,7 @@ pub(crate) fn flat_members(
 }
 
 fn value_json(text: &str) -> Json {
-    if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
+    if crate::settings::unsigned_json_integer(text) {
         Json::Num(text.to_owned())
     } else {
         Json::Str(text.to_owned())

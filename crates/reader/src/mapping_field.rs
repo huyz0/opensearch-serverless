@@ -21,6 +21,8 @@ impl Mapping {
         let mut scaling = None;
         let mut space = None;
         let mut byte = false;
+        let mut plain_float = true;
+        let mut plain_storage = true;
         let mut engine = None;
         let mut ann_method = false;
         let mut method = None;
@@ -42,7 +44,12 @@ impl Mapping {
                 "dimension" => dimension = text.parse::<u32>().ok(),
                 "scaling_factor" => scaling = text.parse::<f64>().ok(),
                 "space_type" => space = Some(text),
-                "data_type" => byte = text.eq_ignore_ascii_case("byte"),
+                "data_type" => {
+                    byte = text.eq_ignore_ascii_case("byte");
+                    plain_float = text.eq_ignore_ascii_case("float");
+                }
+                "mode" => plain_storage &= text == "in_memory",
+                "compression_level" => plain_storage &= text == "1x",
                 "model_id" => model = Some(text),
                 "positive_score_impact" => positive = text != "false",
                 "relations" if p.current_token() == Some(Kind::StartObject) => {
@@ -57,6 +64,13 @@ impl Mapping {
                             "space_type" => space = Some(p.text()),
                             "engine" => engine = Some(p.text()),
                             "name" => method = Some(p.text()),
+                            "parameters" if p.current_token() == Some(Kind::StartObject) => {
+                                while p.next_token() == Some(Kind::FieldName) {
+                                    plain_storage &= p.text() != "encoder";
+                                    p.next_token();
+                                    p.skip_children();
+                                }
+                            }
                             _ => {}
                         }
                         p.skip_children();
@@ -200,6 +214,11 @@ impl Mapping {
                             && doc_values == Some(true)
                             && !ann_method
                             && model.is_none();
+                        field.supports_rescore = engine == Some("lucene")
+                            && method == Some("hnsw")
+                            && model.is_none()
+                            && plain_float
+                            && plain_storage;
                         field
                     }),
             },

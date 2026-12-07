@@ -15,7 +15,7 @@ use lucene_analysis::Analyzer;
 use oss_blob::BlobStore;
 use oss_reader::dsl::SearchSource;
 use oss_reader::failure::{SearchError, ShardFailure};
-use oss_reader::search::{hits_bytes, search_with};
+use oss_reader::search::{hits_bytes_at_effort, search_at_effort};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use std::sync::Arc;
 
@@ -299,14 +299,39 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Ok(_) => {}
             Err(e) => return Err(e),
         }
-        let held = self.shard(&index)?;
+        #[cfg(feature = "coordinator")]
+        let ahead = reads.ahead(&index, 0);
+        #[cfg(not(feature = "coordinator"))]
+        let ahead = oss_reader::ReadAhead::default();
+        let held = self.open_shard_ahead(&index, 0, true, ahead)?;
         let (held, view) = self.fresh_held(held, true)?;
         let shard = view.as_deref().unwrap_or(&held.shard);
+        #[cfg(feature = "coordinator")]
+        let meta = reads.meta(&index).map(AsRef::as_ref);
+        #[cfg(not(feature = "coordinator"))]
+        let meta = None;
+        let effort = self
+            .index_effort(&index, shard, &source, meta, true)
+            .map_err(|e| {
+                Answer::Rest(RestError::breaker(
+                    &e,
+                    "request_bodies",
+                    "<knn_settings>",
+                    false,
+                ))
+            })?;
         req.body()
-            .reserve(hits_bytes(&source, shard))
+            .reserve(hits_bytes_at_effort(&source, shard, effort))
             .map_err(Answer::Rest)?;
         let analyzer = Analyzer::standard(None);
-        let hits = match search_with(shard, &index, &source, &analyzer, held.pinned.as_deref()) {
+        let hits = match search_at_effort(
+            shard,
+            &index,
+            &source,
+            &analyzer,
+            held.pinned.as_deref(),
+            effort,
+        ) {
             Ok(hits) => hits,
             Err(e) => {
                 let shard_failure = ShardFailure {

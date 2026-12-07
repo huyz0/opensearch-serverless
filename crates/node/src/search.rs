@@ -14,25 +14,33 @@
 //! is full the least recently searched index is closed
 //! ([ADR 0014](../../../docs/adr/0014-open-indexes-pool.md)).
 
-use std::io::Write;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use crate::open_indexes::{OpenSet, lock};
-use lucene_analysis::Analyzer;
 use lucene_store::page_cache::PageCache;
 use oss_blob::{BlobStore, PooledStore};
 use oss_mem::{MemoryBudget, Reservation};
 use oss_reader::OpenShard;
 use oss_reader::commit_push::{NewestSource, PushedCommits, Stage};
 use oss_reader::dsl::DslError;
-use oss_reader::failure::{SearchError, ShardFailure};
+use oss_reader::failure::SearchError;
 use oss_reader::overlay::OverlaySource;
-use oss_reader::response::write_response;
-use oss_reader::search::{hits_bytes, search_with};
-use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 pub use search_pipeline_run::{PipelineFault, PipelineSource};
 pub use template::{TemplateFault, TemplateSource};
+
+/// The descriptor-confirmed effort for a live index.
+pub trait KnnEffortSource: Send + Sync {
+    /// Returns the confirmed setting for `uuid`. An outer `None` means no
+    /// snapshot was available. The inner `None` means the setting was unset.
+    fn effort(
+        &self,
+        index: &str,
+        uuid: &str,
+        budget: &MemoryBudget,
+    ) -> Result<Option<Option<usize>>, oss_mem::Exhausted>;
+}
 
 /// An open index and its charge to the `open_indexes` pool, released when
 /// the last search holding it finishes.
@@ -114,6 +122,7 @@ pub struct SearchService<S: BlobStore + 'static> {
     scroll: OnceLock<Arc<dyn scroll::ScrollViews>>,
     /// Where `terms` lookups read their documents; none, and one is refused.
     docs: OnceLock<Arc<dyn body::DocSource>>,
+    knn_effort_source: OnceLock<Arc<dyn KnnEffortSource>>,
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -156,6 +165,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             scope: OnceLock::new(),
             scroll: OnceLock::new(),
             docs: OnceLock::new(),
+            knn_effort_source: OnceLock::new(),
         }
     }
 
@@ -179,157 +189,37 @@ impl<S: BlobStore + 'static> SearchService<S> {
         lock(&self.open)
     }
 
+    /// Installs the descriptor cache used by Lucene queries with no explicit effort.
+    pub fn set_knn_effort_source(&self, source: Arc<dyn KnnEffortSource>) -> bool {
+        self.knn_effort_source.set(source).is_ok()
+    }
+
+    fn index_effort(
+        &self,
+        index: &str,
+        shard: &OpenShard<S>,
+        source: &oss_reader::dsl::SearchSource,
+        planned: Option<&oss_reader::IndexMeta>,
+        live: bool,
+    ) -> Result<oss_reader::knn::SearchEffort, oss_mem::Exhausted> {
+        let meta = &shard.meta;
+        if let Some(planned) = planned.filter(|planned| planned.uuid == meta.uuid) {
+            return Ok(oss_reader::knn::index_effort(&planned.settings).into());
+        }
+        if live
+            && let Some(cache) = self.knn_effort_source.get()
+            && oss_reader::knn::needs_index_effort(source, &meta.mapping)
+            && let Some(effort) = cache.effort(index, &meta.uuid, &self.budget)?
+        {
+            return Ok(effort.into());
+        }
+        Ok(oss_reader::knn::index_effort(&meta.settings).into())
+    }
+
     /// Milliseconds since this service started: what a pushed commit's keep
     /// time counts.
     pub(crate) fn now_millis(&self) -> u64 {
         u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
-    }
-
-    /// Handles one `_search`.
-    pub fn handle(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let Some(pressure) = self.pressure.get() else {
-            return self.handle_gated(req, resp);
-        };
-        let started = Instant::now();
-        let result = self.handle_gated(req, resp);
-        pressure.record(Instant::now(), started.elapsed());
-        result
-    }
-
-    fn handle_gated(
-        &self,
-        req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
-        let scroll = req.param("scroll");
-        let targets = match scroll {
-            Some(_) => multi::Targets::One,
-            None => self.resolve_targets(req)?,
-        };
-        // Held to the end of the search, then the permit, if any, goes back.
-        let _admitted = self.slots.get().and_then(|slots| {
-            let index = req.path_param("index")?;
-            slots.admit(&index)
-        });
-        if let Some(keep) = scroll {
-            return self.scroll_start(req, resp, &keep);
-        }
-        if !matches!(targets, multi::Targets::One) {
-            return self.handle_resolved(req, resp, targets);
-        }
-        self.handle_admitted(req, resp)
-    }
-
-    fn handle_admitted(
-        &self,
-        req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
-        let started = Instant::now();
-        let view = match self.security_view(req) {
-            Ok(view) => view,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
-        let mut source = match uri_query::read_search_source(req, view.as_ref(), self.lookup_docs())
-        {
-            Ok(source) => source,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
-        let named = req.path_param("index");
-        #[cfg(feature = "coordinator")]
-        let mut reads = plan::PlanReads::default();
-        #[cfg(feature = "coordinator")]
-        let planned = match self.plan_first(req, &mut source, named.as_deref(), &mut reads) {
-            Ok(planned) => planned,
-            Err(answer) => return self.answer_failed(resp, answer),
-        };
-        if let Err(answer) = self.run_pipeline(req, &mut source, named.as_deref()) {
-            return self.answer_failed(resp, answer);
-        }
-        match scope::narrow(&mut source, view.as_ref()) {
-            Ok(()) => {}
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        }
-        let Some(index) = req.path_param("index") else {
-            return match self.handle_pit(req, resp, &source, started) {
-                Ok(()) => Ok(()),
-                Err(Answer::Rest(e)) => Err(e),
-                Err(Answer::Search(e)) => send(resp, &e),
-            };
-        };
-        if source.pit.is_some() {
-            return Err(RestError::illegal_argument(
-                "a search of a point in time names no index: the view holds it",
-            ));
-        }
-        #[cfg(feature = "coordinator")]
-        match planned.map_or_else(|| self.asked_plan(&index, req, &mut reads), Ok) {
-            Ok(plan) if plan.0 > 1 || plan.1.is_some() => {
-                let partial = cold_cap::allow_partial(req)?;
-                return self
-                    .handle_planned(resp, &index, &plan, &mut reads, &source, partial, started);
-            }
-            Ok(_) => {}
-            Err(answer) => return self.answer_failed(resp, answer),
-        }
-        if let Some(done) = self.hybrid_route(resp, &index, &source, started) {
-            return done;
-        }
-        let held = match self.shard(&index) {
-            Ok(held) => held,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
-        let (held, view) = match self.fresh_held(held, true) {
-            Ok(opened) => opened,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
-        let shard = view.as_deref().unwrap_or(&held.shard);
-        req.body().reserve(hits_bytes(&source, shard))?;
-        let analyzer = Analyzer::standard(None);
-        let mut hits = match search_with(shard, &index, &source, &analyzer, held.pinned.as_deref())
-        {
-            Ok(hits) => hits,
-            Err(e) => {
-                let shard_failure = ShardFailure {
-                    // ALLOC: error path; the index name.
-                    index: index.clone().into_owned(),
-                    shard: 0,
-                    // ALLOC: error path; the node id.
-                    node: self.node_id.clone(),
-                };
-                return send(
-                    resp,
-                    &SearchError::on_shard(e.status, e.failure, shard_failure),
-                );
-            }
-        };
-        if let Err(e) = hits.finish(source.response_size_cap) {
-            return send(resp, &e);
-        }
-        let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let mut body = resp.start(200, Some(JSON), Length::Chunked, &[])?;
-        let pool = req.body();
-        let mut reserve = |n| {
-            pool.reserve(n)
-                // ALLOC: error path; one box.
-                .map_err(|_| std::io::Error::other("the request-body pool is full"))
-        };
-        write_response(
-            &mut body,
-            shard,
-            &index,
-            &self.node_id,
-            &hits,
-            took,
-            &mut reserve,
-        )?;
-        body.flush()?;
-        body.finish()
     }
 }
 
@@ -400,6 +290,11 @@ pub fn routes<S: BlobStore + 'static>(
         .and_then(|router| rank_eval::routes(router, ranking))
         .and_then(|router| scroll::routes(router, scrolling))
 }
+
+#[path = "search_handle.rs"]
+mod handle;
+#[path = "search_render.rs"]
+mod render;
 
 #[path = "search_alias.rs"]
 pub mod alias;

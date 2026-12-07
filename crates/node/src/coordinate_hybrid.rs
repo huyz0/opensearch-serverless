@@ -19,22 +19,23 @@ impl<S: BlobStore + 'static> SearchService<S> {
         index: &str,
         source: &SearchSource,
         started: Instant,
+        reads: &crate::search::plan::PlanReads,
     ) -> Option<Result<(), RestError>> {
         oss_reader::hybrid::of(source)?;
-        Some(self.handle_sharded(resp, index, Visit::one(), source, started))
+        Some(self.handle_sharded(resp, index, Visit::one(reads), source, started))
     }
 }
 
-impl Visit<'_> {
+impl<'a> Visit<'a> {
     /// One shard, through the merge: a hybrid search fuses its sub-queries
     /// where the shards' answers meet.
-    pub(in crate::search) const fn one() -> Self {
+    pub(in crate::search) const fn one(reads: &'a crate::search::plan::PlanReads) -> Self {
         Self {
             shards: 1,
             only: None,
             members: None,
             stop: None,
-            reads: None,
+            reads: Some(reads),
             skipped: 0,
         }
     }

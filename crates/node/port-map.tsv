@@ -4,6 +4,8 @@ src/health_route/params.rs	port	server/src/main/java/org/opensearch/rest/action/
 src/open_indexes.rs	new		the open indexes, least recently searched closed first, one first open an index at a time (ADR 0014); the Java's ShardReaders keeps every reader
 src/main.rs	new		process entry point
 src/search.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestSearchAction.java@3.10.0	prepareRequest's size and from parameters and the index lookup's IndexNotFoundException; open shards are kept, never polled, each charged to the open_indexes pool
+src/search_handle.rs	new		the search route's admission, shard planning, and response
+src/search_render.rs	new		the shared buffered response path for planned shard searches
 src/settings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/settings/ServerlessSettings.java@3920dc36	collects each crate's SETTINGS list where the shell loads each SettingsProvider by ServiceLoader
 src/settings/replicas.rs	new		the node setting that accepts a replica count above 0; the Java shell always refuses it
 src/search_tests.rs	new		tests for open indexes charged to their pool
@@ -698,6 +700,7 @@ src/writer/prepare.rs	new		the new owner remembering the term and generation a h
 src/prepare_handler.rs	new		the new owner's handler of a placement prepare; a Java node knows no such action
 src/boot/placement.rs	new		the placement prepare handler slot, filled once the writer role exists
 src/search_scroll.rs	new		scroll over a point in time, a frozen shard a page in _seq_no order; the Java keeps a scroll context in the shard and RestSearchScrollAction and RestClearScrollAction read it
+src/search_scroll_page.rs	new		read and render a frozen scroll page with its captured vector query effort
 src/search_scroll_id.rs	new		the scroll id carries the view, the position and the body, so no node keeps a scroll; the Java id names per-shard contexts
 src/search_scroll_request.rs	new		the ids and keep-alive a next page or a clear names, and the search a page runs from the body the id holds
 src/index_route/shard_mode.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexCreation.java@31f9e070	ShardMode.requested/without and withLayout(UnitLayout.initial) at create; the partition refusal is new
@@ -844,3 +847,4 @@ src/nodes_stats/cluster/node_selectors.rs	port	server/src/main/java/org/opensear
 src/snapshot_route/error_contract_tests.rs	new		exercise HTTP error contracts shared by snapshot and repository routes
 src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCleanupRepositoryAction.java@3.10.0	repository cleanup route and timeout parameters
 tests/server/tasks_group_by.rs	new		a task listing grouped by node, flat or by parent (docs/specs/node-tasks AC-15)
+tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
