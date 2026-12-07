@@ -834,3 +834,4 @@ src/nodes_stats/cluster/mod.rs	port	server/src/main/java/org/opensearch/action/a
 src/nodes_stats/cluster/selection.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterStatsAction.java@3.10.0	metric validation and selection for cluster statistics
 tests/nodes_routes/cluster_stats_selectors.rs	new		cluster stats selector and validation wire fixtures
 src/nodes_stats/cluster/node_selectors.rs	port	server/src/main/java/org/opensearch/cluster/node/DiscoveryNodes.java@3.10.0	resolves ordered node name, host, attribute and role selectors over held leases
+src/snapshot_route/error_contract_tests.rs	new		exercise HTTP error contracts shared by snapshot and repository routes

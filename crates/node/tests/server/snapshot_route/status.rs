@@ -376,3 +376,5 @@ fn snapshot_status_review_caps_the_header_of_a_record_without_indices() {
     assert_eq!(got.status, 429);
     assert!(got.text().contains("circuit_breaking_exception"));
 }
+
+mod capture_errors;

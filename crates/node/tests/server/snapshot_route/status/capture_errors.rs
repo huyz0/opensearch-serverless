@@ -1,0 +1,155 @@
+//! Status projection of finished captures with missing or damaged shards.
+
+use super::{BlobStore, S3Op, Value, call, rig_with, roomy, seed};
+
+#[test]
+fn snapshot_status_checks_only_the_requested_legacy_index_file_totals() {
+    use oss_blob::SliceSource;
+    use serde_json::json;
+
+    let r = rig_with(roomy());
+    seed(&r);
+    let key = oss_format::snapshot_legacy_key("", "backups", "mixed").unwrap();
+    let capture = json!({
+        "repo": "backups", "name": "mixed", "uuid": "snapuuid00000000000003",
+        "shallow": true, "start_time_in_millis": 1, "end_time_in_millis": 2,
+        "indices": {
+            "logs": {"uuid": "uuidlogs0000000000000A", "number_of_shards": 1,
+                "shards": [{"shard": 0, "term": 1, "files": {"_0.cfs": "t=1/_0.seg#0:64"},
+                    "lengths": {"_0.cfs": 64}}]},
+            "metrics": {"uuid": "uuidmetrics00000000B", "number_of_shards": 1,
+                "shards": [{"shard": 0, "term": 1, "files": {"_0.cfs": "t=1/_0.seg#0:64"},
+                    "lengths": {"_0.cfs": -1}}]},
+        },
+    })
+    .to_string();
+    r.store
+        .put(
+            &key,
+            &mut SliceSource::new(capture.as_bytes()),
+            &mut [0; 4096],
+        )
+        .expect("legacy capture");
+
+    let listed = r.store.meter().count(S3Op::List);
+    let selected = call(&r, "GET", "/_snapshot/backups/mixed/logs/_status");
+    assert_eq!(selected.status, 200, "{}", selected.text());
+    let good: Value = serde_json::from_str(&selected.text()).unwrap();
+    assert_eq!(
+        good["snapshots"][0]["stats"]["total"],
+        json!({"file_count": 1, "size_in_bytes": 64})
+    );
+    assert_eq!(
+        good["snapshots"][0]["indices"].as_object().unwrap().len(),
+        1
+    );
+
+    for path in [
+        "/_snapshot/backups/mixed/metrics/_status",
+        "/_snapshot/backups/daily-1,mixed/_status",
+    ] {
+        let response = call(&r, "GET", path);
+        assert_eq!(response.status, 500, "{}", response.text());
+        let body: Value = serde_json::from_str(&response.text()).unwrap();
+        assert_eq!(body["error"]["type"], "snapshot_unreadable", "{body}");
+        assert!(
+            body["error"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("non-negative"),
+            "{body}"
+        );
+        assert!(body.get("snapshots").is_none());
+    }
+    assert_eq!(r.store.meter().count(S3Op::List), listed);
+}
+
+#[test]
+fn snapshot_status_distinguishes_partial_and_failed_captures() {
+    use oss_format::{IndexCapture, ShardCapture, SnapshotDraft};
+    use oss_meta::SnapshotTaker;
+    use serde_json::json;
+
+    let r = rig_with(roomy());
+    seed(&r);
+    let taker = SnapshotTaker::new(r.store.clone(), "");
+    for (name, uuid, failed_shards, captured, expected) in [
+        (
+            "partial",
+            "snapuuid00000000000003",
+            vec![1],
+            true,
+            "PARTIAL",
+        ),
+        (
+            "failed",
+            "snapuuid00000000000004",
+            vec![0, 1],
+            false,
+            "FAILED",
+        ),
+    ] {
+        let shards = if captured {
+            vec![ShardCapture {
+                shard: 0,
+                term: 1,
+                files: [("_0.cfs".into(), "t=1/_0.seg#0:64".into())].into(),
+                lengths: [("_0.cfs".into(), 64)].into(),
+            }]
+        } else {
+            Vec::new()
+        };
+        let record = SnapshotDraft {
+            repo: "backups".into(),
+            name: name.into(),
+            uuid: uuid.into(),
+            storage_generation: Some(uuid.into()),
+            shallow: true,
+            start_millis: 100,
+            end_millis: 200,
+            global_state: None,
+            indices: vec![IndexCapture {
+                name: "logs".into(),
+                uuid: "uuidlogs0000000000000A".into(),
+                number_of_shards: 2,
+                mapping: None,
+                settings: None,
+                shards,
+                failed_shards,
+                aliases: Vec::new(),
+                aliases_truncated: false,
+            }],
+        };
+        let mut scratch = [0; 4096];
+        let reservation = taker.reserve(&record, &mut scratch).expect("reserve name");
+        taker
+            .publish_marker(&reservation, &record, &mut scratch)
+            .expect("publish marker");
+        taker
+            .finish(&reservation, &record, &mut scratch)
+            .expect("finish capture");
+        let response = call(&r, "GET", &format!("/_snapshot/backups/{name}/_status"));
+        assert_eq!(response.status, 200, "{}", response.text());
+        let body: Value = serde_json::from_str(&response.text()).unwrap();
+        let snapshot = &body["snapshots"][0];
+        assert_eq!(snapshot["state"], expected, "{snapshot}");
+        let done = u32::from(captured);
+        assert_eq!(
+            snapshot["shards_stats"],
+            json!({
+                "initializing": 0, "started": 0, "finalizing": 0,
+                "done": done, "failed": 2 - done, "total": 2,
+            })
+        );
+        assert_eq!(
+            snapshot["stats"]["total"],
+            json!({"file_count": done, "size_in_bytes": 64 * done})
+        );
+        let shards = &snapshot["indices"]["logs"]["shards"];
+        assert_eq!(
+            shards["0"]["stage"],
+            if captured { "DONE" } else { "FAILURE" }
+        );
+        assert_eq!(shards["1"]["stage"], "FAILURE");
+    }
+}

@@ -356,3 +356,7 @@ pub fn routes(
     };
     Ok(router)
 }
+
+#[cfg(test)]
+#[path = "snapshot_route/error_contract_tests.rs"]
+mod error_contract_tests;

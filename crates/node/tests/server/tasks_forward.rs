@@ -297,6 +297,38 @@ fn bulk_cancel_reaches_the_selected_owner_over_the_signed_transport() {
 }
 
 #[test]
+fn bulk_cancel_reports_a_missing_task_on_a_live_peer() {
+    let owner = rig_as("owner");
+    let door = door(&owner);
+    let asker = asker_for(Some(&door));
+    let before = [requests(&asker), requests(&owner)];
+    let response = call(
+        &asker,
+        "POST",
+        "/_tasks/_cancel?task_id=owner:10000000000",
+        None,
+    );
+    assert_eq!(response.status, 200, "{}", response.text());
+    let body: serde_json::Value = serde_json::from_str(&response.text()).expect("task failures");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "nodes": {},
+            "node_failures": [{
+                "type": "failed_node_exception",
+                "reason": "Failed node [owner]",
+                "node_id": "owner",
+                "caused_by": {
+                    "type": "resource_not_found_exception",
+                    "reason": "task [owner:10000000000] is not found",
+                },
+            }],
+        })
+    );
+    assert_eq!([requests(&asker), requests(&owner)], before);
+}
+
+#[test]
 fn bulk_cancel_dispatches_a_peer_before_waiting_for_the_local_task() {
     let owner = rig_as("owner");
     let door = door(&owner);
