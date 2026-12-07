@@ -56,8 +56,10 @@ pub struct Action {
 }
 
 /// The request's defaults for every action line.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Defaults {
+    /// Reads every `_index` an action line names, for a request in a namespace.
+    pub index_map: Option<oss_rest::SharedIndexMap>,
     /// The index in the path.
     pub index: Option<String>,
     /// `?routing`.
@@ -67,6 +69,22 @@ pub struct Defaults {
     /// `?require_alias`.
     pub require_alias: bool,
 }
+
+impl PartialEq for Defaults {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index
+            && self.routing == other.routing
+            && self.pipeline == other.pipeline
+            && self.require_alias == other.require_alias
+            && match (&self.index_map, &other.index_map) {
+                (None, None) => true,
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+}
+
+impl Eq for Defaults {}
 
 /// Where the reader is in the line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,7 +200,14 @@ impl<'d> ActionReader<'d> {
         };
         match field {
             // ALLOC: one name or id a line, bounded by the tokenizer's limits.
-            "_index" => action.index = Some(text.to_owned()),
+            "_index" => {
+                action.index = Some(match &self.defaults.index_map {
+                    // ALLOC: one mapped name a line, as the name itself.
+                    Some(map) => map.map(text)?.into_owned(),
+                    // ALLOC: as above.
+                    None => text.to_owned(),
+                });
+            }
             // ALLOC: as above.
             "_id" => action.id = Some(text.to_owned()),
             // ALLOC: as above.

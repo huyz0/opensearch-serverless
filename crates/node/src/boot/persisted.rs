@@ -84,6 +84,18 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_LEASE_PEER_VIEW",
             oss_cluster::lease::PEER_VIEW.setting(),
         ),
+        (
+            "OSS_PAGE_CACHE_HEAP_BYTES",
+            crate::page_cache_setting::HEAP_BYTES.setting(),
+        ),
+        (
+            "OSS_PAGE_CACHE_SPILL_BYTES",
+            crate::page_cache_setting::SPILL_BYTES.setting(),
+        ),
+        (
+            "OSS_PAGE_CACHE_DEMAND_PAGING",
+            crate::page_cache_setting::DEMAND_PAGING.setting(),
+        ),
         ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
         ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
         (
@@ -159,7 +171,21 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
         }
     }
     out.extend(derived_off(held));
+    out.extend(raised_heap(held));
     out
+}
+
+/// A warning when the register's heap bound is under the 16 MiB floor the
+/// page cache raises it to.
+fn raised_heap(held: &dyn Source) -> Option<String> {
+    let key = crate::page_cache_setting::HEAP_BYTES.setting().key;
+    let bytes: u64 = held.value(key)?.parse().ok()?;
+    (bytes != 0 && bytes < super::config::page_cache::MIN_HEAP_BYTES).then(|| {
+        format!(
+            "[{key}] is {bytes}, under the floor: the page cache uses {} instead",
+            super::config::page_cache::MIN_HEAP_BYTES
+        )
+    })
 }
 
 /// A warning for each commit switch the register leaves on that is off

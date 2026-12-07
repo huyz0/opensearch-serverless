@@ -24,6 +24,8 @@ pub(super) fn model_field(id: &str) -> Result<(KnnField, usize), Failure> {
             space,
             engine: Engine::Faiss,
             byte: false,
+            half_float: false,
+            binary: false,
             disk_hnsw: false,
             exact_only: false,
             supports_rescore: false,

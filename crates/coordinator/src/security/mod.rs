@@ -18,6 +18,8 @@ mod jwt;
 mod patch;
 mod render;
 mod schema;
+mod stored_audit;
+mod stored_config;
 mod validate;
 
 pub use account::{
@@ -36,8 +38,13 @@ pub use jwt::{
     Claims, MAX_ROLE_BYTES, MAX_ROLES, MAX_TOKEN_BYTES, Rules, admissible, claims, header_alg,
     header_parts,
 };
-pub use patch::{Op, apply_ops, bulk_updated, no_updates, patch_document, plan_bulk};
+pub use patch::{
+    Op, apply_ops, bulk_updated, no_updates, parse_ops, patch_document, plan_bulk, plan_put,
+    resources_updated,
+};
 pub use render::{MAX_LIST_BYTES, deleted, missing, render, render_list, saved};
+pub use stored_audit::{CATEGORIES, MAX_AUDIT_BYTES, StoredAudit};
+pub use stored_config::{Domain, DomainKind, MAX_CONFIG_BYTES, StoredConfig};
 pub use validate::{
     MIN_PASSWORD_CHARS, needs_credentials, password_ok, validate, weak_password, with_hash,
 };

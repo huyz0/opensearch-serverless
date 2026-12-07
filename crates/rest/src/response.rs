@@ -59,6 +59,8 @@ pub struct Response<'a> {
     cost: Option<std::sync::Arc<dyn crate::cost::CostSession>>,
     /// The request's `filter_path`, applied to a JSON body that is not an error.
     filter: Option<Box<Filter>>,
+    /// A `Warning` header value the router adds, such as a deprecated path's.
+    warning: Option<&'static str>,
 }
 
 impl std::fmt::Debug for Response<'_> {
@@ -128,6 +130,7 @@ impl<'a> Response<'a> {
             echo: [("x-opaque-id", opaque_id), ("x-request-id", request_id)],
             cost: None,
             filter: None,
+            warning: None,
         }
     }
 
@@ -135,6 +138,11 @@ impl<'a> Response<'a> {
     pub(crate) fn set_filter(&mut self, filter: Filter) {
         // ALLOC: once per request that names a filter_path.
         self.filter = Some(Box::new(filter));
+    }
+
+    /// Has the response head carry `value` as a `Warning` header.
+    pub(crate) fn set_warning(&mut self, value: &'static str) {
+        self.warning = Some(value);
     }
 
     /// Has the response head carry what `session` has counted when it is
@@ -214,6 +222,9 @@ impl<'a> Response<'a> {
         }
         for (name, value) in headers {
             header_line(&mut head, name, value)?;
+        }
+        if let Some(w) = self.warning {
+            header_line(&mut head, "warning", w)?;
         }
         if let Some(cost) = &self.cost {
             write!(

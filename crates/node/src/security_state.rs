@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
 
 use oss_blob::BlobStore;
-use oss_coordinator::security::{Config, Kind};
+use oss_coordinator::security::{Config, Kind, StoredAudit, StoredConfig};
 use oss_doc::mapping::json::parse;
 use oss_format::DocKind;
 use oss_mem::{MemoryBudget, Pool, Reservation};
@@ -41,18 +41,39 @@ struct Inner {
     doc: Vec<u8>,
 }
 
+/// The name of the stored `securityconfig` in the settings set.
+pub const CONFIG_DOC: &str = "config";
+
+/// The name of the stored audit configuration in the settings set.
+pub const AUDIT_DOC: &str = "audit";
+
+/// The sixth set: the stored `securityconfig`, read with the other five
+/// ([ADR 0170](../../../docs/adr/0170-stored-security-config-and-persisted-security-settings.md)).
+struct Settings {
+    set: DocSet,
+    cache: DocSetCache,
+    _reserved: Reservation,
+}
+
 /// The snapshot and what it takes to refresh it.
 pub struct SecurityState {
     sets: [(Kind, DocSet, DocSetCache); 5],
+    settings: Option<Settings>,
+    runtime: Option<Arc<crate::security_runtime::SecurityRuntime>>,
     /// The snapshot; read by every request, written by one refresh at a time.
     held: RwLock<Option<Held>>,
     /// The refresh's buffers and back-off; held while the stores are read.
     inner: Mutex<Inner>,
     /// Moves on every change made through this node.
     generation: AtomicU64,
+    /// Cache flushes asked of this node.
+    flushes: AtomicU64,
+    /// Per-user flushes, by a hash of the name into a fixed set of buckets.
+    user_flushes: [AtomicU64; FLUSH_BUCKETS],
     interval: u64,
     admin: (String, String),
     clock: Clock,
+    tenancy: crate::security_tenant::Tenancy,
     _reserved: Reservation,
 }
 
@@ -111,6 +132,8 @@ impl SecurityState {
         let [a, b, c, d, e] = sets;
         Ok(Self {
             sets: [a?, b?, c?, d?, e?],
+            settings: None,
+            runtime: None,
             held: RwLock::new(None),
             inner: Mutex::new(Inner {
                 retry_at: 0,
@@ -120,11 +143,59 @@ impl SecurityState {
                 doc: vec![0u8; buffer_bytes],
             }),
             generation: AtomicU64::new(0),
+            flushes: AtomicU64::new(0),
+            user_flushes: std::array::from_fn(|_| AtomicU64::new(0)),
             interval: interval_millis,
             admin,
             clock,
+            tenancy: crate::security_tenant::Tenancy::default(),
             _reserved: reserved,
         })
+    }
+
+    /// Follows `tenancy`, the switches the cluster register sets.
+    #[must_use]
+    pub fn with_tenancy(mut self, tenancy: crate::security_tenant::Tenancy) -> Self {
+        self.tenancy = tenancy;
+        self
+    }
+
+    /// The tenancy switches in force now.
+    pub fn tenancy(&self) -> crate::security_tenant::View {
+        self.tenancy.view()
+    }
+
+    /// Also reads the stored `securityconfig` (the `security/settings/` set)
+    /// at each refresh: one more marker GET an interval while serving, none
+    /// idle. Without it a node enforces only what its settings say.
+    ///
+    /// # Errors
+    ///
+    /// A message when the base is refused or the pool cannot hold the cache.
+    pub fn with_stored_config(
+        mut self,
+        store: &Arc<dyn BlobStore>,
+        base: &str,
+        budget: &MemoryBudget,
+    ) -> Result<Self, String> {
+        let reserved = budget
+            .try_reserve(Pool::RequestBodies, CACHE_BYTES)
+            .map_err(|e| format!("security configuration memory: {e}"))?;
+        self.settings = Some(Settings {
+            set: DocSet::new(Arc::clone(store), base, DocKind::SecuritySettings)
+                .map_err(|e| e.to_string())?,
+            cache: DocSetCache::with_budget(CACHE_BYTES),
+            _reserved: reserved,
+        });
+        Ok(self)
+    }
+
+    /// Follows the cluster settings the security routes read: the roles that
+    /// may use the management API.
+    #[must_use]
+    pub fn with_runtime(mut self, runtime: Arc<crate::security_runtime::SecurityRuntime>) -> Self {
+        self.runtime = Some(runtime);
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -137,6 +208,27 @@ impl SecurityState {
     /// again. Called after a change made through this node.
     pub fn invalidate(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A cache flush: [`Self::invalidate`], and every remembered login check
+    /// on this node is checked again on its next use.
+    pub fn flush(&self) {
+        self.flushes.fetch_add(1, Ordering::SeqCst);
+        self.invalidate();
+    }
+
+    /// A flush of `user`'s remembered login checks on this node, and of the
+    /// few other users sharing its bucket; no configuration read follows.
+    pub fn flush_user(&self, user: &str) {
+        self.user_flushes[bucket(user)].fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The flushes that apply to `user`; a remembered check made under
+    /// another count is not trusted. Both counts only grow, so their sum
+    /// changes whenever either does.
+    pub fn flushes(&self, user: &str) -> u64 {
+        let all = self.flushes.load(Ordering::SeqCst);
+        all.wrapping_add(self.user_flushes[bucket(user)].load(Ordering::SeqCst))
     }
 
     fn held(&self) -> Option<(Arc<Config>, u64, u64)> {
@@ -237,6 +329,34 @@ impl SecurityState {
                 }
             }
         }
+        if let Some(settings) = &self.settings {
+            let snapshot = settings.set.snapshot(&settings.cache, marker, doc)?;
+            for (name, bytes) in snapshot.docs() {
+                if name == CONFIG_DOC {
+                    config = config.with_stored(StoredConfig::from_stored(bytes));
+                } else if name == AUDIT_DOC {
+                    config = config.with_audit(StoredAudit::from_stored(bytes));
+                }
+            }
+        }
+        if let Some(runtime) = &self.runtime {
+            config = config.with_admin_roles(runtime.current().roles_enabled.clone());
+        }
         Ok(config)
     }
+}
+
+/// The per-user flush buckets (a power of two, `bucket` masks by it): a flush
+/// of one user also rechecks the users sharing its bucket, about one in this
+/// many, and memory stays fixed.
+const FLUSH_BUCKETS: usize = 64;
+
+/// The bucket of `user`'s flushes.
+fn bucket(user: &str) -> usize {
+    // FNV-1a: stable, and no allocation.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in user.bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    usize::from(u8::try_from(h & 63).unwrap_or(0))
 }

@@ -145,7 +145,7 @@ fn plain_masked_names_grant_and_are_sorted() {
     assert_eq!(got.hidden, ["secret"]);
 }
 
-// docs/specs/security-parity AC-2
+// docs/specs/security-parity AC-6.1
 #[test]
 fn more_masked_entries_than_the_bound_grant_nothing() {
     let many = |n: usize| {
@@ -160,7 +160,7 @@ fn more_masked_entries_than_the_bound_grant_nothing() {
     assert_eq!(scope(&over, &["docs1"]), None);
 }
 
-// docs/specs/security-parity AC-2
+// docs/specs/security-parity AC-6.1
 #[test]
 fn algorithm_regex_and_wildcard_masked_entries_grant_and_are_carried_whole() {
     let entries = ["a.*", r"card::/\d{4}-(\d{4})/::X-$1", "s?n", "ssn::SHA-256"];

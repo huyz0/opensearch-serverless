@@ -107,6 +107,8 @@ pub(super) fn answer_item(answer: Answer) -> Vec<u8> {
 struct Items<'s, 'r, 'a, S: BlobStore + 'static> {
     service: &'s SearchService<S>,
     default: Option<String>,
+    /// Reads the index a header names, in a namespace.
+    map: Option<oss_rest::SharedIndexMap>,
     /// Each body line is a template request, not a search body.
     template: bool,
     /// `rest_total_hits_as_int` on the URL: every item writes its total as a number.
@@ -132,6 +134,7 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
     fn new(
         service: &'s SearchService<S>,
         default: Option<String>,
+        map: Option<oss_rest::SharedIndexMap>,
         template: bool,
         total_as_int: bool,
         typed_keys: bool,
@@ -140,6 +143,7 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
         Self {
             service,
             default,
+            map,
             template,
             total_as_int,
             typed_keys,
@@ -292,7 +296,12 @@ impl<S: BlobStore + 'static> LineSink for Items<'_, '_, '_, S> {
             }
             self.target = match self.header_fail.take() {
                 Some(e) => Err(answer_item(bad_request(e))),
-                None => header_index(&self.header, parts, self.default.as_deref()),
+                None => header_index(
+                    &self.header,
+                    parts,
+                    self.default.as_deref(),
+                    self.map.as_deref(),
+                ),
             };
             self.header = Recorder::new(MAX_HEADER_BYTES);
             self.header_tokens = tokenizer();
@@ -359,7 +368,15 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
         let total_as_int = parse_flag(req.param("rest_total_hits_as_int").as_deref())?;
         let typed_keys = parse_flag(req.param("typed_keys").as_deref())?;
-        let mut items = Items::new(self, default, template, total_as_int, typed_keys, resp);
+        let mut items = Items::new(
+            self,
+            default,
+            req.index_map(),
+            template,
+            total_as_int,
+            typed_keys,
+            resp,
+        );
         let mut splitter = Splitter::new();
         let body = req.body();
         loop {

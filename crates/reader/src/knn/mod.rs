@@ -222,15 +222,34 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
     exact::check_storage(knn, field)?;
     traversal::check_extended(knn, scope, cx, field.engine)?;
     let dimension = field.dimension;
-    if usize::try_from(dimension).ok() != Some(knn.vector.len()) {
+    // A binary field's dimension counts bits; each component of its vectors is eight.
+    let width = if field.binary { 8 } else { 1 };
+    let given = knn.vector.len().saturating_mul(width);
+    if usize::try_from(dimension).ok() != Some(given) {
         // ALLOC: error path; one message.
         return Err(illegal(format!(
-            "Query vector has invalid dimension: {}. Dimension should be: {dimension}",
-            knn.vector.len()
+            "Query vector has invalid dimension: {given}. Dimension should be: {dimension}"
         )));
     }
     if field.byte {
-        byte::check_query(knn)?;
+        byte::check_query(knn, field.binary)?;
+    }
+    if field.binary && !matches!(knn.mode, Mode::TopK(_)) {
+        // ALLOC: error path; one message.
+        return Err(Failure::plain(
+            "unsupported_operation_exception",
+            format!(
+                "Radial search is not supported for this configuration: engine={}, \
+                 data_type=BINARY, method=hnsw, compression=1x",
+                field.engine.name()
+            ),
+        ));
+    }
+    if field.half_float && knn.vector.iter().any(|c| c.abs() > 65504.0) {
+        let message = "[data_type] field was set as [half_float] in index mapping. But, KNN \
+                       vector values are not within in the FP16 range [-65504, 65504]";
+        // ALLOC: error path; one message.
+        return Err(illegal(message.to_owned()));
     }
     if let Some(method) = &knn.method_parameters {
         match nlist {

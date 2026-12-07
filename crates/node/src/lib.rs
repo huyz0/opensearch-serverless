@@ -243,6 +243,7 @@ pub mod pack_holds;
 pub mod pack_pass;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod page_cache_disk;
+pub mod page_cache_setting;
 #[cfg(feature = "reader")]
 pub mod painless_setting;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
@@ -333,6 +334,7 @@ pub mod security_ldap;
 pub mod security_oidc;
 #[cfg(feature = "writer")]
 pub mod security_route;
+pub mod security_runtime;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod security_scope;
 pub mod security_setting;

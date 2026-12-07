@@ -359,6 +359,9 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             return refuse(&mut resp, &e, wants_open, has_body);
         }
     };
+    if let Some(warning) = shared.router.deprecation(path) {
+        resp.set_warning(warning);
+    }
     if let Some(authorizer) = shared.router.authorizer() {
         let authorization = Authorization {
             identity: principal.as_deref(),
@@ -428,8 +431,10 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         head_buf: buf,
         body,
         renamed: None,
+        index_map: None,
     };
     let handled = panic::catch_unwind(AssertUnwindSafe(|| {
+        shared.router.run_hook(&mut req)?;
         route.handler().handle(&mut req, &mut resp)
     }));
     let Ok(result) = handled else {

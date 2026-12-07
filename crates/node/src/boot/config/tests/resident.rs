@@ -6,10 +6,10 @@ use super::*;
 #[test]
 fn the_resident_page_bound_is_off_by_default_and_refuses_what_it_cannot_hold() {
     let off = NodeConfig::from_lookup(lookup(FS)).expect("valid");
-    assert_eq!(off.resident_page_bytes, 0);
+    assert_eq!(off.tuning.resident_page_bytes, 0);
     let set = NodeConfig::from_lookup(lookup(&with(&[("OSS_RESIDENT_PAGE_BYTES", "1048576")])))
         .expect("valid");
-    assert_eq!(set.resident_page_bytes, 1 << 20);
+    assert_eq!(set.tuning.resident_page_bytes, 1 << 20);
     for bad in ["abc", "1", "1048575", "-5", "1125899906842625"] {
         let err = NodeConfig::from_lookup(lookup(&with(&[("OSS_RESIDENT_PAGE_BYTES", bad)])))
             .expect_err(bad);
@@ -112,10 +112,10 @@ fn the_stored_script_ttl_defaults_to_ten_seconds_and_is_bounded() {
 #[test]
 fn the_disk_tier_eviction_chances_default_to_the_plain_clock_and_are_bounded() {
     let default = NodeConfig::from_lookup(lookup(FS)).expect("valid");
-    assert_eq!(default.page_cache_eviction_chances, 1);
+    assert_eq!(default.tuning.eviction_chances, 1);
     let set = NodeConfig::from_lookup(lookup(&with(&[("OSS_PAGE_CACHE_EVICTION_CHANCES", "3")])))
         .expect("valid");
-    assert_eq!(set.page_cache_eviction_chances, 3);
+    assert_eq!(set.tuning.eviction_chances, 3);
     for bad in ["0", "8", "abc", "-1"] {
         let err =
             NodeConfig::from_lookup(lookup(&with(&[("OSS_PAGE_CACHE_EVICTION_CHANCES", bad)])))
@@ -124,5 +124,45 @@ fn the_disk_tier_eviction_chances_default_to_the_plain_clock_and_are_bounded() {
             err.contains("OSS_PAGE_CACHE_EVICTION_CHANCES"),
             "{bad}: {err}"
         );
+    }
+}
+
+// docs/specs/page-cache-file-limits AC-1
+#[test]
+fn the_file_limits_default_to_the_engines_and_refuse_what_they_cannot_hold() {
+    let off = NodeConfig::from_lookup(lookup(FS)).expect("valid");
+    assert_eq!(
+        (
+            off.tuning.limits.heap_bytes,
+            off.tuning.limits.spill_bytes,
+            off.tuning.limits.demand_paging
+        ),
+        (0, 0, true)
+    );
+    let set = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_PAGE_CACHE_HEAP_BYTES", "33554432"),
+        ("OSS_PAGE_CACHE_DEMAND_PAGING", "false"),
+    ])))
+    .expect("valid");
+    assert_eq!(set.tuning.limits.heap_bytes, 32 << 20);
+    assert!(!set.tuning.limits.demand_paging);
+    let moot = NodeConfig::from_lookup(lookup(&with(&[("OSS_PAGE_CACHE_SPILL_BYTES", "1048576")])))
+        .expect("a shared register may set it on a node with no tier");
+    assert_eq!(moot.tuning.limits.spill_bytes, 0);
+    let floor = NodeConfig::from_lookup(lookup(&with(&[("OSS_PAGE_CACHE_HEAP_BYTES", "1048576")])))
+        .expect("valid");
+    assert_eq!(
+        floor.tuning.limits.heap_bytes,
+        16 << 20,
+        "raised to the floor"
+    );
+    for (key, bad) in [
+        ("OSS_PAGE_CACHE_HEAP_BYTES", "abc"),
+        ("OSS_PAGE_CACHE_HEAP_BYTES", "-1"),
+        ("OSS_PAGE_CACHE_HEAP_BYTES", "1125899906842625"),
+        ("OSS_PAGE_CACHE_DEMAND_PAGING", "maybe"),
+    ] {
+        let err = NodeConfig::from_lookup(lookup(&with(&[(key, bad)]))).expect_err(bad);
+        assert!(err.contains(key), "{key}={bad}: {err}");
     }
 }

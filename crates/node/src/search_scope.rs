@@ -316,7 +316,7 @@ mod tests {
         }
     }
 
-    // docs/specs/security-parity AC-3
+    // docs/specs/security-parity AC-6.2
     #[test]
     fn a_masked_entry_is_read_by_its_field_part() {
         let v = view(&[], &["ssn::SHA-256", r"card::/\d/::x"]);
@@ -328,7 +328,7 @@ mod tests {
         assert!(!v.names("SHA-256"));
     }
 
-    // docs/specs/security-parity AC-3
+    // docs/specs/security-parity AC-6.2
     #[test]
     fn a_wildcard_in_the_middle_of_a_masked_field_still_names_its_parents() {
         let v = view(&[], &["a.*.c"]);
@@ -341,7 +341,7 @@ mod tests {
         assert!(!v.names("b") && !v.names("ab"));
     }
 
-    // docs/specs/security-parity AC-3
+    // docs/specs/security-parity AC-6.2
     #[test]
     fn a_wildcard_masked_field_names_what_it_could_match() {
         let v = view(&[], &["pii.*", "a?"]);

@@ -90,6 +90,10 @@ pub enum NativeVectorFormat {
     Ivf,
     /// Page-aligned HNSW graph layout.
     DiskHnsw,
+    /// The plugin's HNSW graph over vectors stored as half floats (`data_type: half_float`).
+    HalfFloat,
+    /// The plugin's HNSW graph over bit vectors scored by Hamming distance (`data_type: binary`).
+    Hamming,
 }
 
 /// What a model-mapped field records of its model: the format's quantizer and
@@ -109,7 +113,10 @@ const DEFAULT_EF_CONSTRUCTION: i32 = 100;
 
 impl VectorSpec {
     fn of(leaf: &Leaf) -> Self {
+        let binary = matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BINARY");
         let dimension = match leaf.get("dimension") {
+            // A binary field's dimension is in bits; the stored vector is a byte for eight.
+            Some(Value::Int(d)) if binary => d / 8,
             Some(Value::Int(d)) => *d,
             _ => 0,
         };
@@ -146,10 +153,14 @@ impl VectorSpec {
                         _ => None,
                     }
                 }
+                _ if binary => Some(NativeVectorFormat::Hamming),
+                _ if matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "HALF_FLOAT") => {
+                    Some(NativeVectorFormat::HalfFloat)
+                }
                 _ => None,
             },
             model: None,
-            byte: matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BYTE"),
+            byte: binary || matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BYTE"),
         }
     }
 }

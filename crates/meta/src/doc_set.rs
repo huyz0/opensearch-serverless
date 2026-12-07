@@ -437,13 +437,12 @@ fn validate_doc_name(name: &str, kind: DocKind) -> Result<(), MetaError> {
         DocKind::LtrStores => "store",
         DocKind::LtrFeatureSets => "feature set",
         DocKind::LtrFeatures => "feature",
-        DocKind::LtrModels | DocKind::KnnModels => "model",
+        DocKind::LtrModels | DocKind::KnnModels | DocKind::MlModels => "model",
         DocKind::KnnModelRefs => "index",
         DocKind::KnnModelTombstone => "tombstone",
         DocKind::IsmPolicies => "policy",
         DocKind::MlModelGroups => "model group",
         DocKind::MlConnectors => "connector",
-        DocKind::MlModels => "model",
         DocKind::MlAgents => "agent",
         DocKind::AdDetectors => "detector",
         DocKind::IsmManaged => "managed index",
@@ -456,7 +455,8 @@ fn validate_doc_name(name: &str, kind: DocKind) -> Result<(), MetaError> {
         | DocKind::SecurityRolesMapping
         | DocKind::SecurityInternalUsers
         | DocKind::SecurityTenants
-        | DocKind::SecurityActionGroups => "security document",
+        | DocKind::SecurityActionGroups
+        | DocKind::SecuritySettings => "security document",
     };
     let refuse = |why: String| {
         // ALLOC: one message, once, for a refused name

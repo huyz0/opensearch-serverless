@@ -305,6 +305,11 @@ pub fn assemble(
         knn_models.as_ref(),
         &plugin_settings,
     )?;
+    if let Some(security) = &security {
+        security
+            .audit
+            .attach_sink(Arc::clone(&bulk) as Arc<dyn oss_ext::doc_sink::DocSink>);
+    }
     let sec = get_route::security::install(&gets, security)?;
     if let Some(state) = &sec {
         search.set_read_scope(Arc::new(crate::security_scope::SecurityScope::new(
@@ -374,6 +379,8 @@ pub fn assemble(
             Arc::clone(&search) as _,
             (Arc::clone(&bulk), Some(Arc::clone(&indices))),
         )?;
+        #[cfg(feature = "writer")]
+        let router = crate::security_tenant::hook::install(router, config, &indices);
         let router = index_route::routes(router, indices).map_err(AssembleError::Route)?;
         let router = index_delete::routes(router, deletes).map_err(AssembleError::Route)?;
         let tasks = Arc::new(crate::by_query::Tasks::new(

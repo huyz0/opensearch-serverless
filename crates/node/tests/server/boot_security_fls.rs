@@ -294,7 +294,7 @@ fn a_masked_field_is_returned_as_its_digest() {
     assert!(admin_view.1.contains(r#""secret":"s1""#), "{admin_view:?}");
 }
 
-// docs/specs/security-parity AC-4
+// docs/specs/security-parity AC-6.3
 #[test]
 fn an_algorithm_a_regex_and_a_wildcard_mask_as_stock_entries_say() {
     let role = |entry: &str| {

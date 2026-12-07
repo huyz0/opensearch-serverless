@@ -1,8 +1,33 @@
 # Security plugin parity: evidence
 
 - AC-1: `a_request_reaches_the_upstream_whole_and_its_answer_comes_back`
-- AC-2: `algorithm_regex_and_wildcard_masked_entries_grant_and_are_carried_whole`, `include_lists_mixed_lists_and_masked_fields_grant_nothing`
-- AC-3: `a_masked_entry_is_read_by_its_field_part`, `a_wildcard_masked_field_names_what_it_could_match`
-- AC-4: `an_algorithm_a_regex_and_a_wildcard_mask_as_stock_entries_say`, `a_named_algorithm_hashes_the_salt_then_the_value`, `a_regex_entry_replaces_matches_in_the_text_and_leaves_the_rest`, `a_wildcard_field_name_masks_every_path_it_matches`, `an_entry_that_cannot_be_compiled_masks_by_the_default_digest_never_raw`, `the_first_entry_for_a_path_wins`
-- AC-5: `a_plain_name_is_the_default_digest`, `algorithms_ignore_case_and_dashes`, `a_regex_entry_splits_at_the_last_closing_marker`, `malformed_and_oversized_entries_are_refused`
-- AC-6: `a_regex_that_finds_nothing_never_exposes_a_value_a_later_digest_masks`, `more_masked_entries_than_the_bound_grant_nothing`, `a_wildcard_in_the_middle_of_a_masked_field_still_names_its_parents`
+- AC-2: `nothing_stored_leaves_every_domain_on`
+- AC-3: `a_write_is_refused_until_the_cluster_setting_allows_it`
+- AC-4: `a_body_the_plugin_would_refuse_stores_nothing`
+- AC-5: `the_static_administrator_signs_in_whatever_is_stored`
+- AC-6: `the_answer_is_what_is_enforced_and_a_patch_edits_it`
+- AC-7: `a_stored_document_that_does_not_check_leaves_the_node_serving_the_defaults`
+- AC-8: `roles_enabled_opens_the_management_api_to_the_roles_it_lists`
+- AC-9: `reading_the_stored_configuration_costs_one_marker_an_interval_and_none_between`
+- AC-15.1: `a_tenants_objects_are_its_own`, `bulk_and_mget_bodies_read_the_same_namespace`
+- AC-15.2: `another_tenants_index_and_unlisted_routes_are_refused`
+- AC-15.3: `two_tenants_whose_names_collide_never_share_an_index`
+- AC-15.4: `a_warm_tenant_request_makes_the_requests_of_its_physical_twin`
+- AC-15.5: `the_capability_answers_follow_the_cluster_setting`
+- AC-15.6: `a_tenants_objects_are_its_own`
+- AC-15.5 (PUT and securityconfig): `put_tenancy_config_stores_the_settings_and_securityconfig_follows_them`; `_msearch`: `msearch_headers_read_the_same_namespace`
+- AC-10: `the_opendistro_prefix_serves_every_route_with_a_deprecation_warning`, `every_security_route_answers_under_the_legacy_prefix`, `a_legacy_path_finds_the_successor_route_and_binds_its_own_segments`, `only_whole_segments_match_and_other_paths_are_untouched`, `prefixes_must_have_the_same_segments_and_be_registered_once`
+- AC-11: `authinfo_answers_post_as_it_answers_get`
+- AC-12: `the_singular_routes_read_write_and_delete_their_kinds`, `a_disabled_endpoint_refuses_the_role_but_never_the_static_administrator`
+- AC-13: `a_put_of_a_whole_kind_checks_every_document_before_writing`, `a_put_of_a_whole_kind_costs_what_a_bulk_patch_costs`
+- AC-14: `a_per_user_cache_flush_answers_as_stock_and_only_to_administrators`, `a_flush_makes_a_remembered_login_check_again`, `a_flush_makes_a_remembered_directory_login_ask_again`
+- AC-40: `a_stored_configuration_switches_categories_and_users_without_a_restart`
+- AC-41: `a_change_is_on_record_even_when_it_switches_auditing_off`
+- AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`
+- AC-43: `a_failed_login_flood_is_capped_and_cannot_crowd_out_other_events`
+- AC-44: `the_webhook_posts_one_array_a_window_and_never_reaches_a_private_address_unasked`
+- AC-6.1: `algorithm_regex_and_wildcard_masked_entries_grant_and_are_carried_whole`, `include_lists_mixed_lists_and_masked_fields_grant_nothing`
+- AC-6.2: `a_masked_entry_is_read_by_its_field_part`, `a_wildcard_masked_field_names_what_it_could_match`
+- AC-6.3: `an_algorithm_a_regex_and_a_wildcard_mask_as_stock_entries_say`, `a_named_algorithm_hashes_the_salt_then_the_value`, `a_regex_entry_replaces_matches_in_the_text_and_leaves_the_rest`, `a_wildcard_field_name_masks_every_path_it_matches`, `an_entry_that_cannot_be_compiled_masks_by_the_default_digest_never_raw`, `the_first_entry_for_a_path_wins`
+- AC-6.4: `a_plain_name_is_the_default_digest`, `algorithms_ignore_case_and_dashes`, `a_regex_entry_splits_at_the_last_closing_marker`, `malformed_and_oversized_entries_are_refused`
+- AC-6.5: `a_regex_that_finds_nothing_never_exposes_a_value_a_later_digest_masks`, `more_masked_entries_than_the_bound_grant_nothing`, `a_wildcard_in_the_middle_of_a_masked_field_still_names_its_parents`

@@ -12,15 +12,18 @@ pub enum Category {
     MissingPrivileges,
     /// A route was allowed to an identity.
     GrantedPrivileges,
+    /// An `Authorization` header that is neither basic nor bearer.
+    BadHeaders,
 }
 
 impl Category {
     /// Every category, in the order the settings list them.
-    pub const ALL: [Category; 4] = [
+    pub const ALL: [Category; 5] = [
         Category::FailedLogin,
         Category::Authenticated,
         Category::MissingPrivileges,
         Category::GrantedPrivileges,
+        Category::BadHeaders,
     ];
 
     /// The name the log and the settings use.
@@ -31,6 +34,7 @@ impl Category {
             Category::Authenticated => "AUTHENTICATED",
             Category::MissingPrivileges => "MISSING_PRIVILEGES",
             Category::GrantedPrivileges => "GRANTED_PRIVILEGES",
+            Category::BadHeaders => "BAD_HEADERS",
         }
     }
 
@@ -40,6 +44,7 @@ impl Category {
             Category::Authenticated => 2,
             Category::MissingPrivileges => 4,
             Category::GrantedPrivileges => 8,
+            Category::BadHeaders => 16,
         }
     }
 }

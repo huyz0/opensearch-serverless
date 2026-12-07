@@ -65,17 +65,19 @@ impl MultiGetSecurity {
             .config()
             .map_err(|_| RestError::simple(503, "The security configuration is unavailable"))?;
         let user = who(identity);
-        access(&config, user, req.tenant()).map_err(|refusal| match refusal {
-            Refusal::Malformed => RestError::simple(400, "Invalid securitytenant header"),
-            Refusal::Forbidden(_) => forbidden(),
-            Refusal::Unsupported => RestError::exception(
-                501,
-                Exception::new(
-                    "unsupported_operation_exception",
-                    "Named and private tenant namespaces are not isolated",
+        access(&config, user, req.tenant(), self.state.tenancy()).map_err(
+            |refusal| match refusal {
+                Refusal::Malformed => RestError::simple(400, "Invalid securitytenant header"),
+                Refusal::Forbidden(_) => forbidden(),
+                Refusal::Unsupported => RestError::exception(
+                    501,
+                    Exception::new(
+                        "unsupported_operation_exception",
+                        "Named and private tenant namespaces are not isolated",
+                    ),
                 ),
-            ),
-        })?;
+            },
+        )?;
         if names.is_empty() {
             return Err(forbidden());
         }

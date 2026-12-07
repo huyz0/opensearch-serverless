@@ -45,6 +45,12 @@ pub struct PluginGates {
     /// `serverless.search.pipelines.enabled`: the search pipeline routes, the
     /// pipeline a search runs and `index.search.default_pipeline`.
     pub search_pipelines: Arc<AtomicBool>,
+    /// `serverless.security.multitenancy.enabled`: tenants are isolated.
+    pub tenancy: Arc<AtomicBool>,
+    /// `serverless.security.multitenancy.private_tenant_enabled`.
+    pub private_tenant: Arc<AtomicBool>,
+    /// The `plugins.security.*` settings the security routes follow.
+    pub security: Arc<crate::security_runtime::SecurityRuntime>,
     /// The `serverless.split.*` settings: unit splits and their size.
     #[cfg(feature = "writer")]
     pub split: crate::writer::SplitSwitch,
@@ -79,6 +85,14 @@ impl PluginGates {
             ),
             (&self.ltr, &crate::ltr_setting::LTR_ENABLED),
             (
+                &self.tenancy,
+                &crate::security_setting::MULTITENANCY_ENABLED,
+            ),
+            (
+                &self.private_tenant,
+                &crate::security_setting::PRIVATE_TENANT_ENABLED,
+            ),
+            (
                 &self.search_pipelines,
                 &crate::search_pipelines_setting::SEARCH_PIPELINES_ENABLED,
             ),
@@ -104,6 +118,10 @@ impl PluginGates {
             self.ism_action_timeout_ms
                 .store(u64::try_from(ms).unwrap_or(0), Ordering::Relaxed);
         }
+        if let Ok(on) = crate::ism_setting::ISM_NOOP_ACTIONS.get(held) {
+            crate::ism_setting::set_noop_accepted(on);
+        }
+        self.security.apply(held);
         #[cfg(feature = "coordinator")]
         if let Ok(on) = crate::settings::replicas::REPLICAS_ACCEPT.get(held) {
             oss_coordinator::indices::replicas::set_accepted(on);

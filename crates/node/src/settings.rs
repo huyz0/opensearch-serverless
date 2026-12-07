@@ -49,6 +49,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         #[cfg(feature = "coordinator")]
         replicas::SETTINGS,
         crate::geospatial_setting::SETTINGS,
+        crate::page_cache_setting::SETTINGS,
         crate::security_setting::SETTINGS,
         crate::ad_setting::SETTINGS,
         crate::ism_setting::SETTINGS,

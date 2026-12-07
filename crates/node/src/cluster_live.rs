@@ -19,6 +19,9 @@ use crate::writer::RefreshVisibility;
 /// takes six bytes.
 const BUFFER: usize = 6 * MAX_CLUSTER_SETTINGS_BYTES;
 
+/// The keys whose list values are read, joined by commas.
+const LIST_PREFIX: &str = "plugins.security.";
+
 /// Reads the cluster register into a [`Live`].
 pub struct ClusterFeed {
     config: ClusterConfig,
@@ -63,7 +66,12 @@ impl ClusterFeed {
             .iter()
             .filter_map(|(key, held)| match held {
                 Held::Value(v) => Some((key.clone(), v.clone())),
-                // A list is no setting this node reads.
+                // The security plugin's list settings (`roles_enabled`, the
+                // disabled endpoints' methods) are read as one comma-joined value.
+                Held::List(items) if key.starts_with(LIST_PREFIX) => {
+                    Some((key.clone(), items.join(",")))
+                }
+                // Any other list is no setting this node reads.
                 Held::List(_) => None,
             })
             .collect();

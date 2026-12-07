@@ -2,8 +2,9 @@
 //! (docs/specs/security-complete/SPEC.md, slice 1).
 
 use oss_coordinator::security::{
-    Answer, Kind, MAX_LIST_BYTES, apply_ops, builtin, builtins, bulk_updated, missing, no_updates,
-    patch_document, plan_bulk, protection, render_list, validate,
+    Answer, Kind, MAX_LIST_BYTES, Op, apply_ops, builtin, builtins, bulk_updated, missing,
+    no_updates, patch_document, plan_bulk, plan_put, protection, render_list, resources_updated,
+    validate,
 };
 use oss_doc::mapping::json::{Json, parse};
 use oss_format::MAX_DOC_BYTES;
@@ -50,6 +51,29 @@ impl SecurityService {
             Ok(plan) => plan,
             Err(answer) => return Ok(answer),
         };
+        self.apply_bulk(kind, req, plan, bulk_updated)
+    }
+
+    /// `PUT` of a whole kind: a body keyed by name, each value a whole
+    /// document, stored as a bulk patch of whole-document `add`s.
+    pub(super) fn bulk_put(&self, kind: Kind, req: &mut Request<'_>) -> Result<Answer, RestError> {
+        let body = read_body(req, MAX_DOC_BYTES, "a body is larger than 1 MiB")?;
+        let plan = match plan_put(&body, MAX_BULK_DOCS) {
+            Ok(plan) => plan,
+            Err(answer) => return Ok(answer),
+        };
+        self.apply_bulk(kind, req, plan, resources_updated)
+    }
+
+    /// Checks every planned document, then writes them; `done` is the answer
+    /// once something changed.
+    fn apply_bulk(
+        &self,
+        kind: Kind,
+        req: &mut Request<'_>,
+        plan: Vec<(String, Vec<Op>)>,
+        done: fn() -> Answer,
+    ) -> Result<Answer, RestError> {
         if let Some(refused) = plan.iter().find_map(|(name, _)| protection(kind, name)) {
             return Ok(refused);
         }
@@ -121,7 +145,7 @@ impl SecurityService {
             }
             Ok(())
         })())?;
-        Ok(bulk_updated())
+        Ok(done())
     }
 
     /// Every document of a kind, as a read renders it, in name order.
