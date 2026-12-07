@@ -160,3 +160,26 @@ Plugins that generate ids (alerting, ISM, anomaly detection, ML Commons, `_train
 | [geo/query-polygon.json](geo/query-polygon.json) | `geo_polygon`: point forms, open and closed rings, both windings, concave and self-intersecting polygons, date line and poles, `validation_method`, too few points, refusals |
 | [geo/sort-geo-distance.json](geo/sort-geo-distance.json) | the `_geo_distance` sort (every `unit`, `mode`, `order` and `distance_type`, several points, missing and multi-valued documents, `search_after`, refusals, 500s from a non-geo field), plus the geo decay functions and the painless geo accessors |
 | [geo/aggs-geo.json](geo/aggs-geo.json) | `geo_bounds`, `geo_centroid`, `geohash_grid`, `geotile_grid`, `geohex_grid` and the `geo_distance` aggregation: precisions, `size`, `shard_size`, `bounds`, sub-aggregations, empty and date-line cases, refusals |
+
+## Core lexical analyzers
+
+[lexical-core/analyzers.json](lexical-core/analyzers.json) records 62 public REST
+steps from released OpenSearch 3.10.0, build
+`b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea` (Lucene 10.6.0): create,
+48 GET/POST global/index analyze requests for simple/whitespace/stop, bulk with
+refresh, concrete-index refresh and eleven lexical searches. Tokens, scores,
+hits and response shapes are compared exactly; only `took` is normalized.
+`crates/compat/tests/node_cluster.rs` replays the whole fixture through an
+booted HTTP node over the S3 emulator. `english_analyze.rs` independently replays all 48 analyze
+steps through the real reader route.
+
+Recorded twice with the existing recorder:
+
+```bash
+python3 fixtures/compat/record.py --url http://127.0.0.1:19210 fixtures/compat/lexical-core/analyzers.json
+```
+
+The official linux-x64 archive was checked against its published SHA-512:
+`bbcdb9aba66e304e6759c4d3c903fde7d4269083e886ea4853f3dae01867d87287eeff5f04e6dbe84c89e684a4a1f94773b15e62d00cd06144421606212cedd9`.
+The stock process used a disposable local data directory, no plugins, a 512 MiB
+heap and loopback-only HTTP. No hosted service or production data was used.

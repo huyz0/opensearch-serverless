@@ -122,7 +122,7 @@ fn unknown_analyzers_and_unsupported_keys_are_refused() {
         "{answer}"
     );
     for body in [
-        r#"{"analyzer":"whitespace","text":"a"}"#,
+        r#"{"analyzer":"classic","text":"a"}"#,
         r#"{"field":"title","text":"a"}"#,
         r#"{"tokenizer":"standard","text":"a"}"#,
         r#"{"filter":["lowercase"],"text":"a"}"#,

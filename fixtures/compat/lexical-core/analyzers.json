@@ -1,0 +1,3219 @@
+{
+  "name": "mapped core analyzers through public lexical APIs",
+  "description": "Stock analysis and refresh-visible lexical searches for simple, whitespace and stop. Only elapsed times are normalized.",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "cleanup": [
+    {
+      "method": "DELETE",
+      "path": "/compat-lexical-core",
+      "query": {
+        "ignore_unavailable": "true"
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "create",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-lexical-core",
+        "body": {
+          "settings": {
+            "number_of_shards": 1,
+            "number_of_replicas": 0
+          },
+          "mappings": {
+            "properties": {
+              "simple": {
+                "type": "text",
+                "analyzer": "simple"
+              },
+              "whitespace": {
+                "type": "text",
+                "analyzer": "whitespace"
+              },
+              "stop": {
+                "type": "text",
+                "analyzer": "stop"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": "compat-lexical-core"
+        }
+      }
+    },
+    {
+      "name": "simple unicode GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "quick",
+              "start_offset": 4,
+              "end_offset": 9,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "brown",
+              "start_offset": 10,
+              "end_offset": 15,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "fox",
+              "start_offset": 16,
+              "end_offset": 19,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "s",
+              "start_offset": 20,
+              "end_offset": 21,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "istanbul",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "𐐨nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 7
+            },
+            {
+              "token": "café",
+              "start_offset": 45,
+              "end_offset": 49,
+              "type": "word",
+              "position": 8
+            },
+            {
+              "token": "next",
+              "start_offset": 50,
+              "end_offset": 54,
+              "type": "word",
+              "position": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple unicode POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "quick",
+              "start_offset": 4,
+              "end_offset": 9,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "brown",
+              "start_offset": 10,
+              "end_offset": 15,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "fox",
+              "start_offset": 16,
+              "end_offset": 19,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "s",
+              "start_offset": 20,
+              "end_offset": 21,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "istanbul",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "𐐨nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 7
+            },
+            {
+              "token": "café",
+              "start_offset": 45,
+              "end_offset": 49,
+              "type": "word",
+              "position": 8
+            },
+            {
+              "token": "next",
+              "start_offset": 50,
+              "end_offset": 54,
+              "type": "word",
+              "position": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple unicode GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "quick",
+              "start_offset": 4,
+              "end_offset": 9,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "brown",
+              "start_offset": 10,
+              "end_offset": 15,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "fox",
+              "start_offset": 16,
+              "end_offset": 19,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "s",
+              "start_offset": 20,
+              "end_offset": 21,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "istanbul",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "𐐨nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 7
+            },
+            {
+              "token": "café",
+              "start_offset": 45,
+              "end_offset": 49,
+              "type": "word",
+              "position": 8
+            },
+            {
+              "token": "next",
+              "start_offset": 50,
+              "end_offset": 54,
+              "type": "word",
+              "position": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple unicode POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "quick",
+              "start_offset": 4,
+              "end_offset": 9,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "brown",
+              "start_offset": 10,
+              "end_offset": 15,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "fox",
+              "start_offset": 16,
+              "end_offset": 19,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "s",
+              "start_offset": 20,
+              "end_offset": 21,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "istanbul",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "𐐨nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 7
+            },
+            {
+              "token": "café",
+              "start_offset": 45,
+              "end_offset": 49,
+              "type": "word",
+              "position": 8
+            },
+            {
+              "token": "next",
+              "start_offset": 50,
+              "end_offset": 54,
+              "type": "word",
+              "position": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple array GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "a",
+              "start_offset": 4,
+              "end_offset": 5,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "and",
+              "start_offset": 6,
+              "end_offset": 9,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "the",
+              "start_offset": 11,
+              "end_offset": 14,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "b",
+              "start_offset": 15,
+              "end_offset": 16,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "c",
+              "start_offset": 17,
+              "end_offset": 18,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "an",
+              "start_offset": 19,
+              "end_offset": 21,
+              "type": "word",
+              "position": 6
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple array POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "a",
+              "start_offset": 4,
+              "end_offset": 5,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "and",
+              "start_offset": 6,
+              "end_offset": 9,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "the",
+              "start_offset": 11,
+              "end_offset": 14,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "b",
+              "start_offset": 15,
+              "end_offset": 16,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "c",
+              "start_offset": 17,
+              "end_offset": 18,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "an",
+              "start_offset": 19,
+              "end_offset": 21,
+              "type": "word",
+              "position": 6
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple array GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "a",
+              "start_offset": 4,
+              "end_offset": 5,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "and",
+              "start_offset": 6,
+              "end_offset": 9,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "the",
+              "start_offset": 11,
+              "end_offset": 14,
+              "type": "word",
+              "position": 203
+            },
+            {
+              "token": "b",
+              "start_offset": 15,
+              "end_offset": 16,
+              "type": "word",
+              "position": 204
+            },
+            {
+              "token": "c",
+              "start_offset": 17,
+              "end_offset": 18,
+              "type": "word",
+              "position": 205
+            },
+            {
+              "token": "an",
+              "start_offset": 19,
+              "end_offset": 21,
+              "type": "word",
+              "position": 306
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple array POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "a",
+              "start_offset": 4,
+              "end_offset": 5,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "and",
+              "start_offset": 6,
+              "end_offset": 9,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "the",
+              "start_offset": 11,
+              "end_offset": 14,
+              "type": "word",
+              "position": 203
+            },
+            {
+              "token": "b",
+              "start_offset": 15,
+              "end_offset": 16,
+              "type": "word",
+              "position": 204
+            },
+            {
+              "token": "c",
+              "start_offset": 17,
+              "end_offset": 18,
+              "type": "word",
+              "position": 205
+            },
+            {
+              "token": "an",
+              "start_offset": 19,
+              "end_offset": 21,
+              "type": "word",
+              "position": 306
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple empty GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "simple empty POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "simple empty GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "simple empty POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "simple token-length GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "b",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple token-length POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "b",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple token-length GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "b",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple token-length POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "simple",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "b",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace unicode GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "The",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "QUICK-Brown",
+              "start_offset": 4,
+              "end_offset": 15,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "fox's",
+              "start_offset": 16,
+              "end_offset": 21,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "42",
+              "start_offset": 22,
+              "end_offset": 24,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "İSTANBUL",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "𐐀nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "café Next",
+              "start_offset": 45,
+              "end_offset": 54,
+              "type": "word",
+              "position": 7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace unicode POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "The",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "QUICK-Brown",
+              "start_offset": 4,
+              "end_offset": 15,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "fox's",
+              "start_offset": 16,
+              "end_offset": 21,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "42",
+              "start_offset": 22,
+              "end_offset": 24,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "İSTANBUL",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "𐐀nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "café Next",
+              "start_offset": 45,
+              "end_offset": 54,
+              "type": "word",
+              "position": 7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace unicode GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "The",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "QUICK-Brown",
+              "start_offset": 4,
+              "end_offset": 15,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "fox's",
+              "start_offset": 16,
+              "end_offset": 21,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "42",
+              "start_offset": 22,
+              "end_offset": 24,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "İSTANBUL",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "𐐀nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "café Next",
+              "start_offset": 45,
+              "end_offset": 54,
+              "type": "word",
+              "position": 7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace unicode POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "The",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "QUICK-Brown",
+              "start_offset": 4,
+              "end_offset": 15,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "fox's",
+              "start_offset": 16,
+              "end_offset": 21,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "42",
+              "start_offset": 22,
+              "end_offset": 24,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "İSTANBUL",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "𐐀nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "café Next",
+              "start_offset": 45,
+              "end_offset": 54,
+              "type": "word",
+              "position": 7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace array GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "A",
+              "start_offset": 4,
+              "end_offset": 5,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "and",
+              "start_offset": 6,
+              "end_offset": 9,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "THE",
+              "start_offset": 11,
+              "end_offset": 14,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "b2C",
+              "start_offset": 15,
+              "end_offset": 18,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "an",
+              "start_offset": 19,
+              "end_offset": 21,
+              "type": "word",
+              "position": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace array POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "A",
+              "start_offset": 4,
+              "end_offset": 5,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "and",
+              "start_offset": 6,
+              "end_offset": 9,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "THE",
+              "start_offset": 11,
+              "end_offset": 14,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "b2C",
+              "start_offset": 15,
+              "end_offset": 18,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "an",
+              "start_offset": 19,
+              "end_offset": 21,
+              "type": "word",
+              "position": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace array GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "A",
+              "start_offset": 4,
+              "end_offset": 5,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "and",
+              "start_offset": 6,
+              "end_offset": 9,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "THE",
+              "start_offset": 11,
+              "end_offset": 14,
+              "type": "word",
+              "position": 203
+            },
+            {
+              "token": "b2C",
+              "start_offset": 15,
+              "end_offset": 18,
+              "type": "word",
+              "position": 204
+            },
+            {
+              "token": "an",
+              "start_offset": 19,
+              "end_offset": 21,
+              "type": "word",
+              "position": 305
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace array POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "the",
+              "start_offset": 0,
+              "end_offset": 3,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "A",
+              "start_offset": 4,
+              "end_offset": 5,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "and",
+              "start_offset": 6,
+              "end_offset": 9,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "THE",
+              "start_offset": 11,
+              "end_offset": 14,
+              "type": "word",
+              "position": 203
+            },
+            {
+              "token": "b2C",
+              "start_offset": 15,
+              "end_offset": 18,
+              "type": "word",
+              "position": 204
+            },
+            {
+              "token": "an",
+              "start_offset": 19,
+              "end_offset": 21,
+              "type": "word",
+              "position": 305
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace empty GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "whitespace empty POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "whitespace empty GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "whitespace empty POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "whitespace token-length GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "B",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace token-length POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "B",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace token-length GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "B",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "whitespace token-length POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "whitespace",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "B",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop unicode GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "quick",
+              "start_offset": 4,
+              "end_offset": 9,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "brown",
+              "start_offset": 10,
+              "end_offset": 15,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "fox",
+              "start_offset": 16,
+              "end_offset": 19,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "s",
+              "start_offset": 20,
+              "end_offset": 21,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "istanbul",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "𐐨nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 7
+            },
+            {
+              "token": "café",
+              "start_offset": 45,
+              "end_offset": 49,
+              "type": "word",
+              "position": 8
+            },
+            {
+              "token": "next",
+              "start_offset": 50,
+              "end_offset": 54,
+              "type": "word",
+              "position": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop unicode POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "quick",
+              "start_offset": 4,
+              "end_offset": 9,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "brown",
+              "start_offset": 10,
+              "end_offset": 15,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "fox",
+              "start_offset": 16,
+              "end_offset": 19,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "s",
+              "start_offset": 20,
+              "end_offset": 21,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "istanbul",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "𐐨nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 7
+            },
+            {
+              "token": "café",
+              "start_offset": 45,
+              "end_offset": 49,
+              "type": "word",
+              "position": 8
+            },
+            {
+              "token": "next",
+              "start_offset": 50,
+              "end_offset": 54,
+              "type": "word",
+              "position": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop unicode GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "quick",
+              "start_offset": 4,
+              "end_offset": 9,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "brown",
+              "start_offset": 10,
+              "end_offset": 15,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "fox",
+              "start_offset": 16,
+              "end_offset": 19,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "s",
+              "start_offset": 20,
+              "end_offset": 21,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "istanbul",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "𐐨nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 7
+            },
+            {
+              "token": "café",
+              "start_offset": 45,
+              "end_offset": 49,
+              "type": "word",
+              "position": 8
+            },
+            {
+              "token": "next",
+              "start_offset": 50,
+              "end_offset": 54,
+              "type": "word",
+              "position": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop unicode POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": "The QUICK-Brown fox's 42 jumps\tİSTANBUL 𐐀nd café Next"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "quick",
+              "start_offset": 4,
+              "end_offset": 9,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "brown",
+              "start_offset": 10,
+              "end_offset": 15,
+              "type": "word",
+              "position": 2
+            },
+            {
+              "token": "fox",
+              "start_offset": 16,
+              "end_offset": 19,
+              "type": "word",
+              "position": 3
+            },
+            {
+              "token": "s",
+              "start_offset": 20,
+              "end_offset": 21,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "jumps",
+              "start_offset": 25,
+              "end_offset": 30,
+              "type": "word",
+              "position": 5
+            },
+            {
+              "token": "istanbul",
+              "start_offset": 31,
+              "end_offset": 39,
+              "type": "word",
+              "position": 6
+            },
+            {
+              "token": "𐐨nd",
+              "start_offset": 40,
+              "end_offset": 44,
+              "type": "word",
+              "position": 7
+            },
+            {
+              "token": "café",
+              "start_offset": 45,
+              "end_offset": 49,
+              "type": "word",
+              "position": 8
+            },
+            {
+              "token": "next",
+              "start_offset": 50,
+              "end_offset": 54,
+              "type": "word",
+              "position": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop array GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "b",
+              "start_offset": 15,
+              "end_offset": 16,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "c",
+              "start_offset": 17,
+              "end_offset": 18,
+              "type": "word",
+              "position": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop array POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "b",
+              "start_offset": 15,
+              "end_offset": 16,
+              "type": "word",
+              "position": 4
+            },
+            {
+              "token": "c",
+              "start_offset": 17,
+              "end_offset": 18,
+              "type": "word",
+              "position": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop array GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "b",
+              "start_offset": 15,
+              "end_offset": 16,
+              "type": "word",
+              "position": 204
+            },
+            {
+              "token": "c",
+              "start_offset": 17,
+              "end_offset": 18,
+              "type": "word",
+              "position": 205
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop array POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": [
+            "the A and",
+            "",
+            "THE b2C",
+            "an"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "b",
+              "start_offset": 15,
+              "end_offset": 16,
+              "type": "word",
+              "position": 204
+            },
+            {
+              "token": "c",
+              "start_offset": 17,
+              "end_offset": 18,
+              "type": "word",
+              "position": 205
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop empty GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "stop empty POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "stop empty GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "stop empty POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": []
+        }
+      }
+    },
+    {
+      "name": "stop token-length GET global",
+      "request": {
+        "method": "GET",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "b",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop token-length POST global",
+      "request": {
+        "method": "POST",
+        "path": "/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "b",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop token-length GET index",
+      "request": {
+        "method": "GET",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "b",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stop token-length POST index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_analyze",
+        "body": {
+          "analyzer": "stop",
+          "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "tokens": [
+            {
+              "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "start_offset": 0,
+              "end_offset": 255,
+              "type": "word",
+              "position": 0
+            },
+            {
+              "token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "start_offset": 256,
+              "end_offset": 511,
+              "type": "word",
+              "position": 1
+            },
+            {
+              "token": "b",
+              "start_offset": 511,
+              "end_offset": 512,
+              "type": "word",
+              "position": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "bulk refresh",
+      "request": {
+        "method": "POST",
+        "path": "/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "ndjson": [
+          {
+            "index": {
+              "_index": "compat-lexical-core",
+              "_id": "1"
+            }
+          },
+          {
+            "simple": "QUICK-Brown b2c",
+            "whitespace": "Quick-Brown b2c",
+            "stop": "The quick and the brown"
+          },
+          {
+            "index": {
+              "_index": "compat-lexical-core",
+              "_id": "2"
+            }
+          },
+          {
+            "simple": "slow BLUE fox",
+            "whitespace": "slow BLUE fox",
+            "stop": "a slow blue fox"
+          }
+        ]
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 158,
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-lexical-core",
+                "_id": "1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 0,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-lexical-core",
+                "_id": "2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 1,
+                "_primary_term": 1,
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "explicit concrete refresh",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_refresh"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "simple letters",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "match": {
+              "simple": "BROWN"
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 135,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 1,
+              "relation": "eq"
+            },
+            "max_score": 0.29767057,
+            "hits": [
+              {
+                "_index": "compat-lexical-core",
+                "_id": "1",
+                "_score": 0.29767057,
+                "_source": {
+                  "simple": "QUICK-Brown b2c",
+                  "whitespace": "Quick-Brown b2c",
+                  "stop": "The quick and the brown"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "simple number",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "match": {
+              "simple": "2"
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 8,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 0,
+              "relation": "eq"
+            },
+            "max_score": null,
+            "hits": []
+          }
+        }
+      }
+    },
+    {
+      "name": "whitespace case",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "match": {
+              "whitespace": "Quick-Brown"
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 1,
+              "relation": "eq"
+            },
+            "max_score": 0.34314215,
+            "hits": [
+              {
+                "_index": "compat-lexical-core",
+                "_id": "1",
+                "_score": 0.34314215,
+                "_source": {
+                  "simple": "QUICK-Brown b2c",
+                  "whitespace": "Quick-Brown b2c",
+                  "stop": "The quick and the brown"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "whitespace wrong case",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "match": {
+              "whitespace": "quick-brown"
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 0,
+              "relation": "eq"
+            },
+            "max_score": null,
+            "hits": []
+          }
+        }
+      }
+    },
+    {
+      "name": "stop word",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "match": {
+              "stop": "the"
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 1,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 0,
+              "relation": "eq"
+            },
+            "max_score": null,
+            "hits": []
+          }
+        }
+      }
+    },
+    {
+      "name": "stop phrase",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "match_phrase": {
+              "stop": "quick and the brown"
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 15,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 1,
+              "relation": "eq"
+            },
+            "max_score": 0.6862843,
+            "hits": [
+              {
+                "_index": "compat-lexical-core",
+                "_id": "1",
+                "_score": 0.6862843,
+                "_source": {
+                  "simple": "QUICK-Brown b2c",
+                  "whitespace": "Quick-Brown b2c",
+                  "stop": "The quick and the brown"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "stop gap negative",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "match_phrase": {
+              "stop": "quick brown"
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 0,
+              "relation": "eq"
+            },
+            "max_score": null,
+            "hits": []
+          }
+        }
+      }
+    },
+    {
+      "name": "stop gap slop",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "match_phrase": {
+              "stop": {
+                "query": "quick brown",
+                "slop": 2
+              }
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 4,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 1,
+              "relation": "eq"
+            },
+            "max_score": 0.34145176,
+            "hits": [
+              {
+                "_index": "compat-lexical-core",
+                "_id": "1",
+                "_score": 0.34145176,
+                "_source": {
+                  "simple": "QUICK-Brown b2c",
+                  "whitespace": "Quick-Brown b2c",
+                  "stop": "The quick and the brown"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "simple query string",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "query_string": {
+              "query": "BROWN",
+              "default_field": "simple"
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 15,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 1,
+              "relation": "eq"
+            },
+            "max_score": 0.29767057,
+            "hits": [
+              {
+                "_index": "compat-lexical-core",
+                "_id": "1",
+                "_score": 0.29767057,
+                "_source": {
+                  "simple": "QUICK-Brown b2c",
+                  "whitespace": "Quick-Brown b2c",
+                  "stop": "The quick and the brown"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "whitespace phrase",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "match_phrase": {
+              "whitespace": "Quick-Brown b2c"
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 1,
+              "relation": "eq"
+            },
+            "max_score": 0.6862843,
+            "hits": [
+              {
+                "_index": "compat-lexical-core",
+                "_id": "1",
+                "_score": 0.6862843,
+                "_source": {
+                  "simple": "QUICK-Brown b2c",
+                  "whitespace": "Quick-Brown b2c",
+                  "stop": "The quick and the brown"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "multi match",
+      "request": {
+        "method": "POST",
+        "path": "/compat-lexical-core/_search",
+        "body": {
+          "query": {
+            "multi_match": {
+              "query": "BROWN",
+              "fields": [
+                "simple",
+                "stop"
+              ]
+            }
+          }
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 8,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 1,
+              "relation": "eq"
+            },
+            "max_score": 0.34314215,
+            "hits": [
+              {
+                "_index": "compat-lexical-core",
+                "_id": "1",
+                "_score": 0.34314215,
+                "_source": {
+                  "simple": "QUICK-Brown b2c",
+                  "whitespace": "Quick-Brown b2c",
+                  "stop": "The quick and the brown"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
