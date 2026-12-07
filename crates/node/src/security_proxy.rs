@@ -22,9 +22,9 @@ pub const MAX_ROLES: usize = 64;
 pub const MAX_ATTRIBUTES: usize = 32;
 /// The longest attribute value, in bytes.
 pub const MAX_ATTRIBUTE_BYTES: usize = 1024;
-/// User name and backend role prefixes no proxy may claim: certificate identities here, and
-/// stock's plugin and token users.
-const RESERVED_PREFIXES: [&str; 3] = ["cert:", "plugin:", "token:"];
+/// User name and backend role prefixes no proxy may claim: certificate identities here (an
+/// attribute value or a whole DN), and stock's plugin and token users.
+const RESERVED_PREFIXES: [&str; 4] = ["cert:", "certdn:", "plugin:", "token:"];
 
 /// What the proxy domain makes of one request.
 #[derive(Debug)]
@@ -67,10 +67,12 @@ impl ProxyDomain {
         )
     }
 
-    /// Whether `subject` is a listed proxy's certificate name.
+    /// Whether `subject` is a listed proxy's certificate name; a whole DN (`dn`) matches only
+    /// a list of DNs, and an attribute value only a list of values.
     #[must_use]
-    pub fn lists(&self, subject: Option<&str>) -> bool {
-        subject.is_some_and(|s| self.settings.subjects.iter().any(|l| &**l == s))
+    pub fn lists(&self, subject: Option<&str>, dn: bool) -> bool {
+        dn == self.settings.subjects_dn
+            && subject.is_some_and(|s| self.settings.subjects.iter().any(|l| &**l == s))
     }
 
     /// What `req` is to this domain, checking a claimed user against the configuration
@@ -83,7 +85,7 @@ impl ProxyDomain {
         let Some(claims) = req.proxy_claims() else {
             return Outcome::NotProxy;
         };
-        if !self.lists(req.subject()) {
+        if !self.lists(req.subject(), req.subject_is_dn()) {
             match self.secret(req, claims) {
                 Ok(true) => {}
                 Ok(false) => return Outcome::NotProxy,

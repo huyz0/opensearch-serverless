@@ -29,6 +29,7 @@ fn a_user_name_is_utf8_bounded_and_free_of_control_characters() {
 fn settings() -> ProxySettings {
     ProxySettings {
         subjects: vec![Box::from("nginx")],
+        subjects_dn: false,
         secret: None,
         user_header: "x-proxy-user".to_owned(),
         roles_header: "x-proxy-roles".to_owned(),
@@ -40,9 +41,13 @@ fn settings() -> ProxySettings {
 #[test]
 fn only_a_listed_name_is_a_proxy() {
     let domain = ProxyDomain::new(settings(), Arc::new(|| 0));
-    assert!(domain.lists(Some("nginx")));
-    assert!(!domain.lists(Some("nginx2")));
-    assert!(!domain.lists(None));
+    assert!(domain.lists(Some("nginx"), false));
+    assert!(
+        !domain.lists(Some("nginx"), true),
+        "a DN never matches a list of values"
+    );
+    assert!(!domain.lists(Some("nginx2"), false));
+    assert!(!domain.lists(None, false));
 }
 
 #[test]

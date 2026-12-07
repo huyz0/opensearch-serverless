@@ -14,6 +14,7 @@ mod quic;
 mod serve;
 mod stream;
 mod subject;
+mod subject_dn;
 mod tls;
 mod translate;
 mod upstream;

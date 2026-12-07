@@ -16,7 +16,7 @@ use crate::security_state::{Clock, SecurityState};
 
 /// The most names one node remembers.
 pub const MAX_NAMES: usize = 4096;
-/// The most role bytes one node remembers.
+/// The most name and role bytes one node remembers.
 pub const MAX_ROLE_BYTES: usize = 4 << 20;
 /// Lookups at once on one node.
 pub const SLOTS: usize = 4;
@@ -32,8 +32,12 @@ pub enum Kind {
     Openid,
     /// A trusted proxy's user.
     Proxy,
-    /// A client certificate's name.
+    /// A client certificate's attribute value.
     Cert,
+    /// A client certificate's whole subject DN
+    /// ([ADR 0144](../../../docs/adr/0144-a-client-certificate-can-name-its-user-by-the-whole-subject-dn.md));
+    /// looked up when `cert` is listed, never named by a setting.
+    CertDn,
 }
 
 impl Kind {
@@ -92,7 +96,7 @@ struct Entry {
 
 #[derive(Default)]
 struct Cache {
-    // ALLOC: at most MAX_NAMES entries of at most MAX_ROLE_BYTES role bytes in all.
+    // ALLOC: at most MAX_NAMES entries of at most MAX_ROLE_BYTES name and role bytes in all.
     map: HashMap<(Kind, Box<str>), Entry>,
     bytes: usize,
 }
@@ -182,9 +186,14 @@ impl DirectoryRoles {
 
     /// The roles to add for `name` and how they were had.
     pub fn roles(&self, kind: Kind, name: &str) -> (Outcome, Option<Arc<[String]>>) {
-        if !self.settings.kinds.contains(&kind)
-            || self.settings.skip_users.iter().any(|p| wildcard(p, name))
-        {
+        let listed = match kind {
+            Kind::CertDn => self.settings.kinds.contains(&Kind::Cert),
+            other => self.settings.kinds.contains(&other),
+        };
+        // An attribute value shaped like a DN is never looked up, so it cannot stand in for a
+        // whole-DN name under a DN-matching user search.
+        let dn_shaped = kind == Kind::Cert && name.contains('=');
+        if !listed || dn_shaped || self.settings.skip_users.iter().any(|p| wildcard(p, name)) {
             return (self.count(Outcome::Skipped), None);
         }
         let now = (self.clock)();
@@ -277,9 +286,11 @@ impl DirectoryRoles {
 
     /// Remembers `roles` for `key`, evicting the least recently used names past the bounds.
     fn store(&self, key: &(Kind, Box<str>), roles: Option<Arc<[String]>>, now: u64, flushes: u64) {
-        let bytes = roles
-            .as_ref()
-            .map_or(0, |r| r.iter().map(String::len).sum::<usize>());
+        let bytes = key.1.len().saturating_add(
+            roles
+                .as_ref()
+                .map_or(0, |r| r.iter().map(String::len).sum::<usize>()),
+        );
         let mut cache = self.lock();
         let old = cache.map.get(key).map_or(0, |e| e.bytes);
         cache.bytes = cache.bytes.saturating_sub(old).saturating_add(bytes);
