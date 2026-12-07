@@ -44,21 +44,6 @@ mod reply;
 use crate::proxy_claims::ProxyClaims;
 use reply::{deny, has_token, is_timeout, refuse, stream_write};
 
-/// Query parameters every route takes: they only change how a response is
-/// formatted. `pretty` indentation and `human` units are not applied yet,
-/// `error_trace` adds nothing (stock adds a Java stack trace to an error, and
-/// there is none to add), `filter_path` filters a JSON answer, and
-/// `format` can select the default JSON response. `auth_type` is read by the
-/// security guard, which takes `anonymous` as a request for anonymous login.
-pub(crate) const GLOBAL_PARAMS: [&str; 6] = [
-    "pretty",
-    "human",
-    "error_trace",
-    "filter_path",
-    "format",
-    "auth_type",
-];
-
 /// The most unread body bytes read and dropped after a handler to keep the
 /// connection open; past this it closes instead.
 const DRAIN_LIMIT: u64 = 64 << 10;
@@ -312,6 +297,9 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     let method = Method::parse(&buf[head.method.clone()]);
     let target = std::str::from_utf8(&buf[head.target.clone()]).unwrap_or_default();
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut kept = None;
+    let (query, url_token) = crate::token_param::split(&shared.router, query, &mut kept);
+    let target = crate::token_param::shown_target(target, path, query, url_token.is_some());
     let conn = head.header(buf, "connection");
     let wants_open = match head.version {
         Version::Http11 => !has_token(conn, "close"),
@@ -350,6 +338,9 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             tenant,
             query,
             proxy: proxy.as_ref(),
+            head,
+            buf,
+            url_token: url_token.as_deref(),
         };
         match guard.admit(&admission) {
             Verdict::Allow(who) => principal = who,
@@ -372,16 +363,16 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             return sent.is_ok() && wants_open && !has_body;
         }
         Resolved::OtherMethods(allowed) => {
-            let e = RestError::method_not_allowed(target, method, allowed);
+            let e = RestError::method_not_allowed(&target, method, allowed);
             return refuse(&mut resp, &e, wants_open, has_body);
         }
         Resolved::NotFound => {
             let e = match method {
                 Some(m) => match decode_component(path, false) {
-                    Ok(p) if java_parses_uri(target) => RestError::no_handler(&p, m),
+                    Ok(p) if java_parses_uri(&target) => RestError::no_handler(&p, m),
                     _ => RestError::invalid_uri(),
                 },
-                None => RestError::method_not_allowed(target, None, MethodSet::EMPTY),
+                None => RestError::method_not_allowed(&target, None, MethodSet::EMPTY),
             };
             return refuse(&mut resp, &e, wants_open, has_body);
         }

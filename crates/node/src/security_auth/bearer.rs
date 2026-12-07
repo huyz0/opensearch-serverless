@@ -15,7 +15,7 @@ impl Authenticator {
     /// before any signature is checked. API tokens are throttled by their id
     /// and every other token by one shared bucket, so a stranger's bad
     /// tokens cannot lock out the holders of API tokens.
-    pub(super) fn admit_token(&self, token: &str) -> Result<Arc<Identity>, Refusal> {
+    pub(crate) fn admit_token(&self, token: &str) -> Result<Arc<Identity>, Refusal> {
         let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
         let now = (self.clock)();
         let key = crate::security_tokens::id_of(token).unwrap_or("");

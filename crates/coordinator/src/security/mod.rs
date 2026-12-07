@@ -21,6 +21,7 @@ mod schema;
 mod source;
 mod stored_audit;
 mod stored_config;
+mod substitute;
 mod tenant_held;
 mod tokens;
 mod validate;

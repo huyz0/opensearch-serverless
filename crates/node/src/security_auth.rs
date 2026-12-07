@@ -179,7 +179,8 @@ impl Authenticator {
                 let mut this = self;
                 this.jwt_kind = match &s.keys {
                     crate::security_setting::Keys::Discovered(_) => DomainKind::Openid,
-                    crate::security_setting::Keys::Fixed(_) => DomainKind::Jwt,
+                    crate::security_setting::Keys::Fixed(_)
+                    | crate::security_setting::Keys::Several(_) => DomainKind::Jwt,
                 };
                 let now: crate::security_jwt::WallClock = Arc::new(crate::security_jwt::wall_secs);
                 this.with_jwt(domain(s, &crate::security_fetch::http_fetch(), &now, true))
@@ -352,7 +353,7 @@ impl Authenticator {
 
     /// Admits `header`'s basic user: a stored one against the stored set, any
     /// other against the directory when there is one.
-    fn admit_basic(&self, header: Option<&str>) -> Result<Arc<Identity>, Refusal> {
+    pub(crate) fn admit_basic(&self, header: Option<&str>) -> Result<Arc<Identity>, Refusal> {
         let (user, password) = header.and_then(basic).ok_or(Refusal::Unauthorized)?;
         let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
         // The static administrator is no stored domain's: it signs in whatever is stored.
@@ -460,6 +461,7 @@ pub fn domain(
     use crate::security_setting::Keys;
     match &settings.keys {
         Keys::Fixed(key) => Jwt::new(key.clone(), settings.rules.clone(), Arc::clone(now)),
+        Keys::Several(keys) => Jwt::keys(keys.clone(), settings.rules.clone(), Arc::clone(now)),
         Keys::Discovered(discovery) => {
             let live = crate::security_oidc::Live::new(
                 discovery.clone(),

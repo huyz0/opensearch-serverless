@@ -17,6 +17,9 @@ pub struct Admission<'a> {
     pub(crate) tenant: RequestedTenant<'a>,
     pub(crate) query: &'a str,
     pub(crate) proxy: Option<&'a crate::proxy_claims::ProxyClaims<'a>>,
+    pub(crate) head: &'a crate::head::Head,
+    pub(crate) buf: &'a [u8],
+    pub(crate) url_token: Option<&'a str>,
 }
 
 impl<'a> Admission<'a> {
@@ -64,6 +67,19 @@ impl<'a> Admission<'a> {
             (crate::query::decode_component(key, true).ok()? == name).then_some(value)
         })?;
         crate::query::decode_component(raw, true).ok()
+    }
+
+    /// The first value of header `name`, compared case-insensitively, and whether the
+    /// request repeats it.
+    pub fn header(&self, name: &str) -> (Option<&'a str>, bool) {
+        let mut values = self.head.headers(self.buf, name);
+        (values.next(), values.next().is_some())
+    }
+
+    /// The value of the credential query parameter the router takes out, when the request
+    /// sent it (the last, percent-decoded).
+    pub fn url_token(&self) -> Option<&'a str> {
+        self.url_token
     }
 
     /// The proxy headers taken out of the request, when a proxy domain is configured.
@@ -148,6 +164,11 @@ impl Identity {
             .iter()
             .find(|(n, _)| &**n == name)
             .map(|(_, v)| &**v)
+    }
+
+    /// The attributes the identity carries, named as stock names them.
+    pub fn attributes(&self) -> &[(Box<str>, Box<str>)] {
+        &self.attributes
     }
 
     /// The names of the attributes the identity carries, in order.

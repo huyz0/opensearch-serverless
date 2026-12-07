@@ -141,6 +141,7 @@ fn rules() -> Rules {
         audience: Some(OBO_ISSUER.to_owned()),
         skew: 5,
         max_lifetime: Some(OBO_MAX_SECS),
+        require_exp: true,
     }
 }
 

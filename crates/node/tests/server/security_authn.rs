@@ -98,7 +98,8 @@ pub fn rig_full(
                 oss_node::security_setting::Keys::Discovered(d) => {
                     service.with_openid(settings.rules.clone(), d.url.clone())
                 }
-                oss_node::security_setting::Keys::Fixed(_) => {
+                oss_node::security_setting::Keys::Fixed(_)
+                | oss_node::security_setting::Keys::Several(_) => {
                     service.with_jwt_rules(Some(settings.rules.clone()))
                 }
             };

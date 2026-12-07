@@ -132,6 +132,7 @@ mod ism_node_actions;
 // Shared with `process_defaults`, whose ISM test uses the rest of it.
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ism_alias_targets;
+mod ism_refresh;
 #[allow(dead_code)]
 mod ism_rig;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -230,6 +231,7 @@ mod security_account;
 mod security_action_scopes;
 mod security_alias_grants;
 mod security_anonymous;
+mod security_attr_dls;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_authn;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -244,6 +246,7 @@ mod security_directory;
 mod security_hardening;
 mod security_ids_in_use;
 mod security_jwt;
+mod security_jwt_sources;
 mod security_ldap;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;

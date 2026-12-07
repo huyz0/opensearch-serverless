@@ -161,10 +161,29 @@ impl Guard for AuthGuard {
             );
             return self.with_tenant(req, identity);
         }
-        if self.0.anonymous() && wants_anonymous(req) {
+        let token_header = match self.0.jwt_header().map(|h| req.header(h)) {
+            Some((_, true)) => {
+                let denial = refused(&self.0, Refusal::Unauthorized);
+                self.audit(
+                    req,
+                    Category::FailedLogin,
+                    None,
+                    Some(401),
+                    Some("repeated token header"),
+                );
+                return Verdict::Deny(denial);
+            }
+            Some((value, false)) => Some(value),
+            None => None,
+        };
+        let sent = token_header.flatten().is_some() || req.url_token().is_some();
+        if self.0.anonymous() && !sent && wants_anonymous(req) {
             return self.anonymous(req);
         }
-        match self.0.admit_identity(req.authorization()) {
+        match self
+            .0
+            .admit_request(req.authorization(), token_header, req.url_token())
+        {
             Ok(identity) => {
                 self.audit(req, Category::Authenticated, Some(&identity), None, None);
                 self.with_tenant(req, identity)

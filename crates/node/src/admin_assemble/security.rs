@@ -121,6 +121,15 @@ pub(super) fn security(
         .with_system(crate::security_authz::SystemGuard::new(
             &config.system_index_patterns,
         ));
+    if config.security_jwt.is_none()
+        && (config.security_front.jwt_header.is_some()
+            || config.security_front.jwt_url_parameter.is_some())
+    {
+        return Err(AssembleError::Security(
+            "OSS_SECURITY_JWT_HEADER and OSS_SECURITY_JWT_URL_PARAMETER need a JWT or OIDC domain"
+                .into(),
+        ));
+    }
     let mut authenticator = Authenticator::new(Arc::clone(&state), Arc::clone(&clock))
         .with_domain(config.security_jwt.as_ref())
         .with_front(&config.security_front, clock);
