@@ -142,7 +142,6 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
         total_as_int: bool,
         typed_keys: bool,
         resp: &'r mut Response<'a>,
-        scope: Option<Box<dyn ItemScope>>,
     ) -> Self {
         Self {
             service,
@@ -163,7 +162,7 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
             body_tokens: tokenizer(),
             body_fail: None,
             target: Err(Vec::new()),
-            scope,
+            scope: None,
         }
     }
 
@@ -417,8 +416,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             total_as_int,
             typed_keys,
             resp,
-            scope,
         );
+        items.scope = scope;
         let mut splitter = Splitter::new();
         let body = req.body();
         loop {
