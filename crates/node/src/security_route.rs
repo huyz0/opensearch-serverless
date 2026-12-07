@@ -27,6 +27,7 @@ mod dirs;
 mod patch;
 mod probes;
 mod stored;
+mod tokens;
 
 pub use authinfo::authinfo_route;
 pub(crate) use authinfo::who_of;
@@ -37,6 +38,7 @@ pub use audit::audit_routes;
 pub use compat::{LEGACY_WARNING, compat_routes};
 pub use dashboards::dashboards_routes;
 pub use probes::probe_routes;
+pub use tokens::token_routes;
 
 use crate::route_util::{read_body, refuse};
 use crate::security_state::SecurityState;

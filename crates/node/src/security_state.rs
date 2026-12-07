@@ -365,6 +365,8 @@ impl SecurityState {
                     config = config.with_stored(StoredConfig::from_stored(bytes));
                 } else if name == AUDIT_DOC {
                     config = config.with_audit(StoredAudit::from_stored(bytes));
+                } else if name.starts_with(oss_coordinator::security::DOC_PREFIX) {
+                    config.add_token(bytes);
                 }
             }
         }

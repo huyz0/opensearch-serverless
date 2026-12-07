@@ -347,6 +347,8 @@ pub mod security_state;
 #[cfg(feature = "writer")]
 pub mod security_tenant;
 #[cfg(feature = "writer")]
+pub mod security_tokens;
+#[cfg(feature = "writer")]
 pub mod security_who;
 pub mod settings;
 #[cfg(all(feature = "writer", feature = "coordinator"))]

@@ -6,11 +6,13 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use oss_coordinator::security::{DomainKind, admissible, basic};
+use oss_coordinator::security::{DomainKind, basic};
 use oss_rest::Identity;
 
 use crate::security_jwt::Jwt;
 use crate::security_state::{Clock, SecurityState};
+
+mod bearer;
 
 /// The most password checks that run at once; the next is refused.
 pub const MAX_VERIFICATIONS: usize = 4;
@@ -91,7 +93,11 @@ pub struct Authenticator {
     checked: AtomicU64,
     /// Failed tokens in the current window: one shared bucket, so forged
     /// subjects grow nothing.
-    token_failures: Mutex<(u64, u32)>,
+    token_failures: Mutex<HashMap<String, (u64, u32)>>,
+    obo: Option<(
+        Arc<crate::security_tokens::Obo>,
+        Arc<crate::security_runtime::SecurityRuntime>,
+    )>,
     /// The trusted-proxy and anonymous domains in front of the others.
     pub(crate) front: crate::security_proxy::Front,
 }
@@ -143,7 +149,8 @@ impl Authenticator {
             directory_running: AtomicUsize::new(0),
             directory_passed: Mutex::new(HashMap::new()),
             checked: AtomicU64::new(0),
-            token_failures: Mutex::new((0, 0)),
+            token_failures: Mutex::new(HashMap::new()),
+            obo: None,
             front: crate::security_proxy::Front::default(),
         }
     }
@@ -192,6 +199,18 @@ impl Authenticator {
     #[must_use]
     pub fn with_jwt(mut self, jwt: Jwt) -> Self {
         self.jwt = Some(jwt);
+        self
+    }
+
+    /// Accepts on-behalf-of tokens signed with `obo`'s key while the cluster
+    /// setting in `runtime` leaves them on.
+    #[must_use]
+    pub fn with_obo(
+        mut self,
+        obo: Arc<crate::security_tokens::Obo>,
+        runtime: Arc<crate::security_runtime::SecurityRuntime>,
+    ) -> Self {
+        self.obo = Some((obo, runtime));
         self
     }
 
@@ -314,36 +333,6 @@ impl Authenticator {
             },
         );
         Ok(Arc::from(user))
-    }
-
-    /// Admits a bearer `token`, or says why not. A throttled bucket refuses
-    /// before any signature is checked.
-    pub(crate) fn admit_token(&self, token: &str) -> Result<Arc<Identity>, Refusal> {
-        let jwt = self.jwt.as_ref().ok_or(Refusal::Unauthorized)?;
-        let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
-        let now = (self.clock)();
-        {
-            let bucket = lock(&self.token_failures);
-            if now.saturating_sub(bucket.0) < FAILURE_WINDOW_MILLIS && bucket.1 >= MAX_FAILURES {
-                return Err(Refusal::Throttled);
-            }
-        }
-        let slot = self.slot().ok_or(Refusal::Throttled)?;
-        let verified = jwt.verify(token);
-        drop(slot);
-        // A stored configuration may switch the token domain off, or skip a subject.
-        let verified = verified.filter(|c| config.stored().allows(self.jwt_kind, Some(&c.subject)));
-        match verified.filter(|c| admissible(&config, c)) {
-            Some(claims) => Ok(Identity::token(Arc::from(claims.subject), claims.roles)),
-            None => {
-                let mut bucket = lock(&self.token_failures);
-                if now.saturating_sub(bucket.0) >= FAILURE_WINDOW_MILLIS {
-                    *bucket = (now, 0);
-                }
-                bucket.1 = bucket.1.saturating_add(1);
-                Err(Refusal::Unauthorized)
-            }
-        }
     }
 
     /// Admits `header`'s user, basic or bearer, or says why not.

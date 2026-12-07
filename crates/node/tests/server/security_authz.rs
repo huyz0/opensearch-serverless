@@ -313,9 +313,17 @@ fn every_management_route_refuses_a_user_without_the_administrator_role() {
     let (node, _, _) = assembled_with(&secured(), 256 << 20);
     let routes = node.router().routes();
     let mut sent = 0;
-    for (method, pattern) in routes.iter().filter(|(_, p)| HANDLER.contains(p)) {
+    // Minting an on-behalf-of token is open to every signed-in user
+    // (ADR 0172); its own tests cover who may call it.
+    const OPEN: &str = "/_plugins/_security/api/generateonbehalfoftoken";
+    for (method, pattern) in routes
+        .iter()
+        .filter(|(_, p)| HANDLER.contains(p) && *p != OPEN)
+    {
         let Some(method) = method else { continue };
-        let path = pattern.replace("{name}", "x");
+        let path = pattern
+            .replace("{name}", "x")
+            .replace("{id}", "0123456789abcdef");
         let reply = call_rig(&r, Some(USER), method.as_str(), &path, Some("{}"));
         assert_eq!(reply.0, 403, "{method:?} {path}: {reply:?}");
         assert!(

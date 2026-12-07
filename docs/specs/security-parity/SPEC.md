@@ -70,6 +70,19 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 
 Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_forbidden` and `filtered_alias_mode` (the authorization slice), `auth_failure_listeners` enforcement, several domains of one kind.
 
+### Slice 14 ([ADR 0172](../../adr/0172-on-behalf-of-and-api-tokens.md))
+
+- AC-45: `POST generateonbehalfoftoken` by a signed-in user answers a token that acts as that user with the backend roles it was minted with; the lifetime defaults to 300 s and is 1 to 600 s. Tests: `an_on_behalf_of_token_acts_as_the_user_with_the_roles_it_was_minted_with`, `the_lifetime_is_bounded_and_defaults_to_five_minutes`.
+- AC-46: a token signed with another key, or altered, is refused; the previous key still verifies while it is named; a key under 64 bytes or not base64 stops the node at start. Tests: `a_token_signed_with_another_key_or_altered_is_refused_and_a_previous_key_still_works`, `a_key_that_is_too_short_or_not_base64_is_refused_at_start`.
+- AC-47: a token cannot mint a token, and the static administrator, who has no backend roles, is told so. Test: `a_token_cannot_mint_a_token_and_the_static_administrator_has_nothing_to_delegate`.
+- AC-48: `plugins.security.authcz.on_behalf_of.enabled=false` stops minting and accepting at the next register read, without a restart; with no key the endpoint answers 400. Tests: `the_cluster_setting_switches_on_behalf_of_tokens_off_live`, `without_a_key_the_endpoint_is_not_enabled`.
+- AC-49: `POST apitokens` answers the token once; it acts with its roles on every node; the store holds only the hash; the list shows no secret or hash; a wrong secret, an unknown id and an expired token are refused. Tests: `an_api_token_is_shown_once_and_acts_with_its_roles_on_every_request`, `a_wrong_secret_an_unknown_id_and_an_expired_token_are_refused`.
+- AC-50: `DELETE apitokens/{id}` revokes at once on the node that served it and within one refresh interval elsewhere; only administrators manage tokens; a token cannot hold administrator access. Tests: `revoking_a_token_ends_it_and_a_second_revoke_finds_nothing`, `only_an_administrator_manages_tokens_and_a_token_cannot_carry_administrator_access`.
+- AC-51: stock's permission lists are refused rather than ignored; failed API-token attempts are throttled by the token's id and never lock out another token's holder. Tests: `what_stock_sends_that_this_server_would_ignore_is_refused`, `bad_tokens_throttle_by_their_id_and_never_lock_out_another_tokens_holder`.
+- AC-52: presenting a token makes no store request, and thirty stored tokens add no marker to a refresh (six GETs, as before). Test: `tokens_cost_no_request_to_present_and_no_more_than_one_marker_to_refresh`.
+
+Not in slice 14: stock's permission-list tokens (needs an authorizer change, a follow-up for the authorization thread), `last_used`, `typ`-based separation (the issuer and audience separate the two token kinds).
+
 ### Slice 7, first part (ids in use, `_msearch`, DLS refusals; [ADR 0150](../../adr/0150-authorization-by-resolved-names-and-per-item-checks.md))
 
 - AC-70: a user holding the cluster action `indices:data/read/scroll` and a DLS read on an index starts a scroll and continues it by id with no other grant, and every page carries only documents its role allows; a role that loses the action loses the id on the next page; a user without the action is refused before the id is read. Tests: `a_dls_user_with_the_scroll_action_continues_its_scroll_under_its_scope`, `a_scroll_id_gives_another_user_that_users_scope_and_needs_the_action` (crates/node/tests/server/security_ids_in_use.rs).

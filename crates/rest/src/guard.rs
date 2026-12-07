@@ -97,6 +97,7 @@ pub struct Identity {
     token_roles: Option<Arc<[String]>>,
     attributes: Arc<[(Box<str>, Box<str>)]>,
     forwarded_for: Option<Option<std::net::SocketAddr>>,
+    delegated: bool,
 }
 
 impl Identity {
@@ -107,6 +108,7 @@ impl Identity {
             token_roles: None,
             attributes: Arc::new([]),
             forwarded_for: None,
+            delegated: false,
         })
     }
 
@@ -117,6 +119,7 @@ impl Identity {
             token_roles: Some(backend_roles.into()),
             attributes: Arc::new([]),
             forwarded_for: None,
+            delegated: false,
         })
     }
 
@@ -134,7 +137,25 @@ impl Identity {
             token_roles: Some(backend_roles.into()),
             attributes: attributes.into(),
             forwarded_for,
+            delegated: false,
         })
+    }
+
+    /// A user an on-behalf-of or API token stands for. Such an identity may
+    /// not mint another token.
+    pub fn delegated(name: Arc<str>, backend_roles: Vec<String>) -> Arc<Self> {
+        Arc::new(Self {
+            name,
+            token_roles: Some(backend_roles.into()),
+            attributes: Arc::new([]),
+            forwarded_for: None,
+            delegated: true,
+        })
+    }
+
+    /// Whether a minted token, not a sign-in, vouched for this identity.
+    pub fn is_delegated(&self) -> bool {
+        self.delegated
     }
 
     /// The value of attribute `name`, if the identity carries it.

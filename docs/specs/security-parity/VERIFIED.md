@@ -43,6 +43,15 @@
 - AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`
 - AC-43: `a_failed_login_flood_is_capped_and_cannot_crowd_out_other_events`
 - AC-44: `the_webhook_posts_one_array_a_window_and_never_reaches_a_private_address_unasked`
+- AC-45: `an_on_behalf_of_token_acts_as_the_user_with_the_roles_it_was_minted_with`
+- AC-46: `a_token_signed_with_another_key_or_altered_is_refused_and_a_previous_key_still_works`
+- AC-47: `a_token_cannot_mint_a_token_and_the_static_administrator_has_nothing_to_delegate`
+- AC-48: `the_cluster_setting_switches_on_behalf_of_tokens_off_live`
+- AC-49: `an_api_token_is_shown_once_and_acts_with_its_roles_on_every_request`
+- AC-50: `revoking_a_token_ends_it_and_a_second_revoke_finds_nothing`
+- AC-51: `what_stock_sends_that_this_server_would_ignore_is_refused`
+- AC-52: `tokens_cost_no_request_to_present_and_no_more_than_one_marker_to_refresh`
+
 - AC-70: `a_dls_user_with_the_scroll_action_continues_its_scroll_under_its_scope`, `a_scroll_id_gives_another_user_that_users_scope_and_needs_the_action`
 - AC-71: `an_id_with_a_keep_alive_past_the_cap_is_not_one_this_node_wrote`
 - AC-72: `a_dls_user_cannot_run_a_global_aggregation_or_a_join_query`

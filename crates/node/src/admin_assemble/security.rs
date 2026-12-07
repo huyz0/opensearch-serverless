@@ -89,7 +89,20 @@ pub(super) fn security(
         }) => service.with_openid(rules.clone(), d.url.clone()),
         other => service.with_jwt_rules(other.as_ref().map(|j| j.rules.clone())),
     });
+    let obo = match std::env::var("OSS_SECURITY_OBO_KEY") {
+        Ok(key) => {
+            let previous = std::env::var("OSS_SECURITY_OBO_KEY_PREVIOUS").ok();
+            let now: crate::security_jwt::WallClock = Arc::new(crate::security_jwt::wall_secs);
+            Some(Arc::new(
+                crate::security_tokens::Obo::new(&key, previous.as_deref(), now)
+                    .map_err(AssembleError::Security)?,
+            ))
+        }
+        Err(_) => None,
+    };
     let router = security_route::all(router, &service, &state).map_err(AssembleError::Route)?;
+    let router = security_route::token_routes(router, &service, obo.clone())
+        .map_err(AssembleError::Route)?;
     let audit = if stored {
         crate::security_audit::Audit::start_with(
             config.security_audit.clone(),
@@ -124,6 +137,9 @@ pub(super) fn security(
         let directory =
             crate::security_ldap::Ldap::new(settings.clone()).map_err(AssembleError::Security)?;
         authenticator = authenticator.with_directory(directory);
+    }
+    if let Some(obo) = obo {
+        authenticator = authenticator.with_obo(obo, Arc::clone(&config.live.security));
     }
     let router = crate::security_proxy::proxy_headers(router, &authenticator);
     let guard = AuthGuard(Arc::new(authenticator), Some(Arc::clone(&audit)));
