@@ -1,5 +1,5 @@
 //! The holder's side of EBS mode's copy confirmation
-//! (docs/specs/ebs-copy-confirm, sub-part 2b): copy every file a writer
+//! (docs/specs/ebs-copy-confirm): copy every file a writer
 //! names, fsynced, record the shard in this process's holdings record,
 //! and confirm only while this process still owns that record and its
 //! lease is self-valid. A holder records before it confirms, so every
@@ -104,6 +104,11 @@ impl Holder {
         // node could confirm it, so the writer must not ask again.
         if check_holding_name(&shard).is_err() || !plain_uuid(&ask.index_uuid) {
             return Err(Refusal::CopyFailed);
+        }
+        // Increments need the holder's pinned sets, which this holder does
+        // not keep yet: ask for the whole list rather than confirm a part.
+        if ask.base.is_some() {
+            return Err(Refusal::NeedWhole);
         }
         self.standing()?;
         self.copier.copy(&shard, &ask.files).map_err(|e| match e {

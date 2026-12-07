@@ -4,13 +4,18 @@
 //!
 //! Only Rust nodes speak it; a Java node answers it with an unknown-action
 //! refusal. A request names the shard, the commit (its term and the
-//! register generation it is published over), flags (none defined, so a
-//! later meaning is refused by an older node rather than ignored) and at
-//! most [`MAX_CONFIRM_FILES`] extents of blobs within
+//! register generation it is published over), whether its files are the
+//! commit's whole list or add to a base commit the holder holds (a flag;
+//! any other flag is refused, so a later meaning fails loudly on an older
+//! node), and at most [`MAX_CONFIRM_FILES`] extents of blobs within
 //! [`MAX_CONFIRM_BYTES`]; [`split_files`] cuts a larger commit into
 //! requests. A confirmation names the holder's process, so the writer
 //! counts it only while that process's lease is live; the holder's zone
 //! comes from its lease, never from the answer.
+
+mod files;
+
+pub use files::{CopyFile, file_bytes, split_files};
 
 use crate::error::WireError;
 use crate::stream::{Input, Output, TaskId};
@@ -31,53 +36,12 @@ pub const MAX_CONFIRM_KEY_BYTES: usize = 1024;
 /// The longest index uuid a request names.
 pub const MAX_CONFIRM_UUID_BYTES: usize = 64;
 
+/// The wire flag of a request whose files add to a base commit, whose term
+/// and generation follow the flags.
+const FLAG_OVER: i64 = 1;
+
 const CONFIRMED: u8 = 0;
 const REFUSED: u8 = 1;
-
-/// One extent of a blob a holder copies.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct CopyFile {
-    /// The blob's key.
-    pub key: String,
-    /// The extent's first byte.
-    pub offset: u64,
-    /// The extent's length.
-    pub len: u64,
-}
-
-/// Encoded bytes of one file at most: its key, the key's length prefix
-/// and two numbers of up to 10 bytes each.
-#[must_use]
-pub fn file_bytes(file: &CopyFile) -> usize {
-    file.key.len().saturating_add(25)
-}
-
-/// Cuts `files` into requests' worth, in order: each at most
-/// [`MAX_CONFIRM_FILES`] files and [`MAX_CONFIRM_BYTES`] by
-/// [`file_bytes`]. A file whose key passes [`MAX_CONFIRM_KEY_BYTES`] still
-/// gets a batch, and writing that request fails.
-#[must_use]
-pub fn split_files(files: Vec<CopyFile>) -> Vec<Vec<CopyFile>> {
-    // ALLOC: one batch a request; the commit's files are moved, not copied.
-    let mut batches: Vec<Vec<CopyFile>> = Vec::new();
-    let mut bytes = 0usize;
-    for file in files {
-        let len = file_bytes(&file);
-        let full = batches.last().is_none_or(|b| {
-            b.len() >= MAX_CONFIRM_FILES || bytes.saturating_add(len) > MAX_CONFIRM_BYTES
-        });
-        if full {
-            // ALLOC: one request's files, at most `MAX_CONFIRM_FILES`.
-            batches.push(Vec::new());
-            bytes = 0;
-        }
-        bytes = bytes.saturating_add(len);
-        if let Some(batch) = batches.last_mut() {
-            batch.push(file);
-        }
-    }
-    batches
-}
 
 /// A writer's request to copy a commit's files and confirm.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -92,8 +56,10 @@ pub struct CopyConfirmRequest {
     pub term: u64,
     /// The commit register's generation the commit is published over.
     pub generation: u64,
-    /// Flags; none are defined, and a set bit is refused.
-    pub flags: u32,
+    /// `None`: the files are the commit's whole list, or one part of it.
+    /// `Some((term, generation))`: they are the files the commit adds to
+    /// that base commit, which the holder must hold.
+    pub base: Option<(u64, u64)>,
     /// The extents, at most [`MAX_CONFIRM_FILES`].
     pub files: Vec<CopyFile>,
 }
@@ -115,10 +81,14 @@ pub enum Refusal {
     Off,
     /// The holder's disk is past its watermark: ask another node.
     NoRoom,
+    /// The request is from a deposed writer or for a superseded commit.
+    Stale,
+    /// The base is not the commit the holder holds: send the whole list.
+    NeedWhole,
 }
 
 impl Refusal {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
         Self::Draining,
         Self::NotOwned,
         Self::NotValid,
@@ -126,6 +96,8 @@ impl Refusal {
         Self::CopyFailed,
         Self::Off,
         Self::NoRoom,
+        Self::Stale,
+        Self::NeedWhole,
     ];
 
     fn code(self) -> u8 {
@@ -137,6 +109,8 @@ impl Refusal {
             Self::CopyFailed => 4,
             Self::Off => 5,
             Self::NoRoom => 6,
+            Self::Stale => 7,
+            Self::NeedWhole => 8,
         }
     }
 
@@ -200,7 +174,14 @@ impl CopyConfirmRequest {
         out.vlong(i64::from(self.shard))?;
         write_u64(out, self.term, WHAT)?;
         write_u64(out, self.generation, WHAT)?;
-        out.vlong(i64::from(self.flags))?;
+        match self.base {
+            None => out.vlong(0)?,
+            Some((term, generation)) => {
+                out.vlong(FLAG_OVER)?;
+                write_u64(out, term, WHAT)?;
+                write_u64(out, generation, WHAT)?;
+            }
+        }
         // The count is at most 256, so it fits.
         out.vint(i32::try_from(self.files.len()).unwrap_or(i32::MAX))?;
         for file in &self.files {
@@ -218,8 +199,8 @@ impl CopyConfirmRequest {
     ///
     /// [`WireError::TooLarge`] for more than [`MAX_CONFIRM_FILES`] files or
     /// a uuid or key past its bound; [`WireError::Malformed`] for a
-    /// negative number, a shard past 32 bits, a flag set, or bytes left
-    /// over.
+    /// negative number, a shard past 32 bits, an unknown flag, or bytes
+    /// left over.
     pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
         const WHAT: &str = "a copy confirm request";
         let parent = TaskId::read(input)?;
@@ -229,10 +210,11 @@ impl CopyConfirmRequest {
             .map_err(|_| WireError::malformed(WHAT, "a shard fits 32 bits"))?;
         let term = read_u64(input, WHAT)?;
         let generation = read_u64(input, WHAT)?;
-        let flags = u32::try_from(input.vlong(WHAT)?)
-            .ok()
-            .filter(|f| *f == 0)
-            .ok_or(WireError::malformed(WHAT, "no flag is defined"))?;
+        let base = match input.vlong(WHAT)? {
+            0 => None,
+            FLAG_OVER => Some((read_u64(input, WHAT)?, read_u64(input, WHAT)?)),
+            _ => return Err(WireError::malformed(WHAT, "only the base flag is defined")),
+        };
         let count = usize::try_from(input.vint(WHAT)?)
             .map_err(|_| WireError::malformed(WHAT, "a count is not negative"))?;
         if count > MAX_CONFIRM_FILES {
@@ -254,7 +236,7 @@ impl CopyConfirmRequest {
             shard,
             term,
             generation,
-            flags,
+            base,
             files,
         })
     }
@@ -330,7 +312,7 @@ mod tests {
             shard: u32::MAX,
             term: u64::MAX >> 1,
             generation: u64::MAX >> 1,
-            flags: 0,
+            base: Some((u64::MAX >> 1, u64::MAX >> 1)),
             files,
         }
     }
@@ -422,6 +404,13 @@ mod tests {
 
         let no_files = |_: &mut Output<'_>| Ok(());
         assert!(reads(&forged("u", 0, 0, 0, no_files)).is_ok());
+        let over = forged("u", 0, FLAG_OVER, 0, no_files);
+        assert!(reads(&over).is_err(), "the base flag without its base");
+        let whole = CopyConfirmRequest {
+            base: None,
+            ..request(Vec::new())
+        };
+        assert_eq!(reads(&bytes_of(|out| whole.write(out))).unwrap(), whole);
         assert!(matches!(
             reads(&forged("u", 0, 0, 257, no_files)),
             Err(WireError::TooLarge { .. })
@@ -437,10 +426,10 @@ mod tests {
         );
         assert!(
             matches!(
-                reads(&forged("u", 0, 1, 0, no_files)),
+                reads(&forged("u", 0, 2, 0, no_files)),
                 Err(WireError::Malformed { .. })
             ),
-            "a flag"
+            "an unknown flag"
         );
         assert!(
             reads(&forged("u", 0, 0, -1, no_files)).is_err(),
@@ -477,10 +466,10 @@ mod tests {
         }
         assert_eq!(
             Refusal::ALL.map(Refusal::code),
-            [0, 1, 2, 3, 4, 5, 6],
+            [0, 1, 2, 3, 4, 5, 6, 7, 8],
             "codes are pinned"
         );
-        for bad in [[2u8, 0], [REFUSED, 7]] {
+        for bad in [[2u8, 0], [REFUSED, 9]] {
             assert!(
                 CopyConfirmResponse::read(&mut Input::new(&bad)).is_err(),
                 "{bad:?}"

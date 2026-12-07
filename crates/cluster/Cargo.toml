@@ -21,3 +21,4 @@ workspace = true
 [dev-dependencies]
 oss-blob = { workspace = true, features = ["emulator"] }
 oss-testkit = { workspace = true }
+proptest = { workspace = true }

@@ -66,3 +66,5 @@ tests/holdings/counted.rs	new		a MemState wrapper counting calls and injecting f
 tests/holdings/fencing.rs	new		tests of claims, fencing and clearing of the holdings records
 src/copies.rs	new		EBS-mode copy counts: which holders a writer asks and when confirmations are enough (docs/specs/ebs-copy-confirm); no Java counterpart
 tests/copies.rs	new		tests of the copy-count rules over hand-built leases
+src/pins.rs	new		EBS-mode holder pins: the extents a holder keeps for a held shard until a later publish is proved (docs/specs/ebs-copy-confirm); no Java counterpart
+tests/pins.rs	new		tests of the holder pin transitions, with a property test over writer histories

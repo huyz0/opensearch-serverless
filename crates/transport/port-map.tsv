@@ -52,3 +52,4 @@ src/actions/watch.rs	new		the owner of a managed index tells a shard writer the 
 src/actions/probe.rs	new		the indirect probe of a silent node; Rust nodes only, the Java shell has no such action
 src/actions/blob.rs	new		the peer blob read messages between Rust nodes: a ranged read of a local copy and its answer; Java answers this action with an unknown-action refusal
 src/actions/copy_confirm.rs	new		the EBS-mode copy confirmation messages between Rust nodes (docs/specs/ebs-copy-confirm); Java answers this action with an unknown-action refusal
+src/actions/copy_confirm/files.rs	new		the files a copy confirmation names and cutting a commit into requests

@@ -1984,6 +1984,7 @@ dependencies = [
  "oss-testkit",
  "oss-transport",
  "oss-types",
+ "proptest",
 ]
 
 [[package]]
