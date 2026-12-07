@@ -150,6 +150,56 @@ mod tests {
     }
 
     #[test]
+    fn the_exact_reservation_and_decoder_depth_are_admitted() {
+        let mut estimate = Estimate {
+            used: 99,
+            limit: 100,
+            has_knn: true,
+        };
+        assert!(estimate.charge(1).is_ok());
+        assert_eq!(
+            estimate.charge(1).expect_err("past reservation").code,
+            RESOURCE_EXHAUSTED
+        );
+        assert!(
+            walk(
+                &[],
+                &schema::message("KnnQuery"),
+                MAX_DEPTH,
+                &mut Estimate {
+                    used: 0,
+                    limit: usize::MAX,
+                    has_knn: false
+                }
+            )
+            .is_ok()
+        );
+        // String escaping must be charged even when the packed vector itself is tiny.
+        let message=DynamicMessage::deserialize(schema::message("SearchRequest"),json!({"searchRequestBody":{"query":{"knn":{"field":"\0".repeat(350_000),"vector":[1.0],"k":1}}}})).expect("protojson").encode_to_vec();
+        assert_eq!(
+            search(&message, 1 << 20)
+                .expect_err("escaped field amplification")
+                .code,
+            RESOURCE_EXHAUSTED
+        );
+    }
+
+    #[test]
+    fn full_width_varints_and_unknown_fixed_fields_keep_their_wire_values() {
+        let mut bytes = vec![0xff; 9];
+        bytes.push(1);
+        assert_eq!(varint(&mut bytes.as_slice()).expect("full u64"), u64::MAX);
+        bytes[9] = 2;
+        assert!(varint(&mut bytes.as_slice()).is_err());
+        // A well-formed unknown fixed64 field is left to the normal subset validator.
+        assert!(search(&[0xa1, 6, 0, 0, 0, 0, 0, 0, 0, 0], 1024).is_ok());
+        assert!(
+            search(&[0, 0], 1024).is_err(),
+            "field number zero is never valid"
+        );
+    }
+
+    #[test]
     fn packed_vectors_use_the_existing_reservation_before_decode() {
         let message = request(100);
         let limit = estimate(&message, usize::MAX)
