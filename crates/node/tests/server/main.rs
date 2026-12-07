@@ -245,6 +245,7 @@ mod security_directory;
 mod security_hardening;
 mod security_ids_in_use;
 mod security_jwt;
+mod security_jwt_sources;
 mod security_ldap;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;

@@ -248,6 +248,7 @@ fn a_guard_reads_the_address_subject_and_transport_of_its_connection() {
         subject: Some("alice".into()),
         transport: Transport::H3,
     };
+    let head = crate::head::Head::new(8);
     let admission = |facts| crate::guard::Admission {
         method: None,
         path: "/",
@@ -256,6 +257,9 @@ fn a_guard_reads_the_address_subject_and_transport_of_its_connection() {
         tenant: crate::tenant::RequestedTenant::Absent,
         query: "",
         proxy: None,
+        head: &head,
+        buf: &[],
+        url_token: None,
     };
     let vouched = admission(Some(&facts));
     assert_eq!(vouched.subject(), Some("alice"));

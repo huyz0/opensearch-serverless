@@ -38,6 +38,12 @@ pub struct FrontSettings {
     pub proxy: Option<ProxySettings>,
     /// `OSS_SECURITY_ANONYMOUS_AUTH`: anonymous login, off by default as on stock.
     pub anonymous: bool,
+    /// `OSS_SECURITY_JWT_HEADER` (stock's `jwt_header`): the header a token is read from,
+    /// lowercased; `None` for `Authorization`.
+    pub jwt_header: Option<String>,
+    /// `OSS_SECURITY_JWT_URL_PARAMETER` (stock's `jwt_url_parameter`): the query parameter a
+    /// token is read from when no header carries one; off when unset.
+    pub jwt_url_parameter: Option<String>,
 }
 
 /// Headers the node reads for framing, credentials, tenancy or the client address, which a
@@ -107,10 +113,13 @@ pub fn read_front(get: &impl Fn(&str) -> Option<String>) -> Result<FrontSettings
             Some(SecretDigest(bytes))
         }
     };
+    let (jwt_header, jwt_url_parameter) = read_token_sources(&set)?;
     if subjects.is_empty() && secret.is_none() {
         return Ok(FrontSettings {
             proxy: None,
             anonymous,
+            jwt_header,
+            jwt_url_parameter,
         });
     }
     let header = |key: &str, default: &str| {
@@ -177,7 +186,37 @@ pub fn read_front(get: &impl Fn(&str) -> Option<String>) -> Result<FrontSettings
             attr_prefix,
         }),
         anonymous,
+        jwt_header,
+        jwt_url_parameter,
     })
+}
+
+/// The JWT header and URL parameter: a header name that is no header the node needs, and a
+/// parameter name of letters, digits, `_`, `-` and `.`.
+fn read_token_sources(
+    set: &impl Fn(&str) -> Option<String>,
+) -> Result<(Option<String>, Option<String>), String> {
+    let header = match set("OSS_SECURITY_JWT_HEADER").map(|h| h.to_ascii_lowercase()) {
+        None => None,
+        Some(h) if h == "authorization" => None,
+        Some(h) if !is_header_name(&h) || NEEDED_HEADERS.contains(&h.as_str()) || h == "cookie" => {
+            return Err(format!(
+                "OSS_SECURITY_JWT_HEADER is [{h}], not a header name the node leaves free"
+            ));
+        }
+        Some(h) => Some(h),
+    };
+    let parameter = set("OSS_SECURITY_JWT_URL_PARAMETER");
+    if let Some(p) = &parameter
+        && !p
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+    {
+        return Err(format!(
+            "OSS_SECURITY_JWT_URL_PARAMETER is [{p}], not letters, digits, _, - and ."
+        ));
+    }
+    Ok((header, parameter))
 }
 
 #[cfg(test)]
@@ -201,6 +240,30 @@ mod tests {
         let on = read(&[("OSS_SECURITY_ANONYMOUS_AUTH", "true")]).expect("reads");
         assert!(on.anonymous && on.proxy.is_none());
         assert!(read(&[("OSS_SECURITY_ANONYMOUS_AUTH", "yes")]).is_err());
+    }
+
+    #[test]
+    fn the_jwt_header_and_url_parameter_are_names_the_node_leaves_free() {
+        let front = read(&[
+            ("OSS_SECURITY_JWT_HEADER", "X-Auth-Token"),
+            ("OSS_SECURITY_JWT_URL_PARAMETER", "access_token"),
+        ])
+        .expect("reads");
+        assert_eq!(front.jwt_header.as_deref(), Some("x-auth-token"));
+        assert_eq!(front.jwt_url_parameter.as_deref(), Some("access_token"));
+        let header = |h: &'static str| read(&[("OSS_SECURITY_JWT_HEADER", h)]);
+        assert_eq!(header("Authorization").map(|f| f.jwt_header), Ok(None));
+        for refused in [
+            "host",
+            "content-length",
+            "cookie",
+            "securitytenant",
+            "x-oss-proxy-secret",
+            "a b",
+        ] {
+            assert!(header(refused).is_err(), "{refused}");
+        }
+        assert!(read(&[("OSS_SECURITY_JWT_URL_PARAMETER", "a&b")]).is_err());
     }
 
     #[test]

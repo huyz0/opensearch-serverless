@@ -280,6 +280,8 @@ fn parse_entry(entry: &str) -> Option<SocketAddr> {
 pub struct Front {
     proxy: Option<ProxyDomain>,
     anonymous: bool,
+    jwt_header: Option<Box<str>>,
+    jwt_url_parameter: Option<Box<str>>,
 }
 
 impl crate::security_auth::Authenticator {
@@ -294,8 +296,22 @@ impl crate::security_auth::Authenticator {
         self.front = Front {
             proxy: settings.proxy.clone().map(|p| ProxyDomain::new(p, clock)),
             anonymous: settings.anonymous,
+            jwt_header: settings.jwt_header.as_deref().map(Box::from),
+            jwt_url_parameter: settings.jwt_url_parameter.as_deref().map(Box::from),
         };
         self
+    }
+
+    /// The custom header a token is read from (stock's `jwt_header`), if one is set.
+    #[must_use]
+    pub fn jwt_header(&self) -> Option<&str> {
+        self.front.jwt_header.as_deref()
+    }
+
+    /// The query parameter a token is read from (stock's `jwt_url_parameter`), if one is set.
+    #[must_use]
+    pub fn jwt_url_parameter(&self) -> Option<&str> {
+        self.front.jwt_url_parameter.as_deref()
     }
 
     /// The trusted-proxy domain, if one is configured.
@@ -311,15 +327,35 @@ impl crate::security_auth::Authenticator {
     }
 }
 
-/// `router` taking the proxy headers of `auth`'s proxy domain out of every request.
+/// `router` taking the proxy headers of `auth`'s proxy domain, and its JWT URL parameter, out
+/// of every request.
 #[must_use]
 pub fn proxy_headers(
     router: oss_rest::Router,
     auth: &crate::security_auth::Authenticator,
 ) -> oss_rest::Router {
-    match auth.proxy() {
+    let router = match auth.proxy() {
         Some(domain) => router.with_proxy_headers(domain.headers()),
         None => router,
+    };
+    match auth.jwt_url_parameter() {
+        Some(name) => router.with_token_param(name),
+        None => router,
+    }
+}
+
+/// Refuses a JWT URL parameter that a route, or every route, also takes: taking it out of the
+/// query would hide it from them.
+///
+/// # Errors
+///
+/// The refusal, naming the parameter.
+pub(crate) fn free_token_param(router: &oss_rest::Router) -> Result<(), String> {
+    match router.token_param() {
+        Some(name) if router.takes_param(name) => Err(format!(
+            "OSS_SECURITY_JWT_URL_PARAMETER [{name}] is a parameter a route takes"
+        )),
+        _ => Ok(()),
     }
 }
 

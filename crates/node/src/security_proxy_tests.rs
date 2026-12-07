@@ -103,3 +103,25 @@ fn attributes_are_named_as_stock_bounded_and_end_with_the_user_name() {
     assert!(attrs(&many[..MAX_ATTRIBUTES]).is_some());
     assert_eq!(attrs(&many), None);
 }
+
+// docs/specs/security-parity AC-28: a credential parameter never hides a route's parameter.
+#[test]
+fn a_token_parameter_a_route_or_every_route_takes_is_refused() {
+    let router = || {
+        let ok = |_: &mut oss_rest::Request<'_>, resp: &mut oss_rest::Response<'_>| {
+            resp.send(200, oss_rest::JSON, b"{}")
+        };
+        oss_rest::Router::new()
+            .route(oss_rest::Method::Get, "/a", &["q"], ok)
+            .expect("route")
+    };
+    assert_eq!(free_token_param(&router()), Ok(()), "no parameter set");
+    for name in ["q", "pretty", "filter_path"] {
+        assert!(
+            free_token_param(&router().with_token_param(name)).is_err(),
+            "{name}"
+        );
+    }
+    let free = router().with_token_param("access_token");
+    assert_eq!(free_token_param(&free), Ok(()));
+}

@@ -23,8 +23,8 @@ fn anonymous_login_is_off_by_default_and_never_a_fallback_for_bad_credentials() 
         401
     );
     let on = rig(&FrontSettings {
-        proxy: None,
         anonymous: true,
+        ..FrontSettings::default()
     });
     let anon = send(&on, Via::Plain, AUTHINFO, &[]);
     assert_eq!(anon.0, 200, "{anon:?}");

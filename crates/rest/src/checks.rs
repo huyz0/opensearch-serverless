@@ -10,13 +10,27 @@ use oss_mem::MemoryBudget;
 use crate::body::{Body, BodyBuffer, Chunk, Framing};
 use crate::body_encoding::Encoding;
 use crate::config::ServerConfig;
-use crate::conn::GLOBAL_PARAMS;
 use crate::error::{Exception, RestError};
 use crate::head::{Head, Version};
 use crate::inbound::Source;
 use crate::params;
 use crate::query::{QueryParams, decode_component};
 use crate::router::{PathParam, Route};
+
+/// Query parameters every route takes: they only change how a response is
+/// formatted. `pretty` indentation and `human` units are not applied yet,
+/// `error_trace` adds nothing (stock adds a Java stack trace to an error, and
+/// there is none to add), `filter_path` filters a JSON answer, and
+/// `format` can select the default JSON response. `auth_type` is read by the
+/// security guard, which takes `anonymous` as a request for anonymous login.
+pub(crate) const GLOBAL_PARAMS: [&str; 6] = [
+    "pretty",
+    "human",
+    "error_trace",
+    "filter_path",
+    "format",
+    "auth_type",
+];
 
 /// What the checks before the handler decided.
 pub(crate) struct Plan {
