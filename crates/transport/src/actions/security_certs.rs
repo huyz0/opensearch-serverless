@@ -9,8 +9,8 @@ use crate::stream::{Input, Output};
 /// `internal:serverless/security/certs`.
 pub const CERTS_ACTION: &str = "internal:serverless/security/certs";
 
-/// The most bytes of one node's answer.
-pub const MAX_CERTS_BODY: usize = 64 * 1024;
+/// The most bytes of one node's answer: some forty certificates, where a node holds a few.
+pub const MAX_CERTS_BODY: usize = 16 * 1024;
 
 /// Which certificates a call asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +160,7 @@ mod tests {
     // docs/specs/security-parity AC-62
     #[test]
     fn an_answer_is_bounded_both_ways() {
+        assert_eq!(MAX_CERTS_BODY, 16_384);
         let mut buf = Vec::new();
         write_answer(r#"{"http":[]}"#, &mut Output::new(&mut buf, 1 << 20)).expect("write");
         assert_eq!(
