@@ -9,8 +9,8 @@
 //! not change: the same segments are read.
 //!
 //! It is adaptive, so that nothing short pays for it. A search keeps its
-//! thread until it has run [`AFTER`] and, by the share of documents covered,
-//! still has [`MIN_LEFT`] to go; and it takes no more slices than the cores
+//! thread until it has run `AFTER` and, by the share of documents covered,
+//! still has `MIN_LEFT` to go; and it takes no more slices than the cores
 //! the other searches in flight leave idle, so a loaded node searches as it
 //! always did.
 
