@@ -90,6 +90,27 @@ Not taken here:
 - S-b: `index.serverless.copies.min`, the cap and the zones, reaching the writer's gate and the drain per index.
 - S-c: unmet copies in health and stats.
 
+## Design of S-c: unmet copies in health and stats
+
+A shard is **short** on a writer when its last gated round under `enforce` ended `CopiesShort` (or its readiness check found the fleet cannot meet the rule) and no round since ended `Enough`. Its commits stay staged; writes are still taken by shards already open. Today nothing outside the writer's log lines says so.
+
+Options:
+- **C1, node-local only.** `GET /_nodes/stats` gains a `serverless_copies` section per node: the gate counters (`GateStats`) and the short shards now (count, and up to 32 `index[shard]` names). Health is unchanged (green/red only). No request, no format change.
+- **C2, C1 plus a lease field.** The writer adds a bounded `short` field to its lease (the count, and up to 8 index uuids), written at its next renewal (no extra request; the lease is renewed anyway). Cluster health reads leases it already reads: any writer with short shards makes the status `yellow` and adds them to `unassigned_shards` (stock's meaning for "a copy the cluster wants is missing"); scoped health counts only the named uuids (a writer past 8 uuids marks every index yellow). Needs the Java shell's lease decoder to ignore the new field (to be checked; the dead-lease digest decoder too).
+- **C3, a per-index register.** The writer writes the short state to a register per index; health reads it. A PUT per change: refused by the S3 cost rule.
+
+Decision (two design reviews, agreed, no tie-break): **C1 and C2 together, C2 changed.**
+- A real `NodeLease` field, `copies_short: {"shards": n, "uuids": [..at most 8]}`, written only while n > 0 and the gate is `enforce`: a lease with none is byte-identical to today's. Rust models it, so a Rust digest keeps it (a Java digest writer drops it: health may then read green, never a false yellow; documented).
+- The field never pushes a lease past `MAX_LEASE_BYTES` (2,048): uuids are dropped first, keeping the count; the node log comes first. An oversized lease reads as a dead node, so this bound is a liveness rule, tested with 20 epochs and 8 longest uuids.
+- Written at the next renewal, never by a PUT of its own (counted).
+- Unscoped health: `yellow` when any live, unrevoked lease names n > 0, `unassigned_shards` = the sum, `yellow_reachable` true; red wins over yellow; a wait for green waits while short, a wait for yellow is met. Scoped health: yellow for an index whose uuid a writer's lease names, or, when the writer named none or more than it could, for an index with a shard whose head names that writer as owner (never every index).
+- Only `enforce` counts; `observe`'s shorts show in stats only. An expired lease counts nothing (dead holds never count): health follows the head and owner rules until the next writer reports.
+- Staleness up to about one renewal plus one refresh plus the digest's age (about 60 s).
+- No switch: yellow appears only under `enforce`, off by default.
+- Open before building the lease part: Java's own lease size cap and whether its revoke path re-encodes leases, against the shell at commit 3920dc36 (the checkout here has no shell); the fixtures show Java's parser ignores unknown fields (`fixtures/node-leases/cases.txt` case 8).
+
+Build order: S-c-i, the short set in the gates and `_nodes/stats` `serverless_copies` (C1); S-c-ii, the lease field, its bound and the digest; S-c-iii, health.
+
 ## Cost
 
 No new S3 request: cluster settings ride the existing poll (one GET a node per interval), index settings ride the descriptor reads already made.
