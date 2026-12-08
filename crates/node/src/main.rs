@@ -33,7 +33,7 @@ fn main() -> std::process::ExitCode {
         }
     };
     for line in oss_node::boot::seams::lines(&config) {
-        println!("opensearch-serverless node: {line}");
+        eprintln!("opensearch-serverless node: {line}");
     }
     println!(
         "opensearch-serverless node {} listening on {}",
