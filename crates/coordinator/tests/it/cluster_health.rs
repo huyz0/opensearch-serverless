@@ -172,7 +172,8 @@ fn counts_add_up_and_per_shard_states_are_optional() {
             shards: 2,
             active: 2,
             dormant: 1,
-            unservable: 0
+            unservable: 0,
+            short: 0
         }
     );
     assert_eq!(
@@ -181,7 +182,8 @@ fn counts_add_up_and_per_shard_states_are_optional() {
             shards: 3,
             active: 3,
             dormant: 2,
-            unservable: 0
+            unservable: 0,
+            short: 0
         }
     );
     assert_eq!(

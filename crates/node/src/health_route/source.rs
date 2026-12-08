@@ -28,6 +28,17 @@ pub trait HealthSource: Send + Sync {
     /// What the heads of `name` say.
     fn index(&self, name: &str) -> IndexInput;
 
+    /// What the heads of `name` say, and how many of its shards writers'
+    /// leases hold short of copies (docs/specs/ebs-settings).
+    fn index_short(&self, name: &str) -> (IndexInput, usize) {
+        (self.index(name), 0)
+    }
+
+    /// How many shards every live writer's lease holds short of copies.
+    fn short_total(&self) -> usize {
+        0
+    }
+
     /// The live nodes' leases, or nothing when the control plane cannot be read.
     fn members(&self) -> Option<Vec<oss_format::NodeLease>>;
 

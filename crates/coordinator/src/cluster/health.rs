@@ -1,17 +1,21 @@
 //! Judging cluster health from what the shard heads say.
 //!
-//! Nothing here relocates or initialises, and there are no replicas, so
-//! yellow is never reported: a shard is `owned` by a node holding its lease,
-//! `dormant` (nobody writes it now; the next write activates it, which is not
-//! a fault) or `unservable` (its head could not be read), and only the last
-//! makes an index red.
+//! Nothing here relocates or initialises, and there are no replicas: a
+//! shard is `owned` by a node holding its lease, `dormant` (nobody writes it
+//! now; the next write activates it, which is not a fault) or `unservable`
+//! (its head could not be read), and only the last makes an index red.
+//! Yellow is a writer holding commits back for want of copies, as its lease
+//! says (docs/specs/ebs-settings): the copies the cluster wants are missing,
+//! stock's meaning; it occurs only under the copy gate's `enforce`.
 
-/// A cluster's or index's status: yellow cannot occur without replicas.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// A cluster's or index's status, worst last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
     /// Nothing is wrong.
     #[default]
     Green,
+    /// Every shard can be served, and some lack the copies wanted.
+    Yellow,
     /// Something could not be read.
     Red,
 }
@@ -22,6 +26,7 @@ impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Green => "green",
+            Self::Yellow => "yellow",
             Self::Red => "red",
         }
     }
@@ -74,6 +79,8 @@ pub struct Counts {
     pub dormant: usize,
     /// Shards whose head could not be read.
     pub unservable: usize,
+    /// Shards a writer holds back short of copies.
+    pub short: usize,
 }
 
 /// One index's health.
@@ -100,6 +107,9 @@ pub struct Health {
     pub dormant_shards: usize,
     /// Shards whose head could not be read.
     pub unservable_shards: usize,
+    /// Shards writers hold back short of copies: of the indices asked
+    /// about, or every writer's without an index.
+    pub short_shards: usize,
     /// The first index asked about that does not exist.
     pub missing: Option<String>,
     /// Each index asked about, in the order asked.
@@ -203,8 +213,8 @@ pub fn refuse(params: &Params<'_>) -> Option<String> {
     {
         return message(
             "wait_for_status must be 'green' or 'yellow'; 'red' is not a state to wait for, and \
-             yellow is never returned here because it means 'replicas are missing' and there are \
-             no replicas -- a caller waiting for yellow is satisfied by green",
+             yellow means a writer holds commits back for want of copies -- a caller waiting for \
+             yellow is satisfied by green",
         );
     }
     if params.wait_for_active_shards.is_some() {
@@ -226,13 +236,36 @@ pub fn refuse(params: &Params<'_>) -> Option<String> {
     None
 }
 
-/// The health from the live node count (`Err` when it could not be read) and
-/// what each index asked about said; `per_shard` keeps each shard's state.
+/// The shards writers hold back short of copies, as their leases say.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Short<'a> {
+    /// Every live writer's count.
+    pub total: usize,
+    /// The count for each index asked about, in the order asked; missing
+    /// entries are 0.
+    pub per_index: &'a [usize],
+}
+
+/// [`compute_with_short`] with nothing short.
 #[must_use]
 pub fn compute(
     nodes: Result<usize, ()>,
     inputs: &[(String, IndexInput)],
     per_shard: bool,
+) -> Health {
+    compute_with_short(nodes, inputs, per_shard, Short::default())
+}
+
+/// The health from the live node count (`Err` when it could not be read) and
+/// what each index asked about said; `per_shard` keeps each shard's state.
+/// A short index, or without an index any short writer, is yellow unless
+/// red; its short shards count as unassigned.
+#[must_use]
+pub fn compute_with_short(
+    nodes: Result<usize, ()>,
+    inputs: &[(String, IndexInput)],
+    per_shard: bool,
+    short: Short<'_>,
 ) -> Health {
     let mut health = Health::default();
     match nodes {
@@ -244,7 +277,11 @@ pub fn compute(
             return health;
         }
     }
-    for (name, input) in inputs {
+    if inputs.is_empty() && short.total > 0 {
+        health.status = Status::Yellow;
+        health.short_shards = short.total;
+    }
+    for (at, (name, input)) in inputs.iter().enumerate() {
         let mut each = IndexHealth::default();
         match input {
             IndexInput::Missing => {
@@ -280,14 +317,19 @@ pub fn compute(
                 }
             }
         }
+        if each.status != Status::Red
+            && let Some(&n) = short.per_index.get(at).filter(|n| **n > 0)
+        {
+            each.counts.short = n;
+            each.status = Status::Yellow;
+        }
+        health.short_shards = health.short_shards.saturating_add(each.counts.short);
         health.active_shards = health.active_shards.saturating_add(each.counts.active);
         health.dormant_shards = health.dormant_shards.saturating_add(each.counts.dormant);
         health.unservable_shards = health
             .unservable_shards
             .saturating_add(each.counts.unservable);
-        if each.status == Status::Red {
-            health.status = Status::Red;
-        }
+        health.status = health.status.max(each.status);
         // ALLOC: one entry for each index asked about.
         health.indices.push((name.clone(), each));
     }
@@ -296,8 +338,8 @@ pub fn compute(
 
 impl Health {
     /// Whether a wait is over: always for a missing index; otherwise when the
-    /// node condition holds and, for a wait on status, the status is green
-    /// (green satisfies a wait for yellow too, as yellow is never reached).
+    /// node condition holds and, for a wait on status, the status is at
+    /// least as good (green satisfies a wait for yellow).
     #[must_use]
     pub fn satisfied(
         &self,
@@ -310,6 +352,10 @@ impl Health {
         if wait_for_nodes.is_some_and(|c| !c.satisfied_by(self.nodes)) {
             return false;
         }
-        wait_for_status.is_none() || self.status == Status::Green
+        match wait_for_status {
+            None => true,
+            Some("yellow") => self.status <= Status::Yellow,
+            Some(_) => self.status == Status::Green,
+        }
     }
 }

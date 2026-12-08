@@ -5,23 +5,18 @@
 //! over) and the refusals' words are `oss_coordinator::cluster::health`'s;
 //! this asks a [`HealthSource`], polls while a wait holds and draws the
 //! answer. The colours mean what that module says: green is every shard
-//! asked about can be served, red is some cannot be, and yellow never occurs.
+//! asked about can be served, red is some cannot be, and yellow is a
+//! writer's lease saying it holds commits back for want of copies.
 
-use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oss_cluster::LeaseClock;
-use oss_cluster::LivenessOracle;
-use oss_cluster::Membership;
-use oss_cluster::heads::ShardHeadStore;
 use oss_coordinator::cat::health::answer;
 use oss_coordinator::cluster::health::{
-    HeadRead, Health, IndexHealth, IndexInput, NodeCondition, Params, ShardState, Status, compute,
-    refuse,
+    Health, IndexHealth, IndexInput, NodeCondition, Params, ShardState, Short, Status,
+    compute_with_short, refuse,
 };
-use oss_meta::DescriptorStore;
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
 
 use crate::route_util::{flag, refuse as error, send_table};
@@ -37,119 +32,11 @@ const DEFAULT_TIMEOUT_MILLIS: u64 = 30_000;
 /// How often a wait reads again.
 const POLL: Duration = Duration::from_millis(200);
 
-/// The most bytes a descriptor read holds.
-const DESCRIPTOR_BUFFER: usize = 1 << 20;
-
+mod short;
 mod source;
+mod store;
 pub use source::{HealthSource, LiveMembers};
-
-/// A [`HealthSource`] over the stores: the node count from the membership's
-/// last refresh (no request), each index from its descriptor and one head
-/// read a shard.
-pub struct StoreHealth {
-    membership: Arc<Membership>,
-    oracle: Arc<LivenessOracle>,
-    heads: ShardHeadStore,
-    descriptors: DescriptorStore,
-    clock: Arc<dyn LeaseClock>,
-}
-
-impl StoreHealth {
-    /// A source over these stores, telling the time by `clock`.
-    pub fn new(
-        membership: Arc<Membership>,
-        oracle: Arc<LivenessOracle>,
-        heads: ShardHeadStore,
-        descriptors: DescriptorStore,
-        clock: Arc<dyn LeaseClock>,
-    ) -> Self {
-        Self {
-            membership,
-            oracle,
-            heads,
-            descriptors,
-            clock,
-        }
-    }
-}
-
-impl HealthSource for StoreHealth {
-    fn nodes(&self) -> Option<usize> {
-        let now = self.clock.now_millis();
-        Some(self.membership.live_count_at(now))
-    }
-
-    fn members(&self) -> Option<Vec<oss_format::NodeLease>> {
-        let now = self.clock.now_millis();
-        Some(
-            self.membership
-                .current()
-                .iter()
-                .filter(|lease| !lease.is_expired_at(now))
-                .cloned()
-                // ALLOC: one lease a live node, bounded by the cluster's nodes.
-                .collect(),
-        )
-    }
-
-    fn visit_members(&self, read: &mut dyn FnMut(LiveMembers<'_>)) -> bool {
-        let now = self.clock.now_millis();
-        self.membership.with_current(|observed, local| {
-            read(LiveMembers {
-                observed: &observed,
-                local,
-                now: Some(now),
-            });
-        });
-        true
-    }
-
-    fn index(&self, name: &str) -> IndexInput {
-        // ALLOC: one descriptor buffer an index asked about.
-        let mut buf = vec![0u8; DESCRIPTOR_BUFFER];
-        let shards = match self.descriptors.get(name, &mut buf) {
-            Ok(Some(record)) => oss_cluster::routing::IndexRouting::live_of(
-                record.number_of_shards,
-                record.unit_layout,
-            ),
-            Ok(None) => return IndexInput::Missing,
-            Err(_) => return IndexInput::Unreadable,
-        };
-        let now = self.clock.now_millis();
-        // Whether each owner whose stamp lapsed is alive, asked once an owner:
-        // an index whose thousand shards one node holds costs one lease
-        // read, not a thousand.
-        // ALLOC: one entry an owner of the index.
-        let mut alive: HashMap<String, bool> = HashMap::new();
-        // ALLOC: one entry a shard of an index asked about.
-        let reads = shards
-            .into_iter()
-            .map(|shard| {
-                let read = match self.heads.read(name, shard) {
-                    Err(_) => HeadRead::Unreadable,
-                    Ok(None) => HeadRead::Unowned,
-                    Ok(Some(head)) => match head.owner_node_id.as_deref() {
-                        None => HeadRead::Unowned,
-                        Some(owner) => HeadRead::Owned {
-                            held: head.is_held_at(now)
-                                || *alive
-                                    .entry(format!(
-                                        "{owner}/{}",
-                                        head.owner_ephemeral_id.as_deref().unwrap_or("")
-                                    ))
-                                    .or_insert_with(|| {
-                                        self.oracle
-                                            .is_live(owner, head.owner_ephemeral_id.as_deref())
-                                    }),
-                        },
-                    },
-                };
-                (shard, read)
-            })
-            .collect();
-        IndexInput::Shards(reads)
-    }
-}
+pub use store::StoreHealth;
 
 /// Serves the health routes over a [`HealthSource`].
 pub struct HealthService {
@@ -177,12 +64,24 @@ impl HealthService {
 
     fn compute(&self, ask: &Ask) -> Health {
         // ALLOC: one entry an index asked about.
-        let inputs: Vec<(String, IndexInput)> = ask
+        let (inputs, per_index): (Vec<(String, IndexInput)>, Vec<usize>) = ask
             .indices
             .iter()
-            .map(|name| (name.clone(), self.source.index(name)))
-            .collect();
-        compute(self.source.nodes().ok_or(()), &inputs, ask.per_shard)
+            .map(|name| {
+                let (input, short) = self.source.index_short(name);
+                ((name.clone(), input), short)
+            })
+            .unzip();
+        let total = if ask.indices.is_empty() {
+            self.source.short_total()
+        } else {
+            0
+        };
+        let short = Short {
+            total,
+            per_index: &per_index,
+        };
+        compute_with_short(self.source.nodes().ok_or(()), &inputs, ask.per_shard, short)
     }
 
     /// Reads until the wait holds or `timeout` passes.
@@ -320,9 +219,12 @@ impl HealthService {
             n = health.nodes
         )?;
         if scoped {
+            // As stock: the copies missing count in the whole, so the
+            // percent falls while shards are short.
             let total = health
                 .active_shards
-                .saturating_add(health.unservable_shards);
+                .saturating_add(health.unservable_shards)
+                .saturating_add(health.short_shards);
             let percent = if total == 0 {
                 100.0
             } else {
@@ -335,21 +237,25 @@ impl HealthService {
                  \"dormant_shards\":{d},\"active_shards_percent_as_number\":{percent:?},\
                  \"active_shards_percent\":\"{percent:.1}%\"",
                 a = health.active_shards,
-                u = health.unservable_shards,
+                u = health.unservable_shards.saturating_add(health.short_shards),
                 d = health.dormant_shards,
             )?;
         } else {
             // Active shards are not counted without an index (that would read
             // every one); these are true without reading any: nothing
             // relocates, initializes or waits for allocation here.
-            out.write_all(
-                b",\"complete\":false,\"relocating_shards\":0,\"initializing_shards\":0,\"unassigned_shards\":0,\
-                  \"delayed_unassigned_shards\":0,\"active_shards_percent_as_number\":100.0,\"active_shards_percent\":\"100.0%\"",
+            write!(
+                out,
+                ",\"complete\":false,\"relocating_shards\":0,\"initializing_shards\":0,\"unassigned_shards\":{},\
+                 \"delayed_unassigned_shards\":0,\"active_shards_percent_as_number\":100.0,\"active_shards_percent\":\"100.0%\"",
+                health.short_shards,
             )?;
         }
-        out.write_all(
-            b",\"number_of_pending_tasks\":0,\"number_of_in_flight_fetch\":0,\"task_max_waiting_in_queue_millis\":0,\
-              \"replication\":\"object-store\",\"yellow_reachable\":false",
+        write!(
+            out,
+            ",\"number_of_pending_tasks\":0,\"number_of_in_flight_fetch\":0,\"task_max_waiting_in_queue_millis\":0,\
+             \"replication\":\"object-store\",\"yellow_reachable\":{}",
+            health.status == Status::Yellow,
         )?;
         if scoped {
             out.write_all(b",\"indices\":{")?;
@@ -376,7 +282,7 @@ fn index(out: &mut Vec<u8>, each: &IndexHealth, per_shard: bool) -> Result<(), R
          \"dormant_shards\":{}",
         each.status.as_str(),
         each.counts.shards,
-        each.counts.unservable,
+        each.counts.unservable.saturating_add(each.counts.short),
         each.counts.dormant,
         a = each.counts.active,
     )?;

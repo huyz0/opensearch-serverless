@@ -153,6 +153,37 @@ fn a_running_writer_follows_the_copy_settings_of_the_cluster_register() {
                 uuids: vec![uuid.clone()],
             })
     });
+    // docs/specs/ebs-settings AC-13: health reads the lease.
+    let health = |path: &str| support::request(addr, "GET", path, None);
+    until(&|| {
+        health("/_cluster/health")
+            .text()
+            .contains(r#""status":"yellow""#)
+    });
+    let all = health("/_cluster/health").text();
+    assert!(all.contains(r#""unassigned_shards":1,"#), "{all}");
+    assert!(all.contains(r#""yellow_reachable":true"#), "{all}");
+    let index = health("/_cluster/health/logs?level=indices").text();
+    assert!(
+        index.contains(r#""logs":{"status":"yellow""#)
+            && index.contains(r#""unassigned_shards":1,"#),
+        "{index}"
+    );
+    assert!(
+        index.contains(r#""active_shards_percent_as_number":50.0"#),
+        "{index}"
+    );
+    let waited = health("/_cluster/health?wait_for_status=green&timeout=300ms");
+    assert_eq!(waited.status, 408, "{}", waited.text());
+    assert_eq!(
+        health("/_cluster/health?wait_for_status=yellow").status,
+        200
+    );
+    assert!(
+        health("/_cat/health?h=status,unassign")
+            .text()
+            .starts_with("yellow 1")
+    );
     // One copy, set in the register, is followed without a restart; the
     // mode stays enforce.
     let set_min = |n: &str| {
@@ -170,6 +201,13 @@ fn a_running_writer_follows_the_copy_settings_of_the_cluster_register() {
     let none = stats();
     assert!(none.contains(r#""short_shards":0,"#), "{none}");
     until(&|| lease_short().is_none());
+    until(&|| {
+        health("/_cluster/health")
+            .text()
+            .contains(r#""status":"green""#)
+    });
+    let index = health("/_cluster/health/logs").text();
+    assert!(index.contains(r#""status":"green""#), "{index}");
     // Two again: still enforcing, a new write is not published.
     set_min("2");
     std::thread::sleep(std::time::Duration::from_millis(500));

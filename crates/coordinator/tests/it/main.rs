@@ -5,6 +5,7 @@ mod bulk_route;
 mod by_query;
 mod cat;
 mod cluster_health;
+mod cluster_health_short;
 mod cluster_settings;
 mod date_histogram_reduce;
 mod fanout;

@@ -15,7 +15,7 @@ Parity plan R7.5, cluster and health REST, first piece: the decisions in the Jav
 - AC-3: when the node count cannot be read the status is red and nothing else is examined; an index that does not exist names itself as `missing` and ends the computation; an index whose descriptor cannot be read is red, and so is the cluster.
 - AC-4: a shard whose head cannot be read is `unservable` (the index and cluster red); a shard with no head, no owner or an owner whose lease no longer holds it is `dormant`; one whose owner holds it is `owned`; dormant and owned shards are both active.
 - AC-5: each index reports its shard count and its active, dormant and unservable counts, and (when asked) each shard's state; the cluster's counts are the indices' sums.
-- AC-6: `satisfied` is true when an index was missing; false when a node condition fails; and with a wait for status (green or yellow) true only when the status is green; with no wait it is true.
+- AC-6: `satisfied` is true when an index was missing; false when a node condition fails; and with a wait for green true only when the status is green, with a wait for yellow when it is green or yellow (yellow: shards short of copies, docs/specs/ebs-settings AC-13); with no wait it is true.
 
 ## Test plan
 
@@ -35,4 +35,4 @@ None: the shell's health has no setting and no measured downside.
 
 ## Risks
 
-Yellow is never reported (there are no replicas), so a wait for yellow is the wait for green, as in the shell.
+Yellow was never reported in the shell (there are no replicas). It is now reported only while a writer holds commits back short of copies under the copy gate's `enforce` (docs/specs/ebs-settings AC-13), so outside that a wait for yellow is the wait for green, as in the shell.
