@@ -8,6 +8,7 @@ pub(crate) mod replicas;
 pub(crate) mod search_admission;
 pub(crate) mod warm;
 pub(crate) mod write_pipeline;
+pub(crate) mod snapshots;
 
 /// Whether this setting text can be emitted unchanged as a JSON integer.
 #[cfg(feature = "writer")]
@@ -67,6 +68,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         search_admission::SETTINGS,
         warm::SETTINGS,
         write_pipeline::SETTINGS,
+        snapshots::SETTINGS,
         crate::ltr_setting::SETTINGS,
         crate::sql_setting::SETTINGS,
         crate::observability_setting::SETTINGS,

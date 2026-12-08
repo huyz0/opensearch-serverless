@@ -983,3 +983,4 @@ tests/server/alerting_cluster_health.rs	new		a CLUSTER_HEALTH input read at run,
 src/settings/search_admission.rs	new		the search queue, slot gate and shard action as cluster settings read at start
 src/settings/warm.rs	new		the warm-copy knobs as cluster settings read at start
 src/settings/write_pipeline.rs	new		the write pipeline depth as a cluster setting read at start
+src/settings/snapshots.rs	new		the snapshot switches, bounds and stock roots as cluster settings read at start
