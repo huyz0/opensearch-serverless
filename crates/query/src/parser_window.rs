@@ -44,7 +44,7 @@ impl Parser {
         }
         for (what, present) in [
             ("ORDER BY", !sel.order.is_empty()),
-            ("LIMIT", sel.limit.is_some() || sel.offset > 0),
+            ("LIMIT", sel.limit.is_some()),
             ("GROUP BY", !sel.group.is_empty() || sel.having.is_some()),
             ("DISTINCT", sel.distinct),
         ] {
@@ -71,18 +71,11 @@ impl Parser {
         if !matches!(at(0), Some(Kind::Word(_))) || at(1) != Some(&Kind::Sym("(")) {
             return false;
         }
-        let mut depth = 0_usize;
-        let mut n = 1;
+        // The arguments are `*`, a path or nothing, so the first `)` closes them.
+        let mut n = 2;
         while let Some(kind) = at(n) {
-            match kind {
-                Kind::Sym("(") => depth = depth.saturating_add(1),
-                Kind::Sym(")") => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return matches!(at(n.saturating_add(1)), Some(Kind::Word(w)) if w.eq_ignore_ascii_case("over"));
-                    }
-                }
-                _ => {}
+            if *kind == Kind::Sym(")") {
+                return matches!(at(n.saturating_add(1)), Some(Kind::Word(w)) if w.eq_ignore_ascii_case("over"));
             }
             n = n.saturating_add(1);
         }
