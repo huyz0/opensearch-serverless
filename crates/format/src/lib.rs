@@ -54,6 +54,7 @@ mod key_owner;
 mod keys;
 mod knn_model;
 mod location;
+mod log_ensemble;
 mod manifest;
 mod members;
 mod monitor_index;
@@ -143,6 +144,12 @@ pub use knn_model::{
     PQ_ENTRIES, encode as encode_model, parse as parse_model,
 };
 pub use location::{FileLocation, NODE_PACK_PREFIX};
+pub use log_ensemble::{
+    EnsembleEpoch, EnsembleFragment, EnsembleReplica, EnsembleState, LogEnsemble,
+    MAX_ENSEMBLE_BYTES, MAX_ENSEMBLE_EPOCHS, MAX_ENSEMBLE_NUMBER, MAX_EPOCH_FRAGMENTS,
+    MAX_FRAGMENT_REPLICAS, check_log_ensemble, decode_log_ensemble, encode_log_ensemble,
+    log_ensemble_key,
+};
 pub use manifest::{
     CommitManifest, ManifestEntry, ManifestFile, encode as encode_manifest,
     encode_with_digest as encode_manifest_with_digest,

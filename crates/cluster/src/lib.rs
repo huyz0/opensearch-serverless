@@ -28,6 +28,7 @@ pub use lease::early_revoke;
 pub mod copies;
 pub mod heads;
 pub mod holdings;
+pub mod log_ensemble;
 pub mod pins;
 pub mod placement;
 pub mod provider;

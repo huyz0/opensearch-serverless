@@ -1,0 +1,219 @@
+# Quorum write log: the writer side
+
+Status: slice 2 of [ADR 0901](../../adr/0901-quorum-write-log-for-ebs-indices.md). Decided on 2026-12-08 after two design reviews; see Review. Both reviews accepted the shape with changes, and their blocking changes did not conflict, so they are folded in below and no tie-break was needed. The replica side is [ebs-quorum-log](../ebs-quorum-log/SPEC.md) (slice 1, done). Creating an `ebs` index still answers 501, so nothing here runs for a user's index until ADR 0900's other conditions are met.
+
+## Problem
+
+A writer node must log the records of its `ebs` shards to a quorum log. The log is held by the writer and by two peers in the two other AZs. A write is acknowledged once the writer's own copy and one peer's copy are synced. Hybrid shards keep the S3 log, unchanged byte for byte and cost for cost. The epochs and fragments of the quorum log live in an ensemble register over the `StateStore` plug, so a successor (slice 3) can find, seal and replay the log.
+
+## What already exists
+
+- `NodeLogCommitter` (`crates/writer/src/log/committer/`):
+  - group commit across every shard of a node, one window per blob, one blob in flight;
+  - a failed append ends the epoch;
+  - epochs are recorded in the node lease (`EpochLease`) before they are used;
+  - admission per (epoch, term), trim tracking (`on_published`), split pins, `enqueue`.
+  - Some members only make sense for S3. `own_reader` and `held_runs` read the S3 log. The keeper turns `take_complete` and `positions` into lease entries and S3 deletes. `expire_pins` runs from the keeper. Hedging is S3 only.
+- `oss_quorum_log::QuorumReplica` provides `append_run`, `recover_run`, `seal`, `read`, `read_live` (own copy only) and `incarnation`. `oss-node` serves it on a lane and opens it at boot, in the background, when `serverless.wal.node_log.quorum.replica.enabled` is set.
+- `StateStore`: CAS registers; every `Err` is ambiguous.
+
+## Decisions
+
+### W1. The seam: a backend inside `NodeLogCommitter`, with a typed outcome
+
+- The committer keeps its windows, admission, trim tracking and API.
+- Opening an epoch and appending a window go through a private `Backend`:
+  - `S3 { store, lease }`, today's calls;
+  - `Quorum(QuorumLog)`.
+- The append returns `Outcome`. The shared code in `write.rs` maps each outcome as follows:
+
+| Outcome | `track` | `next` | Epoch | Window |
+|---|---|---|---|---|
+| `Landed` | yes | + 1 | kept | lands |
+| `NotLanded { end }` (S3 `Taken`) | no | unchanged | ends | `Fenced` |
+| `Unknown { end: true }` | yes | unchanged | ends | `Store` |
+| `Unknown { end: false }` (quorum only) | yes | + 1 | kept | fails, entry stays pending |
+
+- The S3 arm maps its results exactly to today's behaviour. The existing committer suite passes unchanged (AC-7).
+- A node has a second committer only when the quorum log is on. Each shard goes to exactly one committer. One function, `committer_for(shard)`, decides by the index's storage mode, which is final. `on_published` and every other position-carrying call go through that function, so a quorum position can never reach the S3 committer.
+- Quorum-only rules:
+  - **Positions.** `positions()` and `take_complete()` on the quorum instance return nothing. It is never given to `LeaseKeeper`, so its epoch numbers, which collide with S3 epochs, never reach the lease or an S3 delete.
+  - **Reads and pins.** `own_reader`, `held_runs` and pins return `Unsupported`.
+  - **No splits or takeovers.** Splits of `ebs` shards are refused in slice 2. Acquiring or opening an `ebs` shard whose head names writers is also refused (fail closed until slice 3 seals and replays).
+  - **Hedging** is a no-op.
+
+### W2. Quorum outcomes and refusals
+
+- **Landed.** The writer's own copy and at least one peer hold the entry synced and contiguous. Once that holds, the entry is acked even if the other peer then answers `Fenced`.
+- **Fenced.** A replica answers `Fenced` or `Mismatch` before a quorum formed.
+  - The window may already be on the own copy and one peer, and so may fall inside a later seal's `L`. It is `Unknown { end: true }`: tracked, never reported as not written.
+- **Refusals from a peer:**
+  - transient (the peer is skipped for this window and resent later): `Full`, `Off`, `Starting`, `Broken`, a transport failure;
+  - lost to this fragment (the peer stops counting for the rest of the epoch, and a stat counts it): `WrongIncarnation`, `BelowStart`, and `Gap { None }` on a peer that already acked entries.
+- **Refusals from the own copy:**
+  - `Invalid` and `TooLarge` end the epoch. They cannot happen for a correct writer: the frame length is checked after encoding, before any send, and fails `Encode` without using the ordinal.
+  - Any refusal of the own copy ends the epoch.
+- **Unknown.** No quorum within `ack_timeout`, and nothing above ended the epoch: `Unknown { end: false }`.
+  - The entry stays pending.
+  - Its bytes are read back from the own journal (`read_live`), never kept in memory.
+  - It is resent with identical bytes ahead of later entries.
+  - After `max_unknown` (default 8) unknown windows in a row the epoch ends.
+- **An ended epoch makes the quorum committer terminal in slice 2.** Every later `ebs` window fails `Lease("quorum epoch ended")`, and a stat counts it. There is no reopen until slice 3 brings close-then-reopen (ADR 0901 Q6 opens e+1 only after e is closed). So a broken own replica cannot burn one register CAS and one epoch per window.
+
+### W3. One append in flight first, pipelining after
+
+- Slice 2 runs the quorum backend with one append in flight.
+- The ADR Q5 keys are named now so the later sub-slice does not rename them, all dynamic:
+  - `serverless.wal.node_log.quorum.window_millis` (floor, default 2);
+  - `.max_window_millis` (default 50);
+  - `.max_in_flight` (default 1 until pipelining lands).
+- They are read at each register poll and applied through an atomic config in the committer.
+- Pipelining keeps at most one call in flight per replica: per-replica run queues, never concurrent calls to one replica. Slice 2 is complete only when pipelining has landed and been measured.
+
+### W4. The ensemble register
+
+Key `<base>/cluster/log-ensembles/<node>`. The codec is `oss_format::log_ensemble`; the wrapper is `oss_cluster::log_ensemble::Ensembles`. The value:
+
+```
+log-ensemble 1
+floor <epoch>
+epoch <epoch> <opener> open
+epoch <epoch> <opener> closed <L|->
+frag <epoch> <first> <node>=<incarnation hex> <node>=<incarnation hex> <node>=<incarnation hex>
+```
+
+- **`opener`** is a random 16-byte nonce of the opening attempt, one per attempt.
+  - It is how a process recognises its own epoch.
+  - It tells whether an open whose call returned `Err` landed: the re-read shows this nonce.
+  - A process never writes an epoch at a number an earlier attempt used.
+- **`floor`** is the highest epoch that was opened or sealed. Every open takes `floor + 1` and raises the floor to it.
+- **Bounds:** 64 epochs, 8 fragments per epoch, 3 replicas per fragment. The value stays under 64 KiB and under `max_value()`.
+- **Operations:**
+  - `read`;
+  - `open(nonce, fragment)` uses `create` when the register is absent, else a swap on the generation just read;
+  - `close(epoch, L)`.
+- **Errors:**
+  - A conflict is reported. The caller re-reads and computes a fresh open from the new value; it never re-applies the old one over the new value.
+  - An `Err` re-reads too. The open landed only if the re-read shows its nonce. Otherwise it did not land yet, and a late landing is handled as below.
+- **An `open` epoch whose nonce this process never wrote to.** That covers a late landing of its own failed attempt, or an epoch the previous process opened but never appended to.
+  - If the nonce is one of this process's own failed attempts, it never sent a frame there. It CASes that epoch `closed -` and continues.
+  - If it belongs to the previous process, its log may hold acked entries. Closing it is seal-and-recover, which is slice 3. Until then the quorum committer refuses to open (`Lease("previous quorum epoch not closed")`), a stat counts it, and the gap is documented.
+- No read on the write path. The register is read once at the first epoch, then once after each CAS conflict or `Err`.
+
+### W5. Opening an epoch
+
+1. Refuse while the node's replica slot is not `Open`, since the own copy needs it. Back off from 1 s to 60 s.
+2. Read the register and apply W4's rules.
+3. Pick peers by rendezvous (`murmur3(["quorum-log", node, candidate])`) over live leases that advertise an open replica.
+   - Leases gain a `quorum` flag, written only by nodes whose replica slot is `Open`. It is absent otherwise, so hybrid lease bytes are unchanged.
+   - A candidate needs a zone other than the writer's.
+   - The pick is the best candidate in each of the two best-scoring other zones.
+   - The epoch does not open if the writer has no zone or fewer than two other zones exist.
+4. Ask each peer for its `incarnation`.
+   - A refusal or failure moves on to the next candidate in that zone, then the next zone, with at most 8 asks.
+   - A refusing peer is remembered for 60 s.
+5. CAS `open` with fragment `(first 0, [writer, p1, p2])`, with incarnations. Admission then runs as today.
+
+Quorum epochs are the register's own counter, unrelated to S3 epochs. The lease's epoch list and the lease janitor never see them.
+
+### W6. The append
+
+- **The frame** is today's node-log window blob (`node_log_format::encode`), so replay decodes one format. The encoded length is checked against `MAX_FRAME` (W2).
+- **The own copy:**
+  - `append_run` in process, on the flushing thread, while peer sends run on their own threads.
+  - Peers go through the `LogPeer` seam: `append_run(run) -> Result<RunAnswer, PeerError>` and `incarnation()`.
+  - The wait on the own copy is bounded by `ack_timeout`. A stalled own fsync makes the window unknown, and later windows queue behind it.
+- **Per replica**, the writer keeps `through`: the highest ordinal that replica answered synced. A peer's `Gap { last }` sets `through = last`, capped at the highest ordinal sent to it.
+- **A run** goes from `through + 1` to the new entry, in sequential chunks within `MAX_RUN_ENTRIES` and `MAX_RUN_BYTES`, with at most one call outstanding per peer. A peer with a call still outstanding is skipped for the window.
+  - Older entries are read with `read_live`.
+  - A peer more than `lag_entries` (default 4096) behind gets catch-up chunks oldest first, without the new entry. It counts toward quorum again once it reaches the tip, so it rejoins without slice 4.
+- **LAC** is the highest ordinal held synced by the own copy and by at least one peer, that is, min(own `through`, best peer `through`).
+- **Each run carries:**
+  - `lac = min(LAC, first − 1)` (absent when `first` is 0);
+  - `trim = min(trim_point, lac + 1)`.
+  - This keeps the replica's `Invalid` rule for catch-up runs.
+- **The trim point** is the committer's own. `on_published` for an `ebs` shard is driven by the same publish as today: the register swap after copies. In slice 2 that is the hybrid publish, since S3 still holds the commit. The trim point never passes a pending entry: an unknown entry is tracked at its ordinal before `next` moves.
+- **`ack_timeout_millis`** defaults to 2000. It is longer than the committer driver's 1 s patience. That is harmless: a waiter that times out drives the same window and waits on the flusher.
+
+### W7. Wiring
+
+- **Settings** (persisted):
+  - `serverless.wal.node_log.quorum.enabled`, static, default false;
+  - `ack_timeout_millis`, `max_unknown`, `lag_entries` and the W3 keys, dynamic.
+- **When the second committer exists.** It is built at boot when the setting is on and the node is a writer with the replica enabled. Its own copy is the replica slot's `QuorumReplica`, once the slot is `Open`; until then opens refuse (W5.1). With the setting off: no register read, no `LogPeer`, no quorum thread, the lease unchanged, and S3 committer request counts identical (AC-9).
+- **Dependencies.** `oss-writer` depends on `oss-quorum-log`. Peer choice gets a `Peers` seam (live candidates with zone and quorum flag), so the backend does not read leases itself.
+- **Routing.** The node writer role routes by `committer_for(shard)` (W1). The quorum committer has its own renewal hook that only expires pins; it has none in slice 2.
+- **Stats** under `serverless_quorum_log.writer`: epochs opened, opens refused (by reason), appends, entries, resent entries, unknown windows, ended epochs, terminal, peers lost, peers skipped, acks by peer.
+- **Re-deferred from slice 1b: refusing appends from a sender that is not the writer, or from a draining node.** The replica's floor and incarnation checks already refuse a deposed writer. Refusing a node that is draining needs the drain wiring for `ebs` holders, which is the EBS-only repair slice.
+- **The head's `writers` entry naming the log class** (ADR 0901 Q1) is deferred to slice 3, which is its first reader. Slice 2 refuses `ebs` takeovers (W1).
+
+### W8. Sub-slices
+
+- **2a register.** The codec and `Ensembles` (read, open with nonce, close, conflict and `Err` re-reads, bounds), on `MemState` with injected ambiguous errors and late landings.
+- **2b seam.** `Backend` and `Outcome` in the committer with only the S3 arm. The existing suite is unchanged, plus a test of the outcome table.
+- **2c quorum backend.** `oss_writer::log::quorum` (modules: `pick`, `open`, `send`, `replicas`, `stats`) over `LogPeer` and `Peers`, with three replicas on temporary directories and fault-injecting peers. This starts the deterministic simulation harness ADR 0901 asks for.
+- **2d committer on the quorum backend.** The quorum arm, `committer_for`, the refusals of `Unsupported`, splits and takeovers. AC-3 to AC-5 are tested at committer level with in-process peers.
+- **2e wiring.** Transport `LogPeer` in `oss-node`, the lease `quorum` flag, settings, boot, routing, stats, and the booted test (AC-8, AC-9).
+- **2f pipelining.** Per-replica queues and the in-flight cap above 1, measured against 2e.
+
+## Acceptance criteria
+
+- AC-1: the register codec round-trips every field. It refuses unknown versions, bad numbers, more than 64 epochs, 8 fragments per epoch or 3 replicas per fragment, and a value past its bound.
+- AC-2: `open` creates an absent register or swaps on the read generation. It raises the floor to `floor + 1` and adds the epoch `open` with its nonce and fragment. A conflict re-reads and computes afresh. An `Err` counts as landed only when the re-read shows the nonce. A late-landing own attempt is closed `-`. A previous process's open epoch refuses opens.
+- AC-3: a quorum append acks only once the own copy and at least one peer hold the entry synced. With both peers down it fails as unknown within the ack timeout, the epoch stays open, and the entry is tracked.
+- AC-4: after an unknown window, the next run resends the pending entry with identical bytes, read from the journal, at the same ordinal, before the new entry. That holds across a reopen of the own replica, and catch-up chunks also hold it. No ordinal is ever sent with two different byte strings.
+- AC-5: a peer answering `Fenced` or `Mismatch` before quorum ends the epoch with the window tracked. The committer then turns terminal: later `ebs` windows fail without a register write. So does `max_unknown` unknown windows in a row.
+- AC-6: peers are one in each of two other zones, chosen among leases with the quorum flag. With no own zone, or fewer than three zones, the epoch does not open and nothing is appended.
+- AC-7: the S3 committer is built and behaves as before: the existing committer and keeper suites pass unchanged.
+- AC-8: booted, with three nodes in three zones and the quorum log on:
+  - a bulk to a seeded `ebs` index is acked;
+  - its frames are on the writer's replica and on at least one peer's;
+  - the S3 log holds no blob for it;
+  - with one peer stopped, writes still ack;
+  - with both stopped, they fail;
+  - no takeover of the `ebs` shard runs.
+- AC-9: with the quorum log off, a node makes no register read and no incarnation call. It has no second committer and no quorum thread, its lease bytes are unchanged, and the metered request counts of a hybrid bulk are identical.
+- AC-10: a catch-up run to a lagging peer carries `lac < first` and `trim <= lac + 1`, and is accepted. A peer further behind than `lag_entries` catches up and counts again.
+- AC-11: the trim sent never exceeds the lowest unpublished or retained ordinal of the epoch.
+
+## Review
+
+Two independent design reviews, each briefed with the draft and the code, not with a conclusion. Both accepted W1 (a), W3 and the core of W2. They agreed on these blocking changes, all adopted:
+
+- the append returns a typed outcome, mapped by shared code;
+- a quorum `Fenced` or `Mismatch` is tracked as possibly landed;
+- an unknown window tracks its shards and advances `next`;
+- `lac` and `trim` are clamped per run (the replica refused catch-up runs);
+- runs are split into chunks, with a catch-up path for a lagging peer;
+- an opener nonce on each epoch line, `create` on an absent register, and a fresh computation after a conflict (the draft wedged on a stale generation);
+- the quorum committer never reaches `LeaseKeeper` or S3 deletes, and `own_reader`, pins and splits fail closed;
+- epoch churn is bounded;
+- the frame length is checked after encoding.
+
+Raised by one review alone, also adopted:
+
+- review A: an ended epoch makes the committer terminal until slice 3, which subsumes B's backoff of opens on a broken own replica;
+- review A: candidates come only from leases advertising an open replica;
+- review A: the ADR Q5 keys are named now, and 2c is split (here 2d and 2e);
+- review B: the refusal table;
+- review B: `ebs` acquire, reopen and takeover fail closed in slice 2;
+- review B: the seam refactor is its own sub-slice before any quorum code;
+- review B: the 1b deferral is answered;
+- review B: the trim rule is stated;
+- review B: the LAC formula is stated.
+
+Not adopted: nothing. Both reviews asked for AC-9 to be measured with the request meter, and it is.
+
+### Code reviews of 2a
+
+Two code reviews, both "fix first"; every finding adopted:
+
+- A conflict naming no generation (a store retry after a lost answer) is ambiguous like an `Err` and decided by the nonce.
+- An unseen write from a register that has since moved is a conflict, not "may land": it can never land.
+- `open` refuses a nonce already in the register. `close` names the epoch's opener as well as its number.
+- A node named twice in a fragment is refused, since it would make a one-node quorum.
+- Decoding is strict, so a value has one spelling: `\n` after every line, no leading zeros. The fragment bound is checked while reading.
+- `check_log_ensemble` is exported, so the wrapper tells a bad value (`Corrupt`) from a value that is too long (`Full`).
+- A stored value past the read buffer is `Corrupt`, not a transient store error.
+- New tests cover the exhausted floor, failed and stale closes, and the decode byte bound.
+- The register is documented as never deleted.
