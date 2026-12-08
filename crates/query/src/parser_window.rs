@@ -6,6 +6,9 @@ use crate::error::Error;
 use crate::lexer::Kind;
 use crate::parser::Parser;
 
+/// The most indices a `FROM a, b, ...` may name.
+pub(crate) const MAX_TABLES: usize = 16;
+
 const AGGS: [&str; 5] = ["count", "sum", "avg", "min", "max"];
 
 impl Parser {
@@ -26,6 +29,35 @@ impl Parser {
             }
         }
         Ok((items, windows))
+    }
+
+    /// The names of `FROM a, b, c`: one search over them all, so no table alias, and at most
+    /// `MAX_TABLES` names (an alias covers more).
+    pub(crate) fn more_tables(
+        &mut self,
+        first: String,
+        aliased: bool,
+    ) -> Result<Vec<String>, Error> {
+        if aliased {
+            return Err(Error::unsupported(
+                "a table alias with several tables in FROM is not supported",
+            ));
+        }
+        let mut from = vec![first];
+        while self.eat_sym(",") {
+            from.push(self.table()?);
+            if self.alias()?.is_some() {
+                return Err(Error::unsupported(
+                    "a table alias with several tables in FROM is not supported",
+                ));
+            }
+            if from.len() > MAX_TABLES {
+                return Err(Error::unsupported(format!(
+                    "FROM names at most {MAX_TABLES} indices; use an alias for more"
+                )));
+            }
+        }
+        Ok(from)
     }
 
     /// What a select with window functions may also hold; its fields lose the table alias.
