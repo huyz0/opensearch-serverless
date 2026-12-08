@@ -146,6 +146,7 @@ pub(super) fn security(
         crate::security_audit::Audit::for_node(config.security_audit.clone())
     }
     .map_err(AssembleError::Security)?;
+    let _ = config.write_audit.set(Arc::clone(&audit));
     let router = crate::security_route::audit_routes(router, &service, &audit)
         .map_err(AssembleError::Route)?;
     let router = crate::security_route::reload_routes(router, &service, &state, (&certs, &audit))
