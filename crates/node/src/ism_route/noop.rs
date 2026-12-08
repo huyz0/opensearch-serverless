@@ -4,7 +4,7 @@
 use serde_json::{Map, Value};
 
 /// The actions accepted as skipped while `serverless.ism.actions.accept_noop` is on.
-pub(super) const ACTIONS: &[&str] = &["force_merge", "index_priority"];
+pub(super) const ACTIONS: &[&str] = &["force_merge", "index_priority", "allocation"];
 
 /// Whether `name` is an action accepted as skipped, with the setting on.
 pub(super) fn accepts(name: &str) -> bool {
@@ -17,6 +17,9 @@ pub(super) fn accepts(name: &str) -> bool {
 ///
 /// A key the action does not have, or a value that is not a whole number in range.
 pub(super) fn check(name: &str, body: &Map<String, Value>) -> Result<(), String> {
+    if name == "allocation" {
+        return allocation(body);
+    }
     let (key, floor) = match name {
         "force_merge" => ("max_num_segments", 1),
         _ => ("priority", 0),
@@ -30,6 +33,32 @@ pub(super) fn check(name: &str, body: &Map<String, Value>) -> Result<(), String>
         )),
         None => Err(format!("{name} needs a [{key}]")),
         Some(_) => Ok(()),
+    }
+}
+
+/// An allocation action as the plugin parses it: `require`, `include` and `exclude` maps (at
+/// least one not empty) and a boolean `wait_for`; there is no node placement here to change.
+fn allocation(body: &Map<String, Value>) -> Result<(), String> {
+    let mut any = false;
+    for (key, value) in body {
+        match (key.as_str(), value) {
+            ("require" | "include" | "exclude", Value::Object(m)) => any |= !m.is_empty(),
+            ("require" | "include" | "exclude", _) => {
+                return Err(format!("[{key}] of allocation must be an object"));
+            }
+            ("wait_for", Value::Bool(_)) => {}
+            ("wait_for", other) => {
+                return Err(format!(
+                    "Failed to parse value [{other}] as only [true] or [false] are allowed."
+                ));
+            }
+            _ => return Err(format!("Invalid field: [{key}] found in AllocationAction.")),
+        }
+    }
+    if any {
+        Ok(())
+    } else {
+        Err("At least one allocation parameter need to be specified.".to_owned())
     }
 }
 
@@ -53,6 +82,8 @@ mod tests {
         for good in [
             r#"{"force_merge":{"max_num_segments":1}}"#,
             r#"{"index_priority":{"priority":50}}"#,
+            r#"{"allocation":{"require":{"box":"hot"}}}"#,
+            r#"{"allocation":{"include":{"a":"b"},"exclude":{"c":1},"wait_for":true}}"#,
         ] {
             assert!(checked("p", &put(good), 0).is_ok(), "{good}");
         }
@@ -68,6 +99,15 @@ mod tests {
             (r#"{"force_merge":{}}"#, "needs"),
             (r#"{"force_merge":{"max_num_segments":1,"x":1}}"#, "no [x]"),
             (r#"{"index_priority":{"priority":-1}}"#, "priority"),
+            (r#"{"allocation":{}}"#, "At least one allocation"),
+            (r#"{"allocation":{"wait_for":true}}"#, "At least one"),
+            (r#"{"allocation":{"require":{}}}"#, "At least one"),
+            (
+                r#"{"allocation":{"require":{"a":"b"},"wait_for":"x"}}"#,
+                "only [true] or [false]",
+            ),
+            (r#"{"allocation":{"require":"a"}}"#, "must be an object"),
+            (r#"{"allocation":{"foo":{}}}"#, "Invalid field: [foo]"),
             (r#"{"close":{}}"#, "close"),
             (r#"{"open":{}}"#, "open"),
         ] {
@@ -78,6 +118,7 @@ mod tests {
         for name in [
             r#"{"force_merge":{"max_num_segments":1}}"#,
             r#"{"index_priority":{"priority":1}}"#,
+            r#"{"allocation":{"require":{"a":"b"}}}"#,
         ] {
             let err = checked("p", &put(name), 0).unwrap_err();
             assert!(err.contains("is not supported"), "{err}");
