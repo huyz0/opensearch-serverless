@@ -24,7 +24,7 @@ fn shard<'d>(dir: &'d ByteBuffersDirectory, grouping: Option<&str>) -> Shard<'d>
     let mapping = Mapping::parse(MAPPING).expect("mapping");
     let s = Shard::new(dir, w, mapping, 1, Box::new(|| 0)).expect("shard");
     match grouping {
-        Some(field) => s.with_context_aware(Some(field)),
+        Some(field) => s.with_context_aware(Some(field), 128),
         None => s,
     }
 }
@@ -88,7 +88,7 @@ fn enabled_without_a_grouping_field_every_document_takes_the_default_partition()
     let mapping = Mapping::parse(MAPPING).expect("mapping");
     let mut s = Shard::new(&dir, w, mapping, 1, Box::new(|| 0))
         .expect("shard")
-        .with_context_aware(None);
+        .with_context_aware(None, 128);
     for (i, t) in ["a", "b", "a"].into_iter().enumerate() {
         write(&mut s, &format!("d{i}"), t);
     }
@@ -120,7 +120,9 @@ fn live(dir: &ByteBuffersDirectory) -> i32 {
                 .open(&format!("{}.si", sci.segment_name))
                 .expect("segment info");
             let si = segment_info::parse(&file, &sci.segment_id).expect("parse");
-            si.doc_count - sci.del_count - sci.soft_del_count
+            si.doc_count
+                .saturating_sub(sci.del_count)
+                .saturating_sub(sci.soft_del_count)
         })
         .sum()
 }
@@ -157,4 +159,30 @@ fn a_delete_takes_the_default_partition_and_removes_the_document() {
         seen,
         [Some("-2".into()), Some("a".into()), Some("b".into())]
     );
+}
+
+// AC-7: a partition past the bound is refused, the buffered documents are
+// untouched, and the next refresh lets it in.
+#[test]
+fn a_partition_past_the_bound_is_refused_until_the_next_refresh() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir, Some("tenant")).with_context_aware(Some("tenant"), 2);
+    write(&mut s, "d0", "a");
+    write(&mut s, "d1", "b");
+    write(&mut s, "d2", "a");
+    let refused = s
+        .index("d3", br#"{"tenant":"c","n":1}"#, false, &Expect::default())
+        .expect_err("a third partition is refused");
+    match refused {
+        oss_writer::index::Refused::Mapping(e) => {
+            assert_eq!(e.ty, "circuit_breaking_exception");
+            assert!(e.reason.contains("max_partitions"));
+        }
+        other => panic!("{other:?}"),
+    }
+    s.refresh().expect("refresh");
+    assert_eq!(live(&dir), 3);
+    write(&mut s, "d3", "c");
+    s.refresh().expect("refresh");
+    assert_eq!(live(&dir), 4);
 }

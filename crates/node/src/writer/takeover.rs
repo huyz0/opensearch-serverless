@@ -62,7 +62,7 @@ pub(super) struct Opening<'a> {
     /// How long an in-memory delete version survives.
     pub(super) gc_deletes: Option<u64>,
     /// Its `index.context_aware.enabled`.
-    pub(super) context_aware: bool,
+    pub(super) context_aware: Option<usize>,
 }
 
 /// Puts a set of modules back to live writes when a replay ends, however it
@@ -110,7 +110,7 @@ impl WriterRole {
                 unmapped_as_text: false,
                 format: Default::default(),
                 gc_deletes: Some(oss_writer::index::GC_DELETES_MILLIS),
-                context_aware: false,
+                context_aware: None,
             },
             |_| Ok(()),
             |_| Ok(None),

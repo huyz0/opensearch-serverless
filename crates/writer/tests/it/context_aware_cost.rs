@@ -31,7 +31,7 @@ fn run(label: &str, aware: bool, partitions: usize) {
     .expect("mapping");
     let s = Shard::new(&dir, w, mapping, 1, Box::new(|| 0)).expect("shard");
     let mut s = if aware {
-        s.with_context_aware(Some("tenant"))
+        s.with_context_aware(Some("tenant"), 128)
     } else {
         s
     };

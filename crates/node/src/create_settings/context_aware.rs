@@ -5,6 +5,10 @@
 /// (final once the index exists; read when a shard opens).
 pub(crate) const CONTEXT_AWARE: &str = "index.context_aware.enabled";
 
+/// `index.context_aware.max_partitions`: the most distinct partitions a shard
+/// takes between refreshes (a document of one more is refused, 429).
+pub(crate) const MAX_PARTITIONS: &str = "index.context_aware.max_partitions";
+
 /// Whether a create's checked settings turn the setting on.
 pub(crate) fn context_aware_of(read: &[(String, String)]) -> bool {
     read.iter().any(|(k, v)| k == CONTEXT_AWARE && v == "true")
@@ -31,6 +35,13 @@ mod tests {
         }
         assert!(checked(&given(&[(CONTEXT_AWARE, "yes")]), 1, false, false).is_err());
         assert!(is_known(CONTEXT_AWARE) && is_static(CONTEXT_AWARE));
+        assert!(is_known(MAX_PARTITIONS) && is_static(MAX_PARTITIONS));
+        for ok in ["1", "128"] {
+            assert!(checked(&given(&[(MAX_PARTITIONS, ok)]), 1, false, false).is_ok());
+        }
+        for bad in ["0", "-1", "many"] {
+            assert!(checked(&given(&[(MAX_PARTITIONS, bad)]), 1, false, false).is_err());
+        }
         let kept = |v: &str| checked(&given(&[(CONTEXT_AWARE, v)]), 1, false, false).unwrap();
         assert!(context_aware_of(&kept("true")));
         assert!(!context_aware_of(&kept("false")));

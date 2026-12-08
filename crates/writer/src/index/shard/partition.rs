@@ -4,6 +4,7 @@
 use lucene_index::index_writer::SegmentPartitioning;
 
 use super::{Refused, Shard};
+use crate::mapping::MappingError;
 use crate::mapping::json::{Json, parse};
 
 /// The grouping field's value in `source` as the partition name, or `None`
@@ -40,12 +41,15 @@ impl Shard<'_> {
     /// Keeps each segment to one partition (`index.context_aware.enabled`):
     /// the segments record their partition as stock's context-aware
     /// segments do. The partition is the value of `field` in a document;
-    /// with no field every document takes the default partition.
+    /// with no field every document takes the default partition. A document
+    /// of a partition past `max_partitions` named since the last refresh is
+    /// refused (the default partition, a delete's tombstone, never is).
     #[must_use]
-    pub fn with_context_aware(mut self, field: Option<&str>) -> Self {
+    pub fn with_context_aware(mut self, field: Option<&str>, max_partitions: usize) -> Self {
         self.writer
             .set_segment_partitioning(Some(SegmentPartitioning::opensearch()));
         self.context_aware = true;
+        self.max_partitions = max_partitions;
         // ALLOC: one field name a shard, for its lifetime.
         self.grouping = field.map(str::to_owned);
         self
@@ -63,6 +67,21 @@ impl Shard<'_> {
             .as_deref()
             .zip(source)
             .and_then(|(field, s)| partition_of(field, s));
+        if let Some(p) = &partition
+            && !self.partitions.contains(p)
+        {
+            if self.partitions.len() >= self.max_partitions {
+                return Err(Refused::Mapping(MappingError::of_kind(
+                    "circuit_breaking_exception",
+                    &format!(
+                        "[index.context_aware.max_partitions] of [{}] is reached: the shard takes no more partitions until its next refresh",
+                        self.max_partitions
+                    ),
+                )));
+            }
+            // ALLOC: one name a partition, at most `max_partitions` a refresh.
+            self.partitions.insert(p.clone());
+        }
         self.writer
             .set_buffer_partition(partition.as_deref())
             .map_err(|e| Self::engine(&e))

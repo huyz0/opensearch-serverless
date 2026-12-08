@@ -68,7 +68,7 @@ impl ShardSlot {
             bool,
             oss_writer::index::knn::WriterFormat,
             Option<u64>,
-            bool,
+            Option<usize>,
         ),
         (modules, models): (
             Option<&dyn super::takeover::PinnedModules>,
@@ -91,8 +91,8 @@ impl ShardSlot {
             let grouping = mapping.context_aware_grouping().map(str::to_owned);
             Shard::new(dir, w, mapping, term, Box::new(clock)).map(|s| {
                 let mut s = s.with_derived_source(derived).with_gc_deletes(gc_deletes);
-                if context_aware {
-                    s = s.with_context_aware(grouping.as_deref());
+                if let Some(max) = context_aware {
+                    s = s.with_context_aware(grouping.as_deref(), max);
                 }
                 if !format.index_knn {
                     s = s.with_exact_knn();

@@ -9,7 +9,7 @@ pub(crate) use oss_format::{ROUTING_SHARDS, SHARED_ROUTING_SHARDS};
 
 mod context_aware;
 use crate::time_value::time_millis;
-pub(crate) use context_aware::{CONTEXT_AWARE, context_aware_of};
+pub(crate) use context_aware::{CONTEXT_AWARE, MAX_PARTITIONS, context_aware_of};
 
 /// `index.refresh_interval`: how long a write may wait to be published.
 pub(crate) const REFRESH_INTERVAL: &str = "index.refresh_interval";
@@ -54,8 +54,9 @@ pub(crate) use oss_doc::mapping::limits::{
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 15] = [
+const READ: [&str; 16] = [
     CONTEXT_AWARE,
+    MAX_PARTITIONS,
     MAX_RESULT_WINDOW,
     TOTAL_FIELDS_LIMIT,
     DEPTH_LIMIT,
@@ -102,6 +103,7 @@ pub(crate) fn is_static(key: &str) -> bool {
             | DEPTH_LIMIT
             | NESTED_FIELDS_LIMIT
             | CONTEXT_AWARE
+            | MAX_PARTITIONS
             | "index.codec"
             | "index.queries.cache.enabled"
             | "index.shard.check_on_startup"
@@ -187,6 +189,11 @@ pub(crate) fn checked(
                     return Err(bad(format!(
                         "{key} [{routing}] must be a multiple of the number of shards [{shards}]"
                     )));
+                }
+            }
+            MAX_PARTITIONS => {
+                if whole(key, value)? < 1 {
+                    return Err(bad(format!("{key} [{value}] must be at least 1")));
                 }
             }
             KNN => {
