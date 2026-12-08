@@ -14,7 +14,7 @@ use oss_writer::bulk::BulkBudget;
 use crate::assemble_reader_store::{STORE_BUFFERS, reader_store};
 use crate::bulk_route::{self, BulkService};
 use crate::clock::now_millis;
-use crate::doc_route::{self, DocService};
+use crate::doc_route;
 use crate::get_route::{self, GetService};
 use crate::handlers::Registry;
 #[cfg(feature = "coordinator")]
@@ -265,11 +265,7 @@ pub fn assemble(
         .with_audit(config.write_audit.clone())
         .with_auto_create(Arc::clone(&config.live.auto_create)),
     );
-    let docs = DocService::new(Arc::clone(&role), config.address).with_ingest(ingest);
-    let docs = Arc::new(
-        docs.with_audit(config.write_audit.clone())
-            .with_auto_create(Arc::clone(&config.live.auto_create)),
-    );
+    let docs = doc_route::assembled(&role, config, ingest);
     let router =
         search::routes(Router::new(), Arc::clone(&search)).map_err(AssembleError::Route)?;
     let router = search::knn_api::routes(router.gated(Some(Arc::clone(&config.live.knn))), &search)
@@ -341,7 +337,6 @@ pub fn assemble(
         use crate::index_assemble::{index_service, pin_policy, restore_routes, stream_routes};
         let pins = pin_policy(config, &store, budget, sec)?;
         let indices = index_service(config, &store, &clock, bucket_wiring.as_ref(), pins, &bus)?;
-        config.live.auto_create.bind(Arc::clone(&indices) as _);
         let aliases = crate::index_assemble::alias_service(config, &store, &clock)?;
         let router = crate::alias_route::routes(router, Arc::clone(&aliases))
             .map_err(AssembleError::Route)?;

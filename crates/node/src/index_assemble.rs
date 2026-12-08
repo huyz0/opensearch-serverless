@@ -68,7 +68,7 @@ pub(crate) fn index_service(
             add: Arc::new(move |model, index| refs.add(model, index)),
         });
     }
-    Ok(Arc::new(
+    let indices = Arc::new(
         indices
             .with_events(events.clone())
             .with_knn_gate(Arc::clone(&config.live.knn))
@@ -77,7 +77,9 @@ pub(crate) fn index_service(
             .with_geo(config.geo)
             .with_pipelines(config.ingest_pipelines)
             .with_search_pipelines_gate(Arc::clone(&config.live.search_pipelines)),
-    ))
+    );
+    config.live.auto_create.bind(Arc::clone(&indices) as _);
+    Ok(indices)
 }
 
 /// The policy a create's pins are checked by: the module store, the

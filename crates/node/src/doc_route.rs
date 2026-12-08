@@ -2,6 +2,8 @@
 //! request is one item run through the bulk machinery, so planning, version
 //! rules, the write log and shard routing are the `_bulk` path's.
 
+pub mod auto_create;
+pub mod scratch;
 pub(crate) mod write_params;
 
 use std::io::Write;
@@ -53,7 +55,7 @@ pub struct DocService {
     ids: IdLanes,
     ingest: Option<Arc<IngestPipelines>>,
     writes: crate::security_audit::writes::Slot,
-    auto_create: Option<Arc<crate::auto_create::AutoCreate>>,
+    auto_create: Option<Arc<crate::doc_route::auto_create::AutoCreate>>,
 }
 
 pub(crate) fn now_millis() -> u64 {
@@ -92,6 +94,20 @@ fn expect(req: &Request<'_>) -> Result<Expect, RestError> {
     })
 }
 
+/// The document write service of an assembled node: its audit sink and its
+/// auto-create setting are the node's.
+pub(crate) fn assembled(
+    role: &Arc<WriterRole>,
+    config: &crate::assemble_config::Config,
+    ingest: Option<Arc<IngestPipelines>>,
+) -> Arc<DocService> {
+    let docs = DocService::new(Arc::clone(role), config.address).with_ingest(ingest);
+    Arc::new(
+        docs.with_audit(config.write_audit.clone())
+            .with_auto_create(Arc::clone(&config.live.auto_create)),
+    )
+}
+
 impl DocService {
     /// A service applying writes to `role`, ids generated from `address`.
     pub fn new(role: Arc<WriterRole>, address: [u8; 6]) -> Self {
@@ -115,7 +131,10 @@ impl DocService {
     /// The same, making an index a write names that is not there, as the
     /// setting `auto` follows allows.
     #[must_use]
-    pub fn with_auto_create(mut self, auto: Arc<crate::auto_create::AutoCreate>) -> Self {
+    pub fn with_auto_create(
+        mut self,
+        auto: Arc<crate::doc_route::auto_create::AutoCreate>,
+    ) -> Self {
         self.auto_create = Some(auto);
         self
     }

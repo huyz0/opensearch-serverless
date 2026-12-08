@@ -56,7 +56,7 @@ pub struct PluginGates {
     pub system_indices: Arc<oss_coordinator::system_indices::LiveSystemIndices>,
     /// `action.auto_create_index`: which names a write may create, and the node's creator.
     #[cfg(feature = "writer")]
-    pub auto_create: Arc<crate::auto_create::AutoCreate>,
+    pub auto_create: Arc<crate::doc_route::auto_create::AutoCreate>,
     /// The `plugins.security.*` settings the security routes follow.
     pub security: Arc<crate::security_runtime::SecurityRuntime>,
     /// The `serverless.split.*` settings: unit splits and their size.

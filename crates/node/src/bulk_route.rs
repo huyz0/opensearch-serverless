@@ -61,7 +61,7 @@ pub struct BulkService {
     ingest: Option<Arc<IngestPipelines>>,
     scripts: Option<Arc<dyn oss_types::stored_scripts::StoredScripts>>,
     writes: crate::security_audit::writes::Slot,
-    auto_create: Option<Arc<crate::auto_create::AutoCreate>>,
+    auto_create: Option<Arc<crate::doc_route::auto_create::AutoCreate>>,
 }
 
 /// A request body as a reader: each chunk is copied out whole, so the buffer
@@ -140,7 +140,10 @@ impl BulkService {
     /// The same, making an index an item names that is not there, as the
     /// setting `auto` follows allows.
     #[must_use]
-    pub fn with_auto_create(mut self, auto: Arc<crate::auto_create::AutoCreate>) -> Self {
+    pub fn with_auto_create(
+        mut self,
+        auto: Arc<crate::doc_route::auto_create::AutoCreate>,
+    ) -> Self {
         self.auto_create = Some(auto);
         self
     }

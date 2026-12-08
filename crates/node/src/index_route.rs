@@ -29,7 +29,7 @@ mod options;
 mod shard_mode;
 mod tenant;
 
-pub use crate::scratch::{Caller, Detached, Scratch};
+pub use crate::doc_route::scratch::{Caller, Detached, Scratch};
 use shard_mode::{is_create_key, shard_mode};
 
 use crate::index_templates::TemplateSets;

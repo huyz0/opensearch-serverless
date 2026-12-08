@@ -7,7 +7,7 @@ use oss_rest::RestError;
 
 use super::{Caller, IndexService, refusal};
 
-impl crate::auto_create::Creator for IndexService {
+impl crate::doc_route::auto_create::Creator for IndexService {
     fn create(&self, caller: &mut Caller<'_>, index: &str) -> Result<(), RestError> {
         // A name no create takes is not made: the write's 404 stands.
         if check_name(index, true).is_err() {

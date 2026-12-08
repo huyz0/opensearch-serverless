@@ -3,7 +3,7 @@
 use oss_rest::{Request, RestError};
 
 use super::{IndexService, is_create_key, is_pin_key, refusal, unsupported};
-use crate::scratch::Caller;
+use crate::doc_route::scratch::Caller;
 
 impl IndexService {
     /// Creates `index` as the request `asked` says: the pins split off, the

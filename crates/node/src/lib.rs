@@ -30,8 +30,6 @@ mod assemble_writer;
 #[cfg(feature = "reader")]
 pub mod async_search;
 pub mod async_search_setting;
-#[cfg(feature = "writer")]
-pub mod auto_create;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod boot;
 #[cfg(feature = "writer")]
@@ -297,8 +295,6 @@ pub(crate) mod restore_settings;
 pub mod rollover_route;
 #[cfg(any(feature = "writer", all(feature = "reader", feature = "coordinator")))]
 pub(crate) mod route_util;
-#[cfg(feature = "writer")]
-pub mod scratch;
 #[cfg(feature = "writer")]
 pub mod script_route;
 #[cfg(feature = "reader")]

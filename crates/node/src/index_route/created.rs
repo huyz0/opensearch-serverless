@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::IndexService;
 use oss_rest::Identity;
 
-use crate::scratch::{Caller, Scratch};
+use crate::doc_route::scratch::{Caller, Scratch};
 
 /// Called with the memory to reserve from, the index name, its uuid and its creation time
 /// in milliseconds, after the index was created. It cannot fail the create:

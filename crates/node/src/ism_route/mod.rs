@@ -176,7 +176,10 @@ impl IsmService {
         self.marker_in(req.body())
     }
 
-    fn marker_in(&self, scratch: &mut dyn crate::scratch::Scratch) -> Result<Vec<u8>, RestError> {
+    fn marker_in(
+        &self,
+        scratch: &mut dyn crate::doc_route::scratch::Scratch,
+    ) -> Result<Vec<u8>, RestError> {
         scratch.reserve(self.buffer_bytes)?;
         // ALLOC: one marker buffer a request, buffer_bytes, reserved above.
         Ok(vec![0u8; self.buffer_bytes])
@@ -186,7 +189,9 @@ impl IsmService {
         Self::doc_buffer_in(req.body())
     }
 
-    fn doc_buffer_in(scratch: &mut dyn crate::scratch::Scratch) -> Result<Vec<u8>, RestError> {
+    fn doc_buffer_in(
+        scratch: &mut dyn crate::doc_route::scratch::Scratch,
+    ) -> Result<Vec<u8>, RestError> {
         let bytes = DocKind::IsmPolicies.max_doc_bytes();
         scratch.reserve(bytes)?;
         // ALLOC: one document buffer a request, the kind's bound, reserved above.

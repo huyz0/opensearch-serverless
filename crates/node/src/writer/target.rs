@@ -10,7 +10,7 @@ use super::{Failure, WriterRole, fanout};
 /// A bulk request's view of a [`WriterRole`].
 pub struct RoleTarget<'r> {
     role: &'r WriterRole,
-    auto: Option<&'r crate::auto_create::RequestCreate>,
+    auto: Option<&'r crate::doc_route::auto_create::RequestCreate>,
 }
 
 impl<'r> RoleTarget<'r> {
@@ -21,7 +21,10 @@ impl<'r> RoleTarget<'r> {
 
     /// The same, making an index a write names that is not there, as `auto` allows.
     #[must_use]
-    pub fn with_auto_create(mut self, auto: Option<&'r crate::auto_create::RequestCreate>) -> Self {
+    pub fn with_auto_create(
+        mut self,
+        auto: Option<&'r crate::doc_route::auto_create::RequestCreate>,
+    ) -> Self {
         self.auto = auto;
         self
     }
