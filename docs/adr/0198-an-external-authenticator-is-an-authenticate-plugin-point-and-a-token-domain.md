@@ -1,6 +1,6 @@
 # 0198: An external authenticator is an `authenticate` plugin point served as a token domain
 
-**Status:** Proposed, 2026-12-08. Awaiting two independent reviews (ADR 0197 sent this question here: "authenticators are providers in the security argument and need their own ADR before any becomes a point").
+**Status:** Proposed and deferred, 2026-12-08. Two independent reviews both found the central premise false in the code and recommended deferral, with no known consumer; no code is built. The sections below are the design as first written; "Review and outcome" at the end corrects them and lists what a build would need.
 
 ## Context
 
@@ -79,3 +79,18 @@ Each admission, refusal and error is audited under the existing authentication c
 - **Fall through on error.** It matches stock's behaviour of trying the next authenticator. Rejected for the reason in section 2: it lets a failing plugin downgrade a request to anonymous.
 - **Make the built-in domains `Seam`s.** They are selected per request by stored configuration, not once by a setting; the registry does not fit.
 - **WASM excluded like membership.** Not excluded: a credential check is pure and fuel-bounded, and a WASM module can verify a signature with no I/O. A WASM authenticator that needs to introspect has no `egress`; it cannot, which the manifest check enforces.
+
+## Review and outcome (2026-12-08)
+
+Two independent reviewers, given the ADR and the code and not the author's conclusion, both answered **defer** (and, if the owner overrides, accept with changes). The repository's rule for design choices (two agreeing reviews) makes deferral the decision. Their findings, checked against the code, supersede the text above where they differ:
+
+- **There is no domain chain to walk.** `Authenticator` dispatches by the credential's scheme (`security_auth.rs` `admit_identity`), and the bearer path tries API tokens, on-behalf-of tokens, SAML and the one JWT domain in a fixed order (`security_auth/bearer.rs` `check_token`). The stored `order` is read only for the challenge list and Kerberos selection. So "not mine goes to the next domain", "put it after the local domains in `order`" and the 503-ends-the-chain rule describe behaviour that does not exist, and a stored document may only switch a domain on or off and reorder it, never invent one (`stored_config.rs`, module header), so a stored `kind: plugin` domain with a plugin id breaks the rule too. A build is a hook in `check_token` that runs only for a credential no built-in domain admitted, enabled by a persisted setting that names the plugin, not a stored domain.
+- **Credential disclosure.** Sending the `Authorization` header to foreign code discloses Basic credentials and other domains' tokens. A build sends only schemes the domain declares, and only after the built-in domains declined the credential.
+- **Subject and attribute collisions.** `admissible` excludes stored users and the administrator only. A build namespaces the subject (`plugin:<id>:<subject>`, as the proxy front does with `cert:`) and the attributes (`attr.plugin.<id>.*`, as `attr.proxy.*`), and bounds roles and attributes against control characters before they reach the audit or log.
+- **Cache.** A credential-keyed cache has no user for the per-user flush count, so only the global flush applies, and a stored user created later with the same subject does not flush. A build re-runs `admissible` and `allows` on every hit, defaults to a short TTL, takes revocation into account, does not cache refusals, and keeps one bucket and one concurrency cap per plugin, not the shared token bucket and the node-wide slots.
+- **Capability refusal.** The registry grants whatever the policy grants and `allowed_on` is per tier, not per point, so refusing `search`, `index.write` and the rest for this point is new code with its own test.
+- **Audit.** The guard maps every refusal to `FailedLogin` or `BadHeaders`, so a plugin error needs its own category.
+- **Missing from the slices:** the `PUT _plugins/_security/api/...` validation and GET rendering, the status route, the settings registry rows, a planted violation in `scripts/selftest-checks.py` and a row in `docs/mechanical-gates.md` for any new check, and a settings-section fix (both `cache_ttl_millis` and `refusal_ttl_millis` are dynamic). The cold-call cost quoted above holds only with the thread reuse built since (about 33 us measured).
+- **A smaller answer for the one real gap.** A site with its own token service already has the JWT and OpenID domains, on-behalf-of tokens and API tokens. What none serves is an opaque token that needs introspection (RFC 7662). If a consumer appears, a built-in introspection domain configured by persisted settings is smaller than a plugin point and fits ADR 0197's rule that authenticators are in-process providers; it needs the same namespace, cache and bucket rules.
+
+**Decision:** defer. Nothing is built, the `authenticate` point is not added to the catalogue, and ADR 0197's note that authenticators need their own ADR before any becomes a point stands: this is that ADR, and its answer is "not until a consumer asks, and then the introspection domain first".
