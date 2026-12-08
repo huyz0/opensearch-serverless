@@ -29,3 +29,12 @@ A search over an alias of daily indexes, or a many-shard index, with a range fil
 - Every Rust-published manifest carries a digest Java coordinators can prune on, so it is written in the Java's exact form (`format` from the mapping, `locale` `und`).
 - With the switch on, a pruned cold shard costs descriptor (shared), register and head instead of an open; an excluded but owned one costs one GET more.
 - What would flip the default: shards that are quiet being unowned (give-back on), or asking the holder over transport whether it holds writes past the commit, which costs no S3 request.
+
+## Amendment (2026-12-08): keyword bounds and absent fields
+
+The digest judged only one-dimensional numeric and date point ranges. The commit manifest now also carries `field_bounds` ([spec](../specs/prune-field-bounds/SPEC.md)): each keyword field's smallest and largest term (at most 32 bytes, UTF-8), and the mapped fields no segment holds (at most 64 names, 2 KiB in all). The judge excludes a shard on a term, terms, prefix or keyword range outside a bound, and on a term, prefix, range or `exists` query over an absent field, on `MUST` and `FILTER` paths only.
+
+- **Format:** a new top-level key. The Java `CommitManifest.parse` skips unknown keys (`default -> skipChildren`), so Java readers are unaffected; a Java republish drops it, which only stops pruning on it. The numeric `digest` is untouched.
+- **Cost:** no request. The register grows by up to 2 KiB (1,222 bytes for 20 keyword fields of 12-byte names and values, measured). Written always, as the numeric digest is; judging stays behind `serverless.search.prune.enabled`.
+- **Decision process:** two independent subagent reviews of the spec, briefed with the code and not the conclusion, both approved with changes (a keyword range lowers to `MultiTerm`, `exists` has two lowered forms, the prefix rule, no separate setting); all applied.
+- **Not here:** geo and text bounds. Text terms are analysed and a min and max say little; geo needs the two-dimensional BKD root bounds, a later slice.

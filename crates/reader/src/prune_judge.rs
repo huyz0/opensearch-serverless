@@ -6,12 +6,16 @@
 //! Only what must match is followed: a `MUST` or `FILTER` clause, a constant
 //! score or boost around one, and a nested boolean of those. A point range
 //! on a digested field whose bounds lie wholly outside the field's bounds,
-//! or a clause that matches nothing, rules the query out. Anything else
+//! a term, terms, prefix or term range outside a keyword's bounds, a field
+//! the commit holds nothing of, or a clause that matches nothing, rules the
+//! query out. Anything else
 //! (a `SHOULD`, a `MUST_NOT`, a field the digest does not name, a query the
 //! lowering refuses) may match, and the shard is searched.
 
 use lucene_analysis::Analyzer;
-use lucene_search::extended_query::{ExtendedQuery, PointRangeQuery};
+use lucene_search::extended_query::{
+    ExtendedQuery, MultiTermSource, PointRangeQuery, TermRangeQuery,
+};
 use lucene_search::{BooleanQuery, Clause};
 use oss_format::{DigestBound, DigestField, DigestType, PruningDigest};
 
@@ -94,15 +98,82 @@ fn clause_excludes(clause: &Clause, digest: &PruningDigest) -> bool {
         Clause::Boost(inner) => clause_excludes(&inner.inner, digest),
         Clause::Extended(extended) => match extended.as_ref() {
             ExtendedQuery::PointRange(range) => range_excludes(range, digest),
+            ExtendedQuery::MultiTerm(multi) => match &multi.source {
+                MultiTermSource::Prefix(p) => prefix_excludes(digest, &p.field, &p.prefix),
+                MultiTermSource::TermRange(r) => term_range_excludes(digest, r),
+                _ => false,
+            },
             _ => false,
         },
+        Clause::Term(t) if t.field == "_field_names" => {
+            std::str::from_utf8(&t.term).is_ok_and(|name| digest.bounds().is_absent(name))
+        }
+        Clause::Term(t) => term_excludes(digest, &t.field, &t.term),
+        Clause::TermInSet(set) => {
+            !set.terms.is_empty()
+                && set
+                    .terms
+                    .iter()
+                    .all(|t| term_excludes(digest, &set.field, t))
+        }
+        Clause::Prefix(p) => prefix_excludes(digest, &p.field, &p.prefix),
+        Clause::Exists(e) => digest.bounds().is_absent(&e.field),
         _ => false,
     }
+}
+
+/// Whether a term of `field` lies outside what the commit holds of it: the
+/// field is absent, or the term is bytewise outside its keyword bounds.
+fn term_excludes(digest: &PruningDigest, field: &str, term: &[u8]) -> bool {
+    if digest.bounds().is_absent(field) {
+        return true;
+    }
+    digest
+        .bounds()
+        .keyword(field)
+        .is_some_and(|k| term < k.min.as_bytes() || term > k.max.as_bytes())
+}
+
+/// Whether no string starting with `prefix` can lie in the field's bounds
+/// (or the field is absent). Every such string is at least `prefix` and
+/// below any string that is above `prefix` without starting with it.
+fn prefix_excludes(digest: &PruningDigest, field: &str, prefix: &[u8]) -> bool {
+    if digest.bounds().is_absent(field) {
+        return true;
+    }
+    digest.bounds().keyword(field).is_some_and(|k| {
+        let (min, max) = (k.min.as_bytes(), k.max.as_bytes());
+        prefix > max || (min > prefix && !min.starts_with(prefix))
+    })
+}
+
+/// Whether the terms between a range's ends all lie outside the field's
+/// bounds (or the field is absent).
+fn term_range_excludes(digest: &PruningDigest, range: &TermRangeQuery) -> bool {
+    if digest.bounds().is_absent(&range.field) {
+        return true;
+    }
+    let Some(k) = digest.bounds().keyword(&range.field) else {
+        return false;
+    };
+    let (min, max) = (k.min.as_bytes(), k.max.as_bytes());
+    let below = range
+        .upper
+        .as_deref()
+        .is_some_and(|upper| upper < min || (upper == min && !range.include_upper));
+    let above = range
+        .lower
+        .as_deref()
+        .is_some_and(|lower| lower > max || (lower == max && !range.include_lower));
+    below || above
 }
 
 /// Whether the one-dimensional `range` lies wholly outside its field's
 /// digested bounds.
 fn range_excludes(range: &PointRangeQuery, digest: &PruningDigest) -> bool {
+    if digest.bounds().is_absent(&range.field) {
+        return true;
+    }
     if range.num_dims != 1 {
         return false;
     }
