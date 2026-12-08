@@ -7,8 +7,9 @@ use oss_cluster::provider::{DEFAULT_PERIOD, MAX_PERIOD, MIN_PERIOD, PROVIDER_NAM
 /// `serverless.membership.*`: where hints about the fleet come from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// `serverless.membership.provider` (`OSS_MEMBERSHIP_PROVIDER`): one of
-    /// the names the build knows; `s3-lease` by default, the leases alone.
+    /// `serverless.membership.provider` (a cluster setting; `OSS_MEMBERSHIP_PROVIDER`
+    /// is read only where no register is, as in these tests): one of the names
+    /// the build knows; `s3-lease` by default, the leases alone.
     pub provider: String,
     /// `serverless.membership.poll_ms` (`OSS_MEMBERSHIP_POLL_MS`): how often a
     /// provider that has something to poll is asked, 1 to 30 seconds.
@@ -73,7 +74,7 @@ pub(super) fn read(
         let service = or("OSS_MEMBERSHIP_K8S_SERVICE", "");
         if service.is_empty() {
             return Err(
-                "OSS_MEMBERSHIP_K8S_SERVICE is required with the kubernetes provider".to_owned(),
+                "serverless.membership.kubernetes.service is required with the kubernetes provider (OSS_MEMBERSHIP_K8S_SERVICE)".to_owned(),
             );
         }
         let mount = "/var/run/secrets/kubernetes.io/serviceaccount";
