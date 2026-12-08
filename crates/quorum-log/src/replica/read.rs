@@ -21,6 +21,7 @@ impl QuorumReplica {
             Ok(found) => found,
             Err(refusal) => return self.answer(g, Err(refusal)),
         };
+        // ALLOC: one file handle an entry, at most MAX_READ_ENTRIES.
         let mut files = Vec::with_capacity(locs.len());
         for &(_, loc) in &locs {
             let Some(file) = g.journal.segs.get(&loc.seg).cloned() else {
@@ -37,6 +38,7 @@ impl QuorumReplica {
             out.clear();
             // ALLOC: at most MAX_READ_BYTES plus one entry (decide::read caps it).
             out.try_reserve(total).map_err(|_| Refusal::Full)?;
+            // ALLOC: one range an entry, at most MAX_READ_ENTRIES.
             let mut entries = Vec::with_capacity(locs.len());
             for (&(ordinal, loc), file) in locs.iter().zip(&files) {
                 let at = out.len();

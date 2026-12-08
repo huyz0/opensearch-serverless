@@ -61,6 +61,7 @@ const METRICS: &[&str] = &[
     "native_allocator",
     "concurrency_limiter",
     "serverless_copies",
+    "serverless_quorum_log",
 ];
 
 /// The names that select the asking node, beside its own id and name: no
@@ -269,6 +270,11 @@ impl NodesService {
             && let Some(section) = self.copies.as_ref().and_then(|draw| draw())
         {
             write!(out, ",\"serverless_copies\":{section}")?;
+        }
+        if wants.has("serverless_quorum_log")
+            && let Some(section) = self.quorum_log.as_ref().and_then(|draw| draw())
+        {
+            write!(out, ",\"serverless_quorum_log\":{section}")?;
         }
         write!(
             out,

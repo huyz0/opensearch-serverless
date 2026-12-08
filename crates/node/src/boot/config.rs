@@ -195,6 +195,8 @@ pub struct NodeConfig {
     pub local_copy: Option<crate::local_copy::Settings>,
     /// The lane serving peers' reads of the local copies; none without them.
     pub peer_reads: Option<crate::local_copy::ConfirmLane>,
+    /// The quorum log replica this node runs (none without local copies).
+    pub quorum_log: Option<crate::quorum_log_setting::QuorumConfig>,
     /// `OSS_NODE_ATTR_ZONE` (stock's `node.attr.zone`): the zone the lease names.
     pub zone: Option<String>,
     /// `OSS_EBS_PUBLISH_AFTER_COPIES` and its rule: the writer's copy gate; none is off.
@@ -215,8 +217,7 @@ pub struct NodeConfig {
     pub proactive_takeover: bool,
     /// `serverless.lease.early_revoke` (`OSS_LEASE_EARLY_REVOKE`).
     pub early_revoke: bool,
-    /// Whether a node that cannot reap a dead node reads its lease less often
-    /// (`OSS_DEAD_LEASE_BACKOFF`, off).
+    /// `OSS_DEAD_LEASE_BACKOFF` (off): a node that cannot reap reads a dead lease less often.
     pub dead_lease_backoff: bool,
     /// `serverless.takeover.proactive.reapers`.
     pub proactive_reapers: usize,
@@ -412,6 +413,7 @@ impl NodeConfig {
             page_cache,
             local_copy: local_copy::read(&or, &bounded)?,
             peer_reads: local_copy::serving(&or, &bounded)?,
+            quorum_log: local_copy::quorum(&or, &bounded)?,
             zone: roles::zone(&get),
             publish_after_copies: copy_gate::read(&or, &bounded)?,
             resident_page_bytes: page_cache::read_resident(&bounded)?,

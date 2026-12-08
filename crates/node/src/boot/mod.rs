@@ -175,7 +175,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let joined = join::register(&mut registry, &membership, (&client, &auth, config))?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
     let shard_action = search_shard::register(&mut registry, config)?;
-    let confirm = copy_confirm::register(&mut registry, config)?;
+    let confirm = copy_confirm::register(&mut registry, config, &budget)?;
     let mut handlers = registry.into_handlers();
     let tail_slots = tail::Slots::list(&mut handlers);
     let transport_server = TransportServer::bind(

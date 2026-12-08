@@ -54,3 +54,9 @@ src/actions/blob.rs	new		the peer blob read messages between Rust nodes: a range
 src/actions/copy_confirm.rs	new		the EBS-mode copy confirmation messages between Rust nodes (docs/specs/ebs-copy-confirm); Java answers this action with an unknown-action refusal
 src/actions/copy_confirm/files.rs	new		the files a copy confirmation names and cutting a commit into requests
 src/actions/copy_confirm/tests.rs	new		the copy confirmation wire tests
+src/actions/quorum_log/mod.rs	new		the quorum write log replica actions between Rust nodes (docs/specs/ebs-quorum-log); Java answers them with an unknown-action refusal
+src/actions/quorum_log/failure.rs	new		the status byte of a quorum log answer and each replica refusal
+src/actions/quorum_log/run.rs	new		a run of quorum log frames for append and recover, and its answer
+src/actions/quorum_log/seal.rs	new		the quorum log incarnation and seal messages
+src/actions/quorum_log/read.rs	new		the quorum log read of a sealed epoch and its answer
+src/actions/quorum_log/tests.rs	new		the quorum log wire tests

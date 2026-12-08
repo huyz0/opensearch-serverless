@@ -127,6 +127,8 @@ pub struct NodesService {
     started: std::time::Instant,
     /// The `serverless_copies` section, when this node gates its publishes.
     copies: Option<CopiesSection>,
+    /// The `serverless_quorum_log` section, when this node runs a replica.
+    quorum_log: Option<CopiesSection>,
 }
 
 /// Draws a node's `serverless_copies` stats section: `None` without one.
@@ -149,7 +151,15 @@ impl NodesService {
             sampler: crate::proc_stats::Sampler::default(),
             started: std::time::Instant::now(),
             copies: None,
+            quorum_log: None,
         }
+    }
+
+    /// Draws the `serverless_quorum_log` stats section with `section`.
+    #[must_use]
+    pub fn with_quorum_log(mut self, section: CopiesSection) -> Self {
+        self.quorum_log = Some(section);
+        self
     }
 
     /// Draws the `serverless_copies` stats section with `copies`.

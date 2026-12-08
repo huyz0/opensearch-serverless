@@ -276,17 +276,25 @@ fn an_append_below_trim_is_success_and_below_start_is_refused() {
 }
 
 #[test]
-fn the_last_epoch_and_ordinal_numbers_are_refused() {
+fn numbers_past_the_wire_range_are_refused() {
     let (d, r) = fresh();
+    let past = crate::MAX_NUMBER.saturating_add(1);
     assert_eq!(r.seal("w", u64::MAX), Err(Refusal::Invalid));
+    assert_eq!(r.seal("w", past), Err(Refusal::Invalid));
     assert_eq!(put(&r, "w", u64::MAX, 0, 0), Err(Refusal::Invalid));
+    assert_eq!(put(&r, "w", past, 0, 0), Err(Refusal::Invalid));
     assert_eq!(put(&r, "w", 1, u64::MAX, u64::MAX), Err(Refusal::Invalid));
-    r.seal("w", u64::MAX - 1).unwrap();
+    assert_eq!(put(&r, "w", 1, past, past), Err(Refusal::Invalid));
+    assert_eq!(
+        put_with(&r, "w", 1, past, 0, None, 0, b"x"),
+        Err(Refusal::Invalid)
+    );
+    r.seal("w", crate::MAX_NUMBER).unwrap();
     drop(r);
     d.crash();
     let r = replica(&d, 1 << 20);
     assert!(matches!(
-        put(&r, "w", u64::MAX - 1, 0, 0),
+        put(&r, "w", crate::MAX_NUMBER, 0, 0),
         Err(Refusal::Fenced { .. })
     ));
 }
@@ -317,9 +325,50 @@ fn a_read_returns_at_most_the_read_bound() {
         max_bytes: usize::MAX,
     };
     let answer = r.read(&range, &mut buf).unwrap();
-    assert_eq!(answer.entries.len(), 2);
-    assert_eq!(answer.end, ReadEnd::More(2));
+    // The first entry alone may reach MAX_FRAME; the next would pass the bound.
+    assert_eq!(answer.entries.len(), 1);
+    assert_eq!(answer.end, ReadEnd::More(1));
     assert!(buf.len() <= crate::MAX_READ_BYTES);
+}
+
+#[test]
+fn a_read_returns_at_most_the_entry_bound_and_counts_overhead() {
+    let (_d, r) = fresh();
+    let n = crate::MAX_READ_ENTRIES.saturating_add(3) as u64;
+    let frames: Vec<&[u8]> = vec![b"e"; n as usize];
+    for chunk in 0..n.div_ceil(crate::MAX_RUN_ENTRIES as u64) {
+        let first = chunk.saturating_mul(crate::MAX_RUN_ENTRIES as u64);
+        let end = first.saturating_add(crate::MAX_RUN_ENTRIES as u64).min(n);
+        let run = crate::Run {
+            writer: "w",
+            epoch: 1,
+            incarnation: r.incarnation(),
+            start: 0,
+            first,
+            lac: first.checked_sub(1),
+            trim: 0,
+            frames: frames.get(first as usize..end as usize).unwrap(),
+        };
+        assert_eq!(r.append_run(&run).refusal, None);
+    }
+    r.seal("w", 1).unwrap();
+    let mut buf = Vec::new();
+    let mut range = ReadRange {
+        writer: "w",
+        epoch: 1,
+        from: 0,
+        to: n.saturating_sub(1),
+        max_bytes: usize::MAX,
+    };
+    let answer = r.read(&range, &mut buf).unwrap();
+    assert_eq!(answer.entries.len(), crate::MAX_READ_ENTRIES);
+    assert_eq!(answer.end, ReadEnd::More(crate::MAX_READ_ENTRIES as u64));
+    // Three one-byte entries with their overhead pass a bound of two.
+    range.max_bytes = crate::READ_ENTRY_OVERHEAD
+        .saturating_add(1)
+        .saturating_mul(2);
+    let answer = r.read(&range, &mut buf).unwrap();
+    assert_eq!(answer.entries.len(), 2);
 }
 
 #[test]

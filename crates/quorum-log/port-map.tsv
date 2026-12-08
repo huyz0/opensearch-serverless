@@ -18,3 +18,6 @@ src/tests/open.rs	new		tests; no Java counterpart (the Java shell logs to S3 onl
 src/tests/requests.rs	new		tests; no Java counterpart (the Java shell logs to S3 only)
 src/tests/segments.rs	new		tests; no Java counterpart (the Java shell logs to S3 only)
 src/replica/group.rs	new		group commit, room and rolling; no Java counterpart (the Java shell logs to S3 only)
+src/replica/run.rs	new		runs of entries with one sync; no Java counterpart (the Java shell logs to S3 only)
+src/tests/run.rs	new		tests; no Java counterpart (the Java shell logs to S3 only)
+src/replica/stats.rs	new		replica counts for node stats; no Java counterpart (the Java shell logs to S3 only)

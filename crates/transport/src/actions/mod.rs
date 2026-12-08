@@ -10,6 +10,7 @@ pub mod meta;
 pub mod placement;
 pub mod probe;
 pub mod push;
+pub mod quorum_log;
 pub mod read;
 pub mod search_shard;
 pub mod tail;

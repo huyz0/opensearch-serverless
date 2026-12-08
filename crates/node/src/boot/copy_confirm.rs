@@ -28,6 +28,7 @@ use crate::local_copy::ConfirmLane;
 mod ebs_drain;
 mod ebs_repair;
 mod peer_reads;
+mod quorum_log;
 
 /// The lane, when the switch is on.
 fn lane(config: &NodeConfig) -> Option<ConfirmLane> {
@@ -39,6 +40,7 @@ fn lane(config: &NodeConfig) -> Option<ConfirmLane> {
 pub(super) struct Slots {
     confirm: Option<Arc<Slot>>,
     serve: Option<Arc<Slot>>,
+    quorum: Arc<crate::quorum_replica::ReplicaSlot>,
 }
 
 /// Registers the actions: copy confirmations answering `Off` with the
@@ -48,7 +50,9 @@ pub(super) struct Slots {
 pub(super) fn register(
     registry: &mut crate::handlers::Registry,
     config: &NodeConfig,
+    budget: &oss_mem::MemoryBudget,
 ) -> Result<Slots, BootError> {
+    let quorum = quorum_log::register(registry, config, budget)?;
     let cluster = |e: crate::handlers::Duplicate| BootError::Cluster(e.to_string());
     let serve = match config.peer_reads {
         Some(_) => {
@@ -66,6 +70,7 @@ pub(super) fn register(
         return Ok(Slots {
             confirm: None,
             serve,
+            quorum,
         });
     }
     let late = Late::default();
@@ -74,12 +79,14 @@ pub(super) fn register(
     Ok(Slots {
         confirm: Some(slot),
         serve,
+        quorum,
     })
 }
 
 /// `transport` with the confirmations' lane, when the switch is on, and the
 /// peer reads' lane, when the node keeps local copies.
-pub(super) fn with_lane(config: &NodeConfig, mut transport: ServerConfig) -> ServerConfig {
+pub(super) fn with_lane(config: &NodeConfig, transport: ServerConfig) -> ServerConfig {
+    let mut transport = quorum_log::with_lane(config, transport);
     if let Some(lane) = config.peer_reads {
         transport.lanes.push(Lane {
             // ALLOC: one action name, once a node.
@@ -147,7 +154,10 @@ pub(super) fn wire(
     assembled: &crate::assemble::Assembled,
     (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
     (membership, readiness, clock, (client, auth, live)): At<'_>,
-) -> Result<Option<super::renew::Renewal>, BootError> {
+) -> Result<Vec<super::renew::Renewal>, BootError> {
+    assembled.quorum_log.set(Arc::clone(&slots.quorum)).ok();
+    // ALLOC: at most two guards, once a node.
+    let mut guards: Vec<_> = quorum_log::closer(&slots.quorum)?.into_iter().collect();
     peer_reads::install(
         assembled,
         (config, slots.serve.as_ref()),
@@ -155,7 +165,7 @@ pub(super) fn wire(
         (client, auth, Arc::clone(&live)),
     );
     let Some(slot) = slots.confirm.as_ref() else {
-        return Ok(None);
+        return Ok(guards);
     };
     let shared = (store, membership, clock);
     let repairing = ebs_repair::start(
@@ -170,7 +180,8 @@ pub(super) fn wire(
         (config, ephemeral, store),
         (membership, readiness, clock, (client, auth, live)),
     )?;
-    Ok(Some(repairing))
+    guards.push(repairing);
+    Ok(guards)
 }
 
 /// The holder [`wire`] fills `slot` with.

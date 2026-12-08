@@ -15,9 +15,18 @@ pub const SEAL_ROOM: usize = 1024;
 pub const MAX_EPOCHS: usize = 64;
 /// Live entries a replica indexes, across every writer.
 pub const MAX_ENTRIES: usize = 1 << 20;
-/// The most bytes one read returns (past its first entry, which is at
-/// most [`MAX_FRAME`]).
-pub const MAX_READ_BYTES: usize = 2 * MAX_FRAME;
+/// The most bytes one read returns, each entry counted with
+/// [`READ_ENTRY_OVERHEAD`] (past its first entry, which is at most
+/// [`MAX_FRAME`] alone).
+pub const MAX_READ_BYTES: usize = MAX_FRAME;
+/// The most entries one read returns.
+pub const MAX_READ_ENTRIES: usize = 4096;
+/// Bytes a read counts for each entry beside its frame: what the wire
+/// spends on its ordinal and length.
+pub const READ_ENTRY_OVERHEAD: usize = 16;
+/// The largest epoch, ordinal or start taken: what the wire carries as a
+/// signed 64-bit number.
+pub const MAX_NUMBER: u64 = i64::MAX as u64;
 
 // A snapshot of every writer fits one journal record.
 const _: () = assert!(
@@ -67,6 +76,8 @@ pub(crate) struct SealPlan {
     pub writer: Option<WriterMeta>,
     pub last: Option<u64>,
     pub lac: Option<u64>,
+    pub start: Option<u64>,
+    pub trim: u64,
 }
 
 /// Why a read stopped.
@@ -114,7 +125,11 @@ pub(crate) fn put(state: &State, r: &PutReq<'_>) -> Result<PutPlan, Refusal> {
     if r.len > MAX_FRAME {
         return Err(Refusal::TooLarge);
     }
-    if !valid_name(r.writer) || r.epoch == u64::MAX || r.ordinal == u64::MAX {
+    if !valid_name(r.writer)
+        || r.epoch > MAX_NUMBER
+        || r.ordinal > MAX_NUMBER
+        || r.start > MAX_NUMBER
+    {
         return Err(Refusal::Invalid);
     }
     if !r.recover
@@ -196,7 +211,7 @@ pub(crate) fn put(state: &State, r: &PutReq<'_>) -> Result<PutPlan, Refusal> {
 
 /// Decides a seal of `epoch`.
 pub(crate) fn seal(state: &State, writer: &str, epoch: u64) -> Result<SealPlan, Refusal> {
-    if !valid_name(writer) || epoch == u64::MAX {
+    if !valid_name(writer) || epoch > MAX_NUMBER {
         return Err(Refusal::Invalid);
     }
     let w = state.writer(writer);
@@ -213,6 +228,8 @@ pub(crate) fn seal(state: &State, writer: &str, epoch: u64) -> Result<SealPlan, 
         }),
         last: e.map(|e| e.meta.last.max(e.meta.trim.saturating_sub(1))),
         lac: e.and_then(|e| e.meta.lac),
+        start: e.map(|e| e.meta.start),
+        trim: e.map_or(0, |e| e.meta.trim),
     })
 }
 
@@ -250,6 +267,7 @@ pub(crate) fn read(
         return Err(Refusal::Trimmed { trim: e.meta.trim });
     }
     let max_bytes = r.max_bytes.min(MAX_READ_BYTES);
+    // ALLOC: at most MAX_READ_ENTRIES locations, 40 B each.
     let mut out = Vec::new();
     let mut bytes = 0usize;
     let mut o = r.from;
@@ -257,8 +275,10 @@ pub(crate) fn read(
         let Some(loc) = e.loc(o) else {
             return Ok((out, ReadEnd::Lacks(o)));
         };
-        let len = loc.len as usize;
-        if !out.is_empty() && bytes.saturating_add(len) > max_bytes {
+        let len = (loc.len as usize).saturating_add(READ_ENTRY_OVERHEAD);
+        if !out.is_empty()
+            && (bytes.saturating_add(len) > max_bytes || out.len() >= MAX_READ_ENTRIES)
+        {
             return Ok((out, ReadEnd::More(o)));
         }
         bytes = bytes.saturating_add(len);

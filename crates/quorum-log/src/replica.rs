@@ -17,6 +17,11 @@ use crate::state::{Loc, State};
 
 mod group;
 mod read;
+mod run;
+mod stats;
+
+pub use run::{MAX_RUN_BYTES, MAX_RUN_ENTRIES, Run, RunAnswer};
+pub use stats::Stats;
 
 /// An append from the log's writer.
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +70,11 @@ pub struct Sealed {
     pub last: Option<u64>,
     /// The highest last add confirmed the writer sent.
     pub lac: Option<u64>,
+    /// The lowest ordinal of the run this replica holds in the epoch, if
+    /// it holds the epoch at all.
+    pub start: Option<u64>,
+    /// The epoch's trim point here (0 when it holds nothing of it).
+    pub trim: u64,
     /// This replica's incarnation.
     pub incarnation: [u8; 16],
 }
@@ -97,9 +107,28 @@ struct Inner {
     journal_bytes: u64,
     /// Staged bytes past which a request waits for the group.
     staged_cap: usize,
+    /// Groups written and fsynced since open.
+    groups: u64,
+    /// Entries staged since open.
+    entries: u64,
     /// The most bytes ever staged at once.
     #[cfg(test)]
     peak_staged: usize,
+}
+
+/// Bounds a replica opens with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Journal bytes past which appends are refused `Full`.
+    pub journal_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            journal_bytes: MAX_JOURNAL_BYTES,
+        }
+    }
 }
 
 /// One node's replica of quorum logs.
@@ -118,11 +147,24 @@ impl QuorumReplica {
     /// # Errors
     /// See [`OpenError`].
     pub fn open(disk: Box<dyn Disk>) -> Result<Self, OpenError> {
-        Self::open_with(disk, SEGMENT_BYTES)
+        Self::open_with(disk, Limits::default())
+    }
+
+    /// Opens the replica's journal in `disk` with `limits`, replaying it.
+    ///
+    /// # Errors
+    /// See [`OpenError`].
+    pub fn open_with(disk: Box<dyn Disk>, limits: Limits) -> Result<Self, OpenError> {
+        let replica = Self::open_segments(disk, SEGMENT_BYTES)?;
+        replica.lock().journal_bytes = limits.journal_bytes;
+        Ok(replica)
     }
 
     /// Opens with segments rolling past `segment_bytes`.
-    pub(crate) fn open_with(disk: Box<dyn Disk>, segment_bytes: u64) -> Result<Self, OpenError> {
+    pub(crate) fn open_segments(
+        disk: Box<dyn Disk>,
+        segment_bytes: u64,
+    ) -> Result<Self, OpenError> {
         let opened = replay::open(disk, segment_bytes)?;
         let incarnation = opened.journal.incarnation;
         let inner = Inner {
@@ -138,6 +180,8 @@ impl QuorumReplica {
             hold_until: 0,
             journal_bytes: MAX_JOURNAL_BYTES,
             staged_cap: MAX_STAGED,
+            groups: 0,
+            entries: 0,
             #[cfg(test)]
             peak_staged: 0,
         };
@@ -227,6 +271,8 @@ impl QuorumReplica {
             let sealed = Sealed {
                 last: plan.last,
                 lac: plan.lac,
+                start: plan.start,
+                trim: plan.trim,
                 incarnation: self.incarnation,
             };
             return self.answer(g, Ok(sealed));
@@ -257,29 +303,47 @@ impl QuorumReplica {
     }
 
     fn put(&self, req: &PutReq<'_>, bytes: &[u8]) -> Result<(), Refusal> {
+        let (g, decided) = self.put_staged(self.lock(), req, bytes);
+        match decided {
+            Ok(()) => {
+                let target = g.staged;
+                self.synced(g, target).map(drop)
+            }
+            Err(Refusal::Broken) => Err(Refusal::Broken),
+            Err(refusal) => self.answer(g, Err(refusal)),
+        }
+    }
+
+    /// Decides one entry and stages its records, without waiting for their
+    /// sync: the caller answers only once everything staged is synced.
+    fn put_staged<'a>(
+        &'a self,
+        mut g: Guard<'a>,
+        req: &PutReq<'_>,
+        bytes: &[u8],
+    ) -> (Guard<'a>, Result<(), Refusal>) {
         let crc = crc32fast::hash(bytes);
         // An ordinal whose stored bytes were compared equal: its bytes never
         // change, even when compaction moves them.
         let mut compared = false;
-        let mut g = self.lock();
         loop {
             if g.broken {
-                return Err(Refusal::Broken);
+                return (g, Err(Refusal::Broken));
             }
             let plan = match decide::put(&g.state, req) {
                 Ok(plan) => plan,
-                Err(refusal) => return self.answer(g, Err(refusal)),
+                Err(refusal) => return (g, Err(refusal)),
             };
             if let Put::Held(loc) = plan.put
                 && !compared
             {
                 if loc.len as usize != bytes.len() || loc.crc != crc {
-                    return self.answer(g, Err(Refusal::Mismatch));
+                    return (g, Err(Refusal::Mismatch));
                 }
                 g = match self.same_bytes(g, loc, bytes) {
                     (g, Ok(true)) => g,
-                    (g, Ok(false)) => return self.answer(g, Err(Refusal::Mismatch)),
-                    (g, Err(refusal)) => return self.answer(g, Err(refusal)),
+                    (g, Ok(false)) => return (g, Err(Refusal::Mismatch)),
+                    (g, Err(refusal)) => return (g, Err(refusal)),
                 };
                 compared = true;
                 continue;
@@ -290,7 +354,7 @@ impl QuorumReplica {
             if plan.put == Put::Hold
                 && g.journal.total.saturating_add(need as u64) > g.journal_bytes
             {
-                return self.answer(g, Err(Refusal::Full));
+                return (g, Err(Refusal::Full));
             }
             if plan.writer.is_some() || plan.raise || plan.put == Put::Hold {
                 match self.room(g, need) {
@@ -299,7 +363,7 @@ impl QuorumReplica {
                         g = next;
                         continue;
                     }
-                    Err(refusal) => return Err(refusal),
+                    Err(refusal) => return (self.lock(), Err(refusal)),
                 }
             }
             let PutReq {
@@ -327,6 +391,7 @@ impl QuorumReplica {
                 };
                 if let Some(loc) = g.journal.stage(&entry) {
                     g.state.hold(writer, epoch, ordinal, start, lac, trim, loc);
+                    g.entries = g.entries.saturating_add(1);
                 }
             }
             if plan.raise {
@@ -341,10 +406,8 @@ impl QuorumReplica {
             if plan.writer.is_some() || plan.raise || plan.put == Put::Hold {
                 self.staged(&mut g);
             }
-            break;
+            return (g, Ok(()));
         }
-        let target = g.staged;
-        self.synced(g, target).map(drop)
     }
 
     /// Compares an entry's stored bytes with `bytes`, once everything

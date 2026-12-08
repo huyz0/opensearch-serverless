@@ -59,6 +59,7 @@ graph TD
     oss-node -.-> oss-meta
     oss-node -.-> oss-ml
     oss-node -.-> oss-query
+    oss-node -.-> oss-quorum-log
     oss-node -.-> oss-reader
     oss-node -.-> oss-replication
     oss-node -.-> oss-rest

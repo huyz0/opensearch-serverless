@@ -141,10 +141,15 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
 /// The settings read once at start by their own key, that no environment
 /// variable ever set.
 #[must_use]
-pub fn at_start() -> [&'static Setting; 2] {
+pub fn at_start() -> [&'static Setting; 6] {
+    use crate::quorum_log_setting as quorum;
     [
         crate::copies_setting::PEER_READ_WORKERS.setting(),
         crate::copies_setting::PEER_READ_QUEUE.setting(),
+        quorum::REPLICA_ENABLED.setting(),
+        quorum::REPLICA_WORKERS.setting(),
+        quorum::REPLICA_QUEUE.setting(),
+        quorum::REPLICA_MAX_BYTES.setting(),
     ]
 }
 
@@ -236,6 +241,7 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
     }
     out.extend(derived_off(held));
     out.extend(holder_off(env, held));
+    out.extend(replica_off(env, held));
     if env("OSS_LOCAL_COPY_BYTES_PER_SECOND").is_some() {
         out.push(format!(
             "OSS_LOCAL_COPY_BYTES_PER_SECOND is ignored: {} and {} are cluster settings now; set them with PUT /_cluster/settings",
@@ -263,6 +269,20 @@ fn holder_off(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Option
     // ALLOC: one line, at start.
     Some(format!(
         "[{}] is on, but this node confirms no copies: {why}",
+        key.setting().key
+    ))
+}
+
+/// A warning when the register turns the quorum log replica on and this
+/// node has no local copy directory to keep its journal in.
+fn replica_off(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Option<String> {
+    let key = crate::quorum_log_setting::REPLICA_ENABLED;
+    if key.get(held) != Ok(true) || env("OSS_LOCAL_COPY_DIR").is_some_and(|d| !d.is_empty()) {
+        return None;
+    }
+    // ALLOC: one line, at start.
+    Some(format!(
+        "[{}] is on, but this node keeps no quorum log replica: it has no local copy directory (OSS_LOCAL_COPY_DIR)",
         key.setting().key
     ))
 }

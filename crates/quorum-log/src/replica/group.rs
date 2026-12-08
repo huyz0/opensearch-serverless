@@ -127,6 +127,7 @@ impl QuorumReplica {
             match written {
                 Ok(()) => {
                     g.synced = seq;
+                    g.groups = g.groups.saturating_add(1);
                     self.maintain(&mut g);
                 }
                 Err(_) => g.broken = true,

@@ -60,6 +60,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::notifications_setting::SETTINGS,
         crate::jobs_setting::SETTINGS,
         crate::copies_setting::SETTINGS,
+        crate::quorum_log_setting::SETTINGS,
         crate::ltr_setting::SETTINGS,
         crate::sql_setting::SETTINGS,
         crate::observability_setting::SETTINGS,

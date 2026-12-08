@@ -351,8 +351,10 @@ impl crate::assemble::Assembled {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
         let (role, repair) = (Arc::clone(&self.role), Arc::clone(&self.repair));
         let search = Arc::clone(&self.search);
+        let quorum = Arc::clone(&self.quorum_log);
         let nodes = Arc::new(
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
+                .with_quorum_log(Box::new(move || quorum.get().and_then(|s| s.stats_json())))
                 .with_copies(Box::new(move || {
                     copies_section(
                         role.gating_copy_gates().map(|g| g.stats_json()),

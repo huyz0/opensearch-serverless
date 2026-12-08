@@ -10,11 +10,12 @@ mod crash;
 mod group;
 mod open;
 mod requests;
+mod run;
 mod segments;
 
 /// A replica over `disk`, segments rolling past `segment`.
 fn replica(disk: &MemDisk, segment: u64) -> QuorumReplica {
-    QuorumReplica::open_with(Box::new(disk.clone()), segment).expect("opens")
+    QuorumReplica::open_segments(Box::new(disk.clone()), segment).expect("opens")
 }
 
 /// The default test replica: segments of 1 MiB.

@@ -951,3 +951,11 @@ src/local_copy/peers/read_through_tests.rs	new		what a blob key names: a shard's
 src/local_copy/tests/read_through.rs	new		the read-through tests over emulator peers and S3
 src/local_copy/tests/read_through/long.rs	new		the read-through tests of reads longer than a buffer and blobs held in part
 tests/ebs_peer_reads_boot.rs	new		booted three-node test: a node opening a shard copies it from the holder
+src/role.rs	new		the roles a node binary can serve; moved from lib.rs
+src/quorum_log_setting.rs	new		quorum write log replica settings; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_replica.rs	new		the quorum log replica slot and its stats; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_replica/handler.rs	new		the quorum log replica actions answered from the replica, reads reserved from the transport pool
+src/quorum_replica/open.rs	new		opening the quorum log replica's journal on its own thread with retries
+src/quorum_replica/tests.rs	new		quorum log replica handler and opener tests
+src/boot/copy_confirm/quorum_log.rs	new		boot wiring of the quorum log replica: actions, lane, opener and closer
+tests/ebs_quorum_log_boot.rs	new		booted quorum log replica over signed transport calls

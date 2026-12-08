@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use super::write_limit::Bounded;
 use crate::local_copy::{ConfirmLane, Settings};
+use crate::quorum_log_setting as q;
 
 /// The most bytes the copies may be given: 1 PiB.
 const MAX_BYTES: u64 = 1 << 50;
@@ -103,6 +104,37 @@ pub(in crate::boot) fn serving(
     Ok(Some(ConfirmLane {
         workers: read(crate::copies_setting::PEER_READ_WORKERS.setting())?,
         queue: read(crate::copies_setting::PEER_READ_QUEUE.setting())?,
+    }))
+}
+
+/// `serverless.wal.node_log.quorum.replica.enabled` and its lane and size,
+/// read from the register at start: `None` when off, or when the node has
+/// no local copy directory to keep the journal in (named in a start
+/// warning).
+pub(in crate::boot) fn quorum(
+    or: &dyn Fn(&str, &str) -> String,
+    bounded: Bounded<'_>,
+) -> Result<Option<q::QuorumConfig>, String> {
+    let on = or(q::REPLICA_ENABLED.setting().key, "false");
+    if on != "true" || or("OSS_LOCAL_COPY_DIR", "").is_empty() {
+        return Ok(None);
+    }
+    let int = |setting: &oss_types::settings::Setting| -> Result<u64, String> {
+        let (default, low, high) = match setting.kind {
+            oss_types::settings::Kind::Int { default, min, max } => {
+                (i64::from(default), i64::from(min), i64::from(max))
+            }
+            oss_types::settings::Kind::Long { default, min, max } => (default, min, max),
+            _ => return Err(format!("[{}] is not a number setting", setting.key)),
+        };
+        let low = u64::try_from(low).unwrap_or(1);
+        let high = u64::try_from(high).unwrap_or(low);
+        bounded(setting.key, &default.to_string(), low, high)
+    };
+    Ok(Some(q::QuorumConfig {
+        workers: usize::try_from(int(q::REPLICA_WORKERS.setting())?).unwrap_or(1),
+        queue: usize::try_from(int(q::REPLICA_QUEUE.setting())?).unwrap_or(1),
+        max_bytes: int(q::REPLICA_MAX_BYTES.setting())?,
     }))
 }
 

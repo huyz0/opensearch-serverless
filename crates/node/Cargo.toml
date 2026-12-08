@@ -36,6 +36,7 @@ reader = [
     "dep:lucene-faiss",
     "dep:lucene-vector-quant",
     "dep:lucene-ivf",
+    "dep:oss-quorum-log",
 ]
 writer = [
     "dep:oss-writer",
@@ -101,6 +102,7 @@ oss-rest = { workspace = true, optional = true }
 oss-query = { workspace = true, optional = true }
 oss-edge = { workspace = true, optional = true }
 oss-transport = { workspace = true, optional = true }
+oss-quorum-log = { workspace = true, optional = true }
 oss-cluster = { workspace = true, optional = true }
 oss-meta = { workspace = true, optional = true }
 oss-janitor = { workspace = true, optional = true }

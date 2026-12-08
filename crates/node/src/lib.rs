@@ -290,6 +290,9 @@ mod push_open;
 pub(crate) mod push_retry;
 #[cfg(feature = "writer")]
 pub mod push_sender;
+pub mod quorum_log_setting;
+#[cfg(feature = "reader")]
+pub mod quorum_replica;
 #[cfg(feature = "writer")]
 pub mod read_forward;
 pub mod reader_ramp_setting;
@@ -458,42 +461,8 @@ pub mod warm_setting;
 #[cfg(feature = "writer")]
 pub mod writer;
 
-/// A role a node can serve.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    /// Serves searches from published segments (`reader` feature).
-    Reader,
-    /// Makes writes durable and publishes segments (`writer` feature).
-    Writer,
-    /// Routes, fans out and reduces requests (`coordinator` feature).
-    Coordinator,
-}
-
-impl Role {
-    /// The role's name, as used in configuration and logs.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Role::Reader => "reader",
-            Role::Writer => "writer",
-            Role::Coordinator => "coordinator",
-        }
-    }
-}
-
-/// The roles this binary was built with, in a fixed order.
-pub fn enabled_roles() -> Vec<Role> {
-    let mut roles = Vec::with_capacity(3);
-    if cfg!(feature = "reader") {
-        roles.push(Role::Reader);
-    }
-    if cfg!(feature = "writer") {
-        roles.push(Role::Writer);
-    }
-    if cfg!(feature = "coordinator") {
-        roles.push(Role::Coordinator);
-    }
-    roles
-}
+mod role;
+pub use role::{Role, enabled_roles};
 
 #[cfg(test)]
 #[path = "node_tests.rs"]

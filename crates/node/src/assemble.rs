@@ -40,8 +40,7 @@ pub struct Assembled {
     pub search: Arc<SearchService<Shared>>,
     /// The role the write routes write through.
     pub role: Arc<WriterRole>,
-    /// Asynchronous search, when the setting is on: the service that answers
-    /// its routes and the calls other nodes relay.
+    /// Asynchronous search when on: answers its routes and relayed calls.
     pub async_search: Option<Arc<crate::async_search::Service>>,
     /// The bulk service a background writer indexes documents through.
     pub(crate) bulk: Arc<BulkService>,
@@ -74,6 +73,8 @@ pub struct Assembled {
     pub(crate) schedules: Arc<crate::plugins::PluginSchedules>,
     /// The repair of lost holders, once a holder starts it: for node stats.
     pub(crate) repair: Arc<std::sync::OnceLock<Arc<crate::ebs_repair::Repair>>>,
+    /// The quorum log replica's slot, once boot registers it: for node stats.
+    pub(crate) quorum_log: Arc<std::sync::OnceLock<Arc<crate::quorum_replica::ReplicaSlot>>>,
 }
 
 /// A node listening.
@@ -139,8 +140,7 @@ impl Assembled {
         self.tail.as_ref().map(|t| t.visibility.clone())
     }
 
-    /// Starts serving on `listener`, the server's buffers charged to
-    /// `budget`.
+    /// Starts serving on `listener`, the server's buffers charged to `budget`.
     ///
     /// # Errors
     ///
@@ -494,5 +494,6 @@ pub fn assemble(
         budget: budget.clone(),
         cache_records,
         repair: Arc::default(),
+        quorum_log: Arc::default(),
     })
 }

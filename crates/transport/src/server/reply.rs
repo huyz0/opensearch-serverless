@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use std::sync::mpsc::Receiver;
 
+use oss_mem::Pool;
+
 use super::{Job, Request, Shared};
 use crate::channel::HeldFrame;
 use crate::error::WireError;
@@ -51,6 +53,11 @@ pub(super) fn answer_tcp_handshake(
         what: "a handshake response",
     })
 }
+
+/// Answers past this many bytes have their message and frame reserved
+/// from the transport pool until sent; smaller ones are bounded by the
+/// workers.
+pub(super) const RESERVED_ANSWER_BYTES: usize = 4 << 20;
 
 pub(super) type MessageWriter<'a> = &'a dyn Fn(&mut Output<'_>) -> Result<(), WireError>;
 
@@ -164,8 +171,20 @@ pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
                     .map(|()| message)
             }
         };
-        let sent = match result {
-            Ok(message) => respond(
+        // A large answer is held twice until sent, in the message and in its
+        // frame: reserved here, past what the handler held while it ran,
+        // and refused busy when the pool cannot take it.
+        let held = match result {
+            Ok(message) if message.len() > RESERVED_ANSWER_BYTES => shared
+                .budget
+                .try_reserve(Pool::Transport, message.len().saturating_mul(2))
+                .map(|held| (message, Some(held)))
+                .map_err(|_| RemoteException::status("answer over budget", "TOO_MANY_REQUESTS")),
+            Ok(message) => Ok((message, None)),
+            Err(failure) => Err(failure),
+        };
+        let sent = match held {
+            Ok((message, _held)) => respond(
                 &job.writer,
                 shared,
                 header.request_id,

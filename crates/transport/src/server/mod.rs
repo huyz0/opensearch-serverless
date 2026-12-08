@@ -69,6 +69,9 @@ pub struct Lane {
     pub queue: usize,
 }
 
+/// The largest frame a server reads or writes unless configured otherwise.
+pub const DEFAULT_MAX_FRAME_BYTES: usize = 100 * 1024 * 1024;
+
 /// How the server runs.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -103,7 +106,7 @@ impl ServerConfig {
             node,
             // ALLOC: one name per server.
             cluster_name: cluster_name.to_owned(),
-            max_frame_bytes: 100 * 1024 * 1024,
+            max_frame_bytes: DEFAULT_MAX_FRAME_BYTES,
             workers: 8,
             queue: 256,
             // ALLOC: none until a lane is added.
@@ -126,6 +129,8 @@ struct Shared {
     /// queue's 0.
     lane_of: HashMap<String, usize>,
     reader: FrameReader,
+    /// The pool a large answer's copies are reserved from.
+    budget: MemoryBudget,
     channels: AtomicUsize,
     /// Requests taken off a channel and not yet answered: queued or running.
     in_flight: AtomicUsize,
@@ -198,6 +203,7 @@ impl Server {
         );
         let listener = TcpListener::bind(address)?;
         let address = listener.local_addr()?;
+        let budget_for_answers = budget.clone();
         let reader = FrameReader::new(budget, config.max_frame_bytes);
         // ALLOC: one entry an action a lane serves, set at start.
         let mut lane_of = HashMap::new();
@@ -224,6 +230,7 @@ impl Server {
             handlers,
             lane_of,
             reader,
+            budget: budget_for_answers,
             channels: AtomicUsize::new(0),
             in_flight: AtomicUsize::new(0),
             stopping: AtomicBool::new(false),

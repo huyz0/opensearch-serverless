@@ -2194,6 +2194,7 @@ dependencies = [
  "oss-meta",
  "oss-ml",
  "oss-query",
+ "oss-quorum-log",
  "oss-reader",
  "oss-replication",
  "oss-rest",

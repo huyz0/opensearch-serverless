@@ -7,7 +7,7 @@ use crate::journal::segment_name;
 use crate::replay::INCARNATION;
 
 fn reopen(disk: &MemDisk) -> Result<QuorumReplica, OpenError> {
-    QuorumReplica::open_with(Box::new(disk.clone()), 1 << 20)
+    QuorumReplica::open_segments(Box::new(disk.clone()), 1 << 20)
 }
 
 fn newest_segment(disk: &MemDisk) -> String {
@@ -75,7 +75,7 @@ fn a_start_that_never_finished_starts_again() {
     // The first segment is written and synced, then the crash comes before
     // the incarnation file is.
     d.fail_from(5);
-    assert!(QuorumReplica::open_with(Box::new(d.clone()), 1 << 20).is_err());
+    assert!(QuorumReplica::open_segments(Box::new(d.clone()), 1 << 20).is_err());
     d.crash();
     let r = reopen(&d).unwrap();
     put(&r, "w", 1, 0, 0).unwrap();
