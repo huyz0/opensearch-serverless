@@ -1,7 +1,7 @@
 //! The PPL commands that order and cut the rows: `sort`, `reverse` and `head`.
 
 use crate::Error;
-use crate::ast::{Order, Select};
+use crate::ast::{Having, Lit, Order, Select};
 use crate::lexer::Kind;
 use crate::parser::Parser;
 
@@ -70,5 +70,25 @@ impl Parser {
             sel.after = Some((from.unwrap_or(0), n));
         }
         Ok(())
+    }
+
+    /// `where <aggregate or its alias> <op> <number>` after `stats`: the HAVING of the aggregation.
+    pub(crate) fn ppl_having(&mut self) -> Result<Having, Error> {
+        let target = match self.agg_call_ppl()? {
+            Some(a) => a.name(),
+            // The plugin names a bare count `count()`; the plan's own name is `count(*)`.
+            None => match self.path()? {
+                n if n == "count()" => "count(*)".to_owned(),
+                n => n,
+            },
+        };
+        let op = self.cmp_op()?;
+        let lit = self.literal()?;
+        if matches!(lit, Lit::Null) || self.peek().is_some() && !self.is_sym("|") {
+            return Err(Error::unsupported(
+                "a where after stats takes one comparison of an aggregate with a value",
+            ));
+        }
+        Ok(Having { target, op, lit })
     }
 }

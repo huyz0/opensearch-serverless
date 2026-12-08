@@ -186,3 +186,9 @@ ppl-reverse-where|ppl|source=compat-sql | where age > 26 | fields name, age | re
 ppl-reverse-stats|ppl|source=compat-sql | stats count() by city | reverse
 ppl-reverse-after-head|ppl|source=compat-sql | sort age | head 2 | fields name | reverse
 ppl-table|ppl|source=compat-sql | table name, age | head 2
+ppl-stats-where-alias|ppl|source=compat-sql | stats avg(age) as a by city | where a > 30
+ppl-stats-where-count|ppl|source=compat-sql | stats count() as c by city | where c > 1
+ppl-stats-where-call|ppl|source=compat-sql | stats count() by city | where `count()` > 1
+ppl-stats-where-and|ppl|source=compat-sql | stats avg(age) as a, count() as c by city | where a > 20 and c > 1
+ppl-stats-where-group|ppl|source=compat-sql | stats count() as c by city | where city = 'x'
+ppl-stats-where-sort|ppl|source=compat-sql | stats count() as c by city | where c > 1 | sort c

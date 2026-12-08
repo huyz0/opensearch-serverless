@@ -139,6 +139,13 @@ impl Parser {
                     "a where after dedup is not supported yet",
                 ));
             }
+            "where" if sel.items.iter().any(|i| matches!(i, Item::Agg(..))) => {
+                self.bump();
+                if sel.having.is_some() {
+                    return Err(Error::unsupported("one where after stats is supported"));
+                }
+                sel.having = Some(self.ppl_having()?);
+            }
             "where" => {
                 self.bump();
                 let p = self.or(None)?;

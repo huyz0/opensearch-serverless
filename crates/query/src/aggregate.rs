@@ -175,7 +175,7 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
     let having = match &sel.having {
         None => None,
         Some(h) => {
-            let hit = columns.iter().find(|c| {
+            let hit = columns.iter().position(|c| {
                 matches!(c.source, Source::Agg(_))
                     && (c.name == h.target || c.alias.as_deref() == Some(&h.target))
             });
@@ -185,7 +185,7 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                     h.target
                 )));
             };
-            Some((c.name.clone(), h.op, h.lit.clone()))
+            Some((c, h.op, h.lit.clone()))
         }
     };
     Ok(Plan {
@@ -282,14 +282,10 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
                 _ => Value::Null,
             })
             .collect();
-        if let Some((name, op, lit)) = having {
-            let at = plan.columns.iter().position(|c| &c.name == name);
-            if !at
-                .and_then(|i| row.get(i))
-                .is_some_and(|v| passes(v, *op, lit))
-            {
-                continue;
-            }
+        if let Some((at, op, lit)) = having
+            && !row.get(*at).is_some_and(|v| passes(v, *op, lit))
+        {
+            continue;
         }
         out.push(row);
     }

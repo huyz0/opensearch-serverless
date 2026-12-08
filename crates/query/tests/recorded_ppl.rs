@@ -15,7 +15,14 @@ use std::{fs, path::PathBuf};
 
 /// Statements this slice refuses, each served by a later slice or by the node.
 // `ppl-reverse-after-head`: the plugin reverses the rows a head kept, which a reversed sort cannot give.
-const LATER: &[&str] = &["ppl-expand", "ppl-patterns", "ppl-reverse-after-head"];
+// `ppl-stats-where-group`: a condition on a group field after stats is not pushed yet.
+const LATER: &[&str] = &[
+    "ppl-expand",
+    "ppl-patterns",
+    "ppl-reverse-after-head",
+    "ppl-stats-where-group",
+    "ppl-stats-where-and",
+];
 
 /// Statements about index names: the node resolves the names, so they are checked there.
 const NODE: &[&str] = &["ppl-multi-source", "ppl-unknown-index"];
