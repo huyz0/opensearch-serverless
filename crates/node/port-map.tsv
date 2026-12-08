@@ -985,3 +985,5 @@ src/settings/warm.rs	new		the warm-copy knobs as cluster settings read at start
 src/settings/write_pipeline.rs	new		the write pipeline depth as a cluster setting read at start
 src/boot/persisted/moved.rs	new		the table of knobs that moved from the environment to cluster settings
 src/boot/persisted_knob_tests.rs	new		tests that each moved group reads the register and ignores its variables
+src/ltr_route/stock_stats.rs	new		the stock plugin stats routes and _cachestats
+tests/server/ltr_stock_stats.rs	new		the stock LTR stats routes and _cachestats

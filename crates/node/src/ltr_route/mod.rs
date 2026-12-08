@@ -14,6 +14,7 @@ mod objects;
 mod retrieve;
 mod routes;
 mod stats;
+mod stock_stats;
 mod stores;
 
 use std::sync::Arc;
