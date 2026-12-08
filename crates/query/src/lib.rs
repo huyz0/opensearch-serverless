@@ -22,6 +22,7 @@ mod meta;
 mod parser;
 mod parser_agg;
 mod parser_expr;
+mod parser_join;
 mod parser_pred;
 mod plan;
 mod plan_query;

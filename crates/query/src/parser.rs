@@ -20,7 +20,7 @@ const RESERVED: [&str; 8] = [
     "select", "from", "where", "group", "order", "by", "having", "limit",
 ];
 
-const STOP: [&str; 14] = [
+pub(crate) const STOP: [&str; 14] = [
     "where", "order", "limit", "group", "having", "join", "union", "inner", "left", "right",
     "cross", "offset", "on", "full",
 ];
@@ -241,6 +241,9 @@ impl Parser {
             return Err(Error::unsupported(
                 "selecting from several tables (a join) is not supported",
             ));
+        }
+        if self.is_word("join") || self.is_word("inner") || self.is_word("left") {
+            return self.sql_join(items, (from, alias));
         }
         for stop in ["join", "inner", "left", "right", "cross", "full", "union"] {
             if self.is_word(stop) {

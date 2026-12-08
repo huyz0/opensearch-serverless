@@ -139,6 +139,7 @@ impl Parser {
         }
         let index = self.ppl_ident()?;
         Ok(Join {
+            labels: None,
             index,
             lookup: false,
             outer,
@@ -174,6 +175,7 @@ impl Parser {
             ));
         }
         Ok(Join {
+            labels: None,
             index,
             lookup: true,
             outer: true,

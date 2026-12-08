@@ -22,14 +22,7 @@ fn read(p: PathBuf) -> Value {
 }
 
 /// Statements this slice refuses, with the slice that serves them.
-const LATER: &[&str] = &[
-    "join",
-    "left-join",
-    "subquery",
-    "union",
-    "window",
-    "multi-index",
-];
+const LATER: &[&str] = &["subquery", "union", "window", "multi-index"];
 
 /// Statements the node checks: `wildcard-index` runs one search over several indices, a
 /// function in a `WHERE` is a Painless `script` query that only the reader's compiler runs, and
@@ -80,8 +73,30 @@ fn run(sql: &str, docs: &[Value], mapping: &Value) -> Result<Vec<Value>, oss_que
     let Statement::Select(sel) = parse(sql, &Limits::default())? else {
         return Err(oss_query::Error::unsupported("not a select"));
     };
+    if let Some(index) = sel.join_index() {
+        let data = read(dir().join("data.json"));
+        let other = &data["indices"][index];
+        let rm = Mapping::from_json(&other["mappings"]).unwrap();
+        let jp = oss_query::plan_join(&sel, &m, &rm, 10_000)?;
+        let left = answer_of(jp.left_body(), docs, mapping, sql);
+        let right = answer_of(
+            jp.right_body(),
+            other["docs"].as_array().unwrap(),
+            &other["mappings"],
+            sql,
+        );
+        let r = jp.rows(&left, &right)?;
+        let out = write(Format::Jdbc, jp.plan(), &r, 1 << 20).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        return Ok(v["datarows"].as_array().cloned().unwrap_or_default());
+    }
     let p = plan(&sel, &m, 10_000)?;
-    let body = p.body();
+    let answer = answer_of(p.body(), docs, mapping, sql);
+    Ok(finish(&p, &answer))
+}
+
+/// The search answer for `body` over `docs`, as the stock engine evaluates it.
+fn answer_of(body: &Value, docs: &[Value], mapping: &Value, sql: &str) -> Value {
     let text = |f: &str| {
         let f = f.strip_suffix(".keyword").map_or(f, |_| "\u{0}");
         f != "\u{0}" && mapping["properties"][f.split('.').next().unwrap()]["type"] == "text"
@@ -119,13 +134,13 @@ fn run(sql: &str, docs: &[Value], mapping: &Value) -> Result<Vec<Value>, oss_que
     if let Some(aggs) = body.get("aggregations") {
         let srcs: Vec<Value> = hits.iter().map(|h| h["_source"].clone()).collect();
         let answer = json!({"hits": {"total": {"value": srcs.len()}, "hits": []}, "aggregations": eval::aggregate(&srcs, aggs)});
-        return Ok(finish(&p, &answer));
+        return answer;
     }
     let from = body.get("from").and_then(Value::as_u64).unwrap_or(0) as usize;
     let size = body.get("size").and_then(Value::as_u64).unwrap_or(10) as usize;
     let page: Vec<Value> = hits.into_iter().skip(from).take(size).collect();
     let answer = json!({"hits": {"total": {"value": page.len(), "relation": "eq"}, "hits": page}});
-    Ok(finish(&p, &answer))
+    answer
 }
 
 fn finish(p: &oss_query::Plan, answer: &Value) -> Vec<Value> {
