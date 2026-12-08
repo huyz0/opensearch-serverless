@@ -302,6 +302,16 @@ pub fn aggregate(docs: &[Value], aggs: &Value) -> Value {
             }
             "min" => json!({"value": numbers(docs, field).into_iter().reduce(f64::min)}),
             "max" => json!({"value": numbers(docs, field).into_iter().reduce(f64::max)}),
+            "cardinality" => {
+                let own = field.trim_end_matches(".keyword");
+                let distinct: std::collections::BTreeSet<String> = docs
+                    .iter()
+                    .flat_map(|d| values(d, own))
+                    .map(|v| v.to_string())
+                    .collect();
+                json!({"value": distinct.len()})
+            }
+            "extended_stats" => extended_stats(&numbers(docs, field)),
             "composite" => composite(docs, body, spec.get("aggregations")),
             "top_hits" => {
                 let size = body["size"].as_u64().unwrap() as usize;
@@ -317,6 +327,23 @@ pub fn aggregate(docs: &[Value], aggs: &Value) -> Value {
         out.insert(name.clone(), value);
     }
     Value::Object(out)
+}
+
+/// The variances and deviations of an `extended_stats`, by the engine's sums of squares;
+/// the sampling ones are null for fewer than two values, all of them for none.
+fn extended_stats(n: &[f64]) -> Value {
+    if n.is_empty() {
+        return json!({"variance_population": null, "variance_sampling": null,
+            "std_deviation_population": null, "std_deviation_sampling": null});
+    }
+    let count = n.len() as f64;
+    let sum: f64 = n.iter().sum();
+    let squares: f64 = n.iter().map(|x| x * x).sum();
+    let top = squares - (sum * sum) / count;
+    let pop = top / count;
+    let samp = (n.len() > 1).then(|| top / (count - 1.0));
+    json!({"variance_population": pop, "variance_sampling": samp,
+        "std_deviation_population": pop.sqrt(), "std_deviation_sampling": samp.map(f64::sqrt)})
 }
 
 fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {

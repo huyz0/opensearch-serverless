@@ -31,6 +31,8 @@ const LATER: &[&str] = &[
     "join-order-two",
     "join-where-or",
     "join-order-unselected",
+    // the plugin answers two distinct counts in one statement from its legacy engine
+    "agg-distinct-two",
 ];
 
 /// Statements the node checks: `wildcard-index` runs one search over several indices, a

@@ -5,7 +5,22 @@ use crate::ast::{Agg, CmpOp, Having, Item, Lit};
 use crate::lexer::Kind;
 use crate::parser::Parser;
 
-const FUNCS: [&str; 5] = ["count", "sum", "avg", "min", "max"];
+const FUNCS: [&str; 11] = [
+    "count",
+    "sum",
+    "avg",
+    "min",
+    "max",
+    "var_samp",
+    "var_pop",
+    "variance",
+    "stddev_samp",
+    "stddev_pop",
+    "stddev",
+];
+
+/// PPL's names for a count of distinct values.
+const PPL_DISTINCT: [&str; 2] = ["dc", "distinct_count"];
 
 impl Parser {
     /// An aggregate call at the cursor, or `None` when the word is not one.
@@ -16,25 +31,33 @@ impl Parser {
         let func = w.to_ascii_lowercase();
         let call =
             self.tokens.get(self.at.saturating_add(1)).map(|t| &t.kind) == Some(&Kind::Sym("("));
-        if !call || !FUNCS.contains(&func.as_str()) {
+        let ppl_distinct = self.ppl && PPL_DISTINCT.contains(&func.as_str());
+        if !call || !(FUNCS.contains(&func.as_str()) || ppl_distinct) {
             return Ok(None);
         }
         self.bump();
         self.bump();
+        let mut distinct = ppl_distinct;
         let field = if self.eat_sym("*") {
             if func != "count" {
                 return self.fail();
             }
             None
-        } else if self.is_word("distinct") {
-            return Err(Error::unsupported(
-                "COUNT(DISTINCT ...) is not supported yet",
-            ));
+        } else if func == "count" && self.eat_word("distinct") {
+            if self.is_sym("*") {
+                return Err(Error::unsupported("COUNT(DISTINCT *) is not supported"));
+            }
+            distinct = true;
+            Some(self.field(alias)?)
         } else {
             Some(self.field(alias)?)
         };
         self.expect_sym(")")?;
-        Ok(Some(Agg { func, field }))
+        Ok(Some(Agg {
+            func,
+            field,
+            distinct,
+        }))
     }
 
     /// The select item for an aggregate, with its alias.
