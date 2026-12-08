@@ -1,0 +1,32 @@
+//! The replica of a node's quorum write log, for indices in the `ebs`
+//! storage mode (ADR 0901, `docs/specs/ebs-quorum-log`).
+//!
+//! A replica holds the log frames of many writers in one segmented
+//! journal with group fsync. Each writer's seal floor and highest epoch
+//! are durable and never forgotten, so a deposed writer is refused after
+//! a seal even across restarts; an incarnation id made with the journal
+//! keeps a wiped or rebuilt replica from being counted for an older
+//! fragment; and every answer waits until what it reports is synced.
+
+mod codec;
+mod compact;
+mod decide;
+mod disk;
+mod error;
+mod journal;
+#[cfg(test)]
+mod mem_disk;
+mod replay;
+mod replica;
+mod state;
+#[cfg(test)]
+mod tests;
+
+pub use codec::{MAX_FRAME, MAX_WRITER_NAME};
+pub use decide::{
+    MAX_ENTRIES, MAX_EPOCHS, MAX_READ_BYTES, MAX_WRITERS, ReadEnd, ReadRange, SEAL_ROOM,
+};
+pub use disk::{Disk, DiskFile, FsDisk};
+pub use error::{OpenError, Refusal};
+pub use journal::{MAX_JOURNAL_BYTES, MAX_STAGED, SEGMENT_BYTES};
+pub use replica::{Append, QuorumReplica, ReadAnswer, Recover, Sealed};

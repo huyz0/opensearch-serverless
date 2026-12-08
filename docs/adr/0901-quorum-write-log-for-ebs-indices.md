@@ -72,6 +72,7 @@ Storage and actions:
   - `internal:serverless/log/read` `(writer, epoch, from, to ≤ L, shard or all, max bytes)`: only on a closed epoch, never past L, even from a replica holding more.
   - `internal:serverless/log/recover` `(writer, sealing epoch, ordinal, frames)`: a write allowed past the floor, accepted only where the replica holds nothing or identical bytes.
 - **Trim** rides the append, so it costs no extra call, and is refused together with a fenced append. It applies only to the writer's own live epoch. The trim point is the publish-after-copies swap (ADR 0900 section 4, including the copy count 1 rule that keeps the log), never above retained runs. An idle writer's last trim reaches its replicas on its next append; that is accepted.
+- **Placement** (decided with slice 1, [ebs-quorum-log](../specs/ebs-quorum-log/SPEC.md), after its two reviews): the replica lives in its own crate, `oss-quorum-log`, below `oss-writer` (which calls it in process for the writer's own copy) and `oss-node` (which serves it on a lane), since peers may be nodes built without the writer.
 - **Lagging peer.** A peer that falls more than a bounded number of bytes behind the writer's LAC, or that misses the ack timeout repeatedly, is replaced (Q7). Gap resends read the writer's local file and grow no memory.
 
 ### Q5. Group commit: pipelined, not a fixed timer

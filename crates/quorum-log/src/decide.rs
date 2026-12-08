@@ -1,0 +1,272 @@
+//! The replica's decisions: what each request may change, decided from
+//! [`State`] alone. A refusal changes nothing; an accepted request says
+//! which records to write, and the caller applies them only once staged.
+
+use crate::codec::{MAX_FRAME, MAX_WRITER_NAME};
+use crate::error::Refusal;
+use crate::state::{Loc, State, WriterMeta};
+
+/// Writers a replica takes appends from.
+pub const MAX_WRITERS: usize = 1024;
+/// Extra writers a replica takes seals for past [`MAX_WRITERS`], so a
+/// takeover can always fence.
+pub const SEAL_ROOM: usize = 1024;
+/// Live epochs a writer may have at this replica.
+pub const MAX_EPOCHS: usize = 64;
+/// Live entries a replica indexes, across every writer.
+pub const MAX_ENTRIES: usize = 1 << 20;
+/// The most bytes one read returns (past its first entry, which is at
+/// most [`MAX_FRAME`]).
+pub const MAX_READ_BYTES: usize = 2 * MAX_FRAME;
+
+// A snapshot of every writer fits one journal record.
+const _: () = assert!(
+    (MAX_WRITERS + SEAL_ROOM) * (2 + MAX_WRITER_NAME + 16 + 4 + MAX_EPOCHS * 40) + 5
+        <= crate::codec::MAX_RECORD
+);
+
+/// An append or a recover, as decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Put {
+    /// Hold a new entry.
+    Hold,
+    /// The ordinal is held: the answer is success only if its bytes are
+    /// the request's.
+    Held(Loc),
+    /// Nothing to hold: below the run's base.
+    Below,
+}
+
+/// An accepted append or recover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PutPlan {
+    pub put: Put,
+    /// The writer's new metadata, when the epoch raised its highest.
+    pub writer: Option<WriterMeta>,
+    /// Whether `lac` or trim rise without a new entry.
+    pub raise: bool,
+}
+
+/// What an append or recover carries, beside the bytes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PutReq<'a> {
+    pub writer: &'a str,
+    pub epoch: u64,
+    pub start: u64,
+    pub ordinal: u64,
+    pub lac: Option<u64>,
+    pub trim: u64,
+    pub len: usize,
+    /// A recover: allowed on a sealed epoch only, and raises nothing.
+    pub recover: bool,
+}
+
+/// What a seal answers, beside the incarnation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SealPlan {
+    pub writer: Option<WriterMeta>,
+    pub last: Option<u64>,
+    pub lac: Option<u64>,
+}
+
+/// Why a read stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadEnd {
+    /// Every entry up to `to` was returned.
+    Done,
+    /// The replica holds no entry at this ordinal (past its last).
+    Lacks(u64),
+    /// `max_bytes` was reached; read on from this ordinal.
+    More(u64),
+}
+
+fn entry_bound(state: &State) -> usize {
+    if state.max_entries == 0 {
+        MAX_ENTRIES
+    } else {
+        state.max_entries
+    }
+}
+
+/// Writers that have appended (seal-only writers do not count).
+fn appenders(state: &State) -> usize {
+    state
+        .writers
+        .values()
+        .filter(|w| !w.epochs.is_empty())
+        .count()
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= MAX_WRITER_NAME
+}
+
+fn fenced(meta: WriterMeta, epoch: u64) -> bool {
+    meta.highest.is_some_and(|h| epoch < h) || meta.floor.is_some_and(|f| epoch <= f)
+}
+
+fn sealed(meta: WriterMeta, epoch: u64) -> bool {
+    meta.floor.is_some_and(|f| epoch <= f)
+}
+
+/// Decides an append or a recover.
+pub(crate) fn put(state: &State, r: &PutReq<'_>) -> Result<PutPlan, Refusal> {
+    if r.len > MAX_FRAME {
+        return Err(Refusal::TooLarge);
+    }
+    if !valid_name(r.writer) || r.epoch == u64::MAX || r.ordinal == u64::MAX {
+        return Err(Refusal::Invalid);
+    }
+    if !r.recover
+        && (r.lac.is_some_and(|l| l >= r.ordinal)
+            || r.trim > r.lac.map_or(0, |l| l.saturating_add(1)))
+    {
+        return Err(Refusal::Invalid);
+    }
+    let w = state.writer(r.writer);
+    let meta = w.map(|w| w.meta).unwrap_or_default();
+    if r.recover {
+        if !sealed(meta, r.epoch) {
+            return Err(Refusal::NotSealed);
+        }
+    } else {
+        if fenced(meta, r.epoch) {
+            return Err(Refusal::Fenced {
+                floor: meta.floor,
+                highest: meta.highest,
+            });
+        }
+        if w.is_none_or(|w| w.epochs.is_empty()) && appenders(state) >= MAX_WRITERS {
+            return Err(Refusal::Full);
+        }
+    }
+    let raised = (!r.recover && meta.highest.is_none_or(|h| r.epoch > h)).then_some(WriterMeta {
+        highest: Some(r.epoch),
+        floor: meta.floor,
+    });
+    let epoch = w.and_then(|w| w.epochs.get(&r.epoch));
+    let Some(e) = epoch else {
+        if r.ordinal != r.start {
+            return Err(Refusal::Gap { last: None });
+        }
+        if state.epochs_of(r.writer) >= MAX_EPOCHS || state.entries >= entry_bound(state) {
+            return Err(Refusal::Full);
+        }
+        return Ok(PutPlan {
+            put: Put::Hold,
+            writer: raised,
+            raise: false,
+        });
+    };
+    let raise = !r.recover && (r.lac > e.meta.lac || r.trim > e.meta.trim);
+    if r.recover && r.ordinal < e.meta.trim {
+        return Err(Refusal::Trimmed { trim: e.meta.trim });
+    }
+    let put = if r.ordinal < e.meta.trim {
+        Put::Below
+    } else if r.ordinal < e.meta.start {
+        return Err(Refusal::BelowStart {
+            start: e.meta.start,
+        });
+    } else if r.ordinal <= e.meta.last {
+        match e.loc(r.ordinal) {
+            Some(loc) => Put::Held(loc),
+            None => {
+                return Err(Refusal::Gap {
+                    last: Some(e.meta.last),
+                });
+            }
+        }
+    } else if r.ordinal == e.meta.last.saturating_add(1) {
+        if state.entries >= entry_bound(state) {
+            return Err(Refusal::Full);
+        }
+        Put::Hold
+    } else {
+        return Err(Refusal::Gap {
+            last: Some(e.meta.last),
+        });
+    };
+    Ok(PutPlan {
+        put,
+        writer: raised,
+        raise: raise && put != Put::Hold,
+    })
+}
+
+/// Decides a seal of `epoch`.
+pub(crate) fn seal(state: &State, writer: &str, epoch: u64) -> Result<SealPlan, Refusal> {
+    if !valid_name(writer) || epoch == u64::MAX {
+        return Err(Refusal::Invalid);
+    }
+    let w = state.writer(writer);
+    if w.is_none() && state.writers.len() >= MAX_WRITERS.saturating_add(SEAL_ROOM) {
+        return Err(Refusal::Full);
+    }
+    let meta = w.map(|w| w.meta).unwrap_or_default();
+    let moved = meta.floor.is_none_or(|f| epoch > f);
+    let e = w.and_then(|w| w.epochs.get(&epoch));
+    Ok(SealPlan {
+        writer: moved.then_some(WriterMeta {
+            highest: meta.highest,
+            floor: Some(epoch),
+        }),
+        last: e.map(|e| e.meta.last.max(e.meta.trim.saturating_sub(1))),
+        lac: e.and_then(|e| e.meta.lac),
+    })
+}
+
+/// A read's range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadRange<'a> {
+    /// The writer whose log is read.
+    pub writer: &'a str,
+    /// The epoch read.
+    pub epoch: u64,
+    /// The first ordinal wanted.
+    pub from: u64,
+    /// The last ordinal wanted: the epoch's closed last entry, `L`.
+    pub to: u64,
+    /// Bytes past which the read stops, after its first entry.
+    pub max_bytes: usize,
+}
+
+/// Decides a read: the entries' locations and why it stops. `live` allows
+/// an epoch not sealed (the writer's own copy, in process).
+pub(crate) fn read(
+    state: &State,
+    r: &ReadRange<'_>,
+    live: bool,
+) -> Result<(Vec<(u64, Loc)>, ReadEnd), Refusal> {
+    let w = state.writer(r.writer);
+    let meta = w.map(|w| w.meta).unwrap_or_default();
+    if !live && !sealed(meta, r.epoch) {
+        return Err(Refusal::NotSealed);
+    }
+    let Some(e) = w.and_then(|w| w.epochs.get(&r.epoch)) else {
+        return Ok((Vec::new(), ReadEnd::Lacks(r.from)));
+    };
+    if r.from < e.meta.trim {
+        return Err(Refusal::Trimmed { trim: e.meta.trim });
+    }
+    let max_bytes = r.max_bytes.min(MAX_READ_BYTES);
+    let mut out = Vec::new();
+    let mut bytes = 0usize;
+    let mut o = r.from;
+    while o <= r.to {
+        let Some(loc) = e.loc(o) else {
+            return Ok((out, ReadEnd::Lacks(o)));
+        };
+        let len = loc.len as usize;
+        if !out.is_empty() && bytes.saturating_add(len) > max_bytes {
+            return Ok((out, ReadEnd::More(o)));
+        }
+        bytes = bytes.saturating_add(len);
+        out.push((o, loc));
+        match o.checked_add(1) {
+            Some(next) => o = next,
+            None => break,
+        }
+    }
+    Ok((out, ReadEnd::Done))
+}
