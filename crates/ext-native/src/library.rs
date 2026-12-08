@@ -102,7 +102,7 @@ type BufPool = Mutex<Vec<Vec<u8>>>;
 
 /// The most bytes of idle response buffers a library keeps (one default
 /// ceiling): they sit outside the Extensions pool, so this is the bound.
-const POOLED_BYTES: usize = 4 * 1024 * 1024;
+const POOLED_BYTES: usize = 4_194_304;
 
 /// The most buffers kept.
 const POOLED_BUFS: usize = 4;
