@@ -32,8 +32,8 @@ mod rebuild;
 mod worker;
 
 pub use peers::{
-    FIRST_BYTE, MAX_ASKED, MAX_READ_THROUGH, MIN_PEER_RATE, MISSES_MAX, NoPeer, Peer, PeerSource,
-    PeerStats, READ_DEADLINE, ReadPeers, ReadStats,
+    FIRST_BYTE, LARGE_READ, MAX_ASKED, MAX_READ_THROUGH, MIN_PEER_RATE, MISSES_MAX, NoPeer, Peer,
+    PeerSource, PeerStats, READ_DEADLINE, ReadPeers, ReadStats,
 };
 
 #[cfg(test)]

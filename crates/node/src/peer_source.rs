@@ -39,9 +39,22 @@ pub struct ShardFacts {
 /// Looks up a shard's facts by index name and shard number.
 pub type Facts = Box<dyn Fn(&str, u32) -> Option<ShardFacts> + Send + Sync>;
 
-/// A store over one peer's local copies, by node id, each read waiting at
-/// most the given time.
-pub type Connect = Box<dyn Fn(&str, Duration) -> Arc<dyn BlobStore> + Send + Sync>;
+pub use crate::peer_blob::PeerUse;
+
+impl PeerUse {
+    /// How long one call waits: [`PEER_DEADLINE`] for the copier,
+    /// [`READ_DEADLINE`] for a search's read.
+    #[must_use]
+    pub const fn deadline(self) -> Duration {
+        match self {
+            Self::Copy => PEER_DEADLINE,
+            Self::Read => READ_DEADLINE,
+        }
+    }
+}
+
+/// A store over one peer's local copies, by node id, for a use.
+pub type Connect = Box<dyn Fn(&str, PeerUse) -> Arc<dyn BlobStore> + Send + Sync>;
 
 /// The peers of a node's fleet, as its leases, register and index cache
 /// show them.
@@ -137,7 +150,7 @@ impl PeerSource for FleetPeers {
             .candidates(&*source, shard)?
             .into_iter()
             .map(|id| {
-                let store = (self.connect)(&id, PEER_DEADLINE);
+                let store = (self.connect)(&id, PeerUse::Copy);
                 Peer { id, store }
             })
             .collect())
@@ -151,7 +164,7 @@ impl PeerSource for FleetPeers {
     }
 
     fn read_store(&self, id: &str) -> Option<Arc<dyn BlobStore>> {
-        Some((self.connect)(id, READ_DEADLINE))
+        Some((self.connect)(id, PeerUse::Read))
     }
 }
 

@@ -65,15 +65,56 @@ pub fn deliver(
 pub struct PeerBlobStore {
     peer: Arc<dyn BlobPeer>,
     meter: Meter,
+    /// Asks a range of at most [`MAX_BLOB_READ_BYTES`] in one call whatever
+    /// the buffer, and answers a range its peer holds only part of as
+    /// [`BlobError::InvalidRange`].
+    one_call: bool,
+}
+
+/// What a store over a peer is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerUse {
+    /// The copier's: one call a buffer.
+    Copy,
+    /// A search's read that missed the local copies: one call of the whole
+    /// range, at most 1 MiB ([`PeerBlobStore::one_call`]).
+    Read,
 }
 
 impl PeerBlobStore {
-    /// A store reading from `peer`.
+    /// The store a peer is read through for `using`.
+    #[must_use]
+    pub fn for_use(peer: Arc<dyn BlobPeer>, using: PeerUse) -> Self {
+        match using {
+            PeerUse::Copy => Self::new(peer),
+            PeerUse::Read => Self::one_call(peer),
+        }
+    }
+
+    /// A store reading from `peer`, one call a buffer.
     #[must_use]
     pub fn new(peer: Arc<dyn BlobPeer>) -> Self {
         Self {
             peer,
             meter: Meter::new(),
+            one_call: false,
+        }
+    }
+
+    /// A store reading from `peer` in one call a range of at most
+    /// [`MAX_BLOB_READ_BYTES`], whatever the caller's buffer: the whole
+    /// answer arrives in the transport's reserved frame before the sink
+    /// sees a byte, so a failed call leaves the caller free to read
+    /// elsewhere. A range whose first byte the peer holds but whose end it
+    /// does not (its extent ends first) is [`BlobError::InvalidRange`], not
+    /// [`BlobError::NotFound`]: the peer may still hold the rest of the
+    /// shard (docs/specs/ebs-holder-routing). A first byte it does not hold
+    /// is [`BlobError::NotFound`], as from the copier's store.
+    #[must_use]
+    pub fn one_call(peer: Arc<dyn BlobPeer>) -> Self {
+        Self {
+            one_call: true,
+            ..Self::new(peer)
         }
     }
 
@@ -108,9 +149,17 @@ impl BlobStore for PeerBlobStore {
     ) -> BlobResult<GetOutcome> {
         check_key(key)?;
         check_buf(buf)?;
-        let chunk = u64::try_from(buf.len())
-            .unwrap_or(u64::MAX)
-            .min(u64::from(MAX_BLOB_READ_BYTES));
+        let max = u64::from(MAX_BLOB_READ_BYTES);
+        let chunk = if self.one_call {
+            max
+        } else {
+            u64::try_from(buf.len()).unwrap_or(u64::MAX).min(max)
+        };
+        let part_held = if self.one_call {
+            BlobError::InvalidRange
+        } else {
+            BlobError::NotFound
+        };
         if matches!(range, ByteRange::From { len: 0, .. }) {
             return Err(BlobError::InvalidArgument("a range of no bytes"));
         }
@@ -152,7 +201,7 @@ impl BlobStore for PeerBlobStore {
                     // not the blob's: a range it holds only part of is one
                     // it does not hold.
                     if !full && len < wanted_end {
-                        return Err(BlobError::NotFound);
+                        return Err(part_held.clone());
                     }
                     object_len = Some(len);
                     let expected = want.min(len.saturating_sub(at));
@@ -160,11 +209,11 @@ impl BlobStore for PeerBlobStore {
                     if got != expected {
                         return Err(BlobError::Protocol("peer sent other bytes than asked"));
                     }
-                    if bytes.is_empty() {
-                        Ok(())
-                    } else {
-                        sink.accept(bytes)
+                    // At most a buffer at a time, as the store's contract says.
+                    for piece in bytes.chunks(buf.len().max(1)) {
+                        sink.accept(piece)?;
                     }
+                    Ok(())
                 }
                 BlobReadResponse::NotFound => Err(BlobError::NotFound),
                 // A whole GET of an empty blob: no byte to send, no error.
@@ -176,6 +225,10 @@ impl BlobStore for PeerBlobStore {
                 BlobReadResponse::PastEnd { .. } if object_len.is_some() => {
                     Err(BlobError::Protocol("peer blob length changed"))
                 }
+                // This handler answers a first byte it does not hold as not
+                // found; a past-end answer comes from another peer version,
+                // and is taken the same way by the read store.
+                BlobReadResponse::PastEnd { .. } if self.one_call => Err(BlobError::NotFound),
                 BlobReadResponse::PastEnd { .. } => Err(BlobError::InvalidRange),
             })?;
             at = at.saturating_add(got);

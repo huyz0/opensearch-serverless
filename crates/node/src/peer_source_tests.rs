@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use oss_blob::{BlobStore, Emulator};
 use oss_cluster::copies::{CopyRule, WriterCopy, peer_candidates};
@@ -60,10 +59,10 @@ fn fleet(
         (Arc::new(Fixed(leases.into())), live(settings)),
         (
             Box::new(move |_, _| facts.clone()),
-            Box::new(move |id, deadline: Duration| {
+            Box::new(move |id, using: PeerUse| {
                 seen.lock()
                     .unwrap()
-                    .push(format!("{id}@{}", deadline.as_millis()));
+                    .push(format!("{id}@{}", using.deadline().as_millis()));
                 Arc::new(Emulator::new(1 << 20, 1)) as Arc<dyn BlobStore>
             }),
         ),

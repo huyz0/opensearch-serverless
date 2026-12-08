@@ -247,25 +247,14 @@ fn no_peer_is_asked_for_a_whole_get_a_long_range_a_pack_or_another_key() {
     rig.store
         .get(SEG, ByteRange::Full, &mut [0u8; 4096], &mut sink)
         .unwrap();
-    // Longer than one peer call: past 1 MiB, or past the read's buffer.
+    // Longer than one peer call: past 1 MiB.
     let len = MAX_READ_THROUGH + 1;
     let mut wide = vec![0u8; 2 << 20];
     rig.store
         .get(big, ByteRange::From { start: 0, len }, &mut wide, &mut sink)
         .unwrap();
-    rig.store
-        .get(
-            SEG,
-            ByteRange::From {
-                start: 0,
-                len: 4_097,
-            },
-            &mut [0u8; 4096],
-            &mut sink,
-        )
-        .unwrap();
     rig.read_checked(PACK);
-    let mut s3: u64 = 4;
+    let mut s3: u64 = 3;
     for key in [
         "seg/a",
         "segments/logs#u1#x/t=1/b",
@@ -284,6 +273,7 @@ fn no_peer_is_asked_for_a_whole_get_a_long_range_a_pack_or_another_key() {
     assert_eq!(gets(&rig.s3), s3);
     let stats = rig.stats();
     assert_eq!((stats.packs, stats.asked, stats.shadow), (1, 0, 0));
+    assert_eq!(stats.long, 2, "the whole GET and the range past 1 MiB");
 }
 
 // docs/specs/ebs-holder-routing AC-5, AC-8
@@ -348,10 +338,15 @@ fn the_stats_name_every_count() {
         no_candidate: 11,
         shadow: 12,
         packs: 13,
+        long: 14,
+        crossing: 15,
+        large_asked: 16,
+        large_hits: 17,
+        large_timed_out: 18,
     };
     assert_eq!(
         stats.json(),
-        "{\"asked\":1,\"hits\":2,\"bytes\":3,\"s3_gets_avoided\":2,\"not_found\":4,\"busy\":5,\"timed_out\":6,\"failed\":7,\"cooling\":8,\"no_zone\":9,\"other_zone\":10,\"no_candidate\":11,\"shadow\":12,\"packs\":13}"
+        "{\"asked\":1,\"hits\":2,\"bytes\":3,\"s3_gets_avoided\":2,\"not_found\":4,\"busy\":5,\"timed_out\":6,\"failed\":7,\"cooling\":8,\"no_zone\":9,\"other_zone\":10,\"no_candidate\":11,\"shadow\":12,\"packs\":13,\"long\":14,\"crossing\":15,\"large_asked\":16,\"large_hits\":17,\"large_timed_out\":18}"
     );
 }
 
@@ -432,3 +427,5 @@ fn a_slow_not_found_cools_the_shard_alone_not_the_peer() {
     let stats = rig.stats();
     assert_eq!((stats.not_found, stats.timed_out, stats.hits), (1, 0, 1));
 }
+
+mod long;

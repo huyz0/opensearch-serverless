@@ -32,9 +32,20 @@ use super::{Miss, PeerReads, SLOW_FOR, lock, note as cool, remember};
 /// measured (docs/specs/ebs-holder-routing H3).
 pub const READ_DEADLINE: Duration = Duration::from_millis(25);
 
-/// The longest range asked of a peer: one peer call. A read is also no
-/// longer than its buffer, which a peer store sends one call each.
+/// The longest range asked of a peer: one peer call, whatever the read's
+/// buffer (the read store asks the whole range in one call).
 pub const MAX_READ_THROUGH: u64 = 1 << 20;
+
+/// How long a peer that held a read's blob only in part is not asked for
+/// that blob again (it is still asked for the shard's other blobs).
+const CROSSING_FOR: Duration = Duration::from_secs(60);
+
+// The read store asks a read in one call only up to the transport's bound.
+const _: () = assert!(MAX_READ_THROUGH <= oss_transport::actions::blob::MAX_BLOB_READ_BYTES as u64);
+
+/// Reads longer than this are counted apart, to see whether the deadline
+/// holds for them.
+pub const LARGE_READ: u64 = 64 << 10;
 
 /// What searches' reads missing the local copies did with peers since the
 /// node started.
@@ -66,6 +77,18 @@ pub struct ReadStats {
     pub shadow: u64,
     /// Reads of a node pack, whose key names no shard: always S3.
     pub packs: u64,
+    /// Reads of a shard's blob longer than one peer call (a whole GET, or
+    /// past 1 MiB): always S3.
+    pub long: u64,
+    /// Reads a peer held only part of (its extent ends first): S3, and the
+    /// peer is not cooled, since it may hold the rest of the shard.
+    pub crossing: u64,
+    /// Of `asked`, reads longer than [`LARGE_READ`].
+    pub large_asked: u64,
+    /// Of `hits`, reads longer than [`LARGE_READ`].
+    pub large_hits: u64,
+    /// Of `timed_out`, reads longer than [`LARGE_READ`].
+    pub large_timed_out: u64,
 }
 
 impl ReadStats {
@@ -74,7 +97,7 @@ impl ReadStats {
     pub fn json(&self) -> String {
         // ALLOC: one short object a stats call.
         format!(
-            "{{\"asked\":{},\"hits\":{},\"bytes\":{},\"s3_gets_avoided\":{},\"not_found\":{},\"busy\":{},\"timed_out\":{},\"failed\":{},\"cooling\":{},\"no_zone\":{},\"other_zone\":{},\"no_candidate\":{},\"shadow\":{},\"packs\":{}}}",
+            "{{\"asked\":{},\"hits\":{},\"bytes\":{},\"s3_gets_avoided\":{},\"not_found\":{},\"busy\":{},\"timed_out\":{},\"failed\":{},\"cooling\":{},\"no_zone\":{},\"other_zone\":{},\"no_candidate\":{},\"shadow\":{},\"packs\":{},\"long\":{},\"crossing\":{},\"large_asked\":{},\"large_hits\":{},\"large_timed_out\":{}}}",
             self.asked,
             self.hits,
             self.bytes,
@@ -88,7 +111,12 @@ impl ReadStats {
             self.other_zone,
             self.no_candidate,
             self.shadow,
-            self.packs
+            self.packs,
+            self.long,
+            self.crossing,
+            self.large_asked,
+            self.large_hits,
+            self.large_timed_out
         )
     }
 }
@@ -109,6 +137,11 @@ pub(super) struct ReadCounters {
     no_candidate: AtomicU64,
     shadow: AtomicU64,
     packs: AtomicU64,
+    long: AtomicU64,
+    crossing: AtomicU64,
+    large_asked: AtomicU64,
+    large_hits: AtomicU64,
+    large_timed_out: AtomicU64,
 }
 
 fn add(counter: &AtomicU64, n: u64) {
@@ -133,6 +166,11 @@ impl ReadCounters {
             no_candidate: get(&self.no_candidate),
             shadow: get(&self.shadow),
             packs: get(&self.packs),
+            long: get(&self.long),
+            crossing: get(&self.crossing),
+            large_asked: get(&self.large_asked),
+            large_hits: get(&self.large_hits),
+            large_timed_out: get(&self.large_timed_out),
         };
         (stats != ReadStats::default()).then_some(stats)
     }
@@ -236,7 +274,10 @@ impl PeerReads {
         };
         let now = Instant::now();
         let Some(id) = found.ids.iter().find(|id| {
-            !self.missed(id, shard, now) && !lock(&self.read_misses).missed(id, shard, now)
+            let mine = lock(&self.read_misses);
+            !self.missed(id, shard, now)
+                && !mine.missed(id, shard, now)
+                && !mine.missed(id, key, now)
         }) else {
             return note(&reads.cooling);
         };
@@ -244,7 +285,14 @@ impl PeerReads {
             return note(&reads.shadow);
         }
         let store = source.read_store(id)?;
+        let large = matches!(range, ByteRange::From { len, .. } if len > LARGE_READ);
+        let large_add = |counter: &AtomicU64| {
+            if large {
+                add(counter, 1);
+            }
+        };
         add(&reads.asked, 1);
+        large_add(&reads.large_asked);
         let mut counted = Counted {
             inner: sink,
             bytes: 0,
@@ -254,6 +302,7 @@ impl PeerReads {
         match store.get(key, range, buf, &mut counted) {
             Ok(out) => {
                 add(&reads.hits, 1);
+                large_add(&reads.large_hits);
                 add(&reads.bytes, out.bytes);
                 Some(Ok(out))
             }
@@ -261,9 +310,15 @@ impl PeerReads {
                 let misses = &self.read_misses;
                 if counted.refused || matches!(e, BlobError::InvalidArgument(_)) {
                     // The caller's own refusal or argument: no peer's fault.
+                } else if matches!(e, BlobError::InvalidRange) {
+                    // Held only in part: the peer may hold the rest of the
+                    // shard, so only this blob is not asked of it a while.
+                    add(&reads.crossing, 1);
+                    cool(misses, id, Some(key), CROSSING_FOR);
                 } else if matches!(e, BlobError::Unavailable) && started.elapsed() >= READ_DEADLINE
                 {
                     add(&reads.timed_out, 1);
+                    large_add(&reads.large_timed_out);
                     cool(misses, id, None, SLOW_FOR);
                 } else {
                     let counter = match remember(misses, id, shard, &e) {
@@ -309,22 +364,27 @@ impl PeerFirst {
         buf: &mut [u8],
         sink: &mut dyn ChunkSink,
     ) -> Option<BlobResult<GetOutcome>> {
-        let ByteRange::From { len, .. } = range else {
-            return None;
+        // A whole GET is never asked of a peer: counted as too long.
+        let len = match range {
+            ByteRange::From { len, .. } => len,
+            ByteRange::Full => u64::MAX,
         };
         let reads = &self.shared.peers;
-        // One peer call answers it whole, or not at all: a peer store sends
-        // a call a buffer, and a failure after the first would fail the
-        // read where S3 could have answered.
-        let one_call = MAX_READ_THROUGH.min(buf.len() as u64);
-        if len == 0 || len > one_call || reads.source.get().is_none() {
+        if len == 0 || reads.source.get().is_none() {
             return None;
         }
         let (index, number) = match named(key) {
             Named::Shard(index, number) => (index, number),
+            // A whole GET of a pack is not a read a peer could serve.
+            Named::Pack if len == u64::MAX => return None,
             Named::Pack => return note(&reads.reads.packs),
             Named::Other => return None,
         };
+        // One peer call answers it whole, or not at all: the read store asks
+        // the range in one call, held whole before the sink sees a byte.
+        if len > MAX_READ_THROUGH {
+            return note(&reads.reads.long);
+        }
         // ALLOC: one shard name a read that missed the local copies, short.
         let shard = format!("{index}/{number}");
         reads.read_through((&shard, key, range), buf, sink)

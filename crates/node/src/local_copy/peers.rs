@@ -15,7 +15,7 @@ use oss_blob::copy::{Blob, CopyReport, Extents, Pace};
 use oss_blob::{BlobError, BlobResult, BlobStore, FsStore, RelayCopier, ShardCopier};
 
 pub(super) use read_through::PeerFirst;
-pub use read_through::{MAX_READ_THROUGH, READ_DEADLINE, ReadStats};
+pub use read_through::{LARGE_READ, MAX_READ_THROUGH, READ_DEADLINE, ReadStats};
 use watched::{Blame, Watched};
 pub use watched::{FIRST_BYTE, MIN_PEER_RATE};
 

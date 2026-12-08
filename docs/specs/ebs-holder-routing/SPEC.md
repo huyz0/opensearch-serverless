@@ -70,10 +70,31 @@ EBS-only's refusal path when no holder answers (part of lifting the 501), the qu
 
 - **Node packs hold a small shard's bytes.** In the booted three-node test with packs on (the default), every range a search missed was in a node pack (`packs/<node>/e=...`), so read-through asked no peer and counted `packs`. The test of AC-2 turns packs off (`OSS_NODE_PACKS=false`, which is still read from the environment). Slice 2 measures the `packs` share against the `shadow` share; if packs dominate, the shard tag of H2 (looked up with `try_lock` only, or a map of pack ranges to shards beside `Named`, filled where `opened` names them) comes before any default.
 - **One peer a read, not two:** a foreground read asks the first candidate not cooling down and then S3, so a hung peer costs at most one deadline.
-- **One call a read** (both code reviews): the peer store sends one call a buffer, and the reader's buffers are 64 KiB, so a range is asked of a peer only when it fits one call (`min(buffer, 1 MiB)`); a failure after a first call would fail a read S3 could answer. Longer ranges go to S3. Slice 2 measures how many misses that leaves out.
+- **One call a read** (slice 1's code reviews, then slice 2's two design reviews, which agreed): the copier's peer store sends one call a buffer, and the reader's buffers are 64 KiB, so slice 1 asked a peer only for ranges that fit one call. The emulator then showed 38 of 46 cold shard misses longer than that (24 of them the 256 KiB prefetch block, all at most 1 MiB). The read store (`PeerBlobStore::one_call`) now asks the whole range, at most 1 MiB, in one call: the transport holds the whole answer in a frame it reserved before the sink sees a byte, so no staging buffer and no resume from S3 are needed, and a failed call still leaves S3 one clean GET. It hands the bytes on a buffer at a time. A range whose first byte the peer holds but not its end answers invalid range, counted `crossing`; it cools only that blob on that peer (60 s), since the peer may hold the shard's other blobs. A first byte the peer does not hold stays not found and cools the shard.
 - **Foreground misses are kept apart** (both code reviews): a read checks the copier's misses and its own, and writes only its own, so a 25 ms deadline or a range crossing extents never keeps the copier from a peer (which would cost extent GETs). The caller's own refusal or argument error cools no peer.
 - **Timeouts are told by time and kind:** the transport answers a timeout and an unreachable peer alike (unavailable), so an unavailable answer that took at least the deadline counts as `timed_out` and cools the peer as slow (60 s); other answers cool as their kind does, whatever they took.
 - **Shadow cost:** the shadow lookup (the candidate ranking) runs on every miss while the value is off; slice 2 measures its CPU, and caches candidates per lease and settings generation if it shows.
+
+## Measurement (slice 2)
+
+`crates/node/tests/ebs_read_through_measure.rs`, run by hand (`MEASURE_DOCS=20000`, debug build). Provisional: one sandbox, the fs store, every node on one machine. Three nodes load 10 batches of 20,000 documents into an index of two shards, each batch published once a holder confirms it; a fourth node joins cold (its own copies paced to a crawl) and runs 40 match searches.
+
+| fleet | cold node S3 GETs | asked a peer / hits | packs | p50 / max |
+|---|---|---|---|---|
+| packs on, `copies` (shadow 40) | 51 | 0 / 0 | 6 | 1.8 / 21.9 ms |
+| packs off, `copies` (shadow 46) | 50 | 0 / 0 | 0 | 1.7 / 21.2 ms |
+| packs off, `read_through` | 5 | 46 / 46 (38 over 64 KiB) | 0 | 1.6 / 35.0 ms |
+| packs on, `read_through` | 11 | 40 / 40 (32 over 64 KiB) | 6 | 1.9 / 61.9 ms |
+
+- S3 GETs of a cold searcher fall about tenfold with packs off and fivefold with packs on; no peer timed out, was busy or held a range in part.
+- The slowest search (the max of 40) is slower here because the fs store answers in microseconds where S3 takes tens of milliseconds to a first byte; latency is not what this sandbox can show. A default needs the same run against an emulator with S3-like latency, or RustFS.
+- Packs are 6 of 46 misses (13%) in this workload, below the trigger: build the pack-range-to-shard lookup before any default only if packs reach about 20% of misses on a workload of many small indices (the booted three-node test had nothing but packs).
+- Before the 2nd slice's change (one call a buffer), the same `read_through` run asked 8 of 46 misses and cut GETs 50 to 43.
+
+Open before any default (code reviews of slice 2):
+- A 1 MiB answer is likelier than a 64 KiB one to pass the 25 ms deadline (holder disk, lane queue, transfer), and a timeout cools the peer for every read for 60 s. `large_timed_out` counts it; the latency run decides between a deadline that grows with length and a large-read timeout that cools only large reads.
+- A holder answers the bytes of a range it holds only in part, which the searcher then drops; a "whole range or nothing" flag on the request would save that lane time. No `crossing` was seen, so it waits for real counts.
+- The searcher's own transport pool refusing a 1 MiB answer reads as the peer busy (cools it 2 s).
 
 ## Acceptance criteria
 
