@@ -101,6 +101,34 @@ fn public_creates_updates_and_resolved_templates_refuse_the_binary_encoder() {
         "mapper_parsing_exception",
     );
     let flat = mapping.replace("binary", "flat");
+    let admitted = call(
+        &node,
+        "PUT",
+        "/flat-admitted",
+        Some(&format!(r#"{{"mappings":{flat}}}"#)),
+    );
+    assert_eq!(admitted.status, 200, "{}", admitted.text());
+    let off = call(
+        &node,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"serverless.knn.faiss_hnsw.enabled":false}}"#),
+    );
+    assert_eq!(off.status, 200, "{}", off.text());
+    let started = std::time::Instant::now();
+    while call(
+        &node,
+        "PUT",
+        "/flat",
+        Some(&format!(r#"{{"mappings":{flat}}}"#)),
+    )
+    .status
+        != 400
+    {
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
+        call(&node, "DELETE", "/flat", None);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     let refused_flat = call(
         &node,
         "PUT",

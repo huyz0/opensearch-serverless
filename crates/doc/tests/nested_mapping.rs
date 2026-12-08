@@ -3,6 +3,7 @@
 use oss_doc::mapping::{Mapping, ParseOptions};
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: None,
     knn_models: false,
     nested: true,
@@ -49,6 +50,7 @@ fn a_caller_that_does_not_index_nested_is_told_it_is_unsupported() {
     let e = Mapping::parse(NESTED.as_bytes()).expect_err("refused");
     assert!(e.is_unsupported(), "{e:?}");
     let off = ParseOptions {
+        faiss_hnsw: false,
         knn: None,
         knn_models: false,
         nested: false,
@@ -66,6 +68,7 @@ fn what_is_not_indexed_in_a_nested_object_is_unsupported() {
     for body in [r#""include_in_parent":true"#, r#""include_in_root":true"#] {
         let text = format!(r#"{{"properties":{{"c":{{"type":"nested",{body}}}}}}}"#);
         let both = ParseOptions {
+            faiss_hnsw: false,
             knn: Some(true),
             knn_models: false,
             nested: true,

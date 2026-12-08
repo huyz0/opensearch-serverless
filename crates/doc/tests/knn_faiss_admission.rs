@@ -307,3 +307,32 @@ fn template_array_order_and_duplicate_json_refusals_are_preserved() {
     let error = stored.parse_update(duplicate.as_bytes(), on()).unwrap_err();
     assert!(error.reason.contains("Duplicate field 'match'"));
 }
+
+fn admitting() -> ParseOptions {
+    ParseOptions {
+        faiss_hnsw: true,
+        ..on()
+    }
+}
+
+#[test]
+fn with_the_setting_on_a_new_faiss_hnsw_field_is_admitted_as_the_stock_plugin_does() {
+    for raw in [
+        LEGACY.to_owned(),
+        LEGACY.replace(r#""engine":"faiss","#, ""),
+    ] {
+        let mapping = Mapping::parse_with(raw.as_bytes(), admitting()).expect("admitted");
+        assert!(mapping.parse_update(raw.as_bytes(), admitting()).is_ok());
+        assert!(Mapping::parse_pinned(raw.as_bytes(), admitting()).is_ok());
+        // Off again, a fresh request refuses while the stored mapping stays readable.
+        assert!(Mapping::parse_with(raw.as_bytes(), on()).is_err());
+        assert!(Mapping::from_descriptor(Some(&raw)).is_ok());
+    }
+}
+
+#[test]
+fn with_the_setting_on_a_faiss_template_is_admitted_and_off_it_refuses() {
+    let raw = r#"{"dynamic_templates":[{"t":{"match":"vec*","mapping":{"type":"knn_vector","dimension":3,"method":{"engine":"faiss","name":"hnsw"}}}}]}"#;
+    assert!(Mapping::parse_with(raw.as_bytes(), admitting()).is_ok());
+    assert!(Mapping::parse_with(raw.as_bytes(), on()).is_err());
+}

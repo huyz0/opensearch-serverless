@@ -22,6 +22,7 @@ const VERSION: LuceneVersion = LuceneVersion {
 };
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: None,
     knn_models: false,
     nested: false,

@@ -10,6 +10,7 @@ use oss_doc::lucene::{FieldNumbers, Indexer, Meta};
 use oss_doc::mapping::{Mapping, ParseOptions};
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: Some(true),
     knn_models: false,
     nested: false,

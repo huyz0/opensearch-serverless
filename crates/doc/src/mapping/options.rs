@@ -13,6 +13,10 @@ pub struct ParseOptions {
     /// Whether a `knn_vector` that names a `model_id` is indexed: the caller
     /// holds the models. Off, such a mapping is unsupported.
     pub knn_models: bool,
+    /// Whether a new `knn_vector` with an `hnsw` method on the `faiss` engine
+    /// (named, or the default) is accepted and served by the Lucene graph codec
+    /// (`serverless.knn.faiss_hnsw.enabled`); off, it is refused as unsupported.
+    pub faiss_hnsw: bool,
     /// Whether `nested` objects are indexed (`serverless.nested.enabled`);
     /// off, a mapping with one is unsupported.
     pub nested: bool,
@@ -30,6 +34,7 @@ impl ParseOptions {
     pub const STORED: ParseOptions = ParseOptions {
         knn: Some(true),
         knn_models: true,
+        faiss_hnsw: false,
         nested: true,
         geo: true,
         percolator: true,

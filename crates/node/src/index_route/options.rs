@@ -21,6 +21,13 @@ impl IndexService {
         self
     }
 
+    /// Accepts a new faiss `hnsw` `knn_vector` while `gate` reads true.
+    #[must_use]
+    pub fn with_knn_faiss_hnsw_gate(mut self, gate: Arc<AtomicBool>) -> Self {
+        self.knn_faiss_hnsw = gate;
+        self
+    }
+
     /// Accepts `nested` while `gate` reads true.
     #[must_use]
     pub fn with_nested_gate(mut self, gate: Arc<AtomicBool>) -> Self {
