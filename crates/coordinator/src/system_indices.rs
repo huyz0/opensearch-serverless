@@ -39,6 +39,45 @@ impl SystemIndices {
     }
 }
 
+/// The declared patterns as a node follows them: replaced while it runs,
+/// read by one `Arc` clone.
+#[derive(Debug, Default)]
+pub struct LiveSystemIndices {
+    held: std::sync::RwLock<std::sync::Arc<SystemIndices>>,
+}
+
+impl LiveSystemIndices {
+    /// Patterns fixed at `list`, a comma-separated list.
+    #[must_use]
+    pub fn fixed(list: &str) -> Self {
+        let live = Self::default();
+        live.set(list);
+        live
+    }
+
+    /// Puts the patterns in `list` in force; a list that is the same changes nothing.
+    pub fn set(&self, list: &str) {
+        let next = SystemIndices::parse(list);
+        let mut slot = self
+            .held
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if **slot != next {
+            // ALLOC: one entry a pattern, when the list changed.
+            *slot = std::sync::Arc::new(next);
+        }
+    }
+
+    /// Whether `index` matches a pattern in force.
+    #[must_use]
+    pub fn contains(&self, index: &str) -> bool {
+        self.held
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(index)
+    }
+}
+
 /// The refusal for restoring a system index, or into one.
 #[must_use]
 pub fn restore_refusal(index: &str) -> Refusal {

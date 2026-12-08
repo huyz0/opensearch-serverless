@@ -96,6 +96,10 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_PAGE_CACHE_DEMAND_PAGING",
             crate::page_cache_setting::DEMAND_PAGING.setting(),
         ),
+        (
+            "OSS_SYSTEM_INDEX_PATTERNS",
+            crate::security_setting::SYSTEM_INDICES.setting(),
+        ),
         ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
         ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
         (

@@ -19,7 +19,7 @@ use oss_coordinator::snapshot_take_admin::{
     nothing_published, record_too_large, request, system_index, unsupported_layout,
     unsupported_storage,
 };
-use oss_coordinator::system_indices::SystemIndices;
+use oss_coordinator::system_indices::LiveSystemIndices;
 use oss_format::{
     GlobalState, IndexCapture, MAX_REPOSITORY_RECORD_BYTES, MAX_SNAPSHOT_RECORD_BYTES,
     SnapshotDraft, SnapshotSummary,
@@ -39,7 +39,7 @@ pub struct SnapshotTakeService {
     pub(crate) taker: SnapshotTaker,
     pub(crate) descriptors: DescriptorStore,
     pub(crate) clock: PitClock,
-    pub(crate) system: Arc<SystemIndices>,
+    pub(crate) system: Arc<LiveSystemIndices>,
     pub(crate) export: crate::stock_export_route::StockExportSettings,
     capture_aliases: bool,
     partial_shards: bool,
@@ -96,7 +96,7 @@ impl SnapshotTakeService {
             taker: SnapshotTaker::new(Arc::clone(&store), base),
             descriptors,
             clock,
-            system: Arc::new(SystemIndices::none()),
+            system: Arc::new(LiveSystemIndices::default()),
             export: crate::stock_export_route::StockExportSettings::off(),
             capture_aliases: false,
             partial_shards: false,
@@ -140,7 +140,7 @@ impl SnapshotTakeService {
 
     /// Refuses a take of any index `system` names, 403.
     #[must_use]
-    pub fn with_system_indices(mut self, system: Arc<SystemIndices>) -> Self {
+    pub fn with_system_indices(mut self, system: Arc<LiveSystemIndices>) -> Self {
         self.system = system;
         self
     }
