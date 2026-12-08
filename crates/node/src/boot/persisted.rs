@@ -13,7 +13,7 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_format::MAX_CLUSTER_SETTINGS_BYTES;
 use oss_meta::ClusterConfig;
-use oss_types::settings::{Kind, Setting, Source};
+use oss_types::settings::{Kind, Source};
 use oss_writer::publish::staging;
 
 use super::config::NodeConfig;
