@@ -30,11 +30,13 @@ pub fn over<'a>(
 ) -> impl Fn(&str) -> Option<String> + 'a {
     let moved = moved();
     move |name| match moved.iter().find(|(var, _)| *var == name) {
-        Some((_, setting)) => Some(
+        Some((var, setting)) => Some(moved::membership::vetted(
+            var,
             held.value(setting.key)
                 .filter(|v| setting.check(v).is_ok())
                 .map_or_else(|| default_text(setting.kind), str::to_owned),
-        ),
+            held,
+        )),
         None => env(name),
     }
 }
@@ -72,6 +74,7 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
             ));
         }
     }
+    out.extend(moved::membership::warnings(held));
     out.extend(derived_off(held));
     out.extend(raised_heap(held));
     out
