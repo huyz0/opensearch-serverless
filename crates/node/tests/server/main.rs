@@ -246,6 +246,7 @@ mod security_builtin;
 mod security_cert_dn;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_compat_routes;
+mod security_compliance;
 mod security_config_api;
 mod security_dashboards;
 mod security_dashboards_capabilities;

@@ -263,12 +263,14 @@ fn the_webhook_posts_one_array_a_window_and_never_reaches_a_private_address_unas
     let (addr, seen) = listener_that_records();
     let url = format!("http://{addr}/hook");
     let r = rig();
+    // Security API reads (the polls below) would raise compliance events of
+    // their own (docs/adr/0193); this test counts the failed logins alone.
     call(
         &r,
         ADMIN,
         "PUT",
         "/audit/config",
-        Some(r#"{"enabled":true}"#),
+        Some(r#"{"enabled":true,"compliance":{"internal_config":false}}"#),
     );
     // Private reach is not allowed: the post is refused inside the name lookup.
     r.runtime.apply(&settings(&[

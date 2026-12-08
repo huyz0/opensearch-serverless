@@ -469,6 +469,9 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         }
         return false;
     };
+    if result.is_ok() {
+        shared.router.run_after(&req, resp.status());
+    }
     // A handler that stopped reading early (or never read) leaves the rest;
     // a small rest is read and dropped so the connection stays usable.
     let body_done = req.body.is_done() || req.body.drain(DRAIN_LIMIT);
