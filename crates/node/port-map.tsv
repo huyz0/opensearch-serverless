@@ -994,4 +994,5 @@ src/settings/plugin_bounds.rs	new		plugin host, alerting, extension replay and s
 src/boot/persisted_plugin_tests.rs	new		tests that the plugin knobs read the register and ignore their variables
 src/settings/tenant.rs	new		tenant levels, tier budgets and tick as cluster settings read at start
 src/boot/persisted_tenant_tests.rs	new		tests of the tenant and shard-cap settings read from the register
+tests/server/sql_join.rs	new		a SQL JOIN over two searches
 src/settings/index_cache.rs	new		the index cache confirm window as a cluster setting read at start

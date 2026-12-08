@@ -19,6 +19,9 @@ enum Pick {
     Both(usize, String),
 }
 
+/// The rows a SQL join reads a side: one search page (the stock plugin's block size is 10,000).
+const JOIN_BLOCK: usize = 9_999;
+
 /// The two searches of a join and how their answers combine.
 #[derive(Debug, Clone)]
 pub struct JoinPlan {
@@ -90,8 +93,9 @@ pub fn plan_join(
             }
         };
         picks.push(pick);
+        let label = join.labels.as_ref().and_then(|l| l.get(columns.len()));
         columns.push(Column {
-            name: name.clone(),
+            name: label.unwrap_or(name).clone(),
             alias: None,
             ty: ppl_type(&ty),
             source: Source::Id,
@@ -116,6 +120,14 @@ pub fn plan_join(
         seen.push(f.clone());
         new
     });
+    let sql = join.labels.is_some();
+    let block = if sql { JOIN_BLOCK } else { size_limit };
+    let cap_rows = u64::try_from(size_limit).unwrap_or(u64::MAX);
+    let after = match (join.after, sql) {
+        (Some((from, n)), true) => Some((from, n.min(cap_rows))),
+        (None, true) => Some((0, cap_rows)),
+        (after, false) => after,
+    };
     let mut one = sel.clone();
     one.join = None;
     one.items = left_names
@@ -123,9 +135,9 @@ pub fn plan_join(
         .map(|n| Item::Field(n.clone(), None))
         .collect();
     let left_capped = sel.limit.is_none();
-    let planned = plan(&one, left, size_limit.saturating_add(1))?;
+    let planned = plan(&one, left, block.saturating_add(1))?;
     let right_body = json!({
-        "size": size_limit.saturating_add(1),
+        "size": block.saturating_add(1),
         "_source": {"includes": right_fields},
         "sort": [{"_doc": {"order": "asc"}}],
     });
@@ -141,9 +153,9 @@ pub fn plan_join(
         keys,
         outer: join.outer,
         lookup: join.lookup,
-        cap: size_limit,
+        cap: block,
         left_capped,
-        after: join.after,
+        after,
     })
 }
 
@@ -210,17 +222,30 @@ impl JoinPlan {
                 table.entry(k).or_default().push(src);
             }
         }
+        // The rows wanted: the `head`'s window, else at most one block, so a many-to-many join
+        // never builds more than it keeps.
+        let want = self.after.map_or(self.cap, |(from, n)| {
+            usize::try_from(from)
+                .unwrap_or(usize::MAX)
+                .saturating_add(usize::try_from(n).unwrap_or(usize::MAX))
+        });
         let mut out = Vec::new();
-        for row in &lrows {
+        'rows: for row in &lrows {
             let vals: Vec<&Value> = self.keys.iter().map(|(i, _)| &row[*i]).collect();
             let hits = key(&vals).and_then(|k| table.get(&k));
             let matches: &[&Value] = hits.map_or(&[], Vec::as_slice);
             let take = if self.lookup { 1 } else { matches.len() };
             for m in matches.iter().take(take) {
                 out.push(self.build(row, Some(m)));
+                if out.len() >= want {
+                    break 'rows;
+                }
             }
             if matches.is_empty() && self.outer {
                 out.push(self.build(row, None));
+                if out.len() >= want {
+                    break 'rows;
+                }
             }
         }
         if let Some((from, n)) = self.after {
