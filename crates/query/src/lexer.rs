@@ -69,12 +69,13 @@ pub(crate) fn lex(
                 .ok_or_else(|| Error::placeholders(bound.len()))?;
             used = used.saturating_add(1);
             i = i.saturating_add(1);
-            for kind in bound_tokens(one) {
-                if out.len() >= limits.max_tokens {
-                    return Err(Error::bound("tokens", limits.max_tokens));
-                }
-                out.push(Token { kind, pos: start });
+            if out.len() >= limits.max_tokens {
+                return Err(Error::bound("tokens", limits.max_tokens));
             }
+            out.push(Token {
+                kind: bound_token(one),
+                pos: start,
+            });
             continue;
         }
         if c.is_ascii_whitespace() {
@@ -146,19 +147,13 @@ pub(crate) fn lex(
     Ok(out)
 }
 
-/// The tokens a bound value stands for: a sign is a token of its own, as in the text.
-fn bound_tokens(bound: &Bound) -> Vec<Kind> {
-    // ALLOC: at most two tokens.
+/// The token a bound value stands for: a number keeps its own sign.
+fn bound_token(bound: &Bound) -> Kind {
     match bound {
-        Bound::Int(n) if *n < 0 => vec![
-            Kind::Sym("-"),
-            Kind::Int(i64::try_from(n.unsigned_abs()).unwrap_or(i64::MAX)),
-        ],
-        Bound::Int(n) => vec![Kind::Int(*n)],
-        Bound::Float(f) if *f < 0.0 => vec![Kind::Sym("-"), Kind::Float(-*f)],
-        Bound::Float(f) => vec![Kind::Float(*f)],
-        Bound::Str(s) => vec![Kind::Str(s.clone())],
-        Bound::Bool(b) => vec![Kind::Word(b.to_string())],
+        Bound::Int(n) => Kind::Int(*n),
+        Bound::Float(f) => Kind::Float(*f),
+        Bound::Str(s) => Kind::Str(s.clone()),
+        Bound::Bool(b) => Kind::Word(b.to_string()),
     }
 }
 
