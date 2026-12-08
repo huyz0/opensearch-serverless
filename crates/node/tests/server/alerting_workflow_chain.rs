@@ -2,14 +2,14 @@
 //! from an earlier document-level delegate keeps, per index, the documents
 //! that delegate matched in the same run.
 
+use crate::alerting_fake::{Fake, NoSearch};
 use crate::alerting_routes::{BASE, call, monitor, rig_service, send};
-use crate::alerting_stock::replay;
+use crate::alerting_stock::replay_with;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use oss_coordinator::docs::by_query::Hit;
-use oss_node::ad_route::WindowSearch;
 use oss_node::shard_matches::ShardMatches;
 use oss_rest::RestError;
 use serde_json::{Value, json};
@@ -72,15 +72,6 @@ impl ShardMatches for Store {
         hits.sort_by_key(|h| h.seq_no);
         hits.truncate(size);
         Ok(hits)
-    }
-}
-
-struct NoSearch;
-
-impl WindowSearch for NoSearch {
-    fn search(&self, _: &[String], _: &Value) -> Result<Value, RestError> {
-        Ok(json!({"took": 1, "timed_out": false,
-            "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}}))
     }
 }
 
@@ -172,16 +163,20 @@ impl World {
             .as_array()
             .unwrap()
             .iter()
-            .map(|m| {
-                m["input_results"]["results"][0]
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .cloned()
-                    .collect()
-            })
+            .map(|m| matched(&m["input_results"]["results"][0]))
             .collect()
     }
+}
+
+/// The documents a run's `results[0]` lists under its queries, as `id|index`.
+fn matched(results: &Value) -> BTreeSet<String> {
+    results
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|docs| docs.as_array().unwrap())
+        .map(|d| d.as_str().unwrap().to_owned())
+        .collect()
 }
 
 fn set(items: &[&str]) -> BTreeSet<String> {
@@ -296,28 +291,40 @@ fn a_chain_the_node_does_not_serve_is_refused_when_the_workflow_is_put() {
     );
 }
 
-/// The recorded steps that need no documents: puts, their refusals and a get.
-fn puts(i: usize) -> bool {
-    matches!(i, 0..=5 | 9 | 13 | 17..=24 | 30..=32)
+/// The documents of the recording's first index.
+const SETUP: &str = concat!(
+    "{\"index\":{\"_id\":\"d1\"}}\n{\"a\":\"y\",\"b\":\"y\",\"c\":\"n\"}\n",
+    "{\"index\":{\"_id\":\"d2\"}}\n{\"a\":\"y\",\"b\":\"n\",\"c\":\"n\"}\n",
+    "{\"index\":{\"_id\":\"d3\"}}\n{\"a\":\"n\",\"b\":\"y\",\"c\":\"n\"}\n",
+);
+
+fn all(_: usize) -> bool {
+    true
 }
 
 /// Steps 22 and 24 put and read a workflow whose chained delegate is a
-/// query-level monitor, which this node refuses (spec Gaps).
-const GAPS: &[usize] = &[22, 24];
+/// query-level monitor, which this node refuses (spec Gaps); 25 and 29 run
+/// it. Step 26 starts a delegate's context in a workflow of its own in the
+/// plugin, where this node continues the monitor's one checkpoint (spec
+/// Gaps). Every other step, puts, refusals and runs, replays.
+const GAPS: &[usize] = &[22, 24, 25, 26, 29];
 
-// AC-1, AC-2
+// AC-1, AC-2, AC-4, AC-5
 #[test]
-fn the_stock_chain_recording_replays_its_puts_with_only_the_listed_gaps() {
-    let store = Arc::new(Store::default());
+fn the_stock_chain_recording_replays_with_only_the_listed_gaps() {
+    let fake = Arc::new(Fake::default());
+    fake.bulk("compat-chain-src", SETUP);
     let r = rig_service(|s| {
         s.with_search(Arc::new(NoSearch))
-            .with_matches(Arc::clone(&store) as _)
+            .with_matches(Arc::clone(&fake) as _)
     });
-    let found = replay(
+    let add = |index: &str, raw: &str| fake.bulk(index, raw);
+    let found = replay_with(
         "alerting-workflow-chain.json",
-        puts,
+        all,
         r,
         &["compat-chain-src", "compat-chain-two"],
+        Some(&add),
     );
     let mut steps: Vec<usize> = found
         .iter()
@@ -349,13 +356,8 @@ fn a_chain_runs_through_three_delegates_and_in_a_dry_run() {
         Some(&json!({})),
     );
     assert_eq!(status, 200, "{dry}");
-    let keys = |run: &Value, n: usize| -> BTreeSet<String> {
-        run["monitor_run_results"][n]["input_results"]["results"][0]
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect()
+    let keys = |run: &Value, n: usize| {
+        matched(&run["monitor_run_results"][n]["input_results"]["results"][0])
     };
     assert_eq!(keys(&dry, 2), set(&["e1|chain-one", "e2|chain-one"]));
     assert_eq!(w.run(&flow)[2], set(&["e1|chain-one", "e2|chain-one"]));

@@ -18,11 +18,11 @@ Refused with 501 instead of serving less than the plugin: `monitor_ids` (several
 - AC-2: a chain naming a monitor that is not a delegate, or one that does not run earlier, is 400 with the plugin's `Chained Findings Monitor <id> ...` validation message; a query-level source is 400 `Query level monitor can't be part of chained findings`.
 - AC-3: `monitor_ids`, a chained delegate that is not document-level, and a source of another type are 501 at put.
 - AC-4: a chained document-level delegate keeps, per index, the documents its source matched in the same run; an index its source matched nothing in, and a source with no matches, leave it unnarrowed.
-- AC-5: the recorded puts replay with only the listed gaps.
+- AC-5: the recording replays, runs included, with only the listed gaps.
 - AC-6: a chain runs through three delegates and in a dry run; narrowing comes before the run's cut; a monitor edited since the put (a chained delegate that is no longer document-level) refuses the run with 501 before any delegate runs.
 
 ## Gaps
 
 - A query-level delegate chained to a document-level one is 501 at put (recorded steps 22, 24, 25, 29: the plugin narrows its search by the matched document ids).
 - Several sources (`monitor_ids`, or any `monitor_ids` that is not an empty list) are 501. Narrowing a query-level search by matched ids is not recorded for several indices and the engine has no `_index` query, so it stays a refusal until it is.
-- Not changed here and visible in the recording: the doc-level run answer is keyed by document here and by query in the plugin (`input_results.results[0]`), the plugin's `triggeredDocs` is empty for `query[tag=""]` over untagged queries, and an index empty at a monitor's first run reports none of its first documents (the shard is marked at the second run).
+- A delegate's checkpoint is its monitor's own, shared by every workflow and standalone run that names it; the plugin keeps one for each (workflow, delegate), so a delegate first run in a second workflow starts from the newest document there (recorded step 26) and here continues from the monitor's checkpoint.

@@ -130,6 +130,22 @@ pub(crate) fn replay(
     r: Rig,
     indices: &[&str],
 ) -> Vec<String> {
+    replay_with(file, replayed, r, indices, None)
+}
+
+/// A `_bulk` step of a recording: its index and its body, handed to the
+/// test's own store instead of being sent.
+pub(crate) type OnBulk<'a> = &'a dyn Fn(&str, &str);
+
+/// As [`replay`], with the steps that carry a raw body (documents added to
+/// an index) handed to `on_bulk`.
+pub(crate) fn replay_with(
+    file: &str,
+    replayed: fn(usize) -> bool,
+    r: Rig,
+    indices: &[&str],
+    on_bulk: Option<OnBulk<'_>>,
+) -> Vec<String> {
     let _switch = crate::support::PAINLESS
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -162,6 +178,11 @@ pub(crate) fn replay(
             continue;
         }
         let req = &step["request"];
+        if let (Some(on_bulk), Some(raw)) = (on_bulk, req["raw"].as_str()) {
+            let index = req["path"].as_str().and_then(|p| p.split('/').nth(1));
+            on_bulk(index.expect("an index path"), raw);
+            continue;
+        }
         let method = req["method"].as_str().expect("method");
         let mut target = fill(req["path"].as_str().expect("path"), &labels);
         if let Some(q) = req["query"].as_object() {

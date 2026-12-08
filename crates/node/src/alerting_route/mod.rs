@@ -11,6 +11,7 @@ mod alert;
 mod alert_routes;
 mod bucket_path;
 mod comments;
+mod doc_trigger;
 mod execute;
 mod execute_bucket;
 mod execute_docs;

@@ -963,3 +963,6 @@ src/security_setting/saml.rs	new		the SAML domain's variables
 src/security_setting/saml_tests.rs	new		tests of the SAML variables
 tests/server/security_saml.rs	new		SAML sign-in through a served node
 tests/server/boot_security_saml.rs	new		SAML sign-in on a booted node configured by its variables
+src/alerting_route/doc_trigger.rs	new		the condition of a document-level trigger as sets of documents
+tests/server/alerting_doc_triggers.rs	new		the document-level answer and trigger conditions replayed against the stock recording
+tests/server/alerting_fake.rs	new		a small document store for the alerting replays
