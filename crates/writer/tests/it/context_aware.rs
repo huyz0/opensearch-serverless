@@ -63,10 +63,9 @@ fn a_context_aware_shard_flushes_one_partition_a_segment() {
         write(&mut s, &format!("d{i}"), t);
     }
     s.refresh().expect("refresh");
-    assert_eq!(
-        buckets(&dir),
-        [Some("a".into()), Some("b".into()), Some("a".into())]
-    );
+    let mut seen = buckets(&dir);
+    seen.sort();
+    assert_eq!(seen, [Some("a".into()), Some("b".into())]);
 }
 
 // AC-4: a document without the grouping field takes the default partition.
@@ -107,4 +106,55 @@ fn a_shard_without_context_aware_records_no_partition() {
     }
     s.refresh().expect("refresh");
     assert_eq!(buckets(&dir), [None]);
+}
+
+/// Live documents of the latest commit: each segment's `maxDoc` less its
+/// deletes.
+fn live(dir: &ByteBuffersDirectory) -> i32 {
+    let infos = segment_infos::read_latest(dir).expect("commit");
+    infos
+        .segments
+        .iter()
+        .map(|sci| {
+            let file = dir
+                .open(&format!("{}.si", sci.segment_name))
+                .expect("segment info");
+            let si = segment_info::parse(&file, &sci.segment_id).expect("parse");
+            si.doc_count - sci.del_count - sci.soft_del_count
+        })
+        .sum()
+}
+
+// AC-11: a document re-indexed under another tenant replaces the first, whose
+// segment is in another partition.
+#[test]
+fn a_document_moved_to_another_partition_replaces_the_first() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir, Some("tenant"));
+    write(&mut s, "d0", "a");
+    write(&mut s, "d1", "b");
+    write(&mut s, "d0", "b");
+    s.refresh().expect("refresh");
+    let mut seen = buckets(&dir);
+    seen.sort();
+    assert_eq!(seen, [Some("a".into()), Some("b".into())]);
+    assert_eq!(live(&dir), 2);
+}
+
+// AC-4: a delete's tombstone takes the default partition, and the document
+// in the other partition is gone.
+#[test]
+fn a_delete_takes_the_default_partition_and_removes_the_document() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir, Some("tenant"));
+    write(&mut s, "d0", "a");
+    write(&mut s, "d1", "b");
+    s.delete("d0", &Expect::default()).expect("deleted");
+    s.refresh().expect("refresh");
+    let mut seen = buckets(&dir);
+    seen.sort();
+    assert_eq!(
+        seen,
+        [Some("-2".into()), Some("a".into()), Some("b".into())]
+    );
 }

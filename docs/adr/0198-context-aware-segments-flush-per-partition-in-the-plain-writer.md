@@ -1,6 +1,6 @@
 # 0198: Context-aware segments flush per partition in the plain writer
 
-Status: accepted for the design (three independent design reviews, 2026-12-08; two chose per-partition buffering in the plain writer). The slice-1 code below is **not mergeable alone**: two independent diff reviews (2026-12-08) both found that flushing at every change of partition makes segment PUTs scale with documents on interleaved writes, which the S3 invariant forbids, and that replay, delete and update-across-partition are untested. It lands with per-partition buffers or a bound on partition-change flushes, and those tests.
+Status: accepted (three independent design reviews, 2026-12-08; two chose per-partition buffering in the plain writer). The first slice flushed at every change of partition, which made segment PUTs scale with partition changes; two independent diff reviews refused that. The plain writer in lucene-rust now keeps one buffer per partition (huyz0/lucene-rust#708), so a refresh writes one segment per partition.
 
 ## Context
 
