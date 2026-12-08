@@ -475,6 +475,10 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             oss_writer::admission::settings::MAX_IN_FLIGHT.setting(),
         ),
     ]);
+    all.push((
+        "OSS_INDEX_CONFIRM_MS",
+        crate::settings::index_cache::CONFIRM_MILLIS.setting(),
+    ));
     all.extend(crate::security_setting::knobs::moved());
     #[cfg(feature = "coordinator")]
     all.extend([

@@ -156,3 +156,13 @@ pub static SETTINGS: &[&Setting] = &[
     STOCK_EXPORT_FS_ROOTS.setting(),
     STOCK_EXPORT_S3_ROOTS.setting(),
 ];
+
+/// The settings that bound which directories and buckets a stock restore
+/// reads and a stock export writes. Only the security administrator writes
+/// them, and a snapshot restore leaves them as they are.
+pub const ROOT_KEYS: [&str; 4] = [
+    "serverless.snapshots.stock.fs_roots",
+    "serverless.snapshots.stock.s3_roots",
+    "serverless.snapshots.stock.export.fs_roots",
+    "serverless.snapshots.stock.export.s3_roots",
+];
