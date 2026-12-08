@@ -160,3 +160,11 @@ mod tests;
 #[cfg(test)]
 #[path = "persisted_knob_tests.rs"]
 mod knob_tests;
+
+#[cfg(test)]
+#[path = "persisted_snapshot_tests.rs"]
+mod snapshot_tests;
+
+#[cfg(test)]
+#[path = "persisted_plugin_tests.rs"]
+mod plugin_tests;
