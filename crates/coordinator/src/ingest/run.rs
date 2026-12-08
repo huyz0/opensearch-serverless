@@ -120,6 +120,7 @@ fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
             *ignore_missing,
         ),
         Step::More(more) => super::more::run(more, doc),
+        Step::Date(date) => super::date::run(date, doc),
         Step::Script(script) => super::script::run_script(script, doc),
         Step::Set {
             field,

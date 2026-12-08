@@ -20,6 +20,7 @@ fn a_pipeline_of_supported_processors_is_accepted() {
         ("remove", r#"{"field":"a"}"#),
         ("rename", r#"{"field":"a","target_field":"b"}"#),
         ("set", r#"{"field":"a","value":1}"#),
+        ("date", r#"{"field":"a","formats":["ISO8601"]}"#),
         ("split", r#"{"field":"a","separator":","}"#),
         ("trim", r#"{"field":"a"}"#),
         ("uppercase", r#"{"field":"a"}"#),
