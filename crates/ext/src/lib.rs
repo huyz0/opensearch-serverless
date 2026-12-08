@@ -10,6 +10,7 @@
 pub mod analyzer;
 pub mod breaker;
 pub mod c_abi;
+pub mod caller;
 mod capability;
 mod catalogue;
 mod descriptor;

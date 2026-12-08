@@ -284,7 +284,7 @@ fn the_status_route_lists_each_plugin_and_why_one_is_refused() {
 }
 
 #[test]
-fn plugin_status_distinguishes_reserved_points_and_unimplemented_capabilities() {
+fn plugin_status_names_each_points_activation_and_unimplemented_capabilities() {
     use oss_ext::Capability;
     use oss_ext::host::{Backend, HostError, Who};
 
@@ -292,8 +292,8 @@ fn plugin_status_distinguishes_reserved_points_and_unimplemented_capabilities() 
     impl NativeInstance for Plugin {
         fn manifest(&self) -> Vec<u8> {
             br#"{"plugin":{"id":"test","version":"1.0.0","api":"1.0"},
-                "points":[{"name":"rest","version":1},{"name":"query","version":1}],
-                "capabilities":["search","identity","log","metrics"]}"#
+                "points":[{"name":"rest","version":1},{"name":"lifecycle","version":1}],
+                "capabilities":["search","identity","log"]}"#
                 .to_vec()
         }
 
@@ -317,7 +317,8 @@ fn plugin_status_distinguishes_reserved_points_and_unimplemented_capabilities() 
         "test".to_owned(),
         Arc::new(Plugin) as Arc<dyn NativeInstance>,
     )]);
-    let policy = r#"{"plugins":[{"id":"test","tier":"native","grants":["search","identity","log","metrics"]}]}"#;
+    let policy =
+        r#"{"plugins":[{"id":"test","tier":"native","grants":["search","identity","log"]}]}"#;
     let router = install(
         Router::new(),
         policy,
@@ -342,7 +343,7 @@ fn plugin_status_distinguishes_reserved_points_and_unimplemented_capabilities() 
         plugin["points"],
         serde_json::json!([
             {"name": "rest", "version": 1, "activation": "registry"},
-            {"name": "query", "version": 1, "activation": "reserved"}
+            {"name": "lifecycle", "version": 1, "activation": "registry"}
         ])
     );
     assert_eq!(
@@ -350,9 +351,98 @@ fn plugin_status_distinguishes_reserved_points_and_unimplemented_capabilities() 
         serde_json::json!([
             {"name": "search", "implemented": true},
             {"name": "identity", "implemented": false},
-            {"name": "log", "implemented": false},
-            {"name": "metrics", "implemented": false}
+            {"name": "log", "implemented": false}
         ])
+    );
+    server.shutdown();
+}
+
+// A manifest naming a point the node has no dispatcher for is refused at load.
+#[test]
+fn a_plugin_naming_a_reserved_point_is_refused_at_load() {
+    struct Plugin;
+    impl NativeInstance for Plugin {
+        fn manifest(&self) -> Vec<u8> {
+            br#"{"plugin":{"id":"test","version":"1.0.0","api":"1.0"},
+                "points":[{"name":"rest","version":1},{"name":"query","version":1}]}"#
+                .to_vec()
+        }
+
+        fn call(&self, _: &str, _: &[u8], _: usize) -> Result<Vec<u8>, CallError> {
+            panic!("a refused plugin is never called");
+        }
+    }
+    let linked = HashMap::from([(
+        "test".to_owned(),
+        Arc::new(Plugin) as Arc<dyn NativeInstance>,
+    )]);
+    let policy = r#"{"plugins":[{"id":"test","tier":"native"}]}"#;
+    let router = install(
+        Router::new(),
+        policy,
+        &linked,
+        &no_backend(),
+        || 0,
+        &oss_node::lifecycle_bus::Bus::default(),
+    )
+    .expect("installs");
+    let server = served(router);
+    let reply = support::request(
+        server.local_addr(),
+        "GET",
+        oss_node::plugins::STATUS_PATH,
+        None,
+    );
+    let status: serde_json::Value = serde_json::from_str(&reply.text()).expect("json");
+    let plugin = &status["plugins"][0];
+    assert_eq!(plugin["state"], "refused");
+    let reason = plugin["reason"].as_str().expect("reason");
+    assert!(reason.contains("point `query` is reserved"), "{reason}");
+    server.shutdown();
+}
+
+// `metrics` has no host call yet, so a plugin asking for it is refused at load.
+#[test]
+fn a_plugin_asking_for_the_metrics_capability_is_refused_at_load() {
+    struct Plugin;
+    impl NativeInstance for Plugin {
+        fn manifest(&self) -> Vec<u8> {
+            br#"{"plugin":{"id":"test","version":"1.0.0","api":"1.0"},
+                "points":[{"name":"rest","version":1}],"capabilities":["metrics"]}"#
+                .to_vec()
+        }
+
+        fn call(&self, _: &str, _: &[u8], _: usize) -> Result<Vec<u8>, CallError> {
+            panic!("a refused plugin is never called");
+        }
+    }
+    let linked = HashMap::from([(
+        "test".to_owned(),
+        Arc::new(Plugin) as Arc<dyn NativeInstance>,
+    )]);
+    let router = install(
+        Router::new(),
+        r#"{"plugins":[{"id":"test","tier":"native","grants":["metrics"]}]}"#,
+        &linked,
+        &no_backend(),
+        || 0,
+        &oss_node::lifecycle_bus::Bus::default(),
+    )
+    .expect("installs");
+    let server = served(router);
+    let reply = support::request(
+        server.local_addr(),
+        "GET",
+        oss_node::plugins::STATUS_PATH,
+        None,
+    );
+    let status: serde_json::Value = serde_json::from_str(&reply.text()).expect("json");
+    assert_eq!(status["plugins"][0]["state"], "refused");
+    assert!(
+        status["plugins"][0]["reason"]
+            .as_str()
+            .expect("reason")
+            .contains("`metrics` is not implemented")
     );
     server.shutdown();
 }
