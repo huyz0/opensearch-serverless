@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 
 use super::error::MappingError;
 use super::json::Json;
+use super::knn_extended::extended_params_ok;
 use super::params::parse_int;
 use super::types::KNN_NO_DIMENSION;
 
@@ -480,19 +481,5 @@ impl Mapping {
             }
         }
         Ok(())
-    }
-}
-
-/// Whether an extended method's parameters are the ones it takes: none for
-/// `ivf`, and for `disk_hnsw` at most `quantizer` set to `bbq`, `nibble` or `int7`.
-fn extended_params_ok(name: &str, params: &[(String, Json)]) -> bool {
-    match params {
-        [] => true,
-        [(key, Json::Str(value))] => {
-            name == "disk_hnsw"
-                && key == "quantizer"
-                && matches!(value.as_str(), "bbq" | "nibble" | "int7")
-        }
-        _ => false,
     }
 }

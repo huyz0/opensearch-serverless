@@ -89,7 +89,7 @@ pub(super) fn configure_vector(
     spec: VectorSpec,
 ) -> Result<(), MappingError> {
     let format = match spec.native {
-        Some(NativeVectorFormat::Ivf) => KnnVectorsFormat::ivf(128, 0),
+        Some(NativeVectorFormat::Ivf) => KnnVectorsFormat::ivf_quantized(128, 0, spec.quantizer),
         Some(NativeVectorFormat::HalfFloat) => {
             KnnVectorsFormat::hnsw_half_float(spec.m, spec.beam_width)
         }
@@ -108,4 +108,43 @@ pub(super) fn configure_vector(
     let format = format.map_err(|e| MappingError::illegal_state(&e.to_string()))?;
     numbers.vector_format(name, format);
     Ok(())
+}
+
+/// Disk HNSW code quantizers (the IVF wire numbers): one, four or seven bits.
+const DISK_HNSW_BBQ: u8 = 0;
+const DISK_HNSW_NIBBLE: u8 = 2;
+const DISK_HNSW_INT7: u8 = 3;
+
+/// The code quantizer an extended method's mapping names, as the format's wire
+/// number (`IVF_QUANTIZERS`): for `ivf` `bbq` (0, the default), `osq4`,
+/// `erq2`, `erq3`, `erq4` or `auto`; for `disk_hnsw` `nibble` (the default),
+/// `bbq` or `int7`.
+pub(super) fn method_quantizer(leaf: &crate::mapping::Leaf) -> u8 {
+    use crate::mapping::Value;
+    let Some(Value::Method(method)) = leaf.get("method") else {
+        return DISK_HNSW_NIBBLE;
+    };
+    let named = method
+        .params
+        .as_ref()
+        .and_then(|p| p.iter().find(|(k, _)| k == "quantizer"))
+        .and_then(|(_, v)| match v {
+            crate::mapping::json::Json::Str(q) => Some(q.as_str()),
+            _ => None,
+        });
+    if method.name == "ivf" {
+        return match named {
+            Some("osq4") => 2,
+            Some("erq2") => 4,
+            Some("erq3") => 5,
+            Some("erq4") => 6,
+            Some("auto") => 12,
+            _ => 0,
+        };
+    }
+    match named {
+        Some("bbq") => DISK_HNSW_BBQ,
+        Some("int7") => DISK_HNSW_INT7,
+        _ => DISK_HNSW_NIBBLE,
+    }
 }
