@@ -1,5 +1,4 @@
-//! A node started from configuration: its store, memory, lease, write log
-//! and roles, assembled and listening.
+//! A node started from configuration: its store, memory, lease, write log and roles, assembled and listening.
 //!
 //! Spec: docs/specs/node-boot/SPEC.md. The lease is liveness only: the shard head's conditional
 //! write is what fences a writer, so a late renewal can cost a handover and never a write.
@@ -28,6 +27,7 @@ mod push_wiring;
 mod reaping;
 mod renew;
 mod retire;
+pub mod seams;
 mod search_shard;
 mod support;
 mod tail;
