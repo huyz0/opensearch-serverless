@@ -1009,3 +1009,6 @@ src/security_audit/queue.rs	new		the audit queue limit in force and how a line j
 src/sql_route/multi.rs	new		the merged mapping of the several tables of a SQL FROM (docs/specs/sql-multi-index)
 tests/server/sql_multi_index.rs	new		SQL FROM with several tables over the HTTP route
 tests/server/sql_parameters.rs	new		SQL request parameters over the HTTP route, and in a cursor
+src/settings/membership.rs	new		the membership provider settings; stock discovery settings (discovery.seed_hosts) name seeds, these name a hint source (ADR 0105, 0197)
+src/boot/persisted/moved/membership.rs	new		the moved membership variables and their settings
+src/boot/persisted_membership_tests.rs	new		tests for the moved membership knobs
