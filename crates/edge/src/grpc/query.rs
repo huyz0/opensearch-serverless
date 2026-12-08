@@ -7,7 +7,7 @@ use super::fields::Fields;
 use super::status::{INVALID_ARGUMENT, Status};
 
 /// The query types a `QueryContainer` is read for; any other set one is refused.
-pub const COVERED_QUERIES: [&str; 10] = [
+pub const COVERED_QUERIES: [&str; 11] = [
     "match_all",
     "term",
     "terms",
@@ -18,6 +18,7 @@ pub const COVERED_QUERIES: [&str; 10] = [
     "ids",
     "prefix",
     "bool",
+    "knn",
 ];
 
 /// One `QueryContainer` as the REST query object.
@@ -50,6 +51,7 @@ pub(crate) fn query(msg: &DynamicMessage, path: &str) -> Result<Json, Status> {
                     .ok_or_else(|| missing(&f.at("value")))
             })?,
             "bool" => boolean(q, &at)?,
+            "knn" => super::knn::knn(q, &at)?,
             _ => leaf(q, &at, |_| Ok(Json::Object(Map::new())))?,
         };
         let mut o = Map::new();
@@ -157,7 +159,7 @@ fn field_value(msg: &DynamicMessage, path: &str) -> Result<Json, Status> {
 }
 
 /// A double as JSON: a whole number is written as an integer, as the REST client would.
-fn number(n: f64) -> Result<Json, Status> {
+pub(super) fn number(n: f64) -> Result<Json, Status> {
     if n.is_finite() && n.fract() == 0.0 && n.abs() < 9e15 {
         #[allow(
             clippy::cast_possible_truncation,
