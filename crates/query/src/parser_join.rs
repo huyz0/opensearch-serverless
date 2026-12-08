@@ -136,7 +136,7 @@ impl Parser {
 
     fn join_table(&mut self) -> Result<String, Error> {
         match self.peek().cloned() {
-            Some(Kind::Word(w) | Kind::Quoted(w)) if !self.is_sym("(") => {
+            Some(Kind::Word(w) | Kind::Quoted(w)) => {
                 self.bump();
                 if self.is_sym("(") {
                     return Err(Error::unsupported("a subquery in a JOIN is not supported"));

@@ -162,6 +162,10 @@ fn tables_may_go_without_aliases_and_a_qualifier_matches_in_any_case() {
     assert_eq!(rows.len(), 3);
     let (names, _) = run("select A.name from l a join r b on A.k = B.k").unwrap();
     assert_eq!(names, ["A.name"]);
+    // a quoted alias is an alias, and a table followed by a parenthesis is refused
+    let (names, _) = run("select `a`.name from l `a` join r b on `a`.k = b.k").unwrap();
+    assert_eq!(names, ["a.name"]);
+    assert!(run("select a.name from l a join r(x) b on a.k = b.k").is_err());
     // a statement cut anywhere is an error, not a panic
     let full = "select a.name, b.n from l a left join r b on a.k = b.k and a.name = b.n limit 2, 1";
     let words: Vec<&str> = full.split(' ').collect();
