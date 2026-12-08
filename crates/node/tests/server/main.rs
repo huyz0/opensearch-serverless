@@ -315,6 +315,7 @@ mod snapshot_take_size;
 mod sql_cursor;
 mod sql_formats;
 mod sql_join;
+mod sql_multi_index;
 mod sql_names;
 mod sql_settings;
 mod sql_window;

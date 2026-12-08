@@ -239,6 +239,12 @@ pub(crate) struct Window {
 }
 
 impl Select {
+    /// Whether the statement is SQL (not PPL).
+    #[must_use]
+    pub fn is_sql(&self) -> bool {
+        self.dialect == Dialect::Sql
+    }
+
     /// The names after `FROM`, as written (unquoted), before any resolution.
     #[must_use]
     pub fn index_names(&self) -> &[String] {

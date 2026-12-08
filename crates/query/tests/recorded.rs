@@ -27,7 +27,6 @@ const LATER: &[&str] = &[
     "union",
     // an aggregate window with an ORDER BY: its frame is not recorded yet
     "window-running",
-    "multi-index",
     // refused by name: two sort keys, an OR across tables, a sort on a column not selected
     "join-order-two",
     "join-where-or",
@@ -245,6 +244,8 @@ fn every_statement_gives_stock_rows_or_is_a_listed_refusal() {
                 e.to_json()["error"]["details"]
             )),
             Ok(_) if later(&name) => bad.push(format!("{name}: now served, remove it from LATER")),
+            // read over one search here; the node test sql_multi_index holds it over two indices
+            Ok(_) if name.starts_with("multi-index") => {}
             Ok(done) => {
                 let mut rows = done.rows.clone();
                 let ordered = sql.to_lowercase().contains("order by");

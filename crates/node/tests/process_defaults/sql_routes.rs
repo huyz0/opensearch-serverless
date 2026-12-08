@@ -202,7 +202,7 @@ fn csv_and_raw_formats_and_an_unsupported_one() {
         "/_plugins/_sql?format=raw",
         "SELECT firstname, age FROM accounts",
     );
-    assert_eq!(raw.text(), "Amber|32\n");
+    assert_eq!(raw.text(), "firstname|age\nAmber|32\n");
     let other = post(&r, "/_plugins/_sql?format=json", "SELECT age FROM accounts");
     assert_eq!(other.status, 400, "{}", other.text());
 }
