@@ -30,6 +30,21 @@ pub trait RequestHook: Send + Sync {
     fn before(&self, req: &mut Request<'_>) -> Result<(), RestError>;
 }
 
+/// Runs once per handled request, after its answer is sent: sees the request
+/// and the status it was answered with, and may not change either
+/// ([ADR 0193](../../../docs/adr/0193-compliance-history-per-document-at-the-node-render-seams.md)).
+pub trait ResponseHook: Send + Sync {
+    /// Called with the handled request and the status sent (0 when none was).
+    fn after(&self, req: &Request<'_>, status: u16);
+}
+
+/// The hooks a router runs around its handlers.
+#[derive(Default)]
+pub(crate) struct Hooks {
+    before: Option<Arc<dyn RequestHook>>,
+    after: Option<Arc<dyn ResponseHook>>,
+}
+
 /// A shared index map, as a request holds it.
 pub type Held = Arc<dyn IndexMap>;
 
@@ -37,12 +52,29 @@ impl crate::router::Router {
     /// Runs `hook` on each authorized request just before its handler.
     #[must_use]
     pub fn with_request_hook(mut self, hook: Arc<dyn RequestHook>) -> Self {
-        self.hook = Some(hook);
+        self.hook.before = Some(hook);
         self
+    }
+
+    /// Runs `hook` on each handled request once it is answered.
+    #[must_use]
+    pub fn with_response_hook(mut self, hook: Arc<dyn ResponseHook>) -> Self {
+        self.hook.after = Some(hook);
+        self
+    }
+
+    /// Runs the response hook, if one is set.
+    pub(crate) fn run_after(&self, req: &Request<'_>, status: u16) {
+        if let Some(hook) = &self.hook.after {
+            hook.after(req, status);
+        }
     }
 
     /// Runs the request hook, if one is set.
     pub(crate) fn run_hook(&self, req: &mut Request<'_>) -> Result<(), RestError> {
-        self.hook.as_deref().map_or(Ok(()), |h| h.before(req))
+        self.hook
+            .before
+            .as_deref()
+            .map_or(Ok(()), |h| h.before(req))
     }
 }

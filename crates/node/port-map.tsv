@@ -966,3 +966,7 @@ tests/server/boot_security_saml.rs	new		SAML sign-in on a booted node configured
 src/alerting_route/doc_trigger.rs	new		the condition of a document-level trigger as sets of documents
 tests/server/alerting_doc_triggers.rs	new		the document-level answer and trigger conditions replayed against the stock recording
 tests/server/alerting_fake.rs	new		a small document store for the alerting replays
+src/security_audit/compliance.rs	new		compliance lines within a per-request cap, half the log queue, and the external configuration event
+src/security_audit/compliance/tests.rs	new		tests of compliance lines, caps and the external configuration event
+src/security_audit/internal.rs	new		the response hook raising security configuration reads and writes
+tests/server/security_compliance.rs	new		compliance events for the security API and the external configuration over a node

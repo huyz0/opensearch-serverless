@@ -19,6 +19,14 @@ pub const WINDOW_CAP: usize = 1000;
 /// unauthenticated flood cannot crowd out the events behind it.
 pub const TROUBLE_CAP: usize = 50;
 
+/// The most document read and write compliance events one window indexes,
+/// so per-document events cannot crowd out the events behind them.
+pub const COMPLIANCE_CAP: usize = 500;
+
+/// The most bytes of lines one window holds, so a webhook body stays under
+/// its 1 MiB bound and is never refused whole.
+pub const WINDOW_BYTES: usize = 768 * 1024;
+
 /// One event waiting for the window: its category and its JSON line.
 pub type Pending = (&'static str, String);
 
@@ -63,10 +71,16 @@ fn trouble(category: &str) -> bool {
     matches!(category, "FAILED_LOGIN" | "BAD_HEADERS")
 }
 
+fn per_document(category: &str) -> bool {
+    category.starts_with("COMPLIANCE_DOC_")
+}
+
 /// What one window kept and what it refused.
 pub struct Window {
     kept: Vec<Doc>,
     trouble: usize,
+    documents: usize,
+    bytes: usize,
     suppressed: u64,
 }
 
@@ -76,14 +90,18 @@ impl Window {
             // ALLOC: at most WINDOW_CAP documents a window, one window at a time.
             kept: Vec::new(),
             trouble: 0,
+            documents: 0,
+            bytes: 0,
             suppressed: 0,
         }
     }
 
     /// Keeps `event` unless the window's caps say no.
     fn push(&mut self, (category, line): Pending) {
-        let over =
-            self.kept.len() >= WINDOW_CAP || (trouble(category) && self.trouble >= TROUBLE_CAP);
+        let over = self.kept.len() >= WINDOW_CAP
+            || self.bytes.saturating_add(line.len()) > WINDOW_BYTES
+            || (trouble(category) && self.trouble >= TROUBLE_CAP)
+            || (per_document(category) && self.documents >= COMPLIANCE_CAP);
         if over {
             self.suppressed = self.suppressed.saturating_add(1);
             return;
@@ -91,6 +109,10 @@ impl Window {
         if trouble(category) {
             self.trouble = self.trouble.saturating_add(1);
         }
+        if per_document(category) {
+            self.documents = self.documents.saturating_add(1);
+        }
+        self.bytes = self.bytes.saturating_add(line.len());
         self.kept.push(Doc {
             id: None,
             source: line.into_bytes(),

@@ -51,7 +51,7 @@ impl Audit {
         line.push_str(",\"outcome\":");
         quoted(&mut line, r.outcome);
         line.push_str("}\n");
-        if queue.try_send(line).is_err() {
+        if queue.try_send((false, line)).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
