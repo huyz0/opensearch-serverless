@@ -130,6 +130,7 @@ fn disk_hnsw_quantizer_is_a_mapping_parameter() {
         ("", 2),
         (r#","parameters":{"quantizer":"nibble"}"#, 2),
         (r#","parameters":{"quantizer":"bbq"}"#, 0),
+        (r#","parameters":{"quantizer":"int7"}"#, 3),
     ] {
         let text = format!(
             r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":2,"method":{{"name":"disk_hnsw","engine":"extended"{params}}}}}}}}}"#
@@ -156,7 +157,7 @@ fn disk_hnsw_quantizer_is_a_mapping_parameter() {
         );
     }
     for extra in [
-        r#"{"name":"disk_hnsw","engine":"extended","parameters":{"quantizer":"int7"}}"#,
+        r#"{"name":"disk_hnsw","engine":"extended","parameters":{"quantizer":"int8"}}"#,
         r#"{"name":"disk_hnsw","engine":"extended","parameters":{"quantizer":2}}"#,
         r#"{"name":"disk_hnsw","engine":"extended","parameters":{"quantizer":"bbq","m":8}}"#,
         r#"{"name":"ivf","engine":"extended","parameters":{"quantizer":"bbq"}}"#,
