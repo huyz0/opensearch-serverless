@@ -6,6 +6,7 @@ use oss_types::settings::{Registry, RegistryError, Setting};
 #[cfg(feature = "coordinator")]
 pub(crate) mod replicas;
 pub(crate) mod search_admission;
+pub(crate) mod snapshots;
 pub(crate) mod warm;
 pub(crate) mod write_pipeline;
 
@@ -65,6 +66,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::notifications_setting::SETTINGS,
         crate::jobs_setting::SETTINGS,
         search_admission::SETTINGS,
+        snapshots::SETTINGS,
         warm::SETTINGS,
         write_pipeline::SETTINGS,
         crate::ltr_setting::SETTINGS,
