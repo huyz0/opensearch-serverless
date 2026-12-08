@@ -2,7 +2,7 @@
 
 use super::{Failure, Knn, Mode, Query, QueryContext, check, ignored, threshold};
 use crate::dsl::queries::More;
-use crate::mapping::{Engine, Mapping};
+use crate::mapping::{Engine, KnnField, Mapping};
 
 pub(super) fn validate(query: &Query, cx: &QueryContext<'_>) -> Result<(), Failure> {
     validate_with_preparation(query, cx, true)
@@ -189,11 +189,14 @@ pub(super) fn check_extended(
     knn: &Knn,
     scope: Option<&str>,
     cx: &QueryContext<'_>,
-    engine: Engine,
+    field: KnnField,
 ) -> Result<(), Failure> {
-    if engine == Engine::Extended
-        && (scope.is_some()
-            || cx.mapping.nested_parent(&knn.field).is_some()
+    // Only an IVF field is searched per parent, and only for top-k: Disk
+    // HNSW's walk has no parent diversification, and the radial search of
+    // children is not checked against parents.
+    let nested = scope.is_some() || cx.mapping.nested_parent(&knn.field).is_some();
+    if field.engine == Engine::Extended
+        && ((nested && (field.disk_hnsw || !matches!(knn.mode, Mode::TopK(_))))
             || (knn.method_parameters.is_some() && !matches!(knn.mode, Mode::TopK(_)))
             || knn.script_space.is_some()
             || knn.expand_nested_docs)
