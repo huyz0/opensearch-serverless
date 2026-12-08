@@ -580,3 +580,4 @@ src/field_guard_tests.rs	new		tests of the include-list field guard
 src/search_slices.rs	new		hands a long search's remaining segments to idle cores
 src/search_slices_tests.rs	new		reduce and idle-core checks for the segment slices
 src/aggs/bucket/engine_slices.rs	new		splits a reducible aggregation pass across idle cores
+src/knn/native_params.rs	new		method_parameters over ivf and disk_hnsw fields (nprobes, ef_search)

@@ -194,7 +194,7 @@ pub(super) fn check_extended(
     if engine == Engine::Extended
         && (scope.is_some()
             || cx.mapping.nested_parent(&knn.field).is_some()
-            || knn.method_parameters.is_some()
+            || (knn.method_parameters.is_some() && !matches!(knn.mode, Mode::TopK(_)))
             || knn.script_space.is_some()
             || knn.expand_nested_docs)
     {
