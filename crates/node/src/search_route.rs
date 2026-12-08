@@ -7,6 +7,7 @@
 use oss_rest::{Exception, RestError};
 
 /// The routing and preferred shards of one search.
+#[cfg_attr(not(feature = "coordinator"), allow(dead_code))]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Route<'a> {
     /// The `routing` parameter, comma-separated values.

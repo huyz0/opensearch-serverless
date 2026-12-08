@@ -99,6 +99,7 @@ impl PluginSettings {
     }
 
     /// Iterates the loaded plugins' setting definitions.
+    #[cfg(feature = "writer")]
     pub(crate) fn definitions(&self) -> impl Iterator<Item = &'static Setting> + '_ {
         self.declared
             .get()

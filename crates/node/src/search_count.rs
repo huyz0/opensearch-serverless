@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use lucene_analysis::Analyzer;
 use oss_blob::BlobStore;
+#[cfg(feature = "coordinator")]
 use oss_reader::dsl::SearchSource;
 use oss_reader::failure::{SearchError, ShardFailure};
 use oss_reader::search::{hits_bytes_at_effort, search_at_effort};

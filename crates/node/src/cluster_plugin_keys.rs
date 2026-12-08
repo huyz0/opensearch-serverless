@@ -1,6 +1,8 @@
 //! The plugin cluster settings this node checks a value of before it stores
 //! one: a value the plugin would refuse is refused here, as it would be there.
 
+#![cfg(feature = "writer")]
+
 /// The runner's interval setting, in minutes. Stored and echoed as the plugin
 /// does; a managed index's next evaluation here is derived from its policy,
 /// so the interval is not used to space runs.
