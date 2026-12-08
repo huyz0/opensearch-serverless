@@ -4,6 +4,8 @@
 //! recorded in the workflow's own alert register. A dry run records nothing
 //! and sees no delegate as triggered, as the plugin's does.
 
+use std::collections::BTreeMap;
+
 use oss_ext::doc_sink::Doc;
 use oss_format::{MAX_MONITOR_BYTES, MonitorEntry};
 use oss_meta::{MetaError, Monitors, new_id};
@@ -14,6 +16,7 @@ use super::alert::{self, history_doc};
 use super::alert_routes::HISTORY_INDEX;
 use super::execute::instant;
 use super::notify;
+use super::workflow_chain::Narrow;
 use super::workflow_expr::evaluate;
 use super::{AlertingService, alerting, bad, failed, now_millis, status_cause};
 use crate::route_util::{flag, read_body};
@@ -131,7 +134,18 @@ impl AlertingService {
         let mut runs = Vec::new();
         let mut fired: Vec<String> = Vec::new();
         let mut alert_ids: Vec<(String, Vec<String>)> = Vec::new();
-        for id in delegates(wf) {
+        let order = delegates(wf);
+        // A chained run is checked before any delegate runs: a monitor edited
+        // since the put must not leave half a run recorded.
+        let chains: Vec<(String, String)> = order
+            .iter()
+            .filter_map(|(id, from)| Some((id.clone(), from.clone()?)))
+            .collect();
+        self.check_chains(None, &m, &chains)?;
+        let sources: std::collections::BTreeSet<&str> =
+            chains.iter().map(|(_, from)| from.as_str()).collect();
+        let mut seen: BTreeMap<String, Narrow> = BTreeMap::new();
+        for (id, from) in order.iter().map(|(i, f)| (i.clone(), f.clone())) {
             let Some(entry) = index.get(&id).filter(|e| !e.is_workflow()) else {
                 continue;
             };
@@ -139,7 +153,19 @@ impl AlertingService {
                 continue;
             };
             let answer = if monitor["monitor_type"] == "doc_level_monitor" {
-                self.run_doc_monitor((tenant, Some(&id)), &monitor, end, dryrun)?
+                let narrow = from.as_deref().and_then(|f| seen.get(f));
+                let (answer, found) =
+                    self.run_doc_narrowed((tenant, Some(&id)), &monitor, end, dryrun, narrow)?;
+                if sources.contains(id.as_str()) {
+                    seen.insert(id.clone(), found);
+                }
+                answer
+            } else if from.is_some() {
+                return Err(alerting(
+                    501,
+                    "chained findings narrow a document-level delegate only",
+                    None,
+                ));
             } else {
                 self.run_monitor(&monitor, end, dryrun)?
             };
@@ -338,18 +364,26 @@ impl AlertingService {
 }
 
 /// The delegate ids of a stored workflow, in their order.
-fn delegates(wf: &Value) -> Vec<String> {
-    let mut list: Vec<(i64, String)> = wf["inputs"]
+fn delegates(wf: &Value) -> Vec<(String, Option<String>)> {
+    let mut list: Vec<(i64, String, Option<String>)> = wf["inputs"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|i| i.pointer("/composite_input/sequence/delegates"))
         .filter_map(Value::as_array)
         .flatten()
-        .filter_map(|d| Some((d["order"].as_i64()?, d["monitor_id"].as_str()?.to_owned())))
+        .filter_map(|d| {
+            Some((
+                d["order"].as_i64().unwrap_or(0),
+                d["monitor_id"].as_str()?.to_owned(),
+                d["chained_monitor_findings"]["monitor_id"]
+                    .as_str()
+                    .map(str::to_owned),
+            ))
+        })
         .collect();
     list.sort();
-    list.into_iter().map(|(_, id)| id).collect()
+    list.into_iter().map(|(_, id, from)| (id, from)).collect()
 }
 
 /// Each chained trigger of `wf` over the delegates that `fired`: the
