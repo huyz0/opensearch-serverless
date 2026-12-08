@@ -122,3 +122,47 @@ fn a_depth_limit_applies_to_a_written_document() {
         deep.text()
     );
 }
+
+// AC-1b: documents that each add fields keep every field in the stored mapping.
+#[test]
+fn growth_over_many_documents_keeps_every_field_past_the_default_limit() {
+    let dir = TempDir::new("boot-mapping-growth");
+    let node = boot(dir.path());
+    create(
+        &node,
+        "grow",
+        "\"index.number_of_shards\":1,\"index.mapping.total_fields.limit\":3000",
+    );
+    let mut bulk = String::new();
+    for d in 0..4 {
+        let fields: Vec<String> = (0..400).map(|i| format!("\"d{d}f{i}\":{i}")).collect();
+        bulk.push_str(&format!(
+            "{{\"index\":{{\"_id\":\"{d}\"}}}}\n{{{}}}\n",
+            fields.join(",")
+        ));
+    }
+    let r = call(&node, "POST", "/grow/_bulk?refresh=true", Some(&bulk));
+    assert!(r.text().contains("\"errors\":false"), "{}", r.text());
+    let mapped = call(&node, "GET", "/grow/_mapping", None).text();
+    for d in 0..4 {
+        assert!(
+            mapped.contains(&format!("\"d{d}f0\"")),
+            "d{d}f0 missing from the mapping"
+        );
+        assert!(
+            mapped.contains(&format!("\"d{d}f399\"")),
+            "d{d}f399 missing"
+        );
+    }
+    let found = call(
+        &node,
+        "POST",
+        "/grow/_search",
+        Some(r#"{"query":{"range":{"d0f399":{"gte":399}}}}"#),
+    );
+    assert!(
+        found.text().contains(r#""total":{"value":1"#),
+        "{}",
+        found.text()
+    );
+}

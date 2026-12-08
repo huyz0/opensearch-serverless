@@ -12,10 +12,11 @@ pub const DEPTH_KEY: &str = "index.mapping.depth.limit";
 pub const NESTED_FIELDS_KEY: &str = "index.mapping.nested_fields.limit";
 
 /// The largest `index.mapping.total_fields.limit` an index may set.
-pub const TOTAL_FIELDS_CEILING: usize = 100_000;
-/// The largest `index.mapping.depth.limit` an index may set: a document is
-/// parsed by recursion, so its depth is bounded.
-pub const DEPTH_CEILING: usize = 100;
+pub const TOTAL_FIELDS_CEILING: usize = 50_000;
+/// The largest `index.mapping.depth.limit` an index may set: a mapping's JSON
+/// tokenizer holds 64 levels and an object level takes two of them
+/// (the object and its `properties`).
+pub const DEPTH_CEILING: usize = 30;
 /// The largest `index.mapping.nested_fields.limit` an index may set.
 pub const NESTED_FIELDS_CEILING: usize = 10_000;
 
@@ -51,7 +52,8 @@ impl Limits {
 
     /// The limits of an index with these descriptor settings (JSON, flat or
     /// nested): each default where the index sets none or one that does not
-    /// read as a whole number in its range (a create refused those).
+    /// read as a whole number at least the least, and the ceiling where it is
+    /// above it (a create refuses those; a restored stock index may carry one).
     pub fn of_settings(settings: &[u8]) -> Self {
         let mut limits = Self::default();
         let Ok(Json::Obj(members)) = parse(settings) else {
@@ -64,7 +66,8 @@ impl Limits {
             };
             text.parse::<usize>()
                 .ok()
-                .filter(|v| (min..=max).contains(v))
+                .filter(|v| *v >= min)
+                .map(|v| v.min(max))
         };
         if let Some(v) = read(TOTAL_FIELDS_KEY, 0, TOTAL_FIELDS_CEILING) {
             limits.total_fields = v;
@@ -199,9 +202,7 @@ mod tests {
         );
         for bad in [
             &br#"{"index.mapping.depth.limit":"0"}"#[..],
-            br#"{"index.mapping.depth.limit":"101"}"#,
             br#"{"index.mapping.total_fields.limit":"-1"}"#,
-            br#"{"index.mapping.total_fields.limit":"100001"}"#,
             br#"{"index.mapping.nested_fields.limit":"x"}"#,
             br#"{"index.mapping.nested_fields.limit":true}"#,
             b"not json",
@@ -212,6 +213,18 @@ mod tests {
         assert_eq!(
             Limits::of_settings(br#"{"index.mapping.total_fields.limit":"0"}"#).total_fields,
             0
+        );
+        // A restored stock index may carry a value above the ceiling: held at it.
+        let high = Limits::of_settings(
+            br#"{"index.mapping.total_fields.limit":"1000000","index.mapping.depth.limit":"500","index.mapping.nested_fields.limit":"99999"}"#,
+        );
+        assert_eq!(
+            high,
+            Limits {
+                total_fields: 50_000,
+                depth: 30,
+                nested_fields: 10_000
+            }
         );
     }
 }

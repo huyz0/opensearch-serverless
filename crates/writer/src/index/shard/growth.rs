@@ -16,7 +16,9 @@ impl Shard<'_> {
         let Some(delta) = delta else { return };
         // ALLOC: the pending addition, bounded by the total fields limit.
         self.growth = Some(match self.growth.take() {
-            Some(pending) => pending.merge(delta).unwrap_or_else(|_| delta.clone()),
+            Some(pending) => pending
+                .merge_with(delta, self.mapping.limits())
+                .unwrap_or_else(|_| delta.clone()),
             None => delta.clone(),
         });
     }
