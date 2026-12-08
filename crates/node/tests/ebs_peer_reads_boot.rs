@@ -160,20 +160,32 @@ fn fleet(name: &str, peer_reads: &str) -> (TempDir, Vec<Node>) {
 fn a_node_opening_a_shard_copies_it_from_the_holder() {
     let (_dir, nodes) = fleet("ebs-peer-reads-boot", "copies");
     assert!(
-        // The two nodes that do not hold the shard copy it from the one that
-        // does, whether they cached the index or not.
-        until(30, || nodes.iter().filter(|n| from_peers(n) > 0).count()
-            >= 2),
+        // A node that does not hold the shard and finds a candidate copies
+        // it from the one that does (a node whose view names no candidate
+        // copies from S3).
+        until(30, || nodes.iter().any(|n| from_peers(n) > 0)),
         "no extent from a peer: {:?}",
         nodes.iter().map(copies_stats).collect::<Vec<_>>()
     );
+    // docs/specs/ebs-holder-copies AC-7: the holder's runs cover the runs
+    // its own searches open, so it copies nothing again as a reader.
+    let holder = nodes
+        .iter()
+        .find_map(|n| n.copy_stats().filter(|c| c.pin_syncs > 0))
+        .expect("a holder");
+    assert_eq!(holder.queued, 0, "{holder:?}");
     // docs/specs/ebs-extent-checksums AC-8: every run a reader copied, and
     // every file a holder copied, passed its files' own footers.
     for node in &nodes {
         let copies = node.copy_stats().expect("copies");
         assert_eq!((copies.corrupt, copies.failed), (0, 0), "{copies:?}");
         let peers = copies_stats(node);
-        assert!(peers.contains(r#""corrupt":0"#), "{peers}");
+        if copies.pin_syncs > 0 {
+            // The holder ran no reader batch, so it shows no peer reads.
+            assert!(!peers.contains("peer_reads"), "{peers}");
+        } else {
+            assert!(peers.contains(r#""corrupt":0"#), "{peers}");
+        }
     }
     let copied: u64 = nodes
         .iter()

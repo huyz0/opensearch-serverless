@@ -906,7 +906,9 @@ src/copy_gate/tests/rules.rs	new		tests of the rule a shard's copy round takes
 src/copy_gate/tests/shorts.rs	new		tests of the short shards a writer's gates keep
 src/writer/publishing/copy_gates_tests.rs	new		publishing after copies: no publish before the gates, readiness from the fleet
 src/local_copy/held.rs	new		a held shard's pinned copies in EBS mode: pinned before copying, fsynced, never evicted
+src/local_copy/held_runs.rs	new		a held shard's files joined into runs read with one GET each
 src/local_copy/tests/held.rs	new		the held shard copy tests
+src/local_copy/tests/holder_runs.rs	new		tests of a holder's GETs a run of touching files
 src/local_copy/pin_log.rs	new		a held shard's pin log on local disk: appended and fsynced before confirming, replayed at start, rewritten past twice its size
 src/local_copy/pin_log/codec.rs	new		the pin log's CRC-checked frames and payloads
 src/local_copy/pin_log/tests.rs	new		unit tests of the pin log codec

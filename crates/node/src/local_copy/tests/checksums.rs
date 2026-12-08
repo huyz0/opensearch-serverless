@@ -118,13 +118,16 @@ fn a_holders_corrupt_copy_fails_and_is_counted() {
             Files::Whole,
             &files,
         );
+        // The two touching files are one run: one GET, one local file
+        // (docs/specs/ebs-holder-copies).
+        assert_eq!(s3.meter().count(S3Op::GetRange), 1);
         if corrupt {
             assert_eq!(held, Err(CopyFailure::Failed));
             assert_eq!(copies.stats().corrupt, 1);
-            assert!(!on_disk(&dir, a, b));
+            assert!(!on_disk(&dir, 0, a + b), "nothing left");
         } else {
             assert_eq!(held, Ok(()));
-            assert!(on_disk(&dir, 0, a) && on_disk(&dir, a, b));
+            assert!(on_disk(&dir, 0, a + b));
         }
     }
 }

@@ -16,7 +16,7 @@ use oss_transport::actions::copy_confirm::CopyFile;
 
 use super::named::{Run, held_name};
 use super::pin_log::{LogState, Op, Pending, PinFiles};
-use super::{LocalCopies, Owned, Shared, evict, worker};
+use super::{LocalCopies, Owned, Shared, evict, held_runs, worker};
 use crate::copy_confirm::{CopyFailure, CopyFiles};
 
 /// The buffer one holder copy streams through.
@@ -102,16 +102,10 @@ impl Pins {
         self.by_shard.get(shard).map_or_else(Vec::new, |h| {
             h.pins
                 .each()
-                .map(|(k, set)| (k, set.iter().map(owned).collect()))
+                .map(|(k, set)| (k, set.iter().map(|r| (r.0.to_string(), r.1, r.2)).collect()))
                 .collect()
         })
     }
-}
-
-/// The extent a run names, owning its key.
-fn owned(run: &Run) -> Owned {
-    // ALLOC: one key an extent copied, bounded by the request's files.
-    (run.0.to_string(), run.1, run.2)
 }
 
 /// Every extent `pins` pins, borrowed from `pinned`, as `Named` takes them.
@@ -294,7 +288,7 @@ impl LocalCopies {
 
     /// Whether the run held over `extent` is on disk: claimed, so no copy
     /// of it is running, and still held.
-    fn on_disk(&self, extent: &Owned, held: (u64, u64)) -> bool {
+    pub(super) fn on_disk(&self, extent: &Owned, held: (u64, u64)) -> bool {
         let (key, offset, len) = extent;
         let run = (key.clone(), held.0, held.1);
         // A wider run's copy may still be running: wait for it. Claims go
@@ -307,13 +301,13 @@ impl LocalCopies {
                 .is_ok_and(|m| m.is_some_and(|m| m.len == held.1))
     }
 
-    /// Copies one pinned extent unless held and on disk. Every file is
-    /// durable: copied here or by the worker through a synced create, or
-    /// synced at start.
+    /// Copies one pinned run of `files` unless held and on disk. Every
+    /// file is durable: copied here or by the worker through a synced
+    /// create, or synced at start.
     fn copy_pinned(
         &self,
         (shard, commit): (&str, CommitKey),
-        extent: &Owned,
+        (extent, files): (&Owned, &[u64]),
         buf: &mut [u8],
     ) -> Result<(), CopyFailure> {
         let (key, offset, len) = extent;
@@ -329,9 +323,8 @@ impl LocalCopies {
         {
             return Ok(());
         }
-        // One whole Lucene file, checked against its own footer.
-        let one = [*len];
-        let blob = [self.shared.blob(extent, &one)];
+        // Its Lucene files, each checked against its own footer.
+        let blob = [self.shared.blob(extent, files)];
         let mut copied = self.holder.copy(&blob, &self.local, buf);
         if copied == Err(BlobError::CapacityExceeded)
             && evict::make_room(&name, *len, (&self.local, &self.extents), &self.shared)
@@ -488,8 +481,9 @@ impl CopyFiles for LocalCopies {
         // ALLOC: one copy buffer a confirmation in flight, bounded by the
         // threads that answer them.
         let mut buf = vec![0u8; COPY_BUFFER];
-        for run in &set {
-            self.copy_pinned((shard, key), &owned(run), &mut buf)?;
+        // Touching files not on disk yet, one GET a run.
+        for (run, files) in held_runs::runs(&self.not_on_disk(&set)) {
+            self.copy_pinned((shard, key), (&run, &files), &mut buf)?;
         }
         if self.kept(shard, key, &set) {
             Ok(())

@@ -1,0 +1,11 @@
+# Verified: one GET per run of a holder's files
+
+Each planted fault named was put in, seen to fail the tests named, and taken out.
+
+- AC-1: `a_commit_of_two_segments_and_a_deletions_blob_takes_one_get_a_blob` in crates/node/src/local_copy/tests/holder_runs.rs. Red with every file made a run of its own. `a_run_stays_while_any_of_its_files_is_pinned` in the same file (a run whose last file's pins are released keeps serving the other two). Red, with seven others, with a run counted as named only when a name has its exact shape.
+- AC-2: `a_file_already_held_splits_the_runs_around_it_and_is_not_read_again` in crates/node/src/local_copy/tests/holder_runs.rs. Red with no file counted as on disk.
+- AC-3: `a_holders_corrupt_copy_fails_and_is_counted` in crates/node/src/local_copy/tests/checksums.rs (one GET for the run, no file left, `CopyFailed`). Red with every file made a run of its own.
+- AC-4: `touching_files_join_up_to_the_bound_and_a_large_file_goes_alone` in crates/node/src/local_copy/held_runs.rs. Covers a run of exactly 16 MiB and a blob split three times. Red with the 16 MiB split taken out, and with every file made a run of its own.
+- AC-5: measured 2026-12-08, provisional (in-process emulator, this sandbox), `refresh_lag_and_gets_per_publish_under_each_mode` in crates/node/tests/ebs_opt_in_measure.rs (ignored; `cargo test -p oss-node --all-features --test ebs_opt_in_measure refresh_lag -- --ignored --nocapture`): off 6.35 and 6.82 GETs a publish; observe 8.55 (8.65 with peer reads on); enforce 8.28. Gated is at most 2.3 above ungated, within the bound of 4; before this change gated was about 27.
+- AC-7: `a_node_opening_a_shard_copies_it_from_the_holder` in crates/node/tests/ebs_peer_reads_boot.rs (the holder queues no reader copy). On the branch before this change the holder queued one reader run and copied it again; that copy was what met the test's earlier bar of two nodes copying from a peer, which Huy agreed to relax to one (2026-12-08). Red with the holder copying one file a run.
+- AC-6: `cargo test -p oss-node --all-features --test ebs_copy_confirm_boot --test ebs_publish_after_copies_boot --test ebs_peer_reads_boot --test ebs_opt_in_boot --test ebs_confirm_timeout_boot --test ebs_drain_boot --test ebs_repair_boot` passed.

@@ -15,6 +15,7 @@ use super::{LocalCopies, Settings};
 mod checksums;
 mod evict;
 mod held;
+mod holder_runs;
 mod peers;
 mod pin_named;
 mod pin_restart;
