@@ -87,6 +87,8 @@ pub struct NodeConfig {
     pub plugin_max_request_bytes: u64,
     /// `serverless.plugins.timeout`, in milliseconds.
     pub plugin_timeout_millis: u64,
+    /// `OSS_PLUGIN_HINT_GAP_MS`: the shortest time between two announcements of one plugin topic.
+    pub plugin_hint_gap_millis: u64,
     /// `serverless.search.drain.settle`, in milliseconds: how long a drain waits for the lease to lose the search role; two thirds of the lease TTL unless set.
     pub drain_settle_millis: u64,
     /// `serverless.activation.hibernate_after_millis`; 0 never hibernates.
@@ -309,12 +311,20 @@ impl NodeConfig {
         let plugin_max_request_bytes =
             bounded("OSS_PLUGIN_MAX_REQUEST_BYTES", "10485760", 1, 1 << 40)?;
         let plugin_timeout_millis = bounded("OSS_PLUGIN_TIMEOUT_MS", "30000", 1, 3_600_000)?;
+        let plugin_hint_gap_millis = bounded("OSS_PLUGIN_HINT_GAP_MS", "10000", 1000, 3_600_000)?;
         let drain_settle_millis = lease_timing::drain_settle(lease_ttl_millis, &bounded)?;
         let tail_overlay = flag("OSS_TAIL_OVERLAY", "true")?;
-        let commit_push = flag(
-            "OSS_COMMIT_PUSH",
-            if tail_overlay { "false" } else { "true" },
-        )?;
+        // `auto` follows the tail overlay: on while it is off.
+        let commit_push = match or("OSS_COMMIT_PUSH", "auto").as_str() {
+            "auto" => !tail_overlay,
+            "true" => true,
+            "false" => false,
+            other => {
+                return Err(format!(
+                    "OSS_COMMIT_PUSH is [{other}], not auto, true or false"
+                ));
+            }
+        };
         let proactive_takeover = flag("OSS_PROACTIVE_TAKEOVER", "true")?;
         let hibernate_after_millis = bounded("OSS_HIBERNATE_AFTER_MS", "0", 0, 604_800_000)?;
         let give_back_after_millis = bounded("OSS_GIVE_BACK_AFTER_MS", "0", 0, 86_400_000)?;
@@ -413,6 +423,7 @@ impl NodeConfig {
             plugin_upstreams,
             plugin_max_request_bytes,
             plugin_timeout_millis,
+            plugin_hint_gap_millis,
             drain_settle_millis,
             hibernate_after_millis,
             commit_push,

@@ -176,6 +176,8 @@ pub struct Config {
     /// topics are in; empty for a node that serves no hints.
     #[cfg(all(feature = "reader", feature = "writer"))]
     pub plugin_topics: crate::meta_hint::Topics,
+    /// The shortest time between two announcements of one plugin topic.
+    pub plugin_hint_gap: std::time::Duration,
     /// The most points in time that may be live for a janitor pass to run.
     pub janitor_max_views: usize,
     /// How long a janitor pass reuses its pin snapshot; 0 reads a fresh one
@@ -297,6 +299,7 @@ impl Config {
             reclaim_gate: None,
             #[cfg(all(feature = "reader", feature = "writer"))]
             plugin_topics: crate::meta_hint::Topics::default(),
+            plugin_hint_gap: std::time::Duration::from_secs(10),
             janitor_max_views: 10_000,
             janitor_pin_reuse_millis: 0,
             page_cache_disk: None,

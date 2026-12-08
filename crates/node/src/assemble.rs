@@ -306,9 +306,7 @@ pub fn assemble(
         &plugin_settings,
     )?;
     if let Some(security) = &security {
-        security
-            .audit
-            .attach_sink(Arc::clone(&bulk) as Arc<dyn oss_ext::doc_sink::DocSink>);
+        security.audit.attach_sink(Arc::clone(&bulk) as _);
     }
     let sec = get_route::security::install(&gets, security)?;
     if let Some(state) = &sec {
@@ -465,6 +463,7 @@ pub fn assemble(
             config.plugin_topics.clone(),
             Arc::clone(&store),
             &plugin_settings,
+            config.plugin_hint_gap,
         ),
     )?;
     let timer = PublishTimer::spawn(Arc::clone(&role), config.publish_every);

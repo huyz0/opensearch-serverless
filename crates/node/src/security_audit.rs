@@ -6,12 +6,13 @@
 
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 
 pub mod compliance;
 pub mod index_sink;
 pub mod internal;
+mod queue;
 pub mod reads;
 mod reload;
 pub mod writes;
@@ -41,6 +42,8 @@ pub struct Audit {
     written: Arc<AtomicU64>,
     /// Compliance lines waiting in the log queue; they may fill half of it.
     compliance_queued: Arc<AtomicUsize>,
+    /// Lines waiting in the log queue, held to [`Audit::limit`].
+    pending: Arc<AtomicUsize>,
     /// Whether the external configuration event was raised in this process.
     external_raised: std::sync::atomic::AtomicBool,
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
@@ -137,6 +140,7 @@ impl Audit {
         let written = Arc::new(AtomicU64::new(0));
         let dropped = Arc::new(AtomicU64::new(0));
         let compliance_queued = Arc::new(AtomicUsize::new(0));
+        let pending = Arc::new(AtomicUsize::new(0));
         let queue = if settings.any() || stored.is_some() {
             let mut out: Box<dyn Write + Send> = match (sink, &settings.file) {
                 (Some(sink), _) => sink,
@@ -149,14 +153,16 @@ impl Audit {
                 ),
                 (None, None) => Box::new(std::io::stderr()),
             };
-            // ALLOC: the queue holds at most `settings.queue` lines of at most about 2 KiB each (fields cut at 256 bytes, roles at 1 KiB).
-            let (tx, rx) = sync_channel::<Line>(settings.queue);
+            // ALLOC: the queue holds at most `MAX_QUEUE` lines of at most about 2 KiB each (fields cut at 256 bytes, roles at 1 KiB); `pending` holds it to the queue size in force.
+            let (tx, rx) = sync_channel::<Line>(crate::security_setting::MAX_QUEUE);
+            let waiting = Arc::clone(&pending);
             let (count, lost) = (Arc::clone(&written), Arc::clone(&dropped));
             let queued = Arc::clone(&compliance_queued);
             std::thread::Builder::new()
                 .name("security-audit".to_owned())
                 .spawn(move || {
                     while let Ok((compliance, line)) = rx.recv() {
+                        waiting.fetch_sub(1, Ordering::Relaxed);
                         if compliance {
                             queued.fetch_sub(1, Ordering::Relaxed);
                         }
@@ -186,6 +192,7 @@ impl Audit {
             dropped,
             written,
             compliance_queued,
+            pending,
             external_raised: std::sync::atomic::AtomicBool::new(false),
             clock,
             stored,
@@ -284,7 +291,7 @@ impl Audit {
         line.push_str(",\"audit_request_effective_user\":");
         quoted(&mut line, user);
         line.push_str("}\n");
-        if queue.try_send((false, line)).is_err() {
+        if !self.put(queue, (false, line)) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -403,21 +410,17 @@ impl Audit {
         {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
-        if compliance
-            && self.compliance_queued.fetch_add(1, Ordering::Relaxed) >= self.settings.queue / 2
+        if compliance && self.compliance_queued.fetch_add(1, Ordering::Relaxed) >= self.limit() / 2
         {
             self.compliance_queued.fetch_sub(1, Ordering::Relaxed);
             self.dropped.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        match queue.try_send((compliance, line)) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
-                if compliance {
-                    self.compliance_queued.fetch_sub(1, Ordering::Relaxed);
-                }
-                self.dropped.fetch_add(1, Ordering::Relaxed);
+        if !self.put(queue, (compliance, line)) {
+            if compliance {
+                self.compliance_queued.fetch_sub(1, Ordering::Relaxed);
             }
+            self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -438,7 +441,7 @@ impl Audit {
             "{{\"enabled\":{},\"categories\":[{}],\"sink\":\"{sink}\",\"queue\":{},\"dropped\":{},\"written\":{}}}",
             self.queue.is_some() && !names.is_empty(),
             names.join(","),
-            self.settings.queue,
+            self.limit(),
             self.dropped.load(Ordering::Relaxed),
             self.written.load(Ordering::Relaxed),
         )

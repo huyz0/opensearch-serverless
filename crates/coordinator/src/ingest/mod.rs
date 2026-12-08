@@ -47,11 +47,15 @@ impl GeoLookup for NoGeo {
 pub const PROCESSORS: &[&str] = &[
     "append",
     "convert",
+    "fail",
     "ip2geo",
+    "join",
+    "json",
     "lowercase",
     "remove",
     "rename",
     "set",
+    "split",
     "trim",
     "uppercase",
 ];
@@ -70,6 +74,7 @@ pub struct Pipeline {
 }
 
 mod compile;
+mod more;
 mod run;
 pub(crate) mod script;
 
@@ -115,6 +120,7 @@ pub(super) enum Step {
         to: Type,
     },
     Script(script::Script),
+    More(more::More),
     Ip2Geo {
         field: String,
         target: String,

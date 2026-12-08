@@ -142,10 +142,6 @@ fn what_cannot_be_used_is_refused_by_name() {
         &with(&[("OSS_LEASE_REFRESH_MS", "y")]),
         "OSS_LEASE_REFRESH_MS",
     );
-    refused(
-        &with(&[("OSS_LEASE_REFRESH_MS", "0")]),
-        "OSS_LEASE_REFRESH_MS",
-    );
     refused(&with(&[("OSS_META_PROBE_MS", "0")]), "OSS_META_PROBE_MS");
     refused(
         &with(&[("OSS_CLUSTER_SETTINGS_POLL_MS", "0")]),

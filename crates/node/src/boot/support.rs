@@ -239,6 +239,7 @@ pub(super) fn apply_janitor_and_hibernation(
     node.plugin_upstreams.clone_from(&config.plugin_upstreams);
     node.plugin_max_request_bytes = config.plugin_max_request_bytes;
     node.plugin_timeout = Duration::from_millis(config.plugin_timeout_millis);
+    node.plugin_hint_gap = Duration::from_millis(config.plugin_hint_gap_millis);
 }
 
 /// The writer of the node's lease: it says what the node holds and stops

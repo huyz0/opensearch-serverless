@@ -12,11 +12,15 @@ fn a_pipeline_of_supported_processors_is_accepted() {
     let configs = [
         ("append", r#"{"field":"a","value":1}"#),
         ("convert", r#"{"field":"a","type":"integer"}"#),
+        ("fail", r#"{"message":"m"}"#),
         ("ip2geo", r#"{"field":"a","datasource":"geo"}"#),
+        ("join", r#"{"field":"a","separator":","}"#),
+        ("json", r#"{"field":"a"}"#),
         ("lowercase", r#"{"field":"a"}"#),
         ("remove", r#"{"field":"a"}"#),
         ("rename", r#"{"field":"a","target_field":"b"}"#),
         ("set", r#"{"field":"a","value":1}"#),
+        ("split", r#"{"field":"a","separator":","}"#),
         ("trim", r#"{"field":"a"}"#),
         ("uppercase", r#"{"field":"a"}"#),
     ];

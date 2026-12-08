@@ -194,3 +194,42 @@ fn the_cluster_timing_and_job_knobs_come_from_the_register_and_their_variables_a
     let warned = warnings(&env(&pairs), &held);
     assert_eq!(warned.len(), 4, "{warned:?}");
 }
+
+#[test]
+fn the_lease_drain_hint_and_commit_push_knobs_come_from_the_register_and_their_variables_are_ignored()
+ {
+    let pairs = [
+        ("OSS_LEASE_REFRESH_MS", "9"),
+        ("OSS_DRAIN_SETTLE_MS", "9"),
+        ("OSS_PLUGIN_HINT_GAP_MS", "9999"),
+        ("OSS_COMMIT_PUSH", "true"),
+    ];
+    let held = held(&[
+        ("serverless.lease.refresh_millis", "2000"),
+        ("serverless.lease.drain_settle_millis", "5000"),
+        ("serverless.plugins.hint_gap_millis", "30000"),
+        ("serverless.search.commit_push.enabled", "false"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.lease_refresh_millis, Some(2000));
+    assert_eq!(c.drain_settle_millis, 5000);
+    assert_eq!(c.plugin_hint_gap_millis, 30_000);
+    assert!(!c.commit_push);
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert_eq!(none.lease_refresh_millis, None, "0 is as often as renewed");
+    assert_eq!(none.drain_settle_millis, 40_000, "two thirds of the lease");
+    assert_eq!(none.plugin_hint_gap_millis, 10_000);
+    assert!(
+        !none.commit_push,
+        "auto is off while the tail overlay is on"
+    );
+    let auto_off = held_overlay_off();
+    let c = NodeConfig::from_lookup(over(env(&[]), &auto_off)).expect("valid");
+    assert!(c.commit_push, "auto is on while the tail overlay is off");
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 4, "{warned:?}");
+}
+
+fn held_overlay_off() -> impl oss_types::settings::Source {
+    held(&[("serverless.search.tail_overlay.enabled", "false")])
+}

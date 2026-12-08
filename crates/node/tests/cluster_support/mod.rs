@@ -70,37 +70,52 @@ pub fn rig() -> Rig {
 
 /// The rig, its cluster state answers refused past `state_bytes` when given.
 pub fn rig_with(state_bytes: Option<usize>) -> Rig {
-    rig_with_options(state_bytes, None, None)
+    rig_with_options(state_bytes, None, None, None, None)
 }
 
 /// The rig with a plugin's loaded setting declarations.
 pub fn rig_with_plugin_settings(
     settings: Arc<oss_node::plugin_gates::settings::PluginSettings>,
 ) -> Rig {
-    rig_with_options(None, Some(settings), None)
+    rig_with_options(None, Some(settings), None, None, None)
 }
 
 /// A fixture whose shard listing reads through the supplied descriptor bound.
 pub fn rig_with_list_record_bytes(bytes: usize) -> Rig {
-    rig_with_options(None, None, Some(bytes))
+    rig_with_options(None, None, Some(bytes), None, None)
+}
+
+/// The rig behind a security administrator gate, over `store` when given: `admin` says
+/// whether the caller is the administrator.
+pub fn rig_with_security_admin(admin: bool, store: Option<Arc<dyn BlobStore>>) -> Rig {
+    let gate: oss_node::cluster_route::AdminGate = Box::new(move |_| {
+        Ok((!admin).then(|| (403, r#"{"error":"not the administrator"}"#.to_owned())))
+    });
+    rig_with_options(None, None, None, Some(gate), store)
 }
 
 fn rig_with_options(
     state_bytes: Option<usize>,
     settings: Option<Arc<oss_node::plugin_gates::settings::PluginSettings>>,
     list_record_bytes: Option<usize>,
+    gate: Option<oss_node::cluster_route::AdminGate>,
+    store: Option<Arc<dyn BlobStore>>,
 ) -> Rig {
-    let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 28, 5));
+    let store: Arc<dyn BlobStore> = store.unwrap_or_else(|| Arc::new(Emulator::new(1 << 28, 5)));
     let fake = Arc::new(Fake::default());
     fake.nodes.store(3, Ordering::SeqCst);
     let names = || DescriptorStore::new(Arc::clone(&store), "", DeleteMode::Conditional);
     let cluster = ClusterService::new(Arc::clone(&store), "", 250)
         .expect("cluster")
         .with_registry(oss_node::settings::registry().expect("registry"));
-    let cluster = Arc::new(match settings {
+    let cluster = match settings {
         Some(settings) => cluster.with_plugin_settings(settings),
         None => cluster,
-    });
+    };
+    if let Some(gate) = gate {
+        cluster.with_security_admin(gate, Box::new(|_| Ok(())));
+    }
+    let cluster = Arc::new(cluster);
     let cat = CatService::new(names().expect("names"));
     let cat = Arc::new(match list_record_bytes {
         Some(bytes) => cat.with_list_record_bytes(bytes),
