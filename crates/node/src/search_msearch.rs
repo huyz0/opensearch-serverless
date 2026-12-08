@@ -241,11 +241,13 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
             None => ItemView::default(),
         };
         let view = item.view;
-        if let Some(view) = &view
-            && let Err(answer) = view.check_body(&self.body)
-        {
-            return answer_item(answer);
-        }
+        let guard = match &view {
+            Some(view) => match view.check_body(&self.body) {
+                Ok(guard) => guard,
+                Err(answer) => return answer_item(answer),
+            },
+            None => None,
+        };
         // A list the configuration lets drop its forbidden names reads the rest.
         let narrowed;
         let header = match &item.only {
@@ -260,7 +262,10 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
             Err(e) => rest_item(&e),
             Ok(targets) if targets.is_empty() => Self::answered(Ok(NO_HITS.to_vec())),
             Ok(targets) => match self.item_source() {
-                Ok(mut source) => self.run(&targets, header.route(), &mut source, view.as_ref()),
+                Ok(mut source) => {
+                    source.source.guard = guard;
+                    self.run(&targets, header.route(), &mut source, view.as_ref())
+                }
                 Err(answer) => answer_item(answer),
             },
         }

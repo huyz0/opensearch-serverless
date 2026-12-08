@@ -153,7 +153,7 @@ fn dls_and_fls_on_one_permission_both_apply() {
 // docs/specs/security-complete AC-45
 #[test]
 fn include_lists_and_masked_fields_grant_nothing() {
-    for extra in [r#""fls":["owner"]"#, r#""masked_fields":["secret::MD5"]"#] {
+    for extra in [r#""fls":["~"]"#, r#""masked_fields":["secret::MD5"]"#] {
         let dir = TempDir::new("boot-fls-include");
         let role = format!(
             r#"{{"index_permissions":[{{"index_patterns":["docs*"],"allowed_actions":["read"],{extra}}}]}}"#

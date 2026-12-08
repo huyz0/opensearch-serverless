@@ -12,6 +12,7 @@
 //! [`stored_scripts`] is the resolver a node installs for a script a request
 //! names by `id`, shared by the roles that parse a script.
 
+pub mod fields;
 pub mod mask;
 pub mod settings;
 pub mod stored_scripts;

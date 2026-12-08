@@ -17,12 +17,28 @@ pub(super) fn index_permission(p: &Json) -> IndexPermission {
         _ => None,
     };
     let fls = strings(p, "fls");
-    // Only an array of `~field` entries is an exclude list; any other
-    // non-empty `fls` (an include entry, a string) grants nothing.
-    let exclude_list = matches!(p.get("fls"), Some(Json::Arr(a)) if a.len() == fls.len())
-        && fls
-            .iter()
-            .all(|f| f.starts_with('~') && f.len() > 1 && !f.contains(['*', '?']));
+    // Only an array of non-empty entries is a field list: `~field` hides a
+    // field, any other entry shows only it (`*` and `?` allowed in both).
+    // Anything else (a string, an empty entry, a bare `~`) grants nothing.
+    let fls_list = matches!(p.get("fls"), Some(Json::Arr(a)) if a.len() == fls.len())
+        && fls.iter().all(|f| !f.is_empty() && f != "~");
+    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
+    let mut include: Vec<String> = Vec::new();
+    // ALLOC: as above.
+    let mut hidden: Vec<String> = Vec::new();
+    if fls_list {
+        for f in &fls {
+            match f.strip_prefix('~') {
+                // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
+                Some(name) => hidden.push(name.to_owned()),
+                None => include.push(f.clone()),
+            }
+        }
+    }
+    include.sort();
+    include.dedup();
+    hidden.sort();
+    hidden.dedup();
     let masked_list = strings(p, "masked_fields");
     // Only an array of entries the reader can apply is a mask list: a name
     // (wildcards allowed), `name::ALGORITHM` of a supported algorithm, or
@@ -31,18 +47,9 @@ pub(super) fn index_permission(p: &Json) -> IndexPermission {
     let plain_mask = matches!(p.get("masked_fields"), Some(Json::Arr(a)) if a.len() == masked_list.len())
         && masked_list.len() <= oss_types::mask::MAX_ENTRIES
         && masked_list.iter().all(|f| mask_entry_ok(f));
-    let field_rules = (present("fls") && !exclude_list)
+    let field_rules = (present("fls") && !fls_list)
         || (present("masked_fields") && !plain_mask)
         || (dls.is_none() && present("dls"));
-    let mut hidden: Vec<String> = if exclude_list {
-        // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-        fls.iter().map(|f| f[1..].to_owned()).collect()
-    } else {
-        // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-        Vec::new()
-    };
-    hidden.sort();
-    hidden.dedup();
     // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
     let mut masked = if plain_mask { masked_list } else { Vec::new() };
     masked.sort();
@@ -50,9 +57,14 @@ pub(super) fn index_permission(p: &Json) -> IndexPermission {
     IndexPermission {
         patterns: strings(p, "index_patterns"),
         actions: strings(p, "allowed_actions"),
-        restricted: field_rules || dls.is_some() || !hidden.is_empty() || !masked.is_empty(),
+        restricted: field_rules
+            || dls.is_some()
+            || !include.is_empty()
+            || !hidden.is_empty()
+            || !masked.is_empty(),
         dls,
         field_rules,
+        include,
         hidden,
         masked,
     }

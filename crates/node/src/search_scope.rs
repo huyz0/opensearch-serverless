@@ -8,6 +8,7 @@
 use oss_blob::BlobStore;
 use oss_reader::dsl::tokens::Kind;
 use oss_reader::dsl::{BoolQuery, Query, Recorder, SearchSource, source};
+use oss_reader::field_guard::FieldGuard;
 use oss_rest::{Request, RestError};
 
 use super::{Answer, SearchService, bad_request};
@@ -17,6 +18,8 @@ use super::{Answer, SearchService, bad_request};
 pub struct ReadView {
     /// The query (a JSON object) the reads must also match.
     pub query: Option<String>,
+    /// The patterns the reads may show only, sorted; every field when empty.
+    pub include: Vec<String>,
     /// The fields the reads must not return or mention, sorted.
     pub hidden: Vec<String>,
     /// The fields the reads return as a digest, sorted.
@@ -150,133 +153,76 @@ fn refused() -> Answer {
     ))
 }
 
-/// Whether `pattern` (`*` any run, `?` one character) matches all of `text`.
-// ARITH: indices into the two slices, each stepped by one and bounded by their lengths.
-#[allow(clippy::arithmetic_side_effects)]
-fn glob(pattern: &[u8], text: &[u8]) -> bool {
-    // Iterative two-pointer match: at most pattern x text steps, no recursion.
-    let (mut p, mut t) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while t < text.len() {
-        match pattern.get(p) {
-            Some(b'*') => {
-                star = Some((p, t));
-                p += 1;
-            }
-            Some(&c) if c == b'?' || c == text[t] => {
-                p += 1;
-                t += 1;
-            }
-            _ => match star {
-                Some((sp, st)) => {
-                    p = sp + 1;
-                    t = st + 1;
-                    star = Some((sp, st + 1));
-                }
-                None => return false,
-            },
-        }
-    }
-    pattern[p..].iter().all(|&c| c == b'*')
-}
-
-/// Whether some text longer than `prefix` and starting with it matches `pattern` (`*` any run,
-/// `?` one character): the pattern's states are followed over `prefix` and
-/// any state left can be finished by the rest of the text.
-// ARITH: positions in the pattern, bounded by its length; at most pattern x prefix steps.
-#[allow(clippy::arithmetic_side_effects)]
-fn extends(pattern: &[u8], prefix: &[u8]) -> bool {
-    // ALLOC: one flag a pattern position, at most the pattern's length.
-    let mut now = vec![false; pattern.len() + 1];
-    let close = |states: &mut Vec<bool>| {
-        for p in 0..pattern.len() {
-            if states[p] && pattern[p] == b'*' {
-                states[p + 1] = true;
-            }
-        }
-    };
-    now[0] = true;
-    close(&mut now);
-    for &c in prefix {
-        // ALLOC: as above.
-        let mut next = vec![false; pattern.len() + 1];
-        for p in 0..pattern.len() {
-            if !now[p] {
-                continue;
-            }
-            match pattern[p] {
-                b'*' => next[p] = true,
-                b'?' => next[p + 1] = true,
-                lit if lit == c => next[p + 1] = true,
-                _ => {}
-            }
-        }
-        close(&mut next);
-        now = next;
-    }
-    // A state before the pattern's end can take one more character, so a
-    // path really lies below the prefix.
-    now.iter().take(pattern.len()).any(|s| *s)
-}
+/// The most distinct names one request's guard holds.
+const MAX_TOKENS: usize = 4096;
 
 impl ReadView {
     /// Whether `name` is a hidden or masked field, a parent path of one or a
     /// child path of one, or a wildcard that could stand for any of those. A
     /// masked entry is read by its field part; its field may hold wildcards.
     fn names(&self, name: &str) -> bool {
-        let wild = name.contains(['*', '?']);
         self.hidden
             .iter()
             .map(String::as_str)
             .chain(self.masked.iter().map(|m| oss_types::mask::field_of(m)))
-            .any(|h| {
-                if h.contains(['*', '?']) {
-                    // A field pattern: the name, a parent path of it or a
-                    // path below it may match; two patterns are refused.
-                    return wild
-                        || glob(h.as_bytes(), name.as_bytes())
-                        || extends(h.as_bytes(), format!("{name}.").as_bytes())
-                        || name.match_indices('.').any(|(i, _)| {
-                            name.get(..i)
-                                .is_some_and(|p| glob(h.as_bytes(), p.as_bytes()))
-                        });
-                }
-                name == h
-                    || name.strip_prefix(h).is_some_and(|r| r.starts_with('.'))
-                    || h.strip_prefix(name).is_some_and(|r| r.starts_with('.'))
-                    || (wild
-                        && (glob(name.as_bytes(), h.as_bytes())
-                            || glob(name.as_bytes(), format!("{h}.x").as_bytes())))
-            })
+            .any(|h| oss_types::fields::names(h, name))
     }
 
     /// Refuses a request that names a hidden field, or asks for a value by a
     /// route that does not go through `_source`: any key or string of the
     /// body, and the URL parameters that carry fields.
-    pub(super) fn check(&self, rec: &Recorder, req: &Request<'_>) -> Result<(), Answer> {
-        if self.hidden.is_empty() && self.masked.is_empty() {
+    ///
+    /// With an include list the hidden fields are the mapped fields it does
+    /// not show, known only once an index is open: the names the request
+    /// holds are returned as a guard the reader checks against each mapping.
+    pub(super) fn check(
+        &self,
+        rec: &Recorder,
+        req: &Request<'_>,
+    ) -> Result<Option<std::sync::Arc<FieldGuard>>, Answer> {
+        if !self.restricts_fields() {
             return self.check_body(rec);
         }
         // `q` searches every field by default, so it is refused outright.
         if req.param("q").is_some() {
             return Err(refused());
         }
+        // ALLOC: the names of the field parameters of one request.
+        let mut names: Vec<String> = Vec::new();
         for name in FIELD_PARAMS {
             // Each comma-separated item, without a `:asc` style suffix.
-            if let Some(value) = req.param(name)
-                && value
-                    .split(',')
-                    .any(|item| self.names(item.split(':').next().unwrap_or(item)))
-            {
-                return Err(refused());
+            if let Some(value) = req.param(name) {
+                for item in value.split(',') {
+                    let item = item.split(':').next().unwrap_or(item);
+                    if self.names(item) {
+                        return Err(refused());
+                    }
+                    // ALLOC: one name a field parameter item.
+                    names.push(item.to_owned());
+                }
             }
         }
-        self.check_body(rec)
+        self.scan(rec, names)
     }
 
     /// The body half of [`Self::check`], for an item that has no URL
     /// parameters of its own.
-    pub(super) fn check_body(&self, rec: &Recorder) -> Result<(), Answer> {
+    pub(super) fn check_body(
+        &self,
+        rec: &Recorder,
+    ) -> Result<Option<std::sync::Arc<FieldGuard>>, Answer> {
+        self.scan(rec, Vec::new())
+    }
+
+    fn restricts_fields(&self) -> bool {
+        !self.include.is_empty() || !self.hidden.is_empty() || !self.masked.is_empty()
+    }
+
+    fn scan(
+        &self,
+        rec: &Recorder,
+        params: Vec<String>,
+    ) -> Result<Option<std::sync::Arc<FieldGuard>>, Answer> {
         if self.query.is_some() {
             let mut parser = rec.parser();
             while let Some(kind) = parser.next_token() {
@@ -291,18 +237,34 @@ impl ReadView {
                 }
             }
         }
-        if self.hidden.is_empty() && self.masked.is_empty() {
-            return Ok(());
+        if !self.restricts_fields() {
+            return Ok(None);
         }
+        // ALLOC: the names of one request, at most MAX_TOKENS of its recorded body.
+        let mut tokens: std::collections::BTreeSet<String> = params.into_iter().collect();
+        let mut overflow = false;
+        let mut keep = |t: &str| {
+            if self.include.is_empty() {
+                return;
+            }
+            // A name past the bound could not be checked: the request is refused.
+            if tokens.len() >= MAX_TOKENS && !tokens.contains(t) {
+                overflow = true;
+            } else {
+                tokens.insert(t.to_owned());
+            }
+        };
         let mut parser = rec.parser();
         while let Some(kind) = parser.next_token() {
             let bad = match kind {
                 Kind::FieldName => {
                     let key = parser.text();
+                    keep(key);
                     RETURNING.contains(&key) || self.names(key)
                 }
                 Kind::String => {
                     let value = parser.text();
+                    keep(value);
                     self.names(value)
                 }
                 _ => false,
@@ -311,7 +273,15 @@ impl ReadView {
                 return Err(refused());
             }
         }
-        Ok(())
+        if overflow || tokens.len() > MAX_TOKENS {
+            return Err(refused());
+        }
+        Ok((!self.include.is_empty()).then(|| {
+            std::sync::Arc::new(FieldGuard {
+                include: self.include.clone(),
+                tokens: tokens.into_iter().collect(),
+            })
+        }))
     }
 }
 
@@ -322,10 +292,8 @@ pub(super) fn narrow(source: &mut SearchSource, view: Option<&ReadView>) -> Resu
     let Some(view) = view else {
         return Ok(());
     };
-    for field in &view.hidden {
-        source.source.excludes.push(field.clone());
-        source.source.excludes.push(format!("{field}.*"));
-    }
+    source.source.role_excludes.clone_from(&view.hidden);
+    source.source.role_includes.clone_from(&view.include);
     source.source.masked.clone_from(&view.masked);
     view.salt.as_ref().clone_into(&mut source.source.salt);
     let Some(filter) = &view.query else {

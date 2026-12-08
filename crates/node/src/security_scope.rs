@@ -68,11 +68,16 @@ fn stock_denied(state: &SecurityState, req: &Request<'_>, action: &str) -> RestE
 
 /// The view a scope carries, or none when it carries nothing.
 fn view_of(scope: oss_coordinator::security::Scope, salt: &Arc<str>) -> Option<ReadView> {
-    if scope.query.is_none() && scope.hidden.is_empty() && scope.masked.is_empty() {
+    if scope.query.is_none()
+        && scope.include.is_empty()
+        && scope.hidden.is_empty()
+        && scope.masked.is_empty()
+    {
         return None;
     }
     Some(ReadView {
         query: scope.query,
+        include: scope.include,
         hidden: scope.hidden,
         masked: scope.masked,
         salt: Arc::clone(salt),

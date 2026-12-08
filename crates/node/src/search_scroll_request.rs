@@ -137,10 +137,12 @@ pub(super) fn page_source(
     size: Option<u32>,
 ) -> Result<SearchSource, Answer> {
     let rec = record(req, &state.body)?;
-    if let Some(view) = view {
-        view.check(&rec, req)?;
-    }
+    let guard = match view {
+        Some(view) => view.check(&rec, req)?,
+        None => None,
+    };
     let mut source = SearchSource::parse(&rec).map_err(bad_request)?;
+    source.source.guard = guard;
     refuse_unscrollable(&source)?;
     if let Some(size) = size {
         source.size = usize::try_from(size).unwrap_or(usize::MAX);

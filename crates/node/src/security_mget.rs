@@ -84,7 +84,10 @@ impl MultiGetSecurity {
         match config.index_scope(user, ACTION, names) {
             None => Err(forbidden()),
             Some(scope)
-                if scope.query.is_none() && scope.hidden.is_empty() && scope.masked.is_empty() =>
+                if scope.query.is_none()
+                    && scope.include.is_empty()
+                    && scope.hidden.is_empty()
+                    && scope.masked.is_empty() =>
             {
                 Ok(())
             }
