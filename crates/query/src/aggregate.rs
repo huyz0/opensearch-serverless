@@ -99,7 +99,7 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                         "the field [{name}] must be in GROUP BY or inside an aggregate"
                     )));
                 }
-                let f = lookup(mapping, name)?;
+                let f = lookup(mapping, crate::span::parse(name).map_or(name, |(f, _)| f))?;
                 columns.push(Column {
                     name: name.clone(),
                     alias: alias.clone(),
@@ -142,16 +142,40 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
     } else {
         let mut sources = Vec::new();
         for g in &group {
-            let f = lookup(mapping, g)?;
-            let name = exact_name(g, f, "group on")?;
+            let span = crate::span::parse(g);
+            let field = span.map_or(g.as_str(), |(f, _)| f);
+            let f = lookup(mapping, field)?;
+            let name = exact_name(field, f, "group on")?;
             let desc = sel
                 .order
                 .iter()
                 .find(|o| &o.field == g)
                 .is_some_and(|o| o.desc);
+            let order = if desc { "desc" } else { "asc" };
+            if let Some((_, width)) = span {
+                if !matches!(
+                    f.es_type.as_str(),
+                    "byte"
+                        | "short"
+                        | "integer"
+                        | "long"
+                        | "float"
+                        | "double"
+                        | "half_float"
+                        | "scaled_float"
+                ) {
+                    return Err(Error::unsupported(
+                        "span of a field that is not a number is not supported yet",
+                    ));
+                }
+                sources.push(json!({g.clone(): {"histogram": {
+                    "field": name, "interval": width, "missing_bucket": true,
+                    "missing_order": "first", "order": order}}}));
+                continue;
+            }
             sources.push(json!({g.clone(): {"terms": {
                 "field": name, "missing_bucket": true, "missing_order": "first",
-                "order": if desc { "desc" } else { "asc" }}}}));
+                "order": order}}}));
         }
         let mut comp = json!({"composite": {"size": PAGE, "sources": sources}});
         if !aggs.is_empty() {
@@ -264,11 +288,26 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
             .columns
             .iter()
             .map(|c| match &c.source {
-                Source::Group(g) => b
-                    .get("key")
-                    .and_then(|k| k.get(g))
-                    .cloned()
-                    .unwrap_or(Value::Null),
+                Source::Group(g) => {
+                    let key = b.get("key").and_then(|k| k.get(g));
+                    if crate::span::parse(g).is_some() {
+                        // The type may already carry the plugin's name for it.
+                        let whole = matches!(
+                            c.ty.as_str(),
+                            "long"
+                                | "integer"
+                                | "short"
+                                | "byte"
+                                | "bigint"
+                                | "int"
+                                | "smallint"
+                                | "tinyint"
+                        );
+                        typed(if whole { "long" } else { &c.ty }, key)
+                    } else {
+                        key.cloned().unwrap_or(Value::Null)
+                    }
+                }
                 Source::Agg(a) => typed(&c.ty, b.get(a).and_then(|x| x.get(stat_key(func_of(a))))),
                 Source::Top(f) => b
                     .get(crate::dedup::TOP)

@@ -39,3 +39,5 @@ src/plan_filter.rs	new		the request filter ANDed to a statement that reads rows 
 tests/sql_filter.rs	new		SQL request filter on a planned statement
 tests/ppl_reverse.rs	new		PPL reverse and table
 src/ppl_order.rs	new		the PPL sort, reverse and head commands
+tests/ppl_span.rs	new		PPL stats by span
+src/span.rs	new		the span of a number in a PPL by clause

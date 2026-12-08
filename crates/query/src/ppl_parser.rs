@@ -415,7 +415,11 @@ impl Parser {
     }
 
     pub(crate) fn ppl_names(&mut self) -> Result<Vec<String>, Error> {
-        let mut out = vec![self.path()?];
+        let first = match self.ppl_span()? {
+            Some(s) => s,
+            None => self.path()?,
+        };
+        let mut out = vec![first];
         loop {
             let comma = self.eat_sym(",");
             if matches!(self.peek(), Some(Kind::Word(w)) if !comma && w.eq_ignore_ascii_case("by"))
@@ -423,7 +427,10 @@ impl Parser {
                 break;
             }
             if matches!(self.peek(), Some(Kind::Word(_) | Kind::Quoted(_))) {
-                out.push(self.path()?);
+                match self.ppl_span()? {
+                    Some(s) => out.push(s),
+                    None => out.push(self.path()?),
+                }
             } else if comma {
                 return self.fail();
             } else {

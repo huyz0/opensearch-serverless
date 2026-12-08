@@ -37,6 +37,7 @@ mod ppl_parse;
 mod ppl_parser;
 mod ppl_window;
 mod result;
+mod span;
 mod window;
 
 pub use ast::{Agg, CmpOp, Dialect, Having, Item, Lit, Order, Pred, Relevance, Select, Statement};

@@ -15,6 +15,7 @@ use std::{fs, path::PathBuf};
 
 /// Statements this slice refuses, each served by a later slice or by the node.
 // `ppl-reverse-after-head`: the plugin reverses the rows a head kept, which a reversed sort cannot give.
+// `ppl-span-*`: a named span, a time unit and a fractional width are not served; stock's text span is an engine defect and its zero width an ArithmeticException, ours are named 400s.
 // `ppl-stats-where-group`: a condition on a group field after stats is not pushed yet.
 const LATER: &[&str] = &[
     "ppl-expand",
@@ -22,6 +23,11 @@ const LATER: &[&str] = &[
     "ppl-reverse-after-head",
     "ppl-stats-where-group",
     "ppl-stats-where-and",
+    "ppl-span-alias",
+    "ppl-span-date",
+    "ppl-span-float",
+    "ppl-span-text",
+    "ppl-span-zero",
 ];
 
 /// Statements about index names: the node resolves the names, so they are checked there.
