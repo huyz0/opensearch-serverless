@@ -149,3 +149,54 @@ fn events_waiting_when_a_window_opens_all_go_in_that_window() {
     assert_eq!(window.kept.len(), 3, "one window holds all three");
     assert!(gather(&rx, &runtime).is_none(), "and nothing is left");
 }
+
+// docs/specs/security-parity AC-87
+#[test]
+fn compliance_events_cannot_crowd_out_a_window() {
+    let sink = Arc::new(Fake::default());
+    let counters = Counters::default();
+    let mut all = events("COMPLIANCE_DOC_READ", 900);
+    all.extend(events("COMPLIANCE_DOC_WRITE", 100));
+    all.extend(events("MISSING_PRIVILEGES", 10));
+    all.extend(events("COMPLIANCE_INTERNAL_CONFIG_WRITE", 2));
+    flush_once(all, 1_796_637_600_000, &slot(&sink), &counters);
+    let calls = sink.calls.lock().expect("lock");
+    let kept = calls[0]
+        .1
+        .iter()
+        .filter(|d| d.starts_with("{\"n\""))
+        .count();
+    assert_eq!(
+        kept,
+        COMPLIANCE_CAP + 12,
+        "five hundred document events and every other event"
+    );
+    assert_eq!(counters.dropped_window_cap.load(Ordering::Relaxed), 500);
+}
+
+// docs/specs/security-parity AC-87
+#[test]
+fn a_window_is_bounded_by_bytes() {
+    let sink = Arc::new(Fake::default());
+    let counters = Counters::default();
+    let big: Vec<Pending> = (0..400)
+        .map(|i| {
+            (
+                "MISSING_PRIVILEGES",
+                format!("{{\"n\":{i},\"pad\":\"{}\"}}", "x".repeat(2040)),
+            )
+        })
+        .collect();
+    let mut window = Window::new();
+    for event in big.clone() {
+        window.push(event);
+    }
+    let body = window.body(1);
+    assert!(body.len() < 1024 * 1024, "{} bytes", body.len());
+    assert!(window.len() < 400 && window.len() > 300, "{}", window.len());
+    assert_eq!(window.suppressed(), 400 - window.len() as u64);
+    flush_once(big, 1_796_637_600_000, &slot(&sink), &counters);
+    let calls = sink.calls.lock().expect("lock");
+    let total: usize = calls[0].1.iter().map(String::len).sum();
+    assert!(total <= WINDOW_BYTES + 200, "{total}");
+}

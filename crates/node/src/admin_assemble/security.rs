@@ -214,6 +214,17 @@ pub(super) fn security(
     let router = router
         .with_guard(Arc::new(guard))
         .with_authorizer(Arc::new(authorizer));
+    // Compliance events need the stored audit document (docs/adr/0193).
+    let router = if stored {
+        router.with_response_hook(Arc::new(
+            crate::security_audit::internal::InternalConfig::new(
+                Arc::clone(&audit),
+                &config.node_id,
+            ),
+        ))
+    } else {
+        router
+    };
     Ok((router, Security { state, audit }))
 }
 
