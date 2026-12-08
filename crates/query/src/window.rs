@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use serde_json::{Value, json};
 
 use crate::Error;
-use crate::ast::{Frame, Window};
+use crate::ast::{Frame, Ranking, Window};
 use crate::result::dig;
 
 /// What a window command needs to run: the windows, the row cap, the `head` after them.
@@ -158,6 +158,30 @@ pub(crate) fn run(spec: &Spec, hits: &[Value]) -> Result<Out, Error> {
     for w in &spec.windows {
         let mut col = Vec::with_capacity(keep.len());
         for p in 0..keep.len() {
+            if let Frame::Rank(kind) = w.frame {
+                let first = runs.get(p).map_or(p, |r| r.0);
+                let place = p.saturating_sub(first).saturating_add(1);
+                let tied = p > first
+                    && w.order.as_ref().is_some_and(|(f, _)| {
+                        let f = Some(f.clone());
+                        order(
+                            &key(srcs[keep[p]], &f),
+                            &key(srcs[keep[p.saturating_sub(1)]], &f),
+                        ) == Ordering::Equal
+                    });
+                // A partition starts again at 1.
+                let before = if p > first {
+                    col.last().and_then(Value::as_u64).unwrap_or(0)
+                } else {
+                    0
+                };
+                col.push(json!(match (kind, tied) {
+                    (Ranking::RowNumber, _) | (Ranking::Rank, false) => place as u64,
+                    (_, true) => before,
+                    (Ranking::Dense, false) => before.saturating_add(1),
+                }));
+                continue;
+            }
             let lo = |n: usize| p.saturating_sub(n.saturating_sub(1));
             let rows: Vec<usize> = match w.frame {
                 Frame::Trend(n) => {
@@ -169,6 +193,7 @@ pub(crate) fn run(spec: &Spec, hits: &[Value]) -> Result<Out, Error> {
                 }
                 Frame::Stream(None) => keep[..=p].to_vec(),
                 Frame::Stream(Some(n)) => keep[lo(n)..=p].to_vec(),
+                Frame::Rank(_) => Vec::new(),
                 Frame::Event => {
                     let (a, b) = runs.get(p).copied().unwrap_or((p, p.saturating_add(1)));
                     keep[a..b].to_vec()
@@ -200,6 +225,9 @@ pub(crate) fn run(spec: &Spec, hits: &[Value]) -> Result<Out, Error> {
 ///
 /// A field that is not mapped or not numeric.
 pub(crate) fn column_type(w: &Window, mapping: &crate::mapping::Mapping) -> Result<String, Error> {
+    if matches!(w.frame, Frame::Rank(_)) {
+        return Ok("integer".to_owned());
+    }
     let Some(field) = &w.field else {
         return Ok("long".to_owned());
     };
@@ -210,7 +238,7 @@ pub(crate) fn column_type(w: &Window, mapping: &crate::mapping::Mapping) -> Resu
     }
     Ok(match w.func.as_str() {
         "count" => "long".to_owned(),
-        "sum" if whole => "long".to_owned(),
+        "sum" if whole && !w.sql => "long".to_owned(),
         "sum" | "avg" | "sma" => "double".to_owned(),
         _ => ty,
     })
@@ -231,13 +259,29 @@ pub(crate) fn spec(
         return Ok(None);
     };
     let kind = |w: &Window| std::mem::discriminant(&w.frame);
-    if sel.windows.iter().any(|w| kind(w) != kind(first)) {
+    if first.sql {
+        let order = sel.windows.iter().find_map(|w| w.order.as_ref());
+        if sel
+            .windows
+            .iter()
+            .any(|w| w.by != first.by || w.order.as_ref().is_some_and(|o| Some(o) != order))
+        {
+            return Err(Error::unsupported(
+                "window functions of one statement need the same PARTITION BY and ORDER BY",
+            ));
+        }
+    } else if sel.windows.iter().any(|w| kind(w) != kind(first)) {
         return Err(Error::unsupported(
             "trendline, streamstats and eventstats cannot be mixed yet",
         ));
     }
     for w in &sel.windows {
-        for f in w.field.iter().chain(w.by.iter()) {
+        for f in w
+            .field
+            .iter()
+            .chain(w.by.iter())
+            .chain(w.order.as_ref().map(|o| &o.0))
+        {
             crate::plan::lookup(mapping, f)?;
             let f = Value::String(f.clone());
             if !includes.contains(&f) {
@@ -250,4 +294,35 @@ pub(crate) fn spec(
         cap: sel.limit.is_none().then_some(size_limit),
         after: sel.after,
     }))
+}
+
+/// The sort a SQL window wants of the search: its partition, then its order, a missing value
+/// first when ascending and last when descending; `None` for a PPL window or an empty `OVER ()`.
+///
+/// # Errors
+///
+/// A sort field that is not mapped, or a text field with no keyword form.
+pub(crate) fn sort_keys(
+    sel: &crate::ast::Select,
+    mapping: &crate::mapping::Mapping,
+) -> Result<Vec<Value>, Error> {
+    let Some(w) = sel.windows.first().filter(|w| w.sql) else {
+        return Ok(Vec::new());
+    };
+    let mut keys = Vec::new();
+    let steps = w.by.iter().map(|f| (f, false)).chain(
+        sel.windows
+            .iter()
+            .find_map(|w| w.order.as_ref())
+            .map(|(f, d)| (f, *d)),
+    );
+    for (field, desc) in steps {
+        let f = crate::plan::lookup(mapping, field)?;
+        let name = crate::plan::exact_name(field, f, "sort on")?;
+        keys.push(json!({name: {
+            "order": if desc { "desc" } else { "asc" },
+            "missing": if desc { "_last" } else { "_first" },
+        }}));
+    }
+    Ok(keys)
 }

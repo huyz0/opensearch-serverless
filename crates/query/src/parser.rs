@@ -206,14 +206,7 @@ impl Parser {
 
     fn select(&mut self) -> Result<Select, Error> {
         let distinct = self.eat_word("distinct");
-        // ALLOC: bounded by the token limit.
-        let mut items = Vec::new();
-        loop {
-            items.push(self.item()?);
-            if !self.eat_sym(",") {
-                break;
-            }
-        }
+        let (items, windows) = self.select_items()?;
         if !self.is_word("from") && self.constant_items(&items) {
             return Ok(Select {
                 dialect: Dialect::Sql,
@@ -267,7 +260,7 @@ impl Parser {
             dedup: Vec::new(),
             fills: Vec::new(),
             flatten: Vec::new(),
-            windows: Vec::new(),
+            windows,
             after: None,
             join: None,
         };
@@ -318,6 +311,7 @@ impl Parser {
                 }
             }
         }
+        Self::windows_ok(&mut sel, alias.as_deref())?;
         for item in &mut sel.items {
             if let Item::Field(name, _) = item {
                 *name = strip_alias(name, alias.as_deref());
@@ -376,7 +370,7 @@ impl Parser {
         }
     }
 
-    fn item(&mut self) -> Result<Item, Error> {
+    pub(crate) fn item(&mut self) -> Result<Item, Error> {
         if self.eat_sym("*") {
             return Ok(Item::Star);
         }
@@ -449,7 +443,9 @@ impl Parser {
             }
         }
         if self.is_word("over") {
-            return Err(Error::unsupported("window functions are not supported yet"));
+            return Err(Error::unsupported(
+                "a window function over this is not supported",
+            ));
         }
         Ok(out)
     }

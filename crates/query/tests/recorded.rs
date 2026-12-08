@@ -25,7 +25,8 @@ fn read(p: PathBuf) -> Value {
 const LATER: &[&str] = &[
     "subquery",
     "union",
-    "window",
+    // an aggregate window with an ORDER BY: its frame is not recorded yet
+    "window-running",
     "multi-index",
     // refused by name: two sort keys, an OR across tables, a sort on a column not selected
     "join-order-two",

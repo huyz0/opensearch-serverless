@@ -1,0 +1,7 @@
+name,count(*) over (partition by city)
+eve,1
+ann,3
+cy,3
+"Al's ""quoted"", name",3
+bob,1
+dee,1

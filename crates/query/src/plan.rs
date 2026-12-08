@@ -419,6 +419,9 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
     if score {
         body.insert("track_scores".into(), Value::Bool(true));
     }
+    if sort.is_empty() {
+        sort = crate::window::sort_keys(sel, mapping)?;
+    }
     if sort.is_empty() && windowed.is_some() {
         // The rows a window sees are in index order unless a sort says otherwise.
         sort.push(json!({"_doc": {"order": "asc"}}));

@@ -206,6 +206,19 @@ pub(crate) enum Frame {
     Stream(Option<usize>),
     /// `eventstats`: every row of the group.
     Event,
+    /// SQL `rank()`, `dense_rank()` and `row_number()`: the place in the partition's order.
+    Rank(Ranking),
+}
+
+/// A SQL ranking function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ranking {
+    /// Ties share a rank and leave a gap.
+    Rank,
+    /// Ties share a rank and leave no gap.
+    Dense,
+    /// Every row its own number.
+    RowNumber,
 }
 
 /// One window column.
@@ -219,6 +232,10 @@ pub(crate) struct Window {
     /// The field `eventstats` groups by.
     pub(crate) by: Option<String>,
     pub(crate) alias: String,
+    /// SQL `OVER (ORDER BY field [DESC])`: the field and whether descending.
+    pub(crate) order: Option<(String, bool)>,
+    /// Written in SQL (`func(..) OVER (..)`), not as a PPL command.
+    pub(crate) sql: bool,
 }
 
 impl Select {

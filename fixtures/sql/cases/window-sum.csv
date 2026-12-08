@@ -1,0 +1,7 @@
+name,sum(age) over (partition by city)
+eve,41
+ann,115
+cy,115
+"Al's ""quoted"", name",115
+bob,25
+dee,

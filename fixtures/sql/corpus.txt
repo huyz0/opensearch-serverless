@@ -153,3 +153,15 @@ ppl-streamstats-window|ppl|source=compat-sql | streamstats window=2 avg(age) as 
 ppl-eventstats-by|ppl|source=compat-sql | eventstats count() as c, max(age) as m by city | fields name, city, c, m
 ppl-eventstats-head-before|ppl|source=compat-sql | head 2 | eventstats sum(age) as t | fields name, t
 ppl-eventstats-head-after|ppl|source=compat-sql | eventstats sum(age) as t | head 2 | fields name, t
+window-row-number|sql|select name, row_number() over (order by age) from compat-sql
+window-dense-rank|sql|select name, dense_rank() over (order by age desc) from compat-sql
+window-partition|sql|select name, city, rank() over (partition by city order by age) from compat-sql
+window-sum|sql|select name, sum(age) over (partition by city) from compat-sql
+window-running|sql|select name, sum(age) over (order by age) from compat-sql
+window-avg|sql|select name, avg(age) over () from compat-sql
+window-count|sql|select name, count(*) over (partition by city) from compat-sql
+window-lag|sql|select name, lag(age) over (order by age) from compat-sql
+window-alias|sql|select name, rank() over (order by age) as r from compat-sql
+window-where|sql|select name, rank() over (order by age) from compat-sql where age > 25
+window-ntile|sql|select name, ntile(2) over (order by age) from compat-sql
+window-min|sql|select name, min(age) over (partition by city) from compat-sql

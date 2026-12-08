@@ -33,6 +33,18 @@ impl Error {
         }
     }
 
+    /// A function the plugin's grammar has no rule for, which it names with the whole statement.
+    #[must_use]
+    pub fn illegal_expression(sql: &str) -> Self {
+        Self {
+            status: 400,
+            kind: "ParserException",
+            reason: "Invalid SQL query".into(),
+            // ALLOC: the statement again, bounded by the statement byte limit.
+            details: format!("Illegal SQL expression : {sql}"),
+        }
+    }
+
     /// A comparison of two types the plugin has no function for.
     #[must_use]
     pub fn type_mismatch(func: &str, left: &str, right: &str) -> Self {
