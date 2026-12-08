@@ -154,6 +154,11 @@ pub struct Held {
     pub kerberos_principals: Vec<String>,
     /// The Kerberos clock skew, in seconds.
     pub kerberos_skew_secs: i64,
+    /// How long a snapshot of the security configuration is used, in milliseconds, when the
+    /// register sets it.
+    pub refresh_millis: Option<u64>,
+    /// How many audit events may wait for the log, when the register sets it.
+    pub audit_queue: Option<usize>,
 }
 
 /// Called with the settings each time they change.
@@ -204,6 +209,8 @@ impl Default for Held {
             saml: Vec::new(),
             kerberos_principals: Vec::new(),
             kerberos_skew_secs: DEFAULT_KERBEROS_SKEW_SECS,
+            refresh_millis: None,
+            audit_queue: None,
         }
     }
 }
@@ -284,6 +291,15 @@ impl SecurityRuntime {
         next.obo_enabled = !held
             .value(OBO_ENABLED)
             .is_some_and(|v| v.eq_ignore_ascii_case("false"));
+        // A value the setting refuses is skipped: the start's value stays.
+        next.refresh_millis = held
+            .value(crate::security_setting::knobs::REFRESH_MILLIS.key())
+            .and_then(|v| crate::security_setting::knobs::REFRESH_MILLIS.parse(v).ok())
+            .and_then(|n| u64::try_from(n).ok());
+        next.audit_queue = held
+            .value(crate::security_setting::knobs::AUDIT_QUEUE.key())
+            .and_then(|v| crate::security_setting::knobs::AUDIT_QUEUE.parse(v).ok())
+            .and_then(|n| usize::try_from(n).ok());
         next.password_message = held.value(PASSWORD_MESSAGE).map(str::to_owned);
         next.audit_index = held
             .value(AUDIT_TYPE)
@@ -375,6 +391,23 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn the_refresh_and_audit_queue_follow_the_register_and_skip_a_bad_value() {
+        let rt = SecurityRuntime::new();
+        rt.apply(&source(&[
+            ("serverless.security.refresh_millis", "2500"),
+            ("serverless.security.audit.queue_size", "64"),
+        ]));
+        assert_eq!(rt.current().refresh_millis, Some(2500));
+        assert_eq!(rt.current().audit_queue, Some(64));
+        rt.apply(&source(&[
+            ("serverless.security.refresh_millis", "10"),
+            ("serverless.security.audit.queue_size", "many"),
+        ]));
+        assert_eq!(rt.current().refresh_millis, None, "below the bound");
+        assert_eq!(rt.current().audit_queue, None, "no number");
     }
 
     // docs/specs/security-parity AC-8

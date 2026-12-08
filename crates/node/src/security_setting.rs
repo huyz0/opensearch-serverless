@@ -85,7 +85,7 @@ mod proxy;
 #[cfg(feature = "writer")]
 pub mod saml;
 #[cfg(feature = "writer")]
-pub use audit::{AuditSettings, Category, DEFAULT_QUEUE, read_audit};
+pub use audit::{AuditSettings, Category, DEFAULT_QUEUE, MAX_QUEUE, read_audit};
 #[cfg(feature = "writer")]
 pub use jwt::{JwtSettings, Keys, Settings, read};
 #[cfg(feature = "writer")]

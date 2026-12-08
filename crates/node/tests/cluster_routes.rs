@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use cluster_support::{call, get, health_of, rig};
+use cluster_support::{call, get, health_of, rig, rig_with_security_admin};
 use oss_coordinator::cluster::health::HeadRead;
 
 #[test]
@@ -460,4 +460,24 @@ fn a_key_nothing_reads_is_stored_with_a_warning_naming_it() {
         "{}",
         reply.text()
     );
+}
+
+#[test]
+fn a_caller_who_is_not_the_administrator_is_not_shown_the_security_settings() {
+    let put = r#"{"persistent":{"serverless.security.authn.ldap.bind_dn":"cn=svc","serverless.bucket":"auto"}}"#;
+    let admin = rig_with_security_admin(true, None);
+    assert_eq!(
+        call(&admin, "PUT", "/_cluster/settings", Some(put)).status,
+        200
+    );
+    let shown = get(&admin, "/_cluster/settings?flat_settings=true").text();
+    assert!(
+        shown.contains("bind_dn"),
+        "the administrator sees it: {shown}"
+    );
+    // The same register read by a caller the gate refuses.
+    let other = rig_with_security_admin(false, Some(Arc::clone(&admin.store)));
+    let shown = get(&other, "/_cluster/settings?flat_settings=true").text();
+    assert!(!shown.contains("bind_dn"), "{shown}");
+    assert!(shown.contains("serverless.bucket"), "{shown}");
 }
