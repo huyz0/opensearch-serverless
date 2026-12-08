@@ -1,6 +1,8 @@
 //! The moved knobs: each environment variable and the setting that replaces it.
 
 use oss_types::settings::Setting;
+
+mod cluster;
 use oss_writer::publish::staging;
 
 /// Each moved environment variable and the setting that replaces it.
@@ -480,6 +482,7 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
         crate::settings::index_cache::CONFIRM_MILLIS.setting(),
     ));
     all.extend(crate::security_setting::knobs::moved());
+    all.extend(cluster::moved());
     #[cfg(feature = "coordinator")]
     all.extend([
         ("OSS_KNN", crate::knn_setting::KNN_ENABLED.setting()),

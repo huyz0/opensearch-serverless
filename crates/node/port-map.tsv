@@ -996,3 +996,5 @@ src/settings/tenant.rs	new		tenant levels, tier budgets and tick as cluster sett
 src/boot/persisted_tenant_tests.rs	new		tests of the tenant and shard-cap settings read from the register
 tests/server/sql_join.rs	new		a SQL JOIN over two searches
 src/settings/index_cache.rs	new		the index cache confirm window as a cluster setting read at start
+src/settings/lifecycle.rs	new		cluster lifecycle timings and job bounds as cluster settings read at start
+src/boot/persisted/moved/cluster.rs	new		the moved cluster timing, job, registry and tombstone knobs
