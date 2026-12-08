@@ -455,6 +455,9 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     };
     let handled = panic::catch_unwind(AssertUnwindSafe(|| {
         shared.router.run_hook(&mut req)?;
+        if let Some(tap) = shared.router.tap_for(&req) {
+            resp.set_tap(tap);
+        }
         route.handler().handle(&mut req, &mut resp)
     }));
     let Ok(result) = handled else {
