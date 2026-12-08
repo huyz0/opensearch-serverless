@@ -245,6 +245,77 @@ fn native_ann_radial_and_rescore_answer_like_lucene_hnsw() {
     }
 }
 
+#[test]
+fn native_ann_method_parameters_reach_their_search() {
+    let server = S3Server::start(
+        Arc::new(Emulator::new(1 << 25, 19)),
+        "ann",
+        "us-east-1",
+        Credentials::new("access", "secret"),
+    )
+    .unwrap();
+    let tier = oss_testkit::TempDir::new("boot-native-ann-params");
+    let node = boot_with_staging(&server, Some(&tier.path().display().to_string()));
+    publish_directly(&node);
+    create_in_space(&node, "plain", "lucene", "hnsw", "l2");
+    load(&node, "plain", 600);
+    let exact = search_with(&node, "plain", json!({"vector": vector(7), "k": 10}));
+    let ids = |hits: &[(String, f64)]| hits.iter().map(|h| h.0.clone()).collect::<Vec<_>>();
+    let reject = |name: &str, knn: Value, text: &str| {
+        let query = json!({"query": {"knn": {"v": knn}}}).to_string();
+        let reply = support::request(
+            node.addr(),
+            "POST",
+            &format!("/{name}/_search"),
+            Some(query.as_bytes()),
+        );
+        assert_eq!(reply.status, 400, "{name} {knn}: {}", reply.text());
+        assert!(
+            reply.text().contains(text),
+            "{name} {knn}: {}",
+            reply.text()
+        );
+    };
+    for (method, good, other, unknown) in [
+        ("ivf", "nprobes", "ef_search", "ef_search"),
+        ("disk_hnsw", "ef_search", "nprobes", "nprobes"),
+    ] {
+        if method == "disk_hnsw" && !cfg!(unix) {
+            continue;
+        }
+        let name = format!("{method}-params");
+        create_in_space(&node, &name, "extended", method, "l2");
+        load(&node, &name, 600);
+        let wide = search_with(
+            &node,
+            &name,
+            json!({"vector": vector(7), "k": 10, "method_parameters": {good: 10000}}),
+        );
+        assert_eq!(ids(&wide), ids(&exact), "{name} {good}");
+        let one = search_with(
+            &node,
+            &name,
+            json!({"vector": vector(7), "k": 10, "method_parameters": {good: 1}}),
+        );
+        assert!(!one.is_empty() && one.len() <= 10, "{name} {good} 1");
+        reject(
+            &name,
+            json!({"vector": vector(7), "k": 10, "method_parameters": {other: 5}}),
+            &format!("Unknown parameter '{unknown}' found"),
+        );
+        reject(
+            &name,
+            json!({"vector": vector(7), "k": 10, "method_parameters": {good: 10001}}),
+            "not served by this node yet",
+        );
+        reject(
+            &name,
+            json!({"vector": vector(7), "min_score": 0.5, "method_parameters": {good: 5}}),
+            "plain top-k only",
+        );
+    }
+}
+
 /// Prints the object-store GETs and bytes of a cold top-k and two radial
 /// searches over each format, and what each radial finds of the exact count
 /// (run with `--ignored --nocapture`).
