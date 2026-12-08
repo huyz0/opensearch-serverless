@@ -142,3 +142,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0134](0134-index-gc-deletes-controls-writer-version-retention.md) | Index gc_deletes controls writer version retention | Accepted |
 | [0135](0135-explicit-native-ann-formats.md) | Expose explicit native ANN methods | Proposed |
 | [0900](0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md) | EBS mode: block volumes as the durable tier, with pluggable state, shard copy and log durability | Accepted (feature/ebs-mode) |
+| [0901](0901-quorum-write-log-for-ebs-indices.md) | The quorum write log for EBS indices | Accepted (feature/ebs-mode) |
