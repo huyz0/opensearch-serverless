@@ -16,6 +16,7 @@ pub(super) mod edge;
 pub(super) mod geo;
 pub(super) mod ltr;
 pub(super) mod membership;
+pub(super) mod ml;
 mod packs;
 pub(super) mod page_cache;
 pub(super) mod plugin_policy;
@@ -155,6 +156,8 @@ pub struct NodeConfig {
     pub nested: bool,
     /// `serverless.geospatial.index_fields` and `.max_buckets_per_request`.
     pub geo: geo::Geo,
+    /// What one ML agent run is bounded by.
+    pub ml_agent: ml::AgentBounds,
     /// `serverless.reader.vector_warm.at_open`.
     pub vector_warm_at_open: bool,
     /// `OSS_LOG_WINDOW_MILLIS`: the write-log window, 100, 200 or 250.
@@ -443,6 +446,7 @@ impl NodeConfig {
             knn,
             nested: flag("OSS_NESTED", "true")?,
             geo: geo::read(&flag, &bounded)?,
+            ml_agent: ml::read(&bounded)?,
             vector_warm_at_open: flag("OSS_VECTOR_WARM_AT_OPEN", "false")?,
             log_window: write_limit::log_window::read(&get)?,
             reader_ramp: reader_ramp::read(&get)?,

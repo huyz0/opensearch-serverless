@@ -1,6 +1,6 @@
 //! Whether this node's index admin accepts a `geo_point` field in a mapping.
 
-use oss_types::settings::{BoolSetting, IntSetting, Scope, Setting};
+use oss_types::settings::{BoolSetting, IntSetting, LongSetting, Scope, Setting};
 
 /// `serverless.geospatial.index_fields`: whether a create-index request may
 /// map a `geo_point` field, which is then indexed as `LatLonPoint`s and doc
@@ -28,8 +28,31 @@ pub const GEOSPATIAL_MAX_BUCKETS: IntSetting = IntSetting::new(
     "The most distinct ip2geo table buckets one write request reads; addresses in other buckets are skipped and counted.",
 );
 
+/// `serverless.geospatial.max_download_bytes`: the largest datasource
+/// download a node accepts.
+pub const GEOSPATIAL_MAX_DOWNLOAD_BYTES: LongSetting = LongSetting::new(
+    "serverless.geospatial.max_download_bytes",
+    512 << 20,
+    1,
+    1 << 40,
+    Scope::Node,
+    "The most bytes one ip2geo datasource download may be; a larger one is refused.",
+);
+
+/// `serverless.geospatial.refresh_tick_seconds`: the time between refresh ticks.
+pub const GEOSPATIAL_REFRESH_TICK_SECONDS: IntSetting = IntSetting::new(
+    "serverless.geospatial.refresh_tick_seconds",
+    3_600,
+    1,
+    86_400,
+    Scope::Node,
+    "Seconds between the ip2geo datasource refresh ticks.",
+);
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
+    GEOSPATIAL_MAX_DOWNLOAD_BYTES.setting(),
+    GEOSPATIAL_REFRESH_TICK_SECONDS.setting(),
     GEOSPATIAL_INDEX_FIELDS.setting(),
     GEOSPATIAL_MAX_BUCKETS.setting(),
 ];

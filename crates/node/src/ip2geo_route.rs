@@ -13,12 +13,6 @@ mod tick;
 
 pub use job::RefreshKind;
 
-/// The time between refresh ticks (`OSS_GEOSPATIAL_REFRESH_TICK_SECS`).
-#[must_use]
-pub fn tick_period() -> std::time::Duration {
-    tick::period_from_env()
-}
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -68,6 +62,8 @@ pub struct Ip2Geo {
     /// Set once the shared job loop owns the hourly tick, so the node's own
     /// ticker thread stands down.
     adopted: AtomicBool,
+    /// The time between refresh ticks.
+    tick: std::time::Duration,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -113,6 +109,7 @@ impl Ip2Geo {
             sources: Datasources::new(store, base)?,
             schedule: Schedule::new(store, base).map_err(|e| StoreError::Name(e.to_string()))?,
             adopted: AtomicBool::new(false),
+            tick: std::time::Duration::from_secs(tick::DEFAULT_TICK_SECS),
             shared: Arc::new(Shared {
                 outbound,
                 allowed,
@@ -123,6 +120,19 @@ impl Ip2Geo {
                 running: Mutex::new(HashSet::new()),
             }),
         })
+    }
+
+    /// This service with `tick` as the time between refresh ticks.
+    #[must_use]
+    pub fn with_tick(mut self, tick: std::time::Duration) -> Self {
+        self.tick = tick;
+        self
+    }
+
+    /// The time between refresh ticks (`serverless.geospatial.refresh_tick_seconds`).
+    #[must_use]
+    pub fn tick_period(&self) -> std::time::Duration {
+        self.tick
     }
 
     fn name(req: &Request<'_>) -> Result<String, RestError> {
@@ -393,7 +403,7 @@ fn hosts_from_env() -> Vec<String> {
 
 /// Mounts the datasource routes and returns the service, for the node's environment: hosts from
 /// `OSS_GEOSPATIAL_HOSTS`, the download bound from
-/// `OSS_GEOSPATIAL_MAX_DOWNLOAD_BYTES`, the outbound rules the connectors use.
+/// `max_download` bytes (`serverless.geospatial.max_download_bytes`) and the time between ticks, the outbound rules the connectors use.
 ///
 /// # Errors
 ///
@@ -401,14 +411,14 @@ fn hosts_from_env() -> Vec<String> {
 pub fn mount(
     router: Router,
     store: &Arc<dyn BlobStore>,
-    base: &str,
+    config: &crate::assemble_config::Config,
 ) -> Result<(Router, Arc<Ip2Geo>), crate::assemble::AssembleError> {
     use crate::assemble::AssembleError;
-    let max = std::env::var("OSS_GEOSPATIAL_MAX_DOWNLOAD_BYTES")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(DEFAULT_MAX_DOWNLOAD);
+    let (base, max, tick_secs) = (
+        &*config.base,
+        config.geo_max_download_bytes,
+        config.geo_tick_secs,
+    );
     let outbound = Outbound::new(
         crate::notifications_route::system_lookup(),
         crate::ml_route::Policy::from_env(),
@@ -423,8 +433,8 @@ pub fn mount(
         std::env::temp_dir().join("oss-ip2geo"),
     )
     .map_err(|e| AssembleError::Store(e.to_string()))?;
-    let service = Arc::new(service);
-    tick::spawn(&service, tick::period_from_env());
+    let service = Arc::new(service.with_tick(std::time::Duration::from_secs(tick_secs)));
+    tick::spawn(&service, service.tick_period());
     let router = router
         .mount_for("geospatial", |router| routes(router, Arc::clone(&service)))
         .map_err(AssembleError::Route)?;

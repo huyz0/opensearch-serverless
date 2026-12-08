@@ -41,23 +41,6 @@ impl Default for AgentLimits {
     }
 }
 
-impl AgentLimits {
-    /// The defaults, each overridden by `OSS_ML_AGENT_MAX_STEPS`, `OSS_ML_AGENT_MAX_CALLS`
-    /// or `OSS_ML_AGENT_MAX_TOKENS` when it holds a number.
-    #[must_use]
-    pub fn from_env() -> Self {
-        fn read<T: std::str::FromStr>(name: &str) -> Option<T> {
-            std::env::var(name).ok()?.trim().parse().ok()
-        }
-        let d = Self::default();
-        Self {
-            max_steps: read("OSS_ML_AGENT_MAX_STEPS").unwrap_or(d.max_steps),
-            max_calls: read("OSS_ML_AGENT_MAX_CALLS").unwrap_or(d.max_calls),
-            max_tokens: read("OSS_ML_AGENT_MAX_TOKENS").unwrap_or(d.max_tokens),
-        }
-    }
-}
-
 /// What one run has spent, and the agents it is inside.
 pub(super) struct Run {
     limits: AgentLimits,

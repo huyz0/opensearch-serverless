@@ -372,7 +372,7 @@ pub fn assemble(
         ));
         let router =
             crate::geojson_upload::routes(router, uploads).map_err(AssembleError::Route)?;
-        let (router, ip2geo) = crate::ip2geo_route::mount(router, &store, &config.base)?;
+        let (router, ip2geo) = crate::ip2geo_route::mount(router, &store, config)?;
         let router = crate::ml_route::mount(
             router,
             &store,

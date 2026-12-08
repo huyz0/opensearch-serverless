@@ -304,7 +304,7 @@ fn a_training_pool_that_cannot_hold_the_run_is_429_and_stores_nothing() {
     );
     assert_eq!(sent.status, 429, "{}", sent.text());
     assert!(
-        reason(&sent).contains("OSS_KNN_TRAINING_MB"),
+        reason(&sent).contains("serverless.knn.training_mb"),
         "{}",
         sent.text()
     );

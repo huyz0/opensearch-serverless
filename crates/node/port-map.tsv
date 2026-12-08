@@ -998,3 +998,5 @@ tests/server/sql_join.rs	new		a SQL JOIN over two searches
 src/settings/index_cache.rs	new		the index cache confirm window as a cluster setting read at start
 src/settings/lifecycle.rs	new		cluster lifecycle timings and job bounds as cluster settings read at start
 src/boot/persisted/moved/cluster.rs	new		the moved cluster timing, job, registry and tombstone knobs
+src/boot/config/ml.rs	new		the ML agent bounds read from the register
+src/boot/persisted/moved/plugins.rs	new		the plugin knobs that moved to the register

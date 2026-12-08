@@ -5,6 +5,8 @@ use oss_types::settings::Setting;
 mod cluster;
 use oss_writer::publish::staging;
 
+mod plugins;
+
 /// Each moved environment variable and the setting that replaces it.
 #[must_use]
 pub fn moved() -> Vec<(&'static str, &'static Setting)> {
@@ -129,46 +131,6 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
         (
             "OSS_SEARCH_SHARD_ACTION_MAX_CONCURRENT",
             crate::settings::search_admission::SHARD_ACTION_MAX_CONCURRENT.setting(),
-        ),
-        (
-            "OSS_LTR_MAX_WINDOW",
-            crate::ltr_setting::LTR_MAX_WINDOW.setting(),
-        ),
-        (
-            "OSS_LTR_CACHE_TTL",
-            crate::ltr_setting::LTR_CACHE_TTL.setting(),
-        ),
-        (
-            "OSS_LTR_CACHE_BYTES",
-            crate::ltr_setting::LTR_CACHE_BYTES.setting(),
-        ),
-        (
-            "OSS_SQL_SIZE_LIMIT",
-            crate::sql_setting::SQL_SIZE_LIMIT.setting(),
-        ),
-        (
-            "OSS_SQL_MAX_REQUEST_BYTES",
-            crate::sql_setting::SQL_MAX_REQUEST_BYTES.setting(),
-        ),
-        (
-            "OSS_SQL_MAX_BUCKETS",
-            crate::sql_setting::SQL_MAX_BUCKETS.setting(),
-        ),
-        (
-            "OSS_PLUGINS_NATIVE_STUCK_ACTION",
-            crate::plugins_native_setting::NATIVE_STUCK_ACTION.setting(),
-        ),
-        (
-            "OSS_PLUGINS_NATIVE_MAX_STUCK",
-            crate::plugins_native_setting::NATIVE_MAX_STUCK.setting(),
-        ),
-        (
-            "OSS_GEOSPATIAL_FIELDS",
-            crate::geospatial_setting::GEOSPATIAL_INDEX_FIELDS.setting(),
-        ),
-        (
-            "OSS_GEOSPATIAL_MAX_BUCKETS",
-            crate::geospatial_setting::GEOSPATIAL_MAX_BUCKETS.setting(),
         ),
         ("OSS_WARM_ON_JOIN", crate::settings::warm::ON_JOIN.setting()),
         ("OSS_WARM_WIDTH", crate::settings::warm::WIDTH.setting()),
@@ -307,38 +269,6 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
         (
             "OSS_STOCK_EXPORT_S3_ROOTS",
             crate::settings::snapshots::STOCK_EXPORT_S3_ROOTS.setting(),
-        ),
-        (
-            "OSS_AD_CHECKPOINT_INTERVAL_MS",
-            crate::ad_setting::AD_CHECKPOINT_INTERVAL_MS.setting(),
-        ),
-        (
-            "OSS_AD_MAX_SKEW_MS",
-            crate::ad_setting::AD_MAX_SKEW_MS.setting(),
-        ),
-        (
-            "OSS_AD_VISIBILITY_LAG_MS",
-            crate::ad_setting::AD_VISIBILITY_LAG_MS.setting(),
-        ),
-        (
-            "OSS_PLUGIN_MAX_REQUEST_BYTES",
-            crate::settings::plugin_bounds::PLUGIN_MAX_REQUEST_BYTES.setting(),
-        ),
-        (
-            "OSS_PLUGIN_TIMEOUT_MS",
-            crate::settings::plugin_bounds::PLUGIN_TIMEOUT_MILLIS.setting(),
-        ),
-        (
-            "OSS_ALERTING_BACKUP_GRACE_MS",
-            crate::settings::plugin_bounds::ALERTING_BACKUP_GRACE_MILLIS.setting(),
-        ),
-        (
-            "OSS_EXTENSIONS_REPLAY_FUEL_FACTOR",
-            crate::settings::plugin_bounds::EXTENSIONS_REPLAY_FUEL_FACTOR.setting(),
-        ),
-        (
-            "OSS_SCRIPT_CACHE_TTL",
-            crate::settings::plugin_bounds::SCRIPT_CACHE_TTL_SECONDS.setting(),
         ),
         ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
         ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
@@ -483,6 +413,7 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
     ));
     all.extend(crate::security_setting::knobs::moved());
     all.extend(cluster::moved());
+    all.extend(plugins::moved());
     #[cfg(feature = "coordinator")]
     all.extend([
         ("OSS_KNN", crate::knn_setting::KNN_ENABLED.setting()),
