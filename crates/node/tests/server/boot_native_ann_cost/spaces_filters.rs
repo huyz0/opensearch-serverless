@@ -326,8 +326,9 @@ fn native_ann_radial_cost_and_recall() {
     if !cfg!(unix) {
         return;
     }
+    let store = Arc::new(Emulator::new(1 << 30, 19));
     let server = S3Server::start(
-        Arc::new(Emulator::new(1 << 30, 19)),
+        Arc::clone(&store),
         "ann",
         "us-east-1",
         Credentials::new("access", "secret"),
@@ -377,6 +378,20 @@ fn native_ann_radial_cost_and_recall() {
         .map(|h| h["_score"].as_f64().unwrap())
         .collect();
     drop(first);
+    // Reads wait as an object store's do once the corpus is loaded.
+    let get_ms: u64 = std::env::var("RADIAL_GET_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    for op in [oss_blob::S3Op::Get, oss_blob::S3Op::GetRange] {
+        store.set_latency(
+            op,
+            oss_blob::emulator::faults::Latency {
+                base: std::time::Duration::from_millis(get_ms),
+                jitter: std::time::Duration::from_millis(get_ms / 2),
+            },
+        );
+    }
     for want in [10usize, 1000] {
         let cut = scores[want - 1] - 1e-9;
         let shapes = [
