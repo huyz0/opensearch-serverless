@@ -19,7 +19,12 @@ pub(super) fn parse_value(
 ) -> Result<Value, MappingError> {
     let nullable = matches!(
         def.kind,
-        Kind::NullString | Kind::NullBool | Kind::NullNumber | Kind::NullGeo
+        Kind::NullString
+            | Kind::NullBool
+            | Kind::NullNumber
+            | Kind::NullGeo
+            | Kind::KnnMode
+            | Kind::KnnCompression
     );
     if *node == Json::Null {
         if nullable {
@@ -56,6 +61,8 @@ pub(super) fn parse_value(
         Kind::KnnDataType => Value::Str(super::knn::parse_data_type(node)?),
         Kind::KnnMethod => Value::Method(Box::new(super::knn::parse_method(node)?)),
         Kind::KnnSpace => Value::Str(super::knn::parse_space(node)?),
+        Kind::KnnMode => Value::Str(super::knn_quantization::parse_mode(node)?),
+        Kind::KnnCompression => Value::Str(super::knn_quantization::parse_compression(node)?),
         Kind::Relations => Value::Relations(super::join::relations(node)?),
         Kind::ScalingFactor => Value::Double(numbers::scaling_factor(node)?),
         Kind::NullGeo => {

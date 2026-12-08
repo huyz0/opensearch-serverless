@@ -31,6 +31,7 @@ mod knn_encoder;
 pub(crate) mod knn_exact;
 mod knn_faiss;
 mod knn_origin;
+mod knn_quantization;
 mod knn_template_compare;
 mod merge;
 mod nested;
