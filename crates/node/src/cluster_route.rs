@@ -67,6 +67,12 @@ fn admin_only_key(key: &str) -> bool {
     crate::security_runtime::admin_only_setting(key)
 }
 
+/// The settings only the security administrator may read: the administrator-only settings
+/// less the repository roots, which are paths and not secrets.
+fn hidden_key(key: &str) -> bool {
+    admin_only_key(key) && !crate::settings::snapshots::ROOT_KEYS.contains(&key)
+}
+
 /// The keys the register holds that the Java shell reads and this node's
 /// registry does not define: checked by the coordinator, never warned of.
 const SHELL_KEYS: &[&str] = &[
@@ -267,7 +273,15 @@ impl ClusterService {
         let defaults = flag(req, "include_defaults", false);
         let mut buf = Self::buffer(req)?;
         let value = self.config.read(&mut buf).map_err(|e| failed(&e))?;
-        let held = shown(&value.settings);
+        let mut held = shown(&value.settings);
+        // A caller who is not the security administrator is not shown the settings that name
+        // the node's identity providers and sinks.
+        if let Some(gate) = self.security_admin.get()
+            && held.iter().any(|(key, _)| hidden_key(key))
+            && gate(req)?.is_some()
+        {
+            held.retain(|(key, _)| !hidden_key(key));
+        }
         // A node with the plugin gates also declares the plugin's settings.
         let plugin = if defaults && self.gates.is_some() {
             crate::cluster_plugin_defaults::ism_defaults(&held)

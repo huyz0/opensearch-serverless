@@ -275,7 +275,7 @@ impl SecurityState {
         let age = |taken: u64| now.checked_sub(taken);
         if let Some((config, taken, held_generation)) = self.held()
             && held_generation == generation
-            && age(taken).is_some_and(|a| a < self.interval)
+            && age(taken).is_some_and(|a| a < self.interval())
         {
             return Ok(config);
         }
@@ -299,7 +299,7 @@ impl SecurityState {
         // Whoever held the lock may have read what this request needs.
         if let Some((config, taken, held_generation)) = self.held()
             && held_generation == generation
-            && age(taken).is_some_and(|a| a < self.interval)
+            && age(taken).is_some_and(|a| a < self.interval())
         {
             return Ok(config);
         }
@@ -338,8 +338,16 @@ impl SecurityState {
         }
     }
 
+    /// How long a snapshot is used: the register's value when it sets one, else the start's.
+    fn interval(&self) -> u64 {
+        self.runtime
+            .as_ref()
+            .and_then(|r| r.current().refresh_millis)
+            .unwrap_or(self.interval)
+    }
+
     fn stale_after(&self) -> u64 {
-        self.interval.saturating_mul(STALE_INTERVALS)
+        self.interval().saturating_mul(STALE_INTERVALS)
     }
 
     fn read(&self, inner: &mut Inner) -> Result<Config, MetaError> {

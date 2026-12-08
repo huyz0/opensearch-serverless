@@ -214,3 +214,53 @@ fn a_sink_that_refuses_a_line_counts_it_as_dropped() {
     }
     assert_eq!(audit.dropped(), 1);
 }
+
+// The queue size in force is the register's, not the start's.
+#[test]
+fn the_queue_limit_follows_the_register() {
+    use crate::security_runtime::SecurityRuntime;
+    let blobs: Arc<dyn oss_blob::BlobStore> = Arc::new(oss_blob::Emulator::new(1 << 24, 0));
+    let budget = oss_mem::MemoryBudget::new(
+        &oss_mem::BudgetConfig::new(64 << 20)
+            .with_pool(oss_mem::Pool::RequestBodies, 32 << 20)
+            .expect("config"),
+    );
+    let runtime = Arc::new(SecurityRuntime::new());
+    let state = Arc::new(
+        SecurityState::new(
+            &blobs,
+            "",
+            1 << 12,
+            10_000,
+            ("admin".into(), "x".into()),
+            &budget,
+            Arc::new(|| 0),
+        )
+        .expect("state")
+        .with_runtime(Arc::clone(&runtime)),
+    );
+    let (release, gate) = sync_channel(1);
+    let audit = Audit::start_with(
+        settings(&[("OSS_SECURITY_AUDIT_QUEUE", "1")]),
+        Some(Box::new(Blocked(gate))),
+        Box::new(|| 0),
+        Some((state, Arc::clone(&runtime))),
+    )
+    .unwrap();
+    assert_eq!(
+        audit.limit(),
+        1,
+        "the start's value until the register sets one"
+    );
+    runtime.apply(&std::collections::BTreeMap::from([(
+        "serverless.security.audit.queue_size".to_owned(),
+        "500".to_owned(),
+    )]));
+    assert_eq!(audit.limit(), 500);
+    for _ in 0..20 {
+        audit.record(&event(Category::FailedLogin));
+    }
+    assert!(audit.dropped() < 5, "{}", audit.describe());
+    assert!(audit.describe().contains("\"queue\":500"));
+    drop(release);
+}

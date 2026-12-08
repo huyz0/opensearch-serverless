@@ -269,23 +269,27 @@ text!(
     "serverless.security.audit.categories",
     "Comma-separated categories written to the audit log, or NONE; empty is FAILED_LOGIN and MISSING_PRIVILEGES. Read at start."
 );
-number!(
-    AUDIT_QUEUE,
+/// `serverless.security.audit.queue_size`: dynamic, a node follows it at once.
+pub const AUDIT_QUEUE: IntSetting = IntSetting::new(
     "serverless.security.audit.queue_size",
     4096,
     1,
     16_384,
-    "How many audit events may wait for the sink. Read at start."
-);
+    Scope::Node,
+    "How many audit events may wait for the sink. Applies to the next event.",
+)
+.dynamic();
 
-number!(
-    REFRESH_MILLIS,
+/// `serverless.security.refresh_millis`: dynamic, a node follows it at once.
+pub const REFRESH_MILLIS: IntSetting = IntSetting::new(
     "serverless.security.refresh_millis",
     10_000,
     1000,
     3_600_000,
-    "How long a snapshot of the security configuration is used, in milliseconds. Read at start."
-);
+    Scope::Node,
+    "How long a snapshot of the security configuration is used, in milliseconds. Applies to the next refresh.",
+)
+.dynamic();
 
 /// Each variable these settings replace and its setting.
 pub fn moved() -> Vec<(&'static str, &'static Setting)> {
