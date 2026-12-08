@@ -370,3 +370,29 @@ fn the_system_index_patterns_come_from_the_register_and_their_variable_is_ignore
     assert_eq!(warned.len(), 1, "{warned:?}");
     assert!(warned[0].contains("serverless.system_indices.patterns"));
 }
+
+#[test]
+fn the_search_admission_knobs_come_from_the_register_and_their_variables_are_ignored_and_named() {
+    let pairs = [
+        ("OSS_SEARCH_SLOTS", "5"),
+        ("OSS_SEARCH_SHARD_ACTION", "true"),
+    ];
+    let held = held(&[
+        ("serverless.search.slots", "12"),
+        ("serverless.search.slots.fair_share_pct", "40"),
+        ("serverless.search.shard_action.enabled", "false"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.search_slots.slots, 12);
+    assert_eq!(c.search_slots.fair_share_pct, 40);
+    assert!(!c.search_shard_action);
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert_eq!(
+        none.search_slots.slots, 0,
+        "the default, not the environment's 5"
+    );
+    assert!(none.search_shard_action);
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert!(warned.iter().any(|w| w.contains("serverless.search.slots")));
+}

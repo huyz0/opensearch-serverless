@@ -100,6 +100,50 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_SYSTEM_INDEX_PATTERNS",
             crate::security_setting::SYSTEM_INDICES.setting(),
         ),
+        (
+            "OSS_SEARCH_QUEUE_SIZE",
+            crate::settings::search_admission::QUEUE_SIZE.setting(),
+        ),
+        (
+            "OSS_SEARCH_TENANT_SHARE_PCT",
+            crate::settings::search_admission::QUEUE_TENANT_SHARE_PCT.setting(),
+        ),
+        (
+            "OSS_SEARCH_RESERVED_WORKERS",
+            crate::settings::search_admission::QUEUE_RESERVED_WORKERS.setting(),
+        ),
+        (
+            "OSS_SEARCH_QUEUE_WAIT_MS",
+            crate::settings::search_admission::QUEUE_WAIT_MILLIS.setting(),
+        ),
+        (
+            "OSS_SEARCH_SLOTS",
+            crate::settings::search_admission::SLOTS.setting(),
+        ),
+        (
+            "OSS_SEARCH_FAIR_SHARE_PCT",
+            crate::settings::search_admission::SLOTS_FAIR_SHARE_PCT.setting(),
+        ),
+        (
+            "OSS_SEARCH_WAIT_MS",
+            crate::settings::search_admission::SLOTS_WAIT_MILLIS.setting(),
+        ),
+        (
+            "OSS_SEARCH_MAX_WAITERS_PCT",
+            crate::settings::search_admission::SLOTS_MAX_WAITERS_PCT.setting(),
+        ),
+        (
+            "OSS_SEARCH_SHARD_ACTION",
+            crate::settings::search_admission::SHARD_ACTION_ENABLED.setting(),
+        ),
+        (
+            "OSS_SEARCH_SHARD_ACTION_MAX_LEASE_AGE_MILLIS",
+            crate::settings::search_admission::SHARD_ACTION_MAX_LEASE_AGE_MILLIS.setting(),
+        ),
+        (
+            "OSS_SEARCH_SHARD_ACTION_MAX_CONCURRENT",
+            crate::settings::search_admission::SHARD_ACTION_MAX_CONCURRENT.setting(),
+        ),
         ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
         ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
         (
