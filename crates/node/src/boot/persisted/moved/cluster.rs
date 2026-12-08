@@ -5,7 +5,8 @@ use oss_types::settings::Setting;
 /// Each moved environment variable of this group and its setting.
 pub(super) fn moved() -> Vec<(&'static str, &'static Setting)> {
     // ALLOC: one entry a moved knob, at start.
-    vec![
+    #[cfg_attr(not(feature = "writer"), allow(unused_mut))]
+    let mut all = vec![
         (
             "OSS_CLUSTER_SETTINGS_POLL_MS",
             crate::settings::lifecycle::SETTINGS_POLL_MILLIS.setting(),
@@ -67,5 +68,49 @@ pub(super) fn moved() -> Vec<(&'static str, &'static Setting)> {
             crate::settings::lifecycle::PLUGIN_HINT_GAP_MILLIS.setting(),
         ),
         ("OSS_COMMIT_PUSH", crate::commit_push::ENABLED.setting()),
-    ]
+        (
+            "OSS_JANITOR_EVERY_MS",
+            crate::settings::lifecycle::JANITOR_EVERY_MILLIS.setting(),
+        ),
+        (
+            "OSS_STORE_USAGE",
+            crate::settings::lifecycle::STORE_USAGE_ENABLED.setting(),
+        ),
+        (
+            "OSS_STORE_USAGE_MAX_INDICES",
+            crate::settings::lifecycle::STORE_USAGE_MAX_INDICES.setting(),
+        ),
+        (
+            "OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE",
+            crate::painless_setting::NATIVE_COMPILE.setting(),
+        ),
+        (
+            "OSS_VECTOR_WARM_AT_OPEN",
+            crate::vector_warm_setting::VECTOR_WARM_AT_OPEN.setting(),
+        ),
+    ];
+    #[cfg(feature = "writer")]
+    all.extend([
+        (
+            "OSS_BUCKETS_ENABLED",
+            oss_writer::bucket::settings::ENABLED.setting(),
+        ),
+        (
+            "OSS_NODE_PACK_MAX_BLOB_BYTES",
+            crate::writer::packs::MAX_BLOB_BYTES.setting(),
+        ),
+        (
+            "OSS_NODE_PACK_PUBLISH_THREADS",
+            crate::writer::packs::PUBLISH_THREADS.setting(),
+        ),
+        (
+            "OSS_NODE_PACK_COLLECT",
+            crate::writer::packs::COLLECT.setting(),
+        ),
+        (
+            "OSS_PROACTIVE_PASS_MS",
+            crate::writer::proactive::PASS_MILLIS.setting(),
+        ),
+    ]);
+    all
 }

@@ -148,8 +148,39 @@ pub const PLUGIN_HINT_GAP_MILLIS: IntSetting = IntSetting::new(
     "The shortest time between two announcements of one plugin topic, in milliseconds. Read at node start.",
 );
 
+/// `serverless.janitor.every_millis` (`OSS_JANITOR_EVERY_MS`).
+pub const JANITOR_EVERY_MILLIS: LongSetting = LongSetting::new(
+    "serverless.janitor.every_millis",
+    60_000,
+    1,
+    604_800_000,
+    Scope::Node,
+    "How often the janitor passes over the store, in milliseconds. Read at node start.",
+);
+
+/// `serverless.store_usage.enabled` (`OSS_STORE_USAGE`).
+pub const STORE_USAGE_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.store_usage.enabled",
+    true,
+    Scope::Node,
+    "Count the store's requests and bytes per index and serve them at GET /_serverless/usage. Read at node start.",
+);
+
+/// `serverless.store_usage.max_indices` (`OSS_STORE_USAGE_MAX_INDICES`).
+pub const STORE_USAGE_MAX_INDICES: IntSetting = IntSetting::new(
+    "serverless.store_usage.max_indices",
+    1000,
+    1,
+    1_000_000,
+    Scope::Node,
+    "How many indices the usage tracks before counting the rest together. Read at node start.",
+);
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
+    JANITOR_EVERY_MILLIS.setting(),
+    STORE_USAGE_ENABLED.setting(),
+    STORE_USAGE_MAX_INDICES.setting(),
     LEASE_REFRESH_MILLIS.setting(),
     DRAIN_SETTLE_MILLIS.setting(),
     PLUGIN_HINT_GAP_MILLIS.setting(),

@@ -233,3 +233,43 @@ fn the_lease_drain_hint_and_commit_push_knobs_come_from_the_register_and_their_v
 fn held_overlay_off() -> impl oss_types::settings::Source {
     held(&[("serverless.search.tail_overlay.enabled", "false")])
 }
+
+#[test]
+fn the_pack_bucket_janitor_and_usage_knobs_come_from_the_register_and_their_variables_are_ignored()
+{
+    let pairs = [
+        ("OSS_NODE_PACK_PUBLISH_THREADS", "3"),
+        ("OSS_JANITOR_EVERY_MS", "5"),
+        ("OSS_STORE_USAGE", "false"),
+        ("OSS_BUCKETS_ENABLED", "true"),
+        ("OSS_PROACTIVE_PASS_MS", "7"),
+    ];
+    let held = held(&[
+        ("serverless.segments.node_pack.publish_threads", "16"),
+        ("serverless.segments.node_pack.collect", "false"),
+        ("serverless.janitor.every_millis", "30000"),
+        ("serverless.store_usage.enabled", "true"),
+        ("serverless.store_usage.max_indices", "50"),
+        ("serverless.buckets.enabled", "false"),
+        ("serverless.takeover.proactive.pass_millis", "9000"),
+        ("serverless.reader.vector_warm.at_open", "true"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.node_packs.expect("on").publish_threads, 16);
+    assert!(!c.node_packs.expect("on").collect);
+    assert_eq!(c.janitor_every_millis, 30_000);
+    assert!(c.store_usage);
+    assert_eq!(c.store_usage_max_indices, 50);
+    assert!(!c.buckets_enabled);
+    assert_eq!(c.proactive_pass_millis, 9000);
+    assert!(c.vector_warm_at_open);
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert_eq!(none.node_packs.expect("on").publish_threads, 8);
+    assert!(none.node_packs.expect("on").collect, "collect defaults on");
+    assert_eq!(none.janitor_every_millis, 60_000);
+    assert!(none.store_usage);
+    assert!(!none.buckets_enabled);
+    assert_eq!(none.proactive_pass_millis, 60_000);
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 5, "{warned:?}");
+}
