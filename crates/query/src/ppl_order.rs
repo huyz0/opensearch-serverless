@@ -1,0 +1,74 @@
+//! The PPL commands that order and cut the rows: `sort`, `reverse` and `head`.
+
+use crate::Error;
+use crate::ast::{Order, Select};
+use crate::lexer::Kind;
+use crate::parser::Parser;
+
+impl Parser {
+    /// The keys of a `sort`, after the command word: `- age, name`.
+    pub(crate) fn ppl_sort(
+        &mut self,
+        sel: &mut Select,
+        renames: &[(String, String)],
+    ) -> Result<(), Error> {
+        loop {
+            let desc = self.eat_sym("-");
+            if !desc {
+                self.eat_sym("+");
+            }
+            let field = self.path()?;
+            let field = renames
+                .iter()
+                .find(|(_, to)| *to == field)
+                .map_or(field, |(f, _)| f.clone());
+            sel.order.push(Order {
+                field,
+                desc,
+                nulls_first: None,
+            });
+            if !self.eat_sym(",") {
+                return Ok(());
+            }
+        }
+    }
+
+    /// `reverse`: the sort turned around. With no sort the plugin leaves the rows as they are.
+    pub(crate) fn ppl_reverse(sel: &mut Select) -> Result<(), Error> {
+        if sel.order.is_empty() {
+            return Ok(());
+        }
+        if sel.limit.is_some() {
+            return Err(Error::unsupported(
+                "reverse after a sort and a head is not supported",
+            ));
+        }
+        for o in &mut sel.order {
+            o.desc = !o.desc;
+        }
+        Ok(())
+    }
+
+    /// `head n [from m]`, after the command word.
+    pub(crate) fn ppl_head(&mut self, sel: &mut Select) -> Result<(), Error> {
+        let n = if matches!(self.peek(), Some(Kind::Int(_))) {
+            self.uint()?
+        } else {
+            10
+        };
+        let from = if self.eat_word("from") {
+            Some(self.uint()?)
+        } else {
+            None
+        };
+        if sel.windows.is_empty() {
+            sel.limit = Some(n);
+            if let Some(f) = from {
+                sel.offset = f;
+            }
+        } else {
+            sel.after = Some((from.unwrap_or(0), n));
+        }
+        Ok(())
+    }
+}

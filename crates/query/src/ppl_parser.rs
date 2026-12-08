@@ -151,7 +151,7 @@ impl Parser {
                     Some(old) => Pred::And(vec![old, p]),
                 });
             }
-            "fields" => {
+            "fields" | "table" => {
                 self.bump();
                 let minus = if self.eat_sym("-") {
                     true
@@ -281,46 +281,15 @@ impl Parser {
             }
             "sort" => {
                 self.bump();
-                loop {
-                    let desc = self.eat_sym("-");
-                    if !desc {
-                        self.eat_sym("+");
-                    }
-                    let field = self.path()?;
-                    let field = renames
-                        .iter()
-                        .find(|(_, to)| *to == field)
-                        .map_or(field, |(f, _)| f.clone());
-                    sel.order.push(Order {
-                        field,
-                        desc,
-                        nulls_first: None,
-                    });
-                    if !self.eat_sym(",") {
-                        break;
-                    }
-                }
+                self.ppl_sort(sel, renames)?;
+            }
+            "reverse" => {
+                self.bump();
+                Self::ppl_reverse(sel)?;
             }
             "head" => {
                 self.bump();
-                let n = if matches!(self.peek(), Some(Kind::Int(_))) {
-                    self.uint()?
-                } else {
-                    10
-                };
-                let from = if self.eat_word("from") {
-                    Some(self.uint()?)
-                } else {
-                    None
-                };
-                if sel.windows.is_empty() {
-                    sel.limit = Some(n);
-                    if let Some(f) = from {
-                        sel.offset = f;
-                    }
-                } else {
-                    sel.after = Some((from.unwrap_or(0), n));
-                }
+                self.ppl_head(sel)?;
             }
             "rename" => {
                 self.bump();

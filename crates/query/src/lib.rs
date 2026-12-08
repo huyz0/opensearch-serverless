@@ -32,6 +32,7 @@ mod plan_query;
 mod ppl_describe;
 mod ppl_grok;
 mod ppl_join;
+mod ppl_order;
 mod ppl_parse;
 mod ppl_parser;
 mod ppl_window;
