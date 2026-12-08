@@ -139,6 +139,18 @@ Left as known:
   - A writer started with the cluster's gate off uses the default copy rule and deadline until the register's next poll.
   - An off publish clones the cached index entry about three times (lock choice, readiness, confirm).
 
+## What the measurements say
+
+Measured on the emulator and provisional (VERIFIED AC-9).
+- **Refresh time.** A gated publish adds about 10 ms at p50 and 13 to 27 ms at p99 on one machine.
+- **GETs.** In the hybrid mode a gated publish makes about 4.4 times the GETs, about 21 more for each publish. That keeps the cluster's gate `off` by default (O6) and makes `observe` a per-index choice, not a default.
+- **Lowering the GET cost.** Two follow-ups would bring it down:
+  - holders copying from a same-zone peer that already holds the files, not from the object store;
+  - holders copying packed extents in fewer, larger reads.
+
+  Both need a design of their own.
+- **Re-copy after losing a holder.** It runs at the copy pace, about 126 MiB/s here. A shard holding 1.8 GiB needs about 15 s, which is longer than the default 10 s confirm timeout, so its publish is refused and retried until the copy lands. EBS-only repair should copy before the next publish needs it, and the timeout should scale with the bytes to copy.
+
 ## Out of scope
 
 - The quorum log, the `state` role, EBS-only repair, and changing an existing index's mode (a reindex or a restore with `index_settings` does that).
