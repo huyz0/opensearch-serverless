@@ -1,0 +1,110 @@
+//! docs/specs/context-aware-segments: a shard of an index with
+//! `index.context_aware.enabled` keeps each segment to one partition, the
+//! value of the grouping field, and records it as stock's context-aware
+//! segments do.
+
+use lucene_index::index_writer::IndexWriter;
+use lucene_index::segment_info::{self, LuceneVersion};
+use lucene_index::segment_infos;
+use lucene_store::{ByteBuffersDirectory, Directory};
+use oss_writer::index::{Expect, Shard};
+use oss_writer::mapping::Mapping;
+
+const VERSION: LuceneVersion = LuceneVersion {
+    major: 10,
+    minor: 4,
+    bugfix: 0,
+};
+
+const MAPPING: &[u8] = br#"{"properties":{"tenant":{"type":"keyword"},"n":{"type":"integer"}}}"#;
+
+fn shard<'d>(dir: &'d ByteBuffersDirectory, grouping: Option<&str>) -> Shard<'d> {
+    let mut w = IndexWriter::open(dir, Vec::new(), "Lucene104", VERSION).expect("writer");
+    w.enable_explicit_documents().expect("explicit");
+    let mapping = Mapping::parse(MAPPING).expect("mapping");
+    let s = Shard::new(dir, w, mapping, 1, Box::new(|| 0)).expect("shard");
+    match grouping {
+        Some(field) => s.with_context_aware(Some(field)),
+        None => s,
+    }
+}
+
+/// The `bucket` attribute of each committed segment, in commit order.
+fn buckets(dir: &ByteBuffersDirectory) -> Vec<Option<String>> {
+    let infos = segment_infos::read_latest(dir).expect("commit");
+    infos
+        .segments
+        .iter()
+        .map(|sci| {
+            let file = dir
+                .open(&format!("{}.si", sci.segment_name))
+                .expect("segment info");
+            let si = segment_info::parse(&file, &sci.segment_id).expect("parse");
+            si.attributes
+                .iter()
+                .find(|(k, _)| k == "bucket")
+                .map(|(_, v)| v.clone())
+        })
+        .collect()
+}
+
+fn write(s: &mut Shard<'_>, id: &str, tenant: &str) {
+    let source = format!(r#"{{"tenant":"{tenant}","n":1}}"#);
+    s.index(id, source.as_bytes(), false, &Expect::default())
+        .expect("indexed");
+}
+
+// AC-2: runs of one tenant share a segment, each recording its partition.
+#[test]
+fn a_context_aware_shard_flushes_one_partition_a_segment() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir, Some("tenant"));
+    for (i, t) in ["a", "a", "b", "b", "a"].into_iter().enumerate() {
+        write(&mut s, &format!("d{i}"), t);
+    }
+    s.refresh().expect("refresh");
+    assert_eq!(
+        buckets(&dir),
+        [Some("a".into()), Some("b".into()), Some("a".into())]
+    );
+}
+
+// AC-4: a document without the grouping field takes the default partition.
+#[test]
+fn a_document_without_the_grouping_field_takes_the_default_partition() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir, Some("tenant"));
+    s.index("d0", br#"{"n":1}"#, false, &Expect::default())
+        .expect("indexed");
+    s.refresh().expect("refresh");
+    assert_eq!(buckets(&dir), [Some("-2".into())]);
+}
+
+// AC-4: enabled with no grouping field, every document takes the default.
+#[test]
+fn enabled_without_a_grouping_field_every_document_takes_the_default_partition() {
+    let dir = ByteBuffersDirectory::new();
+    let mut w = IndexWriter::open(&dir, Vec::new(), "Lucene104", VERSION).expect("writer");
+    w.enable_explicit_documents().expect("explicit");
+    let mapping = Mapping::parse(MAPPING).expect("mapping");
+    let mut s = Shard::new(&dir, w, mapping, 1, Box::new(|| 0))
+        .expect("shard")
+        .with_context_aware(None);
+    for (i, t) in ["a", "b", "a"].into_iter().enumerate() {
+        write(&mut s, &format!("d{i}"), t);
+    }
+    s.refresh().expect("refresh");
+    assert_eq!(buckets(&dir), [Some("-2".into())]);
+}
+
+// AC-6: the setting off records nothing and keeps one segment.
+#[test]
+fn a_shard_without_context_aware_records_no_partition() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir, None);
+    for (i, t) in ["a", "b", "a"].into_iter().enumerate() {
+        write(&mut s, &format!("d{i}"), t);
+    }
+    s.refresh().expect("refresh");
+    assert_eq!(buckets(&dir), [None]);
+}

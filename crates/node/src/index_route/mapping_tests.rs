@@ -159,3 +159,20 @@ fn a_lost_swap_rechecks_the_rivals_removed_faiss_template_eligibility() {
     assert!(!after.contains(r#""name":"hnsw""#));
     assert!(!after.contains(r#""b""#));
 }
+
+// docs/specs/context-aware-segments AC-5: a grouping needs the setting.
+#[test]
+fn a_context_aware_grouping_is_refused_unless_the_create_enables_the_setting() {
+    let svc = service(&store());
+    let on = [("index.context_aware.enabled".to_owned(), "true".to_owned())];
+    let text =
+        r#"{"properties":{"t":{"type":"keyword"}},"context_aware_grouping":{"fields":["t"]}}"#;
+    let refused = svc
+        .create_mapping(text, &[], None, &[])
+        .expect_err("refused");
+    assert!(format!("{refused:?}").contains("index.context_aware.enabled"));
+    let (canonical, _) = svc
+        .create_mapping(text, &[], None, &on)
+        .expect("accepted with the setting on");
+    assert!(canonical.contains(r#""context_aware_grouping":{"fields":["t"]}"#));
+}

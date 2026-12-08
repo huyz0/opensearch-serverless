@@ -94,6 +94,8 @@ pub struct Mapping {
     templates: Vec<Template>,
     /// The root `_meta` object, when the mapping sets one.
     meta: Option<Json>,
+    /// The one field `context_aware_grouping` groups segments by.
+    grouping: Option<String>,
 }
 
 impl Default for Mapping {
@@ -106,6 +108,7 @@ impl Default for Mapping {
             numeric_detection: None,
             templates: Vec::new(),
             meta: None,
+            grouping: None,
         }
     }
 }
@@ -193,7 +196,10 @@ impl Mapping {
         {
             members = inner.clone();
         }
-        let mut mapping = Mapping::default();
+        let mut mapping = Mapping {
+            grouping: root_options::take_grouping(&mut members)?,
+            ..Mapping::default()
+        };
         // ALLOC: the root's keys the object parser leaves; parse path.
         let mut rest = Vec::new();
         mapping.root.parse_into("", &members, &mut rest)?;
@@ -338,6 +344,7 @@ impl Mapping {
             routing_required,
             date_detection: update.date_detection.or(self.date_detection),
             numeric_detection: update.numeric_detection.or(self.numeric_detection),
+            grouping: root_options::merge_grouping(&self.grouping, &update.grouping)?,
             // A mapping that sets `_meta` replaces it, as `DocumentMapper.merge` does.
             meta: update.meta.clone().or_else(|| self.meta.clone()),
             // A mapping that lists templates replaces the list.
@@ -410,6 +417,7 @@ impl Mapping {
                 out.push_str("\"_meta\":");
                 out.push_str(&Json::Obj(members.clone()).to_json());
             }
+            root_options::write_grouping(self.grouping.as_deref(), out, first);
             if let Some(d) = self.date_detection {
                 field(out, first, "date_detection", d);
             }

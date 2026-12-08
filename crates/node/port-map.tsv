@@ -1008,3 +1008,5 @@ src/security_runtime/tests.rs	new		tests of the security settings a node follows
 src/security_audit/queue.rs	new		the audit queue limit in force and how a line joins it
 src/sql_route/multi.rs	new		the merged mapping of the several tables of a SQL FROM (docs/specs/sql-multi-index)
 tests/server/sql_multi_index.rs	new		SQL FROM with several tables over the HTTP route
+src/writer/opener/context_aware.rs	new		reads index.context_aware.enabled from the index descriptor when a shard opens
+src/create_settings/context_aware.rs	new		the index.context_aware.enabled setting key and its read

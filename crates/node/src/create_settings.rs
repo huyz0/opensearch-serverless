@@ -7,7 +7,9 @@ use oss_rest::{Exception, RestError};
 use oss_format::KNN_EF_SEARCH;
 pub(crate) use oss_format::{ROUTING_SHARDS, SHARED_ROUTING_SHARDS};
 
+mod context_aware;
 use crate::time_value::time_millis;
+pub(crate) use context_aware::{CONTEXT_AWARE, context_aware_of};
 
 /// `index.refresh_interval`: how long a write may wait to be published.
 pub(crate) const REFRESH_INTERVAL: &str = "index.refresh_interval";
@@ -52,7 +54,8 @@ pub(crate) use oss_doc::mapping::limits::{
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 14] = [
+const READ: [&str; 15] = [
+    CONTEXT_AWARE,
     MAX_RESULT_WINDOW,
     TOTAL_FIELDS_LIMIT,
     DEPTH_LIMIT,
@@ -98,6 +101,7 @@ pub(crate) fn is_static(key: &str) -> bool {
             | TOTAL_FIELDS_LIMIT
             | DEPTH_LIMIT
             | NESTED_FIELDS_LIMIT
+            | CONTEXT_AWARE
             | "index.codec"
             | "index.queries.cache.enabled"
             | "index.shard.check_on_startup"
@@ -202,7 +206,7 @@ pub(crate) fn checked(
                     )));
                 }
             }
-            PERCOLATOR_UNMAPPED_AS_TEXT => {
+            PERCOLATOR_UNMAPPED_AS_TEXT | CONTEXT_AWARE => {
                 if !matches!(value, "true" | "false") {
                     return Err(bad(format!(
                         "Failed to parse value [{value}] as only [true] or [false] are allowed."

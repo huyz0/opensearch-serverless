@@ -70,6 +70,7 @@ impl Shard<'_> {
                 .map_err(Refused::Mapping)?;
             // ALLOC: one tombstone a replayed delete.
             let docs = vec![tombstone];
+            self.enter_partition(None)?;
             if live {
                 self.writer.soft_update_explicit_documents(
                     Term::new("_id", key.clone()),
@@ -153,6 +154,7 @@ impl Shard<'_> {
                     "no document read",
                 )));
             }
+            self.enter_partition(Some(source))?;
             self.write_block(&key, soft.is_some(), false, docs, vectors)?;
         }
         self.max_seq_no = self.max_seq_no.max(seq_no);
