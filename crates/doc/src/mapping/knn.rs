@@ -82,7 +82,7 @@ impl KnnMethod {
                 let order: &[&str] = if omitted || self.engine.as_deref() == Some("faiss") {
                     &["ef_search", "ef_construction", "m", "encoder"]
                 } else {
-                    &["ef_construction", "m"]
+                    &["ef_construction", "m", "quantizer"]
                 };
                 for key in order {
                     if let Some((_, v)) = params.iter().find(|(k, _)| k == key) {
@@ -305,7 +305,7 @@ pub fn resolve(
                 || method
                     .params
                     .as_ref()
-                    .is_none_or(|params| !params.is_empty())
+                    .is_none_or(|params| !extended_params_ok(&method.name, params))
             {
                 return Err(MappingError::unsupported(
                     "extended k-NN requires ivf or disk_hnsw, l2, cosinesimil or innerproduct, and default parameters",
@@ -480,5 +480,17 @@ impl Mapping {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether an extended method's parameters are the ones it takes: none for
+/// `ivf`, and for `disk_hnsw` at most `quantizer` set to `bbq` or `nibble`.
+fn extended_params_ok(name: &str, params: &[(String, Json)]) -> bool {
+    match params {
+        [] => true,
+        [(key, Json::Str(value))] => {
+            name == "disk_hnsw" && key == "quantizer" && matches!(value.as_str(), "bbq" | "nibble")
+        }
+        _ => false,
     }
 }

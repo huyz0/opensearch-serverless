@@ -8,6 +8,7 @@ use lucene_codecs::field_infos::{
     VectorSimilarityFunction,
 };
 
+use crate::mapping::json::Json;
 use crate::mapping::{FieldType, Leaf, NumType, Value};
 
 /// `TextFieldMapper.Defaults.POSITION_INCREMENT_GAP`, used when the
@@ -81,6 +82,8 @@ pub struct VectorSpec {
     pub model: Option<ModelSpec>,
     /// Whether the vectors are bytes (`data_type: byte`), not floats.
     pub byte: bool,
+    /// The disk HNSW code quantizer's wire number.
+    pub quantizer: u8,
 }
 
 /// Segment formats offered by the explicit extended mapping.
@@ -109,6 +112,9 @@ pub struct ModelSpec {
 /// The plugin's defaults for a `lucene` method: `KNNConstants`'
 /// `DEFAULT_METHOD_PARAMETER_M` and `DEFAULT_EF_CONSTRUCTION`.
 const DEFAULT_M: i32 = 16;
+/// Disk HNSW code quantizers (the IVF wire numbers): one bit, or four.
+const DISK_HNSW_BBQ: u8 = 0;
+const DISK_HNSW_NIBBLE: u8 = 2;
 const DEFAULT_EF_CONSTRUCTION: i32 = 100;
 
 impl VectorSpec {
@@ -161,6 +167,17 @@ impl VectorSpec {
             },
             model: None,
             byte: binary || matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BYTE"),
+            quantizer: match leaf.get("method") {
+                Some(Value::Method(method)) => match method
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.iter().find(|(k, _)| k == "quantizer"))
+                {
+                    Some((_, Json::Str(q))) if q == "bbq" => DISK_HNSW_BBQ,
+                    _ => DISK_HNSW_NIBBLE,
+                },
+                _ => DISK_HNSW_NIBBLE,
+            },
         }
     }
 }
