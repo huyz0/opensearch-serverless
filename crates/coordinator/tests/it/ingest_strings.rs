@@ -63,11 +63,43 @@ fn split_reports_a_missing_or_non_string_field_as_stock_does() {
     );
 }
 
+// AC-1b
+#[test]
+fn split_edge_cases_follow_java() {
+    let split = |extra: &str| format!(r#"{{"split":{{"field":"s","separator":","{extra}}}}}"#);
+    assert_eq!(one(&split(""), r#"{"s":","}"#).unwrap(), r#"{"s":[]}"#);
+    assert_eq!(
+        one(&split(r#","preserve_trailing":true"#), r#"{"s":","}"#).unwrap(),
+        r#"{"s":["",""]}"#
+    );
+    assert_eq!(
+        one(&split(r#","ignore_missing":true"#), r#"{"s":null}"#).unwrap(),
+        r#"{"s":null}"#
+    );
+    // A pattern that splits into over 65,536 pieces fails the document.
+    let long = format!(r#"{{"s":"{}"}}"#, ",".repeat(70_000));
+    assert!(one(&split(""), &long).unwrap_err().contains("pieces"));
+}
+
 // AC-3
 #[test]
 fn a_separator_that_can_match_nothing_or_is_not_a_regex_is_refused_at_compile() {
     assert!(refused(r#"{"split":{"field":"s","separator":"x*"}}"#).contains("[separator]"));
     assert!(refused(r#"{"split":{"field":"s","separator":"("}}"#).contains("[separator]"));
+    for pattern in [r"(?i)a", r"\\bx", r"\\vx", r"a{1000}{1000}{1000}"] {
+        let p = format!(
+            r#"{{"split":{{"field":"s","separator":"{}"}}}}"#,
+            pattern.replace('\\', "\\\\")
+        );
+        assert!(refused(&p).contains("[separator]"), "{pattern}");
+    }
+    assert!(
+        refused(&format!(
+            r#"{{"split":{{"field":"s","separator":"{}"}}}}"#,
+            "a".repeat(5000)
+        ))
+        .contains("[separator]")
+    );
     assert!(refused(r#"{"split":{"field":"s"}}"#).contains("[separator] required property"));
 }
 
@@ -95,10 +127,36 @@ fn join_writes_a_list_as_one_string() {
         one(join, r#"{"l":null}"#).unwrap_err(),
         "field [l] is null, cannot join."
     );
-    assert!(
-        one(join, r#"{"l":[{"a":1}]}"#).is_err(),
-        "an object element is refused"
+    assert_eq!(
+        one(join, r#"{"l":[{"a":1},[2,3]]}"#).unwrap(),
+        r#"{"l":"{a=1}-[2, 3]"}"#,
+        "Java's toString of a map and a list"
     );
+    assert_eq!(
+        one(join, r#"{"l":[1.50,1e3]}"#).unwrap(),
+        r#"{"l":"1.5-1000.0"}"#,
+        "numbers as Java prints them"
+    );
+    assert_eq!(
+        one(
+            r#"{"join":{"field":"l","separator":""}}"#,
+            r#"{"l":["a","b"]}"#
+        )
+        .unwrap(),
+        r#"{"l":"ab"}"#,
+        "an empty separator is allowed"
+    );
+    assert!(
+        one(join, r#"{"l":["a",null]}"#)
+            .unwrap_err()
+            .contains("null")
+    );
+    let wide = format!(
+        r#"{{"join":{{"field":"l","separator":"{}"}}}}"#,
+        "x".repeat(4000)
+    );
+    let list = format!(r#"{{"l":[{}]}}"#, vec!["1"; 3000].join(","));
+    assert!(one(&wide, &list).unwrap_err().contains("joins to over"));
 }
 
 // AC-5
@@ -144,6 +202,20 @@ fn fail_stops_the_document_with_its_message_unless_handled() {
         .unwrap(),
         r#"{"a":1}"#
     );
+    assert_eq!(one(r#"{"fail":{"message":""}}"#, "{}").unwrap_err(), "");
+    let handled = r#"{"processors":[{"fail":{"message":"x","on_failure":[{"set":{"field":"h","value":1}}]}}]}"#;
+    let p = Pipeline::compile(handled.as_bytes()).expect("compiles");
+    assert_eq!(
+        String::from_utf8(p.run(b"{}").expect("handled")).expect("utf8"),
+        r#"{"h":1}"#
+    );
     assert!(refused(r#"{"fail":{}}"#).contains("[message] required property"));
     assert!(refused(r#"{"fail":{"message":"{{x}}"}}"#).contains("templates"));
+    assert!(
+        refused(&format!(
+            r#"{{"fail":{{"message":"{}"}}}}"#,
+            "m".repeat(5000)
+        ))
+        .contains("over")
+    );
 }
