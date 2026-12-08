@@ -310,6 +310,7 @@ impl Config {
                 heap_bytes: 0,
                 spill_bytes: 0,
                 demand_paging: true,
+                max_inflight_bytes: 0,
             },
             index_confirm_millis: 5_000,
         }
@@ -325,4 +326,6 @@ pub struct FileLimits {
     pub spill_bytes: u64,
     /// Whether files may be demand-filled through `userfaultfd`.
     pub demand_paging: bool,
+    /// The most bytes of ranged requests in flight at once; 0 is the engine's default.
+    pub max_inflight_bytes: u64,
 }
