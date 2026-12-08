@@ -30,7 +30,7 @@ A writer node must log the records of its `ebs` shards to a quorum log. The log 
 | Outcome | `track` | `next` | Epoch | Window |
 |---|---|---|---|---|
 | `Landed` | yes | + 1 | kept | lands |
-| `NotLanded { end }` (S3 `Taken`) | no | unchanged | ends | `Fenced` |
+| `NotLanded` (S3 `Taken`) | no | unchanged | ends | `Fenced` |
 | `Unknown { end: true }` | yes | unchanged | ends | `Store` |
 | `Unknown { end: false }` (quorum only) | yes | + 1 | kept | fails, entry stays pending |
 
@@ -150,7 +150,7 @@ Quorum epochs are the register's own counter, unrelated to S3 epochs. The lease'
 ### W8. Sub-slices
 
 - **2a register.** The codec and `Ensembles` (read, open with nonce, close, conflict and `Err` re-reads, bounds), on `MemState` with injected ambiguous errors and late landings.
-- **2b seam.** `Backend` and `Outcome` in the committer with only the S3 arm. The existing suite is unchanged, plus a test of the outcome table.
+- **2b seam.** `Outcome` and its one table (`committer/outcome.rs`), with the S3 append mapped onto it. The existing suite is unchanged, plus a test of the outcome table. The `Backend` enum comes with its second arm in 2d: a one-arm enum would add nothing.
 - **2c quorum backend.** `oss_writer::log::quorum` (modules: `pick`, `open`, `send`, `replicas`, `stats`) over `LogPeer` and `Peers`, with three replicas on temporary directories and fault-injecting peers. This starts the deterministic simulation harness ADR 0901 asks for.
 - **2d committer on the quorum backend.** The quorum arm, `committer_for`, the refusals of `Unsupported`, splits and takeovers. AC-3 to AC-5 are tested at committer level with in-process peers.
 - **2e wiring.** Transport `LogPeer` in `oss-node`, the lease `quorum` flag, settings, boot, routing, stats, and the booted test (AC-8, AC-9).
@@ -217,3 +217,16 @@ Two code reviews, both "fix first"; every finding adopted:
 - A stored value past the read buffer is `Corrupt`, not a transient store error.
 - New tests cover the exhausted floor, failed and stale closes, and the decode byte bound.
 - The register is documented as never deleted.
+
+### Code reviews of 2b
+
+Two code reviews, both "ship": the S3 path is unchanged line by line, including the lock release before counters and `fail_all`. Adopted notes:
+
+- `next` is documented as the slot the next window takes.
+- The outcome module says what keeps the trim below a pending slot after its shards publish: the shards' callers saw the window fail, and the quorum log caps the trim it sends at `lac + 1`.
+- New tests: a starting `next` other than the slot, a pending slot followed by a landed window, and an epoch whose state is gone.
+
+Obligations carried to 2d:
+
+- The window's fate (`landed`, `Fenced`, `Store`) is still decided beside `settle`, from the append's result. The quorum arm must decide it from the same outcome, so that a pending window is never marked landed.
+- A test must show that an unknown window, followed by `on_published(last_position)`, sends a trim no higher than the pending ordinal.

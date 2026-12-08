@@ -28,6 +28,7 @@
 //! holding nothing unpublished is complete, deletable, and leaves the lease.
 
 mod join;
+mod outcome;
 mod pin;
 mod staged;
 mod timings;

@@ -8,7 +8,7 @@ Sub-slice 2a. Each planted fault named was put in, seen to fail the test named, 
 - AC-4: NOT-RUN: built in a later sub-slice.
 - AC-5: NOT-RUN: built in a later sub-slice.
 - AC-6: NOT-RUN: built in a later sub-slice.
-- AC-7: NOT-RUN: built in a later sub-slice.
+- AC-7: sub-slice 2b: `cargo test -p oss-writer` passes with no existing test changed (549 integration and 92 unit tests); `each_outcome_tracks_advances_and_ends_as_its_row_says` (red with only landed windows tracked, with `next` counted up from itself instead of set past the slot, and with the epoch closed on every outcome), `a_pending_slot_holds_the_trim_while_later_windows_land`, `an_epoch_whose_state_is_gone_is_left_alone`, in crates/writer/src/log/committer/write_tests.rs. The existing suite is red with an S3 failure mapped to an unknown outcome that keeps the epoch, and with a fence mapped to an unknown outcome. The booted half of AC-7 comes with 2e (NOT-RUN: not built yet).
 - AC-8: NOT-RUN: built in a later sub-slice.
 - AC-9: NOT-RUN: built in a later sub-slice.
 - AC-10: NOT-RUN: built in a later sub-slice.

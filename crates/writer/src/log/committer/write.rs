@@ -7,9 +7,9 @@ use std::time::Instant;
 use oss_format::ShardBatch;
 use oss_format::node_log_format::encode;
 
+use super::outcome::{Outcome, settle, track};
 use super::timings::add_nanos;
 use super::{CommitError, Flushing, NodeLogCommitter, Position};
-use crate::log::epochs::EpochState;
 use crate::log::window::Window;
 use crate::log::{HedgeOutcome, LogError};
 
@@ -162,28 +162,16 @@ impl NodeLogCommitter {
         // ALLOC: the shards the blob carried, for the index below.
         let shards: Vec<_> = batches.iter().map(|b| b.shard.clone()).collect();
         drop(batches);
-        let mut inner = self.lock();
-        let mut ended = false;
-        if let Some(state) = inner.epochs.get_mut(&epoch) {
-            // A fence in the slot means the blob did not land. Any other
-            // failure may have landed it, so its records count as
-            // unpublished until the shards publish past it.
-            if !matches!(appended, Err(LogError::Taken)) {
-                track(state, shards, ordinal);
-            }
-            if appended.is_ok() {
-                state.next = ordinal.saturating_add(1);
-            } else {
-                // Closed to this writer, by a fence or an outcome it cannot
-                // know. The next window opens a new epoch.
-                state.writing = false;
-                ended = true;
-            }
-        }
-        if ended {
-            inner.current = None;
-        }
-        drop(inner);
+        let outcome = match &appended {
+            Ok(_) => Outcome::Landed,
+            // A fence in the slot: the blob did not land, and the epoch is
+            // closed to this writer.
+            Err(LogError::Taken) => Outcome::NotLanded,
+            // Any other failure may have landed it, and leaves a slot this
+            // writer cannot reason about.
+            Err(_) => Outcome::Unknown { end: true },
+        };
+        settle(&mut self.lock(), epoch, ordinal, shards, outcome);
         match appended {
             Ok(_) => {
                 head.landed = Some(Position { epoch, ordinal });
@@ -241,21 +229,6 @@ impl NodeLogCommitter {
                 window.batches.iter().map(|((shard, _), _)| shard.clone()),
                 ordinal,
             );
-        }
-    }
-}
-
-/// Counts `shards` as holding unpublished records at `ordinal`.
-fn track(
-    state: &mut EpochState,
-    shards: impl IntoIterator<Item = oss_format::ShardKey>,
-    ordinal: u64,
-) {
-    for shard in shards {
-        let runs = state.unpublished.entry(shard).or_default();
-        // An ordinal not past the shard's last run is there already.
-        if let Ok(more) = oss_format::with_ordinal(runs, ordinal) {
-            *runs = more;
         }
     }
 }

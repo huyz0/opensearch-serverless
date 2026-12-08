@@ -14,7 +14,8 @@ pub(crate) struct EpochState {
     pub(crate) retained: BTreeMap<ShardKey, Vec<OrdinalRange>>,
     /// The term each shard was confirmed at for this epoch.
     pub(crate) admitted: BTreeMap<ShardKey, i64>,
-    /// The slot after the last that landed.
+    /// The slot the next window takes: after the last that landed, or
+    /// after a quorum window whose outcome is unknown and stays pending.
     pub(crate) next: u64,
     /// Whether this node still writes it.
     pub(crate) writing: bool,

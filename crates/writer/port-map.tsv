@@ -6,6 +6,7 @@ src/log/fence.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/n
 src/log/hedge.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogStore.java@429b4cbc	appendHedged and its read-back; Spawn in place of an Executor
 src/log/committer/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	commit, enqueue, flushQueued, awaitLanded; records encoded once on the caller's thread
 src/log/committer/write.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	write and openEpoch; admissions one after another (NodeLogAdmissions' concurrency is a later piece)
+src/log/committer/outcome.rs	new		the one table of what an append outcome does to its epoch, shared by the S3 and quorum logs (docs/specs/ebs-quorum-writer)
 src/log/committer/write_tests.rs	new		tests for a window whose epoch state is gone
 src/log/committer/track.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	onPublished (with pins), lastPosition, unpublishedRuns, forget, positions, takeComplete, trimPoint
 src/log/committer/pin.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogPins.java@429b4cbc	pin, heldRuns, expire, close (unpin), keptBelow; a pin also lapses past a bound of log blobs, beyond the Java
