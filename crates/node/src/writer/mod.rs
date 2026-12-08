@@ -38,7 +38,7 @@ pub use merging::{MergeConfig, SETTINGS as MERGE_SETTINGS};
 mod count_watch;
 mod newest_commit;
 mod open_logged;
-mod opener;
+pub(crate) mod opener;
 mod orphan_timer;
 pub(crate) mod packs;
 mod pipeline;

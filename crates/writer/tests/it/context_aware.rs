@@ -208,3 +208,22 @@ fn replay_takes_more_partitions_than_the_bound_without_a_refresh() {
     assert_eq!(buckets(&dir).len(), 3);
     assert_eq!(live(&dir), 3);
 }
+
+// AC-11: the old version sits in a segment already flushed in another
+// partition, and the update and the delete still reach it.
+#[test]
+fn an_update_and_a_delete_reach_a_segment_flushed_in_another_partition() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir, Some("tenant"));
+    write(&mut s, "d0", "a");
+    write(&mut s, "d1", "a");
+    s.refresh().expect("refresh");
+    write(&mut s, "d0", "b");
+    s.delete("d1", &Expect::default()).expect("deleted");
+    s.refresh().expect("refresh");
+    // Only d0, now in b, is live: d1 is gone, and a tombstone counts as soft-deleted.
+    assert_eq!(live(&dir), 1);
+    let mut seen = buckets(&dir);
+    seen.sort();
+    assert!(seen.contains(&Some("a".into())) && seen.contains(&Some("b".into())));
+}
