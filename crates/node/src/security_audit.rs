@@ -13,6 +13,7 @@ pub mod compliance;
 pub mod index_sink;
 pub mod internal;
 mod reload;
+pub mod writes;
 
 pub use reload::Reload;
 pub mod webhook;
@@ -49,6 +50,12 @@ pub struct Audit {
     index: Option<(SyncSender<Pending>, Slot, Arc<Counters>)>,
     /// The webhook's queue and counters.
     hook: Option<(SyncSender<Pending>, Arc<webhook::Counters>)>,
+}
+
+impl std::fmt::Debug for Audit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Audit").finish_non_exhaustive()
+    }
 }
 
 /// One event, as the hook saw it.
