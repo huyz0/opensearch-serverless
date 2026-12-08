@@ -24,6 +24,7 @@ mod parser_agg;
 mod parser_expr;
 mod parser_join;
 mod parser_pred;
+mod parser_window;
 mod plan;
 mod plan_query;
 mod ppl_describe;

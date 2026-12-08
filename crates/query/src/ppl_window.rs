@@ -64,6 +64,8 @@ impl Parser {
                     field: Some(field),
                     by: None,
                     alias,
+                    order: None,
+                    sql: false,
                 },
             );
             if !self.at_word("sma") && !self.at_word("wma") {
@@ -124,6 +126,8 @@ impl Parser {
                     field: agg.field,
                     by: by.clone(),
                     alias,
+                    order: None,
+                    sql: false,
                 },
             );
         }

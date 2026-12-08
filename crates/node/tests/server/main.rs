@@ -316,6 +316,7 @@ mod sql_cursor;
 mod sql_join;
 mod sql_names;
 mod sql_settings;
+mod sql_window;
 mod stock_diff;
 mod stock_export;
 mod stock_export_budget;

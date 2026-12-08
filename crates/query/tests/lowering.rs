@@ -273,7 +273,7 @@ fn what_cannot_be_pushed_is_refused_with_a_400_and_no_body() {
         "INSERT INTO accounts VALUES (1)",
         "CREATE TABLE t (a int)",
         "SELECT * FROM accounts ORDER BY age + 1",
-        "SELECT row_number() OVER (ORDER BY age) FROM accounts",
+        "SELECT lag(age) OVER (ORDER BY age) FROM accounts",
     ] {
         let err = lower(sql).expect_err(sql);
         assert_eq!(err.status(), 400, "{sql}");
