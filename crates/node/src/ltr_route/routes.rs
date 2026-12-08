@@ -137,6 +137,25 @@ pub fn routes(router: Router, service: &Arc<LtrService>) -> Result<Router, Route
                 )?;
             }
         }
+        router = router.route(Method::Get, "/_ltr/_cachestats", PARAMS, {
+            let service = Arc::clone(service);
+            move |q: &mut Request<'_>, r: &mut Response<'_>| service.cache_stats(q, r)
+        })?;
+        // The stock plugin's stats: `/_plugins/_ltr[/{node}]/stats[/{stat}]`.
+        for path in [
+            "/_plugins/_ltr/stats",
+            "/_plugins/_ltr/stats/{stat}",
+            "/_plugins/_ltr/{node}/stats",
+            "/_plugins/_ltr/{node}/stats/{stat}",
+        ] {
+            let service = Arc::clone(service);
+            router = router.route(
+                Method::Get,
+                path,
+                PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| service.plugin_stats(q, r),
+            )?;
+        }
         Ok(router)
     })
 }

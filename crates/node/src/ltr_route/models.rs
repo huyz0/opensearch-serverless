@@ -422,6 +422,19 @@ impl StoreModels {
         }
     }
 
+    /// The entries and bytes held per store, models then feature sets.
+    pub fn by_store(&self) -> std::collections::BTreeMap<String, [(usize, usize); 2]> {
+        let state = self.lock();
+        // ALLOC: one entry a store with cached objects, bounded by the cache.
+        let mut out: std::collections::BTreeMap<String, [(usize, usize); 2]> = Default::default();
+        for (k, e) in &state.entries {
+            let slot = out.entry(k.1.clone()).or_default();
+            let cell = &mut slot[usize::from(k.0 != Which::Model)];
+            *cell = (cell.0.saturating_add(1), cell.1.saturating_add(e.bytes));
+        }
+        out
+    }
+
     /// Forgets what is cached of `store` (the default store when `None`),
     /// and returns how many entries went.
     pub fn clear_store(&self, store: &str) -> usize {
