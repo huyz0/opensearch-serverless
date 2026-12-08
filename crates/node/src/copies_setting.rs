@@ -39,14 +39,14 @@ pub const CONFIRM_QUEUE: IntSetting = IntSetting::new(
 
 /// `serverless.copies.publish_gate` (was `OSS_EBS_PUBLISH_AFTER_COPIES`):
 /// `off`, `observe` (ask, count, publish anyway) or `enforce` (publish only
-/// with enough copies). A writer that starts with it `off` has no gates
-/// until it restarts; one that starts with it on follows every change.
+/// with enough copies). Every writer follows each change; one started with
+/// it on also publishes nothing until its gates are installed.
 pub const PUBLISH_GATE: ChoiceSetting = ChoiceSetting::new(
     "serverless.copies.publish_gate",
     "off",
     &["off", "observe", "enforce"],
     Scope::Node,
-    "Whether a writer publishes a commit only after holders keep copies: off, observe or enforce. A writer started with it off needs a restart to gate.",
+    "Whether a writer publishes a commit only after holders keep copies: off, observe or enforce; an index's own index.serverless.copies.publish_gate wins.",
 )
 .dynamic();
 

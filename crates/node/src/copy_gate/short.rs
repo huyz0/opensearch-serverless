@@ -103,6 +103,18 @@ impl CopyGates {
         })
     }
 
+    /// Whether some shard is short now, or was found unable to open within
+    /// the last check's window: what node stats are for.
+    #[must_use]
+    pub fn any_short(&self) -> bool {
+        !self
+            .shorts
+            .set
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    }
+
     /// Lets shard `shard` of index `uuid` go: it is no longer shown short.
     pub fn forget_short(&self, uuid: &str, shard: u32) {
         let mut set = self

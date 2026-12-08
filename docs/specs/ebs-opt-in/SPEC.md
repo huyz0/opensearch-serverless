@@ -124,6 +124,21 @@ Left as known:
 - the stats section's `mode` shows the cluster's mode;
 - a readiness check made before a shard's publisher exists uses a fresh gate, which knows no index mode on a cache miss. This matters once `ebs` is accepted, and that slice must make an unknown mode of an `ebs` index enforce.
 
+## Slice b as built
+
+- Gates are built on every writer (`boot/push_wiring.rs`), at mode off until the register's first read. A writer made to expect them (the cluster's gate on at start) still publishes nothing before they are installed.
+- `Publishing::offer_copy_gates` installs them on any other writer. `CopyGates::resolves_on` gives each publish its key's mode with no request: the index's own, else the cluster's, which is also used on a cache miss.
+- A key that resolves on takes its own publish lock. One that resolves off takes the node-wide lock and also its shard's own (`writer/gate.rs`), so the two never overlap.
+- Pass and flush threads rise only while the cluster's mode is on, or some shard was last found on.
+- The "restart to gate" warning is gone. Node stats show the gate's section only while gating may happen (`WriterRole::gating_copy_gates`): the cluster's mode is on, some shard was last found on, or some shard is short or was refused at open.
+- From the two code reviews (both found the first):
+  - On an index-cache miss, a key keeps what it was last found, as its gate keeps the mode it learnt (`CopyGates::resolves_on` answers `None`). Otherwise an enforcing shard could hold the node-wide lock through a confirm round.
+  - The key is noted before packs or an expecting node pick the shard's own lock. With packs on, the default, it was never noted.
+- Left as known:
+  - A shard set back to off stays noted until it publishes again or is let go, so threads stay raised for it.
+  - A writer started with the cluster's gate off uses the default copy rule and deadline until the register's next poll.
+  - An off publish clones the cached index entry about three times (lock choice, readiness, confirm).
+
 ## Out of scope
 
 - The quorum log, the `state` role, EBS-only repair, and changing an existing index's mode (a reindex or a restore with `index_settings` does that).

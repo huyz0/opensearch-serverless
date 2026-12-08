@@ -15,13 +15,14 @@ use oss_writer::log::Position;
 use oss_writer::publish::ShardPublisher;
 
 use super::BucketWiring;
-use super::gate::{Gate, Gates};
+use super::gate::Gates;
 use super::packs::{PackConfig, Packs};
 use oss_writer::publish::lazy::{LazyPublish, Policy, PublishAge};
 
 mod checkpoint_age;
 #[cfg(test)]
 mod copy_gates_tests;
+mod copy_gating;
 
 pub use checkpoint_age::CheckpointAge;
 
@@ -71,6 +72,10 @@ pub struct Publishing {
     /// kind of publish gate never changes under a publish in flight, and
     /// nothing publishes before the copy gates are installed.
     gated: bool,
+    /// On a node not made to publish after copies, the shards whose copy
+    /// gate was last found on (docs/specs/ebs-opt-in): while none is and the
+    /// cluster's mode is off, passes and flushes run as they always did.
+    on: Mutex<std::collections::HashSet<Key>>,
 }
 
 /// How many shards a pass publishes at once with copy gates on, at least:
@@ -126,6 +131,8 @@ impl Publishing {
             pending: Mutex::new(HashMap::new()),
             copy_gates: OnceLock::new(),
             gated: false,
+            // ALLOC: one entry a shard whose index gates its copies.
+            on: Mutex::default(),
         }
     }
 
@@ -240,73 +247,6 @@ impl Publishing {
         self.stretch.set(stretch).is_ok()
     }
 
-    /// Held across taking `key`'s snapshot and publishing it: with packs on,
-    /// the shard's own gate, so shards publish together and share a pack;
-    /// else the one every shard shares.
-    pub(super) fn gate(&self, key: &Key) -> Gate<'_> {
-        self.gates.take(key, self.packs.is_some() || self.gated)
-    }
-
-    /// How many shards a pass may publish at once: 1 with packs off, and
-    /// at least [`GATED_PASS_THREADS`] with copy gates on.
-    pub(super) fn pass_threads(&self) -> usize {
-        let threads = self.packs.as_ref().map_or(1, Packs::threads);
-        if self.gated {
-            threads.max(GATED_PASS_THREADS)
-        } else {
-            threads
-        }
-    }
-
-    /// How many staged shards a checkpoint pass flushes at once: one, as
-    /// ever, unless copy gates are on, when a shard waits on its holders.
-    pub(super) fn flush_threads(&self) -> usize {
-        if self.gated { self.pass_threads() } else { 1 }
-    }
-
-    /// Makes this node publish after copies: per-shard publish gates, and
-    /// no publish until the node installs the gates
-    /// ([`super::WriterRole::set_copy_gates`]).
-    #[must_use]
-    pub fn expecting_copy_gates(mut self) -> Self {
-        self.gated = true;
-        self
-    }
-
-    /// Installs the copy gates every publisher asks before a swap. False
-    /// when installed already, or when the node was not made to expect them.
-    pub(super) fn set_copy_gates(&self, gates: Arc<crate::copy_gate::CopyGates>) -> bool {
-        self.gated && self.copy_gates.set(gates).is_ok()
-    }
-
-    /// The copy gates, once installed.
-    pub(super) fn copy_gates(&self) -> Option<&Arc<crate::copy_gate::CopyGates>> {
-        self.copy_gates.get()
-    }
-
-    /// Whether a publish of `key` that swaps may start now: false while its
-    /// copy gate holds the shard back or the gates are not installed yet,
-    /// so a writer takes and restores nothing it could not publish. Makes
-    /// no publisher and reads nothing: a shard with none, or one whose
-    /// publisher is busy publishing, is judged by a fresh gate (the fleet
-    /// alone).
-    pub(super) fn copies_ready(&self, key: &Key, index: &str) -> bool {
-        if !self.gated {
-            return true;
-        }
-        let Some(gates) = self.copy_gates.get() else {
-            return false;
-        };
-        let known = lock(&self.publishers).get(key).map(Arc::clone);
-        if let Some(publisher) = known
-            && let Ok(publisher) = publisher.try_lock()
-            && publisher.has_copy_gate()
-        {
-            return publisher.gate_ready();
-        }
-        oss_writer::publish::CopyGate::ready(&*gates.for_shard(index, &key.0, key.1))
-    }
-
     /// A write reached `key`.
     pub(super) fn written(&self, key: &Key) {
         let now = (self.clock)();
@@ -325,6 +265,7 @@ impl Publishing {
             drop(lock(&dropped));
         }
         lock(&self.ages).remove(key);
+        lock(&self.on).remove(key);
         if let Some(gates) = self.copy_gates.get() {
             gates.forget_short(&key.0, key.1);
         }
@@ -463,7 +404,7 @@ impl super::WriterRole {
         }));
         self.publishing
             .as_ref()
-            .is_some_and(|p| p.set_copy_gates(gates))
+            .is_some_and(|p| p.set_copy_gates(Arc::clone(&gates)) || p.offer_copy_gates(gates))
     }
 
     /// Shard `shard` of index `index` as a peer copy reads it, from the
@@ -487,6 +428,18 @@ impl super::WriterRole {
             .as_ref()
             .and_then(|p| p.copy_gates())
             .map(Arc::clone)
+    }
+
+    /// [`Self::copy_gates`] while some shard's publishes may go through
+    /// them: what node stats show (a writer whose every shard is off shows
+    /// no section, as before docs/specs/ebs-opt-in).
+    #[must_use]
+    pub fn gating_copy_gates(&self) -> Option<Arc<crate::copy_gate::CopyGates>> {
+        let publishing = self.publishing.as_ref()?;
+        publishing
+            .some_gated()
+            .then(|| publishing.copy_gates().map(Arc::clone))
+            .flatten()
     }
 
     /// The checkpoint age this role stages commits for, when it publishes

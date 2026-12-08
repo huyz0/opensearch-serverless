@@ -76,13 +76,6 @@ fn apply(
     crate::painless_setting::apply_limits(snapshot);
 }
 
-/// Whether the register asks writers to gate their publishes.
-fn gate_asked(held: &dyn oss_types::settings::Source) -> bool {
-    crate::copies_setting::PUBLISH_GATE
-        .get(held)
-        .is_ok_and(|mode| mode != "off")
-}
-
 /// Reads the register once now, so the node starts in the mode the cluster
 /// names, and then every `OSS_CLUSTER_SETTINGS_POLL_MS`: one GET a poll, and
 /// one a peer's change hint. Each read that finds a newer register sets the
@@ -117,11 +110,6 @@ pub(super) fn start(
                 let held = feed.live().current();
                 gates.apply(&*held);
                 apply(&*held, checkpoint.as_ref(), &get_hedge, &applying);
-                if role.copy_gates().is_none() && gate_asked(&*held) {
-                    eprintln!(
-                        "cluster settings: serverless.copies.publish_gate is on, but this node started with it off: restart it to gate its publishes"
-                    );
-                }
                 if let Some(handle) = &handle {
                     handle.set(visibility(&*held, node));
                 }

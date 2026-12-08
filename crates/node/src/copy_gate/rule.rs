@@ -148,6 +148,20 @@ impl CopyGates {
         self.rules.modes.set(modes).is_ok()
     }
 
+    /// Whether a publish of shard `uuid` of `index` goes through its copy
+    /// gate, with no request: its index's own mode, else the cluster's;
+    /// `None` when the index is not cached, for the caller to keep what it
+    /// last found, as the shard's gate keeps the mode it learnt.
+    #[must_use]
+    pub fn resolves_on(&self, index: &str, uuid: &str) -> Option<bool> {
+        let own = self.rules.modes.get().map(|modes| modes(index, uuid));
+        match own {
+            Some(Some(Some(mode))) => Some(mode != Mode::Off),
+            Some(None) => None,
+            Some(Some(None)) | None => Some(self.config().mode != Mode::Off),
+        }
+    }
+
     /// Makes every later round of these gates ask at least the rule of the
     /// config in force now, as it stands (a later cap or zones do not cut
     /// it), and at least what any earlier round asked of the same shard: a

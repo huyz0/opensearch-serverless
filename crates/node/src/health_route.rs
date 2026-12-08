@@ -355,7 +355,7 @@ impl crate::assemble::Assembled {
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
                 .with_copies(Box::new(move || {
                     copies_section(
-                        role.copy_gates().map(|g| g.stats_json()),
+                        role.gating_copy_gates().map(|g| g.stats_json()),
                         &[
                             ("repair", repair.get().map(|r| r.stats().json())),
                             (

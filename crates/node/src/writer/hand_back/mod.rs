@@ -393,7 +393,7 @@ impl WriterRole {
         // Held from here to the release: a publish that took its snapshot
         // first lands before the head moves, and one after finds the slot
         // released, so this node writes no commit after its hand-over.
-        let gate = self.publishing.as_ref().map(|p| p.gate(key));
+        let gate = self.publishing.as_ref().map(|p| p.gate(key, name));
         let (mut held, quiet) = super::pipelined::quiet_slot(&slot);
         if held.asleep() || held.released() || held.failed() {
             return Moved::Gone;
