@@ -355,7 +355,7 @@ pub fn proxy_headers(
 pub(crate) fn free_token_param(router: &oss_rest::Router) -> Result<(), String> {
     match router.token_param() {
         Some(name) if router.takes_param(name) => Err(format!(
-            "OSS_SECURITY_JWT_URL_PARAMETER [{name}] is a parameter a route takes"
+            "serverless.security.authn.jwt.url_parameter [{name}] is a parameter a route takes"
         )),
         _ => Ok(()),
     }

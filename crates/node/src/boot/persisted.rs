@@ -412,6 +412,9 @@ pub fn node_config(
         .read(&mut buf)
         .map_err(|e| format!("cluster settings: {e}"))?
         .settings;
+    if let Some(refusal) = crate::security_setting::knobs::stale_jwt_rules(&env) {
+        return Err(refusal);
+    }
     let warned = warnings(&env, &held);
     let config = NodeConfig::from_lookup(over(&env, &held))
         .map_err(|e| crate::security_setting::knobs::name_settings(&e))?;

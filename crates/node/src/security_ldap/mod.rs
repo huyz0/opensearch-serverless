@@ -96,10 +96,10 @@ impl Ldap {
     pub fn new(settings: LdapSettings) -> Result<Self, String> {
         let bad = |what: &str| format!("{what} is not an LDAP filter");
         if filter::encode(&filter::fill(&settings.user_search, "x")).is_none() {
-            return Err(bad("OSS_SECURITY_LDAP_USER_SEARCH"));
+            return Err(bad("serverless.security.authn.ldap.user_search"));
         }
         if filter::encode(&filter::fill(&settings.role_search, "x")).is_none() {
-            return Err(bad("OSS_SECURITY_LDAP_ROLE_SEARCH"));
+            return Err(bad("serverless.security.authn.ldap.role_search"));
         }
         let tls = if settings.addresses.iter().any(|a| a.tls || a.starttls) {
             Some(client::tls_config(&settings.ca).ok_or("LDAP TLS cannot start")?)
@@ -244,10 +244,10 @@ mod tests {
         assert!(Ldap::new(settings()).is_ok());
         let mut s = settings();
         s.user_search = "(uid={0}".to_owned();
-        assert!(Ldap::new(s).err().expect("refused").contains("USER_SEARCH"));
+        assert!(Ldap::new(s).err().expect("refused").contains("user_search"));
         let mut s = settings();
         s.role_search = "member={0}".to_owned();
-        assert!(Ldap::new(s).err().expect("refused").contains("ROLE_SEARCH"));
+        assert!(Ldap::new(s).err().expect("refused").contains("role_search"));
     }
 
     #[test]

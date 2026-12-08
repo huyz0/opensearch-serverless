@@ -392,6 +392,55 @@ pub fn name_settings(message: &str) -> String {
     out
 }
 
+/// A refusal of the settings `merged` would leave, run when an update is written: the readers
+/// that a node runs at start, over the register's values and the node's own environment for
+/// what stays there. A value that passes each key's own check but breaks a rule between keys
+/// (an LDAP URL without a user base, an unknown audit category) would stop every node at its
+/// next start, so it is refused here instead.
+///
+/// # Errors
+///
+/// The reader's message, naming the settings.
+#[cfg(feature = "writer")]
+pub fn check_merged(merged: &dyn oss_types::settings::Source) -> Result<(), String> {
+    let env = |name: &str| std::env::var(name).ok();
+    let get = crate::boot::persisted::over(env, merged);
+    let named = |e: String| name_settings(&e);
+    super::read(&get).map_err(named)?;
+    super::read_audit(&get).map_err(named)?;
+    super::read_front(&get).map_err(named)?;
+    if let Some(ldap) = super::read_ldap(&get).map_err(named)? {
+        crate::security_ldap::Ldap::new(ldap).map_err(named)?;
+    }
+    Ok(())
+}
+
+/// A message when a node whose JWT key is in the environment still sets, in the environment, a
+/// rule that moved to a setting: those rules would be dropped and the key would then accept
+/// more than it did.
+#[must_use]
+pub fn stale_jwt_rules(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    env("OSS_SECURITY_JWT_KEY")?;
+    let stale: Vec<_> = [
+        "OSS_SECURITY_JWT_ISSUER",
+        "OSS_SECURITY_JWT_AUDIENCE",
+        "OSS_SECURITY_JWT_MAX_LIFETIME_SECONDS",
+        "OSS_SECURITY_JWT_REQUIRE_EXP",
+        "OSS_SECURITY_JWT_HEADER",
+        "OSS_SECURITY_JWT_URL_PARAMETER",
+    ]
+    .into_iter()
+    .filter(|var| env(var).is_some())
+    .collect();
+    (!stale.is_empty()).then(|| {
+        name_settings(&format!(
+            "{} are settings now and the environment's value is ignored; set them before \
+             starting, or the key would accept tokens it used to refuse",
+            stale.join(", ")
+        ))
+    })
+}
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     JWT_PUBLIC_KEY.setting(),

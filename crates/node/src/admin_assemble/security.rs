@@ -97,6 +97,7 @@ pub(super) fn security(
         Box::new(move |req| Ok(gate.admin_only(req)?.map(|a| (a.status, a.body)))),
         Box::new(move |merged| {
             use oss_types::settings::Source as _;
+            crate::security_setting::knobs::check_merged(merged)?;
             let pairs = merged.with_prefix(crate::security_runtime::SAML_PREFIX);
             let get = |key: &str| {
                 pairs

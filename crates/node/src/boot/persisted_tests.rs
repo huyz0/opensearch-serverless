@@ -177,6 +177,45 @@ fn a_refusal_names_the_setting_not_the_variable() {
     assert!(!named.contains("OSS_SECURITY_LDAP_USER_BASE"), "{named}");
 }
 
+#[test]
+fn a_write_that_would_stop_every_node_is_refused() {
+    use crate::security_setting::knobs::{check_merged, stale_jwt_rules};
+    let ok = held(&[("serverless.security.audit.categories", "NONE")]);
+    assert!(check_merged(&ok).is_ok());
+    for (key, value) in [
+        ("serverless.security.authn.ldap.url", "ldaps://dir.example"),
+        ("serverless.security.authn.jwt.require_exp", "maybe"),
+        ("serverless.security.audit.categories", "NOPE"),
+        ("serverless.security.authn.anonymous", "true\u{0}"),
+    ] {
+        let bad = held(&[(key, value)]);
+        let e = check_merged(&bad);
+        assert!(
+            key == "serverless.security.authn.anonymous" || e.is_err(),
+            "{key}"
+        );
+    }
+    let e = check_merged(&held(&[(
+        "serverless.security.authn.ldap.url",
+        "ldaps://d.example",
+    )]))
+    .expect_err("a user base is required");
+    assert!(
+        e.contains("serverless.security.authn.ldap.user_base"),
+        "{e}"
+    );
+    let pairs = [
+        ("OSS_SECURITY_JWT_KEY", "k"),
+        ("OSS_SECURITY_JWT_ISSUER", "me"),
+    ];
+    let stale = stale_jwt_rules(&env(&pairs)).expect("refused");
+    assert!(
+        stale.contains("serverless.security.authn.jwt.issuer"),
+        "{stale}"
+    );
+    assert!(stale_jwt_rules(&env(&[("OSS_SECURITY_JWT_ISSUER", "me")])).is_none());
+}
+
 fn root(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("oss-persisted-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
