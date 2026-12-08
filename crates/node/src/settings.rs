@@ -8,6 +8,7 @@ pub(crate) mod plugin_bounds;
 pub(crate) mod replicas;
 pub(crate) mod search_admission;
 pub(crate) mod snapshots;
+pub(crate) mod tenant;
 pub(crate) mod warm;
 pub(crate) mod write_pipeline;
 
@@ -69,6 +70,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::jobs_setting::SETTINGS,
         search_admission::SETTINGS,
         snapshots::SETTINGS,
+        tenant::SETTINGS,
         warm::SETTINGS,
         write_pipeline::SETTINGS,
         crate::ltr_setting::SETTINGS,

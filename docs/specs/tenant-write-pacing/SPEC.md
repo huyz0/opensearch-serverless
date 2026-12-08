@@ -29,9 +29,11 @@ Fewer: a paced tenant writes fewer documents a second, so the node log takes few
 
 ## Switch
 
-`OSS_TENANT_LEVELS=enforce`; the default `observe` counts documents and changes nothing for the writer.
+`serverless.tenant.levels=enforce`; the default `observe` counts documents and changes nothing for the writer.
 
 ## Risks
 
 - A wait holds a request thread up to the longest wait (5 s) before the write; the thread holds no lock.
 - Documents are counted per group before they are applied; a group the limiter then refuses is still counted.
+
+The tenant and shard-cap variables of the original text are cluster settings read at node start; the old variables are ignored with a warning ([ADR 0191](../../adr/0191-operational-settings-are-persisted-not-env.md)).

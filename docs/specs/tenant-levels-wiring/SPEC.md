@@ -7,10 +7,10 @@ Roadmap R13.4, second piece: the policy of [tenant-levels](../tenant-levels/SPEC
 ## Change
 
 - `oss_node::tenants::TenantLevels` rolls the ledger's per-index cost up into tenants (an index's bucket group, else the index; `_node` and `_other` belong to no tenant) and steps `Guardrails` every 10 s from a thread that ends when the node's ledger is gone.
-- `OSS_TENANT_LEVELS` (`off`, `observe`, `enforce`; default `observe`) and `OSS_TENANT_BUDGET_PER_MINUTE` (default 2,000 cost units, the shell's large tier, 1 to 100,000,000). Levels exist only where `OSS_STORE_USAGE` is on, which is off by default.
+- `serverless.tenant.levels` (`off`, `observe`, `enforce`; default `observe`) and `serverless.tenant.budget.large` (default 2,000 cost units, the shell's large tier, 1 to 100,000,000). Levels exist only where `OSS_STORE_USAGE` is on, which is off by default.
 - `GET /_serverless/usage` adds `tenant_levels`: the mode and each tenant's level, this node's level, the level set from outside, cost and documents a minute, writes paced and refused.
 - An index created with `index.serverless.bucket_group` keeps it in its descriptor's settings (flat JSON, which the Java reads), and a shard opened on a writer node tells the levels its group, so the indices of a group are one tenant. A node that has not opened a shard of an index yet shows it as its own tenant; reader-only nodes do not learn groups.
-- `OSS_TENANT_TICK_MS` (default 10,000; 10 to 3,600,000) sets how often the levels step.
+- `serverless.tenant.tick_millis` (default 10,000; 10 to 3,600,000) sets how often the levels step.
 - Not in this change: budgets by tier and per index, the documents counter, and everything levels act on (publish stretch, search lane, write pacing, 429), so `enforce` computes the same as `observe`.
 
 ## Acceptance criteria
@@ -35,9 +35,11 @@ Unchanged: the tick reads the in-memory ledger; no request.
 
 ## Switch
 
-`OSS_TENANT_LEVELS`, default `observe`: it computes and reports and slows nothing, and costs one pass over at most `OSS_STORE_USAGE_MAX_INDICES` ledger lines every 10 s. It only runs with `OSS_STORE_USAGE` on.
+`serverless.tenant.levels`, default `observe`: it computes and reports and slows nothing, and costs one pass over at most `OSS_STORE_USAGE_MAX_INDICES` ledger lines every 10 s. It only runs with `OSS_STORE_USAGE` on.
 
 ## Risks
 
 - Until a writer node opens a shard of an index it shows as its own tenant, against the whole budget; indices created before this change carry no group.
 - The ticker thread ends within a second of the ledger's last other holder dropping; a test node leaves it for that long.
+
+The tenant and shard-cap variables of the original text are cluster settings read at node start; the old variables are ignored with a warning ([ADR 0191](../../adr/0191-operational-settings-are-persisted-not-env.md)).

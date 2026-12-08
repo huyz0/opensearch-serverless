@@ -378,6 +378,34 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             crate::writer::capacity::HAND_OFF_ENABLED.setting(),
         ),
         (
+            "OSS_TENANT_LEVELS",
+            crate::settings::tenant::LEVELS.setting(),
+        ),
+        (
+            "OSS_TENANT_DEFAULT_TIER",
+            crate::settings::tenant::DEFAULT_TIER.setting(),
+        ),
+        (
+            "OSS_TENANT_BUDGET_PER_MINUTE",
+            crate::settings::tenant::BUDGET_PER_MINUTE.setting(),
+        ),
+        (
+            "OSS_TENANT_BUDGET_SMALL",
+            crate::settings::tenant::BUDGET_SMALL.setting(),
+        ),
+        (
+            "OSS_TENANT_BUDGET_STANDARD",
+            crate::settings::tenant::BUDGET_STANDARD.setting(),
+        ),
+        (
+            "OSS_TENANT_TICK_MS",
+            crate::settings::tenant::TICK_MILLIS.setting(),
+        ),
+        (
+            "OSS_MAX_SHARDS",
+            crate::writer::capacity::MAX_SHARDS.setting(),
+        ),
+        (
             "OSS_EVICT_AFTER_MS",
             crate::writer::capacity::EVICT_AFTER_MILLIS.setting(),
         ),
