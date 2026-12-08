@@ -221,8 +221,8 @@ fn holder(
                 &copies
                     .held_shards()
                     .into_iter()
-                    .map(|(shard, _)| shard)
-                    // ALLOC: one name a held shard, once at start.
+                    .map(|(shard, index)| oss_format::holding_line(&shard, index.as_deref()))
+                    // ALLOC: one record line a held shard, once at start.
                     .collect::<Vec<_>>(),
             ) else {
                 drain.not_owner();
@@ -247,8 +247,8 @@ fn holder(
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_MOST: Duration = Duration::from_secs(60);
 
-/// `holdings` once its record names exactly `held` (the shards the replayed
-/// pins hold): one read a chunk, a write a chunk changed or inherited from
+/// `holdings` once its record names exactly `held` (record lines of the
+/// shards the replayed pins hold, each with its index's name when known): one read a chunk, a write a chunk changed or inherited from
 /// the previous process. A failure is tried again, backing off, since
 /// chunks already read are not read again; `None` once another process
 /// owns the record, when this one never confirms.

@@ -10,6 +10,7 @@ use oss_format::holdings_chunk_key;
 
 mod counted;
 mod fencing;
+mod named;
 mod pending;
 mod reconcile;
 

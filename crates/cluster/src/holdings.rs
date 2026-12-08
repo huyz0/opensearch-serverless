@@ -12,15 +12,16 @@
 //! the same node is fenced by compare-and-swap, never by a lock. Writes
 //! come at placement rate, and only when a chunk's set changes.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_blob::register::ABSENT_GENERATION;
 use oss_blob::{BlobError, StateStore, SwapOutcome};
 use oss_format::{
-    FormatError, HOLDINGS_CHUNKS, check_ephemeral, check_holding_name, decode_holdings_chunk,
-    decode_holdings_owner, encode_holdings_chunk, holdings_chunk_key, holdings_owner_key,
+    FormatError, HOLDINGS_CHUNKS, check_ephemeral, check_holding_line, decode_holdings_chunk,
+    decode_holdings_owner, encode_holdings_chunk, holding_index, holding_key, holdings_chunk_key,
+    holdings_owner_key,
 };
 
 use crate::placement::murmur3;
@@ -82,10 +83,11 @@ impl std::error::Error for HoldingsError {}
 /// A holdings call's result.
 pub type HoldingsResult<T> = Result<T, HoldingsError>;
 
-/// The chunk a shard's name lives in, the same on every node.
+/// The chunk a shard's name lives in, the same on every node: of a record
+/// line, the chunk of its shard name.
 #[must_use]
 pub fn chunk_of(shard: &str) -> usize {
-    let hash = usize::try_from(murmur3(&[shard]).unsigned_abs()).unwrap_or(0);
+    let hash = usize::try_from(murmur3(&[holding_key(shard)]).unsigned_abs()).unwrap_or(0);
     hash.checked_rem(HOLDINGS_CHUNKS).unwrap_or(0)
 }
 
@@ -187,7 +189,8 @@ impl Holdings {
         Ok(read_owner(&*self.state, &key)?.1.as_deref() == Some(self.ephemeral.as_str()))
     }
 
-    /// Records that this node holds a copy of `shard`.
+    /// Records that this node holds a copy of `shard`, a record line: the
+    /// shard's name, then its index's when known.
     ///
     /// # Errors
     ///
@@ -205,8 +208,12 @@ impl Holdings {
         self.apply(&[], &[shard])
     }
 
-    /// Records `adds` as held and `removes` as no longer held, with one
-    /// write a chunk whose set changes. A name in both is added. Chunks are
+    /// Records `adds` (record lines) as held and `removes` (lines or shard
+    /// names) as no longer held, matched by shard name, with one write a
+    /// chunk whose set changes. A shard in both is added. A line naming no
+    /// index keeps the index a recorded line names. A chunk that would
+    /// pass the store's bound with the index names added is written with
+    /// the added shards' names alone. Chunks are
     /// written in order; one that fails stops the call, the chunks before
     /// it stay written, and the whole batch may be applied again.
     ///
@@ -220,11 +227,11 @@ impl Holdings {
         // ALLOC: one entry a name given, the caller's batch.
         let mut by_chunk: BTreeMap<usize, (Vec<&str>, Vec<&str>)> = BTreeMap::new();
         for &shard in adds {
-            check_holding_name(shard).map_err(HoldingsError::Refused)?;
+            check_holding_line(shard).map_err(HoldingsError::Refused)?;
             by_chunk.entry(chunk_of(shard)).or_default().0.push(shard);
         }
         for &shard in removes {
-            check_holding_name(shard).map_err(HoldingsError::Refused)?;
+            check_holding_line(shard).map_err(HoldingsError::Refused)?;
             by_chunk.entry(chunk_of(shard)).or_default().1.push(shard);
         }
         let mut chunks = self.chunks.lock().unwrap_or_else(PoisonError::into_inner);
@@ -235,7 +242,7 @@ impl Holdings {
     }
 
     /// Writes `chunk` with `adds` in and `removes` out, or, when `exact`,
-    /// naming `adds` alone, rereading it on a conflict.
+    /// naming `adds` alone, rereading it on a conflict; whether it wrote.
     fn change(
         &self,
         chunks: &mut HashMap<usize, Chunk>,
@@ -243,7 +250,7 @@ impl Holdings {
         adds: &[&str],
         removes: &[&str],
         exact: bool,
-    ) -> HoldingsResult<()> {
+    ) -> HoldingsResult<bool> {
         let key =
             holdings_chunk_key(&self.base, &self.node, chunk).map_err(HoldingsError::Refused)?;
         let mut last = BlobError::Conflict;
@@ -253,10 +260,18 @@ impl Holdings {
                 // ALLOC: one read buffer, at most the store's `max_value`.
                 None => load(&*self.state, &key, &mut Vec::new())?,
             };
-            let next = self.next_value(&current, adds, removes, exact)?;
+            let mut next = self.next_value(&current, adds, removes, exact, false)?;
+            if next
+                .as_ref()
+                .is_some_and(|v| v.len() > self.state.max_value())
+            {
+                // Past the bound with the index names: every shard's name
+                // alone, which every reader of the record still matches.
+                next = self.next_value(&current, adds, removes, exact, true)?;
+            }
             let Some(value) = next else {
                 chunks.insert(chunk, current);
-                return Ok(());
+                return Ok(false);
             };
             if value.len() > self.state.max_value() {
                 chunks.insert(chunk, current);
@@ -271,7 +286,7 @@ impl Holdings {
                             value: value.into_bytes(),
                         },
                     );
-                    return Ok(());
+                    return Ok(true);
                 }
                 // Another writer, or an answer lost after the swap applied:
                 // read the chunk again and decide on what it holds.
@@ -285,25 +300,46 @@ impl Holdings {
 
     /// The chunk's next value after the change, or `None` when nothing is
     /// to be written: the set is unchanged and this process wrote it last.
+    /// When `bare`, every line is written as its shard's name alone.
     fn next_value(
         &self,
         current: &Chunk,
         adds: &[&str],
         removes: &[&str],
         exact: bool,
+        bare: bool,
     ) -> HoldingsResult<Option<String>> {
         let (owner, held) = decode(current)?;
-        // ALLOC: one borrowed name a line of one chunk, at most `max_value` bytes.
-        let mut shards: BTreeSet<&str> = held.iter().copied().collect();
-        if exact {
-            shards.clear();
-        }
+        // By shard name, its line.
+        let recorded: BTreeMap<&str, &str> =
+            // ALLOC: one entry a line of one chunk, at most `max_value` bytes.
+            held.iter().map(|line| (holding_key(line), *line)).collect();
+        let mut shards = if exact {
+            BTreeMap::new()
+        } else {
+            // ALLOC: one entry a line of one chunk, at most `max_value` bytes.
+            recorded.clone()
+        };
         for shard in removes {
-            shards.remove(shard);
+            shards.remove(holding_key(shard));
         }
-        shards.extend(adds.iter().copied());
+        for line in adds {
+            let key = holding_key(line);
+            // A line naming no index keeps the one given earlier in the
+            // batch, else the one recorded.
+            let line = match shards.get(key).or_else(|| recorded.get(key)) {
+                Some(had) if holding_index(line).is_none() => *had,
+                _ => *line,
+            };
+            shards.insert(key, line);
+        }
+        if bare {
+            for (key, line) in &mut shards {
+                *line = key;
+            }
+        }
         let ours = owner == Some(self.ephemeral.as_str());
-        if (ours && shards.iter().eq(held.iter())) || (owner.is_none() && shards.is_empty()) {
+        if (ours && shards.values().eq(held.iter())) || (owner.is_none() && shards.is_empty()) {
             return Ok(None);
         }
         // A chunk another process wrote is rewritten under this process's
@@ -316,12 +352,13 @@ impl Holdings {
         }
         Ok(Some(encode_holdings_chunk(
             &self.ephemeral,
-            shards.iter().copied(),
+            shards.values().copied(),
         )))
     }
 
-    /// Visits every shard `node`'s record names, for its repair: one read a
-    /// chunk (two for a chunk past 64 KiB), no listing, one buffer.
+    /// Visits every shard `node`'s record names, by its name alone, for its
+    /// repair: one read a chunk (two for a chunk past 64 KiB), no listing,
+    /// one buffer.
     ///
     /// # Errors
     ///
@@ -338,7 +375,34 @@ impl Holdings {
         for chunk in 0..HOLDINGS_CHUNKS {
             let key = holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused)?;
             let current = load(state, &key, &mut buf)?;
-            decode(&current)?.1.into_iter().for_each(&mut *visit);
+            decode(&current)?
+                .1
+                .into_iter()
+                .for_each(|line| visit(holding_key(line)));
+        }
+        Ok(())
+    }
+
+    /// Visits every line `node`'s record holds, as [`Holdings::read`]: each
+    /// shard's name, with its index's name when recorded.
+    ///
+    /// # Errors
+    ///
+    /// As [`Holdings::read`].
+    pub fn read_lines(
+        state: &dyn StateStore,
+        base: &str,
+        node: &str,
+        visit: &mut dyn FnMut(&str, Option<&str>),
+    ) -> HoldingsResult<()> {
+        // ALLOC: one read buffer, at most the store's `max_value`.
+        let mut buf = Vec::new();
+        for chunk in 0..HOLDINGS_CHUNKS {
+            let key = holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused)?;
+            let current = load(state, &key, &mut buf)?;
+            for line in decode(&current)?.1 {
+                visit(holding_key(line), holding_index(line));
+            }
         }
         Ok(())
     }

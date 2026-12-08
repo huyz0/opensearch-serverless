@@ -8,7 +8,7 @@
 //! | key | what |
 //! |---|---|
 //! | `cluster/holdings/v2/<node id>/owner` | the ephemeral id of the process that owns the record |
-//! | `cluster/holdings/v2/<node id>/<chunk>` | chunk `0000` to `1023`: a line `owner <ephemeral id>`, then the shard names in byte order, one a line |
+//! | `cluster/holdings/v2/<node id>/<chunk>` | chunk `0000` to `1023`: a line `owner <ephemeral id>`, then one line a shard in byte order of its name: the name (`<uuid>/<n>`), then ` <index>` once the holder knows the index's name (docs/specs/ebs-repair-walk) |
 //!
 //! `v2` names the layout, so a later chunk count is a new prefix, not a
 //! migration in place.
@@ -34,23 +34,91 @@ pub const MAX_HOLDING_NAME: usize = 512;
 /// The longest ephemeral id that can own a record.
 pub const MAX_EPHEMERAL_BYTES: usize = 128;
 
+/// The longest index name a record line carries, as stock's index names.
+pub const MAX_HOLDING_INDEX: usize = 255;
+
 /// The first line of a chunk starts with this, then the owner's id.
 const OWNER_LINE: &str = "owner ";
 
 /// Refuses a shard name a record cannot hold: empty, past
-/// [`MAX_HOLDING_NAME`], or with a control character.
+/// [`MAX_HOLDING_NAME`], or with a space or control character.
 ///
 /// # Errors
 ///
 /// [`FormatError::Corrupt`] for such a name.
 pub fn check_holding_name(name: &str) -> Result<(), FormatError> {
-    if name.is_empty() || name.len() > MAX_HOLDING_NAME || name.chars().any(char::is_control) {
+    if name.is_empty()
+        || name.len() > MAX_HOLDING_NAME
+        || name.chars().any(|c| c == ' ' || c.is_control())
+    {
         return Err(corrupt(
             CHUNK,
-            "a shard name is 1 to 512 bytes with no control character",
+            "a shard name is 1 to 512 bytes with no space or control character",
         ));
     }
     Ok(())
+}
+
+/// Refuses an index name a record line cannot carry: empty, past
+/// [`MAX_HOLDING_INDEX`], or with a space, a control character or a
+/// character stock refuses in index names (`\ / * ? " < > | , # :`).
+///
+/// # Errors
+///
+/// [`FormatError::Corrupt`] for such a name.
+pub fn check_holding_index(index: &str) -> Result<(), FormatError> {
+    if index.is_empty()
+        || index.len() > MAX_HOLDING_INDEX
+        || index
+            .chars()
+            .any(|c| c.is_control() || " \\/*?\"<>|,#:".contains(c))
+    {
+        return Err(corrupt(
+            CHUNK,
+            "an index name is 1 to 255 bytes with no space, control or reserved character",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses a record line: a shard name, then optionally a space and its
+/// index's name, each checked.
+///
+/// # Errors
+///
+/// [`FormatError::Corrupt`] for such a line.
+pub fn check_holding_line(line: &str) -> Result<(), FormatError> {
+    match line.split_once(' ') {
+        Some((shard, index)) => {
+            check_holding_name(shard)?;
+            check_holding_index(index)
+        }
+        None => check_holding_name(line),
+    }
+}
+
+/// A record line's shard name, the key it is matched and ordered by.
+#[must_use]
+pub fn holding_key(line: &str) -> &str {
+    line.split_once(' ').map_or(line, |(shard, _)| shard)
+}
+
+/// A record line's index name, when it carries one.
+#[must_use]
+pub fn holding_index(line: &str) -> Option<&str> {
+    line.split_once(' ').map(|(_, index)| index)
+}
+
+/// The record line for `shard` of index `index`: the shard alone when the
+/// index is unknown or a line cannot carry it.
+#[must_use]
+pub fn holding_line(shard: &str, index: Option<&str>) -> String {
+    match index.filter(|i| check_holding_index(i).is_ok()) {
+        // ALLOC: one record line, at most 768 bytes.
+        Some(index) => format!("{shard} {index}"),
+        // ALLOC: one record line, at most 512 bytes.
+        None => shard.to_owned(),
+    }
 }
 
 /// Refuses an ephemeral id that cannot own a record: empty, past
@@ -132,7 +200,8 @@ pub const fn holdings_owner_too_long() -> FormatError {
 pub struct HoldingsChunk<'a> {
     /// The ephemeral id of the process that last wrote the chunk.
     pub owner: &'a str,
-    /// The shard names, in byte order, no repeats.
+    /// The record lines (a shard name, then its index's when known), in
+    /// byte order of their shard names, no name repeated.
     pub shards: Vec<&'a str>,
 }
 
@@ -141,7 +210,7 @@ pub struct HoldingsChunk<'a> {
 /// # Errors
 ///
 /// [`FormatError::Corrupt`] for bytes that are not UTF-8, a first line that
-/// is not `owner <ephemeral id>`, a bad shard name, names out of order or
+/// is not `owner <ephemeral id>`, a bad line, shard names out of order or
 /// repeated, or a value not ending in a newline.
 pub fn decode_holdings_chunk(bytes: &[u8]) -> Result<HoldingsChunk<'_>, FormatError> {
     let text = std::str::from_utf8(bytes).map_err(|_| corrupt(CHUNK, "a chunk is not UTF-8"))?;
@@ -157,8 +226,11 @@ pub fn decode_holdings_chunk(bytes: &[u8]) -> Result<HoldingsChunk<'_>, FormatEr
     // ALLOC: one borrowed name a line of one register value.
     let mut shards: Vec<&str> = Vec::new();
     for name in lines {
-        check_holding_name(name)?;
-        if shards.last().is_some_and(|last| *last >= name) {
+        check_holding_line(name)?;
+        if shards
+            .last()
+            .is_some_and(|last| holding_key(last) >= holding_key(name))
+        {
             return Err(corrupt(
                 CHUNK,
                 "a chunk's names are in order with no repeat",
@@ -169,8 +241,9 @@ pub fn decode_holdings_chunk(bytes: &[u8]) -> Result<HoldingsChunk<'_>, FormatEr
     Ok(HoldingsChunk { owner, shards })
 }
 
-/// A chunk's value: the owner line, then `shards`, which the caller gives
-/// in byte order with no repeat, each one [`check_holding_name`] accepts.
+/// A chunk's value: the owner line, then `shards`, record lines the caller
+/// gives in byte order of their shard names with no name repeated, each
+/// one [`check_holding_line`] accepts.
 #[must_use]
 pub fn encode_holdings_chunk<'a>(
     owner: &str,
@@ -246,6 +319,59 @@ mod tests {
             b"owner e1\n\xff\n",
         ] {
             assert!(decode_holdings_chunk(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    // docs/specs/ebs-repair-walk AC-1
+    #[test]
+    fn lines_carry_an_index_name_and_are_ordered_by_shard_name() {
+        let value = encode_holdings_chunk("e1", ["a/0 logs", "a/1", "b/0 x-2"].into_iter());
+        let chunk = decode_holdings_chunk(value.as_bytes()).unwrap();
+        assert_eq!(chunk.shards, ["a/0 logs", "a/1", "b/0 x-2"]);
+        assert_eq!(holding_key("a/0 logs"), "a/0");
+        assert_eq!(holding_index("a/0 logs"), Some("logs"));
+        assert_eq!((holding_key("a/1"), holding_index("a/1")), ("a/1", None));
+        assert_eq!(holding_line("a/0", Some("logs")), "a/0 logs");
+        assert_eq!(holding_line("a/0", None), "a/0");
+        assert_eq!(
+            holding_line("a/0", Some("a b")),
+            "a/0",
+            "a name no line carries"
+        );
+        let long = "i".repeat(MAX_HOLDING_INDEX);
+        assert!(check_holding_line(&format!("a/0 {long}")).is_ok());
+        for bad in [
+            // One shard twice, named or not, and out of order by shard.
+            &b"owner e1
+a/0 x
+a/0 y
+"[..],
+            b"owner e1
+a/0
+a/0 y
+",
+            b"owner e1
+a/1 a
+a/0 z
+",
+            // A space in the index, an empty index, a space in the shard.
+            b"owner e1
+a/0 x y
+",
+            b"owner e1
+a/0 
+",
+            b"owner e1
+ a/0
+",
+        ] {
+            assert!(decode_holdings_chunk(bad).is_err(), "{bad:?}");
+        }
+        let longer = format!("a/0 {long}i");
+        assert!(check_holding_line(&longer).is_err());
+        assert!(check_holding_name("a 0").is_err());
+        for bad in ["a/b", "a:b", "a,b", "a*", "a\\b"] {
+            assert!(check_holding_index(bad).is_err(), "{bad}");
         }
     }
 

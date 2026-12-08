@@ -1,9 +1,11 @@
 //! A restarted process's reconcile of its node's record with the shards it
 //! holds on disk (docs/specs/ebs-holdings).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use oss_format::{HOLDINGS_CHUNKS, check_holding_name, holdings_chunk_key};
+use oss_format::{
+    HOLDINGS_CHUNKS, check_holding_line, holding_index, holding_key, holdings_chunk_key,
+};
 
 use super::{Holdings, HoldingsError, HoldingsResult, chunk_of, decode, load};
 
@@ -44,16 +46,25 @@ impl Holdings {
     /// failing one stay written, and the reconcile may run again.
     pub fn reconcile(&mut self, held: &[&str]) -> HoldingsResult<Reconciled> {
         let mut done = Reconciled::default();
+        // By chunk, then shard name, its line.
         // ALLOC: one entry a held shard, the caller's list.
-        let mut wanted: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
-        for &shard in held {
-            if check_holding_name(shard).is_err() {
+        let mut wanted: BTreeMap<usize, BTreeMap<&str, &str>> = BTreeMap::new();
+        for &line in held {
+            if check_holding_line(line).is_err() {
                 done.refused = done.refused.saturating_add(1);
                 continue;
             }
-            wanted.entry(chunk_of(shard)).or_default().insert(shard);
+            // ALLOC: one entry a held shard, the caller's list.
+            let chunk = wanted.entry(chunk_of(line)).or_default();
+            let key = holding_key(line);
+            // A shard given twice keeps the line naming its index.
+            if holding_index(line).is_some() || !chunk.contains_key(key) {
+                // ALLOC: one entry a held shard, the caller's list.
+                chunk.insert(key, line);
+            }
         }
-        let none = BTreeSet::new();
+        // ALLOC: none: an empty map does not allocate.
+        let none = BTreeMap::new();
         // ALLOC: one read buffer, at most the store's `max_value`.
         let mut buf = Vec::new();
         let mut chunks = std::mem::take(self.chunks.get_mut().unwrap_or_else(|p| p.into_inner()));
@@ -69,11 +80,18 @@ impl Holdings {
                 let (added, removed, theirs) = match decode(&current) {
                     Ok((owner, recorded)) => {
                         // ALLOC: the names of one chunk, at most `max_value` bytes.
-                        let have: BTreeSet<&str> = recorded.iter().copied().collect();
+                        let have: BTreeMap<&str, &str> =
+                            recorded.iter().map(|l| (holding_key(l), *l)).collect();
+                        // A held shard's index name learnt since is written
+                        // too; one recorded and not known now is kept.
+                        let named = want.iter().any(|(k, line)| {
+                            holding_index(line).is_some() && have.get(k) != Some(line)
+                        });
                         (
-                            want.difference(&have).count(),
-                            have.difference(want).count(),
-                            owner.is_some_and(|o| o != self.ephemeral) && !have.is_empty(),
+                            want.keys().filter(|k| !have.contains_key(*k)).count(),
+                            have.keys().filter(|k| !want.contains_key(*k)).count(),
+                            (owner.is_some_and(|o| o != self.ephemeral) && !have.is_empty())
+                                || named,
                         )
                     }
                     Err(_) => {
@@ -86,12 +104,14 @@ impl Holdings {
                 if added == 0 && removed == 0 && !theirs {
                     continue;
                 }
-                // ALLOC: the held names of one chunk, the caller's list.
-                let adds: Vec<&str> = want.iter().copied().collect();
+                // ALLOC: the held lines of one chunk, the caller's list.
+                let adds: Vec<&str> = want.values().copied().collect();
                 // The whole set: every recorded name not held goes, whatever
                 // the chunk holds when it is written.
                 match self.change(&mut chunks, chunk, &adds, &[], true) {
-                    Ok(()) => {}
+                    Ok(true) => {}
+                    // Nothing to write (a name the bound leaves out).
+                    Ok(false) => continue,
                     Err(HoldingsError::Full | HoldingsError::Corrupt(_)) => {
                         done.skipped = done.skipped.saturating_add(1);
                         continue;

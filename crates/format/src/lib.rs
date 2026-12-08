@@ -119,9 +119,10 @@ pub use doc_set::{
 };
 pub use error::FormatError;
 pub use holdings::{
-    HOLDINGS_CHUNKS, HOLDINGS_PREFIX, HoldingsChunk, MAX_EPHEMERAL_BYTES, MAX_HOLDING_NAME,
-    check_ephemeral, check_holding_name, decode_holdings_chunk, decode_holdings_owner,
-    encode_holdings_chunk, holdings_chunk_key, holdings_owner_key, holdings_owner_too_long,
+    HOLDINGS_CHUNKS, HOLDINGS_PREFIX, HoldingsChunk, MAX_EPHEMERAL_BYTES, MAX_HOLDING_INDEX,
+    MAX_HOLDING_NAME, check_ephemeral, check_holding_index, check_holding_line, check_holding_name,
+    decode_holdings_chunk, decode_holdings_owner, encode_holdings_chunk, holding_index,
+    holding_key, holding_line, holdings_chunk_key, holdings_owner_key, holdings_owner_too_long,
 };
 pub use holdings_pending::{
     MAX_PENDING, PendingRepair, decode_pending_repairs, encode_pending_repairs, pending_repairs_key,

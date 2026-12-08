@@ -71,7 +71,9 @@ impl Holdings {
             // register went may have taken a chunk over (its reconcile
             // rewrites every chunk another process wrote), and relies on it.
             let (writer, names) = decode(&current)?;
-            let all = names.iter().all(|shard| repaired(shard));
+            let all = names
+                .iter()
+                .all(|line| repaired(oss_format::holding_key(line)));
             // An older process's chunk (`dead` died before its reconcile
             // rewrote it) goes too, if nobody has claimed since this read:
             // a process claiming later rewrites the chunk before relying on

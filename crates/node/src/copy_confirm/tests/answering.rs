@@ -39,3 +39,34 @@ fn a_shard_is_answering_from_before_its_copy_until_after_its_record_write() {
         ["begin uuid/0", "end uuid/0", "begin uuid/1", "end uuid/1"]
     );
 }
+
+// docs/specs/ebs-repair-walk AC-2
+#[test]
+fn the_record_names_the_index_a_writer_said() {
+    let f = fixture();
+    assert!(matches!(
+        f.holder.confirm(&ask(0)),
+        CopyConfirmResponse::Confirmed { .. }
+    ));
+    let unnamed = oss_transport::actions::copy_confirm::CopyConfirmRequest {
+        index_name: None,
+        ..ask(1)
+    };
+    assert!(matches!(
+        f.holder.confirm(&unnamed),
+        CopyConfirmResponse::Confirmed { .. }
+    ));
+    let mut found = Vec::new();
+    oss_cluster::holdings::Holdings::read_lines(&*f.state, "b/", "node-1", &mut |s, i| {
+        found.push((s.to_owned(), i.map(str::to_owned)));
+    })
+    .unwrap();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            ("uuid/0".to_owned(), Some("logs".to_owned())),
+            ("uuid/1".to_owned(), None)
+        ]
+    );
+}

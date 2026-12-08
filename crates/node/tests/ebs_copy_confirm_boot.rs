@@ -186,6 +186,18 @@ fn recorded(root: &Path) -> Vec<String> {
     found
 }
 
+/// Node `n1`'s record lines: each shard with its index's name.
+fn lines(root: &Path) -> Vec<(String, Option<String>)> {
+    let state = oss_blob::state::BlobState::new(Arc::new(FsStore::new(root).unwrap()));
+    let mut found = Vec::new();
+    oss_cluster::holdings::Holdings::read_lines(&state, "", "n1", &mut |s, i| {
+        found.push((s.to_owned(), i.map(str::to_owned)));
+    })
+    .unwrap();
+    found.sort();
+    found
+}
+
 // docs/specs/ebs-copy-confirm AC-37
 #[test]
 fn a_restarted_holder_records_exactly_what_its_disk_holds() {
@@ -199,6 +211,18 @@ fn a_restarted_holder_records_exactly_what_its_disk_holds() {
     ));
     drop(first);
     assert_eq!(recorded(&root), ["u1/0"]);
+    // docs/specs/ebs-repair-walk AC-2: the index's name is recorded; taken
+    // off, the restart's reconcile writes it back from the pins.
+    assert_eq!(lines(&root), [("u1/0".to_owned(), Some("logs".to_owned()))]);
+    {
+        let state: Arc<dyn oss_blob::StateStore> = Arc::new(oss_blob::state::BlobState::new(
+            Arc::new(FsStore::new(&root).unwrap()),
+        ));
+        let other = oss_cluster::holdings::Holdings::claim(state, "", "n1", "other").unwrap();
+        other.remove("u1/0").unwrap();
+        other.add("u1/0").unwrap();
+    }
+    assert_eq!(lines(&root), [("u1/0".to_owned(), None)]);
     // The same disk: its pins hold the shard, so the record keeps it. The
     // holder answers only once reconciled.
     let same = node(&root, &copies, "true").expect("restarts");
@@ -208,6 +232,13 @@ fn a_restarted_holder_records_exactly_what_its_disk_holds() {
     ));
     drop(same);
     assert_eq!(recorded(&root), ["u1/0", "u2/0"]);
+    assert_eq!(
+        lines(&root),
+        [
+            ("u1/0".to_owned(), Some("logs".to_owned())),
+            ("u2/0".to_owned(), Some("logs".to_owned()))
+        ]
+    );
     // A new disk holds nothing: the record lets both shards go.
     let empty = node(&root, &dir.path().join("empty"), "true").expect("restarts");
     assert!(matches!(

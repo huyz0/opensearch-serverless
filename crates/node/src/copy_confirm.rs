@@ -196,7 +196,12 @@ impl Holder {
                 CopyFailure::Stale => Refusal::Stale,
                 CopyFailure::NeedWhole => Refusal::NeedWhole,
             })?;
-        match self.record.add(&shard) {
+        // Named once the writer says which index: a repair walk reads the
+        // index by its name (docs/specs/ebs-repair-walk).
+        match self
+            .record
+            .add(&oss_format::holding_line(&shard, ask.index_name.as_deref()))
+        {
             Ok(true) => {}
             Ok(false) | Err(HoldingsError::Fenced) => return Err(Refusal::NotOwned),
             // A chunk at its bound or unreadable does not clear by asking

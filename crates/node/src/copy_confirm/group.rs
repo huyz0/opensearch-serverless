@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use oss_blob::BlobError;
 use oss_cluster::holdings::{Holdings, HoldingsError, HoldingsResult};
-use oss_format::check_holding_name;
+use oss_format::check_holding_line;
 
 /// The batch being gathered, the one being written, and the results of
 /// batches written that callers have not collected yet.
@@ -68,7 +68,8 @@ impl GroupRecord {
         group.results.is_empty() && group.waiters.is_empty() && !group.leading
     }
 
-    /// Records `shard`, alone or with the names other callers record at
+    /// Records `shard` (a record line: the shard's name, then its index's
+    /// when known), alone or with the names other callers record at
     /// the same time, and returns once the batch holding it is written and
     /// the owner register read after the write: `Ok(true)` while this
     /// process still owns the record. A name already recorded costs no
@@ -80,7 +81,7 @@ impl GroupRecord {
     /// before it joins a batch; otherwise the batch's error, which every
     /// caller in it gets: after it, `shard` may or may not be recorded.
     pub fn add(&self, shard: &str) -> HoldingsResult<bool> {
-        check_holding_name(shard).map_err(HoldingsError::Refused)?;
+        check_holding_line(shard).map_err(HoldingsError::Refused)?;
         let mut group = self.lock();
         let mine = group.next;
         // ALLOC: one name a caller waiting, bounded by the callers.
