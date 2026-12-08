@@ -63,11 +63,12 @@ impl ShardSlot {
     pub(super) fn open(
         key: ShardKey,
         term: i64,
-        (mapping, unmapped_as_text, format, gc_deletes): (
+        (mapping, unmapped_as_text, format, gc_deletes, context_aware): (
             Arc<Mapping>,
             bool,
             oss_writer::index::knn::WriterFormat,
             Option<u64>,
+            Option<usize>,
         ),
         (modules, models): (
             Option<&dyn super::takeover::PinnedModules>,
@@ -87,8 +88,12 @@ impl ShardSlot {
         let cell = Cell::try_new(owner, |dir| {
             let (w, derived) =
                 oss_writer::index::knn::open_writer_with_format(dir, &mapping, format)?;
+            let grouping = mapping.context_aware_grouping().map(str::to_owned);
             Shard::new(dir, w, mapping, term, Box::new(clock)).map(|s| {
                 let mut s = s.with_derived_source(derived).with_gc_deletes(gc_deletes);
+                if let Some(max) = context_aware {
+                    s = s.with_context_aware(grouping.as_deref(), max);
+                }
                 if !format.index_knn {
                     s = s.with_exact_knn();
                 }

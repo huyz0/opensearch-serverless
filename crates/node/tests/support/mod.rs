@@ -210,6 +210,33 @@ pub fn put_shard_copy<S: BlobStore>(store: &PooledStore<S>, index: &str, uuid: &
     }
 }
 
+/// Puts shard `shard` of `index`'s commit manifest again with `extra` (a JSON
+/// member such as `"field_bounds":{...}`) added after its other members.
+pub fn put_manifest_with<S: BlobStore>(
+    store: &PooledStore<S>,
+    index: &str,
+    uuid: &str,
+    shard: u32,
+    extra: &str,
+) {
+    let path = blobs_root()
+        .join("segments")
+        .join(format!("{index}#{uuid}#0"))
+        .join("manifest");
+    let bytes = std::fs::read(path).expect("manifest");
+    let (generation, json) = bytes.split_at(8);
+    let json = std::str::from_utf8(json).expect("utf-8").trim_end();
+    let body = json.strip_suffix('}').expect("an object");
+    let mut out = generation.to_vec();
+    out.extend_from_slice(format!("{body},{extra}}}").as_bytes());
+    store
+        .put(
+            &format!("segments/{index}#{uuid}#{shard}/manifest"),
+            &mut SliceSource::new(&out),
+        )
+        .expect("put manifest");
+}
+
 /// A reply.
 #[derive(Debug)]
 pub struct Reply {

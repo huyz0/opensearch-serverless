@@ -17,6 +17,10 @@ const ISM_JOB_INTERVAL_MIN: i64 = 1;
 pub fn refusal(key: &str, value: Option<&str>) -> Option<String> {
     let value = value?;
     #[cfg(feature = "writer")]
+    if key == oss_coordinator::auto_create::KEY {
+        return oss_coordinator::auto_create::Policy::parse(value).err();
+    }
+    #[cfg(feature = "writer")]
     if key.starts_with(crate::security_runtime::SAML_PREFIX) {
         return crate::security_setting::saml::refusal(key, Some(value));
     }

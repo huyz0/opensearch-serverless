@@ -16,6 +16,7 @@
 //! from it is a field no query is judged on.
 
 use crate::error::{FormatError, corrupt};
+use crate::field_bounds::FieldBounds;
 use crate::json::{Reader, Token};
 use crate::json_write::push_string;
 
@@ -148,6 +149,7 @@ pub struct DigestField {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PruningDigest {
     fields: Vec<DigestField>,
+    bounds: FieldBounds,
 }
 
 impl PruningDigest {
@@ -160,7 +162,23 @@ impl PruningDigest {
         fields.sort_by(|a, b| a.name.cmp(&b.name));
         fields.dedup_by(|b, a| a.name == b.name);
         fields.truncate(MAX_DIGEST_FIELDS);
-        Self { fields }
+        Self {
+            fields,
+            bounds: FieldBounds::default(),
+        }
+    }
+
+    /// This digest with `bounds`: its keyword bounds and absent fields.
+    #[must_use]
+    pub fn with_bounds(mut self, bounds: FieldBounds) -> Self {
+        self.bounds = bounds;
+        self
+    }
+
+    /// The commit's keyword bounds and absent fields.
+    #[must_use]
+    pub fn bounds(&self) -> &FieldBounds {
+        &self.bounds
     }
 
     /// Every field, in name order.
@@ -178,9 +196,15 @@ impl PruningDigest {
             .and_then(|at| self.fields.get(at))
     }
 
-    /// Whether it digests no field.
+    /// Whether it digests no field and holds no bounds.
     #[must_use]
     pub fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.bounds.is_empty()
+    }
+
+    /// Whether it digests no numeric or date field (the Java's `digest`).
+    #[must_use]
+    pub fn has_no_fields(&self) -> bool {
         self.fields.is_empty()
     }
 
@@ -226,7 +250,10 @@ impl PruningDigest {
             })
             // ALLOC: one entry a field both digest, at most MAX_DIGEST_FIELDS.
             .collect();
-        Self { fields }
+        Self {
+            fields,
+            bounds: self.bounds.union(&other.bounds),
+        }
     }
 
     /// Appends the digest's JSON object, in the Java's shape.

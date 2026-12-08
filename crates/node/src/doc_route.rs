@@ -2,6 +2,8 @@
 //! request is one item run through the bulk machinery, so planning, version
 //! rules, the write log and shard routing are the `_bulk` path's.
 
+pub mod auto_create;
+pub mod scratch;
 pub(crate) mod write_params;
 
 use std::io::Write;
@@ -53,6 +55,7 @@ pub struct DocService {
     ids: IdLanes,
     ingest: Option<Arc<IngestPipelines>>,
     writes: crate::security_audit::writes::Slot,
+    auto_create: Option<Arc<crate::doc_route::auto_create::AutoCreate>>,
 }
 
 pub(crate) fn now_millis() -> u64 {
@@ -91,6 +94,21 @@ fn expect(req: &Request<'_>) -> Result<Expect, RestError> {
     })
 }
 
+/// The document write service of an assembled node: its audit sink and its
+/// auto-create setting are the node's.
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub(crate) fn assembled(
+    role: &Arc<WriterRole>,
+    config: &crate::assemble_config::Config,
+    ingest: Option<Arc<IngestPipelines>>,
+) -> Arc<DocService> {
+    let docs = DocService::new(Arc::clone(role), config.address).with_ingest(ingest);
+    Arc::new(
+        docs.with_audit(config.write_audit.clone())
+            .with_auto_create(Arc::clone(&config.live.auto_create)),
+    )
+}
+
 impl DocService {
     /// A service applying writes to `role`, ids generated from `address`.
     pub fn new(role: Arc<WriterRole>, address: [u8; 6]) -> Self {
@@ -99,6 +117,7 @@ impl DocService {
             ids: IdLanes::new(address),
             ingest: None,
             writes: crate::security_audit::writes::Slot::default(),
+            auto_create: None,
         }
     }
 
@@ -107,6 +126,17 @@ impl DocService {
     #[must_use]
     pub fn with_ingest(mut self, ingest: Option<Arc<IngestPipelines>>) -> Self {
         self.ingest = ingest;
+        self
+    }
+
+    /// The same, making an index a write names that is not there, as the
+    /// setting `auto` follows allows.
+    #[must_use]
+    pub fn with_auto_create(
+        mut self,
+        auto: Arc<crate::doc_route::auto_create::AutoCreate>,
+    ) -> Self {
+        self.auto_create = Some(auto);
         self
     }
 
@@ -172,7 +202,8 @@ impl DocService {
         let plan = crate::security_audit::writes::Plan::of(&self.writes, req.principal());
         // The document as sent: an ingest pipeline may change what is stored.
         let kept = crate::security_audit::writes::kept(plan.as_ref(), &source);
-        let mut target = RoleTarget::new(&self.role);
+        let auto = self.auto_create.as_ref().and_then(|a| a.for_request(req));
+        let mut target = RoleTarget::new(&self.role).with_auto_create(auto.as_ref());
         let mut ids = self.ids.generator();
         // The index's own default or final pipeline may run whatever the
         // request names, so with pipelines on a write that is not a delete
