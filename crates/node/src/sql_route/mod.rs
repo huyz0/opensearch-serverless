@@ -8,6 +8,7 @@
 //! pushes.
 
 mod cursor;
+mod format;
 mod guard;
 mod handle;
 mod lister;

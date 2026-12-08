@@ -4,6 +4,7 @@ use oss_query::{Error, Format, Limits, Mapping, Select, Statement};
 use oss_rest::{JSON, Request, Response, RestError};
 use serde_json::{Value, json};
 
+use super::format::format_of;
 use super::{SqlFailure, SqlService};
 
 const TEXT: &str = "text/plain; charset=UTF-8";
@@ -18,17 +19,6 @@ pub(super) fn failure(resp: &mut Response<'_>, f: SqlFailure) -> Result<(), Rest
     match f {
         SqlFailure::Rest(e) => Err(e),
         SqlFailure::Body(status, body) => resp.send(status, JSON, &body),
-    }
-}
-
-fn format_of(req: &Request<'_>) -> Result<Format, Error> {
-    match req.param("format").as_deref() {
-        None | Some("jdbc") => Ok(Format::Jdbc),
-        Some("csv") => Ok(Format::Csv),
-        Some("raw") => Ok(Format::Raw),
-        Some(other) => Err(Error::unsupported(format!(
-            "response format [{other}] is not supported yet"
-        ))),
     }
 }
 
@@ -163,9 +153,14 @@ impl SqlService {
             return Self::disabled(resp, ppl);
         }
         let bytes = self.read(req)?;
-        let format = match format_of(req) {
+        let format = match format_of(req, ppl) {
             Ok(f) => f,
-            Err(e) => return send_error(resp, &e),
+            Err(name) if ppl => {
+                return Err(RestError::illegal_argument(format!(
+                    "Failed to create executor due to unknown response format: {name}"
+                )));
+            }
+            Err(name) => return send_error(resp, &Error::unknown_format(&name)),
         };
         let (text, request) = match super::cursor::request_of(&bytes) {
             Ok(r) => (Ok(r.text.clone()), Some(r)),
@@ -285,7 +280,7 @@ impl SqlService {
         match oss_query::write(format, plan.plan(), &rows, max) {
             Ok(t) => resp.send(
                 200,
-                if matches!(format, Format::Jdbc) {
+                if matches!(format, Format::Jdbc | Format::Viz) {
                     JSON
                 } else {
                     TEXT
@@ -368,7 +363,7 @@ impl SqlService {
         match oss_query::write(format, &plan, &rows, 1 << 20) {
             Ok(t) => resp.send(
                 200,
-                if matches!(format, Format::Jdbc) {
+                if matches!(format, Format::Jdbc | Format::Viz) {
                     JSON
                 } else {
                     TEXT
@@ -475,7 +470,7 @@ impl SqlService {
         match text {
             Ok(t) => resp.send(
                 200,
-                if matches!(format, Format::Jdbc) {
+                if matches!(format, Format::Jdbc | Format::Viz) {
                     JSON
                 } else {
                     TEXT
