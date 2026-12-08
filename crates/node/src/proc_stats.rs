@@ -33,6 +33,8 @@ pub(crate) struct Sample {
     pub(crate) mem_available: u64,
     pub(crate) swap_total: u64,
     pub(crate) swap_free: u64,
+    /// The process's threads.
+    pub(crate) threads: u64,
 }
 
 /// The CPU counters a percent is taken between.
@@ -85,6 +87,7 @@ impl Sampler {
             mem_available: kib_field(&meminfo, "MemAvailable:"),
             swap_total: kib_field(&meminfo, "SwapTotal:"),
             swap_free: kib_field(&meminfo, "SwapFree:"),
+            threads: count_field(&status, "Threads:"),
         }
     }
 }
@@ -132,6 +135,15 @@ fn percents(before: Ticks, now: Ticks) -> (u64, u64) {
         share(now.process.saturating_sub(before.process)),
         share(now.busy.saturating_sub(before.busy)),
     )
+}
+
+/// A `Name:   12` line of a `/proc` status file, as a count.
+fn count_field(text: &str, name: &str) -> u64 {
+    text.lines()
+        .find_map(|line| line.strip_prefix(name))
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|n| n.parse::<u64>().ok())
+        .unwrap_or(0)
 }
 
 /// A `Name:   1234 kB` line of a `/proc` status file, in bytes.
@@ -210,6 +222,8 @@ mod tests {
         assert_eq!(kib_field(status, "VmRSS:"), 512 * 1024);
         assert_eq!(kib_field(status, "VmSize:"), 2048 * 1024);
         assert_eq!(kib_field(status, "VmSwap:"), 0);
+        assert_eq!(count_field("Name:\tx\nThreads:\t17\n", "Threads:"), 17);
+        assert_eq!(count_field(status, "Threads:"), 0);
         let stat = "cpu  10 0 10 70 10 0 0 0 5 5\ncpu0 1 2 3 4 5\n";
         assert_eq!(host_ticks(stat), (20, 100), "guest time counted once");
         assert_eq!(host_ticks("intr 1"), (0, 0));

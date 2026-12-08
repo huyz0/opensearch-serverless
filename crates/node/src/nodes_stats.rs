@@ -75,10 +75,34 @@ const POOL: &str =
 /// A zero collector.
 const COLLECTOR: &str = "{\"collection_count\":0,\"collection_time_in_millis\":0}";
 
-/// The zeros of stock's search, get and write thread pools.
-const THREAD_POOL: &str = "{\"search\":{\"threads\":0,\"queue\":0,\"active\":0,\"rejected\":0,\"largest\":0,\"completed\":0},\
-\"get\":{\"threads\":0,\"queue\":0,\"active\":0,\"rejected\":0,\"largest\":0,\"completed\":0},\
-\"write\":{\"threads\":0,\"queue\":0,\"active\":0,\"rejected\":0,\"largest\":0,\"completed\":0}}";
+/// A thread pool of stock's shape.
+fn pool(
+    out: &mut Vec<u8>,
+    name: &str,
+    (threads, queue, active, completed): (u64, u64, u64, u64),
+) -> std::io::Result<()> {
+    write!(
+        out,
+        "\"{name}\":{{\"threads\":{threads},\"queue\":{queue},\"active\":{active},\"rejected\":0,\"largest\":{threads},\"completed\":{completed}}}"
+    )
+}
+
+/// Stock's search, get and write thread pools. The search pool is the
+/// search gate's counters when one is installed (its slots, searches
+/// waiting and holding a slot, searches admitted); a search is never
+/// rejected, so `rejected` is 0. `get` and `write` have no counters here and
+/// stay zeros.
+fn thread_pool(out: &mut Vec<u8>, gate: Option<super::GateCounts>) -> std::io::Result<()> {
+    let search = gate.map_or((0, 0, 0, 0), |g| (g.slots, g.waiting, g.in_use, g.admitted));
+    out.write_all(b",\"thread_pool\":{")?;
+    pool(out, "search", search)?;
+    out.push(b',');
+    pool(out, "get", (0, 0, 0, 0))?;
+    out.push(b',');
+    pool(out, "write", (0, 0, 0, 0))?;
+    out.push(b'}');
+    Ok(())
+}
 
 /// The zeros of stock's `fs`, `transport` and `http` sections.
 const FS: &str = "{\"total\":{\"total_in_bytes\":0,\"free_in_bytes\":0,\"available_in_bytes\":0}}";
@@ -243,15 +267,16 @@ impl NodesService {
                 ",\"jvm\":{{\"timestamp\":{now},\"uptime_in_millis\":{uptime},\"mem\":{{\"heap_used_in_bytes\":{r},\
                  \"heap_used_percent\":{p},\"heap_committed_in_bytes\":{r},\"heap_max_in_bytes\":{m},\
                  \"non_heap_used_in_bytes\":0,\"non_heap_committed_in_bytes\":0,\"pools\":{{\"young\":{POOL},\
-                 \"old\":{POOL},\"survivor\":{POOL}}}}},\"threads\":{{\"count\":0,\"peak_count\":0}},\
+                 \"old\":{POOL},\"survivor\":{POOL}}}}},\"threads\":{{\"count\":{t},\"peak_count\":{t}}},\
                  \"gc\":{{\"collectors\":{{\"young\":{COLLECTOR},\"old\":{COLLECTOR}}}}}}}",
                 r = s.resident,
                 m = s.mem_total,
                 p = percent(s.resident, s.mem_total),
+                t = s.threads,
             )?;
         }
         if wants.has("thread_pool") {
-            write!(out, ",\"thread_pool\":{THREAD_POOL}")?;
+            thread_pool(out, self.search_slots.as_ref().and_then(|f| f()))?;
         }
         if wants.has("fs") {
             write!(out, ",\"fs\":{FS}")?;
@@ -406,7 +431,8 @@ pub(super) fn routes(router: Router, service: &Arc<NodesService>) -> Result<Rout
 
 #[cfg(test)]
 mod page_cache_tests {
-    use super::write_page_cache;
+    use super::{thread_pool, write_page_cache};
+    use crate::nodes_route::GateCounts;
     use lucene_store::page_cache::{PageCache, PageCacheConfig};
 
     // docs/specs/page-cache-file-limits AC-4
@@ -434,5 +460,33 @@ mod page_cache_tests {
             section["demand_paging_available"],
             lucene_store::page_cache::demand_paging_available()
         );
+    }
+
+    // docs/specs/node-stats AC-7
+    #[test]
+    fn the_search_pool_is_the_search_gates_counters_and_the_others_stay_zeros() {
+        let draw = |gate| {
+            let mut out = b"{\"x\":0".to_vec();
+            thread_pool(&mut out, gate).expect("written");
+            out.push(b'}');
+            serde_json::from_slice::<serde_json::Value>(&out).expect("JSON")["thread_pool"].clone()
+        };
+        let gate = GateCounts {
+            slots: 8,
+            in_use: 3,
+            waiting: 2,
+            admitted: 41,
+        };
+        let pools = draw(Some(gate));
+        let search = &pools["search"];
+        assert_eq!(search["threads"], 8);
+        assert_eq!(search["largest"], 8);
+        assert_eq!(search["active"], 3);
+        assert_eq!(search["queue"], 2);
+        assert_eq!(search["completed"], 41);
+        assert_eq!(search["rejected"], 0, "a search is never rejected");
+        assert_eq!(pools["write"]["completed"], 0);
+        assert_eq!(pools["get"]["threads"], 0);
+        assert_eq!(draw(None)["search"]["threads"], 0, "no gate installed");
     }
 }

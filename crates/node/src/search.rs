@@ -169,6 +169,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
     }
 
+    /// What the search gate has done so far; none when no gate is installed.
+    #[must_use]
+    pub fn search_slots_report(&self) -> Option<crate::search_slots::Report> {
+        self.slots.get().map(|gated| gated.gate().report())
+    }
+
     /// Installs the search gate. False when one is installed already.
     pub fn set_search_slots(&self, slots: crate::search_slots::Gated) -> bool {
         self.slots.set(slots).is_ok()

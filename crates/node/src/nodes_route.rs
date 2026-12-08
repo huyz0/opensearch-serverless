@@ -26,9 +26,12 @@ pub(crate) mod roles;
 use roles::{abbreviations, shown_roles};
 
 pub(crate) mod dangling;
+mod gate;
 mod path;
 #[path = "nodes_stats.rs"]
 mod stats;
+
+pub use gate::{GateCounts, SlotsReport};
 use path::split;
 
 fn membership_unavailable() -> RestError {
@@ -128,6 +131,9 @@ pub struct NodesService {
     /// The page cache the node's searches read through, whose counters
     /// `GET /_nodes/stats` reports under `page_cache`.
     page_cache: Option<Arc<lucene_store::page_cache::PageCache>>,
+    /// What the search gate has done, for `thread_pool.search`; none until
+    /// a gate is installed.
+    search_slots: Option<SlotsReport>,
 }
 
 impl NodesService {
@@ -147,6 +153,7 @@ impl NodesService {
             sampler: crate::proc_stats::Sampler::default(),
             started: std::time::Instant::now(),
             page_cache: None,
+            search_slots: None,
         }
     }
 
@@ -154,6 +161,13 @@ impl NodesService {
     #[must_use]
     pub fn with_page_cache(mut self, cache: Arc<lucene_store::page_cache::PageCache>) -> Self {
         self.page_cache = Some(cache);
+        self
+    }
+
+    /// Draws `thread_pool.search` from what `slots` reports.
+    #[must_use]
+    pub fn with_search_slots(mut self, slots: SlotsReport) -> Self {
+        self.search_slots = Some(slots);
         self
     }
 
