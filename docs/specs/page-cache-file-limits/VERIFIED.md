@@ -10,3 +10,4 @@ Run on 2026-12-07 (Linux cloud container) with `cargo test -p oss-node --all-fea
 - AC-5: `a_heap_bound_under_the_floor_is_named_in_a_warning` and `the_page_cache_limits_come_from_the_register_and_their_variables_are_ignored_and_named` in crates/node/src/boot/persisted_tests.rs, and `the_nodes_settings_form_a_valid_registry`
 
 NOT-RUN: `scripts/gate.sh`, coverage, mutants; the new tests were not seen red before the code. Default-feature clippy of oss-node has dead-code errors in plugin_gates and cluster_plugin_keys that predate this change.
+- AC-7: `the_inflight_bound_is_raised_to_one_request_and_held_under_the_page_cache_pool` and `the_file_limits_reach_the_page_cache_and_default_to_the_engines` in `crates/node/src/page_cache_disk.rs`. Seen failing first (the field did not exist). Not measured: latency or heap at other values.

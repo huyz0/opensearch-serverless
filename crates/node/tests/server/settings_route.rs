@@ -119,6 +119,10 @@ fn a_refused_update_changes_nothing() {
         (r#"{"index.max_result_window":10001}"#, 400),
         (r#"{"index.max_result_window":0}"#, 400),
         (r#"{"index.max_result_window":"x"}"#, 400),
+        // docs/specs/index-mapping-limits AC-5: static, as the other create-only settings.
+        (r#"{"index.mapping.total_fields.limit":5}"#, 501),
+        (r#"{"index.mapping.depth.limit":5}"#, 501),
+        (r#"{"index.mapping.nested_fields.limit":5}"#, 501),
         ("", 400),
     ] {
         let reply = call(&r, "PUT", "/a/_settings", Some(body));

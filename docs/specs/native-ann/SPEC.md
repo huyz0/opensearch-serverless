@@ -1,17 +1,20 @@
 # Native ANN formats
 
-Expose the pinned lucene-rust segment-trained IVF and disk HNSW codecs through explicit `extended` mappings. The first contract covers float L2 vectors and plain top-k. The existing methods and defaults retain their current behavior.
+Expose the pinned lucene-rust segment-trained IVF and disk HNSW codecs through explicit `extended` mappings. The contract covers float vectors in `l2`, `cosinesimil` and `innerproduct`, and top-k with an optional `filter`. The existing methods and defaults retain their current behavior.
 
 ## Acceptance criteria
 
 - AC-1: Create, write, reopen and search fields using `engine: extended` with `name: ivf` or `name: disk_hnsw`. Persist the selected method and route it to the named native codec.
-- AC-2: Refuse unsupported methods, encodings, metrics, tuning, and query shapes before executing native search. An enabled `rescore` is refused. Explicit `rescore: false` has the semantics of a plain top-k query. Keep existing Lucene and Faiss behavior.
+- AC-2: Refuse unsupported methods, encodings, metrics, tuning, and query shapes before executing native search. `rescore` (`false`, `true` or `{oversample_factor}`) is accepted and answers a plain top-k query: both formats score every returned hit from the full-precision vector, so there is nothing to rescore and `oversample_factor` changes nothing. Radial queries (`min_score`, `max_distance`) stay refused: the engine's radial search never uses the native index (a full scan of the raw vectors for `ivf`, the stock graph for `disk_hnsw`), so its cost scales with documents. Keep existing Lucene and Faiss behavior.
 - AC-3: Measure actual metered requests and transferred bytes for synchronous reindex, target refresh, and the first and repeated top-k query on a restarted node. Report the existing Lucene HNSW baseline for the same workload.
 - AC-4: Keep segment files in the existing immutable segment blob. Neither format becomes the default. Publish observed costs and host limitations before claiming an S3 advantage.
 - AC-5: Under a page-cache budget smaller than the vector files, Disk HNSW completes traversal from locally backed inputs. Its S3 request count scales with transferred ranges and segment count. Increasing the number of graph rounds adds no S3 requests once its inputs have been staged. A lexical-only cold query reads no additional ANN payloads.
 - AC-6: Reserve the reader's decoded metadata, traversal scratch and the writer's flush scratch before allocating them. Exercise peak retained and temporary memory in tests for search, reindex and merge.
+- AC-7: `ivf` and `disk_hnsw` fields accept `space_type` `l2`, `cosinesimil` and `innerproduct` and return the ids and scores a Lucene HNSW field of the same space returns.
+- AC-8: A `knn` `filter` over an `ivf` or `disk_hnsw` field returns the nearest documents that match it, as a Lucene HNSW field does, an empty match included. The filter is an ordinary query and adds no S3 request.
+- AC-9: `rescore: true` and `{oversample_factor}` over an `ivf` or `disk_hnsw` field return the ids and scores a Lucene HNSW field returns for the same query; `min_score` and `max_distance` are refused with `extended k-NN serves plain top-k only`.
 
-Disk HNSW searches require Unix readers with `OSS_DISK_HNSW_SPILL_BYTES` set to a positive finite quota and a configured page-cache disk tier. The quota is shared across open shards on a node and is additional to `OSS_PAGE_CACHE_BYTES`. The first Disk HNSW query for a segment reserves space for the code and node files together before fetching either payload. The space is released when the segment's reader closes.
+Disk HNSW searches require Unix readers with the cluster setting `serverless.page_cache.disk_hnsw_spill_bytes` (read at node start) set to a positive finite quota and a configured page-cache disk tier. The quota is shared across open shards on a node and is additional to `OSS_PAGE_CACHE_BYTES`. The first Disk HNSW query for a segment reserves space for the code and node files together before fetching either payload. The space is released when the segment's reader closes.
 
 The open-index budget charges Disk HNSW's decoded `.dhm` arrays and IVF's decoded `.ivm` router and `.ivv` slot table before opening the shard. The charges use the published file lengths and the smallest IVF field dimension available in the mapping. The reservation stays with the shard while its lazy readers can hold the arrays.
 

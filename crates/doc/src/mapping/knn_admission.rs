@@ -68,6 +68,7 @@ impl Mapping {
                 mapping: self,
                 reserve,
             }),
+            self.limits,
         )
     }
 

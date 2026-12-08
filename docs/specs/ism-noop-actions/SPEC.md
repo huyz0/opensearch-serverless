@@ -11,3 +11,5 @@
 ## Switch
 
 `serverless.ism.actions.accept_noop`, default `true`: no measured downside (answers unchanged, nothing stored or requested), as `serverless.indices.replicas.accept`. Existing refusal tests pin the off mode, new tests the on mode.
+
+- AC-4: `allocation` is accepted and skipped the same way (stock 3.10.0 recorded): `require`, `include` and `exclude` objects, at least one not empty, and a boolean `wait_for`; an empty body, `wait_for` alone, a non-boolean `wait_for` and an unknown key are 400 with stock's messages. There is no node placement here to change, so skipping changes no answer.

@@ -33,6 +33,7 @@ mod knn_faiss;
 mod knn_origin;
 mod knn_quantization;
 mod knn_template_compare;
+pub mod limits;
 mod merge;
 mod nested;
 mod numbers;
@@ -52,6 +53,7 @@ pub use error::{JAVA_PARSE, MappingError, UNSUPPORTED};
 pub use field::Leaf;
 pub use intern::{MappingInterner, TextInterner};
 pub use join::relations_of;
+pub use limits::Limits;
 pub use numbers::{Num, NumType, java_parse_double};
 pub use object::{Dynamic, Mapper, Object};
 pub use options::ParseOptions;
@@ -79,6 +81,8 @@ pub const NESTED_FIELDS_LIMIT: usize = 100;
 /// A parsed mapping.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mapping {
+    /// The limits a merge into this mapping, and a document parsed against it, keep.
+    limits: Limits,
     root: Object,
     /// `_routing.required`, when the mapping sets it.
     routing_required: Option<bool>,
@@ -95,6 +99,7 @@ pub struct Mapping {
 impl Default for Mapping {
     fn default() -> Self {
         Self {
+            limits: Limits::default(),
             root: Object::new(),
             routing_required: None,
             date_detection: None,
@@ -127,7 +132,7 @@ impl Mapping {
     ///
     /// As [`Mapping::parse`].
     pub fn parse_with(text: &[u8], options: ParseOptions) -> Result<Self, MappingError> {
-        Self::parse_inner(text, options, false, false, None)
+        Self::parse_inner(text, options, false, false, None, Limits::default())
     }
 
     /// As [`Mapping::parse_with`], for an index that pins analyzers (ADR
@@ -138,7 +143,7 @@ impl Mapping {
     ///
     /// As [`Mapping::parse`].
     pub fn parse_pinned(text: &[u8], options: ParseOptions) -> Result<Self, MappingError> {
-        Self::parse_inner(text, options, true, false, None)
+        Self::parse_inner(text, options, true, false, None, Limits::default())
     }
 
     /// A pinned analyzer name is accepted only by a caller whose index pins
@@ -235,7 +240,14 @@ impl Mapping {
     pub fn from_descriptor(text: Option<&str>) -> Result<Self, MappingError> {
         match text {
             None => Ok(Mapping::default()),
-            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, false, true, None),
+            Some(t) => Self::parse_inner(
+                t.as_bytes(),
+                ParseOptions::STORED,
+                false,
+                true,
+                None,
+                Limits::default(),
+            ),
         }
     }
 
@@ -249,7 +261,14 @@ impl Mapping {
     pub fn from_descriptor_pinned(text: Option<&str>) -> Result<Self, MappingError> {
         match text {
             None => Ok(Mapping::default()),
-            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, true, true, None),
+            Some(t) => Self::parse_inner(
+                t.as_bytes(),
+                ParseOptions::STORED,
+                true,
+                true,
+                None,
+                Limits::default(),
+            ),
         }
     }
 
@@ -292,6 +311,15 @@ impl Mapping {
     /// Changes to a native ANN index mapping require a new index so the
     /// accepted WAL records can still be parsed under the same mapping.
     pub fn merge(&self, update: &Mapping) -> Result<Mapping, MappingError> {
+        self.merge_with(update, self.limits)
+    }
+
+    /// As [`Mapping::merge`], keeping `limits` instead of this mapping's own.
+    ///
+    /// # Errors
+    ///
+    /// As [`Mapping::merge`].
+    pub fn merge_with(&self, update: &Mapping, limits: Limits) -> Result<Mapping, MappingError> {
         let root = self.root.merge(&update.root, "")?;
         let routing_required = match (self.routing_required, update.routing_required) {
             (current, None) => current,
@@ -305,6 +333,7 @@ impl Mapping {
             }
         };
         let merged = Mapping {
+            limits,
             root,
             routing_required,
             date_detection: update.date_detection.or(self.date_detection),
@@ -450,42 +479,5 @@ impl Mapping {
             }
         });
         count
-    }
-
-    fn check_limits(&self) -> Result<(), MappingError> {
-        let mut count = 0usize;
-        let mut too_deep: Option<String> = None;
-        self.root.walk("", &mut |name, mapper| {
-            count = count.saturating_add(1);
-            match mapper {
-                Mapper::Leaf(leaf) => count = count.saturating_add(leaf.multi_fields().len()),
-                Mapper::Object(_) => {
-                    let depth = name.matches('.').count().saturating_add(2);
-                    if depth > DEPTH_LIMIT && too_deep.is_none() {
-                        // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                        too_deep = Some(name.to_owned());
-                    }
-                }
-            }
-        });
-        if count > TOTAL_FIELDS_LIMIT {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            return Err(MappingError::illegal_argument(&format!(
-                "Limit of total fields [{TOTAL_FIELDS_LIMIT}] has been exceeded"
-            )));
-        }
-        if self.nested_paths().len() > NESTED_FIELDS_LIMIT {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            return Err(MappingError::illegal_argument(&format!(
-                "Limit of nested fields [{NESTED_FIELDS_LIMIT}] has been exceeded"
-            )));
-        }
-        if let Some(path) = too_deep {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            return Err(MappingError::illegal_argument(&format!(
-                "Limit of mapping depth [{DEPTH_LIMIT}] has been exceeded due to object field [{path}]"
-            )));
-        }
-        Ok(())
     }
 }

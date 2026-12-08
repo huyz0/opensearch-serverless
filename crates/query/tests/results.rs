@@ -5,7 +5,7 @@ mod common;
 
 use common::mapping;
 use oss_query::{Format, Limits, Statement, parse, plan, rows, write};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn planned(sql: &str) -> oss_query::Plan {
     let Statement::Select(sel) = parse(sql, &Limits::default()).unwrap() else {
@@ -60,10 +60,15 @@ fn csv_quotes_and_neutralises_formulas_and_raw_is_pipe_separated() {
     let csv = write(Format::Csv, &p, &r, 1 << 20).unwrap();
     assert_eq!(
         csv,
-        "firstname,age,employer.name\nAmber,32,Pyrami\n\"Hattie, Jr\",,\"'=SUM(1)\"\n"
+        "firstname,age,employer.name\nAmber,32,Pyrami\n\"Hattie, Jr\",,'=SUM(1)\n"
     );
     let raw = write(Format::Raw, &p, &r, 1 << 20).unwrap();
-    assert_eq!(raw, "Amber|32|Pyrami\nHattie, Jr||=SUM(1)\n");
+    assert_eq!(
+        raw,
+        "firstname|age|employer.name\nAmber|32|Pyrami\nHattie, Jr||=SUM(1)\n"
+    );
+    let plain = write(Format::CsvUnsanitized, &p, &r, 1 << 20).unwrap();
+    assert!(plain.ends_with(",,=SUM(1)\n"), "{plain}");
 }
 
 #[test]
@@ -148,4 +153,45 @@ fn show_and_describe_parse_with_their_patterns() {
     assert!(
         matches!(parse("DESCRIBE TABLES LIKE accounts COLUMNS LIKE 'a%'", &Limits::default()).unwrap(), Statement::DescribeTables { pattern, columns } if pattern == "accounts" && columns.as_deref() == Some("a%"))
     );
+}
+
+// docs/specs/sql-formats AC-1
+#[test]
+fn text_formats_print_maps_and_lists_as_java_does_and_quote_what_they_must() {
+    let p = planned("SELECT firstname, age, city FROM accounts");
+    let rows = vec![
+        vec![
+            json!({"zip": "111", "n": [1, null, "a"]}),
+            json!(-1),
+            json!("a|b"),
+        ],
+        vec![json!("say \"hi\", ok"), json!(0.0), json!("x,y")],
+    ];
+    let csv = write(Format::Csv, &p, &rows, 1 << 20).unwrap();
+    assert_eq!(
+        csv,
+        "firstname,age,city\n\"{n=[1, null, a], zip=111}\",'-1,a|b\n\"say \"\"hi\"\", ok\",0.0,\"x,y\"\n"
+    );
+    let raw = write(Format::Raw, &p, &rows, 1 << 20).unwrap();
+    assert_eq!(
+        raw,
+        "firstname|age|city\n{n=[1, null, a], zip=111}|-1|\"a|b\"\n\"say \"\"hi\"\", ok\"|0.0|x,y\n"
+    );
+}
+
+// docs/specs/sql-formats AC-4
+#[test]
+fn viz_lists_each_column_and_its_type() {
+    let p = planned("SELECT firstname, age FROM accounts");
+    let rows = vec![vec![json!("a\"b"), json!(1)], vec![json!("c"), Value::Null]];
+    let out = write(Format::Viz, &p, &rows, 1 << 20).unwrap();
+    assert_eq!(
+        out,
+        "{\"data\":{\"firstname\":[\"a\\\"b\",\"c\"],\"age\":[1,null]},\"metadata\":{\"fields\":[{\"name\":\"firstname\",\"type\":\"text\"},{\"name\":\"age\",\"type\":\"long\"}]},\"size\":2,\"status\":200}"
+    );
+    let none = write(Format::Viz, &p, &[], 1 << 20).unwrap();
+    assert!(
+        none.starts_with("{\"data\":{\"firstname\":[],\"age\":[]}") && none.contains("\"size\":0")
+    );
+    assert_eq!(write(Format::Viz, &p, &rows, 8).unwrap_err().status(), 429);
 }

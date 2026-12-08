@@ -30,7 +30,7 @@ pub use percolator::{
 pub(crate) use preview::hash_order;
 pub use values::{FieldValue, parse_date};
 
-use crate::mapping::{Mapping, MappingError, Object};
+use crate::mapping::{Limits, Mapping, MappingError, Object};
 
 /// A nested object read as a document of its own.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +96,25 @@ pub fn parse_replayed_with_knn(
     parse_with(parser, mapping, index_knn)
 }
 
+/// As [`parse_replayed_with_knn`], for a caller that does not know the
+/// index's mapping limits (the reader's overlay): the writer admitted this
+/// document under them, so none is checked.
+///
+/// # Errors
+///
+/// As [`parse`], except a limit.
+pub fn parse_admitted_with_knn(
+    mapping: &Mapping,
+    id: &str,
+    source: &[u8],
+    index_knn: bool,
+) -> Result<ParsedDocument, MappingError> {
+    let mut parser = walk::Parser::new(mapping, id, source);
+    parser.percolator = PercolatorPolicy::Trusted;
+    parser.limits = Limits::UNBOUNDED;
+    parse_with(parser, mapping, index_knn)
+}
+
 /// As [`parse`], for a document written with `routing`, which a child of a
 /// `join` field must have: the writer's parse. The reader's overlay reads
 /// documents the writer accepted with [`parse`].
@@ -155,6 +174,7 @@ fn parse_with(
     mapping: &Mapping,
     index_knn: bool,
 ) -> Result<ParsedDocument, MappingError> {
+    let limits = parser.limits;
     parser.document().map_err(wrap)?;
     let (mut doc, update, conflict) = parser.finish();
     if let Some(e) = conflict {
@@ -166,7 +186,7 @@ fn parse_with(
         if !index_knn {
             crate::mapping::knn_exact::apply(delta.root_mut(), Some(mapping.root()))?;
         }
-        doc.grown = Some(mapping.merge(&delta)?);
+        doc.grown = Some(mapping.merge_with(&delta, limits)?);
         doc.update = Some(delta);
     }
     Ok(doc)

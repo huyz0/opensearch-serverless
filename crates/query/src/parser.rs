@@ -230,13 +230,16 @@ impl Parser {
         self.expect_word("from")?;
         let from = self.table()?;
         let alias = self.alias()?;
-        if self.is_sym(",") {
-            return Err(Error::unsupported(
-                "selecting from several tables (a join) is not supported",
-            ));
-        }
+        let from = if self.is_sym(",") {
+            self.more_tables(from, alias.is_some())?
+        } else {
+            vec![from]
+        };
         if self.is_word("join") || self.is_word("inner") || self.is_word("left") {
-            return self.sql_join(items, (from, alias));
+            let [only] = <[String; 1]>::try_from(from).map_err(|_| {
+                Error::unsupported("a JOIN after several tables in FROM is not supported")
+            })?;
+            return self.sql_join(items, (only, alias));
         }
         for stop in ["join", "inner", "left", "right", "cross", "full", "union"] {
             if self.is_word(stop) {
@@ -249,7 +252,7 @@ impl Parser {
         let mut sel = Select {
             dialect: Dialect::Sql,
             items,
-            from: vec![from],
+            from,
             filter: None,
             distinct,
             group: Vec::new(),
@@ -329,7 +332,7 @@ impl Parser {
         self.fail()
     }
 
-    fn table(&mut self) -> Result<String, Error> {
+    pub(crate) fn table(&mut self) -> Result<String, Error> {
         match self.peek().cloned() {
             Some(Kind::Word(w) | Kind::Quoted(w)) => {
                 self.bump();
@@ -347,7 +350,7 @@ impl Parser {
         }
     }
 
-    fn alias(&mut self) -> Result<Option<String>, Error> {
+    pub(crate) fn alias(&mut self) -> Result<Option<String>, Error> {
         if self.eat_word("as") {
             return match self.peek().cloned() {
                 Some(Kind::Word(w) | Kind::Quoted(w)) => {

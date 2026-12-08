@@ -82,6 +82,7 @@ mod boot_lease_load;
 mod boot_limit;
 #[cfg(feature = "writer")]
 mod boot_log_window;
+mod boot_mapping_limits;
 mod boot_mapping_meta;
 mod boot_ml_containers;
 mod boot_ml_memory;
@@ -313,7 +314,9 @@ mod snapshot_route;
 mod snapshot_take;
 mod snapshot_take_size;
 mod sql_cursor;
+mod sql_formats;
 mod sql_join;
+mod sql_multi_index;
 mod sql_names;
 mod sql_settings;
 mod sql_window;

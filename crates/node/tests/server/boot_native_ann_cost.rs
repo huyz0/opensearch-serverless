@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 
 use crate::support;
 
+#[path = "boot_native_ann_cost/spaces_filters.rs"]
+mod spaces_filters;
 #[path = "boot_native_ann_cost/wal_mapping.rs"]
 mod wal_mapping;
 
@@ -123,7 +125,7 @@ fn publish_directly(node: &Node) {
 }
 
 #[test]
-fn native_ann_refuses_enabled_rescore() {
+fn native_ann_accepts_rescore_and_answers_exactly() {
     let server = S3Server::start(
         Arc::new(Emulator::new(1 << 24, 19)),
         "ann",
@@ -141,7 +143,11 @@ fn native_ann_refuses_enabled_rescore() {
         Some(document.as_bytes()),
     );
     assert_eq!(reply.status, 201, "{}", reply.text());
-    for (rescore, status) in [(json!(false), 200), (json!(true), 400), (json!({}), 400)] {
+    for (rescore, status) in [
+        (json!(false), 200),
+        (json!(true), 200),
+        (json!({"oversample_factor": 2.0}), 200),
+    ] {
         let query = json!({"query": {"knn": {"v": {
             "vector": vector(19), "k": 1, "rescore": rescore
         }}}})
@@ -153,14 +159,6 @@ fn native_ann_refuses_enabled_rescore() {
             Some(query.as_bytes()),
         );
         assert_eq!(reply.status, status, "{}", reply.text());
-        if status == 400 {
-            assert!(reply.text().contains("query_shard_exception"));
-            assert!(
-                reply
-                    .text()
-                    .contains("extended k-NN serves plain top-k only")
-            );
-        }
     }
 }
 
@@ -196,7 +194,7 @@ fn disk_hnsw_search_requires_a_local_quota_on_the_reader() {
     assert!(
         reply
             .text()
-            .contains("Disk HNSW search requires OSS_DISK_HNSW_SPILL_BYTES")
+            .contains("Disk HNSW search requires serverless.page_cache.disk_hnsw_spill_bytes")
     );
     #[cfg(unix)]
     {

@@ -41,11 +41,22 @@ pub(crate) const MAX_RESULT_WINDOW: &str = "index.max_result_window";
 /// memory, so the node bounds the window (the reader's `MAX_RESULT_WINDOW`).
 pub(crate) const WINDOW_CEILING: u32 = 10_000;
 
+/// `index.mapping.total_fields.limit`, `index.mapping.depth.limit` and
+/// `index.mapping.nested_fields.limit`: read when a shard opens and when a
+/// mapping is created, updated or grown; final once the index exists.
+pub(crate) use oss_doc::mapping::limits::{
+    DEPTH_KEY as DEPTH_LIMIT, NESTED_FIELDS_KEY as NESTED_FIELDS_LIMIT,
+    TOTAL_FIELDS_KEY as TOTAL_FIELDS_LIMIT,
+};
+
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 11] = [
+const READ: [&str; 14] = [
     MAX_RESULT_WINDOW,
+    TOTAL_FIELDS_LIMIT,
+    DEPTH_LIMIT,
+    NESTED_FIELDS_LIMIT,
     KNN,
     KNN_EF_SEARCH,
     PERCOLATOR_UNMAPPED_AS_TEXT,
@@ -84,6 +95,9 @@ pub(crate) fn is_static(key: &str) -> bool {
         KNN | PARTITION_SIZE
             | ROUTING_SHARDS
             | PERCOLATOR_UNMAPPED_AS_TEXT
+            | TOTAL_FIELDS_LIMIT
+            | DEPTH_LIMIT
+            | NESTED_FIELDS_LIMIT
             | "index.codec"
             | "index.queries.cache.enabled"
             | "index.shard.check_on_startup"
@@ -206,6 +220,9 @@ pub(crate) fn checked(
                 }
             }
             MAX_RESULT_WINDOW => window_value(value).map_err(bad)?,
+            TOTAL_FIELDS_LIMIT | DEPTH_LIMIT | NESTED_FIELDS_LIMIT => {
+                mapping_limit(key, value).map_err(bad)?;
+            }
             DEFAULT_PIPELINE | FINAL_PIPELINE => {
                 if !pipelines {
                     return Err(refuse(
@@ -260,6 +277,48 @@ pub(crate) fn window_value(value: &str) -> Result<(), String> {
             value.trim()
         )),
     }
+}
+
+/// Whether `value` is a mapping limit the node holds: a whole number from
+/// the setting's least (0, or 1 for the depth) to its ceiling, which bounds
+/// what a mapping and a document's parse may take.
+fn mapping_limit(key: &str, value: &str) -> Result<(), String> {
+    use oss_doc::mapping::limits::{DEPTH_CEILING, NESTED_FIELDS_CEILING, TOTAL_FIELDS_CEILING};
+    let (min, max) = match key {
+        DEPTH_LIMIT => (1, DEPTH_CEILING),
+        NESTED_FIELDS_LIMIT => (0, NESTED_FIELDS_CEILING),
+        _ => (0, TOTAL_FIELDS_CEILING),
+    };
+    match value.parse::<i64>() {
+        Ok(v) if usize::try_from(v).is_ok_and(|v| (min..=max).contains(&v)) => Ok(()),
+        // ALLOC: error path; one message.
+        Ok(v) if v > 0 => Err(format!(
+            "[{key}] of [{v}] is above the most this node holds, [{max}]"
+        )),
+        // ALLOC: error path; one message.
+        _ => Err(format!(
+            "failed to parse value [{value}] for setting [{key}], must be >= {min}"
+        )),
+    }
+}
+
+/// The mapping limits of a create's checked settings.
+pub(crate) fn limits_of(read: &[(String, String)]) -> oss_doc::mapping::Limits {
+    // ALLOC: one object of at most three members, a create.
+    let mut json = String::from("{");
+    for (key, value) in read {
+        if matches!(
+            key.as_str(),
+            TOTAL_FIELDS_LIMIT | DEPTH_LIMIT | NESTED_FIELDS_LIMIT
+        ) {
+            if json.len() > 1 {
+                json.push(',');
+            }
+            json.push_str(&format!("\"{key}\":\"{value}\""));
+        }
+    }
+    json.push('}');
+    oss_doc::mapping::Limits::of_settings(json.as_bytes())
 }
 
 /// The value of `index.knn`: `true` or `false`.

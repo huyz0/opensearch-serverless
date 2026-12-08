@@ -57,6 +57,19 @@ pub(crate) fn build(
     if limits.spill_bytes != 0 {
         settings.spill_budget = limits.spill_bytes;
     }
+    if limits.max_inflight_bytes != 0 {
+        // The register is shared and cannot refuse a start: a bound under one
+        // request is raised to it, one over the pool is held to the pool, and
+        // a pool under one request leaves the engine's default.
+        let pool = budget.limit(Pool::PageCache);
+        let bound = usize::try_from(limits.max_inflight_bytes)
+            .unwrap_or(usize::MAX)
+            .max(settings.max_request)
+            .min(pool);
+        if bound >= settings.max_request {
+            settings.max_inflight_bytes = bound;
+        }
+    }
     set_resident_bound(config.resident_page_bytes, budget)?;
     let cache = PageCache::new(settings).map_err(|e| AssembleError::Memory(e.to_string()))?;
     #[cfg(target_os = "linux")]
@@ -116,6 +129,7 @@ mod tests {
         MemoryBudget::new(
             &BudgetConfig::new(1 << 30)
                 .with_pool(Pool::OpenIndexes, open_indexes)
+                .and_then(|c| c.with_pool(Pool::PageCache, 256 << 20))
                 .expect("fits"),
         )
     }
@@ -173,14 +187,17 @@ mod tests {
         assert_eq!(plain.config().heap_budget, engine.heap_budget);
         assert_eq!(plain.config().spill_budget, engine.spill_budget);
         assert!(plain.config().demand_paging);
+        assert_eq!(plain.config().max_inflight_bytes, engine.max_inflight_bytes);
         c.page_cache_limits = crate::assemble_config::FileLimits {
             heap_bytes: 32 << 20,
             spill_bytes: 128 << 20,
             demand_paging: false,
+            max_inflight_bytes: 64 << 20,
         };
         let (set, _held) = build(&c, &b).expect("built");
         assert_eq!(set.config().heap_budget, 32 << 20);
         assert_eq!(set.config().spill_budget, 128 << 20);
+        assert_eq!(set.config().max_inflight_bytes, 64 << 20);
         assert!(!set.config().demand_paging);
     }
 
@@ -195,6 +212,7 @@ mod tests {
             heap_bytes: 300_000,
             spill_bytes: 0,
             demand_paging: false,
+            max_inflight_bytes: 0,
         };
         let (cache, _held) = build(&c, &b).expect("built");
         let d = CachedBlobDirectory::new(InMemoryBlobStore::default(), cache, "idx");
@@ -212,6 +230,34 @@ mod tests {
         assert!(refused.contains("heap budget"), "{refused}");
         drop(first);
         assert!(d.open("_1.doc").is_ok(), "the bound is returned on drop");
+    }
+
+    // docs/specs/page-cache-file-limits AC-7
+    #[test]
+    fn the_inflight_bound_is_raised_to_one_request_and_held_under_the_page_cache_pool() {
+        let pool = budget(1 << 20).limit(Pool::PageCache);
+        let engine = PageCacheConfig::default();
+        for (asked, want) in [
+            (0, engine.max_inflight_bytes),
+            (1, engine.max_request),
+            (u64::MAX, pool),
+        ] {
+            let b = budget(1 << 20);
+            let mut c = Config::new("", "n1", [0; 6]);
+            c.page_cache_limits.max_inflight_bytes = asked;
+            let (cache, _held) = build(&c, &b).expect("built");
+            assert_eq!(cache.config().max_inflight_bytes, want, "asked {asked}");
+        }
+        // A pool under one request cannot honour the floor: the engine default stays.
+        let tiny = oss_mem::MemoryBudget::new(
+            &BudgetConfig::new(1 << 30)
+                .with_pool(Pool::PageCache, 4 << 20)
+                .expect("fits"),
+        );
+        let mut c = Config::new("", "n1", [0; 6]);
+        c.page_cache_limits.max_inflight_bytes = 2 << 20;
+        let (cache, _held) = build(&c, &tiny).expect("built");
+        assert_eq!(cache.config().max_inflight_bytes, engine.max_inflight_bytes);
     }
 
     // AC-1
