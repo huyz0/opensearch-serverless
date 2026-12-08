@@ -290,6 +290,26 @@ pub(crate) fn ad_routes<S: BlobStore + 'static>(
         .map_err(AssembleError::Route)
 }
 
+/// Registers the alerting monitor routes, returning the slot a node's health
+/// source fills for the monitors that read the cluster health.
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub(crate) fn alerting<S: BlobStore + 'static>(
+    router: Router,
+    config: &Config,
+    store: &Arc<dyn BlobStore>,
+    search: &Arc<crate::search::SearchService<S>>,
+) -> Result<(Router, Arc<crate::alerting_route::ClusterHealth>), AssembleError> {
+    let slot = Arc::new(crate::alerting_route::ClusterHealth::new());
+    let router = crate::alerting_route::install(
+        router,
+        store,
+        config,
+        Arc::clone(search) as _,
+        Arc::clone(&slot),
+    )?;
+    Ok((router, slot))
+}
+
 #[cfg(test)]
 mod tests {
     /// `super::register` with the script cache a node would give it.

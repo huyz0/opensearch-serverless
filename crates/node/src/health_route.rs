@@ -175,6 +175,22 @@ impl HealthService {
         }
     }
 
+    /// The health of the whole cluster, as `GET /_cluster/health` answers it
+    /// with no index: no store request, the node count from the membership.
+    pub(crate) fn cluster_body(&self) -> Option<serde_json::Value> {
+        let ask = Ask {
+            indices: Vec::new(),
+            wait_for_status: None,
+            wait_for_nodes: None,
+            per_shard: false,
+        };
+        let health = self.compute(&ask);
+        // ALLOC: the body, a few hundred bytes with no index.
+        let mut out = Vec::new();
+        self.render(&mut out, &health, &ask, true).ok()?;
+        serde_json::from_slice(&out).ok()
+    }
+
     fn compute(&self, ask: &Ask) -> Health {
         // ALLOC: one entry an index asked about.
         let inputs: Vec<(String, IndexInput)> = ask
@@ -448,6 +464,11 @@ impl crate::assemble::Assembled {
                 .with_page_cache(Arc::clone(self.search.page_cache())),
         );
         let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
+        let for_monitors = Arc::clone(&health);
+        // A second node's set is not reached: the slot is set once.
+        let _ = self
+            .cluster_health
+            .set(Box::new(move || for_monitors.cluster_body()));
         self.router = routes(self.router, health)
             .and_then(|r| crate::info_route::routes(r, info))
             .and_then(|r| crate::nodes_route::routes(r, nodes))

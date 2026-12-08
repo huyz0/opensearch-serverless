@@ -4,7 +4,7 @@ Compat gap AL-3: a monitor whose input is `{"uri": {...}}` (a cluster health, st
 
 ## Decision
 
-This node serves a search input and a document-level input only. A `uri` input is refused at create, update and execute by body with 501, naming the reason, instead of running as a broken monitor. Serving `CLUSTER_HEALTH` needs the node's health source inside the alerting service and its scheduler (a seam through the boot wiring); not built: no request cost is spent on a polled cluster API here until that seam exists.
+This node serves a search input and a document-level input only. A `uri` input is refused at create, update and execute by body with 501, naming the reason, instead of running as a broken monitor. Serving `CLUSTER_HEALTH` needs the node's health source inside the alerting service and its scheduler (a seam through the boot wiring, built later for the whole-cluster health); not built: no request cost is spent on a polled cluster API here until that seam exists.
 
 ## Acceptance criteria
 
@@ -14,4 +14,4 @@ This node serves a search input and a document-level input only. A `uri` input i
 
 ## Gaps
 
-- No cluster-metrics monitor runs; stock runs `CLUSTER_HEALTH`, `CLUSTER_STATS`, `CLUSTER_SETTINGS`, `NODES_STATS` and the like.
+- `CLUSTER_HEALTH` with no path parameter is served since spec alerting-cluster-health; no other cluster-metrics monitor runs; stock runs `CLUSTER_HEALTH`, `CLUSTER_STATS`, `CLUSTER_SETTINGS`, `NODES_STATS` and the like.

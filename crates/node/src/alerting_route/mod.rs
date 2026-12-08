@@ -92,7 +92,12 @@ pub struct AlertingService {
     sender: Option<Arc<dyn ActionSender>>,
     matches: Option<Arc<dyn crate::shard_matches::ShardMatches>>,
     history: Option<Arc<dyn oss_ext::doc_sink::DocSink>>,
+    health: Option<Arc<ClusterHealth>>,
 }
+
+/// The cluster health a `CLUSTER_HEALTH` input reads: set once the node's
+/// health source exists, which is after the routes are mounted.
+pub type ClusterHealth = std::sync::OnceLock<Box<dyn Fn() -> Option<Value> + Send + Sync>>;
 
 fn bad(reason: impl Into<String>) -> RestError {
     refuse(400, "illegal_argument_exception", reason)
@@ -162,6 +167,7 @@ impl AlertingService {
             sender: None,
             matches: None,
             history: None,
+            health: None,
         }
     }
 
@@ -176,6 +182,13 @@ impl AlertingService {
     #[must_use]
     pub fn with_sender(mut self, sender: Arc<dyn ActionSender>) -> Self {
         self.sender = Some(sender);
+        self
+    }
+
+    /// Reads a `CLUSTER_HEALTH` input from `slot` once it is set.
+    #[must_use]
+    pub fn with_cluster_health(mut self, slot: Arc<ClusterHealth>) -> Self {
+        self.health = Some(slot);
         self
     }
 

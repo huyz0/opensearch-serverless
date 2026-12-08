@@ -222,14 +222,29 @@ fn normalize_triggers(body: &mut Map<String, Value>) -> Result<(), Refused> {
     Ok(())
 }
 
+/// Whether a `uri` input is the cluster health of the whole cluster, the
+/// one cluster-metrics read this node serves: the API type with no path
+/// parameter (an index name would cost a read of it on every run).
+pub(super) fn is_cluster_health(uri: &Value) -> bool {
+    uri["api_type"] == "CLUSTER_HEALTH"
+        && match &uri["path_params"] {
+            Value::Null => true,
+            Value::String(p) => p.trim().is_empty(),
+            _ => false,
+        }
+}
+
 /// Fills in the inputs: a search's query and composites, a document-level
 /// input's queries.
-fn normalize_inputs(inputs: &mut [Value]) -> Result<(), Refused> {
+fn normalize_inputs(inputs: &mut [Value], serves_uri: bool) -> Result<(), Refused> {
     for input in inputs {
         let Some(input) = input.as_object_mut() else {
             return Err(illegal("an input must be an object"));
         };
-        if input.contains_key("uri") {
+        if input
+            .get("uri")
+            .is_some_and(|u| !serves_uri || !is_cluster_health(u))
+        {
             return Err(Refused {
                 status: 501,
                 reason: URI_REFUSED.to_owned(),
@@ -332,7 +347,7 @@ impl Checked {
         let mut stored = fields.clone();
         normalize_triggers(&mut stored)?;
         if let Some(inputs) = stored.get_mut("inputs").and_then(Value::as_array_mut) {
-            normalize_inputs(inputs)?;
+            normalize_inputs(inputs, kind == "query_level_monitor")?;
         }
         stored.insert("type".to_owned(), json!("monitor"));
         stored.insert("monitor_type".to_owned(), json!(kind));
@@ -362,5 +377,19 @@ impl Checked {
             enabled,
             schedule,
         })
+    }
+}
+
+impl super::AlertingService {
+    /// A `uri` input's answer: the cluster health when it is served and
+    /// the node has a source for it, else the plugin-shaped 501.
+    pub(super) fn uri_input(&self, uri: &Value) -> Result<Value, oss_rest::RestError> {
+        let Some(read) = is_cluster_health(uri)
+            .then(|| self.health.as_ref().and_then(|slot| slot.get()))
+            .flatten()
+        else {
+            return Err(super::alerting(501, URI_REFUSED, None));
+        };
+        read().ok_or_else(|| super::alerting(503, "the cluster health is not available", None))
     }
 }

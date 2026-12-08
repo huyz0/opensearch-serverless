@@ -205,12 +205,14 @@ pub fn install(
     store: &Arc<dyn oss_blob::BlobStore>,
     config: &Config,
     search: Arc<dyn crate::ad_route::WindowSearch>,
+    health: Arc<super::ClusterHealth>,
 ) -> Result<Router, AssembleError> {
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| AssembleError::Store(e.to_string()))?;
     let service = AlertingService::new(store, &config.base)
         .with_descriptors(descriptors, config.pit_buffer_bytes)
-        .with_search(search);
+        .with_search(search)
+        .with_cluster_health(health);
     router
         .mount_for("alerting", |router| routes(router, &Arc::new(service)))
         .map_err(AssembleError::Route)

@@ -978,3 +978,4 @@ src/security_audit/reads/fields.rs	new		the watched fields of one returned docum
 src/security_audit/reads/scan.rs	new		streaming scan of a JSON response for returned documents and their watched fields
 src/security_audit/reads/scan_tests.rs	new		tests of the read scan
 tests/server/boot_security_compliance.rs	new		the compliance write history on a booted node
+tests/server/alerting_cluster_health.rs	new		a CLUSTER_HEALTH input read at run, other cluster metrics refused
