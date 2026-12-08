@@ -31,6 +31,22 @@ impl<T: Target> Bulk<'_, T> {
         }))
     }
 
+    /// Makes the index `name` for an item that named none, when the target lets
+    /// a write do so, and looks it up again; the lookup's answer, which stays
+    /// `None` when nothing was made.
+    pub(super) fn made(
+        &mut self,
+        name: &str,
+    ) -> Result<Option<(IndexInfo, bool)>, (u16, Exception)> {
+        if !self.target.auto_create(name)? {
+            return Ok(None);
+        }
+        if let Some(Ok(None)) = self.indexes.remove(name) {
+            self.indexes_held = self.indexes_held.saturating_sub(name.len());
+        }
+        self.known(name).map_err(|e| (400, e))
+    }
+
     fn remember(&mut self, name: &str, found: &Result<Option<IndexInfo>, Exception>) {
         let held = match found {
             Ok(info) => info.as_ref().map_or(0, IndexInfo::held_bytes),

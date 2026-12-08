@@ -30,6 +30,8 @@ mod assemble_writer;
 #[cfg(feature = "reader")]
 pub mod async_search;
 pub mod async_search_setting;
+#[cfg(feature = "writer")]
+pub mod auto_create;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod boot;
 #[cfg(feature = "writer")]
@@ -83,7 +85,6 @@ pub mod data_stream_route;
 pub mod departed;
 #[cfg(feature = "writer")]
 pub mod descriptor_routes;
-#[cfg(feature = "writer")]
 pub mod doc_route;
 #[cfg(feature = "writer")]
 pub mod drain_gate;

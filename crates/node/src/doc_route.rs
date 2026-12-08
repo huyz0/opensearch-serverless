@@ -53,6 +53,7 @@ pub struct DocService {
     ids: IdLanes,
     ingest: Option<Arc<IngestPipelines>>,
     writes: crate::security_audit::writes::Slot,
+    auto_create: Option<Arc<crate::auto_create::AutoCreate>>,
 }
 
 pub(crate) fn now_millis() -> u64 {
@@ -99,6 +100,7 @@ impl DocService {
             ids: IdLanes::new(address),
             ingest: None,
             writes: crate::security_audit::writes::Slot::default(),
+            auto_create: None,
         }
     }
 
@@ -112,6 +114,14 @@ impl DocService {
 
     /// The same, recording the committed write through the audit log
     /// `writes` holds once security is assembled (docs/adr/0193).
+    #[must_use]
+    pub fn with_auto_create(mut self, auto: Arc<crate::auto_create::AutoCreate>) -> Self {
+        self.auto_create = Some(auto);
+        self
+    }
+
+    /// The same, recording committed items through the audit log `writes`
+    /// holds once security is assembled.
     #[must_use]
     pub fn with_audit(mut self, writes: crate::security_audit::writes::Slot) -> Self {
         self.writes = writes;
@@ -172,7 +182,8 @@ impl DocService {
         let plan = crate::security_audit::writes::Plan::of(&self.writes, req.principal());
         // The document as sent: an ingest pipeline may change what is stored.
         let kept = crate::security_audit::writes::kept(plan.as_ref(), &source);
-        let mut target = RoleTarget::new(&self.role);
+        let auto = self.auto_create.as_ref().and_then(|a| a.for_request(req));
+        let mut target = RoleTarget::new(&self.role).with_auto_create(auto.as_ref());
         let mut ids = self.ids.generator();
         // The index's own default or final pipeline may run whatever the
         // request names, so with pipelines on a write that is not a delete

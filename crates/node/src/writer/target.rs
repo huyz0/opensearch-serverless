@@ -10,12 +10,20 @@ use super::{Failure, WriterRole, fanout};
 /// A bulk request's view of a [`WriterRole`].
 pub struct RoleTarget<'r> {
     role: &'r WriterRole,
+    auto: Option<&'r crate::auto_create::RequestCreate>,
 }
 
 impl<'r> RoleTarget<'r> {
     /// A target over `role`.
     pub fn new(role: &'r WriterRole) -> Self {
-        Self { role }
+        Self { role, auto: None }
+    }
+
+    /// The same, making an index a write names that is not there, as `auto` allows.
+    #[must_use]
+    pub fn with_auto_create(mut self, auto: Option<&'r crate::auto_create::RequestCreate>) -> Self {
+        self.auto = auto;
+        self
     }
 }
 
@@ -26,6 +34,10 @@ impl Target for RoleTarget<'_> {
 
     fn resolve(&mut self, name: &str) -> Result<Option<IndexInfo>, Exception> {
         self.role.routes.resolve(name, Purpose::Write)
+    }
+
+    fn auto_create(&mut self, name: &str) -> Result<bool, (u16, Exception)> {
+        self.auto.map_or(Ok(false), |auto| auto.create(name))
     }
 
     fn owner(&mut self, index: &IndexInfo, shard: u32) -> Owner {

@@ -4,6 +4,7 @@
 use oss_coordinator::indices::create::parse;
 use oss_rest::{Request, RestError};
 
+use super::caller::{Caller, Scratch};
 use super::{IndexService, is_bucket_key, refusal, refuse};
 
 impl IndexService {
@@ -20,12 +21,12 @@ impl IndexService {
         let Some(templates) = &self.templates else {
             return Err(no_stream_template(stream));
         };
-        let (mut marker, mut doc) = self.scratch(req)?;
+        let (mut marker, mut doc) = self.scratch(req.body())?;
         let inherited = templates
             .inherited(stream, &mut marker, &mut doc)
             .map_err(refusal);
         drop((marker, doc));
-        self.unscratch(req);
+        self.unscratch(req.body());
         let inherited = inherited?;
         let Some(inherited) = inherited.filter(|i| i.is_data_stream()) else {
             return Err(no_stream_template(stream));
@@ -47,12 +48,12 @@ impl IndexService {
     ) -> Result<String, RestError> {
         let inherited = match &self.templates {
             Some(templates) => {
-                let (mut marker, mut doc) = self.scratch(req)?;
+                let (mut marker, mut doc) = self.scratch(req.body())?;
                 let found = templates
                     .inherited(stream, &mut marker, &mut doc)
                     .map_err(refusal);
                 drop((marker, doc));
-                self.unscratch(req);
+                self.unscratch(req.body());
                 found?
             }
             None => None,
@@ -77,8 +78,8 @@ impl IndexService {
 
     /// The two scratch buffers a template read uses, reserved from the
     /// request-body pool first.
-    fn scratch(&self, req: &mut Request<'_>) -> Result<(Vec<u8>, Vec<u8>), RestError> {
-        req.body().reserve(self.buffer_bytes.saturating_mul(2))?;
+    fn scratch(&self, sc: &mut dyn Scratch) -> Result<(Vec<u8>, Vec<u8>), RestError> {
+        sc.reserve(self.buffer_bytes.saturating_mul(2))?;
         // ALLOC: two scratch buffers a create, buffer_bytes each, reserved above.
         Ok((vec![0u8; self.buffer_bytes], vec![0u8; self.buffer_bytes]))
     }
@@ -89,20 +90,20 @@ impl IndexService {
     /// for `release`.
     pub(crate) fn template_scratch(
         &self,
-        req: &mut Request<'_>,
+        sc: &mut dyn Scratch,
     ) -> Result<(Vec<u8>, Vec<u8>, usize), RestError> {
         let marker = self.buffer_bytes.min(oss_format::MAX_DOC_SET_MARKER_BYTES);
         let doc = self.buffer_bytes.min(oss_format::MAX_DOC_BYTES);
         let held = marker.saturating_add(doc);
-        req.body().reserve(held)?;
+        sc.reserve(held)?;
         // ALLOC: a marker and a document buffer a create, reserved above.
         Ok((vec![0u8; marker], vec![0u8; doc], held))
     }
 
     /// Gives back what [`Self::scratch`] reserved, once its buffers are
     /// dropped.
-    pub(crate) fn unscratch(&self, req: &mut Request<'_>) {
-        req.body().release(self.buffer_bytes.saturating_mul(2));
+    pub(crate) fn unscratch(&self, sc: &mut dyn Scratch) {
+        sc.release(self.buffer_bytes.saturating_mul(2));
     }
 
     fn stream_index(
@@ -119,7 +120,13 @@ impl IndexService {
         }
         asked.mapping = Some(with_timestamp(asked.mapping.take(), timestamp)?);
         crate::create_settings::refuse_others(&asked.settings, is_bucket_key)?;
-        self.build(req, backing, asked, &[])
+        let identity = req.identity().cloned();
+        self.build(
+            &mut Caller::new(req.body(), identity.as_ref()),
+            backing,
+            asked,
+            &[],
+        )
     }
 }
 

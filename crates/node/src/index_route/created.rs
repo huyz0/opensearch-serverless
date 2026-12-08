@@ -3,14 +3,15 @@
 
 use std::sync::Arc;
 
-use oss_rest::Request;
-
 use super::IndexService;
+use oss_rest::Identity;
 
-/// Called with the request, the index name, its uuid and its creation time
+use super::caller::{Caller, Scratch};
+
+/// Called with the memory to reserve from, the index name, its uuid and its creation time
 /// in milliseconds, after the index was created. It cannot fail the create:
 /// what it could not do it leaves for the feature's own routes.
-pub type Created = Arc<dyn Fn(&mut Request<'_>, &str, &str, i64) + Send + Sync>;
+pub type Created = Arc<dyn Fn(&mut dyn Scratch, &str, &str, i64) + Send + Sync>;
 
 impl IndexService {
     /// Calls `hook` after every create.
@@ -27,18 +28,18 @@ impl IndexService {
         self
     }
 
-    pub(super) fn notify_created(&self, req: &mut Request<'_>, index: &str, uuid: &str) {
+    pub(super) fn notify_created(&self, caller: &mut Caller<'_>, index: &str, uuid: &str) {
         if let Some(bus) = &self.events {
             bus.publish(
                 "index.created",
-                req.principal().unwrap_or_default(),
+                caller.identity.map_or("", Identity::name),
                 index,
                 (self.clock)(),
             );
         }
         if let Some(hook) = &self.created {
             let now = i64::try_from((self.clock)()).unwrap_or(i64::MAX);
-            hook(req, index, uuid, now);
+            hook(&mut *caller.scratch, index, uuid, now);
         }
     }
 }

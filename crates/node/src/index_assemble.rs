@@ -51,9 +51,9 @@ pub(crate) fn index_service(
         let hook = Arc::new(ism).on_create();
         let on = Arc::clone(&config.live.ism);
         // A create attaches a matching policy only while ISM is on.
-        indices = indices.with_created(Arc::new(move |req, index, uuid, created| {
+        indices = indices.with_created(Arc::new(move |scratch, index, uuid, created| {
             if crate::plugin_gates::PluginGates::on(&on) {
-                hook(req, index, uuid, created);
+                hook(scratch, index, uuid, created);
             }
         }));
     }

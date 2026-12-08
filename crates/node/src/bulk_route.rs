@@ -61,6 +61,7 @@ pub struct BulkService {
     ingest: Option<Arc<IngestPipelines>>,
     scripts: Option<Arc<dyn oss_types::stored_scripts::StoredScripts>>,
     writes: crate::security_audit::writes::Slot,
+    auto_create: Option<Arc<crate::auto_create::AutoCreate>>,
 }
 
 /// A request body as a reader: each chunk is copied out whole, so the buffer
@@ -132,7 +133,16 @@ impl BulkService {
             ingest: None,
             scripts: None,
             writes: crate::security_audit::writes::Slot::default(),
+            auto_create: None,
         }
+    }
+
+    /// The same, making an index an item names that is not there, as the
+    /// setting `auto` follows allows.
+    #[must_use]
+    pub fn with_auto_create(mut self, auto: Arc<crate::auto_create::AutoCreate>) -> Self {
+        self.auto_create = Some(auto);
+        self
     }
 
     /// The same, recording committed items through the audit log `writes`
@@ -236,7 +246,8 @@ impl BulkService {
         let chunk = req.body().max_chunk().max(4096);
         // ALLOC: one read buffer a bulk, the body's largest chunk.
         let mut buffer = vec![0u8; chunk];
-        let mut target = RoleTarget::new(&self.role);
+        let auto = self.auto_create.as_ref().and_then(|a| a.for_request(req));
+        let mut target = RoleTarget::new(&self.role).with_auto_create(auto.as_ref());
         // Its own generator: no lock is held while the request waits for
         // its log commit.
         let mut ids = self.ids.generator();

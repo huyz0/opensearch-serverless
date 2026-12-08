@@ -262,10 +262,14 @@ pub fn assemble(
         )
         .with_ingest(ingest.clone())
         .with_scripts(Arc::clone(&script_source) as _)
-        .with_audit(config.write_audit.clone()),
+        .with_audit(config.write_audit.clone())
+        .with_auto_create(Arc::clone(&config.live.auto_create)),
     );
     let docs = DocService::new(Arc::clone(&role), config.address).with_ingest(ingest);
-    let docs = Arc::new(docs.with_audit(config.write_audit.clone()));
+    let docs = Arc::new(
+        docs.with_audit(config.write_audit.clone())
+            .with_auto_create(Arc::clone(&config.live.auto_create)),
+    );
     let router =
         search::routes(Router::new(), Arc::clone(&search)).map_err(AssembleError::Route)?;
     let router = search::knn_api::routes(router.gated(Some(Arc::clone(&config.live.knn))), &search)
@@ -337,6 +341,7 @@ pub fn assemble(
         use crate::index_assemble::{index_service, pin_policy, restore_routes, stream_routes};
         let pins = pin_policy(config, &store, budget, sec)?;
         let indices = index_service(config, &store, &clock, bucket_wiring.as_ref(), pins, &bus)?;
+        config.live.auto_create.bind(Arc::clone(&indices) as _);
         let aliases = crate::index_assemble::alias_service(config, &store, &clock)?;
         let router = crate::alias_route::routes(router, Arc::clone(&aliases))
             .map_err(AssembleError::Route)?;

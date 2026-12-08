@@ -96,3 +96,4 @@ src/security/authz/held.rs	new		the roles a user holds, one possibly inline
 src/security/role_within.rs	new		whether a creator's grants cover a role
 tests/it/security_inline_role.rs	new		inline roles and role coverage
 src/security/compliance.rs	new		the compliance configuration compiled once a load: watched reads and writes, ignore lists, switches; refuses regex patterns and write diffs
+src/auto_create.rs	port	server/src/main/java/org/opensearch/action/support/AutoCreateIndex.java@3.10.0	the action.auto_create_index value: true, false or +/- patterns, first match decides

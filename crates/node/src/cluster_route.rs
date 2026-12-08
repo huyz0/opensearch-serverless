@@ -128,6 +128,7 @@ fn registry_check(
         if value.is_some()
             && !SHELL_KEYS.contains(&key.as_str())
             && !is_remote_store(key)
+            && key != oss_coordinator::auto_create::KEY
             && !admin_only_key(key)
         {
             // ALLOC: one message a key nothing reads, bounded by the body.
