@@ -61,6 +61,12 @@ pub(super) fn perform(
                 "Skipped index_priority: it has no effect on this node [index={index}]"
             )),
         ),
+        "allocation" => (
+            "attempt_allocation",
+            Ok(format!(
+                "Skipped allocation: it has no effect on this node [index={index}]"
+            )),
+        ),
         "notification" => ("attempt_notification", notification(action, index, backend)),
         _ => (
             "",
