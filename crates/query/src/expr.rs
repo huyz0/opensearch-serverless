@@ -273,8 +273,8 @@ fn round(x: &Value, digits: Option<&Value>) -> Value {
     let d = match digits {
         None => 0,
         Some(d) => match d.as_i64() {
-            Some(d) if (-300..=300).contains(&d) => d,
-            _ => return Value::Null,
+            Some(d) => d,
+            None => return Value::Null,
         },
     };
     if let Some(n) = x.as_i64() {
@@ -301,7 +301,10 @@ fn round(x: &Value, digits: Option<&Value>) -> Value {
     let Some(f) = x.as_f64() else {
         return Value::Null;
     };
-    let scale = 10_f64.powi(i32::try_from(d).unwrap_or(0));
+    let Ok(e) = i32::try_from(d) else {
+        return Value::Null;
+    };
+    let scale = 10_f64.powi(e);
     let r = (f * scale).round() / scale;
     if r.is_finite() { json!(r) } else { Value::Null }
 }

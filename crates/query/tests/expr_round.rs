@@ -70,6 +70,10 @@ fn a_text_value_or_a_bad_digit_count_is_null_and_the_call_checks_its_arity() {
     assert_eq!(cell("SELECT round(name) FROM t", &d), Value::Null);
     assert_eq!(cell("SELECT round(balance, 1000) FROM t", &d), Value::Null);
     assert_eq!(cell("SELECT round(balance, name) FROM t", &d), Value::Null);
+    assert_eq!(
+        cell("SELECT round(balance, 3000000000) FROM t", &d),
+        Value::Null
+    );
     for q in ["SELECT round() FROM t", "SELECT round(age, 1, 2) FROM t"] {
         assert!(parse(q, &Limits::default()).is_err(), "{q}");
     }
