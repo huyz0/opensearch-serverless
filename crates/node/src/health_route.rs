@@ -350,12 +350,22 @@ impl crate::assemble::Assembled {
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
         let (role, repair) = (Arc::clone(&self.role), Arc::clone(&self.repair));
+        let search = Arc::clone(&self.search);
         let nodes = Arc::new(
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
                 .with_copies(Box::new(move || {
                     copies_section(
                         role.copy_gates().map(|g| g.stats_json()),
-                        repair.get().map(|r| r.stats().json()),
+                        &[
+                            ("repair", repair.get().map(|r| r.stats().json())),
+                            (
+                                "peer_reads",
+                                search
+                                    .local_copies()
+                                    .and_then(|c| c.peer_stats())
+                                    .map(|s| s.json()),
+                            ),
+                        ],
                     )
                 })),
         );
@@ -371,23 +381,39 @@ impl crate::assemble::Assembled {
 }
 
 /// The `serverless_copies` stats section: the publish gates' object, with
-/// the repair's under `repair` (docs/specs/ebs-repair AC-6).
+/// each of `parts` that is there under its name: the repair's under
+/// `repair` (docs/specs/ebs-repair AC-6), the peer copies' under
+/// `peer_reads` (docs/specs/ebs-peer-reads AC-7).
 #[cfg(feature = "reader")]
-fn copies_section(gates: Option<String>, repair: Option<String>) -> Option<String> {
-    let Some(repair) = repair else {
+fn copies_section(gates: Option<String>, parts: &[(&str, Option<String>)]) -> Option<String> {
+    let mut there = parts
+        .iter()
+        .filter_map(|(name, part)| part.as_deref().map(|p| (*name, p)))
+        .peekable();
+    if there.peek().is_none() {
         return gates;
-    };
+    }
     // The gates' object without its last brace, unless it is empty.
     let open = gates
         .as_deref()
         .and_then(|g| g.trim_end().strip_suffix('}'))
         .filter(|g| g.trim_end() != "{");
-    Some(match open {
-        // ALLOC: one stats section a call.
-        Some(open) => format!("{open},\"repair\":{repair}}}"),
-        // ALLOC: as above.
-        None => format!("{{\"repair\":{repair}}}"),
-    })
+    // ALLOC: one stats section a call.
+    let mut out = String::with_capacity(256);
+    let mut first = open.is_none();
+    out.push_str(open.unwrap_or("{"));
+    for (name, part) in there {
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        out.push('"');
+        out.push_str(name);
+        out.push_str("\":");
+        out.push_str(part);
+    }
+    out.push('}');
+    Some(out)
 }
 
 #[cfg(all(test, feature = "reader"))]
@@ -398,18 +424,39 @@ mod copies_section_tests {
     #[test]
     fn the_repair_joins_the_gates_section_or_stands_alone() {
         let repair = || Some("{\"pending\":1}".to_owned());
-        assert_eq!(copies_section(None, None), None);
+        let none = [("repair", None), ("peer_reads", None)];
+        assert_eq!(copies_section(None, &none), None);
+        let gates = Some("{\"mode\":\"off\"}".to_owned());
+        assert_eq!(copies_section(gates.clone(), &none), gates);
+        let one = [("repair", repair()), ("peer_reads", None)];
         assert_eq!(
-            copies_section(Some("{\"mode\":\"off\",\"x\":{}}".to_owned()), repair()).as_deref(),
+            copies_section(Some("{\"mode\":\"off\",\"x\":{}}".to_owned()), &one).as_deref(),
             Some("{\"mode\":\"off\",\"x\":{},\"repair\":{\"pending\":1}}")
         );
         assert_eq!(
-            copies_section(None, repair()).as_deref(),
+            copies_section(None, &one).as_deref(),
             Some("{\"repair\":{\"pending\":1}}")
         );
         assert_eq!(
-            copies_section(Some("{}".to_owned()), repair()).as_deref(),
+            copies_section(Some("{}".to_owned()), &one).as_deref(),
             Some("{\"repair\":{\"pending\":1}}")
+        );
+    }
+
+    // docs/specs/ebs-peer-reads AC-7
+    #[test]
+    fn the_peer_reads_join_the_section_beside_the_repair() {
+        let both = [
+            ("repair", Some("{\"pending\":1}".to_owned())),
+            ("peer_reads", Some("{\"calls\":2}".to_owned())),
+        ];
+        assert_eq!(
+            copies_section(Some("{\"mode\":\"off\"}".to_owned()), &both).as_deref(),
+            Some("{\"mode\":\"off\",\"repair\":{\"pending\":1},\"peer_reads\":{\"calls\":2}}")
+        );
+        assert_eq!(
+            copies_section(None, &both[1..]).as_deref(),
+            Some("{\"peer_reads\":{\"calls\":2}}")
         );
     }
 }

@@ -452,6 +452,20 @@ impl super::WriterRole {
             .is_some_and(|p| p.set_copy_gates(gates))
     }
 
+    /// Shard `shard` of index `index` as a peer copy reads it, from the
+    /// index cache and placement with no request: the index's own copy
+    /// count and the shard's writer; `None` when the index is not cached.
+    pub fn shard_copies(
+        &self,
+        index: &str,
+        shard: u32,
+    ) -> Option<(Option<usize>, oss_writer::bulk::Owner)> {
+        // ALLOC: one cached index entry cloned a peer copy batch.
+        let info = self.routes.cached(index)?;
+        let owner = self.routes.owner(&info, shard);
+        Some((info.min_copies, owner))
+    }
+
     /// The copy gates this role's publishers ask, once installed.
     #[must_use]
     pub fn copy_gates(&self) -> Option<Arc<crate::copy_gate::CopyGates>> {

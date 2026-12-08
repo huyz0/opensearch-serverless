@@ -111,6 +111,18 @@ pub const CONFIRM_TIMEOUT_MILLIS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// `serverless.copies.peer_reads`: `off`, or `copies` (a node copying a
+/// shard's extents asks a same-zone node likely to hold them before S3).
+/// Read each batch the copier copies.
+pub const PEER_READS: ChoiceSetting = ChoiceSetting::new(
+    "serverless.copies.peer_reads",
+    "off",
+    &["off", "copies"],
+    Scope::Node,
+    "Whether local copies are copied from a same-zone peer that holds them before S3: off or copies.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     HOLDER_ENABLED.setting(),
@@ -122,4 +134,5 @@ pub static SETTINGS: &[&Setting] = &[
     MAX_COPIES.setting(),
     MIN_ZONES.setting(),
     CONFIRM_TIMEOUT_MILLIS.setting(),
+    PEER_READS.setting(),
 ];

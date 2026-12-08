@@ -9,6 +9,9 @@ mod handler;
 #[cfg(feature = "writer")]
 mod transport;
 
+#[cfg(feature = "writer")]
+pub use transport::TimedPeer;
+
 pub use handler::BlobReadHandler;
 
 use std::sync::Arc;
@@ -144,12 +147,6 @@ impl BlobStore for PeerBlobStore {
                     // an empty blob's whole GET may find no byte.
                     if at >= len && !(full && at == 0 && len == 0) {
                         return Err(BlobError::Protocol("peer found bytes past the end"));
-                    }
-                    // A peer's length is the end of the extent it holds,
-                    // not the blob's: a range it holds only part of is one
-                    // it does not hold.
-                    if !full && len < wanted_end {
-                        return Err(BlobError::NotFound);
                     }
                     // A peer's length is the end of the extent it holds,
                     // not the blob's: a range it holds only part of is one

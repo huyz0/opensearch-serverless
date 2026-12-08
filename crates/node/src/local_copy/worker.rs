@@ -1,4 +1,5 @@
-//! The thread that copies queued extents from S3 into the copy directory.
+//! The thread that copies queued extents into the copy directory, from a
+//! peer that holds them when peer reads are on, else from S3.
 
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
@@ -10,8 +11,12 @@ use oss_blob::{BlobError, FsStore, RelayCopier, ShardCopier};
 
 use super::{Batch, Owned, Shared, evict};
 
-/// The buffer one copy streams through.
+/// The buffer one copy from S3 streams through.
 const COPY_BUFFER: usize = 64 << 10;
+
+/// The buffer one copy from a peer streams through: a peer answers at most
+/// this much a call, so an extent takes as few calls as it can.
+const PEER_BUFFER: usize = oss_transport::actions::blob::MAX_BLOB_READ_BYTES as usize;
 
 /// Copies each extent of each queued batch until the queue closes or the
 /// copies stop. One extent's failure does not stop the others; it is not
@@ -28,8 +33,14 @@ pub(super) fn run(
 ) {
     // ALLOC: startup only, one copy buffer for the node's life.
     let mut buf = vec![0u8; COPY_BUFFER];
+    // ALLOC: once a node, at the first batch a peer is asked for.
+    let mut peer_buf: Vec<u8> = Vec::new();
     let mut quiet = false;
     while let Ok((shard, batch)) = rx.recv() {
+        let peers = shared.peers.batch(&shard);
+        if peers.any() && peer_buf.is_empty() {
+            peer_buf = vec![0u8; PEER_BUFFER];
+        }
         for extent in &batch {
             if shared.stop.load(Ordering::Relaxed) {
                 return;
@@ -42,12 +53,19 @@ pub(super) fn run(
             }
             // One copy of an extent at a time, with a holder's too.
             let _claim = shared.claim(extent);
-            let blob = [Blob::extent(key, *offset, *len)];
-            let mut copied = copier.copy(&blob, into, &mut buf);
+            let blob = Blob::extent(key, *offset, *len);
+            let mut attempt = || {
+                // A peer that holds it first, S3 after.
+                shared
+                    .peers
+                    .copy(&peers, &shard, blob, (into, &mut peer_buf))
+                    .unwrap_or_else(|| copier.copy(&[blob], into, &mut buf))
+            };
+            let mut copied = attempt();
             if copied == Err(BlobError::CapacityExceeded)
                 && evict::make_room(&shard, *len, (into, extents), shared)
             {
-                copied = copier.copy(&blob, into, &mut buf);
+                copied = attempt();
             }
             match copied {
                 Ok(report) => {

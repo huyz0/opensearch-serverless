@@ -26,6 +26,7 @@ use crate::local_copy::ConfirmLane;
 
 mod ebs_drain;
 mod ebs_repair;
+mod peer_reads;
 
 /// The lane, when the switch is on.
 fn lane(config: &NodeConfig) -> Option<ConfirmLane> {
@@ -112,6 +113,12 @@ pub(super) fn wire(
     (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
     (membership, readiness, clock, (client, auth, live)): At<'_>,
 ) -> Result<Option<super::renew::Renewal>, BootError> {
+    peer_reads::install(
+        assembled,
+        config,
+        (membership, clock),
+        (client, auth, Arc::clone(&live)),
+    );
     let Some(slot) = slot else {
         return Ok(None);
     };

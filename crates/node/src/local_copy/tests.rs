@@ -14,6 +14,7 @@ use super::{LocalCopies, Settings};
 
 mod evict;
 mod held;
+mod peers;
 mod pin_named;
 mod pin_restart;
 

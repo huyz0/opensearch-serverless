@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_cluster::copies::{Confirmation, CopyRule, WriterCopy, enough_with, holders_to_ask_with};
-use oss_cluster::placement::{ROLE_SEARCH, ShardKey, readers_for};
+use oss_cluster::placement::ShardKey;
 use oss_format::{NodeLease, ShardRef};
 use oss_transport::actions::copy_confirm::{CopyConfirmRequest, CopyConfirmResponse, CopyFile};
 use oss_writer::publish::{CopyGate, GateCommit, GateVerdict};
@@ -51,9 +51,6 @@ pub const BACKOFF_FIRST: Duration = Duration::from_secs(1);
 
 /// The longest a shard waits after short commits.
 pub const BACKOFF_MOST: Duration = Duration::from_secs(30);
-
-/// How many times the rule's most asked holders the ranking keeps.
-const RANKED_PER_ASKED: usize = 4;
 
 /// A confirm call that got no answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,34 +212,8 @@ impl ShardGate {
         leases: &'a [NodeLease],
         now_millis: i64,
     ) -> Vec<&'a str> {
-        let g = &self.gates;
         let key = ShardKey::new(&self.index, i32::try_from(self.shard).unwrap_or(i32::MAX));
-        let live = || {
-            leases
-                .iter()
-                .filter(|l| l.node_id != g.node_id && !l.is_expired_at(now_millis))
-        };
-        let limit = rule.max_asked().saturating_mul(RANKED_PER_ASKED);
-        let cut = readers_for(key, live(), ROLE_SEARCH, limit);
-        let (copy, zone) = match writer {
-            WriterCopy::Node(node) => (true, lease_of(leases, node).and_then(NodeLease::zone)),
-            WriterCopy::Regional => (true, None),
-            WriterCopy::Absent => (false, None),
-        };
-        // ALLOC: one zone a node of the cut, at most the cut.
-        let zones: std::collections::BTreeSet<&str> = cut
-            .iter()
-            .filter_map(|n| lease_of(leases, n).and_then(NodeLease::zone))
-            .chain(zone)
-            .collect();
-        // A writer's copy spans one zone, named or not; the regional copy
-        // one apart from every node's.
-        let regional = usize::from(writer == WriterCopy::Regional);
-        let spanned = zones.len().max(usize::from(copy)).saturating_add(regional);
-        if cut.len() < limit || spanned >= rule.min_zones() {
-            return cut;
-        }
-        readers_for(key, live(), ROLE_SEARCH, leases.len())
+        oss_cluster::copies::ranked(key, rule, writer, (leases, &self.gates.node_id), now_millis)
     }
 
     /// The holders cooling down now.

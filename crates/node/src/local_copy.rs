@@ -26,9 +26,14 @@ use oss_mem::{MemoryBudget, Pool, Reservation};
 mod evict;
 mod held;
 mod named;
+mod peers;
 mod pin_log;
 mod rebuild;
 mod worker;
+
+pub use peers::{
+    FIRST_BYTE, MAX_ASKED, MIN_PEER_RATE, MISSES_MAX, NoPeer, Peer, PeerSource, PeerStats,
+};
 
 #[cfg(test)]
 mod tests;
@@ -155,6 +160,8 @@ struct Shared {
     copying: Mutex<HashSet<Owned>>,
     /// Signalled when an extent's copy is done.
     copied_one: Condvar,
+    /// Copies from peers first.
+    peers: peers::PeerReads,
 }
 
 impl Shared {
@@ -277,6 +284,9 @@ impl LocalCopies {
             Arc::clone(&holder_pace) as Arc<dyn Pace>,
         )
         .with_extents(Arc::clone(&extents));
+        shared
+            .peers
+            .set_parts(Arc::clone(&pace), Arc::clone(&extents));
         let copier = RelayCopier::new(source, pace).with_extents(Arc::clone(&extents));
         let (tx, rx) = sync_channel::<Batch>(QUEUE);
         let (into, counters) = (Arc::clone(&local), Arc::clone(&shared));

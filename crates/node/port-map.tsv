@@ -857,7 +857,7 @@ src/peer_blob/tests.rs	new		the peer blob copy unit tests
 src/peer_blob/tests/faults.rs	new		the peer blob copy tests with peers that break the protocol
 src/local_copy.rs	new		LocalCopies: a reader node's local copies of the shards it opens, as extents, queued and copied from S3 in the background (ADR 0900 hybrid mode); the Java has no local copy
 src/local_copy/rebuild.rs	new		rebuilds the held extents from the copy directory at start, with no S3 request
-src/local_copy/worker.rs	new		the thread that copies queued extents from S3, paced
+src/local_copy/worker.rs	new		the thread that copies queued extents from a peer that holds them, else from S3, paced
 src/local_copy/tests.rs	new		the local copy unit tests over the emulator and a temp directory
 src/search_local_copy.rs	new		the search service queues each open's file ranges for a local copy
 src/search_local_copy_tests.rs	new		a shard opened by the search service is copied and a cold reopen reads its files from disk
@@ -911,3 +911,11 @@ src/local_copy/tests/pin_named.rs	new		tests of a held shard's index name surviv
 src/boot/copy_confirm.rs	new		EBS mode copy confirmations wired at boot behind OSS_EBS_COPY_CONFIRM, on their own transport lane
 src/boot/copy_confirm/ebs_drain.rs	new		the node drain wired: its own gates, index looks, and the evacuation built once the record is reconciled
 src/boot/copy_confirm/ebs_repair.rs	new		the repair of lost holders wired on a holder: its thread, seams over membership and the store, the grace from the register
+src/local_copy/peers.rs	new		the copier's peer side: who to ask before S3, at most two an extent, misses remembered a while, counters (docs/specs/ebs-peer-reads)
+src/local_copy/tests/peers.rs	new		the peer-first copy tests over emulator peers
+src/peer_source.rs	new		the peers a node copying a shard asks: the gate's holders and the ranking's next, same zone only, behind serverless.copies.peer_reads
+src/peer_source_tests.rs	new		the peer source tests over fixed leases and register
+src/peer_blob/transport_tests.rs	new		peer blob reads over the transport: the deadline, busy against gone
+src/boot/copy_confirm/peer_reads.rs	new		installs the peer source on a node's local copies at boot
+src/local_copy/peers/watched.rs	new		a peer store that tells who failed a copy and cuts a peer slower than its allowance
+src/local_copy/peers/tests.rs	new		the peer miss cache and slow-peer tests

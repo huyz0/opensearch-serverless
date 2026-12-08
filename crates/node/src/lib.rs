@@ -259,6 +259,8 @@ mod page_cache_disk;
 pub mod painless_setting;
 #[cfg(feature = "reader")]
 pub mod peer_blob;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod peer_source;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod pin_policy;
 #[cfg(feature = "writer")]

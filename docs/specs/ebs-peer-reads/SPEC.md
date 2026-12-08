@@ -71,3 +71,12 @@ Two design reviews, then a tie-break on the unknown-zone rule (Q3); the rest agr
 - AC-5: A peer that never answers delays one extent by at most the deadline, and the copy goes on from S3.
 - AC-6: With the switch `off`, no peer call and every request count unchanged (existing tests untouched).
 - AC-7: Node stats show peer calls, bytes, extents from a peer, and misses by reason.
+
+## Deviations in the build (slice 1)
+
+- Reviews of the build (two, both ship; fixes applied): a peer slower than its allowance (300 ms plus the extent at 16 MiB/s, not counting time spent writing and pacing here) is cut and left alone 60 s, since the 300 ms deadline is per call and a slow peer could answer each 64 KiB call in time; peer copies stream through a 1 MiB buffer (one call per MiB); busy and failing peers are remembered by peer for every shard, NotFound by (peer, shard); with the setting off nothing is counted and `peer_reads` is not shown; an extent already on disk or refused for room is no ask.
+- The NotFound miss is keyed by (peer, shard), not (peer, shard, generation): a peer that missed a shard is not asked for it again within the cooldown even at a newer commit. Simpler, and never more calls than the AC allows; slice 2's hit rates say whether the generation is worth adding.
+- At most two peers are asked for one extent; a peer missed lately is skipped without counting, so a later extent of the same batch may ask the next candidate.
+- A pure reader whose index cache does not hold the index finds no peer (`no_candidate`), and S3 copies as before.
+- The serving side is not registered yet (slice 2): with `copies` on before then, every peer answers as unknown, is counted `failed` and left alone 5 minutes. Keep the setting `off` until slice 2.
+

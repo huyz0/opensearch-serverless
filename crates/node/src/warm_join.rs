@@ -19,7 +19,7 @@ use oss_transport::actions::warm::{
     HOT_SET_ACTION, HotSetRequest, HotSetResponse, PAGES_ACTION, PagesRequest, PagesResponse,
 };
 use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
-use oss_transport::client::{Call, Client, PeerId};
+use oss_transport::client::{Call, CallError, Client, PeerId};
 use oss_transport::stream::{Input, Output};
 
 use crate::push_link::Leases;
@@ -88,20 +88,37 @@ impl<L: Leases> TransportPeer<L> {
         write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::error::WireError>,
         read: impl FnOnce(&[u8]) -> R,
     ) -> Option<R> {
+        self.try_call_with(action, timeout, write, read).ok()
+    }
+
+    /// As [`TransportPeer::call_with`], with why it failed: the client's
+    /// error, or `None` when the peer has no live lease or the request
+    /// could not be written or signed.
+    pub(crate) fn try_call_with<R>(
+        &self,
+        action: &'static str,
+        timeout: Duration,
+        write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::error::WireError>,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, Option<CallError>> {
         let leases = self.leases.current();
         let lease = leases
             .iter()
-            .find(|l| l.node_id == self.node && !l.revoked)?;
-        let address: SocketAddr = lease.address.parse().ok()?;
+            .find(|l| l.node_id == self.node && !l.revoked)
+            .ok_or(None)?;
+        let address: SocketAddr = lease.address.parse().map_err(|_| None)?;
         // ALLOC: one request message, at most MAX_ASK_BYTES.
         let mut message = Vec::new();
-        write(&mut Output::new(&mut message, MAX_ASK_BYTES)).ok()?;
-        let mac = self.auth.sign(
-            action,
-            &message,
-            &identity(&lease.node_id, &lease.ephemeral_id),
-            &[],
-        )?;
+        write(&mut Output::new(&mut message, MAX_ASK_BYTES)).map_err(|_| None)?;
+        let mac = self
+            .auth
+            .sign(
+                action,
+                &message,
+                &identity(&lease.node_id, &lease.ephemeral_id),
+                &[],
+            )
+            .ok_or(None)?;
         // ALLOC: the MAC header, one entry.
         let headers = [(MAC_HEADER.to_owned(), mac)];
         let peer = PeerId {
@@ -113,13 +130,13 @@ impl<L: Leases> TransportPeer<L> {
             action,
             headers: &headers,
             compress: false,
-            deadline: Instant::now().checked_add(timeout)?,
+            deadline: Instant::now().checked_add(timeout).ok_or(None)?,
         };
         let answer = self
             .client
             .call(&peer, call, |out| out.bytes(&message))
-            .ok()?;
-        Some(read(answer.message()))
+            .map_err(Some)?;
+        Ok(read(answer.message()))
     }
 }
 

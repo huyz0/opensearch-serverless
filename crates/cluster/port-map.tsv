@@ -73,3 +73,4 @@ src/copies.rs	new		EBS-mode copy counts: which holders a writer asks and when co
 tests/copies.rs	new		tests of the copy-count rules over hand-built leases
 src/pins.rs	new		EBS-mode holder pins: the extents a holder keeps for a held shard until a later publish is proved (docs/specs/ebs-copy-confirm); no Java counterpart
 tests/pins.rs	new		tests of the holder pin transitions, with a property test over writer histories
+src/copies/ranking.rs	new		the ranking a shard's holders are picked from, shared by the writer's gate and a reader's peer copies (docs/specs/ebs-peer-reads)
