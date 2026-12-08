@@ -31,9 +31,20 @@ mod wiring;
 pub use seams::{Commits, DrainStatus, Held, Look, Phase, Quiet, Record, Waiting};
 pub use wiring::{DrainCommits, HoldingsRecord};
 
-/// How long after this node's last confirmation a writer's gate may still
-/// count it: the copy deadline setting's cap.
-pub const BARRIER: Duration = Duration::from_secs(60);
+/// The room left for a writer's swap after the last confirmation its gate
+/// may count.
+pub const SWAP_ROOM: Duration = Duration::from_secs(15);
+
+/// How long after this node's last confirmation a writer may still count
+/// it and swap: the longest a writer waits for a holder
+/// ([`crate::copy_gate::CAP`]) and [`SWAP_ROOM`]
+/// (docs/specs/ebs-confirm-timeout).
+pub const BARRIER: Duration = Duration::from_secs(75);
+
+const _: () = assert!(
+    crate::copy_gate::CAP.as_millis() + SWAP_ROOM.as_millis() <= BARRIER.as_millis(),
+    "a drain must wait out every count a writer may still make"
+);
 
 /// The longest one wait between barrier checks.
 pub const POLL: Duration = Duration::from_secs(1);

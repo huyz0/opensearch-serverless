@@ -98,6 +98,10 @@ pub const MIN_ZONES: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// The most [`CONFIRM_TIMEOUT_MILLIS`] takes, fixed: a drain waits it out
+/// (docs/specs/ebs-confirm-timeout).
+pub const MAX_CONFIRM_TIMEOUT_MILLIS: i64 = 60_000;
+
 /// `serverless.copies.confirm_timeout_millis` (was
 /// `OSS_EBS_COPY_DEADLINE_MILLIS`): the longest one commit's confirmations
 /// may take. Its maximum is fixed: a drain waits it out.
@@ -105,7 +109,7 @@ pub const CONFIRM_TIMEOUT_MILLIS: LongSetting = LongSetting::new(
     "serverless.copies.confirm_timeout_millis",
     10_000,
     100,
-    60_000,
+    MAX_CONFIRM_TIMEOUT_MILLIS,
     Scope::Node,
     "The longest, in milliseconds, one commit's copy confirmations may take.",
 )

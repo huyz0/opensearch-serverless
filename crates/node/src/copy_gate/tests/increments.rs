@@ -202,6 +202,7 @@ fn ac31_a_rule_the_writer_meets_alone_asks_nobody_and_is_enough() {
             mode: Mode::Enforce,
             rule: CopyRule::new(1, 1).expect("rule"),
             deadline: LONG,
+            rate: 0,
         },
         Box::new(|| NOW),
     );

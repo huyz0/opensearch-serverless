@@ -48,6 +48,7 @@ type Answer =
 struct Scripted {
     answer: Box<Answer>,
     sent: Mutex<Vec<(String, CopyConfirmRequest)>>,
+    deadlines: Mutex<Vec<(String, Instant)>>,
     now: AtomicUsize,
     most: AtomicUsize,
 }
@@ -57,6 +58,7 @@ impl Scripted {
         Arc::new(Self {
             answer,
             sent: Mutex::default(),
+            deadlines: Mutex::default(),
             now: AtomicUsize::new(0),
             most: AtomicUsize::new(0),
         })
@@ -75,6 +77,11 @@ impl Scripted {
         self.sent.lock().expect("sent").clone()
     }
 
+    /// Each call's holder and the deadline it was given, in order.
+    fn deadlines(&self) -> Vec<(String, Instant)> {
+        self.deadlines.lock().expect("deadlines").clone()
+    }
+
     fn nodes(&self) -> Vec<String> {
         self.sent().into_iter().map(|(n, _)| n).collect()
     }
@@ -85,8 +92,12 @@ impl ConfirmLink for Scripted {
         &self,
         holder: &NodeLease,
         request: &CopyConfirmRequest,
-        _deadline: Instant,
+        deadline: Instant,
     ) -> Result<CopyConfirmResponse, LinkError> {
+        self.deadlines
+            .lock()
+            .expect("deadlines")
+            .push((holder.node_id.clone(), deadline));
         let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(now, Ordering::SeqCst);
         self.sent
@@ -115,6 +126,7 @@ fn gates(leases: Vec<NodeLease>, link: &Arc<Scripted>, mode: Mode) -> (Arc<CopyG
         mode,
         rule: CopyRule::new(2, 2).expect("rule"),
         deadline: LONG,
+        rate: 0,
     };
     let gates = CopyGates::with_clock(
         "w",
@@ -434,3 +446,4 @@ fn ac33_a_holder_skipped_for_want_of_a_slot_does_not_cool_down() {
 mod increments;
 mod rules;
 mod shorts;
+mod window;

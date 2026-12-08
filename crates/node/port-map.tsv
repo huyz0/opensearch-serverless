@@ -898,6 +898,8 @@ src/copy_gate/holder.rs	new		asking one holder for one commit, whole or incremen
 src/copy_gate/plan.rs	new		what a writer sends one holder: whole list, increment or nothing
 src/copy_gate/slots.rs	new		the bound on confirm calls in flight across the node
 src/copy_gate/tests.rs	new		the copy gate's acceptance tests
+src/copy_gate/window.rs	new		how long a writer waits for one holder: the timeout plus its bytes at the holders' pace, capped
+src/copy_gate/tests/window.rs	new		tests of the deadline each holder is given
 src/copy_gate/tests/increments.rs	new		the copy gate's whole-list and increment tests
 src/copy_gate/tests/rules.rs	new		tests of the rule a shard's copy round takes
 src/copy_gate/tests/shorts.rs	new		tests of the short shards a writer's gates keep

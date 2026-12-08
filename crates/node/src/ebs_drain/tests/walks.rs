@@ -15,7 +15,7 @@ fn ac5_nothing_is_read_before_confirmations_are_quiet_for_the_barrier() {
     let quiet = FakeQuiet::after(&[
         None,
         Some(Duration::from_secs(10)),
-        Some(Duration::from_millis(59_500)),
+        Some(BARRIER - Duration::from_millis(500)),
         Some(BARRIER),
     ]);
     let run = drain(&held, quiet, &commits, &Arc::default(), &link, (2, 2), true);
@@ -208,6 +208,7 @@ fn ac9_a_stop_wakes_a_drain_sleeping_on_the_thread() {
         mode: Mode::Enforce,
         rule: CopyRule::new(2, 2).expect("rule"),
         deadline: Duration::from_secs(10),
+        rate: 0,
     };
     let link = Link::confirming();
     let gates = CopyGates::with_clock(

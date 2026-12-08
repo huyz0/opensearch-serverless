@@ -24,8 +24,12 @@ pub struct GateConfig {
     pub mode: Mode,
     /// How many copies, in how many zones.
     pub rule: CopyRule,
-    /// The longest one commit's confirmations may take.
+    /// The longest one commit's confirmations may take before the time a
+    /// holder's bytes take at `rate`.
     pub deadline: Duration,
+    /// The holders' copy pace, bytes a second, 0 unpaced: a holder sent
+    /// more bytes is waited for longer (docs/specs/ebs-confirm-timeout).
+    pub rate: u64,
 }
 
 /// What the gates did, since the node started.
@@ -57,8 +61,10 @@ pub struct GateStats {
 
 impl GateConfig {
     /// `self` with what `source` (the cluster register) names: the mode,
-    /// the copies and zones (zones capped at the copies) and the timeout,
-    /// each a value its setting refuses keeping the one in force.
+    /// the copies and zones (zones capped at the copies), the timeout and
+    /// the holders' pace (`indices.replication.max_bytes_per_sec`). Each
+    /// value its setting refuses keeps the one in force, but the pace,
+    /// which reads a refused value as its default, as the holder does.
     #[must_use]
     pub fn followed(self, source: &dyn oss_types::settings::Source) -> Self {
         use crate::copies_setting::{CONFIRM_TIMEOUT_MILLIS, MIN_COPIES, MIN_ZONES, PUBLISH_GATE};
@@ -85,10 +91,13 @@ impl GateConfig {
             .ok()
             .and_then(|n| u64::try_from(n).ok())
             .map_or(self.deadline, Duration::from_millis);
+        // The holders' pace, read as they read it.
+        let rate = crate::copy_tuning::Tuning::read(source).replication;
         Self {
             mode,
             rule,
             deadline,
+            rate,
         }
     }
 }
@@ -104,6 +113,7 @@ mod tests {
             mode: Mode::Enforce,
             rule: CopyRule::new(2, 2).expect("rule"),
             deadline: Duration::from_secs(10),
+            rate: 0,
         }
     }
 
@@ -158,5 +168,31 @@ mod tests {
         assert_eq!(off.mode, Mode::Off);
         let on = off.followed(&register(&[("serverless.copies.publish_gate", "enforce")]));
         assert_eq!(on.mode, Mode::Enforce);
+    }
+
+    // docs/specs/ebs-confirm-timeout AC-8
+    #[test]
+    fn the_gate_reads_the_holders_pace_as_they_read_it() {
+        let mib = 1_u64 << 20;
+        assert_eq!(start().followed(&register(&[])).rate, 128 * mib, "default");
+        let own = register(&[("indices.replication.max_bytes_per_sec", "40mb")]);
+        assert_eq!(start().followed(&own).rate, 40 * mib);
+        let recovery = register(&[
+            ("indices.replication.max_bytes_per_sec", "-1"),
+            ("indices.recovery.max_bytes_per_sec", "1gb"),
+        ]);
+        assert_eq!(
+            start().followed(&recovery).rate,
+            1 << 30,
+            "-1 takes recovery"
+        );
+        let unpaced = register(&[("indices.recovery.max_bytes_per_sec", "0")]);
+        assert_eq!(
+            start().followed(&unpaced).rate,
+            0,
+            "unpaced extends nothing"
+        );
+        let refused = register(&[("indices.replication.max_bytes_per_sec", "fast")]);
+        assert_eq!(start().followed(&refused).rate, 128 * mib, "as the holder");
     }
 }

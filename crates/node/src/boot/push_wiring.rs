@@ -155,12 +155,13 @@ fn wire_copy_gates(
             Arc::clone(auth),
         )),
         // Off until the register says otherwise: each read puts its mode,
-        // copies, zones and timeout in force.
+        // copies, zones, timeout and the holders' pace in force.
         gate.map_or(
             GateConfig {
                 mode: Mode::Off,
                 rule: oss_cluster::copies::CopyRule::default(),
                 deadline: Duration::from_millis(DEFAULT_DEADLINE_MILLIS),
+                rate: crate::copy_tuning::DEFAULT_RECOVERY,
             },
             |gate| GateConfig {
                 mode: if gate.enforce {
@@ -170,6 +171,7 @@ fn wire_copy_gates(
                 },
                 rule: gate.rule,
                 deadline: Duration::from_millis(gate.deadline_millis),
+                rate: crate::copy_tuning::DEFAULT_RECOVERY,
             },
         ),
     );

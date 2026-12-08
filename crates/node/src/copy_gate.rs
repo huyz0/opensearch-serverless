@@ -28,15 +28,18 @@ mod short;
 mod slots;
 #[cfg(test)]
 mod tests;
+mod window;
 
 pub use config::{GateConfig, GateStats, Mode};
 pub use link::TransportConfirmLink;
 pub use rule::{IndexCopies, Shape};
 pub use short::{MAX_SHORT, ShortNow, UNOPENED};
+pub use window::CAP;
 
 use holder::Answer;
 use plan::Remembered;
 use slots::Slots;
+use window::Window;
 
 /// The most confirm calls in flight across the node at once.
 pub const MAX_IN_FLIGHT: usize = 64;
@@ -256,7 +259,7 @@ impl ShardGate {
         holders_to_ask_with(rule, writer, ranked, &excluded, leases, now_millis)
     }
 
-    fn decide(&self, rule: CopyRule, commit: &GateCommit<'_>, deadline: Instant) -> GateVerdict {
+    fn decide(&self, rule: CopyRule, commit: &GateCommit<'_>, window: Window) -> GateVerdict {
         let g = &self.gates;
         let shard = ShardRef {
             index: &self.index,
@@ -267,24 +270,20 @@ impl ShardGate {
             return GateVerdict::Short;
         };
         let writer = WriterCopy::Node(&g.node_id);
-        self.decide_files(
-            rule,
-            writer,
-            (commit.term, commit.generation),
-            &all,
-            deadline,
-        )
+        self.decide_files(rule, writer, (commit.term, commit.generation), &all, window)
     }
 
     /// Asks holders to keep the commit at `key` whose extents are `all`,
-    /// until they and `writer`'s copy are enough or `deadline` passes.
+    /// until they and `writer`'s copy are enough or `window`'s round
+    /// deadline passes; each holder is waited for by `window` and the bytes
+    /// it is sent.
     fn decide_files(
         &self,
         rule: CopyRule,
         writer: WriterCopy<'_>,
         key: plan::Key,
         all: &Arc<[CopyFile]>,
-        deadline: Instant,
+        window: Window,
     ) -> GateVerdict {
         let g = &self.gates;
         let leases = g.leases.current();
@@ -308,7 +307,7 @@ impl ShardGate {
                     .substitutes
                     .fetch_add(ask.len() as u64, Ordering::Relaxed);
             }
-            let answers = self.ask_all(&ask, key, all, deadline);
+            let answers = self.ask_all(&ask, key, all, window);
             let mut stale = false;
             for (node, answer) in answers {
                 match answer {
@@ -330,7 +329,7 @@ impl ShardGate {
             if self.enough_now(rule, writer, &confirmed) {
                 return GateVerdict::Enough;
             }
-            if Instant::now() >= deadline {
+            if Instant::now() >= window.round {
                 break;
             }
         }
@@ -363,9 +362,10 @@ impl ShardGate {
     }
 
     /// Asks holders to keep the commit at `key` whose extents are `files`,
-    /// besides `writer`'s copy, within `budget`, whatever the mode and
-    /// with no backoff, under the rule these gates hold now: a drain's ask
-    /// (docs/specs/ebs-drain).
+    /// besides `writer`'s copy, within `budget` and the time the bytes a
+    /// holder is sent take at the pace (at most [`CAP`]), whatever the mode
+    /// and with no backoff, under the rule these gates hold now: a drain's
+    /// ask (docs/specs/ebs-drain).
     pub fn keep(
         &self,
         writer: WriterCopy<'_>,
@@ -373,10 +373,9 @@ impl ShardGate {
         files: &Arc<[CopyFile]>,
         budget: Duration,
     ) -> GateVerdict {
-        let now = Instant::now();
-        let deadline = now.checked_add(budget).unwrap_or(now);
-        let rule = self.rule(&self.gates.config());
-        self.decide_files(rule, writer, key, files, deadline)
+        let config = self.gates.config();
+        let window = Window::new(Instant::now(), budget.min(CAP), CAP, config.rate);
+        self.decide_files(self.rule(&config), writer, key, files, window)
     }
 
     /// Settles the shard's backoff after `verdict`.
@@ -444,10 +443,13 @@ impl CopyGate for ShardGate {
         }
         g.stats.commits.fetch_add(1, Ordering::Relaxed);
         let started = Instant::now();
-        let deadline = started
-            .checked_add(budget.min(config.deadline))
-            .unwrap_or(started);
-        let verdict = self.decide(self.rule(&config), commit, deadline);
+        let window = Window::new(
+            started,
+            budget.min(config.deadline),
+            budget.min(CAP),
+            config.rate,
+        );
+        let verdict = self.decide(self.rule(&config), commit, window);
         g.stats.micros.fetch_add(
             u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
             Ordering::Relaxed,

@@ -80,6 +80,7 @@ fn rule(source: &dyn Source, index: Option<usize>) -> CopyRule {
         mode: Mode::Off,
         rule: CopyRule::default(),
         deadline: Duration::ZERO,
+        rate: 0,
     };
     let cluster = start.followed(source).rule;
     Shape::read(source).rule(cluster, index)

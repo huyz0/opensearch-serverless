@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
+use super::window::Window;
+
 use oss_format::NodeLease;
 use oss_transport::actions::copy_confirm::{CopyConfirmResponse, CopyFile, Refusal, split_files};
 
@@ -28,6 +30,19 @@ pub(super) enum Answer {
     Busy,
 }
 
+/// How one list is sent.
+#[derive(Clone, Copy)]
+struct Sent {
+    /// The key the holder's set is moved from, `None` for a whole list.
+    base: Option<Key>,
+    /// When the writer stops waiting for the holder.
+    deadline: Instant,
+    /// The longest a call waits for a slot.
+    slot_by: Instant,
+    /// Whether this is the whole list sent again.
+    resent: bool,
+}
+
 /// How one pass over the parts ended.
 enum Pass {
     Done(Answer),
@@ -44,13 +59,13 @@ impl ShardGate {
         ask: &[&NodeLease],
         key: Key,
         all: &Arc<[CopyFile]>,
-        deadline: Instant,
+        window: Window,
     ) -> Vec<(String, Answer)> {
         // ALLOC: one id a holder asked, at most the rule's asked.
         let id = |lease: &NodeLease| lease.node_id.clone();
         if let [lease] = ask {
             // ALLOC: one answer.
-            return vec![(id(lease), self.ask(lease, key, all, deadline))];
+            return vec![(id(lease), self.ask(lease, key, all, window))];
         }
         std::thread::scope(|scope| {
             let started: Vec<_> = ask
@@ -58,7 +73,7 @@ impl ShardGate {
                 .map(|lease| {
                     let spawned = std::thread::Builder::new()
                         .name("copy-gate".to_owned())
-                        .spawn_scoped(scope, move || self.ask(lease, key, all, deadline));
+                        .spawn_scoped(scope, move || self.ask(lease, key, all, window));
                     (id(lease), spawned)
                 })
                 // ALLOC: one handle a holder asked.
@@ -100,13 +115,14 @@ impl ShardGate {
         state.remembered.drain(..over);
     }
 
-    /// Asks `holder` to keep the commit at `key` whose extents are `all`.
+    /// Asks `holder` to keep the commit at `key` whose extents are `all`,
+    /// waiting for it by `window` and the bytes each list sends it.
     pub(super) fn ask(
         &self,
         holder: &NodeLease,
         key: Key,
         all: &Arc<[CopyFile]>,
-        deadline: Instant,
+        window: Window,
     ) -> Answer {
         let remembered = self.remembered(&holder.node_id);
         let mut send = plan(remembered.as_ref(), &holder.ephemeral_id, key, all);
@@ -116,7 +132,15 @@ impl ShardGate {
                 Send::Whole(files) => (None, files),
                 Send::Over(base, files) => (Some(base), files),
             };
-            match self.pass(holder, key, base, files, deadline, resent) {
+            // A whole list resent is waited for as a whole list.
+            let deadline = window.for_files(&files);
+            let sent = Sent {
+                base,
+                deadline,
+                slot_by: window.round,
+                resent,
+            };
+            match self.pass(holder, key, files, &sent) {
                 Pass::Done(Answer::Confirmed(ephemeral)) => {
                     if ephemeral != holder.ephemeral_id {
                         // A process the view does not know: counts nothing.
@@ -147,15 +171,13 @@ impl ShardGate {
     }
 
     /// Sends the parts of one list in order.
-    fn pass(
-        &self,
-        holder: &NodeLease,
-        key: Key,
-        base: Option<Key>,
-        files: Vec<CopyFile>,
-        deadline: Instant,
-        resent: bool,
-    ) -> Pass {
+    fn pass(&self, holder: &NodeLease, key: Key, files: Vec<CopyFile>, sent: &Sent) -> Pass {
+        let Sent {
+            base,
+            deadline,
+            slot_by,
+            resent,
+        } = *sent;
         let mut parts = split_files(files);
         if parts.is_empty() {
             // An increment adding nothing still moves the holder's set to
@@ -166,7 +188,9 @@ impl ShardGate {
         let mut mixed = false;
         for part in parts {
             let request = request(self, key, base, part);
-            let Some(_slot) = self.gates.slots.take(deadline) else {
+            // A slot is waited for no longer than the round's timeout, so a
+            // big list does not keep other shards waiting longer than that.
+            let Some(_slot) = self.gates.slots.take(slot_by.min(deadline)) else {
                 return Pass::Done(Answer::Busy);
             };
             self.gates.stats.calls.fetch_add(1, Ordering::Relaxed);
