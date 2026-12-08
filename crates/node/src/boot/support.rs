@@ -202,6 +202,13 @@ pub(super) fn apply_janitor_and_hibernation(
     node.merge = config.merge.clone();
     node.geo = config.geo.fields;
     node.geo_max_buckets = config.geo.max_buckets;
+    node.geo_max_download_bytes = config.geo.max_download_bytes;
+    node.geo_tick_secs = config.geo.tick_secs;
+    node.ml_agent = crate::ml_route::AgentLimits {
+        max_steps: config.ml_agent.max_steps,
+        max_calls: config.ml_agent.max_calls,
+        max_tokens: config.ml_agent.max_tokens,
+    };
     node.live.start_from(config);
     node.sql_size_limit = config.sql_bounds.size_limit;
     node.sql_max_request_bytes = config.sql_bounds.max_request_bytes;

@@ -98,3 +98,38 @@ fn the_plugin_host_defaults_and_a_refused_value_fall_back_to_the_environments_de
     assert_eq!(c.plugins.alerting_backup_grace_millis, 10_000);
     assert_eq!(c.extensions_replay_factor, 16);
 }
+
+#[test]
+fn the_ml_geospatial_and_knn_memory_knobs_come_from_the_register_and_their_variables_are_ignored_and_named()
+ {
+    let pairs = [
+        ("OSS_ML_AGENT_MAX_CALLS", "3"),
+        ("OSS_KNN_TRAINING_MB", "1"),
+    ];
+    let held = held(&[
+        ("serverless.ml.agent.max_steps", "4"),
+        ("serverless.ml.agent.max_calls", "7"),
+        ("serverless.ml.agent.max_tokens", "5000"),
+        ("serverless.ml.models_percent", "5"),
+        ("serverless.knn.training_mb", "64"),
+        ("serverless.knn.models_mb", "32"),
+        ("serverless.geospatial.max_download_bytes", "1048576"),
+        ("serverless.geospatial.refresh_tick_seconds", "90"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.ml_agent.max_steps, 4);
+    assert_eq!(c.ml_agent.max_calls, 7);
+    assert_eq!(c.ml_agent.max_tokens, 5_000);
+    assert_eq!(c.pool_sizes.ml_models_percent, 5);
+    assert_eq!(c.pool_sizes.knn_training_bytes, 64 << 20);
+    assert_eq!(c.pool_sizes.knn_models_bytes, 32 << 20);
+    assert_eq!(c.geo.max_download_bytes, 1_048_576);
+    assert_eq!(c.geo.tick_secs, 90);
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert_eq!(none.ml_agent.max_calls, 20, "the default, not 3");
+    assert_eq!(none.pool_sizes.knn_training_bytes, 256 << 20, "not 1 MB");
+    assert_eq!(none.geo.max_download_bytes, 512 << 20);
+    assert_eq!(none.geo.tick_secs, 3_600);
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 2, "{warned:?}");
+}

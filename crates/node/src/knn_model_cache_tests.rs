@@ -143,7 +143,7 @@ fn a_model_in_use_is_not_closed_and_one_that_cannot_fit_is_429() {
         e.as_exception()
             .unwrap()
             .reason()
-            .contains("OSS_KNN_MODELS_MB"),
+            .contains("serverless.knn.models_mb"),
         "{e:?}"
     );
     assert_eq!(cache.len(), 1, "the model in use stays");

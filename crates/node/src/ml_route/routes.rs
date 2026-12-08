@@ -415,7 +415,7 @@ pub(crate) fn mount(
         .with_local(local_of(budget))
         .with_memory(Arc::new(memory_store(memory, &search)))
         .with_search(search)
-        .with_agent_limits(super::AgentLimits::from_env());
+        .with_agent_limits(config.ml_agent);
     let router = router.gated(Some(Arc::clone(&config.live.ml)));
     router
         .mount_for("ml", |router| routes(router, &Arc::new(ml)))

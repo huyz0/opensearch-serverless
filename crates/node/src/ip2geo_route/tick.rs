@@ -9,25 +9,11 @@ use super::Ip2Geo;
 /// The default time between ticks.
 pub const DEFAULT_TICK_SECS: u64 = 3600;
 
-/// The most seconds a tick period may be.
-const MAX_TICK_SECS: u64 = 86_400;
-
 /// The milliseconds since the epoch.
 fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-/// The tick period from `OSS_GEOSPATIAL_REFRESH_TICK_SECS`, 1 to 86,400,
-/// or the default.
-pub(super) fn period_from_env() -> Duration {
-    let secs = std::env::var("OSS_GEOSPATIAL_REFRESH_TICK_SECS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|n| (1..=MAX_TICK_SECS).contains(n))
-        .unwrap_or(DEFAULT_TICK_SECS);
-    Duration::from_secs(secs)
 }
 
 impl Ip2Geo {

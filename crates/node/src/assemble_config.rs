@@ -32,6 +32,12 @@ pub struct Config {
     pub ingest_pipelines: bool,
     /// The most distinct ip2geo buckets one write request reads; the rest of its addresses are skipped.
     pub geo_max_buckets: usize,
+    /// `serverless.geospatial.max_download_bytes`: the largest datasource download.
+    pub geo_max_download_bytes: u64,
+    /// `serverless.geospatial.refresh_tick_seconds`: the time between refresh ticks.
+    pub geo_tick_secs: u64,
+    /// `serverless.ml.agent.*`: what one agent run is bounded by.
+    pub ml_agent: crate::ml_route::AgentLimits,
     /// The plugin switches a running node follows.
     pub live: crate::plugin_gates::PluginGates,
     /// `serverless.sql.size_limit`: the most rows a statement returns.
@@ -209,6 +215,9 @@ impl Config {
             index_templates: false,
             ingest_pipelines: false,
             geo_max_buckets: 64,
+            geo_max_download_bytes: 512 << 20,
+            geo_tick_secs: 3_600,
+            ml_agent: crate::ml_route::AgentLimits::default(),
             live: {
                 let live = crate::plugin_gates::PluginGates::default();
                 crate::plugin_gates::PluginGates::set(&live.async_search, true);
