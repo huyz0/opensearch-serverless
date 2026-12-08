@@ -184,6 +184,48 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_GEOSPATIAL_MAX_BUCKETS",
             crate::geospatial_setting::GEOSPATIAL_MAX_BUCKETS.setting(),
         ),
+        ("OSS_WARM_ON_JOIN", crate::settings::warm::ON_JOIN.setting()),
+        ("OSS_WARM_WIDTH", crate::settings::warm::WIDTH.setting()),
+        (
+            "OSS_WARM_MAX_SHARDS",
+            crate::settings::warm::MAX_SHARDS.setting(),
+        ),
+        (
+            "OSS_WARM_MAX_BYTES",
+            crate::settings::warm::MAX_BYTES.setting(),
+        ),
+        (
+            "OSS_WARM_MAX_CONCURRENT",
+            crate::settings::warm::MAX_CONCURRENT.setting(),
+        ),
+        (
+            "OSS_WARM_READY_PERCENT",
+            crate::settings::warm::READY_PERCENT.setting(),
+        ),
+        (
+            "OSS_WARM_MAX_WAIT_SECONDS",
+            crate::settings::warm::MAX_WAIT_SECONDS.setting(),
+        ),
+        (
+            "OSS_WARM_BYTES_PER_SECOND",
+            crate::settings::warm::BYTES_PER_SECOND.setting(),
+        ),
+        (
+            "OSS_WARM_PARALLEL_PEERS",
+            crate::settings::warm::PARALLEL_PEERS.setting(),
+        ),
+        (
+            "OSS_WARM_OPEN_PARALLEL",
+            crate::settings::warm::OPEN_PARALLEL.setting(),
+        ),
+        (
+            "OSS_WARM_SERVE_BYTES_PER_SECOND",
+            crate::settings::warm::SERVE_BYTES_PER_SECOND.setting(),
+        ),
+        (
+            "OSS_WARM_SERVE_ADAPTIVE",
+            crate::settings::warm::SERVE_ADAPTIVE.setting(),
+        ),
         ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
         ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
         (
@@ -197,6 +239,45 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             staging::CHECKPOINT_MILLIS.setting(),
         ),
     ];
+    #[cfg(feature = "writer")]
+    all.extend([
+        (
+            "OSS_WRITE_PIPELINE_DEPTH",
+            crate::settings::write_pipeline::PIPELINE_DEPTH.setting(),
+        ),
+        (
+            "OSS_WRITER_MERGE",
+            crate::writer::merging::ENABLED.setting(),
+        ),
+        (
+            "OSS_WRITER_MERGE_SEGMENTS_PER_TIER",
+            crate::writer::merging::SEGMENTS_PER_TIER.setting(),
+        ),
+        (
+            "OSS_WRITER_MERGE_AT_ONCE",
+            crate::writer::merging::MAX_MERGE_AT_ONCE.setting(),
+        ),
+        (
+            "OSS_WRITER_MERGE_MAX_SEGMENT_MB",
+            crate::writer::merging::MAX_MERGED_SEGMENT_MB.setting(),
+        ),
+        (
+            "OSS_WRITE_TARGET_MS",
+            oss_writer::admission::settings::TARGET_MILLIS.setting(),
+        ),
+        (
+            "OSS_WRITE_BUDGET_MS",
+            oss_writer::admission::settings::BUDGET_MILLIS.setting(),
+        ),
+        (
+            "OSS_WRITE_MIN_IN_FLIGHT",
+            oss_writer::admission::settings::MIN_IN_FLIGHT.setting(),
+        ),
+        (
+            "OSS_WRITE_MAX_IN_FLIGHT",
+            oss_writer::admission::settings::MAX_IN_FLIGHT.setting(),
+        ),
+    ]);
     #[cfg(feature = "coordinator")]
     all.extend([
         ("OSS_KNN", crate::knn_setting::KNN_ENABLED.setting()),

@@ -6,6 +6,8 @@ use oss_types::settings::{Registry, RegistryError, Setting};
 #[cfg(feature = "coordinator")]
 pub(crate) mod replicas;
 pub(crate) mod search_admission;
+pub(crate) mod warm;
+pub(crate) mod write_pipeline;
 
 /// Whether this setting text can be emitted unchanged as a JSON integer.
 #[cfg(feature = "writer")]
@@ -62,6 +64,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::notifications_setting::SETTINGS,
         crate::jobs_setting::SETTINGS,
         search_admission::SETTINGS,
+        warm::SETTINGS,
+        write_pipeline::SETTINGS,
         crate::ltr_setting::SETTINGS,
         crate::sql_setting::SETTINGS,
         crate::observability_setting::SETTINGS,

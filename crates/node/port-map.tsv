@@ -980,3 +980,5 @@ src/security_audit/reads/scan_tests.rs	new		tests of the read scan
 tests/server/boot_security_compliance.rs	new		the compliance write history on a booted node
 tests/server/alerting_cluster_health.rs	new		a CLUSTER_HEALTH input read at run, other cluster metrics refused
 src/settings/search_admission.rs	new		the search queue, slot gate and shard action as cluster settings read at start
+src/settings/warm.rs	new		the warm-copy knobs as cluster settings read at start
+src/settings/write_pipeline.rs	new		the write pipeline depth as a cluster setting read at start
