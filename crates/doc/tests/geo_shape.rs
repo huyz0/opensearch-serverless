@@ -24,6 +24,7 @@ const VERSION: LuceneVersion = LuceneVersion {
 };
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: None,
     knn_models: false,
     nested: false,
@@ -389,10 +390,11 @@ fn a_copy_into_a_geo_shape_does_not_copy_on() {
 fn a_collection_indexes_each_member_and_each_piece_of_a_cut_line() {
     let doc = parse(
         "",
-        r#"{"s":"GEOMETRYCOLLECTION (POINT (1 2), LINESTRING (170 0, 190 0))"}"#,
+        r#"{"s":"GEOMETRYCOLLECTION (GEOMETRYCOLLECTION (POINT (1 2), POINT (3 4)), LINESTRING (170 0, 190 0))"}"#,
     )
     .expect("parses");
     let mut want = LatLonShape::create_point_fields("s", 2.0, 1.0).expect("point");
+    want.extend(LatLonShape::create_point_fields("s", 4.0, 3.0).expect("nested point"));
     for (lons, lats) in [([170.0, 180.0], [0.0, 0.0]), ([-180.0, -170.0], [0.0, 0.0])] {
         let line = Line::new(&lats, &lons).expect("line");
         want.extend(LatLonShape::create_line_fields("s", &line).expect("line"));

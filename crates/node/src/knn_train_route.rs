@@ -407,7 +407,10 @@ pub(crate) fn mount(
     }
     let models = Arc::new(service);
     let router = router.gated(Some(Arc::clone(&config.live.knn)));
-    crate::knn_model_route::routes(router, &models)
+    router
+        .mount_for("knn", |router| {
+            crate::knn_model_route::routes(router, &models)
+        })
         .map(|router| router.gated(None))
         .map_err(AssembleError::Route)
 }
@@ -438,7 +441,8 @@ pub(crate) fn mount_training(
         &config.node_id,
     );
     let router = router.gated(Some(Arc::clone(&config.live.knn)));
-    routes(router, &Arc::new(train))
+    router
+        .mount_for("knn", |router| routes(router, &Arc::new(train)))
         .map(|router| router.gated(None))
         .map_err(AssembleError::Route)
 }

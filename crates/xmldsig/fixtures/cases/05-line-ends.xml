@@ -1,0 +1,6 @@
+<root>
+<target ID="target" a="x	y
+z">
+  line one
+  line two<![CDATA[<raw>&]]>
+</target><sig/></root>

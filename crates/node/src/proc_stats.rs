@@ -93,6 +93,10 @@ impl Sampler {
 /// `/proc/stat` a line a CPU.
 const MAX_FILE_BYTES: usize = 64 << 10;
 
+/// Peak scratch for a sample, including retained status and memory info,
+/// one additional read and allocation growth when UTF-8 needs replacement.
+pub(crate) const SAMPLE_SCRATCH_BYTES: usize = 24 * MAX_FILE_BYTES + (4 << 10);
+
 /// A `/proc` file's text, at most [`MAX_FILE_BYTES`], empty when it cannot
 /// be read.
 fn read_small(path: &str) -> String {

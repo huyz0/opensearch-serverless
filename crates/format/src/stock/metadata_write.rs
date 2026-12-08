@@ -108,9 +108,8 @@ pub struct NewIndexMetadata<'a> {
     pub allocation_ids: &'a [String],
 }
 
-/// What a stock create computes for the shard count routing is spread over:
-/// `shards * 2^max(1, 10 - ceil(log2 shards))`.
-fn routing_shards(shards: u32) -> u64 {
+/// The routing shard count stock OpenSearch calculates for new primary shards.
+pub fn default_routing_shards(shards: u32) -> u64 {
     let log2 = 32u32.saturating_sub(shards.saturating_sub(1).leading_zeros());
     let splits = LOG2_MAX_ROUTING_SHARDS.saturating_sub(log2).max(1);
     u64::from(shards).saturating_mul(1u64.wrapping_shl(splits))
@@ -165,7 +164,7 @@ fn write_index(new: &NewIndexMetadata<'_>, shards: usize, out: &mut Vec<u8>) {
     out.push(b'{');
     push_string(out, new.name);
     out.extend_from_slice(b":{\"version\":3,\"mapping_version\":1,\"settings_version\":1,\"aliases_version\":1,\"routing_num_shards\":");
-    push_u64(out, routing_shards(new.number_of_shards));
+    push_u64(out, default_routing_shards(new.number_of_shards));
     out.extend_from_slice(b",\"state\":\"open\",\"settings\":{");
     // ALLOC: one pair a setting the caller carries, and the owned seven.
     let mut all: Vec<(&str, String)> = vec![

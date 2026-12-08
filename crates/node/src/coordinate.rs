@@ -134,8 +134,12 @@ impl<S: BlobStore + 'static> Shards for Local<'_, S> {
             .reads
             .map(|reads| reads.ahead(index, number))
             .unwrap_or_default();
+        let meta = self
+            .reads
+            .and_then(|reads| reads.meta(index))
+            .map(AsRef::as_ref);
         self.service
-            .query_shard_ahead(index, number, &self.source, self.reserve, ahead)
+            .query_shard_planned(index, number, &self.source, self.reserve, ahead, meta)
             .map_err(ShardError)
     }
 
@@ -301,8 +305,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
         };
         // Each shard keeps its own top `from + size`; the merge applies `from`.
         let mut per_shard = source.clone();
-        per_shard.size = source.from.saturating_add(source.size);
-        per_shard.from = 0;
+        if source.size != 0 || source.terminate_after == 0 {
+            per_shard.size = source.from.saturating_add(source.size);
+            per_shard.from = 0;
+        }
         let local = Local {
             service: self,
             index,

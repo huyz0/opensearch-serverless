@@ -68,6 +68,7 @@ impl GeoUpload {
                 routing: None,
                 pipeline: None,
                 require_alias: false,
+                index_map: None,
             };
             let items = self.bulk.apply(&defaults, &plan.body)?;
             for (item, position) in items.iter().zip(&plan.positions) {
@@ -122,18 +123,20 @@ fn too_big(reason: impl Into<String>) -> RestError {
 ///
 /// A route the router already holds.
 pub fn routes(router: Router, service: Arc<GeoUpload>) -> Result<Router, RouteError> {
-    let up = Arc::clone(&service);
-    router
-        .route(
-            Method::Post,
-            "/_plugins/_geospatial/geojson/_upload",
-            PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| up.upload(req, resp),
-        )?
-        .route(
-            Method::Get,
-            "/_plugins/_geospatial/_stats",
-            PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.stats(req, resp),
-        )
+    router.mount_for("geospatial", |router| {
+        let up = Arc::clone(&service);
+        router
+            .route(
+                Method::Post,
+                "/_plugins/_geospatial/geojson/_upload",
+                PARAMS,
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| up.upload(req, resp),
+            )?
+            .route(
+                Method::Get,
+                "/_plugins/_geospatial/_stats",
+                PARAMS,
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| service.stats(req, resp),
+            )
+    })
 }

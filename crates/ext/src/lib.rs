@@ -40,7 +40,7 @@ mod tenant_breakers;
 mod version;
 
 pub use capability::{Budget, Capability, MAX_BUDGET};
-pub use catalogue::{Determinism, POINTS, PointSpec, Tier, point};
+pub use catalogue::{Determinism, POINTS, PointActivation, PointSpec, Tier, point};
 pub use descriptor::{Descriptor, DescriptorError, Limits, Point};
 pub use error::{CallError, FailureKind, MAX_ERROR_DETAIL_BYTES, printable};
 pub use status::{Status, status_of};

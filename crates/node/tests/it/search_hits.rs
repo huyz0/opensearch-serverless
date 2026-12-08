@@ -248,14 +248,28 @@ fn terminate_after_collects_the_first_matches_and_says_so() {
     let (_, all) = ask(r#","terminate_after":1000"#);
     assert!(all.contains(r#""terminated_early":false"#), "{all}");
     assert_eq!(id_scores(&all), truth, "{all}");
-    // Zero is off; a negative or null value and a size of 0 are refused.
+    let (status, zero_window) = ask(r#","terminate_after":1,"size":0"#);
+    assert_eq!(status, 200, "{zero_window}");
+    assert!(
+        zero_window.contains(r#""terminated_early":true"#),
+        "{zero_window}"
+    );
+    assert!(
+        zero_window.contains(r#""total":{"value":1,"relation":"eq"}"#),
+        "{zero_window}"
+    );
+    assert!(id_scores(&zero_window).is_empty());
+    let (status, with_from) = ask(r#","terminate_after":1,"size":0,"from":1"#);
+    assert_eq!(status, 200, "{with_from}");
+    let first: serde_json::Value = serde_json::from_str(&zero_window).expect("JSON");
+    let second: serde_json::Value = serde_json::from_str(&with_from).expect("JSON");
+    assert_eq!(first["hits"], second["hits"]);
+    assert_eq!(first["terminated_early"], second["terminated_early"]);
+
+    // Zero turns the cutoff off. A negative or null value is refused.
     let (_, off) = ask(r#","terminate_after":0"#);
     assert!(!off.contains("terminated_early"), "{off}");
-    for options in [
-        r#","terminate_after":-1"#,
-        r#","terminate_after":null"#,
-        r#","terminate_after":1,"size":0"#,
-    ] {
+    for options in [r#","terminate_after":-1"#, r#","terminate_after":null"#] {
         let (status, body) = ask(options);
         assert_eq!(status, 400, "{options}: {body}");
     }

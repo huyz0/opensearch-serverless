@@ -72,6 +72,9 @@ pub enum DocKind {
     SecurityTenants,
     /// Security action groups, `security/actiongroups/`.
     SecurityActionGroups,
+    /// The security configuration and audit configuration, one document
+    /// each (`config`, `audit`), `security/settings/`.
+    SecuritySettings,
     /// The learning to rank stores of a deployment, `ltr/stores/`.
     LtrStores,
     /// A learning to rank store's feature sets, `featuresets/` under the
@@ -136,6 +139,7 @@ impl DocKind {
             Self::SecurityInternalUsers => "security/internalusers/",
             Self::SecurityTenants => "security/tenants/",
             Self::SecurityActionGroups => "security/actiongroups/",
+            Self::SecuritySettings => "security/settings/",
             Self::LtrStores => "ltr/stores/",
             Self::LtrFeatureSets => "featuresets/",
             Self::LtrModels => "models/",

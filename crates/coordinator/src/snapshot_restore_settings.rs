@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use oss_doc::mapping::json::{Json, parse, write_str};
+use oss_format::{ROUTING_SHARDS, SHARED_ROUTING_SHARDS};
 
 use crate::indices::flat::flatten;
 use crate::route::resolve::Refusal;
@@ -19,6 +20,10 @@ const FIXED: [&str; 5] = [
 ];
 
 const INDEX_PREFIX: &str = "index.";
+
+fn routing_count(key: &str) -> bool {
+    matches!(key, ROUTING_SHARDS | SHARED_ROUTING_SHARDS)
+}
 
 fn refuse(status: u16, kind: &'static str, reason: String) -> Refusal {
     Refusal::new(status, kind, reason)
@@ -117,8 +122,8 @@ impl SettingsChange {
     ///
     /// # Errors
     ///
-    /// 501 `unsupported_restore` when `captured` is not a flat object of
-    /// text, which a change does not handle.
+    /// 501 `unsupported_restore` for unsupported captured value shapes, or
+    /// 400 `snapshot_restore_exception` for a change to shared routing.
     pub fn merge(&self, captured: Option<&[u8]>) -> Result<Vec<u8>, Refusal> {
         let mut map: BTreeMap<String, String> = BTreeMap::new(); // ALLOC: one entry a setting, bounded by the record.
         if let Some(bytes) = captured {
@@ -126,16 +131,24 @@ impl SettingsChange {
                 return Err(not_flat());
             };
             for (key, value) in members {
-                let Json::Str(value) = value else {
-                    return Err(not_flat());
+                let key = named(&key);
+                let value = match value {
+                    Json::Str(value) => value,
+                    Json::Num(value) if routing_count(&key) => value,
+                    _ => return Err(not_flat()),
                 };
-                map.insert(named(&key), value);
+                map.insert(key, value);
             }
         }
+        let shared_routing = map.contains_key(SHARED_ROUTING_SHARDS);
+        let locked = |key: &str| shared_routing && routing_count(key);
         for name in &self.ignore {
             match name.strip_suffix('*') {
-                Some(prefix) => {
-                    map.retain(|k, _| !k.starts_with(prefix) || FIXED.contains(&k.as_str()))
+                Some(prefix) => map.retain(|k, _| {
+                    !k.starts_with(prefix) || FIXED.contains(&k.as_str()) || locked(k)
+                }),
+                None if locked(name) => {
+                    return Err(fixed("remove", name));
                 }
                 None => {
                     map.remove(name);
@@ -143,6 +156,10 @@ impl SettingsChange {
             }
         }
         for (key, value) in &self.set {
+            if locked(key) {
+                let verb = if value.is_some() { "modify" } else { "remove" };
+                return Err(fixed(verb, key));
+            }
             match value {
                 Some(value) => {
                     map.insert(key.clone(), value.clone()); // ALLOC: one entry a given setting.

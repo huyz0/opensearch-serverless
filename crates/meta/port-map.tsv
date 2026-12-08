@@ -1,5 +1,6 @@
 rust_path	kind	java_source	note
 src/lib.rs	new		crate root
+src/descriptors/admission.rs	new		read one descriptor register and admit scratch for its decoded fields
 src/error.rs	new		one error enum for the store; the Java throws IndexAlreadyExistsException, NameBeingReclaimedException, IllegalArgumentException and IOException
 src/names.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/Names.java@3920dc36	validateIndexOrAlias and validatePrefix with their messages; an unpaired surrogate cannot occur in a Rust string
 src/descriptors.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/DescriptorStore.java@3920dc36	create, get, resolve, resolveRaw, generationOf, update, delete, deleteIfUnchanged, createAlias, updateAlias (createRegister shared); recordChangesIn, changed and aboutToDelete; onChanged
@@ -17,7 +18,7 @@ src/pit/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/met
 src/pit/sweep.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/PointInTimeStore.java@429b4cbc	expire, live and reap, with the inventory listing
 src/pit/capture.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/PointInTimeHandler.java@429b4cbc	freeze: the capture marker, the incarnation check, each shard manifest, the finished view
 src/doc_set.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/template/TemplateStore.java@feature/serverlessshell	put, get, delete, all (for_each) and names over the indexed marker; no legacy form, no node cache, no prefix selection; content keys are random ids, not hashes
-src/doc_cache.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/template/TemplateCache.java@feature/serverlessshell	TemplateCache and TemplateStore.all as one snapshot; currency also compares names and keys; no per-revision content cache
+src/doc_cache.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/template/TemplateCache.java@feature/serverlessshell	TemplateCache and TemplateStore.all as one snapshot; currency also compares names and keys; no per-revision content cache; callers can reserve before snapshot allocations
 src/snapshots.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/repository/RepositoryStore.java@bf347adb	describeRepository, listRepositories, and SnapshotStore.state: read-only
 src/repositories.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/repository/RepositoryStore.java@bf347adb	putRepository and deleteRepository, with SnapshotStore.list as the in-use check
 src/snapshot_take.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/repository/SnapshotStore.java@bf347adb	create, finish and remove: the reservation, protective marker, finish and cleanup of a take
@@ -40,6 +41,7 @@ src/bitmap.rs	new		the bit helpers of the active-shard bitmap, split from the re
 src/claim.rs	new		what a slot claim found, split from the registry; no Java counterpart
 src/schedule_registry.rs	new		registration, removal and slot claims over the registry registers (alerting spec, slice 1); no Java counterpart
 src/monitors.rs	new		a tenant's monitors over the index register and the registry (alerting spec, slice 2); no Java counterpart
+src/monitors/types.rs	new		the values a monitor put and delete take and return; no Java counterpart
 src/doc_set/update.rs	new		update: a change rebuilt from the current document on every swap attempt; the Java has no read-modify-write set change
 src/doc_set/fenced.rs	new		get_versioned and put_if_unchanged: a change that lands only over the version the caller read
 src/alerts.rs	new		a monitor's alert register read and changed by compare-and-swap (alerting spec, slice 6); no Java counterpart
@@ -49,3 +51,12 @@ src/commit_bytes.rs	new		the bytes of a shard's live commit summed from its mani
 src/plugin_jobs.rs	new		the jobs a plugin schedules, one register a tenant beside the registry (job framework, slice 5b); no Java counterpart
 src/commit_segments.rs	new		the segments of a shard's live commit grouped from its manifest's file names and lengths, for _cat/segments; the Java reads segment stats from the open shard
 src/schedule_registry/active.rs	new		the active-shard bitmap's scan, seed, repair and merge; no Java counterpart
+src/snapshots/status.rs	new		bounded snapshot status inventory using published markers and existing name fences
+src/repositories/cleanup.rs	new		native repository marker reclamation follows the shell snapshot register protocol
+src/directory.rs	new		a security directory set: flat until 1000 names, then 65,536 shards behind a root register (ADR 0190); the Java has no such set
+src/directory/migrate.rs	new		the copy of a flat set into shards and the one swap that points readers at them
+src/directory/page.rs	new		listing a moved set by whole shards
+src/directory/write.rs	new		a change to a moved set: shard swap then root swap
+src/doc_set/moved.rs	new		a flat set that moved to shards answers Moved; the Java has no such marker
+src/doc_set/names.rs	new		validate_doc_name, moved out of doc_set.rs unchanged to keep it under the size limit
+tests/descriptors/directory.rs	new		directory set request counts over the emulator

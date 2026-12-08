@@ -3,11 +3,11 @@
 /// What the model cache and the `sltr` window are bounded by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bounds {
-    /// `OSS_LTR_MAX_WINDOW`: the most hits an `sltr` rescore scores.
+    /// `serverless.ltr.max_window` (was `OSS_LTR_MAX_WINDOW`): the most hits an `sltr` rescore scores.
     pub max_window: usize,
-    /// `OSS_LTR_CACHE_TTL`, in seconds.
+    /// `serverless.ltr.cache_ttl` (was `OSS_LTR_CACHE_TTL`), in seconds.
     pub cache_ttl_secs: u64,
-    /// `OSS_LTR_CACHE_BYTES`: what the model cache may hold.
+    /// `serverless.ltr.cache_bytes` (was `OSS_LTR_CACHE_BYTES`): what the model cache may hold.
     pub cache_bytes: usize,
 }
 

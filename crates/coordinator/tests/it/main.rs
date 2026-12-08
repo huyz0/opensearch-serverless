@@ -39,6 +39,7 @@ mod security_builtin;
 mod security_dls;
 mod security_fls;
 mod security_info;
+mod security_inline_role;
 mod security_jwt;
 mod security_patch;
 mod security_tenants;

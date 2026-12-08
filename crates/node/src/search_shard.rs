@@ -11,11 +11,14 @@ use std::sync::Arc;
 use lucene_analysis::Analyzer;
 use oss_blob::BlobStore;
 use oss_format::PointInTime;
-use oss_reader::OpenShard;
+use oss_mem::Pool;
 use oss_reader::dsl::SearchSource;
 use oss_reader::failure::{Failure, SearchError, ShardFailure};
 use oss_reader::response::render_selected_result_hits;
-use oss_reader::search::{Hits, hits_bytes, search_with};
+use oss_reader::search::{
+    Hits, hits_bytes_at_effort, knn_effort_bytes_at_effort, search_at_effort,
+};
+use oss_reader::{IndexMeta, OpenShard};
 
 use super::open_shard::into_error;
 use super::{Held, SearchService};
@@ -27,6 +30,11 @@ pub struct ShardQuery<S: BlobStore + 'static> {
     index: String,
     /// What the shard found.
     pub hits: Hits,
+}
+
+enum ReadView<'a> {
+    Live(Option<&'a IndexMeta>),
+    Frozen,
 }
 
 impl<S: BlobStore + 'static> ShardQuery<S> {
@@ -105,7 +113,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
         shard: u32,
         source: &SearchSource,
     ) -> Result<ShardQuery<S>, Box<SearchError>> {
-        self.query_shard_reserving(index, shard, source, &|_| Ok(()))
+        let held = self
+            .open_shard_ahead(index, shard, false, oss_reader::ReadAhead::default())
+            .map_err(into_error)?;
+        self.query_held(held, index, shard, source, None, ReadView::Live(None))
     }
 
     /// As [`Self::query_shard`], first asking `reserve` for the bytes this
@@ -145,10 +156,29 @@ impl<S: BlobStore + 'static> SearchService<S> {
         reserve: &dyn Fn(usize) -> std::io::Result<()>,
         ahead: oss_reader::ReadAhead<'_>,
     ) -> Result<ShardQuery<S>, Box<SearchError>> {
+        self.query_shard_planned(index, shard, source, reserve, ahead, None)
+    }
+
+    pub(crate) fn query_shard_planned(
+        &self,
+        index: &str,
+        shard: u32,
+        source: &SearchSource,
+        reserve: &dyn Fn(usize) -> std::io::Result<()>,
+        ahead: oss_reader::ReadAhead<'_>,
+        meta: Option<&IndexMeta>,
+    ) -> Result<ShardQuery<S>, Box<SearchError>> {
         let held = self
             .open_shard_ahead(index, shard, false, ahead)
             .map_err(into_error)?;
-        self.query_held(held, index, shard, source, reserve, true)
+        self.query_held(
+            held,
+            index,
+            shard,
+            source,
+            Some(reserve),
+            ReadView::Live(meta),
+        )
     }
 
     /// As [`Self::query_shard_reserving`], over shard `shard` of the view
@@ -168,7 +198,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
         reserve: &dyn Fn(usize) -> std::io::Result<()>,
     ) -> Result<ShardQuery<S>, Box<SearchError>> {
         let held = self.open_frozen(view, shard, id).map_err(into_error)?;
-        self.query_held(held, &view.index, shard, source, reserve, false)
+        self.query_held(
+            held,
+            &view.index,
+            shard,
+            source,
+            Some(reserve),
+            ReadView::Frozen,
+        )
     }
 
     fn query_held(
@@ -177,17 +214,19 @@ impl<S: BlobStore + 'static> SearchService<S> {
         index: &str,
         shard: u32,
         source: &SearchSource,
-        reserve: &dyn Fn(usize) -> std::io::Result<()>,
-        overlay: bool,
+        reserve: Option<&dyn Fn(usize) -> std::io::Result<()>>,
+        view: ReadView<'_>,
     ) -> Result<ShardQuery<S>, Box<SearchError>> {
-        let (held, view) = if overlay {
-            self.fresh_held(held, false)
-                .map_err(super::open_shard::into_error)?
-        } else {
-            (held, None)
+        let live = matches!(view, ReadView::Live(_));
+        let (held, overlay, planned) = match view {
+            ReadView::Live(meta) => {
+                let (held, overlay) = self.fresh_held(held, false).map_err(into_error)?;
+                (held, overlay, meta)
+            }
+            ReadView::Frozen => (held, None, None),
         };
-        let open = view.as_deref().unwrap_or(&held.shard);
-        reserve(hits_bytes(source, open)).map_err(|e| {
+        let open = overlay.as_deref().unwrap_or(&held.shard);
+        let memory_failure = |e: io::Error| {
             // ALLOC: error path; one box and the names.
             Box::new(SearchError::on_shard(
                 429,
@@ -198,10 +237,37 @@ impl<S: BlobStore + 'static> SearchService<S> {
                     node: self.node_id.clone(),
                 },
             ))
-        })?;
+        };
+        let index_effort = self
+            .index_effort(index, open, source, planned, live)
+            .map_err(|e| memory_failure(io::Error::other(e)))?;
+        let reserved = match reserve {
+            Some(reserve) => {
+                reserve(hits_bytes_at_effort(source, open, index_effort)).map(|()| None)
+            }
+            None => {
+                let bytes = knn_effort_bytes_at_effort(source, open, index_effort)
+                    .saturating_add(oss_reader::knn::native_ann_bytes(source, open));
+                (bytes != 0)
+                    .then(|| self.budget.try_reserve(Pool::RequestBodies, bytes))
+                    .transpose()
+                    .map_err(io::Error::other)
+            }
+        };
+        let _scratch = reserved.map_err(memory_failure)?;
         let analyzer = Analyzer::standard(None);
+        #[cfg(feature = "coordinator")]
+        self.apply_segment_slices();
         let hits = {
-            search_with(open, index, source, &analyzer, held.pinned.as_deref()).map_err(|e| {
+            search_at_effort(
+                open,
+                index,
+                source,
+                &analyzer,
+                held.pinned.as_deref(),
+                index_effort,
+            )
+            .map_err(|e| {
                 // ALLOC: error path; the index name and the node id.
                 Box::new(SearchError::on_shard(
                     e.status,
@@ -216,7 +282,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         };
         Ok(ShardQuery {
             held,
-            view,
+            view: overlay,
             // ALLOC: one name a query.
             index: index.to_owned(),
             hits,

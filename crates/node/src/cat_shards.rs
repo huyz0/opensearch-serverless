@@ -12,13 +12,20 @@
 use std::collections::HashMap;
 
 use oss_cluster::routing::IndexRouting;
-use oss_coordinator::cat::{indices, shards};
+use oss_coordinator::cat::{indices, shards, table::Page};
 use oss_rest::{Request, Response, RestError};
 
 use crate::cat_route::{
     COMMIT_BUFFER, CatService, DESCRIPTOR_BUFFER, MAX_SIZE_READS, SIZE_READERS,
 };
 use crate::route_util::{flag, refuse, send_table};
+
+#[path = "cat_shards/listing.rs"]
+mod listing;
+
+pub(crate) use listing::list_routes;
+
+type Row = (String, String, Option<String>, u32);
 
 /// The most rows a table draws, as the largest `_list` page.
 const MAX_ROWS: usize = indices::MAX_SIZE;
@@ -33,17 +40,11 @@ impl CatService {
         let index = req
             .path_param("index")
             .map_or_else(|| "*".to_owned(), |i| i.into_owned());
-        let columns = req.param("h");
-        let sort = req.param("s");
-        let format = req.param("format");
-        let verbose = flag(req, "v", false);
-        let bytes = req.param("bytes");
         req.body().reserve(DESCRIPTOR_BUFFER)?;
         // ALLOC: one buffer a request, DESCRIPTOR_BUFFER, reserved above.
         let mut buf = vec![0u8; DESCRIPTOR_BUFFER];
-        let mut table = shards::table();
         // ALLOC: one entry a row, at most MAX_ROWS.
-        let mut rows: Vec<(String, String, Option<String>, u32)> = Vec::new();
+        let mut rows: Vec<Row> = Vec::new();
         self.each_named(&index, &mut buf, &mut |record| {
             for shard in IndexRouting::live_of(record.number_of_shards, record.unit_layout) {
                 if rows.len() >= MAX_ROWS {
@@ -56,7 +57,6 @@ impl CatService {
                         ),
                     ));
                 }
-                shards::row(&mut table, &record.name, shard);
                 rows.push((
                     // ALLOC: the names a row's commit is read by, as above.
                     record.name.to_string(),
@@ -67,6 +67,25 @@ impl CatService {
             }
             Ok(())
         })?;
+        self.send_shards(req, resp, &rows, None)
+    }
+
+    fn send_shards(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        rows: &[Row],
+        page: Option<Page<'_>>,
+    ) -> Result<(), RestError> {
+        let columns = req.param("h");
+        let sort = req.param("s");
+        let format = req.param("format");
+        let verbose = flag(req, "v", false);
+        let bytes = req.param("bytes");
+        let mut table = shards::table();
+        for (index, _, _, shard) in rows {
+            shards::row(&mut table, index, *shard);
+        }
         // Shaped with the sort first, so a key that cannot sort is refused
         // before any commit is read; shaped again once the sizes are in.
         table
@@ -79,7 +98,7 @@ impl CatService {
             None
         };
         if drawn || shards::sorts_by_size(sort.as_deref()) {
-            self.shard_sizes(req, &mut table, &rows)?;
+            self.shard_sizes(req, &mut table, rows)?;
         }
         table
             .shape(columns.as_deref(), sort.as_deref())
@@ -89,7 +108,7 @@ impl CatService {
             let bytes = row.get(shards::SIZE_AT)?.parse::<u64>().ok()?;
             Some(indices::size_cell(bytes, unit))
         });
-        send_table(resp, &table.answer(format.as_deref(), verbose, None))
+        send_table(resp, &table.answer(format.as_deref(), verbose, page))
     }
 
     /// Fills `store` with each row's live commit size, refused past
@@ -98,7 +117,7 @@ impl CatService {
         &self,
         req: &mut Request<'_>,
         table: &mut oss_coordinator::cat::table::Table<5>,
-        rows: &[(String, String, Option<String>, u32)],
+        rows: &[Row],
     ) -> Result<(), RestError> {
         if rows.len() > MAX_SIZE_READS {
             return Err(refuse(

@@ -362,11 +362,12 @@ pub(crate) fn fill<S: BlobStore + 'static>(
             }
             if spec.explain {
                 let searcher = IndexSearcher::new(segments, norms).map_err(ShardError::engine)?;
-                result.explanations = explain::explain_hits(&searcher, query, &result.hits)
-                    .map_err(ShardError::engine)?;
+                result.explanations =
+                    explain::explain_hits_with_cause(&searcher, query, &result.hits)
+                        .map_err(ShardError::lucene)?;
                 result.before_explanations =
-                    explain::explain_hits(&searcher, query, &result.before)
-                        .map_err(ShardError::engine)?;
+                    explain::explain_hits_with_cause(&searcher, query, &result.before)
+                        .map_err(ShardError::lucene)?;
             }
         }
         // ALLOC: one box a `top_hits`, bounded by the request's.

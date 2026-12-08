@@ -149,3 +149,66 @@ pub(crate) fn sort_of(sort: Option<&Value>) -> Result<Option<Order>, RestError> 
         other => Err(bad(format!("sort order [{other}] is not asc or desc"))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_hit_projects_text_definition_and_does_not_expose_its_blob() {
+        let stored = json!({
+            "model_blob": "opaque",
+            "model_definition": {"dimension": 3},
+            "data_type": "float",
+            "description": "kept internally"
+        });
+        let selection = json!({"excludes": "description"});
+        let result = hit(
+            "one",
+            stored.clone(),
+            true,
+            &source_excludes(None, Some(&selection)),
+        );
+        assert_eq!(result["sort"], json!(["one"]));
+        assert_eq!(
+            result["_source"],
+            json!({"model_definition": "{\"dimension\":3}", "data_type": "FLOAT"})
+        );
+        let invalid_excludes = json!({"excludes": false});
+        let result = hit(
+            "one",
+            stored,
+            false,
+            &source_excludes(Some("description"), Some(&invalid_excludes)),
+        );
+        assert_eq!(result["_score"], 1.0);
+        assert!(result.get("sort").is_none());
+        assert!(result["_source"].get("description").is_none());
+        assert!(result["_source"].get("model_blob").is_none());
+    }
+
+    #[test]
+    fn model_search_sorts_only_by_model_id_and_rejects_an_empty_query() {
+        assert!(matches!(
+            sort_of(Some(&json!("model_id"))),
+            Ok(Some(Order::Asc))
+        ));
+        for input in [
+            json!(["model_id", "_score"]),
+            json!("_score"),
+            json!({"model_id": "none"}),
+        ] {
+            assert_eq!(
+                sort_of(Some(&input)).err().expect("invalid sort").status(),
+                400
+            );
+        }
+        assert_eq!(
+            Query::of(Some(&json!({})))
+                .err()
+                .expect("empty query")
+                .status(),
+            400
+        );
+    }
+}

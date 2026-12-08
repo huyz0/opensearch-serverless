@@ -91,13 +91,14 @@ impl Lookups {
 pub(crate) fn parse_hosted<'r>(
     rec: &'r Recorder,
     host: &'r RefCell<dyn ParseHost + 'r>,
+    query_only: bool,
 ) -> Result<SearchSource, DslError> {
     let lookups = RefCell::new(Lookups::default());
     let hosted = || Host {
         host,
         lookups: &lookups,
     };
-    let first = SearchSource::parse_from(rec, rec.parser_hosted(hosted()))?;
+    let first = SearchSource::parse_from(rec, rec.parser_hosted(hosted()), query_only)?;
     let asked = std::mem::take(&mut lookups.borrow_mut().asked);
     let indexed = std::mem::take(&mut lookups.borrow_mut().indexed);
     if asked.is_empty() && indexed.is_empty() {
@@ -139,7 +140,7 @@ pub(crate) fn parse_hosted<'r>(
         l.documents = documents;
         l.answering = true;
     }
-    let second = SearchSource::parse_from(rec, rec.parser_hosted(hosted()));
+    let second = SearchSource::parse_from(rec, rec.parser_hosted(hosted()), query_only);
     // The second parse walks the same tokens, so it takes every answer.
     debug_assert!(
         second.is_err()

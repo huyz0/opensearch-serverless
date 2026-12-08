@@ -46,10 +46,40 @@ pub(crate) fn build(
         })?);
         settings.disk_dir = Some(dir.clone());
         settings.disk_budget = *bytes;
+        settings.local_input_budget = config.disk_hnsw_spill_bytes;
         settings.eviction_chances = config.page_cache_eviction_chances;
+    }
+    let limits = config.page_cache_limits;
+    settings.demand_paging = limits.demand_paging;
+    if limits.heap_bytes != 0 {
+        settings.heap_budget = limits.heap_bytes;
+    }
+    if limits.spill_bytes != 0 {
+        settings.spill_budget = limits.spill_bytes;
     }
     set_resident_bound(config.resident_page_bytes, budget)?;
     let cache = PageCache::new(settings).map_err(|e| AssembleError::Memory(e.to_string()))?;
+    #[cfg(target_os = "linux")]
+    let cache = {
+        let mut cache = cache;
+        let budget = budget.clone();
+        cache.set_local_heap_admission(move |bytes| {
+            let bytes = usize::try_from(bytes)
+                .map_err(|e| lucene_store::Error::Io(std::io::Error::other(e)))?;
+            let hold = budget.try_reserve(Pool::OpenIndexes, bytes).map_err(|e| {
+                // ALLOC: one circuit-breaker message for the refused slice.
+                lucene_store::Error::local_input_shortfall(
+                    format!("exact scoring local input needs {bytes} B: {e:?}"),
+                    u64::try_from(e.in_use).unwrap_or(u64::MAX),
+                    u64::try_from(e.requested).unwrap_or(u64::MAX),
+                    u64::try_from(e.limit).unwrap_or(u64::MAX),
+                )
+            })?;
+            // ALLOC: a reservation guard for the local slice.
+            Ok(Box::new(hold))
+        });
+        cache
+    };
     Ok((Arc::new(cache), records))
 }
 
@@ -130,6 +160,58 @@ mod tests {
         c.page_cache_eviction_chances = 4;
         let (more, _held) = build(&c, &b).expect("built");
         assert_eq!(more.config().eviction_chances, 4);
+    }
+
+    // docs/specs/page-cache-file-limits AC-2
+    #[test]
+    fn the_file_limits_reach_the_page_cache_and_default_to_the_engines() {
+        let dir = oss_testkit::TempDir::new("page-cache-limits");
+        let b = budget(1 << 20);
+        let mut c = config(&dir.path().join("t"), 64 << 20);
+        let (plain, _held) = build(&c, &b).expect("built");
+        let engine = PageCacheConfig::default();
+        assert_eq!(plain.config().heap_budget, engine.heap_budget);
+        assert_eq!(plain.config().spill_budget, engine.spill_budget);
+        assert!(plain.config().demand_paging);
+        c.page_cache_limits = crate::assemble_config::FileLimits {
+            heap_bytes: 32 << 20,
+            spill_bytes: 128 << 20,
+            demand_paging: false,
+        };
+        let (set, _held) = build(&c, &b).expect("built");
+        assert_eq!(set.config().heap_budget, 32 << 20);
+        assert_eq!(set.config().spill_budget, 128 << 20);
+        assert!(!set.config().demand_paging);
+    }
+
+    // docs/specs/page-cache-file-limits AC-6
+    #[test]
+    fn a_heap_bound_refuses_a_whole_file_open_before_it_fetches_a_byte() {
+        use lucene_store::{CachedBlobDirectory, DataOutput, Directory, InMemoryBlobStore};
+        let dir = oss_testkit::TempDir::new("page-cache-heap-refusal");
+        let b = budget(1 << 20);
+        let mut c = config(&dir.path().join("t"), 64 << 20);
+        c.page_cache_limits = crate::assemble_config::FileLimits {
+            heap_bytes: 300_000,
+            spill_bytes: 0,
+            demand_paging: false,
+        };
+        let (cache, _held) = build(&c, &b).expect("built");
+        let d = CachedBlobDirectory::new(InMemoryBlobStore::default(), cache, "idx");
+        for name in ["_0.doc", "_1.doc"] {
+            let mut out = d.create_output(name).expect("output");
+            out.write_bytes(&vec![7u8; 200_000]);
+            out.close().expect("closed");
+        }
+        let first = d.open("_0.doc").expect("fits");
+        assert_eq!(d.cache().stats().heap_open_bytes, 200_000);
+        let Err(refused) = d.open("_1.doc") else {
+            panic!("the open past the bound was refused");
+        };
+        let refused = refused.to_string();
+        assert!(refused.contains("heap budget"), "{refused}");
+        drop(first);
+        assert!(d.open("_1.doc").is_ok(), "the bound is returned on drop");
     }
 
     // AC-1

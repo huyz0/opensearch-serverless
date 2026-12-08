@@ -9,19 +9,19 @@
 //! from its default, so such an index stays with a Java writer.
 
 use super::error::MappingError;
-use super::json::{Json, java_cmp, write_str};
+use super::json::{Json, java_cmp};
 use super::numbers::NumType;
 use super::params::{Default as D, Kind, Value};
 pub use super::types::FieldType;
 use super::types::{
     DEFAULT_DATE_FORMAT, DEPRECATED_PARAMS, OTHER_TYPES, POSITION_INCREMENT_GAP_USE_ANALYZER,
-    TEXT_ORDER,
 };
 
 /// A leaf field: its type, every parameter's value and its multi-fields.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Leaf {
     pub(super) ty: FieldType,
+    pub(super) stored_engine_omitted: bool,
     pub(super) values: Vec<Value>,
     /// Multi-fields by simple name, sorted.
     pub(super) fields: Vec<(String, Leaf)>,
@@ -44,6 +44,7 @@ impl Leaf {
         }
         Self {
             ty,
+            stored_engine_omitted: false,
             values,
             // ALLOC: none until a multi-field is added.
             fields: Vec::new(),
@@ -60,6 +61,17 @@ impl Leaf {
     /// The field's type.
     pub fn ty(&self) -> FieldType {
         self.ty
+    }
+
+    /// Whether this field uses binary vector values given the index's
+    /// `index.knn` setting. An older graph field on a disabled index lacks
+    /// the canonical `doc_values: true` from exact-only admission.
+    pub fn uses_exact_knn_values(&self, index_knn: bool) -> bool {
+        !index_knn
+            && self.ty == FieldType::Knn
+            && self.get("doc_values").is_some_and(Value::flag)
+            && !matches!(self.get("method"), Some(Value::Method(_)))
+            && self.get("model_id").and_then(Value::text).is_none()
     }
 
     /// A parameter's value, by name.
@@ -100,7 +112,7 @@ impl Leaf {
     }
 
     /// Whether parameter `i` differs from its default (`isConfigured`).
-    fn configured(&self, i: usize) -> bool {
+    pub(super) fn configured(&self, i: usize) -> bool {
         self.values.get(i).is_some_and(|v| *v != self.default_of(i))
     }
 
@@ -194,7 +206,11 @@ impl Leaf {
             .get("space_type")
             .and_then(Value::text)
             .unwrap_or("undefined");
-        let resolved = super::knn::resolve(name, dimension, method.as_ref(), top)?;
+        let resolved = if matches!(self.get("data_type"), Some(Value::Str(t)) if t == "BINARY") {
+            super::knn_binary::resolve(name, dimension, method.as_ref(), top)?
+        } else {
+            super::knn::resolve(name, dimension, method.as_ref(), top)?
+        };
         // A field with no method keeps the mapping as written: the default is
         // applied where the field is indexed, not written back.
         if let (Some(m), Some(i), true) = (
@@ -302,6 +318,11 @@ impl Leaf {
             }
             let ty = resolve_type(&ty_name, sub, "no handler for type")?;
             let leaf = Leaf::parse(sub, ty, sub_node, true)?;
+            if super::knn::is_native_ann(&leaf) {
+                return Err(MappingError::illegal_argument(
+                    "native ANN fields must be defined in properties, outside multi-fields",
+                ));
+            }
             self.fields.retain(|(n, _)| n != sub);
             // ALLOC: one name a multi-field; mapping parse path.
             self.fields.push((sub.clone(), leaf));
@@ -385,85 +406,6 @@ impl Leaf {
             _ => {}
         }
         Ok(())
-    }
-
-    /// Writes the field's body (inside its name) as `toXContent` does
-    /// without `include_defaults`.
-    pub fn write_body(&self, out: &mut String) {
-        out.push_str("{\"type\":");
-        write_str(out, self.ty.name());
-        let defs = self.ty.defs();
-        if self.ty == FieldType::Text {
-            for name in TEXT_ORDER {
-                if *name == "fields" {
-                    self.write_multi_fields(out);
-                } else if let Some(i) = defs.iter().position(|d| d.name == *name) {
-                    self.write_param(i, out);
-                }
-            }
-        } else if self.ty == FieldType::GeoShape {
-            self.write_shape_body(out);
-            return;
-        } else {
-            for i in 0..defs.len() {
-                self.write_param(i, out);
-            }
-            self.write_multi_fields(out);
-        }
-        super::copy_to::write(&self.copy_to, out);
-        out.push('}');
-    }
-
-    pub(super) fn write_multi_fields(&self, out: &mut String) {
-        if self.fields.is_empty() {
-            return;
-        }
-        out.push_str(",\"fields\":{");
-        for (n, (name, leaf)) in self.fields.iter().enumerate() {
-            if n > 0 {
-                out.push(',');
-            }
-            write_str(out, name);
-            out.push(':');
-            leaf.write_body(out);
-        }
-        out.push('}');
-    }
-
-    pub(super) fn write_param(&self, i: usize, out: &mut String) {
-        let defs = self.ty.defs();
-        let (Some(def), Some(value)) = (defs.get(i), self.values.get(i)) else {
-            return;
-        };
-        let write = match (self.ty, def.name) {
-            // `TextParams.Analyzers`' serializer checks.
-            (FieldType::Text, "analyzer") => {
-                self.configured(i)
-                    || Some(value) != self.get("search_analyzer")
-                    || Some(value) != self.get("search_quote_analyzer")
-            }
-            (FieldType::Text, "search_analyzer") => {
-                self.configured(i) || Some(value) != self.get("search_quote_analyzer")
-            }
-            // `index` has no effect on a geometry field and is not written
-            // back: the geometry builder's own `indexed` shadows the one
-            // `index` sets.
-            (FieldType::GeoPoint | FieldType::GeoShape, "index") => false,
-            (FieldType::Join, _) => true,
-            _ => self.configured(i),
-        };
-        if !write {
-            return;
-        }
-        out.push(',');
-        write_str(out, def.name);
-        out.push(':');
-        if (self.ty, def.name) == (FieldType::GeoShape, "orientation") {
-            // The enum's name, as `XContentBuilder` writes an enum.
-            write_str(out, if value.flag() { "RIGHT" } else { "LEFT" });
-            return;
-        }
-        value.write_json(out);
     }
 }
 

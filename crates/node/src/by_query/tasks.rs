@@ -46,6 +46,7 @@ struct Entry {
     start: u64,
     end: u64,
     cancel: Arc<AtomicBool>,
+    cancelled_at: Option<u64>,
     /// The user a search job runs for; only they see and cancel it, here.
     owner: Option<String>,
     outcome: Option<Outcome>,
@@ -170,6 +171,7 @@ impl Tasks {
             start: now,
             end: now,
             cancel: Arc::clone(&cancel),
+            cancelled_at: None,
             owner: owner.map(str::to_owned), // ALLOC: one user name a task.
             outcome: None,
             progress: Some(Arc::default()),
@@ -222,6 +224,7 @@ impl Tasks {
             start: now,
             end: now,
             cancel: Arc::clone(&cancel),
+            cancelled_at: None,
             owner: owner.map(str::to_owned), // ALLOC: one user name a run.
             outcome: None,
             progress: None,
@@ -412,9 +415,10 @@ impl Tasks {
         Self::expire(&mut state, now);
         let entry = state
             .running
-            .iter()
+            .iter_mut()
             .find(|e| e.id == id && visible(e, viewer))
             .ok_or_else(|| not_found(format!("task [{}:{id}] isn't running", self.node)))?;
+        entry.cancelled_at.get_or_insert(now);
         entry.cancel.store(true, Ordering::Relaxed);
         let mut out = String::from(r#"{"nodes":{"#);
         write_str(&mut out, &self.node);
@@ -479,6 +483,7 @@ mod owner_tests;
 mod tests;
 
 mod answer;
+pub(super) mod bulk_cancel;
 mod limit;
 mod progress;
 mod slot;

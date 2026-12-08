@@ -1,12 +1,20 @@
 //! docs/specs/ltr AC-10 and AC-13: the model cache's reads, freshness and
 //! bounds, over the emulator with a mocked-by-sleep clock.
 
+#[path = "ltr_cache_admission.rs"]
+mod admission;
+#[path = "ltr_stock_stats.rs"]
+mod stock_stats;
+
 use crate::support;
 
 use std::net::TcpListener;
-use std::sync::Arc;
+use std::sync::{Arc, Barrier, mpsc};
+use std::thread;
 use std::time::Duration;
 
+use oss_blob::emulator::faults::Latency;
+use oss_blob::emulator::hold::Release;
 use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::ltr_route::{LtrService, ModelCache, StoreModels, routes};
@@ -17,6 +25,19 @@ const SET: &str = r#"{"featureset":{"features":[{"name":"a","params":["q"],"temp
 const MODEL: &str =
     r#"{"model":{"name":"m","model":{"type":"model/linear","definition":"{\"a\":2,\"b\":1}"}}}"#;
 const TTL: Duration = Duration::from_millis(300);
+
+#[test]
+fn a_structured_upload_that_exceeds_the_json_budget_never_reads_the_store() {
+    let r = rig(1 << 20);
+    let leaves = r#"{"nodeid":0,"leaf":1},"#.repeat(15_000);
+    let body = format!(
+        r#"{{"model":{{"name":"dump","model":{{"type":"model/xgboost+json","definition":[{leaves}{{"nodeid":0,"leaf":1}}]}}}}}}"#
+    );
+    let reply = call(&r, "POST", "/_ltr/_featureset/fs/_createmodel", Some(&body));
+    assert_eq!(reply.status, 429, "{}", reply.text());
+    assert_eq!(gets(&r), 0);
+    assert_eq!(r.store.meter().count(S3Op::Put), 0);
+}
 
 struct Rig {
     server: Server,
@@ -78,6 +99,93 @@ fn seed(r: &Rig) {
         call(r, "POST", "/_ltr/_featureset/fs/_createmodel", Some(MODEL)).status,
         201
     );
+}
+
+#[test]
+fn concurrent_ltr_loads_and_version_checks_share_the_gets() {
+    let r = rig(8 << 20);
+    seed(&r);
+    r.store
+        .set_latency(S3Op::Get, Latency::fixed(Duration::from_millis(25)));
+    let concurrent = || {
+        let start = Barrier::new(8);
+        thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        r.models.resolve(None, "m").expect("resolves")
+                    })
+                })
+                .collect();
+            let models: Vec<_> = workers.into_iter().map(|w| w.join().unwrap()).collect();
+            assert!(models.iter().all(|m| Arc::ptr_eq(m, &models[0])));
+        });
+    };
+    let puts = r.store.meter().count(S3Op::Put);
+    for expected in [3, 0, 1] {
+        if expected == 1 {
+            thread::sleep(TTL);
+        }
+        let before = gets(&r);
+        concurrent();
+        assert_eq!(gets(&r).saturating_sub(before), expected);
+    }
+    assert_eq!(r.store.meter().count(S3Op::Put), puts);
+    assert_eq!(r.store.meter().count(S3Op::List), 0);
+}
+
+#[test]
+fn clearing_an_active_ltr_load_keeps_it_out_of_cache_and_its_bytes_reserved() {
+    let r = rig(8 << 20);
+    seed(&r);
+    let free = r.budget.available(Pool::OpenIndexes);
+    let holds = r.store.hold_next(S3Op::Get, 1);
+    thread::scope(|scope| {
+        let pending = scope.spawn(|| r.models.resolve(None, "m").expect("resolves"));
+        assert!(holds[0].wait_arrived(Duration::from_secs(3)));
+        assert_eq!(r.models.clear_store("_default_"), 0);
+        let (tx, rx) = mpsc::sync_channel(1);
+        let node = &r.models;
+        scope.spawn(move || tx.send(node.resolve(None, "m")).unwrap());
+        let refused = rx.recv_timeout(Duration::from_secs(3));
+        holds[0].release(Release::Land);
+        assert!(matches!(refused, Ok(Err(ResolveError::TooBig(_)))));
+        let old = pending.join().expect("load finishes");
+        assert_eq!(r.models.held(), (0, 0));
+        assert!(r.budget.available(Pool::OpenIndexes) < free);
+        drop(old);
+        assert_eq!(r.budget.available(Pool::OpenIndexes), free);
+    });
+    let model = r.models.resolve(None, "m").expect("new load");
+    let features = r.models.feature_set(None, "fs").expect("new load");
+    let used = r.budget.available(Pool::OpenIndexes);
+    r.models.clear();
+    assert_eq!(r.budget.available(Pool::OpenIndexes), used);
+    drop(model);
+    assert!(r.budget.available(Pool::OpenIndexes) > used);
+    drop(features);
+    assert_eq!(r.budget.available(Pool::OpenIndexes), free);
+}
+
+#[test]
+fn an_unrelated_key_can_finish_while_a_model_load_is_held() {
+    let r = rig(8 << 20);
+    seed(&r);
+    let before = gets(&r);
+    let holds = r.store.hold_next(S3Op::Get, 1);
+    thread::scope(|scope| {
+        let first = scope.spawn(|| r.models.resolve(None, "m"));
+        assert!(holds[0].wait_arrived(Duration::from_secs(3)));
+        let (tx, rx) = mpsc::sync_channel(1);
+        let node = &r.models;
+        scope.spawn(move || tx.send(node.feature_set(None, "fs")).unwrap());
+        let feature_set = rx.recv_timeout(Duration::from_secs(3));
+        holds[0].release(Release::Land);
+        assert!(matches!(feature_set, Ok(Ok(_))));
+        assert!(first.join().unwrap().is_ok());
+    });
+    assert_eq!(gets(&r).saturating_sub(before), 6);
 }
 
 // AC-10
@@ -238,6 +346,42 @@ fn what_the_cache_holds_is_reserved_bounded_and_released() {
         Err(ResolveError::TooBig(_))
     ));
     assert!(small.models.resolve(None, "m").is_ok());
+}
+
+#[test]
+fn stock_xgboost_load_reserves_and_releases_parse_scratch() {
+    let r = rig(8 << 20);
+    seed(&r);
+    let leaves = vec![r#"{"nodeid":0,"leaf":1}"#; 512].join(",");
+    let dump = format!(
+        r#"{{"model":{{"name":"dump","model":{{"type":"model/xgboost+json","definition":[{leaves}]}}}}}}"#
+    );
+    let put = call(&r, "POST", "/_ltr/_featureset/fs/_createmodel", Some(&dump));
+    assert_eq!(put.status, 201, "{}", put.text());
+    let free = r.budget.available(Pool::OpenIndexes);
+    // Leave room for the model read and the retained forest, but not the recorder.
+    const READ_AND_RETAINED_ROOM: usize = (10 << 20) + (64 << 10) + (256 << 10);
+    let pressure = r
+        .budget
+        .try_reserve(
+            Pool::OpenIndexes,
+            free.saturating_sub(READ_AND_RETAINED_ROOM),
+        )
+        .expect("holds pressure");
+    assert!(matches!(
+        r.models.resolve(None, "dump"),
+        Err(ResolveError::TooBig(_))
+    ));
+    assert_eq!(r.models.held(), (0, 0));
+    drop(pressure);
+    let model = r.models.resolve(None, "dump").expect("resolves");
+    assert_eq!(model.evaluator.score(&[]), 512.0);
+    let (entries, retained) = r.models.held();
+    assert_eq!(entries, 1);
+    assert_eq!(
+        free.saturating_sub(r.budget.available(Pool::OpenIndexes)),
+        retained
+    );
 }
 
 // AC-14

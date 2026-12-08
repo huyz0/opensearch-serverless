@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use oss_coordinator::cat::table::Table;
-use oss_rest::{GatedRoute, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{Method, Request, Response, RestError, RouteError, RouteRegistration, Router};
 
 use crate::info_route::STOCK_VERSION;
 use crate::route_util::{flag, send_table};
@@ -52,7 +52,7 @@ const PARAMS: &[&str] = &[
 /// What the answer is drawn from.
 struct CatPlugins {
     /// Every route the node registered, with its switch.
-    routes: Vec<GatedRoute>,
+    routes: Vec<RouteRegistration>,
     /// The answering node, both its id and its name, as `GET /` names it.
     local: String,
 }
@@ -92,7 +92,7 @@ impl CatPlugins {
 /// The route is registered twice.
 pub fn cat_routes(router: Router, local: &str) -> Result<Router, RouteError> {
     let service = Arc::new(CatPlugins {
-        routes: router.gated_routes(),
+        routes: router.registrations().collect(),
         local: local.to_owned(),
     });
     router.route(

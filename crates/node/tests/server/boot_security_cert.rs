@@ -23,15 +23,15 @@ use rustls::{ClientConfig, RootCertStore};
 const ADMIN: &str = "admin:Adm1n!Password";
 const API: &str = "/_plugins/_security/api";
 
-struct Pki {
+pub(crate) struct Pki {
     ca: (rcgen::Certificate, KeyPair),
     server_der: rustls::pki_types::CertificateDer<'static>,
-    cert: PathBuf,
-    key: PathBuf,
+    pub(crate) cert: PathBuf,
+    pub(crate) key: PathBuf,
     ca_pem: PathBuf,
 }
 
-fn pki(dir: &TempDir) -> Pki {
+pub(crate) fn pki(dir: &TempDir) -> Pki {
     let mut params = CertificateParams::new(Vec::<String>::new()).expect("params");
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let key = KeyPair::generate().expect("key");
@@ -54,7 +54,7 @@ fn pki(dir: &TempDir) -> Pki {
     }
 }
 
-fn boot(dir: &TempDir, pki: &Pki) -> Node {
+pub(crate) fn boot(dir: &TempDir, pki: &Pki) -> Node {
     let root = dir.path().display().to_string();
     let hash = bcrypt::hash("Adm1n!Password", 4).expect("hash");
     let config = NodeConfig::from_lookup(|key| match key {
@@ -65,7 +65,7 @@ fn boot(dir: &TempDir, pki: &Pki) -> Node {
         "OSS_EDGE_TLS_KEY" => Some(pki.key.display().to_string()),
         "OSS_EDGE_TLS_CLIENT_CA" => Some(pki.ca_pem.display().to_string()),
         "OSS_SECURITY_AUDIT_FILE" => Some(dir.path().join("audit.log").display().to_string()),
-        "OSS_SECURITY_AUDIT_CATEGORIES" => Some("AUTHENTICATED".to_owned()),
+        "OSS_SECURITY_AUDIT_CATEGORIES" => Some("AUTHENTICATED,MISSING_PRIVILEGES".to_owned()),
         "OSS_MEMORY_BYTES" => Some("8589934592".to_owned()),
         "OSS_NODE_ID" => Some("n1".to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
@@ -274,7 +274,8 @@ fn a_certificate_login_is_audited_with_its_source_and_escaped_name() {
                     .join("\n")
             })
             .unwrap_or_default();
-        if text.contains("certificate") || std::time::Instant::now() > until {
+        let both = text.contains("certificate") && text.contains("MISSING_PRIVILEGES");
+        if both || std::time::Instant::now() > until {
             break text;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -285,6 +286,20 @@ fn a_certificate_login_is_audited_with_its_source_and_escaped_name() {
     );
     assert!(
         text.contains(r#""audit_request_effective_user":"cert:a\"lice""#),
+        "{text}"
+    );
+    // The edge's preface carried the client's address (docs/specs/security-parity AC-17).
+    assert!(
+        text.contains(r#""audit_request_remote_address":"127.0.0.1""#),
+        "{text}"
+    );
+    // The refusal of the search is audited with the address too (AC-23).
+    let refused = text
+        .lines()
+        .find(|l| l.contains("MISSING_PRIVILEGES"))
+        .unwrap_or_default();
+    assert!(
+        refused.contains(r#""audit_request_remote_address":"127.0.0.1""#),
         "{text}"
     );
 }

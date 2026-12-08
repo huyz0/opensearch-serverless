@@ -47,11 +47,8 @@ fn index_shape(
                 "invalid shape type found [Circle] while indexing shape",
             ));
         }
-        Geometry::Collection(members) => {
-            for m in members {
-                index_shape(name, m, out)?;
-            }
-            return Ok(());
+        Geometry::Collection(_) => {
+            return shape.try_for_each_leaf(|member| index_shape(name, member, out));
         }
         Geometry::Line(line) => line_fields(name, line)?,
         Geometry::MultiLine(lines) => {

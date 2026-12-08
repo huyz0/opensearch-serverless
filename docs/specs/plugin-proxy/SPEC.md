@@ -8,7 +8,7 @@ R15.4, under [ADR 0046](../../adr/0046-plugin-requests-are-proxied-to-java-nodes
 
 - `oss_rest::Router::prefix(prefix, handler)` registers a prefix route: a path equal to the prefix or under it on a whole segment, any method, tried when no ordinary route has the path and method (so also when only other methods match). `Request::headers()` lists a request's headers.
 - `oss_node::plugin_proxy` holds the fixed prefix list, the upstream rotation and `ProxyHandler`, built only when `serverless.plugins.upstreams` is non-empty. Settings: `serverless.plugins.upstreams` (default empty, off), `serverless.plugins.max_request_bytes` (10 MiB), `serverless.plugins.timeout` (30 s).
-- The handler sends the request to the next upstream with the method, the raw path and query, the headers but the hop-by-hop ones, and `X-Forwarded-For`; it streams the body out and the answer back through one pooled buffer.
+- The handler sends the request to the next upstream with the method, the raw path and query, the headers but the hop-by-hop ones and the ones a client could forge (the client's address headers, `X-Forwarded-Host` and `-Proto` replaced by this node's, `X-Proxy-*`; [security-parity](../security-parity/SPEC.md) slice 1); it streams the body out and the answer back through one pooled buffer.
 
 ## Acceptance criteria
 
@@ -23,7 +23,7 @@ R15.4, under [ADR 0046](../../adr/0046-plugin-requests-are-proxied-to-java-nodes
 - AC-10: a path with CR, LF, NUL, a `..` or empty segment or an encoded slash is 400 and no connection is made; the target on the wire is origin-form on the configured base whatever `Host` or `X-Forwarded-*` says.
 - AC-11: the request is re-framed (one of `Content-Length` or chunked, the client's `Transfer-Encoding` dropped), headers named in `Connection` are not forwarded, and each upstream connection serves one exchange.
 - AC-12: a ported GET beside an unported POST under a prefix proxies the POST; HEAD has no body; OPTIONS is forwarded.
-- AC-9: `Authorization` reaches the upstream unchanged; a `Host` header from the client does not; a client's own `X-Forwarded-For` is appended to, never trusted alone.
+- AC-9: `Authorization` reaches the upstream unchanged; a `Host` header from the client does not; a client's own address headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, ...) and `X-Proxy-*` headers are not forwarded (this node cannot vouch for an address or a proxy identity).
 
 ## S3 request budget
 

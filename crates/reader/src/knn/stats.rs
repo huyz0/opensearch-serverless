@@ -6,6 +6,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::dsl::queries::knn::Mode;
+
 /// Counts of the `knn` queries run.
 #[derive(Debug, Default)]
 pub struct Counters {
@@ -20,6 +22,16 @@ pub struct Snapshot {
     pub queries: u64,
     /// Of those, the ones that carried a `filter`.
     pub filtered: u64,
+}
+
+/// The process's query counts grouped by the requested k-NN mode.
+pub struct QueryCounts {
+    /// Queries that supplied `k`.
+    pub top_k: Snapshot,
+    /// Radial queries that supplied `min_score`.
+    pub min_score: Snapshot,
+    /// Radial queries that supplied `max_distance`.
+    pub max_distance: Snapshot,
 }
 
 impl Counters {
@@ -40,16 +52,26 @@ impl Counters {
     }
 }
 
-static PROCESS: Counters = Counters {
-    queries: AtomicU64::new(0),
-    filtered: AtomicU64::new(0),
-};
+static PROCESS: [Counters; 3] = [const {
+    Counters {
+        queries: AtomicU64::new(0),
+        filtered: AtomicU64::new(0),
+    }
+}; 3];
 
 /// Counts one `knn` node run in this process.
-pub(crate) fn record(with_filter: bool) {
-    PROCESS.record(with_filter);
+pub(crate) fn record(mode: Mode, with_filter: bool) {
+    PROCESS[mode_slot(mode)].record(with_filter);
     #[cfg(test)]
     THREAD.with(|n| n.set(n.get().saturating_add(1)));
+}
+
+fn mode_slot(mode: Mode) -> usize {
+    match mode {
+        Mode::TopK(_) => 0,
+        Mode::MinScore(_) => 1,
+        Mode::MaxDistance(_) => 2,
+    }
 }
 
 #[cfg(test)]
@@ -66,7 +88,31 @@ pub(crate) fn thread_queries() -> u64 {
 
 /// This process's counts.
 pub fn snapshot() -> Snapshot {
-    PROCESS.snapshot()
+    let QueryCounts {
+        top_k,
+        min_score,
+        max_distance,
+    } = by_mode();
+    Snapshot {
+        queries: top_k
+            .queries
+            .saturating_add(min_score.queries)
+            .saturating_add(max_distance.queries),
+        filtered: top_k
+            .filtered
+            .saturating_add(min_score.filtered)
+            .saturating_add(max_distance.filtered),
+    }
+}
+
+/// Reads the separate counters the stats endpoint exposes.
+pub fn by_mode() -> QueryCounts {
+    let [top_k, min_score, max_distance] = PROCESS.each_ref().map(Counters::snapshot);
+    QueryCounts {
+        top_k,
+        min_score,
+        max_distance,
+    }
 }
 
 #[cfg(test)]
@@ -92,6 +138,32 @@ mod tests {
                 queries: 3,
                 filtered: 2
             }
+        );
+    }
+
+    #[test]
+    fn query_modes_and_filter_counts_do_not_cross_buckets() {
+        let counters: [Counters; 3] = Default::default();
+        counters[mode_slot(Mode::TopK(3))].record(false);
+        counters[mode_slot(Mode::MinScore(0.5))].record(true);
+        counters[mode_slot(Mode::MinScore(0.5))].record(false);
+        counters[mode_slot(Mode::MaxDistance(8.0))].record(true);
+        assert_eq!(
+            counters.each_ref().map(Counters::snapshot),
+            [
+                Snapshot {
+                    queries: 1,
+                    filtered: 0,
+                },
+                Snapshot {
+                    queries: 2,
+                    filtered: 1,
+                },
+                Snapshot {
+                    queries: 1,
+                    filtered: 1,
+                },
+            ]
         );
     }
 }

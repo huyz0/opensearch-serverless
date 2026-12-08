@@ -19,12 +19,15 @@ pub const MAX_NAMED: usize = 64;
 /// twice keeps its first query.
 pub fn collect(q: &Query) -> Vec<(&str, &Query)> {
     fn walk<'q>(q: &'q Query, out: &mut Vec<(&'q str, &'q Query)>) {
+        fn record<'q>(out: &mut Vec<(&'q str, &'q Query)>, name: &'q str, q: &'q Query) {
+            if !out.iter().any(|(other, _)| *other == name) {
+                // ALLOC: one entry a named query, refused at MAX_NAMED in matched.
+                out.push((name, q));
+            }
+        }
         match q {
             Query::Named(n) => {
-                if !out.iter().any(|(name, _)| *name == n.name) {
-                    // ALLOC: one entry a named query, bounded by `MAX_NAMED` where used.
-                    out.push((&n.name, &n.query));
-                }
+                record(out, &n.name, &n.query);
                 walk(&n.query, out);
             }
             Query::Bool(b) => {
@@ -39,6 +42,11 @@ pub fn collect(q: &Query) -> Vec<(&str, &Query)> {
                 }
             }
             Query::More(m) => match &**m {
+                More::Sltr(s) if s.featureset.is_some() => {
+                    if let Some(name) = &s.name {
+                        record(out, name, q);
+                    }
+                }
                 More::ConstantScore { filter, .. } => walk(filter, out),
                 More::DisMax { queries, .. } => queries.iter().for_each(|q| walk(q, out)),
                 More::FunctionScore(f, _) => {
@@ -60,16 +68,26 @@ pub fn collect(q: &Query) -> Vec<(&str, &Query)> {
 /// The filters of `aggs` and of their sub-aggregations, in request order:
 /// OpenSearch collects the names of an aggregation's filters with the
 /// query's, so a hit lists them too.
-pub fn aggregation_filters<'q>(
-    aggs: &'q [crate::aggs::metric::MetricAgg],
-    out: &mut Vec<&'q Query>,
-) {
+fn aggregation_filters<'q>(aggs: &'q [crate::aggs::metric::MetricAgg], out: &mut Vec<&'q Query>) {
     for agg in aggs {
         if let Some(spec) = &agg.filters {
             out.extend(spec.filters.iter().map(|(_, q)| q));
         }
         aggregation_filters(&agg.subs, out);
     }
+}
+
+/// The queries that may contribute names to a search hit.
+pub(crate) fn queries(source: &crate::dsl::SearchSource) -> Vec<&Query> {
+    let mut queries = source
+        .query
+        .iter()
+        .chain(&source.post_filter)
+        .chain(source.rescore.iter().map(|r| &r.query))
+        // ALLOC: one reference per query, post filter, and rescore.
+        .collect();
+    aggregation_filters(&source.aggs, &mut queries);
+    queries
 }
 
 /// The named queries of every query of a search, the first of a name kept.

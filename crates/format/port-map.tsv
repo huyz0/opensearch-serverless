@@ -1,5 +1,6 @@
 rust_path	kind	java_source	note
 src/lib.rs	new		crate root: the read path from descriptor to file ranges
+src/index_record/admission.rs	new		bounds decode allocation from the stored fields before constructing a descriptor
 src/error.rs	new		decode failures as one enum with static messages; the Java throws IOException with built messages
 src/json.rs	new		a bounded JSON pull reader over a byte slice, standing in for the Jackson-backed XContentParser the shell reads its records with
 src/register.rs	port	server/src/main/java/org/opensearch/common/blobstore/fs/FsBlobRegisters.java@49f238ed	a register body is a big-endian generation then the value (S3BlobContainer frames it the same)
@@ -80,3 +81,5 @@ src/pruning_digest.rs	port	serverless/shell/src/main/java/org/opensearch/serverl
 src/plugin_jobs.rs	new		a plugin's scheduled jobs for one tenant (job framework, slice 5b); no Java counterpart
 tests/plugin_jobs.rs	new		the plugin job register: order, bounds, damage and the key
 src/verdicts.rs	new		the register counting death verdicts a minute across the cluster (ADR 0113 stage 2); the Java shell never reads it
+src/snapshot_record/detail.rs	new		file totals from a shell snapshot record, using its captured files and lengths
+src/directory.rs	new		the root register of a sharded directory set and the shard function (ADR 0190)

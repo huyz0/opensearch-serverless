@@ -19,9 +19,10 @@ use oss_cluster::routing::{Split, UnitLayout};
 use oss_format::ShardKey;
 use oss_writer::bulk::IndexInfo;
 use oss_writer::index::MergeGate;
+use oss_writer::index::knn::WriterFormat;
 use oss_writer::log::Position;
 use oss_writer::mapping::Mapping;
-use oss_writer::split::{Half, SplitIndex, build, read_tail};
+use oss_writer::split::{Half, SplitIndex, build_with_format, read_tail};
 
 use super::super::publishing::Publishing;
 use super::super::slot::ShardSlot;
@@ -92,7 +93,7 @@ impl WriterRole {
             Err(std::sync::TryLockError::WouldBlock) => return Err(RUNNING.to_owned()),
         };
         // Nothing is opened or written for an index that does not split.
-        let (layout, mapping) = ctx.read(index)?;
+        let (layout, mapping, format) = ctx.read(index)?;
         if !layout.units().iter().any(|u| u.id == unit) {
             // ALLOC: error path; one message.
             return Err(format!(
@@ -110,7 +111,7 @@ impl WriterRole {
         let done = self.split_pinned(
             ctx,
             publishing,
-            (index, &layout, &mapping),
+            (index, &layout, &mapping, format),
             (unit, &log_key, whole_halves),
             &parent,
         );
@@ -128,7 +129,7 @@ impl WriterRole {
         &self,
         ctx: &SplitContext,
         publishing: &Publishing,
-        (index, layout, mapping): (&IndexInfo, &UnitLayout, &Mapping),
+        (index, layout, mapping, format): (&IndexInfo, &UnitLayout, &Mapping, WriterFormat),
         (unit, log_key, whole_halves): (u32, &ShardKey, bool),
         parent: &Arc<Mutex<ShardSlot>>,
     ) -> Result<(SplitDone, Option<Position>), String> {
@@ -170,13 +171,13 @@ impl WriterRole {
                     name: &index.name,
                     uuid: &index.uuid,
                 };
-                build(
+                build_with_format(
                     &ctx.store,
                     &ctx.base,
                     at,
                     layout,
                     split,
-                    mapping,
+                    (mapping, format),
                     &scratch,
                     &mut copy,
                     gate,
@@ -287,7 +288,7 @@ impl WriterRole {
             // The answer was lost: the layout read once more says.
             Err(_) => ctx
                 .read(index)
-                .map_or(None, |(now, _)| Some(applied(&now)))
+                .map_or(None, |(now, _, _)| Some(applied(&now)))
                 .unwrap_or_else(|| {
                     // Unknown: the unit reopens from the log, and the layout it
                     // reads then decides. The halves hold every record it took.

@@ -32,11 +32,12 @@ pub(crate) fn mount(
         "opensearch",
         &config.node_id,
     ));
-    let router = super::routes(
-        router.gated(Some(Arc::clone(&config.live.async_search))),
-        &service,
-    )
-    .map_err(AssembleError::Route)?
-    .gated(None);
+    let router = router
+        .gated(Some(Arc::clone(&config.live.async_search)))
+        .mount_for("asynchronous_search", |router| {
+            super::routes(router, &service)
+        })
+        .map_err(AssembleError::Route)?
+        .gated(None);
     Ok((router, Some(service)))
 }

@@ -2,6 +2,7 @@
 //! means before any node acts on it.
 
 pub mod admin;
+pub mod byte_value;
 pub mod create;
 pub mod create_inherit;
 pub mod flat;

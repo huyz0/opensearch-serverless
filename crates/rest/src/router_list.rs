@@ -1,7 +1,7 @@
 //! The listings of a router's routes, for a test or a start-time check.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Route, Router};
 use crate::method::Method;
@@ -12,7 +12,30 @@ type Listed = (Option<Method>, &'static str);
 /// A listed route with its gate, `None` for an ungated route.
 pub type GatedRoute = (Option<Method>, &'static str, Option<Arc<AtomicBool>>);
 
+/// Registration metadata with the live gate, if the route is gated.
+pub struct RouteRegistration {
+    /// The method, or `None` for an all-methods prefix.
+    pub method: Option<Method>,
+    /// The registered path pattern.
+    pub pattern: &'static str,
+    /// The owner named by the route group, if any.
+    pub owner: Option<&'static str>,
+    gate: Option<Arc<AtomicBool>>,
+}
+
+impl RouteRegistration {
+    /// Whether the route's gate currently allows dispatch.
+    pub fn live(&self) -> bool {
+        self.gate.as_ref().is_none_or(|g| g.load(Ordering::Relaxed))
+    }
+}
+
 impl Router {
+    /// Every route, ordinary and prefix.
+    pub(crate) fn all_routes(&self) -> impl Iterator<Item = &Route> {
+        self.routes.iter().chain(self.prefixes.iter())
+    }
+
     /// Every route registered, whatever its gate says.
     pub fn routes(&self) -> Vec<Listed> {
         self.listed(|_| true)
@@ -30,6 +53,17 @@ impl Router {
             .map(|(method, r)| (method, r.pattern, r.gate.clone()))
             // ALLOC: a start-time listing, one entry a route.
             .collect()
+    }
+
+    /// Every registration, including disabled routes. The result keeps a
+    /// reference to each live gate, so callers may keep it past startup.
+    pub fn registrations(&self) -> impl Iterator<Item = RouteRegistration> + '_ {
+        self.each().map(|(method, route)| RouteRegistration {
+            method,
+            pattern: route.pattern,
+            owner: route.owner,
+            gate: route.gate.clone(),
+        })
     }
 
     fn listed(&self, keep: impl Fn(&Route) -> bool) -> Vec<Listed> {

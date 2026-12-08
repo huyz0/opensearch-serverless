@@ -27,6 +27,10 @@ use crate::hits_total;
 use crate::search::{Hit, Hits};
 use lucene_search::Explanation;
 
+#[path = "response_prefetch.rs"]
+mod response_prefetch;
+use response_prefetch::prefetch;
+
 /// A hit's `_id` and `_source`, copied out of its stored fields into buffers
 /// that grow only by what `reserve` grants first.
 struct Stored<'a> {
@@ -273,35 +277,6 @@ fn write_scoped<S: BlobStore + 'static>(
     out.write_all(b"}")
 }
 
-/// `StoredFields.prefetch` of the fetch phase: every hit's chunk of stored
-/// fields, of every list the response writes, is announced a segment at a
-/// time, so the chunks a cold segment must read arrive as one batch rather
-/// than one a hit or one a list.
-fn prefetch<S: BlobStore + 'static>(shard: &OpenShard<S>, lists: &[&[Hit]]) -> io::Result<()> {
-    let readers = shard.reader.segment_readers();
-    // ALLOC: one list a segment and one doc id a hit, at most the result
-    // window and the `top_hits` windows.
-    let mut announced: Vec<Vec<i32>> = vec![Vec::new(); readers.len()];
-    for hit in lists.iter().flat_map(|list| list.iter()) {
-        if let Some(at) = readers.iter().rposition(|r| r.doc_base <= hit.doc)
-            && let (Some(docs), Some(r)) = (announced.get_mut(at), readers.get(at))
-        {
-            docs.push(hit.doc.saturating_sub(r.doc_base));
-        }
-    }
-    for (segment, docs) in readers.iter().zip(&mut announced) {
-        // A document in several lists is announced once.
-        docs.sort_unstable();
-        docs.dedup();
-        if !docs.is_empty() {
-            segment
-                .prefetch_stored_documents(docs)
-                .map_err(io::Error::other)?;
-        }
-    }
-    Ok(())
-}
-
 /// What one list of hits is written from: the hits and how each is shown.
 pub(crate) struct HitView<'a> {
     pub hits: &'a [Hit],
@@ -356,6 +331,8 @@ fn write_hit_list<S: BlobStore + 'static>(
     let readers = shard.reader.segment_readers();
     let explained = view.explanations.len() == view.hits.len() && !view.hits.is_empty();
     let mut highlighters = view.highlight.map(Highlighters::new).transpose()?;
+    let source_fields = view.fields.iter().any(|f| f.source.is_some());
+    let needs_source = !view.source.skip || source_fields || view.highlight.is_some();
     for (i, hit) in view.hits.iter().enumerate() {
         if i > 0 {
             out.write_all(b",")?;
@@ -368,7 +345,12 @@ fn write_hit_list<S: BlobStore + 'static>(
             .ok_or_else(|| io::Error::other("a hit outside every segment"))?;
         let infos = segment.field_infos();
         stored.id_field = infos.field_by_name("_id").map(|f| f.number);
-        stored.source_field = infos.field_by_name("_source").map(|f| f.number);
+        let inner = view.inner.iter().find(|p| p.doc == hit.doc);
+        stored.source_field = if needs_source || inner.is_some_and(|p| !p.results.is_empty()) {
+            infos.field_by_name("_source").map(|f| f.number)
+        } else {
+            None
+        };
         stored.ignored_field = infos.field_by_name("_ignored").map(|f| f.number);
         stored.id.clear();
         stored.source.clear();
@@ -419,7 +401,7 @@ fn write_hit_list<S: BlobStore + 'static>(
         let local = (segment, hit.doc.saturating_sub(segment.doc_base));
         let mut opened = false;
         docvalue_fields::write_fields(out, view.fields, local, &mut opened)?;
-        if view.fields.iter().any(|f| f.source.is_some()) {
+        if source_fields {
             let need = source_filter::scratch_bytes(stored.source.len());
             if let Some(more) = need.checked_sub(*scratch).filter(|n| *n > 0) {
                 (stored.reserve)(more)?;
@@ -452,7 +434,7 @@ fn write_hit_list<S: BlobStore + 'static>(
         if let Some(e) = view.explanations.get(i) {
             explain::write_explanation(out, e)?;
         }
-        if let Some(p) = view.inner.iter().find(|p| p.doc == hit.doc) {
+        if let Some(p) = inner {
             if !p.results.is_empty() {
                 inner::write_inner_hits(
                     out,

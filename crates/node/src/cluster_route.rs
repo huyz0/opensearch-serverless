@@ -6,6 +6,7 @@
 //! `oss_coordinator::cluster::settings`'s; this reads the register and writes
 //! it.
 
+mod describe;
 #[path = "query_settings.rs"]
 mod query_settings;
 
@@ -48,6 +49,22 @@ pub struct ClusterService {
     registry: Option<Registry>,
     plugin_settings: Option<std::sync::Arc<crate::plugin_gates::settings::PluginSettings>>,
     gates: Option<crate::plugin_gates::PluginGates>,
+    security_admin: std::sync::OnceLock<AdminGate>,
+    admin_check: std::sync::OnceLock<MergedCheck>,
+}
+
+/// A check of the whole register an update would leave, for the settings only the
+/// administrator writes: why it is refused, if it is.
+pub type MergedCheck = Box<dyn Fn(&ClusterSettings) -> Result<(), String> + Send + Sync>;
+
+/// The security plugin's refusal of a caller who is not its administrator: a status and a body.
+pub type AdminGate =
+    Box<dyn Fn(&Request<'_>) -> Result<Option<(u16, String)>, RestError> + Send + Sync>;
+
+/// The settings only the security administrator may write: the SAML domain's, which name the
+/// identity provider every node trusts (docs/adr/0146).
+fn admin_only_key(key: &str) -> bool {
+    crate::security_runtime::admin_only_setting(key)
 }
 
 /// The keys the register holds that the Java shell reads and this node's
@@ -102,7 +119,11 @@ fn registry_check(
         if known.is_some() || key.starts_with(oss_types::settings::INDEX_PREFIX) {
             continue;
         }
-        if value.is_some() && !SHELL_KEYS.contains(&key.as_str()) && !is_remote_store(key) {
+        if value.is_some()
+            && !SHELL_KEYS.contains(&key.as_str())
+            && !is_remote_store(key)
+            && !admin_only_key(key)
+        {
             // ALLOC: one message a key nothing reads, bounded by the body.
             warnings.push(format!(
                 "[{key}] is stored and not read by this node: it is not a setting this node defines"
@@ -163,7 +184,16 @@ impl ClusterService {
             registry: None,
             plugin_settings: None,
             gates: None,
+            security_admin: std::sync::OnceLock::new(),
+            admin_check: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Refuses an update naming a setting only the security administrator may write when
+    /// `gate` refuses its caller. The first gate set stays.
+    pub fn with_security_admin(&self, gate: AdminGate, check: MergedCheck) {
+        let _ = self.security_admin.set(gate);
+        let _ = self.admin_check.set(check);
     }
 
     /// Applies each update it writes to `gates` at once, not at the node's
@@ -206,6 +236,29 @@ impl ClusterService {
         req.body().reserve(REGISTER_BUFFER)?;
         // ALLOC: one buffer a request, REGISTER_BUFFER, reserved above.
         Ok(vec![0u8; REGISTER_BUFFER])
+    }
+
+    /// Persists `changes` to the register and puts them in force on this
+    /// node, as an update of `PUT /_cluster/settings` does for settings the
+    /// caller has already judged (a route that writes its own switches).
+    ///
+    /// # Errors
+    ///
+    /// The register's refusal or failure.
+    pub fn set(
+        &self,
+        req: &mut Request<'_>,
+        changes: &[(&str, Option<&str>)],
+    ) -> Result<(), RestError> {
+        let mut buf = Self::buffer(req)?;
+        let written = self
+            .config
+            .update(changes, &mut buf)
+            .map_err(|e| failed(&e))?;
+        if let Some(gates) = &self.gates {
+            gates.apply(&written);
+        }
+        Ok(())
     }
 
     /// `GET /_cluster/settings`.
@@ -281,6 +334,12 @@ impl ClusterService {
             &|flat: &[Setting]| remotes.check(flat),
         )
         .map_err(refused)?;
+        if let Some(gate) = self.security_admin.get()
+            && settings.iter().any(|(key, _)| admin_only_key(key))
+            && let Some((status, body)) = gate(req)?
+        {
+            return resp.send(status, JSON, body.as_bytes());
+        }
         if let Some(registry) = &self.registry {
             registry_check(
                 registry,
@@ -301,9 +360,16 @@ impl ClusterService {
         let names_switch = changes
             .iter()
             .any(|(key, _)| oss_writer::publish::staging::is_switch(key));
+        let admin_check = self
+            .admin_check
+            .get()
+            .filter(|_| changes.iter().any(|(key, _)| admin_only_key(key)));
         let written = self
             .config
             .update_checked(&changes, &mut buf, &|merged| {
+                if let Some(check) = admin_check {
+                    check(merged)?;
+                }
                 if names_switch {
                     oss_writer::publish::staging::check_switches(merged)
                 } else {
@@ -336,7 +402,7 @@ impl ClusterService {
     }
 }
 
-/// The routes of the cluster settings.
+/// The routes of cluster settings and remote transport information.
 ///
 /// # Errors
 ///
@@ -346,9 +412,27 @@ pub fn routes(router: Router, service: Arc<ClusterService>) -> Result<Router, Ro
     router
         .route(
             Method::Get,
+            "/_remote/info",
+            &[],
+            |_: &mut Request<'_>, response: &mut Response<'_>| {
+                // Replication reads remote object stores without a cluster transport connection.
+                response.send(200, JSON, b"{}")
+            },
+        )?
+        .route(
+            Method::Get,
             "/_cluster/settings",
             READ_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| read.read(req, resp),
+        )?
+        .route(
+            Method::Get,
+            "/_cluster/settings/_describe",
+            &["settings"],
+            {
+                let service = Arc::clone(&service);
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| service.describe(req, resp)
+            },
         )?
         .route(Method::Put, "/_cluster/settings", READ_PARAMS, {
             let service = Arc::clone(&service);

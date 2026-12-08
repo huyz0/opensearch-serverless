@@ -1,0 +1,16 @@
+# List logical shards
+
+OpenSearch 3.10.0 publishes a route inventory at `GET /_list` and provides a paged shard table at `GET /_list/shards[/{index}]`. The installed table presents the same serverless logical primaries as the CAT shard route.
+
+The deployment-wide catalog is an object-store name register. There is no continuously populated cluster manager state. Reading and sorting every descriptor on each page would make request cost grow with the deployment. A prefix listing walks concrete index names in ascending order, visits a bounded raw key page and records a shard position when a result ends inside an index. An otherwise empty page may have a continuation. Expanding matching aliases in a prefix walk would need cross-page knowledge to avoid duplicating an index found by several names. An explicitly named alias resolves through bounded member lookups. An explicitly named set can use creation time in either direction because the request bounds the set. Historical records without an index creation timestamp sort before recorded dates in ascending order. Local filesystem, replica and physical placement statistics have no serverless counterpart.
+
+[Stock List Shards documentation](https://docs.opensearch.org/latest/api-reference/list/list-shards/), [stock pagination strategy](https://github.com/opensearch-project/OpenSearch/blob/3.10.0/server/src/main/java/org/opensearch/action/pagination/ShardPaginationStrategy.java), [bounded memory ADR](../../adr/0004-bounded-memory-and-streaming.md).
+
+## Acceptance criteria
+
+- AC-1: `GET /_list` returns the stock plain-text route inventory. Consume the common response options and reject unknown query parameters.
+- AC-2: Both shard routes accept `size`, `sort`, `next_token` and the `index` query selector. The path index takes precedence. Validate the local flag and time parameters before reading the catalog. The default size is 2,000 and the supported range is 2,000 through 20,000. Reject invalid sizes, sorts and tokens before descriptor or commit reads. A missing literal target returns an empty page.
+- AC-3: JSON has `next_token` and a `shards` array. Text appends `next_token`. Each listed shard has the same logical identity and routing state as the CAT shard table. Existing supported CAT column options and per-page column sorting apply.
+- AC-4: Follow an opaque cursor across pages with no skipped or repeated primaries on a stable catalog, including an index split across pages. Exact targets sort by index creation time. Global and single-prefix scans use ascending name order and refuse requests for descending traversal. A terminal cursor is null.
+- AC-5: Use the bounded metered descriptor reader. Prefix traversal does not scan ahead past the selected page and its lookahead and requires no additional index writes or background activity. Read commit data only when a requested column or column sort needs it, under the CAT shard request cap. Bound examined raw keys and alias member probes even when none resolves to an index. Admit decoding and retained memory before allocation, using the node's configured descriptor limit. Shard column help responds from static metadata without a store request.
+- AC-6: Enforce the same authorization as the corresponding CAT shard routes and cover the availability and authorization of the route inventory.

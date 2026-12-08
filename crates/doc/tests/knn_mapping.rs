@@ -5,6 +5,7 @@
 use oss_doc::mapping::{Mapping, MappingError, ParseOptions};
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: Some(true),
     knn_models: false,
     nested: false,
@@ -30,6 +31,18 @@ fn a_caller_that_does_not_ask_for_knn_vector_is_told_it_is_unsupported() {
     assert!(Mapping::parse_with(text.as_bytes(), ON).is_ok());
 }
 
+// docs/specs/knn-half-float AC-1: a half-float field is a mapping this writer indexes.
+#[test]
+fn a_half_float_field_is_accepted() {
+    for extra in [
+        r#","data_type":"half_float""#,
+        r#","data_type":"half_float","method":{"name":"hnsw","engine":"lucene"}"#,
+    ] {
+        let text = field(extra);
+        assert!(Mapping::parse_with(text.as_bytes(), ON).is_ok(), "{extra}");
+    }
+}
+
 #[test]
 fn the_shapes_this_writer_does_not_index_are_unsupported_not_invalid() {
     for extra in [
@@ -37,8 +50,6 @@ fn the_shapes_this_writer_does_not_index_are_unsupported_not_invalid() {
         // A mode or compression level quantizes, which is not indexed.
         r#","mode":"on_disk""#,
         r#","compression_level":"16x""#,
-        r#","data_type":"binary","method":{"name":"hnsw","engine":"lucene"}"#,
-        r#","data_type":"half_float","method":{"name":"hnsw","engine":"lucene"}"#,
         r#","store":true,"method":{"name":"hnsw","engine":"lucene"}"#,
         r#","doc_values":true,"method":{"name":"hnsw","engine":"lucene"}"#,
         r#","mode":"on_disk","method":{"name":"hnsw","engine":"lucene"}"#,
@@ -81,6 +92,43 @@ fn a_field_with_a_method_on_an_index_without_knn_is_refused() {
         e.reason,
         "Failed to parse mapping [_doc]: Cannot set modelId or method parameters when index.knn setting is false"
     );
+}
+
+#[test]
+fn an_index_without_knn_keeps_an_exact_only_vector_in_its_mapping() {
+    let off = ParseOptions {
+        knn: Some(false),
+        ..ON
+    };
+    let mapping = Mapping::parse_with(field("").as_bytes(), off).unwrap();
+    let stored = mapping.to_json();
+    assert_eq!(
+        stored,
+        r#"{"properties":{"v":{"type":"knn_vector","doc_values":true,"dimension":3}}}"#
+    );
+    assert_eq!(Mapping::from_descriptor(Some(&stored)).unwrap(), mapping);
+}
+
+#[test]
+fn echoing_a_legacy_graph_mapping_on_a_disabled_index_keeps_its_storage() {
+    let off = ParseOptions {
+        knn: Some(false),
+        ..ON
+    };
+    for extra in ["", HNSW] {
+        let legacy = field(extra);
+        let old = Mapping::from_descriptor(Some(&legacy)).unwrap();
+        let echo = old.to_json();
+        let parsed = old.parse_update(echo.as_bytes(), off).unwrap();
+        assert_eq!(old.merge(&parsed).unwrap().to_json(), echo);
+
+        let new =
+            br#"{"properties":{"new":{"type":"knn_vector","dimension":3,"doc_values":false}}}"#;
+        let parsed = old.parse_update(new, off).unwrap();
+        let written = old.merge(&parsed).unwrap().to_json();
+        assert!(written.contains(r#""new":{"type":"knn_vector","doc_values":true,"dimension":3}"#));
+        assert!(!written.contains(r#""v":{"type":"knn_vector","doc_values":true"#));
+    }
 }
 
 #[test]
@@ -183,17 +231,18 @@ fn a_stored_mapping_with_a_vector_field_is_read_whatever_the_setting() {
     assert!(Mapping::from_descriptor(Some(text)).is_ok());
 }
 
-// docs/specs/knn-default-method AC-1: the plugin's default is Faiss HNSW.
 #[test]
-fn a_field_with_no_method_or_no_engine_is_the_default_faiss_hnsw() {
-    for extra in [
-        "",
-        r#","method":{"name":"hnsw"}"#,
-        r#","space_type":"innerproduct""#,
-    ] {
+fn methodless_mappings_remain_accepted_and_new_implicit_faiss_methods_refuse() {
+    for extra in ["", r#","space_type":"innerproduct""#] {
         let mapping = Mapping::parse_with(field(extra).as_bytes(), ON);
         assert!(mapping.is_ok(), "{extra}: {:?}", mapping.err());
     }
+    let implicit = field(r#","method":{"name":"hnsw"}"#);
+    let error = Mapping::parse_with(implicit.as_bytes(), ON).unwrap_err();
+    assert!(error.is_unsupported());
+    assert!(error.reason.contains("native Faiss graph storage"));
+    let legacy = Mapping::from_descriptor(Some(&implicit)).unwrap();
+    assert!(!legacy.to_json().contains("engine"));
     // The default still meets the plugin's checks.
     let reason = |extra: &str| {
         Mapping::parse_with(field(extra).as_bytes(), ON)
@@ -201,4 +250,64 @@ fn a_field_with_no_method_or_no_engine_is_the_default_faiss_hnsw() {
             .reason
     };
     assert!(reason(r#","space_type":"hamming""#).contains("hamming"));
+}
+
+#[test]
+fn updating_a_nested_legacy_graph_refuses_storage_changes_but_allows_an_exact_sibling() {
+    let off = ParseOptions {
+        knn: Some(false),
+        nested: true,
+        ..ON
+    };
+    let old = Mapping::from_descriptor(Some(
+        r#"{"properties":{"item":{"type":"nested","properties":{"v":{"type":"knn_vector","dimension":3}}}}}"#,
+    ))
+    .expect("legacy nested graph");
+    let conflict = br#"{"properties":{"item":{"type":"nested","properties":{"v":{"type":"knn_vector","dimension":3,"doc_values":true}}}}}"#;
+    let error = old.parse_update(conflict, off).expect_err("storage change");
+    assert!(error.reason.contains("Cannot change vector storage"));
+    let sibling = br#"{"properties":{"item":{"type":"nested","properties":{"exact":{"type":"knn_vector","dimension":3}}}}}"#;
+    let update = old.parse_update(sibling, off).expect("exact sibling");
+    let written = old.merge(&update).expect("both fields").to_json();
+    assert!(written.contains(r#""exact":{"type":"knn_vector","doc_values":true,"dimension":3}"#));
+    assert!(written.contains(r#""v":{"type":"knn_vector","dimension":3}"#));
+
+    let byte = field(r#","data_type":"byte""#);
+    let error = Mapping::parse_with(byte.as_bytes(), off).expect_err("plain floats only");
+    assert!(
+        error
+            .reason
+            .contains("exact-only knn_vector [v] with data_type [byte]")
+    );
+}
+
+// docs/specs/knn-binary-vectors AC-1, AC-2: the refusals recorded from the stock plugin.
+#[test]
+fn a_binary_field_takes_hamming_and_a_dimension_of_whole_bytes() {
+    let binary = |dim: u32, extra: &str| {
+        let text = format!(
+            r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":{dim},"data_type":"binary"{extra}}}}}}}"#
+        );
+        Mapping::parse_with(text.as_bytes(), ON)
+    };
+    assert!(binary(16, "").is_ok());
+    assert!(
+        binary(
+            16,
+            r#","method":{"name":"hnsw","engine":"lucene","space_type":"hamming"}"#
+        )
+        .is_ok()
+    );
+    assert!(binary(16, r#","method":{"name":"hnsw","engine":"faiss","space_type":"hamming","parameters":{"m":8}}"#).is_ok());
+    let reason = |r: Result<Mapping, oss_doc::mapping::MappingError>| r.unwrap_err().reason;
+    assert!(reason(binary(12, "")).ends_with(
+        "Validation Failed: 1: Dimension should be multiply of 8 for binary vector data type;"
+    ));
+    assert!(
+        reason(binary(16, r#","space_type":"l2""#))
+            .ends_with("Space type [l2] is not supported with [binary] data type")
+    );
+    assert!(reason(binary(16, r#","method":{"name":"ivf","engine":"faiss"}"#)).contains("ivf"));
+    assert!(binary(16, r#","method":{"name":"hnsw","engine":"nmslib"}"#).is_err());
+    assert!(binary(16, r#","method":{"name":"hnsw","parameters":{"foo":1}}"#).is_err());
 }

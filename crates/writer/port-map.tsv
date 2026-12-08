@@ -86,6 +86,7 @@ src/index/shard/growth.rs	new		what a shard's writes added to its mapping, kept 
 src/bulk/block.rs	new		the write block a bulk reads from an index and the refusal it answers; core applies it through cluster state
 src/index/shard/commit.rs	new		a shard refresh and the files of its last commit, split out of the shard to keep it under the size limit
 src/index/shard/merge.rs	new		merging a shard small segments after a refresh under a node gate; the engine merges inside commit with no gate (ADR 0059)
+src/index/shard/flush.rs	new		reservation for pending native ANN documents and their eventual flush scratch
 tests/it/segment_merge.rs	new		tests of a shard merging small segments under a gate
 src/publish/staging.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/CommitStaging.java@429b4cbc	the checkpoint age bounds (check), the settings and the due test; the staged commit's state
 src/publish/checkpoint.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/CommitStaging.java@429b4cbc	staging on and off, and writing the register as a checkpoint (flush); logged commits not ported
@@ -114,3 +115,5 @@ src/publish/unowned.rs	port	serverless/shell/src/main/java/org/opensearch/server
 src/index/shard/count.rs	new		the live document count of the last commit, written to the commit manifest as docs (ADR 0111); the Java writer does not write it
 src/index/shard/percolate.rs	new		the shard parse with a percolator query check when the node has a reader, refused otherwise
 src/bulk/run/lookup.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	the index a bulk item names resolved once a request, an alias standing for its write index, and the missing-index and require_alias refusals split from run.rs
+src/index/shard/retention.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	resolveDocVersion separates logical expiration from reader fallback
+src/index/shard/knn_mode.rs	new		selects exact vector storage for a shard from its index setting

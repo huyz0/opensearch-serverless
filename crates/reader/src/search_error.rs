@@ -19,6 +19,20 @@ impl ShardError {
         }
     }
 
+    /// Failure during vector or percolate preparation. A refused residency
+    /// reservation is retryable; existing validation failures stay HTTP 400.
+    pub(crate) fn of_prepared_query(failure: Failure, index: &str, uuid: &str) -> Self {
+        let status = if failure.kind == "circuit_breaking_exception" {
+            429
+        } else {
+            400
+        };
+        Self {
+            status,
+            failure: crate::lucene_query::shard_failure(failure, index, uuid),
+        }
+    }
+
     /// A filter or an aggregation's queries that did not plan: the client's
     /// fault, except an `AggregationExecutionException`, which stock answers
     /// as a server error.
@@ -44,9 +58,27 @@ impl ShardError {
         } else if failure.kind == "extension_unavailable" {
             503
         } else {
-            400
+            match failure.kind {
+                "resource_not_found_exception" => 404,
+                "circuit_breaking_exception" => 429,
+                "ltr_store_failure" => 500,
+                _ => 400,
+            }
         };
         Self { status, failure }
+    }
+
+    pub(crate) fn lucene(error: lucene_search::Error) -> Self {
+        if let lucene_search::Error::Store(source) = &error
+            && source.is_local_input_capacity()
+        {
+            return Self {
+                status: 429,
+                // ALLOC: error path; one circuit-breaker message.
+                failure: Failure::plain("circuit_breaking_exception", source.to_string()),
+            };
+        }
+        Self::engine(error)
     }
 
     pub(crate) fn engine(e: impl std::fmt::Display) -> Self {
@@ -70,6 +102,16 @@ mod tests {
     fn wrapped(cause: &'static str) -> Failure {
         Failure::opensearch("query_shard_exception", "failed to create query")
             .caused_by(Failure::plain(cause, "why"))
+    }
+
+    #[test]
+    fn local_input_capacity_is_retryable_but_unrelated_io_stays_an_engine_error() {
+        let capacity = lucene_store::Error::local_input_capacity("need 4096 B".into()).into();
+        let error = ShardError::lucene(capacity);
+        assert_eq!(error.status, 429);
+        assert_eq!(error.failure.kind, "circuit_breaking_exception");
+        let other = lucene_store::Error::Io(std::io::Error::other("download failed")).into();
+        assert_eq!(ShardError::lucene(other).status, 500);
     }
 
     #[test]

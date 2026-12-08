@@ -155,3 +155,37 @@ async fn a_missing_unreadable_or_mismatched_certificate_refuses_to_start() {
     }
     server.shutdown();
 }
+
+// docs/specs/security-parity AC-61
+#[tokio::test(flavor = "multi_thread")]
+async fn the_edge_lists_its_certificates_only_when_a_listener_serves_tls() {
+    let state = Arc::new(State::default());
+    let (server, budget, upstream) = start(&state);
+    let p = pair("certs");
+    let edge = Edge::start(config(upstream, &p), &budget).expect("starts");
+    let listed = edge.certificates().expect("a TLS listener");
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].has_private_key);
+    assert_eq!(listed[0].san, "[[2, localhost]]");
+    edge.shutdown();
+    let mut h3 = config(upstream, &p);
+    h3.tls = None;
+    h3.h3 = Some("127.0.0.1:0".parse().expect("addr"));
+    let edge = Edge::start(h3, &budget).expect("starts");
+    assert_eq!(
+        edge.certificates().map(|c| c.len()),
+        Some(1),
+        "HTTP/3 serves TLS too"
+    );
+    edge.shutdown();
+    let mut clear = config(upstream, &p);
+    clear.tls = None;
+    clear.h2c = Some("127.0.0.1:0".parse().expect("addr"));
+    let edge = Edge::start(clear, &budget).expect("starts");
+    assert!(
+        edge.certificates().is_none(),
+        "a certificate no listener serves is not listed"
+    );
+    edge.shutdown();
+    server.shutdown();
+}

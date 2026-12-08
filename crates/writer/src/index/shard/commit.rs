@@ -1,8 +1,7 @@
 //! A shard's refresh and the files of its last commit.
 
 use super::{
-    GC_DELETES_MILLIS, HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, Shard,
-    TRANSLOG_UUID_KEY, message,
+    HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, Shard, TRANSLOG_UUID_KEY, message,
 };
 
 impl Shard<'_> {
@@ -13,6 +12,7 @@ impl Shard<'_> {
     ///
     /// The commit or the new reader failing.
     pub fn refresh(&mut self) -> Result<(), String> {
+        self.flush_native().map_err(|e| message(&e))?;
         // A primary's writes complete in order, so the local checkpoint is
         // the highest sequence number given.
         let mut data: Vec<(String, String)> = self
@@ -63,8 +63,14 @@ impl Shard<'_> {
         }
         self.open_reader()?;
         self.versions.refreshed();
+        // Retain sequence identity long enough for replay's duplicate check,
+        // even when version-conflict checks expire the delete earlier.
+        let replay_retention = self
+            .gc_deletes_millis
+            .unwrap_or_default()
+            .max(super::GC_DELETES_MILLIS);
         self.versions
-            .prune_deletes((self.clock)(), GC_DELETES_MILLIS);
+            .prune_deletes((self.clock)(), replay_retention);
         Ok(())
     }
 

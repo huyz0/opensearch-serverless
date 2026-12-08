@@ -127,6 +127,17 @@ fn with_filter(knn: &Knn, filter: &Query) -> Query {
     Query::More(Box::new(More::Knn(Box::new(knn))))
 }
 
+/// The sub-query that takes the hybrid filter inside its own ANN filter.
+pub(crate) fn direct_knn(query: &Query) -> Option<&Knn> {
+    match query {
+        Query::More(more) => match more.as_ref() {
+            More::Knn(knn) => Some(knn),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Each sub-query with the hybrid's `filter` applied.
 fn narrowed(h: &Hybrid) -> Vec<Query> {
     h.queries
@@ -134,9 +145,7 @@ fn narrowed(h: &Hybrid) -> Vec<Query> {
         .map(|q| match &h.filter {
             None => q.clone(),
             Some(filter) => {
-                if let Query::More(more) = q
-                    && let More::Knn(knn) = more.as_ref()
-                {
+                if let Some(knn) = direct_knn(q) {
                     return with_filter(knn, filter);
                 }
                 let wrapped = BoolQuery {
@@ -170,6 +179,26 @@ pub fn search<S: BlobStore + 'static>(
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
     h: &Hybrid,
 ) -> Result<Hits, ShardError> {
+    search_at_effort(
+        shard,
+        index,
+        source,
+        analyzer,
+        pinned,
+        h,
+        crate::knn::index_effort(&shard.meta.settings).into(),
+    )
+}
+
+pub(crate) fn search_at_effort<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    index: &str,
+    source: &SearchSource,
+    analyzer: &Analyzer,
+    pinned: Option<&dyn crate::pinned::PinnedTokens>,
+    h: &Hybrid,
+    index_effort: crate::knn::SearchEffort,
+) -> Result<Hits, ShardError> {
     refusal(source)?;
     let meta = &shard.meta;
     let depth_refusal = match h.pagination_depth {
@@ -198,6 +227,18 @@ pub fn search<S: BlobStore + 'static>(
         boost: 1.0,
         ..BoolQuery::default()
     }));
+    let subs = should_len(&count_query);
+    // Refused before any pass runs, and built once, only for an explain.
+    let explained = if source.explain {
+        let subs = match &count_query {
+            Query::Bool(b) => b.should.as_slice(),
+            _ => &[],
+        };
+        crate::hybrid_explain::prepare(shard, index, subs, source.now_millis, analyzer, pinned)?
+    } else {
+        // ALLOC: empty, no allocation.
+        Vec::new()
+    };
     let shared = shared_knn(
         shard,
         index,
@@ -205,21 +246,8 @@ pub fn search<S: BlobStore + 'static>(
         source.now_millis,
         analyzer,
         pinned,
+        index_effort,
     )?;
-    let subs = should_len(&count_query);
-    // Refused before any pass runs, and built once, only for an explain.
-    let explained = if source.explain {
-        let subs = match &count_query {
-            // ALLOC: one sub-query a clone, at most five, only for an explain.
-            Query::Bool(b) => b.should.clone(),
-            // ALLOC: empty, no allocation.
-            _ => Vec::new(),
-        };
-        crate::hybrid_explain::prepare(shard, index, &subs, source.now_millis, analyzer, pinned)?
-    } else {
-        // ALLOC: empty, no allocation.
-        Vec::new()
-    };
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
     let mut union: Vec<Hit> = Vec::new();
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
@@ -245,8 +273,15 @@ pub fn search<S: BlobStore + 'static>(
         // The aggregations run once, over the documents any sub-query matches.
         own.aggs = Vec::new(); // ALLOC: empty, no allocation
         own.pipelines = Vec::new(); // ALLOC: empty, no allocation
-        let found =
-            crate::search::search_shared(shard, index, &own, analyzer, pinned, shared.as_ref());
+        let found = crate::search::search_shared(
+            shard,
+            index,
+            &own,
+            analyzer,
+            pinned,
+            shared.as_ref(),
+            index_effort,
+        );
         put_sub(&mut count_query, i, own.query.take());
         let found = found?;
         if let Some(plan) = &found.highlight {
@@ -307,8 +342,15 @@ pub fn search<S: BlobStore + 'static>(
         count.sort = Vec::new(); // ALLOC: empty, no allocation
         count.search_after = Vec::new(); // ALLOC: empty, no allocation
         count.query = Some(count_query);
-        let counted =
-            crate::search::search_shared(shard, index, &count, analyzer, pinned, shared.as_ref())?;
+        let counted = crate::search::search_shared(
+            shard,
+            index,
+            &count,
+            analyzer,
+            pinned,
+            shared.as_ref(),
+            index_effort,
+        )?;
         if tracked {
             hits.total = counted.total;
             hits.exact = counted.exact;
@@ -367,6 +409,7 @@ fn shared_knn<S: BlobStore + 'static>(
     now_millis: Option<i64>,
     analyzer: &Analyzer,
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
+    index_effort: crate::knn::SearchEffort,
 ) -> Result<Option<crate::knn::KnnResults>, ShardError> {
     let meta = &shard.meta;
     crate::knn::models::ensure(&meta.mapping).map_err(ShardError::engine)?;
@@ -381,9 +424,11 @@ fn shared_knn<S: BlobStore + 'static>(
         volatile: None,
         unmapped: crate::unmapped::Unmapped::Lenient,
     };
-    Ok(crate::knn::prepare(shard, Some(tree), &cx, true)
-        .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
-        .map(|(answers, _segments)| answers))
+    Ok(
+        crate::knn::prepare_at_effort(shard, Some(tree), &cx, true, index_effort)
+            .map_err(|f| ShardError::of_prepared_query(f, index, &meta.uuid))?
+            .map(|(answers, _segments)| answers),
+    )
 }
 
 /// How many sub-queries `tree` holds.

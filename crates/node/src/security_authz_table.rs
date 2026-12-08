@@ -4,7 +4,48 @@
 
 use oss_rest::Method;
 
-use super::{ALL_ACCESS, HANDLER, RULES, Rule, doc_reads, knn, maintenance};
+use super::{
+    ALL_ACCESS, GET, HANDLER, NODES_INFO, NODES_STATS, RULES, Rule, doc_reads, ids, knn,
+    maintenance, notifications,
+};
+
+const CLUSTER_STATS: Rule = Rule::Cluster("cluster:monitor/stats");
+
+/// Node discovery and statistics are separate cluster permissions.
+const DISCOVERY: &[(&[Method], &str, Rule)] = &[
+    (GET, "/_nodes", NODES_INFO),
+    (GET, "/_nodes/{node_id}", NODES_INFO),
+    (GET, "/_nodes/{node_id}/{metric}", NODES_INFO),
+    (GET, "/_nodes/{node_id}/info/{metric}", NODES_INFO),
+    (GET, "/_nodes/stats/info/{metric}", NODES_INFO),
+    (GET, "/_nodes/stats", NODES_STATS),
+    (GET, "/_nodes/stats/{metric}", NODES_STATS),
+    (GET, "/_nodes/stats/stats/{metric}", NODES_STATS),
+    (GET, "/_nodes/stats/{metric}/{index_metric}", NODES_STATS),
+    (
+        GET,
+        "/_nodes/{node_id}/stats/{metric}/{index_metric}",
+        NODES_STATS,
+    ),
+    (GET, "/_nodes/{node_id}/stats", NODES_STATS),
+    (GET, "/_nodes/{node_id}/stats/{metric}", NODES_STATS),
+    (GET, "/_cluster/stats", CLUSTER_STATS),
+    (GET, "/_cluster/stats/nodes/{node_id}", CLUSTER_STATS),
+    (
+        GET,
+        "/_cluster/stats/{metric}/nodes/{node_id}",
+        CLUSTER_STATS,
+    ),
+    (
+        GET,
+        "/_cluster/stats/{metric}/{index_metric}/nodes/{node_id}",
+        CLUSTER_STATS,
+    ),
+    (GET, "/_cat/nodes", NODES_INFO),
+    (GET, "/_cat/plugins", NODES_INFO),
+    (GET, "/_cat/thread_pool", NODES_INFO),
+    (GET, "/_cat/thread_pool/{thread_pool_patterns}", NODES_INFO),
+];
 
 /// What a pattern resolves to; built once, so a request finds its rule by a
 /// hash of its pattern and not by a scan of every row.
@@ -24,9 +65,13 @@ pub(super) fn table() -> &'static std::collections::HashMap<&'static str, Entry>
         let mut map = std::collections::HashMap::new();
         for (methods, pattern, rule) in RULES
             .iter()
+            .chain(DISCOVERY.iter())
             .chain(doc_reads::RULES.iter())
+            .chain(ids::RULES.iter())
             .chain(knn::RULES.iter())
             .chain(maintenance::RULES.iter())
+            .chain(notifications::RULES.iter())
+            .chain(super::handler::SSL.iter())
         {
             if let Entry::Rows(rows) = map
                 .entry(*pattern)

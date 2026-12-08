@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use oss_transport::actions::tasks::{TaskRequest, TaskResponse};
 
@@ -26,7 +26,7 @@ fn answer(
         .ok_or_else(|| RestError::illegal_argument("a task id is required"))?;
     let user = req.principal().unwrap_or_default();
     let target = service.tasks.route(&text)?;
-    let read = || -> Result<(u16, String), RestError> {
+    let read_as = |cancel: bool| -> Result<(u16, String), RestError> {
         let (number, remote) = match &target {
             Target::Local(number) => (*number, None),
             Target::Remote { node, number } => (*number, Some(node)),
@@ -44,19 +44,68 @@ fn answer(
         };
         Ok((status, body))
     };
-    let (status, body) = match wait_of(req, cancel)? {
-        Some(timeout) => wait_for(&text, timeout, read)?,
-        None => read()?,
+    let wait = wait_of(req)?;
+    let (status, body) = match wait {
+        // A cancel answers with the task it cancelled once that task has ended: the waits read
+        // it without cancelling again, and a task gone from the finished set has ended too.
+        Some(timeout) if cancel => {
+            let cancelled = read_as(true)?;
+            if cancelled.0 != 200 {
+                cancelled
+            } else {
+                wait_for(&text, timeout, || read_as(false))?;
+                cancelled
+            }
+        }
+        Some(timeout) => wait_for(&text, timeout, || read_as(false))?,
+        None => read_as(cancel)?,
     };
     resp.send(status, JSON, body.as_bytes())
 }
 
-/// How long `GET /_tasks/{id}` waits for the task to end: none unless
-/// `wait_for_completion=true`, then `timeout` (core's 30 s when not given).
-fn wait_of(req: &Request<'_>, cancel: bool) -> Result<Option<Duration>, RestError> {
-    if cancel {
-        return Ok(None);
+/// Stock DELETE parses the task number as a signed long. Split from the
+/// right so a configured Rust node id can still contain a colon.
+fn delete_task_id(text: &str) -> Result<(&str, i64), RestError> {
+    let required = || {
+        RestError::exception(
+            400,
+            Exception::new(
+                "action_request_validation_exception",
+                "Validation Failed: 1: task id is required;",
+            ),
+        )
+    };
+    if text == "unset" {
+        return Err(required());
     }
+    let malformed = || {
+        // ALLOC: one bounded path value in a validation error.
+        Exception::new(
+            "illegal_argument_exception",
+            format!("malformed task id {text}"),
+        )
+    };
+    let (node, number) = text
+        .rsplit_once(':')
+        .ok_or_else(|| RestError::exception(400, malformed()))?;
+    let number = number.parse::<i64>().map_err(|_| {
+        // ALLOC: one bounded task number in the Java parse cause.
+        let cause = Exception::new(
+            "number_format_exception",
+            format!("For input string: \"{number}\""),
+        )
+        .plain();
+        RestError::exception(400, malformed().caused_by(cause))
+    })?;
+    if number == -1 {
+        return Err(required());
+    }
+    Ok((node, number))
+}
+
+/// How long `GET /_tasks/{id}`, or a cancel, waits for the task to end: none unless
+/// `wait_for_completion=true`, then `timeout` (core's 30 s when not given).
+fn wait_of(req: &Request<'_>) -> Result<Option<Duration>, RestError> {
     let wait = match req.param("wait_for_completion").as_deref() {
         None | Some("false") => false,
         Some("true") => true,
@@ -184,6 +233,62 @@ fn running(nanos: u64) -> String {
     }
 }
 
+/// How a task listing is laid out: `group_by` of the stock listing.
+#[derive(Clone, Copy)]
+enum Group {
+    /// Tasks under their node (the default).
+    Nodes,
+    /// One flat list of tasks.
+    None,
+    /// Tasks keyed by id; no task has a parent, so each is a root.
+    Parents,
+}
+
+impl Group {
+    fn of(value: Option<&str>) -> Result<Self, RestError> {
+        match value {
+            None | Some("nodes") => Ok(Self::Nodes),
+            Some("none") => Ok(Self::None),
+            Some("parents") => Ok(Self::Parents),
+            Some(other) => Err(RestError::illegal_argument(format!(
+                "[group_by] must be one of [nodes], [none] or [parents] but was [{other}]"
+            ))),
+        }
+    }
+
+    /// `listing` (grouped by node) laid out as this grouping asks.
+    fn shape(self, listing: String) -> String {
+        if matches!(self, Self::Nodes) {
+            return listing;
+        }
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&listing) else {
+            return listing;
+        };
+        let mut flat = Vec::new();
+        for node in parsed
+            .get("nodes")
+            .and_then(|n| n.as_object())
+            .into_iter()
+            .flat_map(|n| n.values())
+        {
+            for task in node
+                .get("tasks")
+                .and_then(|t| t.as_object())
+                .into_iter()
+                .flat_map(|t| t.iter())
+            {
+                flat.push((task.0.clone(), task.1.clone()));
+            }
+        }
+        let tasks = if matches!(self, Self::None) {
+            serde_json::Value::Array(flat.into_iter().map(|(_, task)| task).collect())
+        } else {
+            serde_json::Value::Object(flat.into_iter().collect())
+        };
+        serde_json::json!({ "tasks": tasks }).to_string()
+    }
+}
+
 /// The task routes added to `router`.
 ///
 /// # Errors
@@ -192,12 +297,13 @@ fn running(nanos: u64) -> String {
 pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Router, RouteError> {
     let listing = Arc::clone(&service);
     let cancels = Arc::clone(&service);
+    let deletes = Arc::clone(&service);
     let cat = Arc::clone(&service);
-    router
+    super::task_cancel_route::routes(router, Arc::clone(&service))?
         .route(
             Method::Get,
             "/_tasks",
-            &["actions", "nodes", "detailed"],
+            &["actions", "nodes", "detailed", "group_by"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let actions = req.param("actions");
                 let all = req.param("nodes").is_some_and(|n| n == "_all");
@@ -210,6 +316,7 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
                         )));
                     }
                 };
+                let group = Group::of(req.param("group_by").as_deref())?;
                 let user = req.principal().unwrap_or_default();
                 let body = if all {
                     listing
@@ -220,7 +327,7 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
                         .tasks
                         .listing_as(actions.as_deref(), detailed, Some(user), now_millis())
                 };
-                resp.send(200, JSON, body.as_bytes())
+                resp.send(200, JSON, group.shape(body).as_bytes())
             },
         )?
         .route(
@@ -229,6 +336,28 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
             &["wait_for_completion", "timeout"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 answer(&service, req, resp, false)
+            },
+        )?
+        .route(
+            Method::Delete,
+            "/_tasks/{task_id}",
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                let text = req
+                    .path_param("task_id")
+                    .ok_or_else(|| RestError::illegal_argument("a task id is required"))?;
+                let (node, number) = delete_task_id(&text)?;
+                let viewer = Some(req.principal().unwrap_or_default());
+                let reply = if node == deletes.tasks.node() {
+                    deletes.tasks.delete_result(number, viewer, now_millis())
+                } else {
+                    deletes.tasks.delete_remote_result(node, number, viewer)?
+                };
+                if reply.status == 200 {
+                    resp.send(200, JSON, reply.body.as_bytes())
+                } else {
+                    resp.send_serialized_error(reply.status, reply.body.as_bytes())
+                }
             },
         )?
         .route(
@@ -268,7 +397,7 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
         .route(
             Method::Post,
             "/_tasks/{task_id}/_cancel",
-            &[],
+            &["wait_for_completion", "timeout", "reason"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| answer(&cancels, req, resp, true),
         )
 }

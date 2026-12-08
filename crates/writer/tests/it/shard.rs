@@ -495,3 +495,6 @@ fn a_deleted_document_in_a_segment_is_gone_once_its_tombstone_is_pruned() {
         .unwrap();
     assert_eq!((again.outcome, again.version), (Outcome::Created, 1));
 }
+
+#[path = "shard_retention.rs"]
+mod retention;

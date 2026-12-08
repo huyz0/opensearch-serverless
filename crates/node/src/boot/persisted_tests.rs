@@ -9,7 +9,7 @@ use oss_types::settings::Source;
 use super::{moved, node_config, over, warnings};
 use crate::boot::config::NodeConfig;
 
-struct Held(BTreeMap<&'static str, &'static str>);
+pub(super) struct Held(BTreeMap<&'static str, &'static str>);
 
 impl Source for Held {
     fn value(&self, key: &str) -> Option<&str> {
@@ -17,11 +17,11 @@ impl Source for Held {
     }
 }
 
-fn held(pairs: &[(&'static str, &'static str)]) -> Held {
+pub(super) fn held(pairs: &[(&'static str, &'static str)]) -> Held {
     Held(pairs.iter().copied().collect())
 }
 
-fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+pub(super) fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
     move |key| {
         [
             ("OSS_NODE_ID", "n1"),
@@ -99,6 +99,121 @@ fn each_moved_knob_is_registered_and_its_default_is_the_environments() {
         from_env, from_defaults,
         "a moved knob's default changed when it moved"
     );
+}
+
+#[test]
+fn the_register_sets_the_security_knobs_and_the_environment_cannot() {
+    let pairs = [
+        ("OSS_SECURITY_REFRESH_MS", "2000"),
+        ("OSS_SECURITY_AUDIT_QUEUE", "7"),
+    ];
+    let held = held(&[
+        ("serverless.security.refresh_millis", "5000"),
+        ("serverless.security.audit.queue_size", "64"),
+        (
+            "serverless.security.audit.categories",
+            "FAILED_LOGIN,BAD_HEADERS",
+        ),
+        ("serverless.security.authn.anonymous", "true"),
+        ("serverless.security.authn.proxy.user_header", "x-user"),
+        ("serverless.security.authn.proxy.subjects", "proxy.example"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.security_refresh_millis, 5000);
+    assert_eq!(c.security_audit.queue, 64);
+    assert_eq!(c.security_audit.names(), ["FAILED_LOGIN", "BAD_HEADERS"]);
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert!(
+        warned
+            .iter()
+            .any(|w| w.contains("serverless.security.refresh_millis")),
+        "{warned:?}"
+    );
+}
+
+#[test]
+fn a_secret_or_a_node_local_path_stays_in_the_environment() {
+    let kept = [
+        "OSS_SECURITY_ADMIN_HASH",
+        "OSS_SECURITY_JWT_KEY",
+        "OSS_SECURITY_PROXY_SECRET",
+        "OSS_SECURITY_LDAP_BIND_PASSWORD",
+        "OSS_SECURITY_LDAP_CA_FILE",
+        "OSS_SECURITY_AUDIT_FILE",
+    ];
+    let names: Vec<_> = moved().into_iter().map(|(var, _)| var).collect();
+    for var in kept {
+        assert!(!names.contains(&var), "{var} is a secret or a path");
+    }
+}
+
+#[test]
+fn a_security_knob_is_written_by_the_security_administrator_only() {
+    for (var, setting) in crate::security_setting::knobs::moved() {
+        assert!(
+            crate::security_runtime::admin_only_setting(setting.key),
+            "{var}: {} is open to any cluster settings writer",
+            setting.key
+        );
+    }
+    assert!(!crate::security_runtime::admin_only_setting(
+        "serverless.security.enabled"
+    ));
+}
+
+#[test]
+fn a_refusal_names_the_setting_not_the_variable() {
+    let held = held(&[
+        ("serverless.security.authn.ldap.url", "ldaps://dir.example"),
+        ("serverless.security.authn.oidc.audience_any", "false"),
+    ]);
+    let e = NodeConfig::from_lookup(over(env(&[]), &held)).expect_err("a user base is required");
+    let named = crate::security_setting::knobs::name_settings(&e);
+    assert!(
+        named.contains("[serverless.security.authn.ldap.user_base]"),
+        "{named}"
+    );
+    assert!(!named.contains("OSS_SECURITY_LDAP_USER_BASE"), "{named}");
+}
+
+#[test]
+fn a_write_that_would_stop_every_node_is_refused() {
+    use crate::security_setting::knobs::{check_merged, stale_jwt_rules};
+    let ok = held(&[("serverless.security.audit.categories", "NONE")]);
+    assert!(check_merged(&ok).is_ok());
+    for (key, value) in [
+        ("serverless.security.authn.ldap.url", "ldaps://dir.example"),
+        ("serverless.security.authn.jwt.require_exp", "maybe"),
+        ("serverless.security.audit.categories", "NOPE"),
+        ("serverless.security.authn.anonymous", "true\u{0}"),
+    ] {
+        let bad = held(&[(key, value)]);
+        let e = check_merged(&bad);
+        assert!(
+            key == "serverless.security.authn.anonymous" || e.is_err(),
+            "{key}"
+        );
+    }
+    let e = check_merged(&held(&[(
+        "serverless.security.authn.ldap.url",
+        "ldaps://d.example",
+    )]))
+    .expect_err("a user base is required");
+    assert!(
+        e.contains("serverless.security.authn.ldap.user_base"),
+        "{e}"
+    );
+    let pairs = [
+        ("OSS_SECURITY_JWT_KEY", "k"),
+        ("OSS_SECURITY_JWT_ISSUER", "me"),
+    ];
+    let stale = stale_jwt_rules(&env(&pairs)).expect("refused");
+    assert!(
+        stale.contains("serverless.security.authn.jwt.issuer"),
+        "{stale}"
+    );
+    assert!(stale_jwt_rules(&env(&[("OSS_SECURITY_JWT_ISSUER", "me")])).is_none());
 }
 
 fn root(name: &str) -> PathBuf {
@@ -305,4 +420,51 @@ fn search_pipelines_come_from_the_register_and_their_variable_is_ignored_and_nam
     let on = held(&[("serverless.search.pipelines.enabled", "true")]);
     let c = NodeConfig::from_lookup(over(env(&[]), &on)).expect("valid");
     assert!(c.authoring.search_pipelines);
+}
+
+// docs/specs/page-cache-file-limits AC-5
+#[test]
+fn the_page_cache_limits_come_from_the_register_and_their_variables_are_ignored_and_named() {
+    let register = held(&[
+        ("serverless.page_cache.heap_bytes", "67108864"),
+        ("serverless.page_cache.demand_paging", "false"),
+    ]);
+    let vars = [("OSS_PAGE_CACHE_HEAP_BYTES", "999999999")];
+    let e = env(&vars);
+    let said = warnings(&e, &register);
+    assert!(
+        said.iter().any(|w| w.contains("OSS_PAGE_CACHE_HEAP_BYTES")
+            && w.contains("serverless.page_cache.heap_bytes")),
+        "{said:?}"
+    );
+    let config = NodeConfig::from_lookup(over(&e, &register)).expect("valid");
+    assert_eq!(config.tuning.limits.heap_bytes, 64 << 20);
+    assert!(!config.tuning.limits.demand_paging);
+    let none = NodeConfig::from_lookup(over(&e, &held(&[]))).expect("valid");
+    assert_eq!(
+        none.tuning.limits.heap_bytes, 0,
+        "default, not the variable"
+    );
+}
+
+// docs/specs/page-cache-file-limits AC-5
+#[test]
+fn a_heap_bound_under_the_floor_is_named_in_a_warning() {
+    let none = |_: &str| None;
+    let said = warnings(
+        &none,
+        &held(&[("serverless.page_cache.heap_bytes", "1048576")]),
+    );
+    assert!(
+        said.iter()
+            .any(|w| w.contains("serverless.page_cache.heap_bytes") && w.contains("16777216")),
+        "{said:?}"
+    );
+    for fine in ["0", "16777216", "33554432"] {
+        let quiet = warnings(&none, &held(&[("serverless.page_cache.heap_bytes", fine)]));
+        assert!(
+            quiet.iter().all(|w| !w.contains("heap_bytes")),
+            "{fine}: {quiet:?}"
+        );
+    }
 }

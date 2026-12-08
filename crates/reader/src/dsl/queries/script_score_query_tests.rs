@@ -52,7 +52,10 @@ fn a_knn_script_is_an_exact_radial_search_over_the_query() {
     assert_eq!(k.vector, vec![1.0, 0.0, 0.0]);
     assert_eq!(k.mode, Mode::MinScore(0.0));
     assert!(k.filter.is_some());
-    assert_eq!(k.script_space, Some(crate::mapping::Space::L2));
+    assert_eq!(
+        k.script_space,
+        Some(crate::dsl::queries::knn::ScriptSpace::L2)
+    );
 }
 
 #[test]
@@ -75,8 +78,8 @@ fn a_knn_script_outside_what_is_recorded_is_refused() {
         ))
         .reason
     };
-    let cos = KNN.replace("\"l2\"", "\"cosinesimil\"");
-    assert!(with(&cos, "").contains("space_type"), "{}", with(&cos, ""));
+    let hamming = KNN.replace("\"l2\"", "\"hamming\"");
+    assert!(with(&hamming, "").contains("space_type"));
     assert!(with(KNN, r#","min_score":0.1"#).contains("min_score"));
     let missing = KNN.replace(r#""field":"v","#, "");
     assert!(with(&missing, "").contains("[field]"));

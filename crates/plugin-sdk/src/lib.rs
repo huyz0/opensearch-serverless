@@ -8,12 +8,19 @@
 mod allocator;
 mod export;
 mod host;
+mod points;
+mod rest;
+mod state;
 
 pub use allocator::HostAllocator;
 pub use export::{Failure, Plugin};
 pub use host::Host;
 pub use oss_ext::Status;
 pub use oss_ext::host::HostError;
+pub use oss_ext::rest::{Method, RestRequest, RestResponse};
+pub use oss_ext::state::Put as StatePut;
+pub use points::PointNames;
+pub use rest::serve_rest;
 
 /// What the generated exports call. Not for plugin code.
 #[doc(hidden)]

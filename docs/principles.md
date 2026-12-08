@@ -58,6 +58,8 @@ Decision and detail: [ADR 0004](adr/0004-bounded-memory-and-streaming.md).
 
 - Settings are owned by the module that reads them and registered through a provider, not collected in one central list.
 - Precedence: **index settings win over cluster settings, which win over node settings.**
+- **Operational settings are OpenSearch-style persisted settings:** cluster or index settings set through the settings API, stored in the cluster register or the index descriptor, dynamic wherever the code can apply a change live. A moved knob has **no environment layer**: an old `OSS_*` variable for it is logged as deprecated, naming the setting, and ignored.
+- **Environment variables are for bootstrap and node-local values only,** the ones needed before the cluster state can be read (store endpoint and credentials, roles, ports, paths, node id, memory sizing, TLS). Do not add a new `OSS_*` knob for operational behaviour; when you touch an existing one, move it to a persisted setting.
 
 *Check:* `Registry::new` refuses a duplicate key, a key outside its scope's prefix, an empty doc or a default it would refuse, and `the_nodes_settings_form_a_valid_registry` holds the node's whole registry to it ([how-to](how-to/add-a-setting.md)).
 

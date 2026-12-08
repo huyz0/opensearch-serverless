@@ -9,7 +9,7 @@ use crate::support;
 use std::net::TcpListener;
 use std::sync::Arc;
 
-use oss_blob::{BlobStore, Emulator};
+use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_node::assemble::{Config, Running, assemble};
 
 fn node(config: Config) -> Running {
@@ -73,6 +73,8 @@ fn a_remote_under_a_listed_root_is_accepted_and_read_back() {
     let r = node(with_roots(leader.to_str().unwrap(), ""));
     let ok = put(&r, &fs_body("east", leader.to_str().unwrap()));
     assert_eq!(ok.status, 200, "{}", ok.text());
+    let info = call(&r, "GET", "/_remote/info", None);
+    assert_eq!((info.status, info.body.as_slice()), (200, b"{}".as_slice()));
     let read = call(&r, "GET", "/_cluster/settings?flat_settings=true", None);
     assert!(
         read.text()
@@ -166,4 +168,25 @@ fn the_replication_switch_validates_and_changes_nothing_else() {
     // The settings that exist today still behave as before.
     let ok = put(&r, r#"{"persistent":{"serverless.bucket":"auto"}}"#);
     assert_eq!(ok.status, 200, "{}", ok.text());
+}
+
+#[test]
+fn remote_transport_info_has_no_store_cost_and_refuses_unknown_parameters() {
+    let (r, store) = crate::assemble::start(128 << 20);
+    let count = || S3Op::ALL.map(|op| store.meter().count(op));
+    let before = count();
+    let info = call(&r, "GET", "/_remote/info", None);
+    assert_eq!((info.status, info.body.as_slice()), (200, b"{}".as_slice()));
+    assert_eq!(
+        info.header("Content-Type"),
+        Some("application/json; charset=UTF-8")
+    );
+    let invalid = call(&r, "GET", "/_remote/info?cluster_manager_timeout=1s", None);
+    assert_eq!(invalid.status, 400, "{}", invalid.text());
+    let body: serde_json::Value = serde_json::from_slice(&invalid.body).expect("JSON");
+    assert_eq!(
+        body["error"]["reason"],
+        "request [/_remote/info] contains unrecognized parameter: [cluster_manager_timeout]"
+    );
+    assert_eq!(count(), before);
 }

@@ -179,17 +179,17 @@ fn security_requests_per_operation() {
 fn the_1001st_document_of_a_kind_is_refused() {
     let r = rig();
     for i in 0..1000 {
-        let put = call(&r, "PUT", &format!("{API}/tenants/t{i}"), Some("{}"));
+        let put = call(&r, "PUT", &format!("{API}/roles/t{i}"), Some("{}"));
         assert_eq!(put.0, 201, "{i}: {}", put.1);
     }
-    let over = call(&r, "PUT", &format!("{API}/tenants/over"), Some("{}"));
+    let over = call(&r, "PUT", &format!("{API}/roles/over"), Some("{}"));
     assert_eq!(over.0, 400, "{}", over.1);
-    assert_eq!(call(&r, "GET", &format!("{API}/tenants/over"), None).0, 404);
+    assert_eq!(call(&r, "GET", &format!("{API}/roles/over"), None).0, 404);
     assert_eq!(
         call(
             &r,
             "PUT",
-            &format!("{API}/tenants/t0"),
+            &format!("{API}/roles/t0"),
             Some(r#"{"description":"x"}"#)
         )
         .0,

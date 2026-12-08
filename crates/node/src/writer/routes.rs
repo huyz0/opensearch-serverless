@@ -8,6 +8,23 @@ use oss_writer::index::Fetched;
 /// not own the shard.
 pub const NOT_OWNER: &str = "not_shard_owner_exception";
 
+/// An owner lookup or operation that could not complete a refresh.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RefreshFailure {
+    /// No available owner could answer for this shard.
+    Unavailable(String),
+    /// The operation failed.
+    Failed(String),
+}
+
+impl RefreshFailure {
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::Unavailable(reason) | Self::Failed(reason) => reason,
+        }
+    }
+}
+
 /// What a writer asks of the rest of the cluster: which indexes exist,
 /// who owns a shard it does not hold, and how to send that owner a group.
 pub trait Routes: Send + Sync {
@@ -48,6 +65,21 @@ pub trait Routes: Send + Sync {
     /// names another owner has nothing to ask.
     fn refresh_remote(&self, _node: &str, _index: &IndexInfo, _shard: u32) -> Result<(), String> {
         Err("the shard is held by another node".to_owned())
+    }
+
+    /// Refreshes a remote shard while preserving owner availability.
+    ///
+    /// # Errors
+    ///
+    /// An unavailable owner or a failed refresh operation.
+    fn refresh_remote_outcome(
+        &self,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+    ) -> Result<(), RefreshFailure> {
+        self.refresh_remote(node, index, shard)
+            .map_err(RefreshFailure::Unavailable)
     }
 
     /// Asks node `node` to prepare `shard` of the index named and of the

@@ -126,8 +126,25 @@ impl DocSet {
         marker_buf: &mut [u8],
         body_buf: &mut [u8],
     ) -> Result<Arc<DocSnapshot>, MetaError> {
+        self.snapshot_reserving(cache, marker_buf, body_buf, |_| Ok(()))
+    }
+
+    /// Reads the same snapshot, charging the caller before it allocates
+    /// marker bookkeeping or copies new document bytes and names.
+    ///
+    /// # Errors
+    ///
+    /// A storage error converted to `E`, or the caller's reservation error.
+    pub fn snapshot_reserving<E: From<MetaError>>(
+        &self,
+        cache: &DocSetCache,
+        marker_buf: &mut [u8],
+        body_buf: &mut [u8],
+        mut reserve: impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<Arc<DocSnapshot>, E> {
         let mut missing = None;
         for _ in 0..2 {
+            reserve(oss_format::MAX_DOCS.saturating_mul(OVERHEAD_BYTES))?;
             let read = self.read(marker_buf)?;
             // ALLOC: one entry each, at most MAX_DOCS.
             let mut entries: Vec<(&str, &str)> = read
@@ -153,9 +170,12 @@ impl DocSet {
                         .iter()
                         .find(|d| d.name == name && d.content == content)
                 });
+                let names = name.len().saturating_add(content.len());
                 let bytes = if let Some(doc) = reused {
+                    reserve(names)?;
                     Arc::clone(&doc.bytes)
                 } else if let Some(len) = self.read_content(content, body_buf)? {
+                    reserve(names.saturating_add(len))?;
                     // ALLOC: one document, at most MAX_DOC_BYTES, kept.
                     Arc::from(body_buf.get(..len).unwrap_or_default())
                 } else {
@@ -183,6 +203,6 @@ impl DocSet {
                 (snapshot.retained_bytes() <= cache.budget_bytes).then(|| Arc::clone(&snapshot));
             return Ok(snapshot);
         }
-        Err(MetaError::MissingContent(missing.unwrap_or_default()))
+        Err(MetaError::MissingContent(missing.unwrap_or_default()).into())
     }
 }

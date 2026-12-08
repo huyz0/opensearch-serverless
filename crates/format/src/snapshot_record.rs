@@ -9,6 +9,10 @@
 
 use crate::error::{FormatError, corrupt};
 use crate::index_record::MAX_SHARDS;
+mod detail;
+
+pub use detail::visit_snapshot_file_totals;
+
 use crate::json::{Reader, Token};
 use crate::snapshot_pins::MAX_SNAPSHOT_RECORD_BYTES;
 
@@ -72,6 +76,15 @@ impl SnapshotSummary {
     /// field the Java requires, a negative shard count or term, or a record
     /// past [`MAX_SNAPSHOT_RECORD_BYTES`].
     pub fn parse(value: &[u8]) -> Result<Self, FormatError> {
+        Self::parse_with_index_limit(value, usize::MAX)
+    }
+
+    /// Reads a snapshot record and stops before allocating beyond `max_indices` entries.
+    ///
+    /// # Errors
+    ///
+    /// An invalid record or a snapshot containing more than `max_indices` entries.
+    pub fn parse_with_index_limit(value: &[u8], max_indices: usize) -> Result<Self, FormatError> {
         if value.len() > MAX_SNAPSHOT_RECORD_BYTES {
             return Err(corrupt(WHAT, "a record past the size limit"));
         }
@@ -99,7 +112,7 @@ impl SnapshotSummary {
                 "shallow" => shallow = Some(boolean(&mut json)?),
                 "start_time_in_millis" => start = Some(long(&mut json, "start_time_in_millis")?),
                 "end_time_in_millis" => end = Some(long(&mut json, "end_time_in_millis")?),
-                "indices" => indices = Some(read_indices(&mut json)?),
+                "indices" => indices = Some(read_indices(&mut json, max_indices)?),
                 _ => json.skip_value()?,
             }
         }
@@ -161,11 +174,17 @@ fn boolean(json: &mut Reader<'_>) -> Result<bool, FormatError> {
     }
 }
 
-fn read_indices(json: &mut Reader<'_>) -> Result<Vec<SnapshotIndex>, FormatError> {
+fn read_indices(
+    json: &mut Reader<'_>,
+    max_indices: usize,
+) -> Result<Vec<SnapshotIndex>, FormatError> {
     json.start_object("a snapshot's indices are an object")?;
     // ALLOC: one entry an index, bounded by the record size.
     let mut out = Vec::new();
     while let Some(name) = json.next_field()? {
+        if out.len() >= max_indices {
+            return Err(json.error("too many snapshot indices"));
+        }
         json.start_object("a snapshot's index entry is an object")?;
         let mut uuid = None;
         let mut shards = None;

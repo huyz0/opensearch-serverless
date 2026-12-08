@@ -20,6 +20,8 @@
 //! "explicit beats pattern, earlier beats later" rule. Walking allocates
 //! nothing.
 
+mod query_check;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -71,34 +73,27 @@ pub(crate) struct Route {
     pattern: &'static str,
     segments: Vec<Segment>,
     params: &'static [&'static str],
+    defer_query_check: bool,
     handler: Arc<dyn Handler>,
     /// A prefix route: any method, any path under its segments, any parameter.
     prefix: bool,
     /// While this reads false the route is absent, as if never registered.
     gate: Option<Arc<AtomicBool>>,
+    owner: Option<&'static str>,
+}
+
+impl std::fmt::Debug for Route {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Route")
+            .field("method", &self.method)
+            .field("pattern", &self.pattern)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Route {
     fn live(&self) -> bool {
         self.gate.as_ref().is_none_or(|g| g.load(Ordering::Relaxed))
-    }
-
-    /// The query parameters the route takes, and its path parameters; a
-    /// prefix route takes every one, its handler being the judge.
-    pub(crate) fn accepts(&self, name: &str) -> bool {
-        self.prefix || self.params.contains(&name) || self.path_param_names().any(|p| p == name)
-    }
-
-    /// The declared and path parameter names, the "did you mean" candidates.
-    pub(crate) fn candidates(&self) -> impl Iterator<Item = &'static str> + Clone + '_ {
-        self.params.iter().copied().chain(self.path_param_names())
-    }
-
-    fn path_param_names(&self) -> impl Iterator<Item = &'static str> + Clone + '_ {
-        self.segments.iter().filter_map(|s| match s {
-            Segment::Param(p) => Some(*p),
-            Segment::Literal(_) => None,
-        })
     }
 
     pub(crate) fn handler(&self) -> &dyn Handler {
@@ -145,10 +140,16 @@ pub struct Router {
     prefixes: Vec<Route>,
     guard: Option<Arc<dyn Guard>>,
     authorizer: Option<Arc<dyn Authorizer>>,
+    pub(crate) hook: crate::namespace::Hooks,
     admission: Option<Arc<dyn SearchAdmission>>,
     cost: Option<Arc<dyn crate::cost::CostScope>>,
     trusted: Option<crate::trusted::TrustedSecret>,
+    pub(crate) proxy: Option<crate::proxy_claims::ProxyHeaders>,
+    pub(crate) token_param: Option<Box<str>>,
     gate: Option<Arc<AtomicBool>>,
+    owner: Option<&'static str>,
+    /// Deprecated path prefixes served by the routes under their successors.
+    legacy: Vec<router_legacy::LegacyPrefix>,
 }
 
 /// Where a path and method lead.
@@ -176,6 +177,23 @@ impl Router {
     pub fn gated(mut self, gate: Option<Arc<AtomicBool>>) -> Self {
         self.gate = gate;
         self
+    }
+
+    /// Registers a group of routes under `owner` and restores the previous
+    /// owner afterward. Ownership is metadata and does not affect dispatch.
+    ///
+    /// # Errors
+    ///
+    /// Returns the registration error from `mount`.
+    pub fn mount_for<E>(
+        mut self,
+        owner: &'static str,
+        mount: impl FnOnce(Self) -> Result<Self, E>,
+    ) -> Result<Self, E> {
+        let previous = self.owner.replace(owner);
+        let mut mounted = mount(self)?;
+        mounted.owner = previous;
+        Ok(mounted)
     }
 
     /// Puts `guard` in front of every request this router serves.
@@ -251,11 +269,22 @@ impl Router {
     /// Registers `handler` for `method` on `pattern` (such as
     /// `/{index}/_search`), taking the query parameters in `params`.
     pub fn route(
+        self,
+        method: Method,
+        pattern: &'static str,
+        params: &'static [&'static str],
+        handler: impl Handler + 'static,
+    ) -> Result<Self, RouteError> {
+        self.register(method, pattern, params, handler, false)
+    }
+
+    fn register(
         mut self,
         method: Method,
         pattern: &'static str,
         params: &'static [&'static str],
         handler: impl Handler + 'static,
+        defer_query_check: bool,
     ) -> Result<Self, RouteError> {
         // ALLOC: startup only; one entry per segment, at most MAX_SEGMENTS.
         let mut segments = Vec::new();
@@ -325,10 +354,12 @@ impl Router {
             pattern,
             segments,
             params,
+            defer_query_check,
             // ALLOC: startup only; one handler per route.
             handler: Arc::new(handler),
             prefix: false,
             gate: self.gate.clone(),
+            owner: self.owner,
         });
         Ok(self)
     }
@@ -363,20 +394,23 @@ impl Router {
             pattern: prefix,
             segments,
             params: &[],
+            defer_query_check: false,
             // ALLOC: startup only; one handler per prefix.
             handler: Arc::new(handler),
             prefix: true,
             gate: self.gate.clone(),
+            owner: self.owner,
         });
         Ok(self)
     }
 
-    /// Resolves `method` on the raw `path`, binding path parameters into
-    /// `bound` (cleared first; it never holds more than [`MAX_SEGMENTS`]).
-    pub(crate) fn resolve<'r>(
+    /// Resolves `method` on `path` and binds parameters from `bind`, a path
+    /// of the same segments (`path` itself, or a deprecated spelling of it).
+    pub(super) fn resolve_as<'r>(
         &'r self,
         method: Option<Method>,
         path: &str,
+        bind: &str,
         bound: &mut Vec<PathParam>,
     ) -> Resolved<'r> {
         let mut best: Option<&Route> = None;
@@ -403,7 +437,7 @@ impl Router {
         }
         match best {
             Some(route) => {
-                for (seg, range) in route.segments.iter().zip(split(path)) {
+                for (seg, range) in route.segments.iter().zip(split(bind)) {
                     if let Segment::Param(name) = seg {
                         bound.push((name, range));
                     }
@@ -450,21 +484,15 @@ impl Router {
     }
 }
 
-/// Whether `path` is the prefix route's path or under it, on whole segments.
-fn under(route: &Route, path: &str) -> bool {
-    let mut segs = split(path);
-    route.segments.iter().all(|seg| match (seg, segs.next()) {
-        (Segment::Literal(lit), Some(r)) => path[r] == **lit,
-        _ => false,
-    })
-}
-
+#[path = "router_legacy.rs"]
+mod router_legacy;
 #[path = "router_list.rs"]
 mod router_list;
-pub use router_list::GatedRoute;
+pub use router_list::{GatedRoute, RouteRegistration};
 #[path = "router_split.rs"]
 mod router_split;
 pub(crate) use router_split::split;
+use router_split::under;
 
 #[cfg(test)]
 #[path = "router_tests.rs"]

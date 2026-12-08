@@ -10,7 +10,7 @@
 //! The headers follow `DefaultRestChannel#sendResponse`
 //! (server/src/main/java/org/opensearch/http/DefaultRestChannel.java at
 //! huyz0/OpenSearch@49f238ed): `X-Opaque-Id` and `X-Request-Id` are echoed,
-//! and a `HEAD` response carries the length a `GET` would, without the body.
+//! and a `HEAD` response carries the length a `GET` would when it is known.
 
 use std::io::{self, Write};
 
@@ -59,6 +59,10 @@ pub struct Response<'a> {
     cost: Option<std::sync::Arc<dyn crate::cost::CostSession>>,
     /// The request's `filter_path`, applied to a JSON body that is not an error.
     filter: Option<Box<Filter>>,
+    /// A `Warning` header value the router adds, such as a deprecated path's.
+    warning: Option<&'static str>,
+    /// What sees the body as the handler writes it, before the filter.
+    tap: Option<Box<dyn crate::namespace::BodyTap>>,
 }
 
 impl std::fmt::Debug for Response<'_> {
@@ -128,13 +132,25 @@ impl<'a> Response<'a> {
             echo: [("x-opaque-id", opaque_id), ("x-request-id", request_id)],
             cost: None,
             filter: None,
+            tap: None,
+            warning: None,
         }
+    }
+
+    /// Lets `tap` see the body as the handler writes it.
+    pub(crate) fn set_tap(&mut self, tap: Box<dyn crate::namespace::BodyTap>) {
+        self.tap = Some(tap);
     }
 
     /// Filters a JSON body that is not an error by `filter`.
     pub(crate) fn set_filter(&mut self, filter: Filter) {
         // ALLOC: once per request that names a filter_path.
         self.filter = Some(Box::new(filter));
+    }
+
+    /// Has the response head carry `value` as a `Warning` header.
+    pub(crate) fn set_warning(&mut self, value: &'static str) {
+        self.warning = Some(value);
     }
 
     /// Has the response head carry what `session` has counted when it is
@@ -171,22 +187,32 @@ impl<'a> Response<'a> {
         length: Length,
         headers: &[(&str, &str)],
     ) -> Result<BodyWriter<'_, 'a>, RestError> {
+        self.start_with_length(status, content_type, Some(length), headers)
+    }
+
+    fn start_with_length(
+        &mut self,
+        status: u16,
+        content_type: Option<&str>,
+        length: Option<Length>,
+        headers: &[(&str, &str)],
+    ) -> Result<BodyWriter<'_, 'a>, RestError> {
         if self.state != State::NotStarted {
             return Err(RestError::from(io::Error::other(
                 "the response already started",
             )));
         }
         let json = content_type.is_some_and(|c| c.starts_with("application/json"));
-        if !json || self.head_only || length == Length::Known(0) {
+        if !json || self.head_only || length == Some(Length::Known(0)) {
             self.filter = None;
         }
         // A filtered body's length is known only once it is written.
         let length = if self.filter.is_some() {
-            Length::Chunked
+            Some(Length::Chunked)
         } else {
             length
         };
-        let unframed = length == Length::Chunked && self.http10;
+        let unframed = length == Some(Length::Chunked) && self.http10;
         if unframed {
             self.connection = Some("close");
         }
@@ -205,6 +231,9 @@ impl<'a> Response<'a> {
         for (name, value) in headers {
             header_line(&mut head, name, value)?;
         }
+        if let Some(w) = self.warning {
+            header_line(&mut head, "warning", w)?;
+        }
         if let Some(cost) = &self.cost {
             write!(
                 head,
@@ -216,13 +245,15 @@ impl<'a> Response<'a> {
             header_line(&mut head, "content-type", ct)?;
         }
         match length {
-            Length::Known(n) => {
+            Some(Length::Known(n)) => {
                 head.write_all(b"content-length: ")?;
                 head.write_all(decimal(n, &mut [0; 20]))?;
                 head.write_all(b"\r\n")?;
             }
-            Length::Chunked if unframed => {}
-            Length::Chunked => head.write_all(b"transfer-encoding: chunked\r\n")?,
+            Some(Length::Chunked) if !unframed => {
+                head.write_all(b"transfer-encoding: chunked\r\n")?;
+            }
+            Some(Length::Chunked) | None => {}
         }
         if let Some(c) = self.connection {
             header_line(&mut head, "connection", c)?;
@@ -231,11 +262,12 @@ impl<'a> Response<'a> {
         self.len = head.pos;
         self.head_len = head.pos;
         self.state = match length {
-            Length::Known(n) => State::Known(n),
-            Length::Chunked if unframed => State::Unframed,
-            Length::Chunked => State::Chunked,
+            Some(Length::Known(n)) => State::Known(n),
+            Some(Length::Chunked) if unframed => State::Unframed,
+            Some(Length::Chunked) => State::Chunked,
+            None => State::Known(0),
         };
-        if self.head_only || length == Length::Known(0) {
+        if self.head_only || length == Some(Length::Known(0)) {
             self.flush_raw()?;
         }
         Ok(BodyWriter { resp: self })
@@ -247,6 +279,32 @@ impl<'a> Response<'a> {
         let mut w = self.start(status, Some(content_type), Length::Known(len), &[])?;
         w.write_all(body)?;
         w.finish()
+    }
+
+    /// Sends a HEAD response when the length of the GET representation is unknown.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a non-HEAD request or when the response cannot be sent.
+    pub fn send_head(&mut self, status: u16, content_type: &str) -> Result<(), RestError> {
+        if !self.head_only {
+            return Err(RestError::from(io::Error::other(
+                "a response with unknown HEAD length requires a HEAD request",
+            )));
+        }
+        self.start_with_length(status, Some(content_type), None, &[])?
+            .finish()
+    }
+
+    /// Sends a small JSON error already serialized by another node or handler.
+    /// The exception envelope is independent of the caller's response filter.
+    ///
+    /// # Errors
+    ///
+    /// The response has already started or the socket cannot be written.
+    pub fn send_serialized_error(&mut self, status: u16, body: &[u8]) -> Result<(), RestError> {
+        self.filter = None;
+        self.send(status, JSON, body)
     }
 
     /// Sends `e` with its status, headers and body.
@@ -391,14 +449,19 @@ impl BodyWriter<'_, '_> {
 
 impl Write for BodyWriter<'_, '_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        match self.resp.filter.take() {
-            None => self.resp.write_body(data),
+        let taken = match self.resp.filter.take() {
+            None => self.resp.write_body(data)?,
             Some(mut filter) => {
                 let fed = filter.feed(data, &mut RawBody(self.resp));
                 self.resp.filter = Some(filter);
-                fed.map(|()| data.len())
+                fed.map(|()| data.len())?
             }
+        };
+        // The tap sees exactly the bytes taken, so a retried short write is seen once.
+        if let Some(tap) = self.resp.tap.as_mut() {
+            tap.feed(data.get(..taken).unwrap_or(data));
         }
+        Ok(taken)
     }
 
     /// Sends the buffered bytes now, as one chunk when chunked.

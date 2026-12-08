@@ -8,7 +8,25 @@ use oss_rest::Method;
 
 use super::{GET_POST, NODES_INFO, NODES_STATS, Rule};
 
+const SNAPSHOT_STATUS: Rule = Rule::Cluster("cluster:admin/snapshot/status");
+
 pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
+    (
+        &[Method::Get],
+        "/_script_language",
+        Rule::Cluster("cluster:admin/script_language/get"),
+    ),
+    (
+        &[Method::Get],
+        "/_script_context",
+        Rule::Cluster("cluster:admin/script_context/get"),
+    ),
+    (&[Method::Get], "/_tasks/{task_id}", Rule::AllAccess),
+    (
+        &[Method::Delete],
+        "/_tasks/{task_id}",
+        Rule::Cluster("cluster:admin/tasks/delete"),
+    ),
     (
         GET_POST,
         "/{index}/_refresh",
@@ -42,8 +60,44 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
     (&[Method::Get], "/_cat/nodeattrs", NODES_INFO),
     (
         &[Method::Get],
+        "/_dangling",
+        Rule::Cluster("cluster:admin/indices/dangling/list"),
+    ),
+    (
+        &[Method::Get],
         "/_cat/pending_tasks",
         Rule::Cluster("cluster:monitor/task"),
+    ),
+    (
+        &[Method::Get],
+        "/_remote/info",
+        Rule::Cluster("cluster:monitor/remote/info"),
+    ),
+    (
+        &[Method::Post],
+        "/_snapshot/{repo}/_cleanup",
+        Rule::Cluster("cluster:admin/repository/_cleanup"),
+    ),
+    (&[Method::Get], "/_snapshot/_status", SNAPSHOT_STATUS),
+    (
+        &[Method::Get],
+        "/_snapshot/{repository}/_status",
+        SNAPSHOT_STATUS,
+    ),
+    (
+        &[Method::Get],
+        "/_snapshot/{repository}/{snapshot}/_status",
+        SNAPSHOT_STATUS,
+    ),
+    (
+        &[Method::Get],
+        "/_snapshot/{repository}/{snapshot}/{index}/_status",
+        SNAPSHOT_STATUS,
+    ),
+    (
+        &[Method::Post],
+        "/_tasks/_cancel",
+        Rule::Cluster("cluster:admin/tasks/cancel"),
     ),
     (
         &[Method::Get],
@@ -67,6 +121,7 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
         "/{index}/_segments",
         Rule::Index("indices:monitor/segments"),
     ),
+    (&[Method::Delete], "/", Rule::AllAccess),
     (
         &[Method::Get],
         "/_plugins/_sql/stats",

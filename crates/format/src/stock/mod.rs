@@ -25,8 +25,8 @@ pub use file_check::StockFileCheck;
 pub use index_metadata::{MAX_ALIASES, MAX_SETTINGS, StockIndexMetadata};
 pub use lucene_file::lucene_version_of;
 pub use metadata_write::{
-    NewIndexMetadata, NewSnapshotInfo, VERSION_ID, global_metadata_json, index_metadata_json,
-    snapshot_info_json,
+    NewIndexMetadata, NewSnapshotInfo, VERSION_ID, default_routing_shards, global_metadata_json,
+    index_metadata_json, snapshot_info_json,
 };
 pub use native_index::{StockNative, StockRefusal};
 pub use repository_data::{RepositoryData, StockIndex, StockSnapshot, is_blob_name};

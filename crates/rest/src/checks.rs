@@ -10,13 +10,27 @@ use oss_mem::MemoryBudget;
 use crate::body::{Body, BodyBuffer, Chunk, Framing};
 use crate::body_encoding::Encoding;
 use crate::config::ServerConfig;
-use crate::conn::GLOBAL_PARAMS;
-use crate::error::RestError;
+use crate::error::{Exception, RestError};
 use crate::head::{Head, Version};
 use crate::inbound::Source;
 use crate::params;
 use crate::query::{QueryParams, decode_component};
 use crate::router::{PathParam, Route};
+
+/// Query parameters every route takes: they only change how a response is
+/// formatted. `pretty` indentation and `human` units are not applied yet,
+/// `error_trace` adds nothing (stock adds a Java stack trace to an error, and
+/// there is none to add), `filter_path` filters a JSON answer, and
+/// `format` can select the default JSON response. `auth_type` is read by the
+/// security guard, which takes `anonymous` as a request for anonymous login.
+pub(crate) const GLOBAL_PARAMS: [&str; 6] = [
+    "pretty",
+    "human",
+    "error_trace",
+    "filter_path",
+    "format",
+    "auth_type",
+];
 
 /// What the checks before the handler decided.
 pub(crate) struct Plan {
@@ -59,9 +73,24 @@ pub(crate) fn check_params(
         decode_component(&path[r.clone()], false)?;
     }
     params.parse(query, path)?;
-    let accepted = |n: &str| route.accepts(n) || GLOBAL_PARAMS.contains(&n);
+    if route.defers_query_check() {
+        return check_response_format(params, route, query);
+    }
+    check_allowed(params, route, path, query, &[])
+}
+
+/// Refuses every parameter outside the effective allowlist in one response.
+pub(crate) fn check_allowed(
+    params: &QueryParams,
+    route: &Route,
+    path: &str,
+    query: &str,
+    excluded: &[&str],
+) -> Result<(), RestError> {
+    let accepted =
+        |n: &str| !excluded.contains(&n) && (route.accepts(n) || GLOBAL_PARAMS.contains(&n));
     if params.names(query).all(|n| accepted(&n)) {
-        return Ok(());
+        return check_response_format(params, route, query);
     }
     // ALLOC: error path; at most `max_query_params` names.
     let names: Vec<_> = params.names(query).filter(|n| !accepted(n)).collect();
@@ -70,8 +99,40 @@ pub(crate) fn check_params(
     Err(params::unrecognized(
         &shown,
         &invalids,
-        route.candidates().chain(GLOBAL_PARAMS),
+        route
+            .candidates()
+            .chain(GLOBAL_PARAMS)
+            .filter(|n| !excluded.contains(n)),
     ))
+}
+
+/// Lets routes with format-specific responses choose their own format.
+fn check_response_format(
+    params: &QueryParams,
+    route: &Route,
+    query: &str,
+) -> Result<(), RestError> {
+    if route.accepts("format") {
+        return Ok(());
+    }
+    // ALLOC: one format value bounded by the parsed query string.
+    let Some(format) = params.get(query, "format") else {
+        return Ok(());
+    };
+    if ["yaml", "cbor", "smile"]
+        .iter()
+        .any(|name| format.eq_ignore_ascii_case(name))
+    {
+        return Err(RestError::exception(
+            501,
+            Exception::new(
+                "unsupported_response_format",
+                // ALLOC: one error with the bounded format value.
+                format!("response format [{format}] is not supported"),
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Whether `java.net.URI` parses `target`: `RestController#handleBadRequest`

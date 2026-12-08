@@ -10,8 +10,11 @@
 #[cfg(feature = "coordinator")]
 mod hook;
 mod managed;
+mod noop;
 mod policy;
+mod refresh;
 mod routes;
+mod targets;
 mod templates;
 
 use std::sync::Arc;

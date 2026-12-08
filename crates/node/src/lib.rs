@@ -42,6 +42,8 @@ pub mod bulk_route;
 mod bulk_sink;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod by_query;
+#[cfg(feature = "reader")]
+mod cat_help;
 #[cfg(feature = "writer")]
 pub mod cat_node_route;
 #[cfg(feature = "writer")]
@@ -241,6 +243,7 @@ pub mod pack_holds;
 pub mod pack_pass;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod page_cache_disk;
+pub mod page_cache_setting;
 #[cfg(feature = "reader")]
 pub mod painless_setting;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
@@ -290,7 +293,7 @@ pub mod restore_background;
 pub(crate) mod restore_settings;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod rollover_route;
-#[cfg(feature = "writer")]
+#[cfg(any(feature = "writer", all(feature = "reader", feature = "coordinator")))]
 pub(crate) mod route_util;
 #[cfg(feature = "writer")]
 pub mod script_route;
@@ -318,6 +321,10 @@ pub mod security_authz;
 #[cfg(feature = "writer")]
 pub(crate) mod security_authz_all_access;
 #[cfg(feature = "writer")]
+pub mod security_certs;
+#[cfg(feature = "writer")]
+pub(crate) mod security_directory;
+#[cfg(feature = "writer")]
 pub mod security_fetch;
 #[cfg(feature = "writer")]
 pub mod security_guard;
@@ -326,11 +333,20 @@ pub mod security_jwks;
 #[cfg(feature = "writer")]
 pub mod security_jwt;
 #[cfg(feature = "writer")]
+pub mod security_kerberos;
+#[cfg(feature = "writer")]
 pub mod security_ldap;
+#[cfg(feature = "writer")]
+pub mod security_ldap_authz;
 #[cfg(feature = "writer")]
 pub mod security_oidc;
 #[cfg(feature = "writer")]
+pub mod security_proxy;
+#[cfg(feature = "writer")]
 pub mod security_route;
+pub mod security_runtime;
+#[cfg(feature = "writer")]
+pub mod security_saml;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod security_scope;
 pub mod security_setting;
@@ -338,6 +354,8 @@ pub mod security_setting;
 pub mod security_state;
 #[cfg(feature = "writer")]
 pub mod security_tenant;
+#[cfg(feature = "writer")]
+pub mod security_tokens;
 #[cfg(feature = "writer")]
 pub mod security_who;
 pub mod settings;
@@ -478,23 +496,5 @@ pub fn enabled_roles() -> Vec<Role> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roles_follow_the_build_switches() {
-        let roles = enabled_roles();
-        assert_eq!(roles.contains(&Role::Reader), cfg!(feature = "reader"));
-        assert_eq!(roles.contains(&Role::Writer), cfg!(feature = "writer"));
-        assert_eq!(
-            roles.contains(&Role::Coordinator),
-            cfg!(feature = "coordinator")
-        );
-    }
-
-    #[test]
-    fn names_are_distinct() {
-        let names = [Role::Reader, Role::Writer, Role::Coordinator].map(Role::name);
-        assert_eq!(names, ["reader", "writer", "coordinator"]);
-    }
-}
+#[path = "node_tests.rs"]
+mod tests;

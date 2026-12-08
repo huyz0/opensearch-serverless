@@ -2,18 +2,19 @@
 //! `LtrRescorer` over a stored model.
 //!
 //! Each feature's template renders with the query's `params`, parses as a
-//! query and is scored against the window's hits; the vector of scores, 0
-//! for a feature that did not match, goes to the model, and the model's score
-//! joins the first pass's as a rescore query's does.
+//! query and is scored against the window's hits. The evaluator handles
+//! missing features and its result combines with the first-pass score.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use lucene_search::BooleanQuery;
 use lucene_search::collector::{TotalHits, TotalHitsRelation};
+use lucene_search::function::valuesource::{QueryValueSource, SumFloatFunction};
+use lucene_search::function::{FunctionQuery, ValueSource};
 use lucene_search::rescorer::{QueryRescoreMode, QueryRescorer, Rescorer as _};
 use lucene_search::top_docs::{ShardScoreDoc, TopDocs};
 use lucene_search::values_source::ValuesContext;
+use lucene_search::{BooleanQuery, Clause, ConstantScoreQuery};
 use oss_blob::BlobStore;
 
 use crate::OpenShard;
@@ -21,12 +22,122 @@ use crate::dsl::queries::sltr::Sltr;
 use crate::dsl::query::parse_inner;
 use crate::dsl::rescore::Rescorer;
 use crate::failure::Failure;
-use crate::ltr::models::{Feature, ResolveError, Resolved, installed};
+use crate::ltr::models::{Charge, Feature, FeatureSet, Models, ResolveError, Resolved, installed};
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
 use crate::search::ShardError;
 
 /// The most bytes a rendered feature template may take.
 const RENDER_LIMIT: usize = 64 << 10;
+
+type CachedSet = (Option<String>, String, Arc<FeatureSet>);
+
+/// Reuses feature-set reads and holds query memory for one shard search.
+#[derive(Debug, Default)]
+pub(crate) struct LtrSets {
+    sets: Mutex<Vec<CachedSet>>,
+    charges: Mutex<Vec<Charge>>,
+}
+
+/// The feature-set query behavior available to a query builder.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum LtrScope<'a> {
+    #[default]
+    Unresolved,
+    Shard(&'a LtrSets),
+    Template,
+}
+
+impl LtrSets {
+    pub(crate) fn resolve(
+        &self,
+        models: &dyn Models,
+        store: Option<&str>,
+        name: &str,
+    ) -> Result<Arc<FeatureSet>, ResolveError> {
+        let mut sets = self
+            .sets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, _, set)) = sets
+            .iter()
+            .find(|(s, n, _)| s.as_deref() == store && n == name)
+        {
+            return Ok(Arc::clone(set));
+        }
+        let set = models.feature_set(store, name)?;
+        let bytes = 128usize
+            .saturating_add(store.map_or(0, str::len))
+            .saturating_add(name.len());
+        self.hold(models, bytes)?;
+        // ALLOC: the two keys and one shared reference, reserved above.
+        sets.push((store.map(str::to_owned), name.to_owned(), Arc::clone(&set)));
+        Ok(set)
+    }
+
+    fn hold(&self, models: &dyn Models, bytes: usize) -> Result<(), ResolveError> {
+        if let Some(charge) = models.reserve_query(bytes.saturating_add(128))? {
+            // ALLOC: one guard slot, charged with its reservation.
+            self.charges
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(charge);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn resolve_failure(e: ResolveError) -> Failure {
+    match e {
+        ResolveError::NotFound(reason) => {
+            Failure::opensearch("resource_not_found_exception", reason)
+        }
+        ResolveError::TooBig(reason) => Failure::opensearch("circuit_breaking_exception", reason),
+        ResolveError::Failed(reason) => Failure::opensearch("ltr_store_failure", reason),
+    }
+}
+
+/// Stock uses a sum ranker for bare feature sets, including zero when no feature matches.
+pub(crate) fn feature_set_clause(q: &Sltr, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
+    let sets = match cx.shard.map_or(LtrScope::Unresolved, |s| s.ltr) {
+        LtrScope::Unresolved => return Ok(zero_feature_score(cx)),
+        LtrScope::Shard(sets) => sets,
+        LtrScope::Template => {
+            return Err(crate::lucene_query::unsupported(
+                "a feature-set [sltr] query inside a feature template",
+            ));
+        }
+    };
+    let name = q.featureset.as_deref().unwrap_or_default();
+    let models = installed().ok_or_else(|| {
+        Failure::opensearch(
+            "illegal_argument_exception",
+            "an [sltr] query needs serverless.ltr.enabled on this node",
+        )
+    })?;
+    let set = sets
+        .resolve(models.as_ref(), q.store.as_deref(), name)
+        .map_err(resolve_failure)?;
+    let queries = feature_queries(&set.features, (q, name), cx, Some((sets, models.as_ref())))?;
+    let sources: Vec<Arc<dyn ValueSource>> = queries
+        .into_iter()
+        .flatten()
+        // ALLOC: one source and rewritten query per active feature, reserved above.
+        .map(|q| Arc::new(QueryValueSource::new(q, 0.0)) as Arc<dyn ValueSource>)
+        .collect();
+    if sources.is_empty() {
+        return Ok(zero_feature_score(cx));
+    }
+    // SumFloatFunction adds feature scores in order with stock's float rounding.
+    Ok(FunctionQuery::new(Arc::new(SumFloatFunction::new(sources))).into())
+}
+
+fn zero_feature_score(cx: &QueryContext<'_>) -> Clause {
+    // ALLOC: one placeholder clause for validation or a feature set with no active queries.
+    Clause::ConstantScore(Box::new(ConstantScoreQuery::new(
+        crate::lucene_query::match_all(cx),
+        0.0,
+    )))
+}
 
 /// One rescorer, its model resolved and its feature queries built.
 pub(crate) struct Built {
@@ -86,7 +197,8 @@ pub(crate) fn build<S: BlobStore + 'static>(
             ResolveError::TooBig(m) => refused(429, "circuit_breaking_exception", m),
             ResolveError::Failed(m) => refused(500, "ltr_store_failure", m),
         })?;
-    let queries = feature_queries(&model.features, (q, &q.model), cx, shard, index)?;
+    let queries = feature_queries(&model.features, (q, &q.model), cx, None)
+        .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
     Ok(Built {
         window: r.window,
         query_weight: r.query_weight,
@@ -100,13 +212,13 @@ pub(crate) fn build<S: BlobStore + 'static>(
 /// The query of each of `features` rendered with `q`'s params and built;
 /// `None` for one `q` does not activate. `what` names the model or feature
 /// set for a message.
-pub(crate) fn feature_queries<S: BlobStore + 'static>(
+pub(crate) fn feature_queries(
     features: &[Feature],
     (q, what): (&Sltr, &str),
     cx: &QueryContext<'_>,
-    shard: &OpenShard<S>,
-    index: &str,
-) -> Result<Vec<Option<BooleanQuery>>, ShardError> {
+    reserve: Option<(&LtrSets, &dyn Models)>,
+) -> Result<Vec<Option<BooleanQuery>>, Failure> {
+    let bad = |reason| Failure::opensearch("illegal_argument_exception", reason);
     if let Some(active) = &q.active_features
         && let Some(unknown) = active
             .iter()
@@ -118,13 +230,29 @@ pub(crate) fn feature_queries<S: BlobStore + 'static>(
             "unknown feature [{unknown}] in active_features of [{what}]"
         )));
     }
+    if let Some((sets, models)) = reserve {
+        let entry = std::mem::size_of::<Option<BooleanQuery>>()
+            .saturating_add(std::mem::size_of::<BooleanQuery>().saturating_mul(2))
+            .saturating_add(std::mem::size_of::<QueryValueSource>())
+            .saturating_add(128);
+        sets.hold(
+            models,
+            features.len().saturating_mul(entry).saturating_add(512),
+        )
+        .map_err(resolve_failure)?;
+    }
+    // Feature templates cannot recursively resolve another feature set.
+    let mut template_context = *cx;
+    if let Some(shard) = &mut template_context.shard {
+        shard.ltr = LtrScope::Template;
+    }
     // ALLOC: one entry a feature of the set, at most MAX_FEATURES.
     let mut queries = Vec::with_capacity(features.len());
     for feature in features {
         let active = q
             .active_features
             .as_ref()
-            .is_none_or(|a| a.contains(&feature.name));
+            .is_none_or(|a| a.is_empty() || a.contains(&feature.name));
         if !active {
             queries.push(None);
             continue;
@@ -137,16 +265,35 @@ pub(crate) fn feature_queries<S: BlobStore + 'static>(
                 feature.name
             )));
         }
+        let _scratch = if let Some((_, models)) = reserve {
+            let bytes = feature
+                .template
+                .len()
+                .saturating_mul(32)
+                .saturating_add(RENDER_LIMIT.saturating_mul(34))
+                .saturating_add(crate::ltr::parse_tokenizer_bytes());
+            models.reserve_query(bytes).map_err(resolve_failure)?
+        } else {
+            None
+        };
         let text = crate::template::render(&feature.template, &q.params, RENDER_LIMIT)
             // ALLOC: one message or window copy a request, bounded by the request's window.
             .map_err(|e| bad(format!("feature [{}] does not render: {e:?}", feature.name)))?;
         let rec = crate::ltr::json::record(&text)
             // ALLOC: one message or window copy a request, bounded by the request's window.
             .map_err(|e| bad(format!("feature [{}] is not a query: {e}", feature.name)))?;
+        if let Some((sets, models)) = reserve {
+            sets.hold(models, text.len().saturating_mul(128).saturating_add(512))
+                .map_err(resolve_failure)?;
+        }
         let mut p = rec.parser();
-        let parsed = parse_inner(&mut p).map_err(|e| ShardError::of_query(e.into_failure()))?;
-        let built = to_lucene(&parsed, cx)
-            .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
+        let parsed = parse_inner(&mut p).map_err(|e| e.into_failure())?;
+        let built = to_lucene(&parsed, &template_context)?;
+        if lucene_search::join::has_late_joins(&built) {
+            return Err(crate::lucene_query::unsupported(
+                "a parent/child join inside an [sltr] feature template",
+            ));
+        }
         queries.push(Some(built));
     }
     Ok(queries)
@@ -173,18 +320,13 @@ impl Built {
         if top == 0 {
             return Ok(());
         }
-        let vectors = vectors(ctx, hits.get(..top).unwrap_or_default(), &self.queries)?;
+        let mut vectors = vectors(ctx, hits.get(..top).unwrap_or_default(), &self.queries)?;
         let width = self.queries.len();
-        // ALLOC: one row, reused for every hit of the window.
-        let mut row = vec![0.0f32; width];
         for (i, hit) in hits.iter_mut().take(top).enumerate() {
             let seen = vectors
-                .get(i.saturating_mul(width)..i.saturating_add(1).saturating_mul(width))
+                .get_mut(i.saturating_mul(width)..i.saturating_add(1).saturating_mul(width))
                 .unwrap_or_default();
-            for (cell, v) in row.iter_mut().zip(seen) {
-                *cell = if v.is_nan() { 0.0 } else { *v };
-            }
-            let model = self.model.evaluator.score(&row);
+            let model = self.model.rescore(seen);
             hit.score = self.mode.combine(
                 hit.score * self.query_weight,
                 model * self.rescore_query_weight,

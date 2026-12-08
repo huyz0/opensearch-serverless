@@ -1,0 +1,2697 @@
+{
+  "name": "Stock LTR workflow parity",
+  "description": "Named scores, model export and normalization on three shards",
+  "setup": "",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "placeholders": "`{label}` in a request is the value the step that captured it received; `<label>` in a response is where that value appeared. `<volatile>` is a time, a counter or a generated value that differs on every run.",
+  "steps": [
+    {
+      "name": "create index",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-ltr-parity",
+        "body": {
+          "settings": {
+            "number_of_shards": 3,
+            "number_of_replicas": 0
+          },
+          "mappings": {
+            "properties": {
+              "tag": {
+                "type": "keyword"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": "compat-ltr-parity"
+        }
+      }
+    },
+    {
+      "name": "index document 0",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-ltr-parity/_doc/0",
+        "query": {
+          "refresh": "true"
+        },
+        "body": {
+          "tag": "yes"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": "compat-ltr-parity",
+          "_id": "0",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "index document 1",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-ltr-parity/_doc/1",
+        "query": {
+          "refresh": "true"
+        },
+        "body": {
+          "tag": "no"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": "compat-ltr-parity",
+          "_id": "1",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "index document 2",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-ltr-parity/_doc/2",
+        "query": {
+          "refresh": "true"
+        },
+        "body": {
+          "tag": "yes"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": "compat-ltr-parity",
+          "_id": "2",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "index document 3",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-ltr-parity/_doc/3",
+        "query": {
+          "refresh": "true"
+        },
+        "body": {
+          "tag": "no"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": "compat-ltr-parity",
+          "_id": "3",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "index document 4",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-ltr-parity/_doc/4",
+        "query": {
+          "refresh": "true"
+        },
+        "body": {
+          "tag": "yes"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": "compat-ltr-parity",
+          "_id": "4",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "index document 5",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-ltr-parity/_doc/5",
+        "query": {
+          "refresh": "true"
+        },
+        "body": {
+          "tag": "no"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": "compat-ltr-parity",
+          "_id": "5",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "create named store",
+      "request": {
+        "method": "PUT",
+        "path": "/_ltr/compat-ltr-parity"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": ".ltrstore_compat-ltr-parity"
+        }
+      }
+    },
+    {
+      "name": "create ordered feature set",
+      "request": {
+        "method": "PUT",
+        "path": "/_ltr/compat-ltr-parity/_featureset/scoring",
+        "body": {
+          "featureset": {
+            "features": [
+              {
+                "name": "present",
+                "params": [
+                  "tag"
+                ],
+                "template": {
+                  "constant_score": {
+                    "filter": {
+                      "term": {
+                        "tag": "{{tag}}"
+                      }
+                    },
+                    "boost": 2
+                  }
+                }
+              },
+              {
+                "name": "always",
+                "template": {
+                  "match_all": {}
+                }
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-parity",
+          "_id": "featureset-scoring",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "create feature set for score rounding",
+      "request": {
+        "method": "PUT",
+        "path": "/_ltr/compat-ltr-parity/_featureset/precision",
+        "body": {
+          "featureset": {
+            "features": [
+              {
+                "name": "large",
+                "template": {
+                  "constant_score": {
+                    "filter": {
+                      "match_all": {}
+                    },
+                    "boost": 16777216
+                  }
+                }
+              },
+              {
+                "name": "small",
+                "template": {
+                  "match_all": {}
+                }
+              },
+              {
+                "name": "also_small",
+                "template": {
+                  "match_all": {}
+                }
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-parity",
+          "_id": "featureset-precision",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "upload standard",
+      "request": {
+        "method": "POST",
+        "path": "/_ltr/compat-ltr-parity/_featureset/scoring/_createmodel",
+        "body": {
+          "model": {
+            "name": "standard",
+            "model": {
+              "type": "model/xgboost+json",
+              "definition": [
+                {
+                  "nodeid": 0,
+                  "depth": 0,
+                  "split": "present",
+                  "split_condition": 0,
+                  "yes": 1,
+                  "no": 2,
+                  "missing": 2,
+                  "children": [
+                    {
+                      "nodeid": 1,
+                      "leaf": 7
+                    },
+                    {
+                      "nodeid": 2,
+                      "leaf": 3
+                    }
+                  ]
+                }
+              ],
+              "feature_normalizers": {
+                "present": {
+                  "standard": {
+                    "mean": "4",
+                    "standard_deviation": "2"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-parity",
+          "_id": "model-standard",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "upload minmax",
+      "request": {
+        "method": "POST",
+        "path": "/_ltr/compat-ltr-parity/_featureset/scoring/_createmodel",
+        "body": {
+          "model": {
+            "name": "minmax",
+            "model": {
+              "type": "model/linear",
+              "definition": "{\"present\":1}",
+              "feature_normalizers": {
+                "present": {
+                  "min_max": {
+                    "minimum": 1,
+                    "maximum": 4
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-parity",
+          "_id": "model-minmax",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "upload dense",
+      "request": {
+        "method": "POST",
+        "path": "/_ltr/compat-ltr-parity/_featureset/scoring/_createmodel",
+        "body": {
+          "model": {
+            "name": "dense",
+            "model": {
+              "type": "model/xgboost+json",
+              "definition": {
+                "splits": [
+                  {
+                    "nodeid": 0,
+                    "depth": 0,
+                    "split": "present",
+                    "split_condition": 0,
+                    "yes": 1,
+                    "no": 2,
+                    "missing": 2,
+                    "children": [
+                      {
+                        "nodeid": 1,
+                        "leaf": 7
+                      },
+                      {
+                        "nodeid": 2,
+                        "leaf": 3
+                      }
+                    ]
+                  }
+                ],
+                "missing_as_zero": true
+              },
+              "feature_normalizers": {
+                "present": {
+                  "standard": {
+                    "mean": "4",
+                    "standard_deviation": "2"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-parity",
+          "_id": "model-dense",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "upload plain",
+      "request": {
+        "method": "POST",
+        "path": "/_ltr/compat-ltr-parity/_featureset/scoring/_createmodel",
+        "body": {
+          "model": {
+            "name": "plain",
+            "model": {
+              "type": "model/linear",
+              "definition": "{\"present\":1}"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-parity",
+          "_id": "model-plain",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "read standard",
+      "request": {
+        "method": "GET",
+        "path": "/_ltr/compat-ltr-parity/_model/standard"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-parity",
+          "_id": "model-standard",
+          "_version": "<volatile>",
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "found": true,
+          "_source": {
+            "name": "standard",
+            "type": "model",
+            "model": {
+              "name": "standard",
+              "feature_set": {
+                "name": "scoring",
+                "features": [
+                  {
+                    "name": "present",
+                    "params": [
+                      "tag"
+                    ],
+                    "template_language": "mustache",
+                    "template": {
+                      "constant_score": {
+                        "filter": {
+                          "term": {
+                            "tag": "{{tag}}"
+                          }
+                        },
+                        "boost": 2
+                      }
+                    }
+                  },
+                  {
+                    "name": "always",
+                    "params": [],
+                    "template_language": "mustache",
+                    "template": {
+                      "match_all": {}
+                    }
+                  }
+                ]
+              },
+              "model": {
+                "type": "model/xgboost+json",
+                "definition": [
+                  {
+                    "nodeid": 0,
+                    "depth": 0,
+                    "split": "present",
+                    "split_condition": 0,
+                    "yes": 1,
+                    "no": 2,
+                    "missing": 2,
+                    "children": [
+                      {
+                        "nodeid": 1,
+                        "leaf": 7
+                      },
+                      {
+                        "nodeid": 2,
+                        "leaf": 3
+                      }
+                    ]
+                  }
+                ],
+                "feature_normalizers": {
+                  "present": {
+                    "standard": {
+                      "mean": 4.0,
+                      "standard_deviation": 2.0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "read minmax",
+      "request": {
+        "method": "GET",
+        "path": "/_ltr/compat-ltr-parity/_model/minmax"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-parity",
+          "_id": "model-minmax",
+          "_version": "<volatile>",
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "found": true,
+          "_source": {
+            "name": "minmax",
+            "type": "model",
+            "model": {
+              "name": "minmax",
+              "feature_set": {
+                "name": "scoring",
+                "features": [
+                  {
+                    "name": "present",
+                    "params": [
+                      "tag"
+                    ],
+                    "template_language": "mustache",
+                    "template": {
+                      "constant_score": {
+                        "filter": {
+                          "term": {
+                            "tag": "{{tag}}"
+                          }
+                        },
+                        "boost": 2
+                      }
+                    }
+                  },
+                  {
+                    "name": "always",
+                    "params": [],
+                    "template_language": "mustache",
+                    "template": {
+                      "match_all": {}
+                    }
+                  }
+                ]
+              },
+              "model": {
+                "type": "model/linear",
+                "definition": "{\"present\":1}",
+                "feature_normalizers": {
+                  "present": {
+                    "min_max": {
+                      "minimum": 1.0,
+                      "maximum": 4.0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "read dense",
+      "request": {
+        "method": "GET",
+        "path": "/_ltr/compat-ltr-parity/_model/dense"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-parity",
+          "_id": "model-dense",
+          "_version": "<volatile>",
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "found": true,
+          "_source": {
+            "name": "dense",
+            "type": "model",
+            "model": {
+              "name": "dense",
+              "feature_set": {
+                "name": "scoring",
+                "features": [
+                  {
+                    "name": "present",
+                    "params": [
+                      "tag"
+                    ],
+                    "template_language": "mustache",
+                    "template": {
+                      "constant_score": {
+                        "filter": {
+                          "term": {
+                            "tag": "{{tag}}"
+                          }
+                        },
+                        "boost": 2
+                      }
+                    }
+                  },
+                  {
+                    "name": "always",
+                    "params": [],
+                    "template_language": "mustache",
+                    "template": {
+                      "match_all": {}
+                    }
+                  }
+                ]
+              },
+              "model": {
+                "type": "model/xgboost+json",
+                "definition": {
+                  "splits": [
+                    {
+                      "nodeid": 0,
+                      "depth": 0,
+                      "split": "present",
+                      "split_condition": 0,
+                      "yes": 1,
+                      "no": 2,
+                      "missing": 2,
+                      "children": [
+                        {
+                          "nodeid": 1,
+                          "leaf": 7
+                        },
+                        {
+                          "nodeid": 2,
+                          "leaf": 3
+                        }
+                      ]
+                    }
+                  ],
+                  "missing_as_zero": true
+                },
+                "feature_normalizers": {
+                  "present": {
+                    "standard": {
+                      "mean": 4.0,
+                      "standard_deviation": 2.0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "read plain",
+      "request": {
+        "method": "GET",
+        "path": "/_ltr/compat-ltr-parity/_model/plain"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-parity",
+          "_id": "model-plain",
+          "_version": "<volatile>",
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "found": true,
+          "_source": {
+            "name": "plain",
+            "type": "model",
+            "model": {
+              "name": "plain",
+              "feature_set": {
+                "name": "scoring",
+                "features": [
+                  {
+                    "name": "present",
+                    "params": [
+                      "tag"
+                    ],
+                    "template_language": "mustache",
+                    "template": {
+                      "constant_score": {
+                        "filter": {
+                          "term": {
+                            "tag": "{{tag}}"
+                          }
+                        },
+                        "boost": 2
+                      }
+                    }
+                  },
+                  {
+                    "name": "always",
+                    "params": [],
+                    "template_language": "mustache",
+                    "template": {
+                      "match_all": {}
+                    }
+                  }
+                ]
+              },
+              "model": {
+                "type": "model/linear",
+                "definition": "{\"present\":1}",
+                "feature_normalizers": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "filtered names",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-parity/_search",
+        "body": {
+          "_source": false,
+          "query": {
+            "bool": {
+              "filter": [
+                {
+                  "sltr": {
+                    "store": "compat-ltr-parity",
+                    "params": {
+                      "tag": "yes"
+                    },
+                    "featureset": "scoring",
+                    "_name": "logged"
+                  }
+                }
+              ]
+            }
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "named_query": "logged"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 0.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "5",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": [
+                  "logged"
+                ]
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "0",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": [
+                  "logged"
+                ]
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "2",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": [
+                  "logged"
+                ]
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "3",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": [
+                  "logged"
+                ]
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "4",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": [
+                  "logged"
+                ]
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "1",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": [
+                  "logged"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "filtered named scores",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-parity/_search",
+        "query": {
+          "include_named_queries_score": "true"
+        },
+        "body": {
+          "_source": false,
+          "query": {
+            "bool": {
+              "filter": [
+                {
+                  "sltr": {
+                    "store": "compat-ltr-parity",
+                    "params": {
+                      "tag": "yes"
+                    },
+                    "featureset": "scoring",
+                    "_name": "logged"
+                  }
+                }
+              ]
+            }
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "named_query": "logged"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 0.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "5",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 1.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "0",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 3.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "2",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 3.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "3",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 1.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "4",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 3.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "1",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 1.0
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "direct named scores",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-parity/_search",
+        "query": {
+          "include_named_queries_score": "true"
+        },
+        "body": {
+          "_source": false,
+          "query": {
+            "sltr": {
+              "store": "compat-ltr-parity",
+              "params": {
+                "tag": "yes"
+              },
+              "featureset": "scoring",
+              "_name": "logged"
+            }
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "named_query": "logged"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 3.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "0",
+                "_score": 3.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 3.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "2",
+                "_score": 3.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 3.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "4",
+                "_score": 3.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 3.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "5",
+                "_score": 1.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 1.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "3",
+                "_score": 1.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 1.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "1",
+                "_score": 1.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 1.0
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "constant score with all features",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-parity/_search",
+        "query": {
+          "include_named_queries_score": "true"
+        },
+        "body": {
+          "_source": false,
+          "query": {
+            "constant_score": {
+              "filter": {
+                "sltr": {
+                  "store": "compat-ltr-parity",
+                  "params": {
+                    "tag": "yes"
+                  },
+                  "featureset": "scoring",
+                  "_name": "logged",
+                  "active_features": []
+                }
+              }
+            }
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "named_query": "logged"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "5",
+                "_score": 1.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 1.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "0",
+                "_score": 1.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 3.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "2",
+                "_score": 1.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 3.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "3",
+                "_score": 1.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 1.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "4",
+                "_score": 1.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 3.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "1",
+                "_score": 1.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 1.0
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "subset of active features",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-parity/_search",
+        "query": {
+          "include_named_queries_score": "true"
+        },
+        "body": {
+          "_source": false,
+          "query": {
+            "sltr": {
+              "store": "compat-ltr-parity",
+              "params": {
+                "tag": "yes"
+              },
+              "featureset": "scoring",
+              "_name": "logged",
+              "active_features": [
+                "present"
+              ]
+            }
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "named_query": "logged"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 2.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "0",
+                "_score": 2.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 2.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "2",
+                "_score": 2.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 2.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "4",
+                "_score": 2.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 2.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "5",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 0.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "3",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 0.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "1",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 0.0
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ordered float feature sum",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-parity/_search",
+        "query": {
+          "include_named_queries_score": "true"
+        },
+        "body": {
+          "_source": false,
+          "query": {
+            "sltr": {
+              "store": "compat-ltr-parity",
+              "params": {
+                "tag": "yes"
+              },
+              "featureset": "precision",
+              "_name": "logged"
+            }
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "named_query": "logged"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 16777216.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "5",
+                "_score": 16777216.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "large",
+                          "value": 16777216.0
+                        },
+                        {
+                          "name": "small",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "also_small",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 16777216.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "0",
+                "_score": 16777216.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "large",
+                          "value": 16777216.0
+                        },
+                        {
+                          "name": "small",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "also_small",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 16777216.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "2",
+                "_score": 16777216.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "large",
+                          "value": 16777216.0
+                        },
+                        {
+                          "name": "small",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "also_small",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 16777216.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "3",
+                "_score": 16777216.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "large",
+                          "value": 16777216.0
+                        },
+                        {
+                          "name": "small",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "also_small",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 16777216.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "4",
+                "_score": 16777216.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "large",
+                          "value": 16777216.0
+                        },
+                        {
+                          "name": "small",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "also_small",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 16777216.0
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "1",
+                "_score": 16777216.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "large",
+                          "value": 16777216.0
+                        },
+                        {
+                          "name": "small",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "also_small",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": {
+                  "logged": 16777216.0
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "rescore standard",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-parity/_search",
+        "body": {
+          "_source": false,
+          "query": {
+            "match_all": {}
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "rescore_index": 0
+              }
+            }
+          },
+          "rescore": {
+            "window_size": 10,
+            "query": {
+              "rescore_query": {
+                "sltr": {
+                  "store": "compat-ltr-parity",
+                  "params": {
+                    "tag": "yes"
+                  },
+                  "model": "standard"
+                }
+              },
+              "query_weight": 0
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 7.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "0",
+                "_score": 7.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "2",
+                "_score": 7.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "4",
+                "_score": 7.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "5",
+                "_score": 3.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "3",
+                "_score": 3.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "1",
+                "_score": 3.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "rescore minmax",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-parity/_search",
+        "body": {
+          "_source": false,
+          "query": {
+            "match_all": {}
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "rescore_index": 0
+              }
+            }
+          },
+          "rescore": {
+            "window_size": 10,
+            "query": {
+              "rescore_query": {
+                "sltr": {
+                  "store": "compat-ltr-parity",
+                  "params": {
+                    "tag": "yes"
+                  },
+                  "model": "minmax"
+                }
+              },
+              "query_weight": 0
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 0.33333334,
+            "hits": [
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "0",
+                "_score": 0.33333334,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "2",
+                "_score": 0.33333334,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "4",
+                "_score": 0.33333334,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "5",
+                "_score": -0.33333334,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "3",
+                "_score": -0.33333334,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "1",
+                "_score": -0.33333334,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "rescore dense",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-parity/_search",
+        "body": {
+          "_source": false,
+          "query": {
+            "match_all": {}
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "rescore_index": 0
+              }
+            }
+          },
+          "rescore": {
+            "window_size": 10,
+            "query": {
+              "rescore_query": {
+                "sltr": {
+                  "store": "compat-ltr-parity",
+                  "params": {
+                    "tag": "yes"
+                  },
+                  "model": "dense"
+                }
+              },
+              "query_weight": 0
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 7.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "5",
+                "_score": 7.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "0",
+                "_score": 7.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "2",
+                "_score": 7.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "3",
+                "_score": 7.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "4",
+                "_score": 7.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present",
+                          "value": 2.0
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-parity",
+                "_id": "1",
+                "_score": 7.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "present"
+                        },
+                        {
+                          "name": "always",
+                          "value": 1.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "upload unknown",
+      "request": {
+        "method": "POST",
+        "path": "/_ltr/compat-ltr-parity/_featureset/scoring/_createmodel",
+        "body": {
+          "model": {
+            "name": "unknown",
+            "model": {
+              "type": "model/linear",
+              "definition": "{\"present\":1}",
+              "feature_normalizers": {
+                "unknown": {
+                  "min_max": {
+                    "minimum": 1,
+                    "maximum": 4
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "Error while parsing model [unknown] with type [model/linear]"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "Error while parsing model [unknown] with type [model/linear]",
+            "caused_by": {
+              "type": "exception",
+              "reason": "Feature unknown not found in feature set scoring"
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "upload bad-scale",
+      "request": {
+        "method": "POST",
+        "path": "/_ltr/compat-ltr-parity/_featureset/scoring/_createmodel",
+        "body": {
+          "model": {
+            "name": "bad-scale",
+            "model": {
+              "type": "model/linear",
+              "definition": "{\"present\":1}",
+              "feature_normalizers": {
+                "present": {
+                  "standard": {
+                    "mean": 0,
+                    "standard_deviation": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "exception",
+                "reason": "Standard Deviation Must Be Positive.  You passed: 0.0"
+              }
+            ],
+            "type": "x_content_parse_exception",
+            "reason": "[1:182] [create_model_from_set] failed to parse field [model]",
+            "caused_by": {
+              "type": "x_content_parse_exception",
+              "reason": "[1:182] [model] failed to parse field [model]",
+              "caused_by": {
+                "type": "x_content_parse_exception",
+                "reason": "[1:182] [model] failed to parse field [feature_normalizers]",
+                "caused_by": {
+                  "type": "x_content_parse_exception",
+                  "reason": "[1:182] [feature_normalizers] failed to parse field [present]",
+                  "caused_by": {
+                    "type": "x_content_parse_exception",
+                    "reason": "[1:182] [feature_normalizers] failed to parse field [standard]",
+                    "caused_by": {
+                      "type": "x_content_parse_exception",
+                      "reason": "[1:182] [standard] failed to parse field [standard_deviation]",
+                      "caused_by": {
+                        "type": "exception",
+                        "reason": "Standard Deviation Must Be Positive.  You passed: 0.0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "status": 400
+        }
+      }
+    }
+  ]
+}

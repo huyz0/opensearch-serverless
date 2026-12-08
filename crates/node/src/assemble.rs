@@ -26,7 +26,7 @@ use crate::refresh_route::{self, RefreshService};
 use crate::search::{self, SearchService};
 use crate::tail_node::{self, TailError, TailNode, TailParts};
 use crate::update_route::{self, UpdateService};
-use crate::writer::{JanitorPass, JanitorTimer, PassLimits, PublishTimer, WriterRole};
+use crate::writer::{JanitorTimer, PublishTimer, WriterRole};
 
 pub use crate::assemble_config::Config;
 pub use crate::assemble_error::AssembleError;
@@ -35,6 +35,7 @@ pub use crate::assemble_writer::{Drain, Writer};
 /// A node built and not yet listening.
 pub struct Assembled {
     pub(crate) router: Router,
+    cat_help: Arc<crate::cat_help::Help>,
     /// The search service every `_search` goes through.
     pub search: Arc<SearchService<Shared>>,
     /// The role the write routes write through.
@@ -44,6 +45,7 @@ pub struct Assembled {
     pub async_search: Option<Arc<crate::async_search::Service>>,
     /// The bulk service a background writer indexes documents through.
     pub(crate) bulk: Arc<BulkService>,
+    pub(crate) cluster_health: Arc<crate::alerting_route::ClusterHealth>,
     timer: PublishTimer,
     janitor: JanitorTimer,
     drain: Drain,
@@ -141,13 +143,15 @@ impl Assembled {
     ///
     /// # Errors
     ///
-    /// [`AssembleError::Server`] when the server does not start.
+    /// [`AssembleError::Server`] when the server does not start; `Security` for a taken JWT parameter.
     pub fn start(
         self,
         listener: TcpListener,
         config: ServerConfig,
         budget: &MemoryBudget,
     ) -> Result<Running, AssembleError> {
+        crate::security_proxy::free_token_param(&self.router).map_err(AssembleError::Security)?;
+        self.cat_help.capture(&self.router);
         let server =
             Server::start(listener, config, self.router, budget).map_err(AssembleError::Server)?;
         // The runner's route calls need the running server.
@@ -198,8 +202,7 @@ pub fn assemble(
         budget,
     ));
     crate::search_modules::install(&search, &store, &config.base, budget);
-    crate::search::alias::install(&search, &store, &config.base, config.delete_mode)
-        .map_err(AssembleError::Store)?;
+    crate::search::alias::install(&search, &store, config).map_err(AssembleError::Store)?;
     let mut publishing = config.publishing(Arc::clone(&store));
     #[cfg(feature = "coordinator")]
     let bucket_wiring = writer.buckets.clone();
@@ -258,9 +261,11 @@ pub fn assemble(
             config.address,
         )
         .with_ingest(ingest.clone())
-        .with_scripts(Arc::clone(&script_source) as _),
+        .with_scripts(Arc::clone(&script_source) as _)
+        .with_audit(config.write_audit.clone()),
     );
-    let docs = Arc::new(DocService::new(Arc::clone(&role), config.address).with_ingest(ingest));
+    let docs = DocService::new(Arc::clone(&role), config.address).with_ingest(ingest);
+    let docs = Arc::new(docs.with_audit(config.write_audit.clone()));
     let router =
         search::routes(Router::new(), Arc::clone(&search)).map_err(AssembleError::Route)?;
     let router = search::knn_api::routes(router.gated(Some(Arc::clone(&config.live.knn))), &search)
@@ -271,15 +276,12 @@ pub fn assemble(
     let gets = Arc::new(GetService::new(Arc::clone(&role)));
     search.set_doc_source(Arc::clone(&gets) as _);
     let router = get_route::routes(router, Arc::clone(&gets)).map_err(AssembleError::Route)?;
-    let router = update_route::routes(
-        router,
-        Arc::new(
-            UpdateService::new(Arc::clone(&role), config.address)
-                .with_scripts(Arc::clone(&script_source) as _),
-        ),
-    )
-    .map_err(AssembleError::Route)?;
-    let router = refresh_route::routes(router, Arc::new(RefreshService::new(Arc::clone(&role))))
+    let updates = UpdateService::new(Arc::clone(&role), config.address)
+        .with_scripts(Arc::clone(&script_source) as _);
+    let updates = Arc::new(updates.with_audit(config.write_audit.clone()));
+    let router = update_route::routes(router, updates).map_err(AssembleError::Route)?;
+    let refresh = RefreshService::for_deployment(config, &store, &role)?;
+    let router = refresh_route::routes(router, refresh)
         .and_then(|r| {
             crate::maintenance_route::routes(
                 r,
@@ -303,11 +305,18 @@ pub fn assemble(
         knn_models.as_ref(),
         &plugin_settings,
     )?;
+    if let Some(security) = &security {
+        security
+            .audit
+            .attach_sink(Arc::clone(&bulk) as Arc<dyn oss_ext::doc_sink::DocSink>);
+    }
     let sec = get_route::security::install(&gets, security)?;
     if let Some(state) = &sec {
-        search.set_read_scope(Arc::new(crate::security_scope::SecurityScope::new(
-            Arc::clone(state),
-        )));
+        search.set_read_scope(Arc::new(
+            crate::security_scope::SecurityScope::new(Arc::clone(state)).with_system(
+                crate::security_authz::SystemGuard::live(Arc::clone(&config.live.system_indices)),
+            ),
+        ));
     }
     let router = crate::admin_assemble::ad_routes(router, config, &store, &search)?;
     let router = crate::knn_train_route::mount_training(
@@ -317,7 +326,7 @@ pub fn assemble(
         budget,
         Arc::clone(&search) as _,
     )?;
-    let router = crate::alerting_route::install(router, &store, config, Arc::clone(&search) as _)?;
+    let (router, slot) = crate::admin_assemble::alerting(router, config, &store, &search)?;
     let (router, notifier) = crate::notifications_assemble::mount(router, config, &store, budget)?;
     let router = crate::sql_route::mount(router, config, &search, &store, sec.as_ref())?;
     // A plugin's search is judged as its caller, on indexes granted whole.
@@ -372,6 +381,8 @@ pub fn assemble(
             Arc::clone(&search) as _,
             (Arc::clone(&bulk), Some(Arc::clone(&indices))),
         )?;
+        #[cfg(feature = "writer")]
+        let router = crate::security_tenant::hook::install(router, config, &indices);
         let router = index_route::routes(router, indices).map_err(AssembleError::Route)?;
         let router = index_delete::routes(router, deletes).map_err(AssembleError::Route)?;
         let tasks = Arc::new(crate::by_query::Tasks::new(
@@ -427,6 +438,7 @@ pub fn assemble(
         Arc::new(oss_ext::host::NoBackend),
     ));
     let schedules = crate::plugins::PluginSchedules::for_node(&store, &config.base, &bus);
+    let (router, cat_help) = crate::cat_help::reserve(router).map_err(AssembleError::Route)?;
     let router = crate::plugins::install_configured(
         router,
         &config.plugin_policy,
@@ -456,22 +468,9 @@ pub fn assemble(
         ),
     )?;
     let timer = PublishTimer::spawn(Arc::clone(&role), config.publish_every);
-    let pass = Arc::new(JanitorPass::new(
-        Arc::clone(&store),
-        &config.base,
-        Arc::clone(&role),
-        janitor_pits,
-        budget,
-        PassLimits {
-            buffer_bytes: config.pit_buffer_bytes,
-            max_views: config.janitor_max_views,
-        },
-        Box::new(|| i64::try_from(now_millis()).unwrap_or(i64::MAX)),
-    ));
-    pass.set_pin_reuse_millis(config.janitor_pin_reuse_millis);
-    let sweep = config.sweep;
-    let janitor = JanitorTimer::spawn(pass, config.janitor_every, Box::new(move || sweep));
+    let janitor = config.janitor(store, Arc::clone(&role), janitor_pits, budget);
     Ok(Assembled {
+        cluster_health: slot,
         get_hedge,
         async_search,
         search_queue: None,
@@ -479,6 +478,7 @@ pub fn assemble(
         plugin_settings,
         notifier,
         router,
+        cat_help,
         search,
         role,
         bulk,

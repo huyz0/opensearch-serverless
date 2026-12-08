@@ -436,3 +436,5 @@ fn the_template_routes_are_served_only_when_templates_are_on() {
     let got = call(&r, "GET", "/_index_template/logs", None);
     assert!(got.text().contains("logs-*"), "{}", got.text());
 }
+
+mod cat_help;

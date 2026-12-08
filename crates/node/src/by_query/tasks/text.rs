@@ -9,10 +9,7 @@ use super::{RESPONSE_MAX, TEXT_MAX, Tasks};
 pub(super) fn matches_actions(filter: Option<&str>, action: &str) -> bool {
     filter.is_none_or(|list| {
         list.split(',')
-            .any(|pattern| match pattern.strip_suffix('*') {
-                Some(prefix) => action.starts_with(prefix),
-                None => pattern == action,
-            })
+            .any(|pattern| crate::by_query::node_selectors::simple_match(pattern, action))
     })
 }
 

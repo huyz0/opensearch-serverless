@@ -4,15 +4,15 @@
 
 use oss_rest::{Exception, RestError};
 
+use oss_format::KNN_EF_SEARCH;
+pub(crate) use oss_format::{ROUTING_SHARDS, SHARED_ROUTING_SHARDS};
+
 use crate::time_value::time_millis;
 
 /// `index.refresh_interval`: how long a write may wait to be published.
 pub(crate) const REFRESH_INTERVAL: &str = "index.refresh_interval";
 /// `index.routing_partition_size`: the shards one routing value spreads over.
 pub(crate) const PARTITION_SIZE: &str = "index.routing_partition_size";
-/// `index.number_of_routing_shards`: the shard count routing is computed over.
-pub(crate) const ROUTING_SHARDS: &str = "index.number_of_routing_shards";
-
 /// `index.default_pipeline`: the pipeline a write that names none runs.
 pub(crate) const DEFAULT_PIPELINE: &str = "index.default_pipeline";
 /// `index.final_pipeline`: the pipeline every write runs last.
@@ -24,7 +24,6 @@ pub(crate) const SEARCH_DEFAULT_PIPELINE: &str = "index.search.default_pipeline"
 /// `index.knn`: whether a `knn_vector` field may carry a method (the k-NN
 /// plugin's setting, final once the index exists).
 pub(crate) const KNN: &str = "index.knn";
-
 /// `index.serverless.split.max_unit_bytes`: the published bytes past which a
 /// unit of an adaptive index splits, read by the writer's split trigger.
 pub(crate) const SPLIT_MAX_UNIT_BYTES: &str = "index.serverless.split.max_unit_bytes";
@@ -37,8 +36,9 @@ pub(crate) const PERCOLATOR_UNMAPPED_AS_TEXT: &str = "index.percolator.map_unmap
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 9] = [
+const READ: [&str; 10] = [
     KNN,
+    KNN_EF_SEARCH,
     PERCOLATOR_UNMAPPED_AS_TEXT,
     REFRESH_INTERVAL,
     PARTITION_SIZE,
@@ -48,6 +48,19 @@ const READ: [&str; 9] = [
     SEARCH_DEFAULT_PIPELINE,
     SPLIT_MAX_UNIT_BYTES,
 ];
+
+/// Records stock's implicit routing count on an ordinary multi-shard create.
+pub(crate) fn record_routing_default(settings: &mut Vec<(String, String)>, shards: u32) {
+    if shards > 1
+        && let Err(at) = settings.binary_search_by(|(key, _)| key.as_str().cmp(ROUTING_SHARDS))
+    {
+        // ALLOC: two settings with the same count in the existing descriptor.
+        let count = oss_format::stock_default_routing_shards(shards).to_string();
+        settings.insert(at, (ROUTING_SHARDS.to_owned(), count.clone()));
+        settings.push((SHARED_ROUTING_SHARDS.to_owned(), count));
+        settings.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    }
+}
 
 /// Whether `key` is a setting a create reads or stores.
 pub(crate) fn is_known(key: &str) -> bool {
@@ -117,9 +130,10 @@ pub(crate) fn checked(
     // ALLOC: one entry a setting given, bounded by the body.
     let mut out: Vec<(String, String)> = Vec::new();
     for (key, value) in settings {
-        let Some(value) = value.as_deref().map(str::trim) else {
+        let Some(raw_value) = value.as_deref() else {
             continue;
         };
+        let value = raw_value.trim();
         let key = key.as_str();
         match key {
             REFRESH_INTERVAL => {
@@ -150,6 +164,20 @@ pub(crate) fn checked(
             }
             KNN => {
                 knn_flag(value)?;
+            }
+            KNN_EF_SEARCH => {
+                let effort = raw_value.parse::<i32>().map_err(|_| {
+                    // ALLOC: error path; one message.
+                    bad(format!(
+                        "Failed to parse value [{raw_value}] for setting [{key}]"
+                    ))
+                })?;
+                if effort < 2 {
+                    // ALLOC: error path; one message.
+                    return Err(bad(format!(
+                        "Failed to parse value [{raw_value}] for setting [{key}] must be >= 2"
+                    )));
+                }
             }
             PERCOLATOR_UNMAPPED_AS_TEXT => {
                 if !matches!(value, "true" | "false") {
@@ -295,6 +323,19 @@ mod tests {
                 checked(&given(&[(REFRESH_INTERVAL, bad)]), 1, false, false).is_err(),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn the_index_effort_is_a_dynamic_positive_signed_integer() {
+        assert!(is_known(KNN_EF_SEARCH));
+        assert!(!is_static(KNN_EF_SEARCH));
+        for value in ["2", "02", "+2", "100", "2147483647"] {
+            let kept = checked(&given(&[(KNN_EF_SEARCH, value)]), 1, false, false).unwrap();
+            assert_eq!(kept[0].1, value);
+        }
+        for value in ["1", "-2", "2.5", " 1024 ", "2147483648"] {
+            assert!(checked(&given(&[(KNN_EF_SEARCH, value)]), 1, false, false).is_err());
         }
     }
 

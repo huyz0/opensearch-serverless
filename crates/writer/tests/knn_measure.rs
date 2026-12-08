@@ -19,6 +19,7 @@
     clippy::cast_possible_truncation
 )]
 
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use lucene_index::index_writer::IndexWriter;
@@ -26,13 +27,18 @@ use lucene_index::segment_info::LuceneVersion;
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_search::knn_search::{KnnTarget, knn_top_hits};
 use lucene_search::query::{BooleanQuery, Clause, TermQuery};
-use lucene_store::ByteBuffersDirectory;
-use oss_testkit::{CountingAllocator, PeakWindow, counting_allocator};
-use oss_writer::index::{Expect, Shard};
+use lucene_store::{ByteBuffersDirectory, Directory, MmapDirectory};
+use oss_testkit::{CountingAllocator, PeakWindow, TempDir, counting_allocator};
+use oss_writer::index::{Expect, MergeSettings, Shard};
 use oss_writer::mapping::{Mapping, ParseOptions};
+
+#[path = "knn_measure/merge.rs"]
+mod merge;
+use merge::MergeMeter;
 
 #[global_allocator]
 static ALLOC: CountingAllocator = counting_allocator();
+static MEASUREMENT: Mutex<()> = Mutex::new(());
 
 const VERSION: LuceneVersion = LuceneVersion {
     major: 10,
@@ -110,6 +116,7 @@ fn rss_kib() -> u64 {
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn measure() {
+    let _measurement = MEASUREMENT.lock().expect("measurement lock");
     let n: usize = env("KNN_N", 100_000);
     let dim: usize = env("KNN_DIM", 128);
     let space: String = env("KNN_SPACE", "l2".to_owned());
@@ -118,6 +125,14 @@ fn measure() {
     let queries: usize = env("KNN_QUERIES", 100);
     let m: usize = env("KNN_M", 16);
     let ef: usize = env("KNN_EF", 100);
+    let method: String = env("KNN_METHOD", "hnsw".to_owned());
+    let merge = env("KNN_MERGE", false);
+    let file_backed = env("KNN_FILE_BACKED", false);
+    let check_merge = env("KNN_CHECK_MERGE_RESERVATION", false);
+    assert!(
+        !check_merge || merge,
+        "enable KNN_MERGE to check its reservation"
+    );
 
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let centres: Vec<Vec<f32>> = (0..100)
@@ -126,8 +141,18 @@ fn measure() {
     let data = vectors(n, dim, clustered, &mut rng, &centres);
     let qs = vectors(queries, dim, clustered, &mut rng, &centres);
 
+    let method_mapping = match method.as_str() {
+        "hnsw" => format!(
+            r#"{{"name":"hnsw","engine":"lucene","space_type":"{space}","parameters":{{"m":{m},"ef_construction":{ef}}}}}"#
+        ),
+        "ivf" | "disk_hnsw" => {
+            assert_eq!(space, "l2", "native measurements use float L2");
+            format!(r#"{{"name":"{method}","engine":"extended","space_type":"l2"}}"#)
+        }
+        _ => panic!("unknown KNN_METHOD {method}"),
+    };
     let mapping = format!(
-        r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":{dim},"method":{{"name":"hnsw","engine":"lucene","space_type":"{space}","parameters":{{"m":{m},"ef_construction":{ef}}}}}}}}}}}"#
+        r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":{dim},"method":{method_mapping}}}}}}}"#
     );
     let mapping = Mapping::parse_with(
         mapping.as_bytes(),
@@ -137,10 +162,25 @@ fn measure() {
         },
     )
     .expect("mapping");
-    let dir = ByteBuffersDirectory::new();
-    let mut w = IndexWriter::open(&dir, Vec::new(), "Lucene104", VERSION).expect("writer");
+    let temp = file_backed.then(|| TempDir::new("knn-writer-measure"));
+    let dir: Box<dyn Directory> = match &temp {
+        Some(temp) => Box::new(MmapDirectory::with_read_threshold(temp.path(), 0)),
+        None => Box::new(ByteBuffersDirectory::new()),
+    };
+    let mut w = IndexWriter::open(dir.as_ref(), Vec::new(), "Lucene104", VERSION).expect("writer");
     w.enable_explicit_documents().expect("explicit");
-    let mut shard = Shard::new(&dir, w, mapping, 1, Box::new(|| 0)).expect("shard");
+    let mut shard = Shard::new(dir.as_ref(), w, mapping, 1, Box::new(|| 0)).expect("shard");
+    let merges = MergeMeter::new(check_merge);
+    if merge {
+        shard = shard.with_merging(
+            MergeSettings {
+                segments_per_tier: 2,
+                max_merge_at_once: 3,
+                max_merged_segment_bytes: 64 << 20,
+            },
+            Arc::new(merges.clone()),
+        );
+    }
 
     let started = Instant::now();
     let ingest = PeakWindow::start(&ALLOC);
@@ -163,21 +203,37 @@ fn measure() {
         if (i + 1) % batch == 0 || i + 1 == n {
             buffered = buffered.max(shard.indexing_buffer_bytes());
             let window = PeakWindow::start(&ALLOC);
-            let before = window.live_bytes();
             shard.refresh().expect("refresh");
             refresh_peak = refresh_peak.max(window.peak_bytes());
-            let _ = before;
         }
     }
     let index_secs = started.elapsed().as_secs_f64();
+    if check_merge {
+        assert_eq!(shard.merge_failures(), 0, "refresh skipped a failed merge");
+    }
     drop(shard);
     let (ingest_peak, ingest_live) = (ingest.peak_bytes(), ingest.live_bytes());
+    let commits = dir.list_all().expect("files");
+    let required = match method.as_str() {
+        "ivf" => &[".ivm", ".ivp", ".ivv"][..],
+        "disk_hnsw" => &[".dhm", ".dhc", ".dhn"][..],
+        _ => &[][..],
+    };
+    for suffix in required {
+        assert!(
+            commits.iter().any(|file| file.ends_with(suffix)),
+            "missing {suffix}; increase KNN_BATCH or KNN_N"
+        );
+    }
 
-    let reader = DirectoryReader::open(&dir).expect("open");
+    let reader = DirectoryReader::open(dir.as_ref()).expect("open");
     let segments = reader.open_segments().expect("segments");
     let open = segments.as_open_segments();
+    if check_merge {
+        assert!(open.len() < n.div_ceil(batch), "no merge was committed");
+    }
     println!(
-        "config: n={n} dim={dim} space={space} data={} m={m} ef_construction={ef} batch={batch} segments={}",
+        "config: method={method} file_backed={file_backed} n={n} dim={dim} space={space} data={} m={m} ef_construction={ef} batch={batch} segments={}",
         if clustered { "clustered" } else { "uniform" },
         open.len()
     );
@@ -193,6 +249,12 @@ fn measure() {
         ingest_peak >> 20,
         ingest_live >> 20,
         ingest_peak.saturating_sub(ingest_live) >> 20
+    );
+    if merge {
+        merges.report();
+    }
+    println!(
+        "build bytes: buffered={buffered}, refresh_peak={refresh_peak}, ingest_peak={ingest_peak}, held={ingest_live}"
     );
 
     for k in [10usize, 100] {
@@ -236,6 +298,7 @@ fn measure() {
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn measure_filtered() {
+    let _measurement = MEASUREMENT.lock().expect("measurement lock");
     let n: usize = env("KNN_N", 100_000);
     let dim: usize = env("KNN_DIM", 128);
     let batch: usize = env("KNN_BATCH", n);

@@ -11,11 +11,15 @@ fn names(n: usize) -> Vec<String> {
     (1..=n).map(|i| format!("f{i}")).collect()
 }
 
-fn parse(kind: &str, definition: &str, features: usize) -> Result<Evaluator, super::ModelError> {
+pub(super) fn parse(
+    kind: &str,
+    definition: &str,
+    features: usize,
+) -> Result<Evaluator, super::ModelError> {
     Evaluator::parse(kind, definition, &names(features))
 }
 
-fn close(got: f32, want: f32) -> bool {
+pub(super) fn close(got: f32, want: f32) -> bool {
     (got - want).abs() <= 1e-5 * want.abs().max(1.0)
 }
 
@@ -105,6 +109,31 @@ fn xgboost_binary_logistic_scores_as_xgboost_does() {
     check_recorded("binary-logistic");
 }
 
+#[test]
+fn a_stock_xgboost_sigmoid_preserves_positive_subnormal_scores() {
+    let model = parse(
+        "model/xgboost+json",
+        r#"{"objective":"binary:logistic","splits":[{"nodeid":0,"leaf":-90}]}"#,
+        0,
+    )
+    .expect("stock dump parses");
+    assert_eq!(model.score(&[]), (1.0 / (1.0 + 90.0_f64.exp())) as f32);
+}
+
+#[test]
+fn decoder_charges_spaces_inside_json_strings() {
+    let compact = r#"{"space":" x \" y\\ ","values":[1,true]}"#;
+    let padded = r#"{ "space" : " x \" y\\ ", "values" : [ 1, true ] }"#;
+    assert_eq!(
+        super::parse_scratch_bytes(compact, 0),
+        super::parse_scratch_bytes(padded, 0)
+    );
+    assert!(
+        super::parse_scratch_bytes(padded, 0)
+            >= super::json::record(padded).expect("valid JSON").bytes()
+    );
+}
+
 fn stump(split: &str) -> String {
     // ALLOC: test data.
     format!(
@@ -121,6 +150,7 @@ fn xgboost_a_missing_value_follows_its_default_direction() {
     let go_right = parse("model/xgboost+json", &stump(STUMP), 1).expect("parses");
     assert!(close(go_left.score(&[f32::NAN]), -0.5));
     assert!(close(go_right.score(&[f32::NAN]), 2.5));
+    assert!(close(go_right.rescore(&[f32::NAN]), -0.5));
     // below the threshold is left, at it is right
     assert!(close(go_right.score(&[0.49]), -0.5));
     assert!(close(go_right.score(&[0.5]), 2.5));

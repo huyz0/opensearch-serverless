@@ -23,6 +23,7 @@ mod mapping_field;
 mod model_refs;
 mod options;
 mod shard_mode;
+mod tenant;
 
 use shard_mode::{is_create_key, shard_mode};
 
@@ -75,6 +76,7 @@ pub struct IndexService {
     templates: Option<Arc<TemplateSets>>,
     knn: Arc<std::sync::atomic::AtomicBool>,
     nested: Arc<std::sync::atomic::AtomicBool>,
+    knn_faiss_hnsw: Arc<std::sync::atomic::AtomicBool>,
     geo: bool,
     pins: Option<Arc<dyn PinPolicy>>,
     pipelines: bool,
@@ -97,6 +99,7 @@ impl IndexService {
             templates: None,
             knn: Arc::default(),
             nested: Arc::default(),
+            knn_faiss_hnsw: Arc::new(true.into()),
             geo: false,
             pins: None,
             pipelines: false,
@@ -227,8 +230,8 @@ impl IndexService {
             "the body of a create is larger than 1 MiB",
         )?;
         let asked = parse(1, Some(&body)).map_err(refusal)?;
-        let (_, shards) = self.create_asked(req, &index, asked)?;
-        resp.send(200, JSON, create_ack(&index, shards).as_bytes())
+        self.create_asked(req, &index, asked)?;
+        resp.send(200, JSON, create_ack(&index).as_bytes())
     }
 
     /// Creates `index` as the request `asked` says: the pins split off, the
@@ -287,13 +290,16 @@ impl IndexService {
         let mode = shard_mode(&mut asked.settings)?;
         let (bucket_off, bucket_group) = bucket_settings(&asked.settings)?;
         let cost = cost_settings(&asked.settings)?;
-        let read = crate::create_settings::checked(
+        let mut read = crate::create_settings::checked(
             &asked.settings,
             asked.shards,
             self.pipelines,
             self.search_pipelines
                 .load(std::sync::atomic::Ordering::Relaxed),
         )?;
+        if mode.is_none() {
+            crate::create_settings::record_routing_default(&mut read, asked.shards);
+        }
         let (canonical, models) = match asked.mapping.as_deref() {
             Some(text) => {
                 let knn = crate::create_settings::knn_of(&asked.settings)?;

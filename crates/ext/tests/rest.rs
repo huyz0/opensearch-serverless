@@ -52,6 +52,39 @@ fn a_response_round_trips_and_its_golden_bytes_hold() {
 }
 
 #[test]
+fn bounded_response_encoding_preserves_the_wire_and_checks_header_limits() {
+    use oss_ext::rest::{MAX_PAIRS, MAX_PART_BYTES};
+
+    let mut response = RestResponse {
+        status: 200,
+        headers: vec![pair("x", ""); MAX_PAIRS],
+        body: b"ok".to_vec(),
+    };
+    if let Some((_, value)) = response.headers.first_mut() {
+        *value = "a".repeat(MAX_PART_BYTES);
+    }
+    let bytes = response.encode();
+    assert_eq!(
+        response.encode_bounded(bytes.len()).as_deref(),
+        Ok(bytes.as_slice())
+    );
+    assert_eq!(
+        response.encode_bounded(bytes.len().saturating_sub(1)),
+        Err(CodecError::Bound)
+    );
+    if let Some((_, value)) = response.headers.first_mut() {
+        value.push('a');
+    }
+    assert_eq!(response.encode_bounded(usize::MAX), Err(CodecError::Bound));
+
+    response.headers = vec![pair("x", ""); MAX_PAIRS.saturating_add(1)];
+    assert_eq!(response.encode_bounded(usize::MAX), Err(CodecError::Bound));
+    response.headers.clear();
+    response.status = 600;
+    assert_eq!(response.encode_bounded(usize::MAX), Err(CodecError::Value));
+}
+
+#[test]
 fn every_malformed_input_is_refused_with_its_reason() {
     let ok = request().encode();
     assert_eq!(RestRequest::decode(&[], 9), Err(CodecError::Short));

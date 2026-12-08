@@ -1,6 +1,7 @@
 //! A `knn` query over a field that names a trained model.
 
-use super::{Engine, Failure, Knn, KnnField, MethodParameters, Space, engine, illegal};
+use super::{Engine, Failure, Knn, KnnField, MethodParameters, engine, illegal};
+use crate::mapping::Space;
 
 /// The field a registered model gives a model-mapped field, and the model's
 /// cluster count.
@@ -23,6 +24,11 @@ pub(super) fn model_field(id: &str) -> Result<(KnnField, usize), Failure> {
             space,
             engine: Engine::Faiss,
             byte: false,
+            half_float: false,
+            binary: false,
+            disk_hnsw: false,
+            exact_only: false,
+            supports_rescore: false,
         },
         model.nlist(),
     ))

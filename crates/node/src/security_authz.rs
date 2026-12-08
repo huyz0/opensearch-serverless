@@ -12,12 +12,22 @@ use crate::security_state::SecurityState;
 
 #[path = "security_authz_doc_reads.rs"]
 mod doc_reads;
+#[path = "security_authz_handler.rs"]
+mod handler;
+#[path = "security_authz_ids.rs"]
+mod ids;
+pub use handler::HANDLER;
 #[path = "security_authz_knn.rs"]
 mod knn;
 #[path = "security_authz_maintenance.rs"]
 mod maintenance;
+#[path = "security_authz_notifications.rs"]
+mod notifications;
+#[path = "security_authz_system.rs"]
+mod system;
 #[path = "security_authz_table.rs"]
 mod table;
+pub use system::SystemGuard;
 
 const JSON: &str = "application/json; charset=UTF-8";
 const TEXT: &str = "text/plain; charset=UTF-8";
@@ -50,10 +60,9 @@ const GET_POST: &[Method] = &[Method::Get, Method::Post];
 const POST: &[Method] = &[Method::Post];
 const GET_HEAD: &[Method] = &[Method::Get, Method::Head];
 const SQL: Rule = Rule::Body("indices:data/read/search");
+const HEALTH: Rule = Rule::Cluster("cluster:monitor/health");
 const NODES_INFO: Rule = Rule::Cluster("cluster:monitor/nodes/info");
 const NODES_STATS: Rule = Rule::Cluster("cluster:monitor/nodes/stats");
-const CLUSTER_STATS: Rule = Rule::Cluster("cluster:monitor/stats");
-const HEALTH: Rule = Rule::Cluster("cluster:monitor/health");
 /// What stock's `_cat/cluster_manager` asks for: the cluster state.
 const CLUSTER_STATE: Rule = Rule::Cluster("cluster:monitor/state");
 const WRITES: &[Method] = &[Method::Put, Method::Post];
@@ -65,7 +74,7 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         "/_plugins/_serverless/plugins/{plugin}/topics/{topic}/_changed",
         Rule::Cluster("cluster:admin/plugins/topic_changed"),
     ),
-    (GET, "/_plugins/_security/authinfo", Rule::Open),
+    (GET_POST, "/_plugins/_security/authinfo", Rule::Open),
     (GET_POST, "/_plugins/_security/dashboardsinfo", Rule::Open),
     (GET_POST, "/_plugins/_security/whoami", Rule::Open),
     (GET_POST, "/_plugins/_security/health", Rule::Open),
@@ -76,17 +85,12 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     ),
     (GET, "/_cluster/health", HEALTH),
     (GET, "/_cluster/settings", CLUSTER_STATE),
+    (
+        GET,
+        "/_cluster/settings/_describe",
+        Rule::Cluster("cluster:monitor/settings/describe"),
+    ),
     (GET_HEAD, "/", Rule::Cluster("cluster:monitor/main")),
-    (GET, "/_nodes", NODES_INFO),
-    (GET, "/_nodes/{node_id}", NODES_INFO),
-    (GET, "/_nodes/{node_id}/{metric}", NODES_INFO),
-    (GET, "/_nodes/{node_id}/stats/{metric}", NODES_STATS),
-    (GET, "/_cluster/stats", CLUSTER_STATS),
-    (GET, "/_cluster/stats/nodes/{node_id}", CLUSTER_STATS),
-    (GET, "/_cat/nodes", NODES_INFO),
-    (GET, "/_cat/plugins", NODES_INFO),
-    (GET, "/_cat/thread_pool", NODES_INFO),
-    (GET, "/_cat/thread_pool/{thread_pool_patterns}", NODES_INFO),
     (GET, "/_cat/cluster_manager", CLUSTER_STATE),
     (GET, "/_cat/master", CLUSTER_STATE),
     (
@@ -106,6 +110,8 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     (GET_POST, "/_opendistro/_ppl/_explain", SQL),
     (WRITES, "/_bulk", Rule::Bulk),
     (WRITES, "/{index}/_bulk", Rule::Bulk),
+    (WRITES, "/_bulk/stream", Rule::Bulk),
+    (WRITES, "/{index}/_bulk/stream", Rule::Bulk),
     (
         GET_POST,
         "/{index}/_search",
@@ -235,36 +241,13 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     (
         POST,
         "/{index}/_pit",
-        Rule::Index("indices:data/read/point_in_time/create"),
+        Rule::Filtered("indices:data/read/point_in_time/create"),
     ),
     (
         POST,
         "/{index}/_search/point_in_time",
-        Rule::Index("indices:data/read/point_in_time/create"),
+        Rule::Filtered("indices:data/read/point_in_time/create"),
     ),
-];
-
-/// The management API's patterns, for every method: the handler decides.
-pub const HANDLER: &[&str] = &[
-    "/_plugins/_security/api/actiongroups",
-    "/_plugins/_security/api/actiongroups/{name}",
-    "/_plugins/_security/api/allowlist",
-    "/_plugins/_security/api/audit",
-    "/_plugins/_security/api/audit/config",
-    "/_plugins/_security/api/cache",
-    "/_plugins/_security/api/permissionsinfo",
-    "/_plugins/_security/api/securityconfig",
-    "/_plugins/_security/api/securityconfig/config",
-    "/_plugins/_security/api/ssl/certs",
-    "/_plugins/_security/api/internalusers",
-    "/_plugins/_security/api/internalusers/{name}",
-    "/_plugins/_security/api/roles",
-    "/_plugins/_security/api/roles/{name}",
-    "/_plugins/_security/api/rolesmapping",
-    "/_plugins/_security/api/rolesmapping/{name}",
-    "/_plugins/_security/api/tenants",
-    "/_plugins/_security/api/tenants/{name}",
-    "/_plugins/_security/api/tenancy/config",
 ];
 
 /// The rule for a registered route, or none when the table has no row for
@@ -313,18 +296,30 @@ pub(crate) fn elements(expression: &str) -> Option<Vec<&str>> {
 pub struct RouteAuthorizer {
     state: Arc<SecurityState>,
     audit: Option<Arc<crate::security_audit::Audit>>,
+    system: SystemGuard,
 }
 
 impl RouteAuthorizer {
     /// An authorizer over `state`.
     pub fn new(state: Arc<SecurityState>) -> Self {
-        Self { state, audit: None }
+        Self {
+            state,
+            audit: None,
+            system: SystemGuard::default(),
+        }
     }
 
     /// The same authorizer, recording its decisions in `audit`.
     #[must_use]
     pub fn with_audit(mut self, audit: Arc<crate::security_audit::Audit>) -> Self {
         self.audit = Some(audit);
+        self
+    }
+
+    /// The same authorizer, also refusing the system indices `guard` names.
+    #[must_use]
+    pub fn with_system(mut self, guard: SystemGuard) -> Self {
+        self.system = guard;
         self
     }
 
@@ -344,6 +339,7 @@ impl RouteAuthorizer {
             pattern: Some(req.pattern()),
             status: denial.map(|d| d.status),
             source: None,
+            remote: req.remote_address().map(|a| a.ip()),
         });
     }
 }
@@ -370,6 +366,7 @@ fn refuse(config: &Config, user: Who<'_>, action: &str) -> Denial {
 
 fn allowed(
     config: &Config,
+    system: &SystemGuard,
     user: Who<'_>,
     rule: Rule,
     req: &Authorization<'_>,
@@ -405,9 +402,9 @@ fn allowed(
                 return Err(action.to_owned());
             };
             let granted = if matches!(rule, Rule::Filtered(_)) {
-                config.index_scope(user, action, &refs).is_some()
+                system.filtered_allows(config, user, action, &refs, req.pattern())
             } else {
-                config.indices_allow(user, action, &refs)
+                !system.refuses(config, user, &refs) && config.indices_allow(user, action, &refs)
             };
             granted.then_some(()).ok_or_else(|| action.to_owned())
         }
@@ -474,10 +471,12 @@ impl RouteAuthorizer {
         let user = crate::security_who::who(identity);
         // The guard may have admitted an earlier snapshot. Check the selected
         // tenant against this same snapshot before considering any route grant.
-        let tenant = match crate::security_tenant::access(&config, user, req.tenant()) {
-            Ok(access) => access,
-            Err(refusal) => return Some(crate::security_tenant::denial(refusal)),
-        };
+        let tenant =
+            match crate::security_tenant::access(&config, user, req.tenant(), self.state.tenancy())
+            {
+                Ok(access) => access,
+                Err(refusal) => return Some(crate::security_tenant::denial(refusal)),
+            };
         let rule = rule_of(req.is_prefix(), req.method(), req.pattern());
         if rule == Rule::Handler {
             // The management API answers the plugin's own refusal body; the
@@ -489,7 +488,7 @@ impl RouteAuthorizer {
                 challenge: None,
             });
         }
-        allowed(&config, user, rule, req)
+        allowed(&config, &self.system, user, rule, req)
             .err()
             .or_else(|| read_only(tenant, rule, req))
             .map(|action| refuse(&config, user, &action))

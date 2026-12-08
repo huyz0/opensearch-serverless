@@ -14,6 +14,9 @@
 //! `properties` merged field by field, and a value that is not an object on
 //! both sides replaces the earlier one.
 
+/// Preview of stored composable templates.
+pub mod simulation;
+
 use std::fmt;
 
 use oss_doc::mapping::json::{Json, parse};

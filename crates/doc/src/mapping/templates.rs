@@ -90,6 +90,34 @@ fn patterns(key: &str, value: &Json) -> Result<Vec<String>, MappingError> {
 }
 
 impl Template {
+    pub(super) fn selects_native_ann(&self) -> bool {
+        selects_native_ann(&self.mapping)
+    }
+
+    pub(super) fn selects_faiss_hnsw(&self) -> bool {
+        super::knn_admission::template_selects(&self.mapping)
+    }
+
+    pub(super) fn equivalent_with_reservation(
+        &self,
+        other: &Self,
+        reserve: &mut dyn FnMut(usize) -> Result<(), MappingError>,
+    ) -> Result<bool, MappingError> {
+        if self == other {
+            return Ok(true);
+        }
+        if self.name != other.name || self.source.len() != other.source.len() {
+            return Ok(false);
+        }
+        let bytes = super::knn_template_compare::comparison_bytes(&self.source)
+            .saturating_add(super::knn_template_compare::comparison_bytes(&other.source));
+        reserve(bytes)?;
+        Ok(super::knn_template_compare::equivalent(
+            &self.source,
+            &other.source,
+        ))
+    }
+
     pub(super) fn check_knn_encoder(&self) -> Result<(), MappingError> {
         super::knn_encoder::check_template(&self.name, &self.mapping)
     }
@@ -212,6 +240,9 @@ impl Template {
         }
         let field_type: FieldType = resolve_type(type_name, name, "No handler for type")?;
         let leaf = Leaf::parse(name, field_type, &members, false)?;
+        if super::knn::is_native_ann(&leaf) {
+            return Err(super::knn::native_ann_template_error());
+        }
         super::knn_encoder::check_leaf(name, &leaf)?;
         Ok(leaf)
     }
@@ -247,6 +278,21 @@ impl Template {
         out.push_str(&Json::Obj(self.mapping.clone()).to_json());
         out.push_str("}}");
     }
+}
+
+fn selects_native_ann(members: &[(String, Json)]) -> bool {
+    members.iter().any(|(key, value)| match key.as_str() {
+        "method" => {
+            matches!(value.get("name"), Some(Json::Str(name))
+                if name.eq_ignore_ascii_case("ivf") || name.eq_ignore_ascii_case("disk_hnsw") || name.contains("{name}"))
+                && matches!(value.get("engine"), Some(Json::Str(engine))
+                    if engine.eq_ignore_ascii_case("extended") || engine.contains("{name}"))
+        }
+        "properties" | "fields" => matches!(value, Json::Obj(fields) if fields.iter().any(
+            |(_, field)| matches!(field, Json::Obj(members) if selects_native_ann(members))
+        )),
+        _ => false,
+    })
 }
 
 /// `{name}` and `{dynamic_type}` in a mapping's strings.

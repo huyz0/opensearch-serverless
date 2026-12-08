@@ -19,12 +19,22 @@ pub struct Authorization<'a> {
     pub(crate) path: &'a str,
     pub(crate) params: &'a [PathParam],
     pub(crate) tenant: RequestedTenant<'a>,
+    pub(crate) remote: Option<std::net::SocketAddr>,
 }
 
 impl<'a> Authorization<'a> {
     /// Who the request acts as, as the guard said; none when no guard ran.
     pub fn principal(&self) -> Option<&'a str> {
         self.identity.map(Identity::name)
+    }
+
+    /// The client's address: a trusted proxy's forwarded one for the identity, else the one
+    /// the edge vouched for.
+    pub fn remote_address(&self) -> Option<std::net::SocketAddr> {
+        match self.identity.and_then(Identity::forwarded_for) {
+            Some(forwarded) => forwarded,
+            None => self.remote,
+        }
     }
 
     /// Who the request acts as, with the roles a token carried.

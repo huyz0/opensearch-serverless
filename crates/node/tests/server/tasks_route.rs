@@ -14,7 +14,7 @@ use oss_node::forward::ForwardError;
 use oss_node::job_loop::RunTasks;
 use oss_transport::actions::tasks::{TaskRequest, TaskResponse};
 
-fn task_id(reply: &support::Reply) -> String {
+pub(crate) fn task_id(reply: &support::Reply) -> String {
     let text = reply.text();
     assert_eq!(reply.status, 200, "{text}");
     let at = text.find(r#""task":""#).expect("task") + 8;
@@ -33,13 +33,13 @@ fn finished(r: &Rig, id: &str) -> String {
     }
 }
 
-fn reindex(extra: &str) -> String {
+pub(crate) fn reindex(extra: &str) -> String {
     format!(
         r#"{{"source":{{"index":"docs","query":{{"match":{{"n":1}}}}}},"dest":{{"index":"dest"}}{extra}}}"#
     )
 }
 
-fn hold_hits(r: &Rig) {
+pub(crate) fn hold_hits(r: &Rig) {
     let hits: Vec<Hit> = ["a", "b"].iter().map(|id| put(r, id)).collect();
     *r.matches.hits.lock().unwrap() = hits;
 }
@@ -240,7 +240,7 @@ fn another_nodes_or_a_malformed_id_is_refused() {
     assert_eq!(own.status, 404, "{}", own.text());
     let bad = call(&r, "GET", "/_tasks/junk", None);
     assert_eq!(bad.status, 400, "{}", bad.text());
-    let param = call(&r, "GET", "/_tasks?group_by=parents", None);
+    let param = call(&r, "GET", "/_tasks?parent_task_id=node-1:1", None);
     assert_eq!(param.status, 400, "{}", param.text());
 }
 

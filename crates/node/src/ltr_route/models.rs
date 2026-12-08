@@ -8,21 +8,24 @@
 //! request. What the cache holds is charged to the open-indexes pool before
 //! it is allocated and never passes `bytes`.
 
+mod lookup;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
 use oss_format::DocKind;
-use oss_mem::{MemoryBudget, Pool, Reservation};
+use oss_mem::{MemoryBudget, Pool};
 use oss_meta::{DocSet, MetaError};
 use oss_reader::ltr::Evaluator;
-use oss_reader::ltr::models::{Feature, FeatureSet, Models, ResolveError, Resolved};
+use oss_reader::ltr::models::{Charge, Feature, FeatureSet, Models, ResolveError, Resolved};
 use serde_json::Value;
 
-use super::DEFAULT;
+use super::{DEFAULT, normalizers, objects};
+use lookup::Flight;
 
-/// What a parsed model costs to keep, in definition bytes.
+/// The retained charge per byte of stored JSON, before the parameter slots.
 const RETAINED_FACTOR: usize = 4;
 
 /// The cache's bounds.
@@ -65,6 +68,18 @@ impl Which {
             Self::Features => "feature set",
         }
     }
+
+    fn features(self, value: &Value) -> Result<&[Value], ResolveError> {
+        let path = match self {
+            Self::Model => "/model/feature_set/features",
+            Self::Features => "/featureset/features",
+        };
+        value
+            .pointer(path)
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .ok_or_else(|| ResolveError::Failed("a stored feature set is unreadable".to_owned()))
+    }
 }
 
 /// What a read parsed to.
@@ -80,7 +95,6 @@ struct Entry {
     version: i64,
     checked: Instant,
     used: u64,
-    _held: Reservation,
     bytes: usize,
 }
 
@@ -112,9 +126,12 @@ pub struct NodeStats {
     pub errors: u64,
 }
 
+type Key = (Which, String, String);
+
 #[derive(Default)]
 struct State {
-    entries: HashMap<(Which, String, String), Entry>,
+    entries: HashMap<Key, Entry>,
+    flights: HashMap<Key, Arc<Flight>>,
     hits: [u64; 2],
     misses: [u64; 2],
     evictions: [u64; 2],
@@ -170,7 +187,7 @@ impl StoreModels {
         which: Which,
         store: &str,
         name: &str,
-    ) -> Result<(Loaded, i64, Reservation, usize), ResolveError> {
+    ) -> Result<(Loaded, i64, usize), ResolveError> {
         let set = self.set(store, which)?;
         let missing = || {
             ResolveError::NotFound(format!(
@@ -198,7 +215,23 @@ impl StoreModels {
             .get(name, &mut marker, &mut doc)
             .map_err(|e| ResolveError::Failed(e.to_string()))?
             .ok_or_else(missing)?;
-        let bytes = len.saturating_mul(RETAINED_FACTOR);
+        let source = doc.get(..len).unwrap_or_default();
+        let _json_scratch = self
+            .budget
+            .try_reserve(Pool::OpenIndexes, objects::model_json_bytes(source))
+            .map_err(|e| ResolveError::TooBig(e.to_string()))?;
+        // ALLOC: stored JSON values, covered by the temporary reservation above.
+        let value: Value = serde_json::from_slice(source)
+            .map_err(|_| ResolveError::Failed("a stored object is unreadable".to_owned()))?;
+        let features = which.features(&value)?;
+        let parameter_slots = features
+            .iter()
+            .filter_map(|f| f.get("params").and_then(Value::as_array))
+            .map(Vec::len)
+            .fold(0usize, usize::saturating_add);
+        let bytes = len
+            .saturating_mul(RETAINED_FACTOR)
+            .saturating_add(parameter_slots.saturating_mul(std::mem::size_of::<String>()));
         if bytes > self.cache.bytes {
             return Err(ResolveError::TooBig(format!(
                 "model [{name}] needs {bytes} bytes, over serverless.ltr.cache_bytes [{}]",
@@ -209,21 +242,23 @@ impl StoreModels {
             .budget
             .try_reserve(Pool::OpenIndexes, bytes)
             .map_err(|e| ResolveError::TooBig(e.to_string()))?;
-        let value: Value = serde_json::from_slice(doc.get(..len).unwrap_or_default())
-            .map_err(|_| ResolveError::Failed("a stored object is unreadable".to_owned()))?;
+        // ALLOC: one charge per cache value, covered by its reservation.
+        let held: Charge = Box::new(held);
         let loaded = match which {
-            Which::Model => Loaded::Model(Arc::new(resolved(&value)?)),
-            Which::Features => Loaded::Features(Arc::new(FeatureSet {
-                features: features_of(value.pointer("/featureset/features"))?,
-            })),
+            Which::Model => {
+                Loaded::Model(Arc::new(resolved(&value, features, &self.budget, held)?))
+            }
+            Which::Features => Loaded::Features(Arc::new(FeatureSet::new(
+                features_of(features)?,
+                Some(held),
+            ))),
         };
-        Ok((loaded, version, held, bytes))
+        Ok((loaded, version, bytes))
     }
 }
 
-fn features_of(set: Option<&Value>) -> Result<Vec<Feature>, ResolveError> {
+fn features_of(set: &[Value]) -> Result<Vec<Feature>, ResolveError> {
     let unreadable = || ResolveError::Failed("a stored feature set is unreadable".to_owned());
-    let set = set.and_then(Value::as_array).ok_or_else(unreadable)?;
     // ALLOC: one entry a feature of the set, at most MAX_FEATURES.
     let mut features = Vec::with_capacity(set.len());
     for f in set {
@@ -240,9 +275,10 @@ fn features_of(set: Option<&Value>) -> Result<Vec<Feature>, ResolveError> {
             .get("params")
             .and_then(Value::as_array)
             .map(|a| {
-                a.iter()
-                    .filter_map(|p| p.as_str().map(str::to_owned))
-                    .collect()
+                // ALLOC: one reserved slot per stored array entry.
+                let mut params = Vec::with_capacity(a.len());
+                params.extend(a.iter().filter_map(|p| p.as_str().map(str::to_owned)));
+                params
             })
             .unwrap_or_default();
         // ALLOC: one feature, bounded by the stored set.
@@ -255,7 +291,12 @@ fn features_of(set: Option<&Value>) -> Result<Vec<Feature>, ResolveError> {
     Ok(features)
 }
 
-fn resolved(doc: &Value) -> Result<Resolved, ResolveError> {
+fn resolved(
+    doc: &Value,
+    set: &[Value],
+    budget: &MemoryBudget,
+    held: Charge,
+) -> Result<Resolved, ResolveError> {
     let unreadable = || ResolveError::Failed("a stored model is unreadable".to_owned());
     let model = doc.pointer("/model/model").ok_or_else(unreadable)?;
     let kind = model
@@ -266,14 +307,32 @@ fn resolved(doc: &Value) -> Result<Resolved, ResolveError> {
         .get("definition")
         .and_then(Value::as_str)
         .ok_or_else(unreadable)?;
-    let features = features_of(doc.pointer("/model/feature_set/features"))?;
+    let _scratch = if kind == "model/xgboost+json" {
+        let mut scratch = budget
+            .try_reserve(Pool::OpenIndexes, oss_reader::ltr::parse_tokenizer_bytes())
+            .map_err(|e| ResolveError::TooBig(e.to_string()))?;
+        scratch
+            .try_grow(oss_reader::ltr::parse_scratch_bytes(definition, set.len()))
+            .map_err(|e| ResolveError::TooBig(e.to_string()))?;
+        Some(scratch)
+    } else {
+        None
+    };
+    let features = features_of(set)?;
     let names: Vec<String> = features.iter().map(|f| f.name.clone()).collect();
     let evaluator = Evaluator::parse(kind, definition, &names)
         .map_err(|e| ResolveError::Failed(format!("a stored model no longer parses: {e}")))?;
-    Ok(Resolved {
-        evaluator,
-        features,
-    })
+    // ALLOC: one transform per configured feature, covered by the retained JSON charge.
+    let mut transforms = Vec::new();
+    normalizers::visit(
+        model.get("feature_normalizers"),
+        |name| names.iter().position(|feature| feature == name),
+        |_, transform, _, _| transforms.push(transform),
+    )
+    .map_err(|e| {
+        ResolveError::Failed(format!("a stored model's normalizers are unreadable: {e}"))
+    })?;
+    Ok(Resolved::new(evaluator, features, Some(held)).with_normalizers(transforms))
 }
 
 impl Models for StoreModels {
@@ -302,6 +361,15 @@ impl Models for StoreModels {
     fn max_window(&self) -> usize {
         self.cache.max_window
     }
+
+    fn reserve_query(&self, bytes: usize) -> Result<Option<Charge>, ResolveError> {
+        let held = self
+            .budget
+            .try_reserve(Pool::RequestBodies, bytes)
+            .map_err(|e| ResolveError::TooBig(e.to_string()))?;
+        // ALLOC: one reservation guard for the requested allocation.
+        Ok(Some(Box::new(held)))
+    }
 }
 
 impl StoreModels {
@@ -320,91 +388,6 @@ impl StoreModels {
             state.errors = state.errors.saturating_add(1);
         }
         out
-    }
-
-    fn lookup(
-        &self,
-        which: Which,
-        store: Option<&str>,
-        name: &str,
-    ) -> Result<Loaded, ResolveError> {
-        let store = store.unwrap_or(DEFAULT);
-        // ALLOC: one key a resolve.
-        let key = (which, store.to_owned(), name.to_owned());
-        let stale = {
-            let mut state = self.lock();
-            state.tick = state.tick.saturating_add(1);
-            let tick = state.tick;
-            match state.entries.get_mut(&key) {
-                Some(e) if e.checked.elapsed() < self.cache.ttl => {
-                    e.used = tick;
-                    let found = e.resolved.clone();
-                    state.hits[which.slot()] = state.hits[which.slot()].saturating_add(1);
-                    return Ok(found);
-                }
-                Some(e) => Some(e.version),
-                None => None,
-            }
-        };
-        if let Some(version) = stale {
-            // One marker read: has the set moved since this was read?
-            let set = self.set(store, which)?;
-            let _read = self
-                .budget
-                .try_reserve(Pool::OpenIndexes, self.cache.buffer_bytes)
-                .map_err(|e| ResolveError::TooBig(e.to_string()))?;
-            // ALLOC: one marker buffer, reserved above.
-            let mut marker = vec![0u8; self.cache.buffer_bytes];
-            let now = set
-                .version(&mut marker)
-                .map_err(|e| ResolveError::Failed(e.to_string()))?;
-            if now == version {
-                let mut state = self.lock();
-                if let Some(e) = state.entries.get_mut(&key) {
-                    e.checked = Instant::now();
-                    let found = e.resolved.clone();
-                    state.hits[which.slot()] = state.hits[which.slot()].saturating_add(1);
-                    return Ok(found);
-                }
-            }
-        }
-        let (resolved, version, held, bytes) = self.load(which, store, name)?;
-        let mut state = self.lock();
-        state.misses[which.slot()] = state.misses[which.slot()].saturating_add(1);
-        if let Some(old) = state.entries.remove(&key) {
-            state.held = state.held.saturating_sub(old.bytes);
-        }
-        // Make room: drop the least recently used until this fits.
-        while state.held.saturating_add(bytes) > self.cache.bytes {
-            let Some(oldest) = state
-                .entries
-                .iter()
-                .min_by_key(|(_, e)| e.used)
-                .map(|(k, _)| k.clone())
-            else {
-                break;
-            };
-            if let Some(gone) = state.entries.remove(&oldest) {
-                state.held = state.held.saturating_sub(gone.bytes);
-                state.evictions[oldest.0.slot()] =
-                    state.evictions[oldest.0.slot()].saturating_add(1);
-            }
-        }
-        state.tick = state.tick.saturating_add(1);
-        let tick = state.tick;
-        state.held = state.held.saturating_add(bytes);
-        state.entries.insert(
-            key,
-            Entry {
-                resolved: resolved.clone(),
-                version,
-                checked: Instant::now(),
-                used: tick,
-                _held: held,
-                bytes,
-            },
-        );
-        Ok(resolved)
     }
 
     /// How many models the cache holds, and their bytes.
@@ -439,10 +422,28 @@ impl StoreModels {
         }
     }
 
+    /// The entries and bytes held per store, models then feature sets.
+    pub fn by_store(&self) -> std::collections::BTreeMap<String, [(usize, usize); 2]> {
+        let state = self.lock();
+        // ALLOC: one entry a store with cached objects, bounded by the cache.
+        let mut out: std::collections::BTreeMap<String, [(usize, usize); 2]> = Default::default();
+        for (k, e) in &state.entries {
+            let slot = out.entry(k.1.clone()).or_default();
+            let cell = &mut slot[usize::from(k.0 != Which::Model)];
+            *cell = (cell.0.saturating_add(1), cell.1.saturating_add(e.bytes));
+        }
+        out
+    }
+
     /// Forgets what is cached of `store` (the default store when `None`),
     /// and returns how many entries went.
     pub fn clear_store(&self, store: &str) -> usize {
         let mut state = self.lock();
+        for (key, flight) in &state.flights {
+            if key.1 == store {
+                flight.invalidate();
+            }
+        }
         let gone: Vec<_> = state
             .entries
             .keys()
@@ -460,6 +461,9 @@ impl StoreModels {
     /// Forgets every cached model.
     pub fn clear(&self) {
         let mut state = self.lock();
+        for flight in state.flights.values() {
+            flight.invalidate();
+        }
         state.entries.clear();
         state.held = 0;
     }

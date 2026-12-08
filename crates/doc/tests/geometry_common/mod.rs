@@ -66,7 +66,34 @@ pub fn dump(g: &Geometry) -> String {
         Geometry::MultiPolygon(v) => {
             members("MULTIPOLYGON", v, |p| dump(&Geometry::Polygon(p.clone())))
         }
-        Geometry::Collection(v) => members("COLLECTION", v, dump),
+        Geometry::Collection(v) => dump_collection(v),
+    }
+}
+
+fn dump_collection(shapes: &[Geometry]) -> String {
+    let mut out = String::from("COLLECTION<");
+    let mut current = shapes.iter().peekable();
+    let mut parents = Vec::new();
+    loop {
+        match current.next() {
+            Some(Geometry::Collection(members)) => {
+                out.push_str("COLLECTION<");
+                parents.push(current);
+                current = members.iter().peekable();
+                continue;
+            }
+            Some(shape) => out.push_str(&dump(shape)),
+            None => {
+                out.push('>');
+                let Some(parent) = parents.pop() else {
+                    return out;
+                };
+                current = parent;
+            }
+        }
+        if current.peek().is_some() {
+            out.push(';');
+        }
     }
 }
 

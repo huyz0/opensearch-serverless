@@ -20,10 +20,8 @@ use lucene_search::index_searcher::IndexSearcher;
 use oss_blob::BlobStore;
 
 use crate::OpenShard;
-use crate::aggs::bucket::composite_collect;
 use crate::aggs::bucket::filters_collect;
-use crate::aggs::bucket::{fixed_subs, keyed_subs, keyword_collect, keyword_subs, query_ranges};
-use crate::aggs::metric::{self, Partial, state_bytes};
+use crate::aggs::metric::{self, Partial};
 use crate::aggs::metric::{top_hits, top_hits_sub};
 use crate::dsl::SearchSource;
 use crate::fetch::docvalue_fields::{self, HitField};
@@ -32,7 +30,6 @@ use crate::fetch::highlight::Plan;
 use crate::fetch::hit_meta::HitMeta;
 use crate::fetch::source_filter::SourceFilter;
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
-use crate::mapping::FieldType;
 use crate::search_options;
 use crate::search_post_filter;
 use crate::search_sort::sort_fields;
@@ -122,96 +119,13 @@ impl Hits {
     }
 }
 
+#[path = "search_budget.rs"]
+mod budget;
 pub use crate::search_error::ShardError;
 pub use crate::search_window::reported;
 pub(crate) use crate::search_window::window_bytes;
 pub use crate::search_window::{MAX_TERM_BYTES, TERMS_BYTES_PER_VALUE};
-
-/// The most bytes a search of `source` on `shard` holds for its hits, which
-/// the caller reserves before searching: the engine's collected hits and this
-/// module's, each with its sort values, and the engine's collector queue and
-/// value slots, which live beside its collected hits while they are built
-/// (one more engine hit), for no more hits than the window or the shard's
-/// documents. A keyword sort value counts [`MAX_TERM_BYTES`] twice: the
-/// engine's slot and hit, then its hit and this module's, are alive at once.
-/// A full window of 10,000 hits sorted by a long was measured at 157 bytes a
-/// hit beyond a one-hit search; this counts 192.
-pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenShard<S>) -> usize {
-    let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(0);
-    let window = source
-        .from
-        .saturating_add(source.size)
-        .min(MAX_RESULT_WINDOW)
-        .min(docs);
-    let window = crate::search_window::held_window(source, docs, window);
-    // Each `top_hits` collects its own window, in its own sort.
-    let inner = source
-        .aggs
-        .iter()
-        .filter_map(|agg| agg.top_hits.as_deref())
-        .fold(0usize, |total, spec| {
-            let window = spec
-                .from
-                .saturating_add(spec.size)
-                .min(top_hits::MAX_INNER_RESULT_WINDOW)
-                .min(docs);
-            total.saturating_add(window_bytes(window, &spec.sort, shard))
-        });
-    let inner = inner
-        .saturating_add(top_hits_sub::reserved(&source.aggs, shard, docs))
-        .saturating_add(crate::search_window::explained_bytes(source, window));
-    let ranges = query_ranges::QueryRanges::of(source.query.as_ref(), source.now_millis);
-    // A numeric `terms` counts each distinct value its matches hold, at most one a document; a
-    // keyword one counts into its field's global ordinals, whose size the segments state.
-    let counted = source
-        .aggs
-        .iter()
-        .filter_map(|agg| agg.terms.as_deref().map(|spec| (agg, spec)))
-        .fold(0usize, |total, (agg, _)| {
-            let keyword = shard
-                .meta
-                .mapping
-                .get(&agg.field)
-                .is_some_and(|f| f.ty == FieldType::Keyword);
-            total.saturating_add(if keyword {
-                keyword_subs::reserved(shard, agg, keyword_collect::Parent::TOP, ranges)
-            } else {
-                docs.saturating_mul(TERMS_BYTES_PER_VALUE)
-            })
-        });
-    window_bytes(window, &source.sort, shard)
-        .saturating_add(inner)
-        .saturating_add(counted)
-        .saturating_add(crate::aggs::bucket::significant_collect::reserved_all(
-            shard,
-            &source.aggs,
-        ))
-        .saturating_add(crate::aggs::bucket::rare_collect::reserved_all(
-            shard,
-            &source.aggs,
-        ))
-        .saturating_add(crate::aggs::metric::keyword_cardinality::reserved(
-            &source.aggs,
-            shard,
-        ))
-        .saturating_add(fixed_subs::reserved(shard, &source.aggs, ranges))
-        .saturating_add(keyed_subs::reserved(shard, &source.aggs, ranges))
-        .saturating_add(composite_collect::reserved_all(shard, &source.aggs))
-        .saturating_add(state_bytes(&source.aggs))
-        .saturating_add(crate::search_nested_bytes::bytes(source, shard))
-        .saturating_add(crate::search_nested_bytes::list_bytes(source, shard))
-        .saturating_add(crate::search_join::reserved(source, shard))
-        .saturating_add(crate::percolate::reserved(
-            source.query.as_ref(),
-            docs,
-            source.from.saturating_add(source.size),
-            source.highlight.is_some(),
-        ))
-        .saturating_add(crate::search_collapse_inner::reserved(source, shard))
-        .saturating_add(crate::suggest_term::reserved(
-            source.suggest.as_deref().unwrap_or_default(),
-        ))
-}
+pub use budget::{hits_bytes, hits_bytes_at_effort, knn_effort_bytes, knn_effort_bytes_at_effort};
 
 /// Runs `source` on `shard` of index `index`.
 pub fn search<S: BlobStore + 'static>(
@@ -232,10 +146,36 @@ pub fn search_with<S: BlobStore + 'static>(
     analyzer: &Analyzer,
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
 ) -> Result<Hits, ShardError> {
+    search_at_effort(
+        shard,
+        index,
+        source,
+        analyzer,
+        pinned,
+        crate::knn::index_effort(&shard.meta.settings).into(),
+    )
+}
+
+/// Runs a search using the same captured index effort used for its reservation.
+///
+/// # Errors
+/// As [`search_with`].
+pub fn search_at_effort<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    index: &str,
+    source: &SearchSource,
+    analyzer: &Analyzer,
+    pinned: Option<&dyn crate::pinned::PinnedTokens>,
+    index_effort: crate::knn::SearchEffort,
+) -> Result<Hits, ShardError> {
+    let _running = crate::search_slices::InFlight::enter();
+    if let Some(guard) = &source.source.guard {
+        guard.verify(&shard.meta.mapping)?;
+    }
     let source = crate::alias_resolve::resolve_source(source, &shard.meta.mapping)
         .map_err(ShardError::bad_request)?;
     crate::suggest_term::searched(shard, &source, analyzer, |s| {
-        search_shared(shard, index, s, analyzer, pinned, None)
+        search_shared(shard, index, s, analyzer, pinned, None, index_effort)
     })
 }
 
@@ -248,14 +188,26 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     analyzer: &Analyzer,
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
     shared: Option<&crate::knn::KnnResults>,
+    index_effort: crate::knn::SearchEffort,
 ) -> Result<Hits, ShardError> {
     let source = &*crate::alias_resolve::resolve_source(source, &shard.meta.mapping)
         .map_err(ShardError::bad_request)?;
     if let Some(h) = crate::hybrid::of(source) {
-        return crate::hybrid::search(shard, index, source, analyzer, pinned, h);
+        return crate::hybrid::search_at_effort(
+            shard,
+            index,
+            source,
+            analyzer,
+            pinned,
+            h,
+            index_effort,
+        );
     }
     let meta = &shard.meta;
     crate::knn::models::ensure(&meta.mapping).map_err(ShardError::engine)?;
+    let ltr_sets = crate::search_ltr::LtrSets::default();
+    let mut shard_reference = crate::shard_ref::ShardRef::of(shard, index);
+    shard_reference.ltr = crate::search_ltr::LtrScope::Shard(&ltr_sets);
     let mut cx = QueryContext {
         mapping: &meta.mapping,
         analyzer,
@@ -263,23 +215,32 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         knn: None,
         pinned,
         now_millis: source.now_millis,
-        shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
+        shard: Some(shard_reference),
         volatile: None,
         unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let (knn, early) = match shared {
         Some(_) => (None, None),
-        None => crate::knn::prepare(shard, source.query.as_ref(), &cx, source.named_scores)
-            .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
-            .unzip(),
+        None => crate::knn::prepare_at_effort(
+            shard,
+            source.query.as_ref(),
+            &cx,
+            source.named_scores,
+            index_effort,
+        )
+        .map_err(|f| ShardError::of_prepared_query(f, index, &meta.uuid))?
+        .unzip(),
     };
     let early = early.flatten();
     cx.knn = shared.or(knn.as_ref());
     let all = crate::dsl::Query::MatchAll { boost: 1.0 };
     let query = to_lucene(source.query.as_ref().unwrap_or(&all), &cx)
         .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
-    let window = source.from.saturating_add(source.size);
-    search_options::check_window(window, meta.max_result_window())?;
+    search_options::check_window(
+        source.from.saturating_add(source.size),
+        meta.max_result_window(),
+    )?;
+    let window = crate::search_terminate::collection_window(source);
     let knn_explained = source.explain && crate::knn::explain::serves(source.query.as_ref(), &cx);
     crate::search_explain::refuse(source, knn_explained, &query)?;
     let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping);
@@ -473,18 +434,12 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
                 // ALLOC: one explanation a hit, at most the result window.
                 .collect()
         } else {
-            explain::explain_hits(&searcher, &query, &hits.hits).map_err(ShardError::engine)?
+            explain::explain_hits_with_cause(&searcher, &query, &hits.hits)
+                .map_err(ShardError::lucene)?
         };
     }
     if !hits.hits.is_empty() {
-        let mut queries: Vec<&crate::dsl::Query> = source
-            .query
-            .iter()
-            .chain(&source.post_filter)
-            .chain(source.rescore.iter().map(|r| &r.query))
-            // ALLOC: one reference a query of the search: the query, post filter and rescores.
-            .collect();
-        crate::search_named::aggregation_filters(&source.aggs, &mut queries);
+        let queries = crate::search_named::queries(source);
         let searcher = IndexSearcher::new(&segments, &norms).map_err(ShardError::engine)?;
         hits.matched =
             crate::search_named::matched((&searcher, &shard.reader), &queries, &cx, &hits.hits)

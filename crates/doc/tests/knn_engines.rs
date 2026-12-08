@@ -1,11 +1,11 @@
-//! docs/specs/knn-plugin-api: the `faiss` engine's float
-//! HNSW method is accepted and served by the Lucene HNSW codec, and every
-//! refusal the stock plugin makes for the engines is made here. Shapes are
-//! from the stock 3.10.0 recordings in `fixtures/compat/knn-options`.
+//! Stored Faiss-labelled native graphs retain validation and rendering;
+//! fresh admission refuses that implementation contract. Stock-invalid shapes
+//! retain their recorded validation errors from `fixtures/compat/knn-options`.
 
 use oss_doc::mapping::{Mapping, ParseOptions};
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: Some(true),
     knn_models: false,
     nested: false,
@@ -24,33 +24,43 @@ fn faiss(params: &str) -> String {
     format!(r#","method":{{"name":"hnsw","engine":"faiss","space_type":"l2"{params}}}"#)
 }
 
+fn stored(extra: &str, dimension: u32) -> Mapping {
+    let text = format!(
+        r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":{dimension}{extra}}}}}}}"#
+    );
+    Mapping::from_descriptor(Some(&text)).unwrap()
+}
+
 fn reason(extra: &str) -> String {
     parse(extra, 3).unwrap_err().reason
 }
 
 #[test]
-fn faiss_hnsw_is_accepted_and_written_back_with_its_engine() {
-    let m = parse(&faiss(""), 3).unwrap().to_json();
+fn stored_faiss_hnsw_keeps_its_engine_while_new_admission_refuses() {
+    let error = parse(&faiss(""), 3).unwrap_err();
+    assert!(error.is_unsupported());
+    assert!(error.reason.contains("native Faiss graph storage"));
+    let m = stored(&faiss(""), 3).to_json();
     assert_eq!(
         m,
         r#"{"properties":{"v":{"type":"knn_vector","dimension":3,"method":{"engine":"faiss","space_type":"l2","name":"hnsw","parameters":{}}}}}"#
     );
-    assert_eq!(Mapping::parse_with(m.as_bytes(), ON).unwrap().to_json(), m);
+    assert_eq!(Mapping::from_descriptor(Some(&m)).unwrap().to_json(), m);
 }
 
 #[test]
-fn faiss_parameters_are_written_in_the_plugins_order() {
+fn stored_faiss_parameters_are_written_in_the_plugins_order() {
     let p = r#","parameters":{"m":8,"ef_construction":100,"ef_search":50}"#;
     assert_eq!(
-        parse(&faiss(p), 3).unwrap().to_json(),
+        stored(&faiss(p), 3).to_json(),
         r#"{"properties":{"v":{"type":"knn_vector","dimension":3,"method":{"engine":"faiss","space_type":"l2","name":"hnsw","parameters":{"ef_search":50,"ef_construction":100,"m":8}}}}}"#
     );
 }
 
 #[test]
-fn the_flat_encoder_is_accepted_and_written_with_empty_parameters() {
+fn the_stored_flat_encoder_is_written_with_empty_parameters() {
     let p = r#","parameters":{"encoder":{"name":"flat"}}"#;
-    let m = parse(&faiss(p), 3).unwrap().to_json();
+    let m = stored(&faiss(p), 3).to_json();
     assert!(
         m.contains(r#""parameters":{"encoder":{"name":"flat","parameters":{}}}"#),
         "{m}"
@@ -98,9 +108,11 @@ fn faiss_refusals_carry_the_stock_messages() {
 }
 
 #[test]
-fn faiss_accepts_a_large_m_and_the_dimension_limit_is_16000() {
-    assert!(parse(&faiss(r#","parameters":{"m":100000}"#), 3).is_ok());
-    assert!(parse(&faiss(""), 16_000).is_ok());
+fn stored_faiss_keeps_large_m_and_the_16000_dimension_limit() {
+    let large_m = stored(&faiss(r#","parameters":{"m":100000}"#), 3);
+    assert!(large_m.to_json().contains(r#""m":100000"#));
+    let largest = stored(&faiss(""), 16_000);
+    assert!(largest.to_json().contains(r#""dimension":16000"#));
     assert!(
         parse(&faiss(""), 16_001).unwrap_err().reason.ends_with(
             "Dimension value cannot be greater than 16000 for vector with engine: faiss;"

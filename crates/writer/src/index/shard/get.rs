@@ -4,7 +4,7 @@
 
 use lucene_codecs::stored_fields::{StoredFieldVisitor, VisitStatus};
 
-use super::{GC_DELETES_MILLIS, Shard, lookup, uid};
+use super::{Shard, lookup, uid};
 
 /// A live document read from a shard.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +78,7 @@ impl Shard<'_> {
     /// A refresh or a segment failing.
     pub fn get(&mut self, id: &str, realtime: bool) -> Result<Option<Fetched>, String> {
         if realtime {
-            match self.versions.get(id, (self.clock)(), GC_DELETES_MILLIS) {
+            match self.versions.latest(id) {
                 Some(c) if c.deleted => return Ok(None),
                 Some(_) => self.refresh()?,
                 None => {}

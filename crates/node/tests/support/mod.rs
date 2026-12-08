@@ -237,7 +237,7 @@ pub fn request(addr: SocketAddr, method: &str, target: &str, body: Option<&[u8]>
 }
 
 /// Standard base64 with padding.
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
@@ -333,10 +333,8 @@ fn parse(raw: &[u8], head_only: bool) -> Reply {
     let chunked = headers
         .iter()
         .any(|(n, v)| n == "transfer-encoding" && v.eq_ignore_ascii_case("chunked"));
-    // A HEAD reply names its framing and sends no body.
-    let body = if head_only {
-        Vec::new()
-    } else if chunked {
+    // Keep any bytes a HEAD response sends so callers can check for an empty body.
+    let body = if !head_only && chunked {
         dechunk(rest)
     } else {
         rest.to_vec()

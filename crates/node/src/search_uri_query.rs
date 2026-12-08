@@ -4,19 +4,19 @@
 //! (server/src/main/java/org/opensearch/rest/action/RestActions.java) at OpenSearch 3.10.0: the
 //! text and its companions become one `query_string` query.
 
-use oss_reader::dsl::SearchSource;
 use oss_reader::dsl::uri_query::UriQuery;
 use oss_reader::dsl::url_params::UrlParams;
+use oss_reader::dsl::{Query, SearchSource};
 use oss_rest::Request;
 
 use super::scope::ReadView;
-use super::{Answer, bad_request, read_source};
+use super::{Answer, bad_request};
 
 #[path = "search_route.rs"]
 pub(crate) mod route;
 
 /// Sets the source's query from `q` when the request has one. `keep_body_query` leaves a query the
-/// body already gave (a `_count` body wins over `q`); a `_search` `q` replaces it.
+/// body already gave.
 pub(super) fn apply(
     req: &Request<'_>,
     source: &mut SearchSource,
@@ -28,13 +28,40 @@ pub(super) fn apply(
     if keep_body_query && source.query.is_some() {
         return Ok(());
     }
+    source.query = Some(build_q(req, &q)?);
+    Ok(())
+}
+
+/// The Count URL query, available when the request has no decoded body.
+pub(super) fn count_query(req: &mut Request<'_>) -> Result<Option<Query>, Answer> {
+    if req.body().has_read_content() {
+        return Ok(None);
+    }
+    req.param("q").map(|q| build_q(req, &q)).transpose()
+}
+
+/// Checks the Count URL parameters after the recognized parameters are parsed.
+pub(super) fn check_count_query_params(req: &Request<'_>, uses_query: bool) -> Result<(), Answer> {
+    const QUERY_PARAMS: &[&str] = &[
+        "q",
+        "df",
+        "default_operator",
+        "analyzer",
+        "analyze_wildcard",
+        "lenient",
+    ];
+    let excluded = if uses_query { &[] } else { QUERY_PARAMS };
+    req.check_query_params(excluded).map_err(Answer::Rest)
+}
+
+fn build_q(req: &Request<'_>, q: &str) -> Result<Query, Answer> {
     let df = req.param("df");
     let operator = req.param("default_operator");
     let analyzer = req.param("analyzer");
     let wildcard = req.param("analyze_wildcard");
     let lenient = req.param("lenient");
-    let query = UriQuery {
-        q: &q,
+    UriQuery {
+        q,
         df: df.as_deref(),
         default_operator: operator.as_deref(),
         analyzer: analyzer.as_deref(),
@@ -42,9 +69,7 @@ pub(super) fn apply(
         lenient: lenient.as_deref(),
     }
     .to_query()
-    .map_err(bad_request)?;
-    source.query = Some(query);
-    Ok(())
+    .map_err(bad_request)
 }
 
 /// The query parameters `_search` takes.
@@ -100,7 +125,34 @@ pub(super) fn read_search_source(
     view: Option<&ReadView>,
     docs: super::body::Docs<'_>,
 ) -> Result<SearchSource, Answer> {
-    let mut source = read_source(req, view, docs)?;
+    let rec = super::body::record_body(req)?;
+    read_search_source_recorded(req, &rec, view, docs)
+}
+
+/// [`read_search_source`] for a request whose view depends on what its body
+/// names (a search of a point in time names its index only through the view):
+/// the body is parsed once unchecked for `decide` to read, then again under
+/// the view it answers.
+pub(super) fn read_search_source_deciding(
+    req: &mut Request<'_>,
+    docs: super::body::Docs<'_>,
+    decide: impl FnOnce(&mut Request<'_>, &SearchSource) -> Result<Option<ReadView>, Answer>,
+) -> Result<(SearchSource, Option<ReadView>), Answer> {
+    let rec = super::body::record_body(req)?;
+    let probe = super::body::parse_recorded_source(req, &rec, None, docs)?;
+    let view = decide(req, &probe)?;
+    drop(probe);
+    let source = read_search_source_recorded(req, &rec, view.as_ref(), docs)?;
+    Ok((source, view))
+}
+
+fn read_search_source_recorded(
+    req: &mut Request<'_>,
+    rec: &oss_reader::dsl::Recorder,
+    view: Option<&ReadView>,
+    docs: super::body::Docs<'_>,
+) -> Result<SearchSource, Answer> {
+    let mut source = super::body::parse_recorded_source(req, rec, view, docs)?;
     apply(req, &mut source, false)?;
     let track_total_hits = req.param("track_total_hits");
     let terminate_after = req.param("terminate_after");

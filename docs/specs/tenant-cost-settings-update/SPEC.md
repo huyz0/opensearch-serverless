@@ -26,9 +26,11 @@ Unchanged: the update is the descriptor write it already made; the levels are to
 
 ## Switch
 
-No new switch: it rides `OSS_TENANT_LEVELS`; with levels off the settings are stored and judged by nothing.
+No new switch: it rides `serverless.tenant.levels`; with levels off the settings are stored and judged by nothing.
 
 ## Risks
 
 - Another node that holds the shard keeps its old budget until the shard next opens.
 - The settings route is on the risk path list for its defaults; this change adds no default and keeps the bucket group static (AC-3).
+
+The tenant and shard-cap variables of the original text are cluster settings read at node start; the old variables are ignored with a warning ([ADR 0191](../../adr/0191-operational-settings-are-persisted-not-env.md)).

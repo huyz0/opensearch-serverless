@@ -116,7 +116,7 @@ fn a_document_monitor_reports_documents_written_after_it_starts_once_each() {
         "queries": [{"id": "q1", "name": "q1", "query": "city:x", "tags": []},
                     {"id": "q2", "name": "q2", "query": "city:y", "tags": ["t"]}]}}]);
     body["triggers"] = json!([{"document_level_trigger": {"id": "t", "name": "d1", "severity": "1",
-        "condition": {"script": {"source": "query[tag=\"t\"]", "lang": "painless"}},
+        "condition": {"script": {"source": "query[tag=t]", "lang": "painless"}},
         "actions": [{"name": "tell", "destination_id": "cfg-1",
             "message_template": {"source": "{{ctx.alert.related_doc_ids.0}}"}}]}}]);
     let (status, made) = call(&r, "POST", BASE, Some(&body));

@@ -54,7 +54,7 @@ pub struct Config {
     pub ltr_cache_ttl_secs: u64,
     /// `serverless.ltr.cache_bytes`: what the model cache may hold.
     pub ltr_cache_bytes: usize,
-    /// `OSS_SCRIPT_CACHE_TTL`: seconds a stored script is trusted before the set is checked.
+    /// `serverless.scripting.cache_ttl_seconds`: seconds a stored script is trusted before the set is checked.
     pub script_cache_ttl_secs: u64,
     /// `serverless.security.enabled`: serve the security configuration API.
     pub security: bool,
@@ -64,14 +64,22 @@ pub struct Config {
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
     /// The LDAP domain, when configured.
     pub security_ldap: Option<crate::security_ldap::LdapSettings>,
+    /// The SAML domain, when configured.
+    pub security_saml: crate::security_setting::saml::SamlBoot,
+    /// The trusted-proxy and anonymous domains.
+    pub security_front: crate::security_setting::FrontSettings,
     /// The secret a front presents with a verified client-certificate name; none without a front that verifies certificates.
     pub trusted_secret: Option<String>,
     /// The audit log.
     pub security_audit: crate::security_setting::AuditSettings,
+    /// Where the write routes find the audit log once security is assembled.
+    pub write_audit: crate::security_audit::writes::Slot,
     /// How long a snapshot of the security configuration is used.
     pub security_refresh_millis: u64,
     /// The bcrypt cost an internal user's password is hashed at.
     pub security_bcrypt_cost: u32,
+    /// The node's edge certificates, for the certificate APIs; none outside a booted node.
+    pub security_certs: Option<std::sync::Arc<crate::security_certs::Certificates>>,
     /// `serverless.geospatial.index_fields`: whether a create accepts `geo_point` fields.
     pub geo: bool,
     /// Whether the read-only snapshot routes are served: `serverless.snapshots.enabled`.
@@ -90,22 +98,20 @@ pub struct Config {
     pub restore_background: crate::restore_background::Settings,
     /// `serverless.snapshots.stock.enabled`: restore from a stock OpenSearch repository, beside `snapshots_restore`.
     pub snapshots_stock: bool,
-    /// `OSS_STOCK_REPO_ROOTS` and `OSS_STOCK_REPO_S3_ROOTS`: where a stock repository may sit.
+    /// `serverless.snapshots.stock.fs_roots` and `serverless.snapshots.stock.s3_roots`: where a stock repository may sit.
     pub stock_roots: (String, String),
     /// `OSS_REPLICATION_REMOTE_ROOTS`: the directories and `bucket[/prefix]` roots a replication remote may sit under, as (directories, s3 roots); none by default, so no remote is readable.
     pub replication_remote_roots: (String, String),
     /// `serverless.replication.enabled` (`OSS_REPLICATION`): the cluster default of cross-cluster replication. On by default; nothing is polled until a replication is started.
     pub replication: bool,
-    /// `OSS_STOCK_RESTORE_FANOUT`: how many metadata blobs a stock restore reads at once.
+    /// `serverless.snapshots.stock.restore_fanout`: how many metadata blobs a stock restore reads at once.
     pub stock_fanout: usize,
     /// `serverless.snapshots.stock.export.enabled`: export a snapshot into a stock repository.
     pub snapshots_stock_export: bool,
-    /// `OSS_STOCK_EXPORT_FS_ROOTS` and `OSS_STOCK_EXPORT_S3_ROOTS`: where an export may write.
+    /// `serverless.snapshots.stock.export.fs_roots` and `serverless.snapshots.stock.export.s3_roots`: where an export may write.
     pub stock_export_roots: (String, String),
     /// The endpoint a stock `s3` repository is read through; none when this node's store is a directory.
     pub stock_s3: Option<crate::stock_s3::SourceS3>,
-    /// `serverless.system_indices.patterns`: comma-separated `*` patterns of the names a take and a restore refuse.
-    pub system_index_patterns: String,
     /// `serverless.plugins.upstreams`: Java nodes serving unported plugins; none proxies nothing.
     pub plugin_upstreams: Vec<String>,
     /// `serverless.plugins.max_request_bytes`: the most a proxied body may be.
@@ -172,12 +178,16 @@ pub struct Config {
     /// A disk tier for the page cache: its directory and the most bytes of
     /// slots it holds; none keeps nothing past a read.
     pub page_cache_disk: Option<(std::path::PathBuf, u64)>,
+    /// Additional local disk bytes for Disk HNSW, or zero to disable staging.
+    pub disk_hnsw_spill_bytes: u64,
     /// The most bytes of demand-filled pages kept resident; 0 leaves the
     /// engine's default.
     pub resident_page_bytes: u64,
     /// Eviction passes a page read more than once survives in the disk
     /// tier; 1 is the plain CLOCK.
     pub page_cache_eviction_chances: u8,
+    /// How the page cache holds files read whole; the default is the engine's.
+    pub page_cache_limits: FileLimits,
     /// How long a cached index is trusted before it is confirmed: a split
     /// here re-plans the retired unit's writes for this and a margin.
     pub index_confirm_millis: u64,
@@ -220,10 +230,14 @@ impl Config {
             security_admin: None,
             security_jwt: None,
             security_ldap: None,
+            security_saml: crate::security_setting::saml::SamlBoot::default(),
+            security_front: crate::security_setting::FrontSettings::default(),
             trusted_secret: None,
             security_audit: crate::security_setting::AuditSettings::default(),
+            write_audit: crate::security_audit::writes::Slot::default(),
             security_refresh_millis: 10_000,
             security_bcrypt_cost: crate::security_route::DEFAULT_COST,
+            security_certs: None,
             geo: false,
             snapshots: false,
             snapshots_take: false,
@@ -240,7 +254,6 @@ impl Config {
             snapshots_stock_export: false,
             stock_export_roots: (String::new(), String::new()),
             stock_s3: None,
-            system_index_patterns: String::new(),
             plugin_upstreams: Vec::new(),
             plugin_max_request_bytes: 10 << 20,
             plugin_timeout: Duration::from_secs(30),
@@ -278,9 +291,26 @@ impl Config {
             janitor_max_views: 10_000,
             janitor_pin_reuse_millis: 0,
             page_cache_disk: None,
+            disk_hnsw_spill_bytes: 0,
             resident_page_bytes: 0,
             page_cache_eviction_chances: 1,
+            page_cache_limits: FileLimits {
+                heap_bytes: 0,
+                spill_bytes: 0,
+                demand_paging: true,
+            },
             index_confirm_millis: 5_000,
         }
     }
+}
+
+/// How the page cache holds files it reads whole (`OSS_PAGE_CACHE_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileLimits {
+    /// The most bytes of files held whole on the heap; 0 is the engine's default.
+    pub heap_bytes: u64,
+    /// The most bytes of spilled files open at once; 0 is the engine's default.
+    pub spill_bytes: u64,
+    /// Whether files may be demand-filled through `userfaultfd`.
+    pub demand_paging: bool,
 }

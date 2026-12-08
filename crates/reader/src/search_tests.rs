@@ -128,18 +128,31 @@ fn a_nested_query_scores_the_fields_of_its_child_query() {
 }
 
 fn text_shard() -> OpenShard<Emulator> {
+    test_shard(Spec::new("ts", 30).segments_of(10).with_texts(1))
+}
+
+fn test_shard(spec: Spec) -> OpenShard<Emulator> {
     let config = BudgetConfig::new(4 << 20)
         .with_pool(Pool::Transport, 4 << 20)
         .expect("fits");
     let budget = MemoryBudget::new(&config);
     let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
     let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    let spec = Spec::new("ts", 30).segments_of(10).with_texts(1);
-    for (key, bytes) in blobs("", &spec) {
+    for (key, mut bytes) in blobs("", &spec) {
+        if spec.name == "point-count" && key == "indices/point-count" {
+            let (generation, descriptor) = bytes.split_at(8);
+            let json = std::str::from_utf8(descriptor).expect("descriptor JSON");
+            assert!(json.contains(r#"\"mv\":{\"type\":\"long\"}"#));
+            let json = json.replace(
+                r#"\"mv\":{\"type\":\"long\"}"#,
+                r#"\"mv\":{\"type\":\"long\",\"doc_values\":false}"#,
+            );
+            bytes = [generation, json.as_bytes()].concat();
+        }
         store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
     }
     let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "ts", 0).expect("opens")
+    open_shard(Arc::new(store), cache, "", &spec.name, 0).expect("opens")
 }
 
 /// A search of the text field's two words, which four documents match with
@@ -310,7 +323,6 @@ fn terminate_after_parses_a_non_negative_number() {
 fn terminate_after_is_refused_where_it_cannot_be_served() {
     let shard = text_shard();
     for (rest, what) in [
-        (r#","terminate_after":2,"size":0"#, "size"),
         (r#","terminate_after":2,"min_score":0.1"#, "min_score"),
         (
             r#","terminate_after":2,"track_scores":true"#,
@@ -342,6 +354,9 @@ fn terminate_after_is_refused_where_it_cannot_be_served() {
         assert!(reason.contains("[terminate_after]"), "{query}: {reason}");
     }
 }
+
+#[path = "search_cutoff_tests.rs"]
+mod cutoff;
 
 fn search_body(shard: &OpenShard<Emulator>, body: &str) -> Result<Hits, ShardError> {
     let source = parse_chunks([body.as_bytes()]).expect("parses");

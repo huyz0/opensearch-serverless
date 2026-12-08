@@ -3,8 +3,22 @@
 
 use oss_types::settings::{Registry, RegistryError, Setting};
 
+pub(crate) mod index_cache;
+pub(crate) mod plugin_bounds;
 #[cfg(feature = "coordinator")]
 pub(crate) mod replicas;
+pub(crate) mod search_admission;
+pub(crate) mod snapshots;
+pub(crate) mod tenant;
+pub(crate) mod warm;
+pub(crate) mod write_pipeline;
+
+/// Whether this setting text can be emitted unchanged as a JSON integer.
+#[cfg(feature = "writer")]
+pub(crate) fn unsigned_json_integer(text: &str) -> bool {
+    text == "0"
+        || (!text.is_empty() && !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()))
+}
 
 /// The settings providers of the crates this binary was built with. Every
 /// role runs on an object store, so each brings the store settings.
@@ -42,16 +56,25 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         #[cfg(feature = "coordinator")]
         replicas::SETTINGS,
         crate::geospatial_setting::SETTINGS,
+        crate::page_cache_setting::SETTINGS,
         crate::security_setting::SETTINGS,
+        crate::security_setting::knobs::SETTINGS,
         crate::ad_setting::SETTINGS,
         crate::ism_setting::SETTINGS,
         crate::async_search_setting::SETTINGS,
+        plugin_bounds::SETTINGS,
         crate::plugins_grpc_setting::SETTINGS,
         crate::plugins_native_setting::SETTINGS,
         crate::ml_setting::SETTINGS,
         crate::search_pipelines_setting::SETTINGS,
         crate::notifications_setting::SETTINGS,
         crate::jobs_setting::SETTINGS,
+        search_admission::SETTINGS,
+        index_cache::SETTINGS,
+        snapshots::SETTINGS,
+        tenant::SETTINGS,
+        warm::SETTINGS,
+        write_pipeline::SETTINGS,
         crate::ltr_setting::SETTINGS,
         crate::sql_setting::SETTINGS,
         crate::observability_setting::SETTINGS,
@@ -200,9 +223,18 @@ mod tests {
     fn every_provided_setting_in_the_workspace_is_registered() {
         /// The keys each `*Setting::new(` in `text` defines.
         fn defined(text: &str) -> Vec<String> {
-            text.split("Setting::new(")
+            let direct = text
+                .split("Setting::new(")
                 .skip(1)
-                .filter_map(|rest| rest.trim_start().strip_prefix('"'))
+                .filter_map(|rest| rest.trim_start().strip_prefix('"'));
+            // A knob file defines its settings through `name!(CONST, "key", ..)`.
+            let by_macro = ["text!(", "text_or!(", "flag!(", "number!("]
+                .iter()
+                .flat_map(|m| text.split(m).skip(1))
+                .filter_map(|rest| rest.split_once(','))
+                .filter_map(|(_, rest)| rest.trim_start().strip_prefix('"'));
+            direct
+                .chain(by_macro)
                 .filter_map(|rest| rest.split_once('"').map(|(key, _)| key.to_owned()))
                 .collect()
         }

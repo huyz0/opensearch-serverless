@@ -168,6 +168,7 @@ impl Local {
         let mut source = Slice { data: body, at: 0 };
         let mut req = Request {
             method,
+            route,
             path,
             query,
             params: &params,
@@ -184,10 +185,19 @@ impl Local {
                 &self.shared.budget,
             ),
             renamed: None,
+            index_map: None,
+            remote: None,
         };
         // ALLOC: the reply, at most MAX_REPLY_BYTES (the writer refuses past it).
         let mut out = Capped(Vec::new());
-        let mut resp = Response::new(&mut out, &mut write_buf, false, Some("close"), None, None);
+        let mut resp = Response::new(
+            &mut out,
+            &mut write_buf,
+            method == Method::Head,
+            Some("close"),
+            None,
+            None,
+        );
         let handled = panic::catch_unwind(AssertUnwindSafe(|| {
             route.handler().handle(&mut req, &mut resp)
         }));

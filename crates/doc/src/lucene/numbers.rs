@@ -7,6 +7,9 @@ use lucene_codecs::per_field_knn_vectors::KnnVectorsFormat;
 use lucene_index::index_writer::{Error as EngineError, IndexWriter};
 use lucene_ivf::SharedModel;
 
+use super::fields::{NativeVectorFormat, VectorSpec};
+use crate::mapping::MappingError;
+
 /// Where a field's number comes from: the engine's field numbers, which
 /// hold for every segment of an index writer and refuse a field whose
 /// schema changes (`FieldInfos.FieldNumbers.addOrGet` and
@@ -24,6 +27,9 @@ pub trait FieldNumbers {
     /// Routes the vector field `name` to an HNSW graph of `m` connections a
     /// node and `beam_width`, as `PerFieldKnnVectorsFormat` does.
     fn vector_graph(&mut self, _name: &str, _m: i32, _beam_width: i32) {}
+
+    /// Routes the vector field to an explicitly selected native segment format.
+    fn vector_format(&mut self, _name: &str, _format: KnnVectorsFormat) {}
 
     /// Routes the vector field `name` to the shared `model`'s IVF format
     /// with the wire number `quantizer`.
@@ -60,6 +66,10 @@ impl FieldNumbers for IndexWriter<'_> {
         );
     }
 
+    fn vector_format(&mut self, name: &str, format: KnnVectorsFormat) {
+        self.set_knn_vectors_format_for_field(name, format);
+    }
+
     fn vector_model(
         &mut self,
         name: &str,
@@ -71,4 +81,31 @@ impl FieldNumbers for IndexWriter<'_> {
         self.set_ivf_model_for_field(name, model);
         Ok(())
     }
+}
+
+pub(super) fn configure_vector(
+    numbers: &mut dyn FieldNumbers,
+    name: &str,
+    spec: VectorSpec,
+) -> Result<(), MappingError> {
+    let format = match spec.native {
+        Some(NativeVectorFormat::Ivf) => KnnVectorsFormat::ivf(128, 0),
+        Some(NativeVectorFormat::HalfFloat) => {
+            KnnVectorsFormat::hnsw_half_float(spec.m, spec.beam_width)
+        }
+        Some(NativeVectorFormat::Hamming) => {
+            KnnVectorsFormat::hnsw_hamming(spec.m, spec.beam_width)
+        }
+        Some(NativeVectorFormat::DiskHnsw) => {
+            KnnVectorsFormat::hnsw_disk(0, spec.m, spec.beam_width)
+        }
+        None => {
+            numbers.vector_graph(name, spec.m, spec.beam_width);
+            return Ok(());
+        }
+    };
+    // ALLOC: one error message when the codec cannot support the configuration.
+    let format = format.map_err(|e| MappingError::illegal_state(&e.to_string()))?;
+    numbers.vector_format(name, format);
+    Ok(())
 }

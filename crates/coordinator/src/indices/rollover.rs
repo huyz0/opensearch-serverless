@@ -4,6 +4,7 @@
 
 use oss_doc::mapping::json::{Json, parse as parse_json};
 
+use super::byte_value::{ByteValue, parse as parse_bytes};
 use super::create::{CreateRequest, parse as parse_create};
 use super::flat::flatten;
 use super::time_value::{TimeValue, parse as parse_time};
@@ -22,6 +23,10 @@ pub enum Condition {
     MaxAge(TimeValue),
     /// `max_docs`: the current index holds at least this many documents.
     MaxDocs(i64),
+    /// `max_size`: the current index's shards' committed files total at least this.
+    MaxSize(ByteValue),
+    /// `max_primary_shard_size`: the largest shard's committed files total at least this.
+    MaxPrimaryShardSize(ByteValue),
 }
 
 /// A rollover body, read.
@@ -124,24 +129,17 @@ pub fn parse_body(body: Option<&[u8]>) -> Result<Ask, Refusal> {
 
 fn conditions(named: &[(String, Json)]) -> Result<Vec<Condition>, Refusal> {
     for (name, _) in named {
-        if name == "max_age" || name == "max_docs" {
-            continue;
-        }
-        let size = name.starts_with("max_size") || name.starts_with("max_primary_shard_size");
-        return Err(if size {
-            Refusal::new(
-                501,
-                "unsupported_condition",
-                "store sizes are not reported here, so a size condition cannot be evaluated",
-            )
-        } else {
-            Refusal::new(
+        if !matches!(
+            name.as_str(),
+            "max_age" | "max_docs" | "max_size" | "max_primary_shard_size"
+        ) {
+            return Err(Refusal::new(
                 400,
                 "unsupported_condition",
                 // ALLOC: one message, bounded by the condition's name.
                 format!("unknown condition [{name}]"),
-            )
-        });
+            ));
+        }
     }
     // ALLOC: one entry per condition, which the body bounds.
     let mut out = Vec::with_capacity(named.len());
@@ -150,14 +148,27 @@ fn conditions(named: &[(String, Json)]) -> Result<Vec<Condition>, Refusal> {
             Json::Str(s) | Json::Num(s) => s.clone(),
             other => other.to_json(),
         };
-        if name == "max_age" {
-            let age = parse_time(&text, "max_age").map_err(malformed)?;
-            out.push(Condition::MaxAge(age));
-        } else {
-            let docs = text
-                .parse::<i64>()
-                .map_err(|_| malformed("max_docs must be a number"))?;
-            out.push(Condition::MaxDocs(docs));
+        match name.as_str() {
+            "max_age" => {
+                let age = parse_time(&text, "max_age").map_err(malformed)?;
+                out.push(Condition::MaxAge(age));
+            }
+            "max_size" => {
+                out.push(Condition::MaxSize(
+                    parse_bytes(&text, "max_size").map_err(malformed)?,
+                ));
+            }
+            "max_primary_shard_size" => {
+                out.push(Condition::MaxPrimaryShardSize(
+                    parse_bytes(&text, "max_primary_shard_size").map_err(malformed)?,
+                ));
+            }
+            _ => {
+                let docs = text
+                    .parse::<i64>()
+                    .map_err(|_| malformed("max_docs must be a number"))?;
+                out.push(Condition::MaxDocs(docs));
+            }
         }
     }
     Ok(out)
@@ -294,7 +305,8 @@ pub struct Evaluation {
 
 /// Evaluates `conditions` against the current index `index`, created at
 /// `created_at_millis` (0 when not recorded), at `now_millis`; `doc_count`
-/// is asked for once for each `max_docs` condition.
+/// is asked for once for each `max_docs` condition and `shard_bytes` once
+/// for all the size conditions together.
 ///
 /// # Errors
 ///
@@ -306,7 +318,9 @@ pub fn evaluate(
     created_at_millis: i64,
     now_millis: i64,
     doc_count: &mut dyn FnMut() -> Result<u64, Refusal>,
+    shard_bytes: &mut dyn FnMut() -> Result<Vec<u64>, Refusal>,
 ) -> Result<Evaluation, Refusal> {
+    let mut sizes: Option<Vec<u64>> = None;
     // ALLOC: one entry per condition, which the body bounds.
     let mut met = Vec::with_capacity(conditions.len());
     for condition in conditions {
@@ -332,6 +346,28 @@ pub fn evaluate(
                 met.push((
                     format!("[max_docs: {wanted}]"),
                     i128::from(count) >= i128::from(*wanted),
+                ));
+            }
+            Condition::MaxSize(wanted) | Condition::MaxPrimaryShardSize(wanted) => {
+                if sizes.is_none() {
+                    sizes = Some(shard_bytes()?);
+                }
+                let shards = sizes.as_deref().unwrap_or_default();
+                let (key, have) = if matches!(condition, Condition::MaxSize(_)) {
+                    (
+                        "max_size",
+                        shards.iter().fold(0u64, |t, b| t.saturating_add(*b)),
+                    )
+                } else {
+                    (
+                        "max_primary_shard_size",
+                        shards.iter().copied().max().unwrap_or(0),
+                    )
+                };
+                // ALLOC: one key.
+                met.push((
+                    format!("[{key}: {}]", wanted.human()),
+                    have >= wanted.bytes(),
                 ));
             }
         }

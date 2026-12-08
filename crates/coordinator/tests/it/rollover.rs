@@ -79,14 +79,23 @@ fn the_body_names_only_supported_object_fields_and_conditions() {
         )
     );
 
-    let size = "store sizes are not reported here, so a size condition cannot be evaluated";
-    for k in ["max_size", "max_size_bytes", "max_primary_shard_size"] {
-        assert_eq!(
-            refused(&format!(r#"{{"conditions": {{"{k}": "5gb"}}}}"#)),
-            (501, "unsupported_condition", size.to_owned()),
-            "{k}"
-        );
-    }
+    // A size is read as a number and a unit; sizes the node cannot read are refused later.
+    assert_eq!(
+        refused(r#"{"conditions": {"max_size": "5"}}"#).1,
+        "malformed_body"
+    );
+    assert_eq!(
+        refused(r#"{"conditions": {"max_primary_shard_size": "lots"}}"#).1,
+        "malformed_body"
+    );
+    assert_eq!(
+        refused(r#"{"conditions": {"max_size_bytes": "5gb"}}"#),
+        (
+            400,
+            "unsupported_condition",
+            "unknown condition [max_size_bytes]".to_owned()
+        )
+    );
     assert_eq!(
         refused(r#"{"conditions": {"max_docs": 1, "min_age": "1d"}}"#),
         (
@@ -268,21 +277,38 @@ fn conditions_are_evaluated_against_what_is_recorded() {
     };
     let day = 86_400_000_i64;
     let never = &mut || -> Result<u64, Refusal> { panic!("no document count was needed") };
+    let no_size = &mut || -> Result<Vec<u64>, Refusal> { panic!("no shard size was needed") };
 
-    let e = evaluate(&[], "idx", 1, 100, never).unwrap();
+    let e = evaluate(&[], "idx", 1, 100, never, no_size).unwrap();
     assert!(e.met.is_empty() && e.should_roll);
 
-    let e = evaluate(&[age("1d")], "idx", 1_000, 1_000 + day, never).unwrap();
+    let e = evaluate(&[age("1d")], "idx", 1_000, 1_000 + day, never, no_size).unwrap();
     assert_eq!(e.met, vec![("[max_age: 1d]".to_owned(), true)]);
     assert!(e.should_roll);
-    let e = evaluate(&[age("1d")], "idx", 1_000, 1_000 + day - 1, never).unwrap();
+    let e = evaluate(&[age("1d")], "idx", 1_000, 1_000 + day - 1, never, no_size).unwrap();
     assert_eq!(e.met, vec![("[max_age: 1d]".to_owned(), false)]);
     assert!(!e.should_roll);
 
     let count = |n: u64| move || -> Result<u64, Refusal> { Ok(n) };
-    let e = evaluate(&[Condition::MaxDocs(10)], "idx", 1, 2, &mut count(10)).unwrap();
+    let e = evaluate(
+        &[Condition::MaxDocs(10)],
+        "idx",
+        1,
+        2,
+        &mut count(10),
+        no_size,
+    )
+    .unwrap();
     assert_eq!(e.met, vec![("[max_docs: 10]".to_owned(), true)]);
-    let e = evaluate(&[Condition::MaxDocs(10)], "idx", 1, 2, &mut count(9)).unwrap();
+    let e = evaluate(
+        &[Condition::MaxDocs(10)],
+        "idx",
+        1,
+        2,
+        &mut count(9),
+        no_size,
+    )
+    .unwrap();
     assert_eq!(e.met, vec![("[max_docs: 10]".to_owned(), false)]);
     assert!(!e.should_roll);
 
@@ -293,6 +319,7 @@ fn conditions_are_evaluated_against_what_is_recorded() {
         1_000,
         1_001,
         &mut count(11),
+        no_size,
     )
     .unwrap();
     assert_eq!(
@@ -305,7 +332,7 @@ fn conditions_are_evaluated_against_what_is_recorded() {
     assert!(e.should_roll);
 
     // An index with no recorded creation time cannot be aged.
-    let r = evaluate(&[age("1d")], "idx", 0, 10, never).unwrap_err();
+    let r = evaluate(&[age("1d")], "idx", 0, 10, never, no_size).unwrap_err();
     assert_eq!(
         (r.status, r.kind, r.reason.as_str()),
         (
@@ -322,6 +349,54 @@ fn conditions_are_evaluated_against_what_is_recorded() {
             "only 1 of 2 shards answered",
         ))
     };
-    let r = evaluate(&[Condition::MaxDocs(1)], "idx", 1, 2, failing).unwrap_err();
+    let r = evaluate(&[Condition::MaxDocs(1)], "idx", 1, 2, failing, no_size).unwrap_err();
     assert_eq!((r.status, r.kind), (503, "count_incomplete"));
+}
+
+// docs/specs/rollover-route AC-size: the size conditions compare the committed bytes of the
+// shards, once, as a sum and as the largest shard.
+#[test]
+fn the_size_conditions_compare_the_sum_and_the_largest_shard() {
+    let never = &mut || -> Result<u64, Refusal> { panic!("no document count was needed") };
+    let ask = |body: &str| parse_body(Some(body.as_bytes())).unwrap().conditions;
+    let mut run = |body: &str, bytes: Vec<u64>| {
+        let calls = std::cell::Cell::new(0);
+        let e = evaluate(&ask(body), "idx", 1, 2, never, &mut || {
+            calls.set(calls.get() + 1);
+            Ok(bytes.clone())
+        })
+        .unwrap();
+        (e.met, e.should_roll, calls.get())
+    };
+    // Sum 1100 bytes, largest 600.
+    let (met, roll, calls) = run(
+        r#"{"conditions": {"max_size": "1100b", "max_primary_shard_size": "601b"}}"#,
+        vec![600, 500],
+    );
+    assert_eq!(
+        met,
+        vec![
+            ("[max_size: 1kb]".to_owned(), true),
+            ("[max_primary_shard_size: 601b]".to_owned(), false)
+        ]
+    );
+    assert!(roll);
+    assert_eq!(calls, 1, "the shards are read once for both conditions");
+    let (met, roll, _) = run(
+        r#"{"conditions": {"max_size": "1101b", "max_primary_shard_size": "600b"}}"#,
+        vec![600, 500],
+    );
+    assert_eq!(met.iter().map(|m| m.1).collect::<Vec<_>>(), [false, true]);
+    assert!(roll);
+    // A refusal from the reader is the answer, never an unmet condition.
+    let r = evaluate(
+        &ask(r#"{"conditions": {"max_size": "1b"}}"#),
+        "idx",
+        1,
+        2,
+        never,
+        &mut || Err(Refusal::new(501, "unsupported_condition", "unreadable")),
+    )
+    .unwrap_err();
+    assert_eq!(r.status, 501);
 }

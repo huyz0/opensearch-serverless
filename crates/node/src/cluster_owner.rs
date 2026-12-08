@@ -24,11 +24,12 @@ use oss_writer::index::Fetched;
 use crate::departed::Departed;
 
 mod owner_cache;
+mod refresh;
 mod wire;
 use crate::forward::{BulkForwarder, ForwardError};
 use crate::push_link::Leases;
 use crate::read_forward::GetSend;
-use crate::writer::{PrepareOutcome, Routes};
+use crate::writer::{PrepareOutcome, RefreshFailure, Routes};
 use wire::{operation, result_of};
 
 /// Which indexes exist.
@@ -244,19 +245,17 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
     }
 
     fn refresh_remote(&self, node: &str, index: &IndexInfo, shard: u32) -> Result<(), String> {
-        // No operations: the owner refreshes the shard and answers.
-        let request = BulkRequest {
-            index: index.name.clone(),
-            shard: i32::try_from(shard).unwrap_or(i32::MAX),
-            index_uuid: Some(index.uuid.clone()),
-            refresh: true,
-            ..BulkRequest::default()
-        };
-        match self.send.bulk(node, &request) {
-            Ok(response) if response.refreshed => Ok(()),
-            Ok(_) => Err("the owner did not refresh the shard".to_owned()),
-            Err(e) => Err(format!("the owner could not be asked to refresh: {e:?}")),
-        }
+        self.refresh_remote_outcome(node, index, shard)
+            .map_err(RefreshFailure::into_message)
+    }
+
+    fn refresh_remote_outcome(
+        &self,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+    ) -> Result<(), RefreshFailure> {
+        self.ask_refresh(node, index, shard)
     }
 
     fn prepare_remote(

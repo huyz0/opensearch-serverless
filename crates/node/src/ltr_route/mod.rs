@@ -9,15 +9,18 @@
 
 mod add_stored;
 mod models;
+mod normalizers;
 mod objects;
+mod retrieve;
 mod routes;
 mod stats;
+mod stock_stats;
 mod stores;
 
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
-use oss_format::{DocKind, MAX_DOC_BYTES, MAX_DOC_NAME_BYTES};
+use oss_format::{DocKind, MAX_DOC_NAME_BYTES};
 use oss_meta::{DocSet, MetaError, Put};
 use oss_rest::{JSON, Request, Response, RestError};
 use serde_json::{Value, json};
@@ -29,9 +32,6 @@ pub use routes::routes;
 
 /// The default store's directory name.
 const DEFAULT: &str = "_default_";
-/// What a model put's definition may add to the bytes a request holds: the
-/// recorded tokens of a definition cost at most this many times its size.
-const PARSE_FACTOR: usize = 32;
 
 /// Which kind of object a route reads or writes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -169,14 +169,20 @@ impl LtrService {
         store: &str,
         object: Object,
         name: &str,
-        marker: &mut [u8],
-        doc: &mut [u8],
+        (marker, doc): (&mut [u8], &mut [u8]),
+        reserve: impl FnOnce(usize) -> Result<(), RestError>,
     ) -> Result<Option<Value>, RestError> {
         let set = self.set(store, object)?;
         match set.get(name, marker, doc) {
-            Ok(Some(n)) => serde_json::from_slice(doc.get(..n).unwrap_or_default())
-                .map(Some)
-                .map_err(|_| refuse(500, "ltr_store_failure", "a stored object is unreadable")),
+            Ok(Some(n)) => {
+                let bytes = doc.get(..n).unwrap_or_default();
+                if object == Object::Model {
+                    reserve(objects::model_json_bytes(bytes))?;
+                }
+                serde_json::from_slice(bytes)
+                    .map(Some)
+                    .map_err(|_| refuse(500, "ltr_store_failure", "a stored object is unreadable"))
+            }
             Ok(None) => Ok(None),
             Err(MetaError::NoSuchSet) => Err(missing(store)),
             Err(e) => Err(failed(&e)),
@@ -195,34 +201,6 @@ impl LtrService {
 
     fn id(object: Object, name: &str) -> String {
         format!("{}-{name}", object.label())
-    }
-
-    /// `GET /_ltr/_featureset/{name}` and `/_ltr/_model/{name}`.
-    pub(crate) fn get(
-        &self,
-        object: Object,
-        req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
-        let (store, name) = (Self::store_of(req)?, Self::name_of(req)?);
-        let mut marker = self.marker(req, 0)?;
-        if object == Object::Feature {
-            self.require_store(&store, &mut marker)?;
-        }
-        let mut doc = self.doc_buffer(req, object)?;
-        let found = self.read(&store, object, &name, &mut marker, &mut doc)?;
-        let id = Self::id(object, &name);
-        let (status, body) = match found {
-            Some(source) => (
-                200,
-                json!({"_index": index_name(&store), "_id": id, "found": true, "_source": source}),
-            ),
-            None => (
-                404,
-                json!({"_index": index_name(&store), "_id": id, "found": false}),
-            ),
-        };
-        resp.send(status, JSON, body.to_string().as_bytes())
     }
 
     fn name_of(req: &Request<'_>) -> Result<String, RestError> {
@@ -347,7 +325,13 @@ impl LtrService {
         let added = objects::features(body.get("features").unwrap_or(&Value::Null)).map_err(bad)?;
         let mut marker = self.marker(req, 0)?;
         let mut doc = self.doc_buffer(req, Object::FeatureSet)?;
-        let mut set = match self.read(&store, Object::FeatureSet, &name, &mut marker, &mut doc)? {
+        let mut set = match self.read(
+            &store,
+            Object::FeatureSet,
+            &name,
+            (&mut marker, &mut doc),
+            |_| Ok(()),
+        )? {
             Some(stored) => FeatureSet::from_stored(&stored).map_err(bad)?,
             // ALLOC: one name, once.
             None => FeatureSet {
@@ -377,8 +361,7 @@ impl LtrService {
         )
     }
 
-    /// `PUT|POST /_ltr/_model/{name}` (the set embedded in the body) and
-    /// `POST /_ltr/_featureset/{set}/_createmodel` (the set stored).
+    /// Uploads a model with an embedded or stored feature set.
     pub(crate) fn put_model(
         &self,
         from_set: bool,
@@ -391,18 +374,31 @@ impl LtrService {
         } else {
             Some(Self::name_of(req)?)
         };
-        let body = Self::body_json(req, Object::Model)?;
-        let (model, embedded) = Model::from_body(path_name.as_deref(), &body).map_err(bad)?;
-        // The recorded tokens of the definition, reserved before they are made.
+        let body = read_body(
+            req,
+            DocKind::LtrModels.max_doc_bytes(),
+            "the body is over the limit for this object",
+        )?;
+        // Embedded templates can coexist with their normalized and serialized forms.
+        let copies = if from_set { 1 } else { 3 };
         req.body()
-            .reserve(model_bytes(&body).saturating_mul(PARSE_FACTOR))?;
+            .reserve(objects::model_json_bytes(&body).saturating_mul(copies))?;
+        // ALLOC: the upload envelope and its owned JSON, reserved above.
+        let parsed =
+            serde_json::from_slice(&body).map_err(|e| bad(format!("invalid body: {e}")))?;
+        let (model, embedded) = Model::from_body(path_name.as_deref(), parsed).map_err(bad)?;
+        drop(body);
         let mut marker = self.marker(req, 0)?;
         let set = if from_set {
             let set_name = Self::name_of(req)?;
-            let mut doc = vec![0u8; MAX_DOC_BYTES];
-            req.body().reserve(MAX_DOC_BYTES)?;
-            let stored = self
-                .read(&store, Object::FeatureSet, &set_name, &mut marker, &mut doc)?
+            let mut doc = self.doc_buffer(req, Object::FeatureSet)?;
+            let stored_bytes = self
+                .set(&store, Object::FeatureSet)?
+                .get(&set_name, &mut marker, &mut doc)
+                .map_err(|e| match e {
+                    MetaError::NoSuchSet => missing(&store),
+                    other => failed(&other),
+                })?
                 .ok_or_else(|| {
                     refuse(
                         404,
@@ -410,6 +406,12 @@ impl LtrService {
                         format!("feature set [{set_name}] does not exist"),
                     )
                 })?;
+            let stored_json = doc.get(..stored_bytes).unwrap_or_default();
+            req.body()
+                .reserve(objects::model_json_bytes(stored_json).saturating_mul(2))?;
+            // ALLOC: the stored feature set and its normalized copy, reserved above.
+            let stored = serde_json::from_slice(stored_json)
+                .map_err(|_| refuse(500, "ltr_store_failure", "a stored object is unreadable"))?;
             FeatureSet::from_stored(&stored).map_err(bad)?
         } else {
             let Some(embedded) = embedded else {
@@ -417,67 +419,16 @@ impl LtrService {
             };
             FeatureSet::from_embedded(&embedded).map_err(bad)?
         };
-        model.check(&set).map_err(bad)?;
+        model.reserve_parse(set.features.len(), |bytes| req.body().reserve(bytes))?;
+        let normalizers = model.check(&set).map_err(bad)?;
         self.store_doc(
             Object::Model,
             &store,
             &model.name,
-            &model.stored(&set),
+            &model.stored(&set, normalizers),
             &mut marker,
             resp,
         )
-    }
-
-    /// `GET /_ltr/_featureset` and `/_ltr/_model`: a page of the objects in
-    /// name order, optionally those with a `prefix`.
-    pub(crate) fn page(
-        &self,
-        object: Object,
-        req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
-        let store = Self::store_of(req)?;
-        let prefix = req
-            .param("prefix")
-            .map(std::borrow::Cow::into_owned)
-            .unwrap_or_default();
-        let number = |name: &str, default: usize| -> Result<usize, RestError> {
-            req.param(name).map_or(Ok(default), |v| {
-                v.parse::<usize>()
-                    .map_err(|_| bad(format!("[{name}] must be a number")))
-            })
-        };
-        let (from, size) = (number("from", 0)?, number("size", 20)?.min(100));
-        let mut marker = self.marker(req, 0)?;
-        if object == Object::Feature {
-            self.require_store(&store, &mut marker)?;
-        }
-        let names = match self.set(&store, object)?.names(&mut marker) {
-            Ok(n) => n,
-            Err(MetaError::NoSuchSet) => return Err(missing(&store)),
-            Err(e) => return Err(failed(&e)),
-        };
-        let matching: Vec<&String> = names.iter().filter(|n| n.starts_with(&prefix)).collect();
-        let mut doc = self.doc_buffer(req, object)?;
-        // ALLOC: one entry per hit, at most the page size, 100.
-        let mut hits = Vec::new();
-        for name in matching.iter().skip(from).take(size) {
-            if let Some(source) = self.read(&store, object, name, &mut marker, &mut doc)? {
-                hits.push(json!({"_index": index_name(&store), "_id": Self::id(object, name), "_score": 1.0, "_source": source}));
-            }
-        }
-        let body = json!({"took": 0, "timed_out": false, "hits": {
-            "total": {"value": matching.len(), "relation": "eq"}, "max_score": 1.0, "hits": hits}});
-        resp.send(200, JSON, body.to_string().as_bytes())
-    }
-}
-
-/// The bytes of a model body's definition.
-fn model_bytes(body: &Value) -> usize {
-    match body.pointer("/model/model/definition") {
-        Some(Value::String(s)) => s.len(),
-        Some(v) => v.to_string().len(),
-        None => 0,
     }
 }
 

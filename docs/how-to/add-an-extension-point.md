@@ -20,7 +20,9 @@ A worked example is the `analyzer` point ([ADR 0053](../adr/0053-the-analyzer-ex
 
 ## Points served by the plugin system
 
-A point a deployment's own plugin implements (`rest` and `lifecycle` today) is served through the plugin system of [ADR 0080](../adr/0080-one-plugin-system-three-tiers.md) instead ([spec](../specs/plugin-system/SPEC.md)). One point is one entry of the catalogue in `oss-ext` (name, version, determinism class, ceilings, the tiers allowed) and one codec of bytes in and bytes out; the same bytes reach a plugin linked into the node, a shared library through the C ABI, a WASM module, or a gRPC process through `Call`. To add a point:
+The plugin registry serves `rest`, `lifecycle`, `job_run` and `membership` under [ADR 0080](../adr/0080-one-plugin-system-three-tiers.md). The [plugin contract](../plugin/contract.md#points) lists the allowed tiers, message bounds and activation for every point. Index-pinned analyzers use the WASM path above.
+
+Add a registry point when a named consumer requires it. Define the name, version, determinism, limits, tiers and activation in the `oss-ext` catalogue. The same codec serves the supported tiers, including a native shared library over the C ABI, a WASM module and a gRPC process through `Call`.
 
 1. Add its catalogue entry and its codec with golden vectors in `oss-ext`, with the tiers allowed to serve it.
 2. Call it through the plugin's `Guard` (`oss_ext::native`), so the breaker, the bulkhead of 8 calls and 2 a tenant, the deadline and the `Extensions` pool reservation apply as for every point; never call a plugin directly.

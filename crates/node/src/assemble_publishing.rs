@@ -1,11 +1,14 @@
-//! The publish pass a node's configuration asks for.
+//! The publish and janitor passes a node's configuration asks for.
 
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
+use oss_mem::MemoryBudget;
+use oss_meta::PointInTimeStore;
 
 use crate::assemble::Config;
-use crate::writer::Publishing;
+use crate::clock::now_millis;
+use crate::writer::{JanitorPass, JanitorTimer, PassLimits, Publishing, WriterRole};
 
 impl Config {
     /// Publishing into `store` by this configuration's lazy policy, staging
@@ -26,5 +29,30 @@ impl Config {
             Some(packs) => made.with_packs(packs),
             None => made,
         }
+    }
+
+    /// Starts the janitor with this node's configured snapshot and PIT limits.
+    pub(crate) fn janitor(
+        &self,
+        store: Arc<dyn BlobStore>,
+        role: Arc<WriterRole>,
+        pits: PointInTimeStore,
+        budget: &MemoryBudget,
+    ) -> JanitorTimer {
+        let pass = Arc::new(JanitorPass::new(
+            store,
+            &self.base,
+            role,
+            pits,
+            budget,
+            PassLimits {
+                buffer_bytes: self.pit_buffer_bytes,
+                max_views: self.janitor_max_views,
+            },
+            Box::new(|| i64::try_from(now_millis()).unwrap_or(i64::MAX)),
+        ));
+        pass.set_pin_reuse_millis(self.janitor_pin_reuse_millis);
+        let sweep = self.sweep;
+        JanitorTimer::spawn(pass, self.janitor_every, Box::new(move || sweep))
     }
 }

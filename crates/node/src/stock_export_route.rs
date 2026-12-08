@@ -97,6 +97,7 @@ fn settings_of(index: &DescribedIndex) -> Result<Vec<(String, String)>, RestErro
     parsed
         .settings()
         .iter()
+        .filter(|(key, _)| key.as_str() != oss_format::SHARED_ROUTING_SHARDS)
         .map(|(k, v)| match v {
             Setting::Value(v) => Ok((k.clone(), v.clone())), // ALLOC: one pair a setting.
             Setting::List(_) => Err(bad()),

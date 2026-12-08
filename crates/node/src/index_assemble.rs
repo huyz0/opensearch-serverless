@@ -73,6 +73,7 @@ pub(crate) fn index_service(
             .with_events(events.clone())
             .with_knn_gate(Arc::clone(&config.live.knn))
             .with_nested_gate(Arc::clone(&config.live.nested))
+            .with_knn_faiss_hnsw_gate(Arc::clone(&config.live.knn_faiss_hnsw))
             .with_geo(config.geo)
             .with_pipelines(config.ingest_pipelines)
             .with_search_pipelines_gate(Arc::clone(&config.live.search_pipelines)),

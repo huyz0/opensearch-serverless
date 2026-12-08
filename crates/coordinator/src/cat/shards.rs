@@ -10,6 +10,11 @@
 
 use super::table::Table;
 
+#[path = "shards/paging.rs"]
+mod paging;
+
+pub use paging::{ShardCursor, ShardPage, ShardPageError, shard_token};
+
 /// Stock's other names for the shard table's columns (`RestShardsAction`).
 const ALIASES: &[(&str, &str)] = &[
     ("i", "index"),

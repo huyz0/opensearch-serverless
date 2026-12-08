@@ -195,6 +195,20 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
             )
             .expect("registers"),
     );
+    let help = call(&healthy, "GET", "/_cat", None);
+    assert_eq!(help.status, 200, "{}", help.text());
+    let path_list = help.text();
+    for late in [
+        "/_cat/health",
+        "/_cat/nodes",
+        "/_cat/cluster_manager",
+        "/_cat/plugins",
+    ] {
+        assert!(
+            path_list.lines().any(|entry| entry == late),
+            "{late}: {path_list}"
+        );
+    }
     let health = call(&healthy, "GET", "/_cluster/health/docs", None);
     assert_eq!(health.status, 200, "{}", health.text());
     assert!(
@@ -215,5 +229,22 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
     assert!(
         plugins.lines().any(|l| l.starts_with("n1 opensearch-")),
         "the assembled node's built-ins: {plugins}"
+    );
+    // docs/specs/alerting-cluster-health: a monitor's CLUSTER_HEALTH input
+    // reads the source the health routes were registered over.
+    let monitor = r#"{"name":"h","enabled":false,"schedule":{"period":{"interval":5,"unit":"MINUTES"}},
+        "inputs":[{"uri":{"api_type":"CLUSTER_HEALTH","path":"_cluster/health/","path_params":"","url":"x"}}],
+        "triggers":[]}"#;
+    let ran = call(
+        &healthy,
+        "POST",
+        "/_plugins/_alerting/monitors/_execute?dryrun=true",
+        Some(monitor),
+    );
+    assert_eq!(ran.status, 200, "{}", ran.text());
+    assert!(
+        ran.text().contains(r#""number_of_nodes":2"#),
+        "{}",
+        ran.text()
     );
 }

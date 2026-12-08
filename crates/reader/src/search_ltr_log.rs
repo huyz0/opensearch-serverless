@@ -4,6 +4,7 @@
 //! the page and written under `fields._ltrlog`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
@@ -21,10 +22,10 @@ use crate::dsl::queries::sltr::Sltr;
 use crate::dsl::query::Query;
 use crate::failure::Failure;
 use crate::fetch::docvalue_fields::{HitField, ValueKind};
-use crate::ltr::models::{Feature, ResolveError, installed};
-use crate::lucene_query::QueryContext;
+use crate::ltr::models::{Feature, FeatureSet, ResolveError, Resolved, installed};
+use crate::lucene_query::{QueryContext, shard_failure};
 use crate::search::{Hit, ShardError};
-use crate::search_ltr::{feature_queries, vectors};
+use crate::search_ltr::{LtrScope, feature_queries, vectors};
 
 /// One log's feature values for every hit of the page.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,31 +62,24 @@ fn bad(reason: String) -> ShardError {
     ShardError::bad_request(Failure::plain("illegal_argument_exception", reason))
 }
 
-/// The `sltr` named `name` in the clauses of `q`.
-fn named<'q>(q: &'q Query, name: &str) -> Option<&'q Sltr> {
-    match q {
-        Query::More(m) => match m.as_ref() {
-            More::Sltr(s) if s.name.as_deref() == Some(name) => Some(s),
-            _ => None,
-        },
-        Query::Named(n) => named(&n.query, name),
-        Query::Bool(b) => b
-            .must
-            .iter()
-            .chain(&b.filter)
-            .chain(&b.should)
-            .chain(&b.must_not)
-            .find_map(|c| named(c, name)),
-        _ => None,
-    }
-}
-
 fn spec_sltr<'q>(spec: &LogSpec, source: &'q SearchSource) -> Result<&'q Sltr, ShardError> {
     if let Some(name) = &spec.named_query {
         return source
             .query
             .as_ref()
-            .and_then(|q| named(q, name))
+            .and_then(|q| {
+                crate::search_named::collect(q)
+                    .into_iter()
+                    .find_map(|(label, query)| {
+                        if label == name
+                            && let Query::More(m) = query
+                            && let More::Sltr(s) = &**m
+                        {
+                            return Some(s.as_ref());
+                        }
+                        None
+                    })
+            })
             // ALLOC: error path; one message.
             .ok_or_else(|| bad(format!("No query named [{name}] found")));
     }
@@ -101,7 +95,21 @@ fn spec_sltr<'q>(spec: &LogSpec, source: &'q SearchSource) -> Result<&'q Sltr, S
     }
 }
 
-fn features_of(q: &Sltr) -> Result<(Vec<Feature>, String), ShardError> {
+enum Features {
+    Set(Arc<FeatureSet>),
+    Model(Arc<Resolved>),
+}
+
+impl Features {
+    fn as_slice(&self) -> &[Feature] {
+        match self {
+            Self::Set(set) => &set.features,
+            Self::Model(model) => &model.features,
+        }
+    }
+}
+
+fn features_of(q: &Sltr, cx: &QueryContext<'_>) -> Result<Features, ShardError> {
     let Some(models) = installed() else {
         return Err(bad(
             // ALLOC: error path; one message.
@@ -124,35 +132,17 @@ fn features_of(q: &Sltr) -> Result<(Vec<Feature>, String), ShardError> {
     };
     let store = q.store.as_deref();
     if let Some(set) = &q.featureset {
-        let found = models.feature_set(store, set).map_err(fail)?;
-        // ALLOC: one copy of the set's features, once a request.
-        let copy = found
-            .features
-            .iter()
-            .map(|f| Feature {
-                name: f.name.clone(),
-                params: f.params.clone(),
-                template: f.template.clone(),
-            })
-            // ALLOC: one entry a feature, bounded by the set.
-            .collect();
-        // ALLOC: one name.
-        return Ok((copy, set.clone()));
+        return match cx.shard.map(|s| s.ltr) {
+            Some(LtrScope::Shard(sets)) => sets.resolve(models.as_ref(), store, set),
+            _ => models.feature_set(store, set),
+        }
+        .map(Features::Set)
+        .map_err(fail);
     }
-    let model = models.resolve(store, &q.model).map_err(fail)?;
-    // ALLOC: one copy of the model's features, once a request.
-    let copy = model
-        .features
-        .iter()
-        .map(|f| Feature {
-            name: f.name.clone(),
-            params: f.params.clone(),
-            template: f.template.clone(),
-        })
-        // ALLOC: one entry a feature, bounded by the set.
-        .collect();
-    // ALLOC: one name.
-    Ok((copy, q.model.clone()))
+    models
+        .resolve(store, &q.model)
+        .map(Features::Model)
+        .map_err(fail)
 }
 
 /// Each log's features and queries; none for a search with no `ltr_log`.
@@ -170,12 +160,14 @@ pub(crate) fn plan<S: BlobStore + 'static>(
     let mut logs = Vec::with_capacity(source.ltr_log.len());
     for spec in &source.ltr_log {
         let q = spec_sltr(spec, source)?;
-        let (features, what) = features_of(q)?;
-        let queries = feature_queries(&features, (q, &what), cx, shard, index)?;
+        let features = features_of(q, cx)?;
+        let what = q.featureset.as_deref().unwrap_or(&q.model);
+        let queries = feature_queries(features.as_slice(), (q, what), cx, None)
+            .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
         logs.push(One {
             // ALLOC: one name a log.
             name: spec.name.clone(),
-            names: features.iter().map(|f| f.name.clone()).collect(),
+            names: features.as_slice().iter().map(|f| f.name.clone()).collect(),
             queries,
             missing_as_zero: spec.missing_as_zero,
         });

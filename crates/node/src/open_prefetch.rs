@@ -174,13 +174,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if !self.prefetch_enabled(meta) {
             return (OpenPrefetch::off(), None);
         }
-        let config = OpenPrefetch {
+        let mut config = OpenPrefetch {
             skip_resident: self.skip_resident(),
             ..OpenPrefetch::default()
         };
-        let page = u64::try_from(self.cache.config().page_size).unwrap_or(u64::MAX);
-        let ranges = prefetch::plan(files, &|n| self.cache.is_pinned_name(n), page, &config);
-        let bytes = usize::try_from(prefetch::planned_bytes(&ranges)).unwrap_or(usize::MAX);
+        let ranges = prefetch::plan_for_cache(files, &self.cache, &|_| false, &config);
+        let planned = prefetch::planned_bytes(&ranges);
+        if prefetch::stages_disk_hnsw(&self.cache) {
+            // Removing resident files can make a formerly oversized range fit.
+            config.max_bytes = planned;
+        }
+        let bytes = usize::try_from(planned).unwrap_or(usize::MAX);
         match self.budget.try_reserve(Pool::OpenIndexes, bytes) {
             Ok(held) => (config, Some(held)),
             Err(_) => (OpenPrefetch::off(), None),

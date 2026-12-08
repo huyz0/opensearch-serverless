@@ -57,6 +57,10 @@ pub(super) struct Opening<'a> {
     pub(super) modules: Option<&'a dyn PinnedModules>,
     /// Its `index.percolator.map_unmapped_fields_as_text`.
     pub(super) unmapped_as_text: bool,
+    /// The stored-field and vector format for new segments.
+    pub(super) format: oss_writer::index::knn::WriterFormat,
+    /// How long an in-memory delete version survives.
+    pub(super) gc_deletes: Option<u64>,
 }
 
 /// Puts a set of modules back to live writes when a replay ends, however it
@@ -102,6 +106,8 @@ impl WriterRole {
                 mapping: mapping.into(),
                 modules: None,
                 unmapped_as_text: false,
+                format: Default::default(),
+                gc_deletes: Some(oss_writer::index::GC_DELETES_MILLIS),
             },
             |_| Ok(()),
             |_| Ok(None),
@@ -150,12 +156,20 @@ impl WriterRole {
         let mut slot = ShardSlot::open(
             key,
             term,
-            (opening.mapping, opening.unmapped_as_text),
+            (
+                opening.mapping,
+                opening.unmapped_as_text,
+                opening.format,
+                opening.gc_deletes,
+            ),
             (opening.modules, models),
             now_millis,
             self.merging_for_open(),
             fill,
         )?;
+        if let Some(gate) = &self.native_flush {
+            slot.set_native_flush(Arc::clone(gate))?;
+        }
         let done = settle(&mut slot)?;
         self.names.insert(&index.uuid, &index.name);
         // ALLOC: one key a shard opened.

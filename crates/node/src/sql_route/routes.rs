@@ -27,39 +27,42 @@ pub fn routes(router: Router, service: &Arc<SqlService>) -> Result<Router, Route
         ("/_plugins/_sql/_explain", SqlService::explain),
         ("/_opendistro/_sql/_explain", SqlService::explain),
     ];
-    let mut router = router;
-    // A cursor holds nothing on the node, so closing one frees nothing.
-    for path in ["/_plugins/_sql/close", "/_opendistro/_sql/close"] {
-        let service = Arc::clone(service);
-        router = router.route(
-            Method::Post,
-            path,
-            &[],
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.close(req, resp),
-        )?;
-    }
-    for (path, handler) in table {
-        for method in [Method::Get, Method::Post] {
+    router.mount_for("sql", |mut router| {
+        // A cursor holds nothing on the node, so closing one frees nothing.
+        for path in ["/_plugins/_sql/close", "/_opendistro/_sql/close"] {
             let service = Arc::clone(service);
             router = router.route(
-                method,
+                Method::Post,
                 path,
-                PARAMS,
-                move |req: &mut Request<'_>, resp: &mut Response<'_>| handler(&service, req, resp),
+                &[],
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| service.close(req, resp),
             )?;
         }
-    }
-    for path in ["/_plugins/_sql/stats", "/_opendistro/_sql/stats"] {
-        let service = Arc::clone(service);
-        router = router.route(
-            Method::Get,
-            path,
-            &[],
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.stats(req, resp),
-        )?;
-    }
-    router.route(Method::Get, "/_plugins/_query/settings", &[], {
-        let service = Arc::clone(service);
-        move |req: &mut Request<'_>, resp: &mut Response<'_>| service.settings(req, resp)
+        for (path, handler) in table {
+            for method in [Method::Get, Method::Post] {
+                let service = Arc::clone(service);
+                router = router.route(
+                    method,
+                    path,
+                    PARAMS,
+                    move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                        handler(&service, req, resp)
+                    },
+                )?;
+            }
+        }
+        for path in ["/_plugins/_sql/stats", "/_opendistro/_sql/stats"] {
+            let service = Arc::clone(service);
+            router = router.route(
+                Method::Get,
+                path,
+                &[],
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| service.stats(req, resp),
+            )?;
+        }
+        router.route(Method::Get, "/_plugins/_query/settings", &[], {
+            let service = Arc::clone(service);
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.settings(req, resp)
+        })
     })
 }

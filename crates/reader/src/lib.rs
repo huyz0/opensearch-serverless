@@ -23,6 +23,7 @@ pub mod error;
 pub mod explain_api;
 pub mod failure;
 pub mod fetch;
+pub mod field_guard;
 mod frozen;
 pub mod fusion;
 pub mod hits_total;
@@ -55,6 +56,7 @@ pub mod pin_settings;
 pub mod pinned;
 pub mod prefetch;
 pub mod prune_judge;
+mod query_cache_setting;
 pub mod rank_eval;
 pub mod response;
 mod result_window;
@@ -89,6 +91,7 @@ pub mod suggest_term;
 pub use search_collapse_inner::GroupHits;
 pub use search_inner_hits::{InnerResult, ParentInner};
 mod index_layout;
+pub mod search_slices;
 mod search_sort_missing;
 mod search_sort_nested;
 mod search_sort_value;
@@ -227,17 +230,21 @@ pub fn open_located_with<S: BlobStore + 'static>(
     let namespace = format!("{base}/{index}/{shard}/t={}", files.term);
     let fetch_store = Arc::clone(&store);
     let engine = EngineStore::new(store, files);
-    let directory = Arc::new(CachedBlobDirectory::new(engine, cache, &namespace));
+    let stage_disk_hnsw = prefetch::stages_disk_hnsw(&cache);
+    let directory = CachedBlobDirectory::new(engine, cache, &namespace);
+    let directory = Arc::new(if stage_disk_hnsw {
+        directory.with_deferred_local_inputs()
+    } else {
+        directory
+    });
     if prefetch.enabled {
-        let page = u64::try_from(directory.cache().config().page_size).unwrap_or(u64::MAX);
         // A file the disk tier holds is read from it, not fetched again.
         let resident =
             |n: &str| prefetch.skip_resident && directory.is_resident(n).unwrap_or(false);
-        let ranges = prefetch::plan_skipping(
+        let ranges = prefetch::plan_for_cache(
             directory.store().files(),
-            &|n| directory.cache().is_pinned_name(n),
+            directory.cache(),
             &resident,
-            page,
             prefetch,
         );
         directory
@@ -250,6 +257,7 @@ pub fn open_located_with<S: BlobStore + 'static>(
         .and_then(|r| r.soft_deletes_wrapper(SOFT_DELETES_FIELD));
     directory.store().release();
     let reader = opened?;
+    query_cache_setting::apply(&reader, &meta);
     Ok(OpenShard {
         directory,
         reader,

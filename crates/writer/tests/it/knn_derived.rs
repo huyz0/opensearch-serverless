@@ -7,9 +7,12 @@
 use std::path::Path;
 
 use lucene_codecs::stored_fields::{StoredFieldVisitor, VisitStatus};
+use lucene_index::segment_info::{SegmentInfo, parse_for_commit};
+use lucene_index::segment_infos::SegmentCommitInfo;
 use lucene_search::directory_reader::{DirectoryReader, SegmentReader};
-use lucene_store::{ByteBuffersDirectory, FsDirectory};
-use oss_writer::index::knn::{KNN_CODEC, open_writer};
+use lucene_store::data_input::{DataInput, SliceInput};
+use lucene_store::{ByteBuffersDirectory, Directory, FsDirectory};
+use oss_writer::index::knn::{KNN_CODEC, StoredFieldsCodec, open_writer, open_writer_with_codec};
 use oss_writer::index::{Expect, Shard};
 use oss_writer::mapping::{Mapping, ParseOptions};
 use serde_json::Value;
@@ -128,7 +131,11 @@ fn a_stock_derived_segment_reads_back_with_its_vectors() {
 }
 
 /// A shard over the knn engine indexing the fixture's documents, in order.
-fn shard_of<'d>(fixture: &Value, dir: &'d ByteBuffersDirectory) -> Shard<'d> {
+fn shard_of<'d>(
+    fixture: &Value,
+    dir: &'d ByteBuffersDirectory,
+    codec: StoredFieldsCodec,
+) -> Shard<'d> {
     let mapping = Mapping::parse_with(
         fixture["mappings"].to_string().as_bytes(),
         ParseOptions {
@@ -137,7 +144,7 @@ fn shard_of<'d>(fixture: &Value, dir: &'d ByteBuffersDirectory) -> Shard<'d> {
         },
     )
     .expect("mapping");
-    let (writer, derived) = open_writer(dir, &mapping).expect("writer");
+    let (writer, derived) = open_writer_with_codec(dir, &mapping, codec).expect("writer");
     assert!(derived);
     let mut shard = Shard::new(dir, writer, mapping, 1, Box::new(|| 0))
         .expect("shard")
@@ -163,7 +170,9 @@ fn shard_of<'d>(fixture: &Value, dir: &'d ByteBuffersDirectory) -> Shard<'d> {
 fn a_knn_shard_stores_what_the_stock_plugin_stores_and_reads_vectors_back() {
     let fixture = fixture("knn-l2");
     let dir = ByteBuffersDirectory::new();
-    shard_of(&fixture, &dir).refresh().expect("refresh");
+    shard_of(&fixture, &dir, StoredFieldsCodec::Default)
+        .refresh()
+        .expect("refresh");
     let reader = DirectoryReader::open(&dir).expect("open");
     let segments = reader.segment_readers();
     assert_eq!(segments.len(), 1);
@@ -183,7 +192,7 @@ fn a_knn_shard_stores_what_the_stock_plugin_stores_and_reads_vectors_back() {
 fn an_update_and_a_realtime_get_read_the_new_vector_back() {
     let fixture = fixture("knn-l2");
     let dir = ByteBuffersDirectory::new();
-    let mut shard = shard_of(&fixture, &dir);
+    let mut shard = shard_of(&fixture, &dir, StoredFieldsCodec::Default);
     shard
         .index("1", br#"{"v":[9,8,7],"k":"c"}"#, false, &Expect::default())
         .expect("update");
@@ -281,4 +290,102 @@ fn a_nested_vector_is_masked_listed_and_read_back_from_its_child() {
     let (raw, read) = sources(segment, 5);
     assert_eq!(raw, r#"{"v":1,"items":[{"w":1}]}"#);
     assert_eq!(read, r#"{"v":[7.0,8.0],"items":[{"w":[2.0,2.0]}]}"#);
+}
+
+fn compressed_segment(
+    dir: &dyn Directory,
+    commit: &SegmentCommitInfo,
+    data_codec: &str,
+) -> SegmentInfo {
+    let name = &commit.segment_name;
+    let bytes = dir.open(&format!("{name}.si")).expect("segment info file");
+    let info = parse_for_commit(&bytes, commit).expect("segment info");
+    let file = format!("{name}.fdt");
+    let data = if info.is_compound_file {
+        lucene_index::compound_reader::CompoundReader::open(dir, name, &commit.segment_id)
+            .expect("compound")
+            .open(&file)
+    } else {
+        dir.open(&file)
+    }
+    .expect("stored fields data");
+    let mut header = SliceInput::new(&data[4..]);
+    assert_eq!(header.read_string().expect("data codec"), data_codec);
+    info
+}
+
+#[test]
+fn compressed_codecs_write_stock_names_and_read_back_stored_source() {
+    use lucene_codecs::codecs::{ZSTD_CODEC, ZSTD_NO_DICT_CODEC};
+    use lucene_codecs::stored_fields::{DATA_CODEC_ZSTD, DATA_CODEC_ZSTD_NO_DICT};
+    use oss_writer::index::knn::KNN_DELEGATE_CODEC_ATTRIBUTE;
+
+    let fixture = fixture("knn-l2");
+    for (codec, name, data_codec) in [
+        (
+            StoredFieldsCodec::BestCompression,
+            "Lucene104",
+            "Lucene90StoredFieldsHighData",
+        ),
+        (StoredFieldsCodec::Zstd, ZSTD_CODEC, DATA_CODEC_ZSTD),
+        (
+            StoredFieldsCodec::ZstdNoDict,
+            ZSTD_NO_DICT_CODEC,
+            DATA_CODEC_ZSTD_NO_DICT,
+        ),
+    ] {
+        let ordinary = ByteBuffersDirectory::new();
+        let previous = br#"{"k":"old"}"#;
+        let current = br#"{"k":"new"}"#;
+        for (selected, id, document) in [
+            (StoredFieldsCodec::Default, "old", previous.as_slice()),
+            (codec, "new", current.as_slice()),
+        ] {
+            let mapping =
+                Mapping::parse(br#"{"properties":{"k":{"type":"keyword"}}}"#).expect("mapping");
+            let (writer, derived) =
+                open_writer_with_codec(&ordinary, &mapping, selected).expect("writer");
+            assert!(!derived);
+            let mut shard =
+                Shard::new(&ordinary, writer, mapping, 1, Box::new(|| 0)).expect("shard");
+            shard
+                .index(id, document, false, &Expect::default())
+                .expect("index");
+            shard.refresh().expect("refresh");
+        }
+        let reader = DirectoryReader::open(&ordinary).expect("reader");
+        assert_eq!(reader.segment_infos.segments.len(), 2);
+        compressed_segment(&ordinary, &reader.segment_infos.segments[1], data_codec);
+        for ((info, segment), (expected_codec, expected_source)) in reader
+            .segment_infos
+            .segments
+            .iter()
+            .zip(reader.segment_readers())
+            .zip([
+                ("Lucene104", previous.as_slice()),
+                (name, current.as_slice()),
+            ])
+        {
+            assert_eq!(info.codec_name, expected_codec);
+            let (raw, source) = sources(segment, 0);
+            assert_eq!(raw.as_bytes(), expected_source);
+            assert_eq!(raw, source);
+        }
+
+        let dir = ByteBuffersDirectory::new();
+        shard_of(&fixture, &dir, codec).refresh().expect("refresh");
+        let infos = lucene_index::segment_infos::read_latest(&dir).expect("commit");
+        let si = &infos.segments[0];
+        assert_eq!(si.codec_name, KNN_CODEC);
+        let info = compressed_segment(&dir, si, data_codec);
+        assert!(
+            info.attributes
+                .iter()
+                .any(|(key, value)| key == KNN_DELEGATE_CODEC_ATTRIBUTE && value == name)
+        );
+        let reader = DirectoryReader::open(&dir).expect("reader");
+        let (raw, source) = sources(&reader.segment_readers()[0], 0);
+        assert_eq!(raw, STOCK_RAW[0]);
+        assert_eq!(source, REBUILT[0]);
+    }
 }

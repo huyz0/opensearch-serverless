@@ -1,5 +1,7 @@
 rust_path	kind	java_source	note
 src/lib.rs	new		crate root
+src/templates/simulation.rs	port	server/src/main/java/org/opensearch/action/admin/indices/template/post/TransportSimulateIndexTemplateAction.java@3.10.0	resolve template previews and overlapping index patterns
+src/templates/simulation/settings.rs	port	server/src/main/java/org/opensearch/common/settings/IndexScopedSettings.java@3.10.0	stock index settings used in template preview, with structured setting output
 src/route/mod.rs	new		routes a request to the shards it names
 src/route/resolve.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SearchIndexResolver.java@429b4cbc	resolveIndices without the digest-rollup pruning; the metadata plane is a trait so the resolution is tested without a store
 src/route/place.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/ops/RequestRouting.java@429b4cbc	place, afterForwardFailure and notHere with ForwardFailure, NotHereException and Placement folded in; the node (hints, heads, reconciler, signals) is a trait
@@ -26,13 +28,14 @@ src/indices/settings_update.rs	port	serverless/shell/src/main/java/org/opensearc
 src/indices/mapping_update.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/MappingUpdateHandler.java@429b4cbc	the mapping update decisions that need no node: the body requirement, the merge over the stored mapping, unchanged, and the status of each refusal; the route, index check, swap loop and reply are separate pieces
 src/indices/time_value.rs	port	libs/common/src/main/java/org/opensearch/common/unit/TimeValue.java	parse and the human-readable form of a time value, as a rollover condition reads one
 src/indices/rollover.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/RolloverHandler.java@429b4cbc	the rollover decisions that need no node: body and conditions, the next name, the target checks and whether the conditions say to roll; the reads, count, create, alias swap and reply are separate pieces
-src/indices/admin.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java@429b4cbc	the index route decisions that need no node: reserved and backing names, the GET view, the delete refusals and their words, the acknowledgement bodies and a failed alias after a create; the routes, reads, create, delete and descriptor rendering are separate pieces
+src/indices/admin.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java@429b4cbc	the index route decisions that need no node: reserved and backing names, the GET view, the delete refusals and their words, and a failed alias after a create; stock CreateIndexResponse and AcknowledgedResponse define the two acknowledgement bodies; the routes, reads, create, delete and descriptor rendering are separate pieces
 src/cat/mod.rs	new		the cat and list tables
 src/cat/table.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/restcore/CatTable.java@429b4cbc	text and JSON drawing, the h and s refusals; the channel send is the edge's
 src/cat/count.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestCountAction.java	the _cat/count row
 src/cat/health.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterHealthHandler.java@429b4cbc	the _cat/health row
 src/cat/indices.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ListIndicesHandler.java@429b4cbc	the index row, paging decisions and refusals; the walk and reads are the node assembly's
 src/cat/shards.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestShardsAction.java@3.10.0	the shard row, its column names and aliases; index, shard, prirep, state and store only (no replica, no doc count)
+src/cat/shards/paging.rs	port	server/src/main/java/org/opensearch/action/pagination/ShardPaginationStrategy.java@3.10.0	display limits and continuation after a logical shard
 src/cat/token.rs	new		url-safe base64 without padding for the next_token
 src/cluster/settings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterSettingsHandler.java@429b4cbc	the cluster settings decisions that need no node: body shapes, transient and list refusals, the checks of the named settings in the handler's order, and the read and update bodies; the route, register read and write, plugin check and apply are separate pieces
 src/search_nested.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalTopHits.java@3.10.0	a bucket's top_hits merged across the shards that hold the bucket, and its page written from the shards that ranked it
@@ -77,3 +80,17 @@ src/security/authz/tenants.rs	new		the tenants a role set may use and whether ea
 src/security/authz/permission.rs	new		a stored index permission read into the dls, hidden and masked fields the node enforces
 src/search_envelope.rs	new		the body of a search response, its took, _shards, hits and aggregations
 src/search_fuse.rs	new		the hybrid search fusion across shards, split from search.rs
+src/indices/byte_value.rs	new		parse and print a byte size as a rollover size condition reads one (docs/specs/rollover-size)
+src/security/stored_config.rs	new		the editable securityconfig stored as one document: domain switches the node applies, validated as the plugin validates it
+src/security/stored_audit.rs	new		the editable audit and compliance configuration stored as one document, answered in the recorded shape
+src/security/authz/fields.rs	new		what several permissions show of an index's fields together: the include and hiding lists of one read
+src/security/tokens.rs	new		API token documents, one per token in the settings set
+src/security/tokens/permissions.rs	new		an API token's stock permission lists, read into its role
+src/security/stored_kerberos.rs	new		a stored Kerberos domain's own fields
+src/security/source.rs	new		users looked up by name from a moved set instead of held in the snapshot (ADR 0190)
+src/security/tenant_held.rs	new		whether a caller holds one named tenant, checked by name without listing (ADR 0190)
+src/security/substitute.rs	new		DLS query variable substitution
+src/security/authz/held.rs	new		the roles a user holds, one possibly inline
+src/security/role_within.rs	new		whether a creator's grants cover a role
+tests/it/security_inline_role.rs	new		inline roles and role coverage
+src/security/compliance.rs	new		the compliance configuration compiled once a load: watched reads and writes, ignore lists, switches; refuses regex patterns and write diffs

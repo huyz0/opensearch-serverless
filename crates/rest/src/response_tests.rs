@@ -104,6 +104,27 @@ fn head_responses_keep_the_length_and_drop_the_body() {
 }
 
 #[test]
+fn a_head_with_unknown_length_omits_framing_headers() {
+    let text = with(256, true, |r| {
+        r.send_head(200, JSON).expect("sends");
+        assert!(r.is_finished());
+    });
+    assert_eq!(
+        text,
+        "HTTP/1.1 200 OK\r\nx-opaque-id: op-1\r\ncontent-type: application/json; charset=UTF-8\r\nconnection: close\r\n\r\n"
+    );
+}
+
+#[test]
+fn a_non_head_response_cannot_use_the_unknown_length_head_path() {
+    let text = with(256, false, |r| {
+        assert!(r.send_head(200, JSON).is_err());
+        assert!(!r.is_started());
+    });
+    assert!(text.is_empty());
+}
+
+#[test]
 fn a_known_length_is_enforced_both_ways() {
     with(256, false, |r| {
         let mut w = r.start(200, None, Length::Known(3), &[]).expect("starts");

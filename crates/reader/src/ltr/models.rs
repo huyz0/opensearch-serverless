@@ -7,6 +7,9 @@ use std::sync::{Arc, RwLock};
 
 use super::Evaluator;
 
+/// A node's accounting guard released when the last resolved reference drops.
+pub type Charge = Box<dyn fmt::Debug + Send + Sync>;
+
 /// One feature of a model's feature set.
 #[derive(Debug)]
 pub struct Feature {
@@ -25,6 +28,54 @@ pub struct Resolved {
     pub evaluator: Evaluator,
     /// The features, in the order the model reads them.
     pub features: Vec<Feature>,
+    normalizers: Vec<FeatureNormalization>,
+    _held: Option<Charge>,
+}
+
+/// A stock feature transform, applied to one ordinal of a model's input.
+#[derive(Clone, Copy, Debug)]
+pub struct FeatureNormalization {
+    /// The position of the feature in the model's feature set.
+    pub ordinal: usize,
+    /// The minimum or mean to subtract.
+    pub offset: f32,
+    /// The range or standard deviation to divide by.
+    pub divisor: f32,
+}
+
+impl Resolved {
+    /// A model and its ordered features, optionally charged to a node pool.
+    pub fn new(evaluator: Evaluator, features: Vec<Feature>, held: Option<Charge>) -> Self {
+        Self {
+            evaluator,
+            features,
+            // ALLOC: empty until a stored model supplies transforms.
+            normalizers: Vec::new(),
+            _held: held,
+        }
+    }
+
+    /// Keeps the checked feature transforms under this model's retained charge.
+    #[must_use]
+    pub fn with_normalizers(mut self, normalizers: Vec<FeatureNormalization>) -> Self {
+        self.normalizers = normalizers;
+        self
+    }
+
+    /// Normalizes the scratch row in place, leaving the raw logging vector separate.
+    pub(crate) fn rescore(&self, vector: &mut [f32]) -> f32 {
+        for normalizer in &self.normalizers {
+            if let Some(value) = vector.get_mut(normalizer.ordinal) {
+                let raw = if value.is_nan() && self.evaluator.rescore_missing_as_zero() {
+                    0.0
+                } else {
+                    *value
+                };
+                *value = (raw - normalizer.offset) / normalizer.divisor;
+            }
+        }
+        self.evaluator.rescore(vector)
+    }
 }
 
 /// A stored feature set: what a log reads when it names no model.
@@ -32,6 +83,17 @@ pub struct Resolved {
 pub struct FeatureSet {
     /// The features, in the set's order.
     pub features: Vec<Feature>,
+    _held: Option<Charge>,
+}
+
+impl FeatureSet {
+    /// A feature set, optionally charged to a node pool.
+    pub fn new(features: Vec<Feature>, held: Option<Charge>) -> Self {
+        Self {
+            features,
+            _held: held,
+        }
+    }
 }
 
 /// Why a model could not be resolved.
@@ -70,6 +132,12 @@ pub trait Models: Send + Sync {
     fn feature_set(&self, store: Option<&str>, name: &str)
     -> Result<Arc<FeatureSet>, ResolveError>;
 
+    /// Reserves temporary query memory through the node's request pool.
+    /// Test and library resolvers can leave their own allocations unmetered.
+    fn reserve_query(&self, _bytes: usize) -> Result<Option<Charge>, ResolveError> {
+        Ok(None)
+    }
+
     /// The most hits an `sltr` rescore scores (`serverless.ltr.max_window`).
     fn max_window(&self) -> usize;
 }
@@ -105,6 +173,35 @@ pub fn installed() -> Option<Arc<dyn Models>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalization_respects_each_models_missing_input_policy() {
+        let names = ["tag".to_owned()];
+        let normalizer = FeatureNormalization {
+            ordinal: 0,
+            offset: 4.0,
+            divisor: 2.0,
+        };
+        let linear = Evaluator::parse("model/linear", r#"{"tag":3}"#, &names).unwrap();
+        let linear = Resolved::new(linear, Vec::new(), None).with_normalizers(vec![normalizer]);
+        assert_eq!(linear.rescore(&mut [2.0]), -3.0);
+        assert_eq!(linear.rescore(&mut [f32::NAN]), -6.0);
+
+        let tree = r#"{"nodeid":0,"depth":0,"split":"tag","split_condition":0,"yes":1,"no":2,
+                        "missing":2,"children":[{"nodeid":1,"leaf":7},{"nodeid":2,"leaf":3}]}"#;
+        let sparse = Evaluator::parse("model/xgboost+json", &format!("[{tree}]"), &names).unwrap();
+        let sparse = Resolved::new(sparse, Vec::new(), None).with_normalizers(vec![normalizer]);
+        assert_eq!(sparse.rescore(&mut [2.0]), 7.0);
+        assert_eq!(sparse.rescore(&mut [f32::NAN]), 3.0);
+        let dense = Evaluator::parse(
+            "model/xgboost+json",
+            &format!(r#"{{"splits":[{tree}],"missing_as_zero":true}}"#),
+            &names,
+        )
+        .unwrap();
+        let dense = Resolved::new(dense, Vec::new(), None).with_normalizers(vec![normalizer]);
+        assert_eq!(dense.rescore(&mut [f32::NAN]), 7.0);
+    }
 
     struct Fixed(usize);
 

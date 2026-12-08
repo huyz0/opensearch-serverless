@@ -77,61 +77,85 @@ fn table() -> Vec<(&'static [Method], &'static str, Handler)> {
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<LtrService>) -> Result<Router, RouteError> {
-    let mut router = router;
-    for root in ["/_ltr", "/_plugins/_ltr"] {
-        for (methods, tail, handler) in table() {
-            let paths = if tail.is_empty() {
-                // The store routes: `/_ltr` and `/_ltr/{store}`.
-                vec![root.to_owned(), format!("{root}/{{store}}")]
-            } else {
-                vec![format!("{root}{tail}"), format!("{root}/{{store}}{tail}")]
-            };
-            for path in paths {
-                // The router keeps its patterns for the life of the process: a
-                // handful of startup strings, leaked once.
-                let path: &'static str = Box::leak(path.into_boxed_str());
-                for &method in methods {
-                    let service = Arc::clone(service);
-                    router = router.route(
-                        method,
-                        path,
-                        PARAMS,
-                        move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
-                    )?;
+    router.mount_for("ltr", |mut router| {
+        for root in ["/_ltr", "/_plugins/_ltr"] {
+            for (methods, tail, handler) in table() {
+                let paths = if tail.is_empty() {
+                    // The store routes: `/_ltr` and `/_ltr/{store}`.
+                    vec![root.to_owned(), format!("{root}/{{store}}")]
+                } else {
+                    vec![format!("{root}{tail}"), format!("{root}/{{store}}{tail}")]
+                };
+                for path in paths {
+                    // The router keeps its patterns for the life of the process: a
+                    // handful of startup strings, leaked once.
+                    let path: &'static str = Box::leak(path.into_boxed_str());
+                    for &method in methods {
+                        let service = Arc::clone(service);
+                        router = router.route(
+                            method,
+                            path,
+                            PARAMS,
+                            move |q: &mut Request<'_>, r: &mut Response<'_>| {
+                                handler(&service, q, r)
+                            },
+                        )?;
+                    }
                 }
             }
         }
-    }
-    for root in ["/_ltr", "/_plugins/_ltr"] {
-        for tail in [
-            "/_featureset/{name}/_addfeatures/{query}",
-            "/{store}/_featureset/{name}/_addfeatures/{query}",
-        ] {
-            // ALLOC: the router keeps its patterns for the life of the process.
-            let path: &'static str = Box::leak(format!("{root}{tail}").into_boxed_str());
-            let service = Arc::clone(service);
-            router = router.route(
-                Method::Post,
-                path,
-                super::add_stored::PARAMS,
-                move |q: &mut Request<'_>, r: &mut Response<'_>| {
-                    LtrService::add_stored_features(&service, q, r)
-                },
-            )?;
+        for root in ["/_ltr", "/_plugins/_ltr"] {
+            for tail in [
+                "/_featureset/{name}/_addfeatures/{query}",
+                "/{store}/_featureset/{name}/_addfeatures/{query}",
+            ] {
+                // ALLOC: the router keeps its patterns for the life of the process.
+                let path: &'static str = Box::leak(format!("{root}{tail}").into_boxed_str());
+                let service = Arc::clone(service);
+                router = router.route(
+                    Method::Post,
+                    path,
+                    super::add_stored::PARAMS,
+                    move |q: &mut Request<'_>, r: &mut Response<'_>| {
+                        LtrService::add_stored_features(&service, q, r)
+                    },
+                )?;
+            }
         }
-    }
-    for root in ["/_ltr", "/_plugins/_ltr"] {
-        for tail in ["/_stats", "/_stats/{stat}"] {
-            // ALLOC: the router keeps its patterns for the life of the process.
-            let path: &'static str = Box::leak(format!("{root}{tail}").into_boxed_str());
+        for root in ["/_ltr", "/_plugins/_ltr"] {
+            for tail in ["/_stats", "/_stats/{stat}"] {
+                // ALLOC: the router keeps its patterns for the life of the process.
+                let path: &'static str = Box::leak(format!("{root}{tail}").into_boxed_str());
+                let service = Arc::clone(service);
+                router = router.route(
+                    Method::Get,
+                    path,
+                    PARAMS,
+                    move |q: &mut Request<'_>, r: &mut Response<'_>| {
+                        LtrService::stats(&service, q, r)
+                    },
+                )?;
+            }
+        }
+        router = router.route(Method::Get, "/_ltr/_cachestats", PARAMS, {
+            let service = Arc::clone(service);
+            move |q: &mut Request<'_>, r: &mut Response<'_>| service.cache_stats(q, r)
+        })?;
+        // The stock plugin's stats: `/_plugins/_ltr[/{node}]/stats[/{stat}]`.
+        for path in [
+            "/_plugins/_ltr/stats",
+            "/_plugins/_ltr/stats/{stat}",
+            "/_plugins/_ltr/{node}/stats",
+            "/_plugins/_ltr/{node}/stats/{stat}",
+        ] {
             let service = Arc::clone(service);
             router = router.route(
                 Method::Get,
                 path,
                 PARAMS,
-                move |q: &mut Request<'_>, r: &mut Response<'_>| LtrService::stats(&service, q, r),
+                move |q: &mut Request<'_>, r: &mut Response<'_>| service.plugin_stats(q, r),
             )?;
         }
-    }
-    Ok(router)
+        Ok(router)
+    })
 }

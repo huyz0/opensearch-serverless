@@ -1,10 +1,23 @@
 # oss-reader
 
+Document `_explain` rejects vector queries reached by its prepared-query visitor
+before opening a shard, vector warming or ANN preparation. Direct reader callers
+run the same check before preparing their already-open shard. It already refuses these explanations;
+the earlier check can take precedence over shard lookup and vector mapping/effort errors. The
+separate supported `_search` explanation behavior is unchanged. See the
+[preflight contract](../../docs/specs/knn-explain-preflight/SPEC.md).
+
 Vector-query preflight also visits inline radial queries in k-NN filters,
 boosting, function filters and joins before query-triggered vector warming. A
 top-k placement without a prepared result is refused at that boundary.
 The walk does not widen execution support or change vector effort defaults.
 See [the validation contract](../../docs/specs/knn-control-validation/SPEC.md).
+
+An explicit Lucene HNSW `ef_search` above `k` widens the candidate search
+while preserving the hit count or nested parent count. Search admission
+reserves the wider graph's scratch space and the retained child hits from
+expanded nested queries.
+[Search effort contract](../../docs/specs/knn-lucene-search-effort/SPEC.md)
 
 The search role. Serves queries from immutable published segment blobs plus the tail records a writer pushed to it. Never writes to the object store.
 
@@ -20,6 +33,9 @@ Opening published commits, the page cache over ranged segment reads, tail-record
 `open_frozen_shard(store, cache, base, index, view, shard)` opens the commit a point in time froze of a shard (`ShardFiles::open_frozen`: one GET, the commit register never read). Contract: [docs/specs/reader-frozen-view/SPEC.md](../../docs/specs/reader-frozen-view/SPEC.md).
 
 `dsl::source::tokenizer` and `dsl::Recorder` read a body a chunk at a time; `SearchSource::parse` gives the request; `search::search` runs it over an `OpenShard`; `response::write_response` writes it as hits are fetched (the hits of every `top_hits` announced with them, one fetch round), then the aggregations; `aggs::metric::partial::reduce` reduces their shard results. Contract: [docs/specs/reader-search/SPEC.md](../../docs/specs/reader-search/SPEC.md).
+
+LTR accepts stock XGBoost tree dumps and the existing saved-model JSON format.
+See the [stock model contract](../../docs/specs/ltr-stock-xgboost/SPEC.md).
 
 `overlay::Overlay::build` makes one in-memory segment from the writes a writer pushed above a commit's checkpoint (latest version of each id, the ids it replaces or deletes), and `overlay::estimate_bytes` bounds its heap for the pool charge ([ADR 0018](../../docs/adr/0018-tail-overlay-in-the-reader.md)). Contract: [docs/specs/reader-overlay-segment/SPEC.md](../../docs/specs/reader-overlay-segment/SPEC.md).
 

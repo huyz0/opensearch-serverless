@@ -7,13 +7,10 @@
 //! builder takes each node's answer from [`KnnResults`] by the node's identity.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use lucene_search::Clause;
-use lucene_search::extended_query::{DocAndScoreQuery, DocumentClause, ExtendedQuery};
-use lucene_search::knn_search::{
-    KnnLeafKind, KnnLeafQuery, knn_top_hits_nested, knn_top_hits_with,
-};
+use lucene_search::extended_query::{DocAndScoreQuery, ExtendedQuery};
+use lucene_search::knn_search::{knn_top_hits_nested, knn_top_hits_with};
 use lucene_search::multi_segment::OpenSegment;
 
 use crate::dsl::Query;
@@ -21,17 +18,26 @@ use crate::dsl::queries::More;
 use crate::dsl::queries::knn::{Knn, MethodParameters, Mode};
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build};
-use crate::mapping::{Engine, KnnField, Space};
+use crate::mapping::{Engine, KnnField};
 use model::{check_model_method, check_model_query, model_field};
 
 mod byte;
+mod effort;
+mod exact;
 pub mod explain;
+pub(crate) use effort::reserved as effort_bytes;
+pub use effort::{SearchEffort, index_effort, needs_index_effort};
 mod model;
 pub mod models;
 mod nested;
+mod radial;
+pub(crate) use radial::radial;
+use radial::threshold;
 pub mod sample;
 pub mod stats;
 mod traversal;
+pub use traversal::native_ann_bytes;
+pub(crate) use traversal::reaches_vector;
 
 /// The answer of each `knn` node of a query.
 #[derive(Default)]
@@ -44,6 +50,8 @@ pub struct KnnResults {
     /// The matches of each `percolate` node whose stored query the
     /// highlighter cannot read, with what it is.
     unhighlightable: HashMap<usize, (Vec<i32>, &'static str)>,
+    /// Keep admitted vector pages through query execution, including inline clauses.
+    _residency: Option<effort::Residency>,
 }
 
 impl KnnResults {
@@ -159,7 +167,7 @@ fn scopes(query: &Query) -> HashMap<usize, String> {
 /// Whether `query` holds a `knn` query of either mode where a search reaches
 /// one: the places [`nodes`] looks. A search with one reads vectors, so the
 /// vector files are brought in before it starts.
-fn any(query: &Query) -> bool {
+pub fn any(query: &Query) -> bool {
     let mut found = false;
     visit(query, None, &mut |_, _| found = true);
     found
@@ -192,7 +200,8 @@ fn nothing(bases: &[i32]) -> Clause {
 
 /// Checks `knn` against the mapping, as the plugin's `KNNQueryBuilder.doToQuery`.
 fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnField, Failure> {
-    let field = match cx.mapping.get(&knn.field).and_then(|f| f.knn) {
+    let field_name = cx.mapping.alias_target(&knn.field).unwrap_or(&knn.field);
+    let field = match cx.mapping.get(field_name).and_then(|f| f.knn) {
         Some(field) => field,
         // ALLOC: error path; one message.
         None => {
@@ -202,7 +211,7 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
             )));
         }
     };
-    let (field, nlist) = match cx.mapping.model_of(&knn.field) {
+    let (field, nlist) = match cx.mapping.model_of(field_name) {
         Some(id) => {
             let (field, nlist) = model_field(id)?;
             check_model_query(knn)?;
@@ -210,24 +219,37 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
         }
         None => (field, None),
     };
+    exact::check_storage(knn, field)?;
+    traversal::check_extended(knn, scope, cx, field.engine)?;
     let dimension = field.dimension;
-    if usize::try_from(dimension).ok() != Some(knn.vector.len()) {
+    // A binary field's dimension counts bits; each component of its vectors is eight.
+    let width = if field.binary { 8 } else { 1 };
+    let given = knn.vector.len().saturating_mul(width);
+    if usize::try_from(dimension).ok() != Some(given) {
         // ALLOC: error path; one message.
         return Err(illegal(format!(
-            "Query vector has invalid dimension: {}. Dimension should be: {dimension}",
-            knn.vector.len()
+            "Query vector has invalid dimension: {given}. Dimension should be: {dimension}"
         )));
     }
     if field.byte {
-        byte::check_query(knn)?;
+        byte::check_query(knn, field.binary)?;
     }
-    if knn.script_space.is_some_and(|space| space != field.space) {
+    if field.binary && !matches!(knn.mode, Mode::TopK(_)) {
         // ALLOC: error path; one message.
-        return Err(illegal(format!(
-            "[script_score] the [knn_score] script's [space_type] is not the space of [{}], which is [{}]",
-            knn.field,
-            field.space.name()
-        )));
+        return Err(Failure::plain(
+            "unsupported_operation_exception",
+            format!(
+                "Radial search is not supported for this configuration: engine={}, \
+                 data_type=BINARY, method=hnsw, compression=1x",
+                field.engine.name()
+            ),
+        ));
+    }
+    if field.half_float && knn.vector.iter().any(|c| c.abs() > 65504.0) {
+        let message = "[data_type] field was set as [half_float] in index mapping. But, KNN \
+                       vector values are not within in the FP16 range [-65504, 65504]";
+        // ALLOC: error path; one message.
+        return Err(illegal(message.to_owned()));
     }
     if let Some(method) = &knn.method_parameters {
         match nlist {
@@ -238,7 +260,7 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
     // `expand_nested_docs` is the nested form of the query: a nested field
     // searched inside the `nested` query that parents it.
     if knn.expand_nested_docs
-        && !(scope.is_some() && cx.mapping.nested_parent(&knn.field).is_some())
+        && !(scope.is_some() && cx.mapping.nested_parent(field_name).is_some())
     {
         return Err(illegal(
             // ALLOC: error path; one message.
@@ -302,12 +324,39 @@ pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
     )>,
     Failure,
 > {
+    prepare_at_effort(
+        shard,
+        query,
+        cx,
+        named_scores,
+        index_effort(&shard.meta.settings).into(),
+    )
+}
+
+pub(crate) fn prepare_at_effort<'s, S: oss_blob::BlobStore + 'static>(
+    shard: &'s crate::OpenShard<S>,
+    query: Option<&Query>,
+    cx: &QueryContext<'_>,
+    named_scores: bool,
+    index_effort: SearchEffort,
+) -> Result<
+    Option<(
+        KnnResults,
+        Option<lucene_search::directory_reader::OpenedSegments<'s>>,
+    )>,
+    Failure,
+> {
     let nodes = query.map(self::nodes).unwrap_or_default();
     let scopes = query.map(self::scopes).unwrap_or_default();
     if let Some(query) = query {
         traversal::validate(query, cx)?;
     }
-    if query.is_some_and(any) {
+    traversal::require_disk_staging(&nodes, cx.mapping, shard.directory.cache())?;
+    let residency = query
+        .map(|query| effort::hold(query, &nodes, shard, index_effort))
+        .transpose()?
+        .flatten();
+    if residency.is_none() && query.is_some_and(|q| traversal::uses_legacy_warm(q, cx)) {
         crate::vector_warm::warm(shard);
     }
     let percolates = query
@@ -329,7 +378,8 @@ pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
         segments.open_points().map_err(engine)?;
     }
     let open = segments.as_open_segments();
-    let mut results = run(&nodes, &open, cx, scopes)?;
+    let mut results = run_with_index_effort(&nodes, &open, cx, scopes, index_effort)?;
+    results._residency = residency;
     crate::percolate::run(shard, &open, &percolates, cx, &mut results)?;
     drop(open);
     Ok(Some((results, Some(segments))))
@@ -342,6 +392,16 @@ pub fn run(
     segments: &[OpenSegment<'_>],
     cx: &QueryContext<'_>,
     scopes: HashMap<usize, String>,
+) -> Result<KnnResults, Failure> {
+    run_with_index_effort(nodes, segments, cx, scopes, None.into())
+}
+
+fn run_with_index_effort(
+    nodes: &[&Knn],
+    segments: &[OpenSegment<'_>],
+    cx: &QueryContext<'_>,
+    scopes: HashMap<usize, String>,
+    index_effort: SearchEffort,
 ) -> Result<KnnResults, Failure> {
     let mut results = KnnResults {
         scopes,
@@ -359,8 +419,9 @@ pub fn run(
             continue;
         }
         let scope = results.scopes.get(&addr).map(String::as_str);
-        check(knn, cx, scope)?;
-        stats::record(knn.filter.is_some());
+        let field = check(knn, cx, scope)?;
+        let candidates = effort::candidates(knn, k, field, index_effort);
+        stats::record(knn.mode, knn.filter.is_some());
         let target = byte::target_of(knn, cx);
         // A nested field inside the `nested` query that parents it ranks the
         // best child of each parent.
@@ -377,7 +438,7 @@ pub fn run(
                     &knn.field,
                     &target,
                     k,
-                    k,
+                    candidates,
                     filter.as_ref(),
                     parents.producer(),
                     knn.expand_nested_docs,
@@ -401,7 +462,7 @@ pub fn run(
                     &knn.field,
                     &target,
                     k,
-                    k,
+                    candidates,
                     filter.as_ref(),
                     nprobes,
                 )
@@ -434,61 +495,3 @@ mod stats_tests;
 mod tests;
 #[cfg(test)]
 mod unmapped_tests;
-
-/// The score a document must reach for `mode` in `space`, as the plugin
-/// translates a distance to the space's Lucene score.
-fn threshold(mode: Mode, space: Space) -> Result<f32, Failure> {
-    let name = space.name();
-    match (mode, space) {
-        (Mode::MinScore(score), Space::L2 | Space::CosineSimil) if score > 1.0 => Err(illegal(
-            format!("[knn] requires score to be in the range [0, 1] for space type: {name}"),
-        )),
-        (Mode::MinScore(score), _) => Ok(score),
-        (Mode::MaxDistance(d), Space::L2 | Space::CosineSimil) if d < 0.0 => Err(illegal(format!(
-            "[knn] requires distance to be non-negative for space type: {name}"
-        ))),
-        (Mode::MaxDistance(d), Space::L2) => Ok(1.0 / (1.0 + d)),
-        (Mode::MaxDistance(d), Space::CosineSimil) => Ok((2.0 - d) / 2.0),
-        // The distance is the inner product itself, as the space scores it:
-        // one plus a positive product, one over one minus a negative one.
-        (Mode::MaxDistance(d), Space::InnerProduct) if d >= 0.0 => Ok(d + 1.0),
-        (Mode::MaxDistance(d), Space::InnerProduct) => Ok(1.0 / (1.0 - d)),
-        (Mode::TopK(_), _) => Err(illegal("[knn] a top-k query has no threshold".to_owned())),
-    }
-}
-
-/// A `knn` query of `min_score` or `max_distance`: every document scoring at
-/// least the threshold, found segment by segment, `filter` applied while the
-/// graph is walked.
-pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
-    // `context.fieldMapper` is read before `ignore_unmapped`.
-    cx.field(&knn.field)?;
-    if ignored(knn, cx) {
-        return Ok(nothing(&[]));
-    }
-    let scope = cx.knn.and_then(|r| r.scope(knn));
-    let field = check(knn, cx, scope)?;
-    let min_score = threshold(knn.mode, field.space)?;
-    stats::record(knn.filter.is_some());
-    let leaf = KnnLeafQuery::new(
-        knn.field.clone(),
-        byte::target_of(knn, cx),
-        KnnLeafKind::Radial { min_score },
-    )
-    .map_err(engine)?;
-    // ALLOC: one key a radial query, from the field and the vector.
-    let key = format!("knn:{}:{:?}:{:?}", knn.field, knn.mode, knn.vector);
-    // ALLOC: one box a radial query.
-    let mut clause = DocumentClause::new(key, Arc::new(leaf));
-    if let Some(filter) = &knn.filter {
-        let filter = build(filter, cx)?;
-        clause = clause.with_filter(
-            match scope.filter(|_| cx.mapping.nested_parent(&knn.field).is_some()) {
-                Some(path) => nested::Parents::of(cx.mapping, path).children_of(filter),
-                None => filter,
-            },
-        );
-    }
-    // ALLOC: one box a radial query.
-    Ok(Clause::Extended(Box::new(ExtendedQuery::Document(clause))))
-}

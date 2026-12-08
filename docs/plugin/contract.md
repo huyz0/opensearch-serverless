@@ -13,24 +13,31 @@ A manifest names each point it serves with the version the host serves. A call c
 `max_in` bytes in and returns at most `max_out` bytes; a route may lower them with `max_in` and
 `max_out` in the manifest.
 
-| point | version | tiers | max_in | max_out |
-|---|---|---|---|---|
-| `rest` | 1 | native, wasm, grpc | 1048576 | 4194304 |
-| `lifecycle` | 1 | native, wasm, grpc | 16384 | 0 |
-| `analyzer` | 1 | native, wasm | 1048576 | 4194304 |
-| `ingest` | 1 | native, wasm, grpc | 4194304 | 4194304 |
-| `query` | 1 | native, wasm, grpc | 65536 | 262144 |
-| `pipeline_agg` | 1 | native, wasm, grpc | 4194304 | 4194304 |
-| `script` | 1 | native, wasm | 1048576 | 1048576 |
-| `agg` | 1 | native | 4194304 | 4194304 |
-| `job_run` | 1 | native | 4096 | 0 |
-| `membership` | 1 | native, grpc | 4096 | 1048576 |
+| point | version | manifest tiers | max_in | max_out | activation |
+|---|---|---|---|---|---|
+| `rest` | 1 | native, wasm, grpc | 1048576 | 4194304 | registry |
+| `lifecycle` | 1 | native, wasm, grpc | 16384 | 0 | registry |
+| `analyzer` | 1 | native, wasm | 1048576 | 4194304 | pinned_wasm |
+| `ingest` | 1 | native, wasm, grpc | 4194304 | 4194304 | reserved |
+| `query` | 1 | native, wasm, grpc | 65536 | 262144 | reserved |
+| `pipeline_agg` | 1 | native, wasm, grpc | 4194304 | 4194304 | reserved |
+| `script` | 1 | native, wasm | 1048576 | 1048576 | reserved |
+| `agg` | 1 | native | 4194304 | 4194304 | reserved |
+| `job_run` | 1 | native | 4096 | 0 | registry |
+| `membership` | 1 | native, grpc | 4096 | 1048576 | registry |
 
-Not served yet, by decision (two independent reviews, 2026-12-04): `ingest` has a catalogue row but no
-caller, and is wired only when a named consumer exists, as a call over a block of documents (at most
-1,000 and 4 MiB) with a result for each, never one call a document; `job_run` is native only, since
-a gRPC plugin has no host call to register a job with, and a gRPC plugin that needs a schedule runs
-its own and calls the node's public API.
+For a `registry` point, the host calls the plugin when its route, subscription, job or provider is
+configured and triggered. `pinned_wasm` requires an index pin and uses the analyzer module path.
+`reserved` entries pass manifest validation for the listed tiers but have no dispatcher.
+`ingest` requires a named consumer before activation and will operate on document batches of up to
+1,000 documents and 4 MiB, with a result for each document. A gRPC process that needs a schedule
+runs its own and calls the node's public API.
+
+For each ready policy plugin, `GET /_plugins/_serverless/plugins` reports its declared `points`
+with their version and activation, and its granted `capabilities` with an `implemented` boolean.
+The boolean reports whether the host implements the grant for that plugin's tier. Per-call
+authorization and budgets still apply. The production host reports `identity`, host-call `log`
+and host-call `metrics` as unavailable. WASM's `oss.log` import is separate.
 
 ## Status codes
 

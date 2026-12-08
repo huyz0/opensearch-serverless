@@ -27,6 +27,10 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, w
 use crate::route_util::{flag, refuse as error, send_table};
 use crate::time_value::time_millis;
 
+#[path = "health_route/params.rs"]
+mod params;
+use params::{CAT_PARAMS, CLUSTER_PARAMS};
+
 /// How long a health wait lasts when the caller does not say.
 const DEFAULT_TIMEOUT_MILLIS: u64 = 30_000;
 
@@ -36,43 +40,8 @@ const POLL: Duration = Duration::from_millis(200);
 /// The most bytes a descriptor read holds.
 const DESCRIPTOR_BUFFER: usize = 1 << 20;
 
-/// What a health request takes: the waits, the level, the cat table's options
-/// and the hints the shell reads and ignores.
-const PARAMS: &[&str] = &[
-    "wait_for_status",
-    "wait_for_nodes",
-    "wait_for_active_shards",
-    "wait_for_events",
-    "wait_for_no_relocating_shards",
-    "wait_for_no_initializing_shards",
-    "level",
-    "timeout",
-    "local",
-    "master_timeout",
-    "cluster_manager_timeout",
-    "expand_wildcards",
-    "awareness_attribute",
-    "ensure_node_weighed_in",
-    "ts",
-    "time",
-    "help",
-    "format",
-    "v",
-    "h",
-    "s",
-];
-
-/// What a health answer is made from.
-pub trait HealthSource: Send + Sync {
-    /// The live nodes, or nothing when the control plane cannot be read.
-    fn nodes(&self) -> Option<usize>;
-
-    /// What the heads of `name` say.
-    fn index(&self, name: &str) -> IndexInput;
-
-    /// The live nodes' leases, or nothing when the control plane cannot be read.
-    fn members(&self) -> Option<Vec<oss_format::NodeLease>>;
-}
+mod source;
+pub use source::{HealthSource, LiveMembers};
 
 /// A [`HealthSource`] over the stores: the node count from the membership's
 /// last refresh (no request), each index from its descriptor and one head
@@ -107,13 +76,7 @@ impl StoreHealth {
 impl HealthSource for StoreHealth {
     fn nodes(&self) -> Option<usize> {
         let now = self.clock.now_millis();
-        Some(
-            self.membership
-                .current()
-                .iter()
-                .filter(|lease| !lease.is_expired_at(now))
-                .count(),
-        )
+        Some(self.membership.live_count_at(now))
     }
 
     fn members(&self) -> Option<Vec<oss_format::NodeLease>> {
@@ -127,6 +90,18 @@ impl HealthSource for StoreHealth {
                 // ALLOC: one lease a live node, bounded by the cluster's nodes.
                 .collect(),
         )
+    }
+
+    fn visit_members(&self, read: &mut dyn FnMut(LiveMembers<'_>)) -> bool {
+        let now = self.clock.now_millis();
+        self.membership.with_current(|observed, local| {
+            read(LiveMembers {
+                observed: &observed,
+                local,
+                now: Some(now),
+            });
+        });
+        true
     }
 
     fn index(&self, name: &str) -> IndexInput {
@@ -198,6 +173,22 @@ impl HealthService {
             // ALLOC: the name, once a node.
             cluster: cluster.to_owned(),
         }
+    }
+
+    /// The health of the whole cluster, as `GET /_cluster/health` answers it
+    /// with no index: no store request, the node count from the membership.
+    pub(crate) fn cluster_body(&self) -> Option<serde_json::Value> {
+        let ask = Ask {
+            indices: Vec::new(),
+            wait_for_status: None,
+            wait_for_nodes: None,
+            per_shard: false,
+        };
+        let health = self.compute(&ask);
+        // ALLOC: the body, a few hundred bytes with no index.
+        let mut out = Vec::new();
+        self.render(&mut out, &health, &ask, true).ok()?;
+        serde_json::from_slice(&out).ok()
     }
 
     fn compute(&self, ask: &Ask) -> Health {
@@ -445,7 +436,7 @@ pub fn routes(router: Router, service: Arc<HealthService>) -> Result<Router, Rou
         router = router.route(
             Method::Get,
             path,
-            PARAMS,
+            if cat { CAT_PARAMS } else { CLUSTER_PARAMS },
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.handle(req, resp, cat),
         )?;
     }
@@ -468,13 +459,16 @@ impl crate::assemble::Assembled {
         (node, cluster, http): (&str, &str, std::net::SocketAddr),
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
-        let nodes = Arc::new(crate::nodes_route::NodesService::new(
-            Arc::clone(&source),
-            node,
-            cluster,
-            Some(http),
-        ));
+        let nodes = Arc::new(
+            crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
+                .with_page_cache(Arc::clone(self.search.page_cache())),
+        );
         let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
+        let for_monitors = Arc::clone(&health);
+        // A second node's set is not reached: the slot is set once.
+        let _ = self
+            .cluster_health
+            .set(Box::new(move || for_monitors.cluster_body()));
         self.router = routes(self.router, health)
             .and_then(|r| crate::info_route::routes(r, info))
             .and_then(|r| crate::nodes_route::routes(r, nodes))

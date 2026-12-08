@@ -106,7 +106,7 @@ pub fn mapping_failure(e: &MappingError) -> Exception {
 pub fn mapping_status(e: &MappingError) -> u16 {
     match e.ty {
         "illegal_state_exception" => 500,
-        "extension_busy" => 429,
+        "extension_busy" | "circuit_breaking_exception" => 429,
         "extension_malformed" => 502,
         _ => 400,
     }

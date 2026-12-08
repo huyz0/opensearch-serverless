@@ -440,3 +440,60 @@ fn stored_features_join_a_set_by_name_or_prefix_and_merge_replaces() {
     );
     assert_eq!(bad.status, 400, "{}", bad.text());
 }
+
+#[test]
+fn stock_xgboost_model_upload_uses_the_existing_store_budget() {
+    let dump = r#"{"model":{"name":"stock","model":{"type":"model/xgboost+json",
+            "feature_normalizers":{},
+            "definition":[{"nodeid":0,"depth":0,"split":"title","split_condition":1,
+                           "yes":1,"no":2,"missing":2,"children":[
+                               {"nodeid":1,"leaf":2},{"nodeid":2,"leaf":5}]}]}}}"#;
+    let r = rig();
+    assert_eq!(call(&r, "PUT", "/_ltr/shop", None).status, 200);
+    assert_eq!(
+        call(&r, "PUT", "/_ltr/shop/_featureset/fs", Some(SET)).status,
+        201
+    );
+    let (gets, puts) = (total(&r, S3Op::Get), total(&r, S3Op::Put));
+    let put = call(
+        &r,
+        "POST",
+        "/_ltr/shop/_featureset/fs/_createmodel",
+        Some(dump),
+    );
+    assert_eq!(put.status, 201, "{}", put.text());
+    assert_eq!(total(&r, S3Op::Get).saturating_sub(gets), 3);
+    assert_eq!(total(&r, S3Op::Put).saturating_sub(puts), 2);
+    assert_eq!(total(&r, S3Op::List), 0);
+    let after_upload = total(&r, S3Op::Get);
+    let read = call(&r, "GET", "/_ltr/shop/_model/stock", None);
+    assert_eq!(read.status, 200, "{}", read.text());
+    assert_eq!(total(&r, S3Op::Get).saturating_sub(after_upload), 2);
+    assert_eq!(total(&r, S3Op::Put).saturating_sub(puts), 2);
+    assert_eq!(total(&r, S3Op::List), 0);
+    let exported: serde_json::Value = serde_json::from_str(&read.text()).unwrap();
+    let inner = &exported["_source"]["model"]["model"];
+    assert_eq!(inner["definition"][0]["split_condition"], 1);
+    assert_eq!(inner["feature_normalizers"], serde_json::json!({}));
+
+    let normalized = dump.replace("stock", "normalized").replace(
+        r#""feature_normalizers":{}"#,
+        r#""feature_normalizers":{"title":{"standard":{"mean":2,"standard_deviation":1}}}"#,
+    );
+    let put = call(
+        &r,
+        "POST",
+        "/_ltr/shop/_featureset/fs/_createmodel",
+        Some(&normalized),
+    );
+    assert_eq!(put.status, 201, "{}", put.text());
+    assert_eq!(total(&r, S3Op::Put).saturating_sub(puts), 4);
+    let after_upload = total(&r, S3Op::Get);
+    let read = call(&r, "GET", "/_ltr/shop/_model/normalized", None);
+    assert_eq!(read.status, 200, "{}", read.text());
+    assert_eq!(total(&r, S3Op::Get).saturating_sub(after_upload), 2);
+    let exported: serde_json::Value = serde_json::from_str(&read.text()).unwrap();
+    let mean =
+        &exported["_source"]["model"]["model"]["feature_normalizers"]["title"]["standard"]["mean"];
+    assert_eq!(mean.as_f64(), Some(2.0));
+}

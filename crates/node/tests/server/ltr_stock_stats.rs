@@ -1,0 +1,97 @@
+//! docs/specs/ltr-stock-stats: the stock plugin's stats routes and `_cachestats`.
+
+use oss_reader::ltr::models::Models;
+
+use super::{call, gets, rig, seed};
+
+// docs/specs/ltr-stock-stats AC-1, AC-2, AC-3, AC-4
+#[test]
+fn the_stock_stats_routes_and_cachestats_answer_in_the_plugins_shapes() {
+    let r = rig(8 << 20);
+    seed(&r);
+    let json = |target: &str, status: u16| -> serde_json::Value {
+        let reply = call(&r, "GET", target, None);
+        assert_eq!(reply.status, status, "{target}: {}", reply.text());
+        serde_json::from_str(&reply.text()).expect("json")
+    };
+    let empty = json("/_ltr/_cachestats", 200);
+    assert_eq!(empty["stores"], serde_json::json!({}));
+    assert_eq!(
+        empty["all"]["total"],
+        serde_json::json!({"ram": 0, "count": 0})
+    );
+    r.models.resolve(None, "m").expect("resolves");
+    r.models.feature_set(None, "fs").expect("resolves");
+    let before = gets(&r);
+    let held = json("/_ltr/_cachestats", 200);
+    assert_eq!(held["all"]["models"]["count"], 1);
+    assert_eq!(held["all"]["featuresets"]["count"], 1);
+    assert_eq!(held["all"]["total"]["count"], 2);
+    let ram = |k: &str| held["all"][k]["ram"].as_u64().expect("ram");
+    assert!(ram("models") > 0 && ram("featuresets") > 0);
+    assert_eq!(ram("total"), ram("models") + ram("featuresets"));
+    let stock = json("/_plugins/_ltr/stats/cache", 200);
+    assert_eq!(
+        stock["nodes"]["n1"]["cache"]["model"]["memory_usage_in_bytes"].as_u64(),
+        Some(ram("models"))
+    );
+    assert_eq!(
+        stock["nodes"]["n1"]["cache"]["featureset"]["entry_count"],
+        held["all"]["featuresets"]["count"]
+    );
+    json("/_plugins/_ltr/stats/status", 200);
+    assert_eq!(
+        gets(&r),
+        before,
+        "cache and cluster-status stats read no store"
+    );
+    assert_eq!(held["all"]["total"], held["stores"][".ltrstore"]["total"]);
+    assert_eq!(
+        held["all"]["features"],
+        serde_json::json!({"ram": 0, "count": 0})
+    );
+    assert_eq!(held["nodes"]["n1"]["stats"], held["all"]);
+    assert_eq!(held["cluster_name"], "opensearch");
+    // the stock stats: cluster stats beside node stats, a stat list, a node filter
+    let all = json("/_plugins/_ltr/stats", 200);
+    assert_eq!(all["stores"][".ltrstore"]["model_count"], 1);
+    assert_eq!(all["_nodes"]["total"], 1);
+    assert_eq!(all["cluster_name"], "opensearch");
+    assert_eq!(all["nodes"]["n1"]["cache"]["model"]["entry_count"], 1);
+    let only = json("/_plugins/_ltr/stats/status,request_total_count", 200);
+    assert_eq!(only["status"], "green");
+    assert!(only.get("stores").is_none());
+    assert_eq!(only["nodes"]["n1"]["request_total_count"], 2);
+    assert!(only["nodes"]["n1"].get("cache").is_none());
+    let cluster_only = json("/_plugins/_ltr/stats/status", 200);
+    assert_eq!(cluster_only["nodes"]["n1"], serde_json::json!({}));
+    for node in ["n1", "_local", "_all", "n1,other"] {
+        let answer = json(&format!("/_plugins/_ltr/{node}/stats/cache"), 200);
+        assert_eq!(answer["_nodes"]["total"], 1, "{node}");
+        assert!(answer["nodes"]["n1"]["cache"].is_object(), "{node}");
+    }
+    let none = json("/_plugins/_ltr/nobody/stats", 200);
+    assert_eq!(none["_nodes"]["total"], 0);
+    assert_eq!(none["nodes"], serde_json::json!({}));
+    assert_eq!(none["status"], "green");
+    let bad = json("/_plugins/_ltr/stats/bogus", 400);
+    assert_eq!(
+        bad["error"]["reason"],
+        "request [/_plugins/_ltr/stats/bogus] contains unrecognized stat: [bogus] -> did you mean [bogus]?"
+    );
+}
+
+// docs/specs/ltr-stock-stats AC-2: the stats routes do not take the object routes
+#[test]
+fn objects_named_stats_are_still_reached_by_their_own_routes() {
+    let r = rig(8 << 20);
+    seed(&r);
+    let set = r#"{"featureset":{"features":[{"name":"a","template":{"match_all":{}}}]}}"#;
+    for root in ["/_ltr", "/_plugins/_ltr"] {
+        let put = call(&r, "PUT", &format!("{root}/_featureset/stats"), Some(set));
+        assert!(put.status == 201 || put.status == 200, "{}", put.text());
+        let got = call(&r, "GET", &format!("{root}/_featureset/stats"), None);
+        assert_eq!(got.status, 200, "{root}: {}", got.text());
+        assert!(got.text().contains("\"found\":true"), "{}", got.text());
+    }
+}

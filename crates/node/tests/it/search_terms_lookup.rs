@@ -9,7 +9,7 @@ use oss_node::search::DocSource;
 use oss_node::search::scope::{ReadScope, ReadView};
 use oss_rest::{Request, RestError};
 
-use crate::support::{request, start};
+use crate::support::{counts, request, start};
 
 #[test]
 fn a_reader_without_document_reads_refuses_a_terms_lookup() {
@@ -82,4 +82,30 @@ fn under_the_security_plugin_an_indexed_percolate_document_is_refused_unread() {
         r.text()
     );
     assert_eq!(reads.load(Ordering::SeqCst), 0, "nothing is read");
+}
+
+#[test]
+fn a_count_rejects_a_url_query_before_a_body_lookup_runs() {
+    let node = start();
+    let reads = Arc::new(AtomicUsize::new(0));
+    assert!(
+        node.service
+            .set_doc_source(Arc::new(Counted(Arc::clone(&reads))))
+    );
+    let before = counts(&node.store);
+    let body = r#"{"query":{"terms":{"tag":{"index":"users","id":"2","path":"tag"}}}}"#;
+    let r = request(
+        node.addr(),
+        "POST",
+        "/compat-paging-sort/_count?q=x&ignore_unavailable=true",
+        Some(body.as_bytes()),
+    );
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(
+        r.text().contains("unrecognized parameter: [q]"),
+        "{}",
+        r.text()
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 0, "no lookup");
+    assert_eq!(counts(&node.store), before, "no target open");
 }

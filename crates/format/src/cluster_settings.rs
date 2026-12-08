@@ -24,6 +24,9 @@ use crate::json::{Reader, Token};
 
 const WHAT: &str = "cluster settings";
 
+/// The persisted Lucene HNSW beam when a query omits its own effort.
+pub const KNN_EF_SEARCH: &str = "index.knn.algo_param.ef_search";
+
 /// The most settings held, measured as their flat text: every key and
 /// value's bytes, plus 6 a setting and 3 a list entry for the quotes and
 /// separators. Nested keys repeat in the flat form, so this bounds what a
@@ -88,6 +91,19 @@ impl oss_types::settings::Source for ClusterSettings {
             Some(Setting::Value(v)) => Some(v),
             Some(Setting::List(_)) | None => None,
         }
+    }
+
+    fn with_prefix(&self, prefix: &str) -> Vec<(&str, &str)> {
+        self.settings
+            // ALLOC: the prefix, once a call.
+            .range(prefix.to_owned()..)
+            .take_while(|(k, _)| k.starts_with(prefix))
+            .filter_map(|(k, v)| match v {
+                Setting::Value(v) => Some((k.as_str(), v.as_str())),
+                Setting::List(_) => None,
+            })
+            // ALLOC: one entry per scalar under the prefix, at most the register's size.
+            .collect()
     }
 }
 

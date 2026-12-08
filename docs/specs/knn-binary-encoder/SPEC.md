@@ -11,7 +11,9 @@ the existing Faiss-labelled Lucene format; that format remains readable.
 
 - AC-1: new binary-encoder mappings, including mapping updates and an index
   inheriting an index/component template, receive an explicit unsupported
-  refusal. Explicit `flat` and method-less float HNSW remain accepted.
+  refusal. Method-less float HNSW remains accepted. New Faiss `flat`
+  contracts now refuse under [truthful admission](../knn-faiss-hnsw-admission/SPEC.md);
+  historical flat fields remain loadable.
 - AC-2: new dynamic templates naming the binary encoder are refused before
   any document can silently acquire an unquantized field from them.
 - AC-3: stored mappings with the formerly accepted encoder still load and
@@ -24,5 +26,5 @@ the existing Faiss-labelled Lucene format; that format remains readable.
 Template definitions retain their existing deferred mapping-validation
 contract; index creation validates the resolved mapping. A legacy index must
 be reindexed into a newly created supported mapping to change encoders.
-Removing the binary label from new requests selects full-float HNSW, not
-stock binary behavior. No native Faiss interchange or binary parity is claimed.
+For new HNSW fields, select explicit Lucene without a Faiss encoder. This
+selects full-float HNSW and does not provide stock binary behavior. No native Faiss interchange or binary parity is claimed.

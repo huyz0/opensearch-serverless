@@ -29,12 +29,14 @@ pub(super) mod snapshots;
 pub(super) mod sql;
 mod store;
 mod store_debug;
+mod tenant;
 pub(super) mod write_limit;
 
 pub use store::StoreChoice;
 
 /// The smallest memory total the pools' shares make workable.
 pub const MIN_MEMORY_BYTES: usize = 512 << 20;
+pub(crate) const WRITE_BUFFER_PERCENT: usize = 15;
 
 /// How a node is configured.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,7 +131,7 @@ pub struct NodeConfig {
     pub plugins: plugins::Switches,
     /// The `sltr` window and model cache bounds.
     pub ltr_bounds: ltr::Bounds,
-    /// `OSS_SCRIPT_CACHE_TTL`: seconds a stored script is trusted before the set is checked.
+    /// `serverless.scripting.cache_ttl_seconds`: seconds a stored script is trusted before the set is checked.
     pub script_cache_ttl_secs: u64,
     /// `serverless.security.enabled`: serve the security configuration API. On when an administrator is configured, off otherwise.
     pub security: bool,
@@ -139,6 +141,10 @@ pub struct NodeConfig {
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
     /// The LDAP domain (`OSS_SECURITY_LDAP_*`), when a URL is set.
     pub security_ldap: Option<crate::security_ldap::LdapSettings>,
+    /// The SAML domain's node-local values: its exchange key and a metadata file.
+    pub security_saml: crate::security_setting::saml::SamlBoot,
+    /// The trusted-proxy and anonymous domains (`OSS_SECURITY_PROXY_*`, `OSS_SECURITY_ANONYMOUS_AUTH`).
+    pub security_front: crate::security_setting::FrontSettings,
     /// The audit log (`OSS_SECURITY_AUDIT_*`).
     pub security_audit: crate::security_setting::AuditSettings,
     /// `OSS_SECURITY_REFRESH_MS`: how long a snapshot of the security configuration is used.
@@ -161,7 +167,7 @@ pub struct NodeConfig {
     pub painless_native_compile: bool,
     /// What the `extensions` and `training` pools take from the page cache.
     pub pool_sizes: budget::PoolSizes,
-    /// `OSS_EXTENSIONS_REPLAY_FUEL_FACTOR`: a replayed call's fuel and memory, times its record's.
+    /// `serverless.extensions.replay_fuel_factor`: a replayed call's fuel and memory, times its record's.
     pub extensions_replay_factor: u64,
     /// `OSS_STORE_USAGE`: count the store's requests and bytes per index and serve them at `GET /_serverless/usage`.
     pub store_usage: bool,
@@ -189,10 +195,8 @@ pub struct NodeConfig {
     pub edge: edge::EdgeSettings,
     /// `OSS_PAGE_CACHE_DIR` and `OSS_PAGE_CACHE_BYTES`: a disk tier for the page cache.
     pub page_cache: Option<page_cache::DiskCache>,
-    /// `OSS_RESIDENT_PAGE_BYTES`: most demand-filled page bytes kept resident; 0 is the default.
-    pub resident_page_bytes: u64,
-    /// `OSS_PAGE_CACHE_EVICTION_CHANCES`: eviction passes a re-read disk-tier page survives; 1 is the plain CLOCK.
-    pub page_cache_eviction_chances: u8,
+    /// The page cache's resident bound, eviction chances and file limits.
+    pub tuning: page_cache::Tuning,
     /// `OSS_ROLES`: the lease's roles, `ingest` and `search`; none is coordinating-only.
     pub roles: Vec<&'static str>,
     /// How often the one sweeping node removes expired tombstones; 0 is off.
@@ -331,37 +335,15 @@ impl NodeConfig {
         let security = flag("OSS_SECURITY", &security_admin.is_some().to_string())?;
         let store_usage = flag("OSS_STORE_USAGE", "true")?;
         let store_usage_max_indices = bounded("OSS_STORE_USAGE_MAX_INDICES", "1000", 1, 1_000_000)?;
-        let tenant_levels = match or("OSS_TENANT_LEVELS", "observe").as_str() {
-            "off" => "off",
-            "observe" => "observe",
-            "enforce" => "enforce",
-            other => {
-                return Err(format!(
-                    "OSS_TENANT_LEVELS is [{other}], not off, observe or enforce"
-                ));
-            }
-        };
+        let (tenant_levels, tenant_default_tier) = tenant::read(&or)?;
         let tenant_budget_per_minute =
             bounded("OSS_TENANT_BUDGET_PER_MINUTE", "2000", 1, 100_000_000)?;
         let tenant_budget_small = bounded("OSS_TENANT_BUDGET_SMALL", "20", 1, 100_000_000)?;
         let tenant_budget_standard = bounded("OSS_TENANT_BUDGET_STANDARD", "200", 1, 100_000_000)?;
-        let tenant_default_tier = match or("OSS_TENANT_DEFAULT_TIER", "").as_str() {
-            "" => "",
-            "small" => "small",
-            "standard" => "standard",
-            "large" => "large",
-            other => {
-                return Err(format!(
-                    "OSS_TENANT_DEFAULT_TIER is [{other}], not small, standard or large"
-                ));
-            }
-        };
         let tenant_tick_millis = bounded("OSS_TENANT_TICK_MS", "10000", 10, 3_600_000)?;
         let write_limit = write_limit::read(&bounded)?;
         let search_slots = search_slots::read(&bounded)?;
         let page_cache = page_cache::read(&or("OSS_PAGE_CACHE_DIR", ""), &bounded, &flag)?;
-        let resident_page_bytes = page_cache::read_resident(&bounded)?;
-        let page_cache_eviction_chances = page_cache::read_chances(&bounded)?;
         let roles = roles::read(get("OSS_ROLES"))?;
         let proactive_rust_reapers_only = flag("OSS_PROACTIVE_RUST_REAPERS_ONLY", "true")?;
         let proactive_reapers = bounded("OSS_PROACTIVE_REAPERS", "2", 1, 16)?;
@@ -414,9 +396,8 @@ impl NodeConfig {
             search_slots,
             search_queue: search_queue::read(&bounded, search_slots.slots)?,
             edge: edge::read(&get, &bounded)?,
+            tuning: page_cache::read_tuning(page_cache.is_some(), &bounded, &flag)?,
             page_cache,
-            resident_page_bytes,
-            page_cache_eviction_chances,
             roles,
             orphan_slice_budget: usize::try_from(orphan_slice_budget).unwrap_or(0),
             orphan_slice_millis: u64::try_from(orphan_slice_millis).unwrap_or(u64::MAX),
@@ -455,6 +436,8 @@ impl NodeConfig {
             security_admin,
             security_jwt,
             security_ldap: crate::security_setting::read_ldap(&get)?,
+            security_saml: crate::security_setting::read_saml_boot(&get)?,
+            security_front: crate::security_setting::read_front(&get)?,
             security_audit: crate::security_setting::read_audit(&get)?,
             security_refresh_millis,
             knn,

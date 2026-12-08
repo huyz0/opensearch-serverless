@@ -21,15 +21,23 @@ use crate::admission::{Permit, QueueEvent, SearchAdmission};
 pub(crate) struct Entry {
     pub(crate) stream: TcpStream,
     pub(crate) bytes: Vec<u8>,
+    /// What the edge vouched for about the connection.
+    pub(crate) facts: Option<Arc<crate::preface::EdgeFacts>>,
     tenant: Arc<str>,
     since: Instant,
 }
 
 impl Entry {
-    pub(crate) fn new(stream: TcpStream, bytes: Vec<u8>, tenant: Arc<str>) -> Self {
+    pub(crate) fn new(stream: TcpStream, ticket: crate::shared::ParkTicket) -> Self {
+        let crate::shared::ParkTicket {
+            tenant,
+            bytes,
+            facts,
+        } = ticket;
         Self {
             stream,
             bytes,
+            facts,
             tenant,
             since: Instant::now(),
         }

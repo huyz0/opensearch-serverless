@@ -42,9 +42,20 @@ pub struct PluginGates {
     pub knn: Arc<AtomicBool>,
     /// `serverless.nested.enabled`: `nested` objects at create.
     pub nested: Arc<AtomicBool>,
+    /// `serverless.knn.faiss_hnsw.enabled`: a new faiss `hnsw` field at create or update.
+    pub knn_faiss_hnsw: Arc<AtomicBool>,
     /// `serverless.search.pipelines.enabled`: the search pipeline routes, the
     /// pipeline a search runs and `index.search.default_pipeline`.
     pub search_pipelines: Arc<AtomicBool>,
+    /// `serverless.security.multitenancy.enabled`: tenants are isolated.
+    pub tenancy: Arc<AtomicBool>,
+    /// `serverless.security.multitenancy.private_tenant_enabled`.
+    pub private_tenant: Arc<AtomicBool>,
+    /// `serverless.system_indices.patterns`: the names callers may not use and snapshots refuse.
+    #[cfg(feature = "writer")]
+    pub system_indices: Arc<oss_coordinator::system_indices::LiveSystemIndices>,
+    /// The `plugins.security.*` settings the security routes follow.
+    pub security: Arc<crate::security_runtime::SecurityRuntime>,
     /// The `serverless.split.*` settings: unit splits and their size.
     #[cfg(feature = "writer")]
     pub split: crate::writer::SplitSwitch,
@@ -79,6 +90,14 @@ impl PluginGates {
             ),
             (&self.ltr, &crate::ltr_setting::LTR_ENABLED),
             (
+                &self.tenancy,
+                &crate::security_setting::MULTITENANCY_ENABLED,
+            ),
+            (
+                &self.private_tenant,
+                &crate::security_setting::PRIVATE_TENANT_ENABLED,
+            ),
+            (
                 &self.search_pipelines,
                 &crate::search_pipelines_setting::SEARCH_PIPELINES_ENABLED,
             ),
@@ -87,6 +106,7 @@ impl PluginGates {
         all.extend([
             (&self.knn, &crate::knn_setting::KNN_ENABLED),
             (&self.nested, &crate::nested_setting::NESTED_ENABLED),
+            (&self.knn_faiss_hnsw, &crate::knn_setting::KNN_FAISS_HNSW),
         ]);
         all
     }
@@ -104,6 +124,13 @@ impl PluginGates {
             self.ism_action_timeout_ms
                 .store(u64::try_from(ms).unwrap_or(0), Ordering::Relaxed);
         }
+        if let Ok(on) = crate::ism_setting::ISM_NOOP_ACTIONS.get(held) {
+            crate::ism_setting::set_noop_accepted(on);
+        }
+        self.security.apply(held);
+        #[cfg(feature = "writer")]
+        self.system_indices
+            .set(crate::security_setting::SYSTEM_INDICES.get(held));
         #[cfg(feature = "coordinator")]
         if let Ok(on) = crate::settings::replicas::REPLICAS_ACCEPT.get(held) {
             oss_coordinator::indices::replicas::set_accepted(on);
@@ -120,6 +147,7 @@ impl PluginGates {
         for (flag, on) in [
             (&self.knn, config.knn),
             (&self.nested, config.nested),
+            (&self.knn_faiss_hnsw, true),
             (&self.ltr, config.ltr),
             (&self.sql, config.sql),
             (&self.ppl, config.ppl),
@@ -132,6 +160,8 @@ impl PluginGates {
         ] {
             Self::set(flag, on);
         }
+        self.system_indices
+            .set(&config.snapshots.system_index_patterns);
     }
 
     /// Whether `flag` is on now.
@@ -181,6 +211,18 @@ mod tests {
         assert!(PluginGates::on(&gates.search_pipelines));
         gates.apply(&Held(BTreeMap::new()));
         assert!(!PluginGates::on(&gates.search_pipelines), "default off");
+    }
+
+    #[cfg(feature = "writer")]
+    #[test]
+    fn the_register_sets_the_system_indices_and_an_unset_key_clears_them() {
+        let gates = PluginGates::default();
+        gates.apply(&Held(
+            [("serverless.system_indices.patterns", ".kibana*")].into(),
+        ));
+        assert!(gates.system_indices.contains(".kibana_1"));
+        gates.apply(&Held(BTreeMap::new()));
+        assert!(!gates.system_indices.contains(".kibana_1"));
     }
 
     #[test]

@@ -162,18 +162,44 @@ impl Builder {
             self.point(number, t.to_vec());
         }
         if let Some(bytes) = doc_value {
-            if self.doc_values.iter().any(|d| d.field_number == number) {
-                // ALLOC: error path; one message.
-                return Err(MappingError::illegal_argument(&format!(
-                    "DocValuesField \"{name}\" appears more than once in this document (only one value is allowed per field)"
-                )));
-            }
-            // ALLOC: one doc value, bounded by the document's points.
-            self.doc_values.push(StoredField {
-                field_number: number,
-                value: Stored::Binary(bytes.to_vec()),
-            });
+            self.binary_doc_value(number, name, || bytes.to_vec())?;
         }
+        Ok(())
+    }
+
+    pub(super) fn exact_vector(
+        &mut self,
+        number: i32,
+        name: &str,
+        components: &[f32],
+    ) -> Result<(), MappingError> {
+        self.binary_doc_value(number, name, || {
+            // ALLOC: four bytes per mapped vector component, charged to the document.
+            let mut bytes = Vec::with_capacity(components.len().saturating_mul(4));
+            for component in components {
+                bytes.extend_from_slice(&component.to_be_bytes());
+            }
+            bytes
+        })
+    }
+
+    fn binary_doc_value(
+        &mut self,
+        number: i32,
+        name: &str,
+        bytes: impl FnOnce() -> Vec<u8>,
+    ) -> Result<(), MappingError> {
+        if self.doc_values.iter().any(|d| d.field_number == number) {
+            // ALLOC: error path; one message.
+            return Err(MappingError::illegal_argument(&format!(
+                "DocValuesField \"{name}\" appears more than once in this document (only one value is allowed per field)"
+            )));
+        }
+        // ALLOC: one binary value a field, bounded by the document.
+        self.doc_values.push(StoredField {
+            field_number: number,
+            value: Stored::Binary(bytes()),
+        });
         Ok(())
     }
 
