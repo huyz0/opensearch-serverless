@@ -66,6 +66,18 @@ pub trait Target {
         Ok(self.index(name))
     }
 
+    /// Makes the index `name`, which a write named and no index or alias
+    /// answers to, when this node's rules let a write do so: whether it did.
+    /// An index that is made is then looked up again.
+    ///
+    /// # Errors
+    ///
+    /// The create's refusal, as a status and an exception, which fails the item.
+    fn auto_create(&mut self, name: &str) -> Result<bool, (u16, Exception)> {
+        let _ = name;
+        Ok(false)
+    }
+
     /// Who owns `shard` of `index`.
     fn owner(&mut self, index: &IndexInfo, shard: u32) -> Owner;
 

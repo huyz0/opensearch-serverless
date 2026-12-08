@@ -40,6 +40,8 @@ pub struct Bulk<'t, T: Target> {
     indexes: HashMap<String, Result<Option<IndexInfo>, Exception>>,
     /// The heap bytes the remembered indexes hold beyond the map itself.
     indexes_held: usize,
+    /// What the target answered when asked to make each name, so a name is asked once.
+    made: HashMap<String, Result<bool, (u16, Exception)>>,
     written: Vec<(String, u32)>,
 }
 
@@ -67,6 +69,8 @@ impl<'t, T: Target> Bulk<'t, T> {
             // ALLOC: one entry an index the request names.
             indexes: HashMap::new(),
             indexes_held: 0,
+            // ALLOC: one entry a name asked for, at most MAX_MADE.
+            made: HashMap::new(),
             // ALLOC: one entry a shard written.
             written: Vec::new(),
         }
@@ -335,8 +339,22 @@ impl<'t, T: Target> Bulk<'t, T> {
         let (info, via_alias) = match self.known(&item.index) {
             Ok(Some(found)) => found,
             Ok(None) => {
-                item.result = fail(404, lookup::missing(&item.index, a.require_alias));
-                return (item, None);
+                let made = if a.kind == Kind::Delete || a.require_alias {
+                    Ok(None)
+                } else {
+                    self.made(&item.index)
+                };
+                match made {
+                    Ok(Some(found)) => found,
+                    Ok(None) => {
+                        item.result = fail(404, lookup::missing(&item.index, a.require_alias));
+                        return (item, None);
+                    }
+                    Err((status, e)) => {
+                        item.result = fail(status, e);
+                        return (item, None);
+                    }
+                }
             }
             Err(e) => {
                 item.result = fail(400, e);

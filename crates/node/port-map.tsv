@@ -1014,4 +1014,8 @@ tests/server/sql_parameters.rs	new		SQL request parameters over the HTTP route, 
 src/settings/membership.rs	new		the membership provider settings; stock discovery settings (discovery.seed_hosts) name seeds, these name a hint source (ADR 0105, 0197)
 src/boot/persisted/moved/membership.rs	new		the moved membership variables and their settings
 src/boot/persisted_membership_tests.rs	new		tests for the moved membership knobs
+src/doc_route/auto_create.rs	new		the node side of write auto-create: the live setting, the creator slot and one request's creator
+src/doc_route/scratch.rs	new		where a create reserves its buffers and who it acts as, for a request or a bulk item
+src/index_route/auto.rs	new		the create an auto-created index gets
+src/index_route/caller.rs	new		the create for a caller that is a request or a bulk item
 src/boot/seams.rs	new		the seams a node declares (blob store here, membership in provider.rs), their table and one line each at start (ADR 0197)
