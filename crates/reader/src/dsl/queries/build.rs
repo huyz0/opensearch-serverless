@@ -149,9 +149,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::Intervals(q, _) => super::intervals_build::build(cx, q),
         More::Span(q, _) => super::spans_build::build(cx, q),
         More::Sltr(q) if q.featureset.is_some() => crate::search_ltr::feature_set_clause(q, cx),
-        More::Sltr(_) => Err(unsupported(
-            "an [sltr] query with a [model] anywhere but as the rescore_query of a rescore",
-        )),
+        More::Sltr(q) => crate::search_ltr_query::model_clause(q, cx),
     }
 }
 

@@ -82,6 +82,11 @@ impl Resolved {
         self
     }
 
+    /// The model's score of one document's feature row, as a rescore computes it.
+    pub(crate) fn rescore_row(&self, row: &mut [f32]) -> f32 {
+        self.rescore(row)
+    }
+
     /// Normalizes the scratch row in place, leaving the raw logging vector separate.
     pub(crate) fn rescore(&self, vector: &mut [f32]) -> f32 {
         for normalizer in &self.normalizers {

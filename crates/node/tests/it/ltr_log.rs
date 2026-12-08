@@ -161,7 +161,7 @@ fn what_cannot_be_logged_is_refused() {
 }
 
 #[test]
-fn a_featureset_sltr_is_no_rescore_and_a_model_sltr_no_plain_query() {
+fn a_featureset_sltr_is_no_rescore() {
     let rescore = r#"{"query":{"match_all":{}},"rescore":{"query":{"rescore_query":{"sltr":{"featureset":"fs","params":{"w":1}}}}}}"#;
     let (got, body) = search(rescore);
     assert_eq!(got, 400, "{body}");

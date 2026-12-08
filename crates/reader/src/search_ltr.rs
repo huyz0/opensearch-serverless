@@ -139,7 +139,7 @@ pub(crate) fn feature_set_clause(q: &Sltr, cx: &QueryContext<'_>) -> Result<Clau
     Ok(FunctionQuery::new(Arc::new(SumFloatFunction::new(sources))).into())
 }
 
-fn zero_feature_score(cx: &QueryContext<'_>) -> Clause {
+pub(crate) fn zero_feature_score(cx: &QueryContext<'_>) -> Clause {
     // ALLOC: one placeholder clause for validation or a feature set with no active queries.
     Clause::ConstantScore(Box::new(ConstantScoreQuery::new(
         crate::lucene_query::match_all(cx),

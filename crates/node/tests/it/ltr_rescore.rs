@@ -243,19 +243,29 @@ fn a_missing_model_is_404_an_unknown_feature_400_and_a_wide_window_400() {
 }
 
 #[test]
-fn an_sltr_query_anywhere_but_a_rescore_is_refused() {
+fn a_model_sltr_query_scores_every_hit_with_the_model() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| install(Arc::new(Fake)));
     let node = start();
-    let body = r#"{"query":{"sltr":{"model":"lin","params":{"w":1}}}}"#;
+    let body = r#"{"size":10,"query":{"sltr":{"model":"lin","params":{"w":1}}}}"#;
     let r = request(
         node.addr(),
         "POST",
         "/compat-term/_search",
         Some(body.as_bytes()),
     );
-    assert_eq!(r.status, 400, "{}", r.text());
-    assert!(r.text().contains("rescore_query"), "{}", r.text());
+    assert_eq!(r.status, 200, "{}", r.text());
+    let got = scores(&r.text());
+    assert!(!got.is_empty(), "{}", r.text());
+    for (id, score) in &got {
+        // animal documents 2 x 5; the food one 1 (w); the others 0
+        let want = match id.as_str() {
+            "1" | "2" | "5" => 10.0,
+            "4" => 1.0,
+            _ => 0.0,
+        };
+        assert_eq!(*score, want, "{id}: {}", r.text());
+    }
 }
 
 // docs/specs/ltr-stock-parity AC-3
