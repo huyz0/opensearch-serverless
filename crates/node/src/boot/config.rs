@@ -131,7 +131,7 @@ pub struct NodeConfig {
     pub plugins: plugins::Switches,
     /// The `sltr` window and model cache bounds.
     pub ltr_bounds: ltr::Bounds,
-    /// `OSS_SCRIPT_CACHE_TTL`: seconds a stored script is trusted before the set is checked.
+    /// `serverless.scripting.cache_ttl_seconds`: seconds a stored script is trusted before the set is checked.
     pub script_cache_ttl_secs: u64,
     /// `serverless.security.enabled`: serve the security configuration API. On when an administrator is configured, off otherwise.
     pub security: bool,
@@ -167,7 +167,7 @@ pub struct NodeConfig {
     pub painless_native_compile: bool,
     /// What the `extensions` and `training` pools take from the page cache.
     pub pool_sizes: budget::PoolSizes,
-    /// `OSS_EXTENSIONS_REPLAY_FUEL_FACTOR`: a replayed call's fuel and memory, times its record's.
+    /// `serverless.extensions.replay_fuel_factor`: a replayed call's fuel and memory, times its record's.
     pub extensions_replay_factor: u64,
     /// `OSS_STORE_USAGE`: count the store's requests and bytes per index and serve them at `GET /_serverless/usage`.
     pub store_usage: bool,

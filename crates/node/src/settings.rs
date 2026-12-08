@@ -3,8 +3,8 @@
 
 use oss_types::settings::{Registry, RegistryError, Setting};
 
-#[cfg(feature = "coordinator")]
 pub(crate) mod plugin_bounds;
+#[cfg(feature = "coordinator")]
 pub(crate) mod replicas;
 pub(crate) mod search_admission;
 pub(crate) mod snapshots;

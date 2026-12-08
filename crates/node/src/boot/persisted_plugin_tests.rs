@@ -88,3 +88,13 @@ fn the_plugin_host_and_ad_bounds_come_from_the_register_and_their_variables_are_
             .any(|w| w.contains("serverless.plugins.timeout_millis"))
     );
 }
+
+#[test]
+fn the_plugin_host_defaults_and_a_refused_value_fall_back_to_the_environments_defaults() {
+    let held = held(&[("serverless.scripting.cache_ttl_seconds", "0")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &held)).expect("valid");
+    assert_eq!(c.script_cache_ttl_secs, 10, "0 is out of range");
+    assert_eq!(c.plugin_max_request_bytes, 10 << 20);
+    assert_eq!(c.plugins.alerting_backup_grace_millis, 10_000);
+    assert_eq!(c.extensions_replay_factor, 16);
+}

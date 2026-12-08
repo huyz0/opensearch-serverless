@@ -54,7 +54,7 @@ pub struct Config {
     pub ltr_cache_ttl_secs: u64,
     /// `serverless.ltr.cache_bytes`: what the model cache may hold.
     pub ltr_cache_bytes: usize,
-    /// `OSS_SCRIPT_CACHE_TTL`: seconds a stored script is trusted before the set is checked.
+    /// `serverless.scripting.cache_ttl_seconds`: seconds a stored script is trusted before the set is checked.
     pub script_cache_ttl_secs: u64,
     /// `serverless.security.enabled`: serve the security configuration API.
     pub security: bool,
