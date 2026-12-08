@@ -50,6 +50,11 @@ pub trait CopyGate: Send + Sync {
 
     /// Asks holders to keep `commit`, within `budget`.
     fn confirm(&self, commit: &GateCommit<'_>, budget: Duration) -> GateVerdict;
+
+    /// Told after `commit`'s swap applied, and only then (never after a
+    /// conflict, whose outcome may be unknown): holders the gate stopped
+    /// asking may let go of what they kept for it (docs/specs/ebs-disk-weights).
+    fn swapped(&self, _commit: &GateCommit<'_>) {}
 }
 
 impl ShardPublisher {
@@ -104,7 +109,13 @@ impl ShardPublisher {
                 return Err(PublishError::PackExpired);
             }
         }
-        self.register.swap(commit.generation, manifest)
+        let outcome = self.register.swap(commit.generation, manifest)?;
+        if let (Some(gate), SwapOutcome::Applied(_)) =
+            (self.gate.as_ref().filter(|_| gated), &outcome)
+        {
+            gate.swapped(commit);
+        }
+        Ok(outcome)
     }
 
     /// Keeps a commit the gate found short as this publisher's staged

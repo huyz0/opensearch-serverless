@@ -143,6 +143,7 @@ fn request(index_uuid: &str) -> CopyConfirmRequest {
         generation: 1,
         base: None,
         files: Vec::new(),
+        release: false,
     }
 }
 

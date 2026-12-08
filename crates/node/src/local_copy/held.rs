@@ -21,6 +21,8 @@ use crate::copy_confirm::{CopyFailure, CopyFiles};
 
 #[path = "claim.rs"]
 mod claim;
+#[path = "let_go.rs"]
+mod let_go;
 
 /// The buffer one holder copy streams through.
 const COPY_BUFFER: usize = 64 << 10;
@@ -483,5 +485,9 @@ impl CopyFiles for LocalCopies {
         } else {
             Err(CopyFailure::Busy)
         }
+    }
+
+    fn release(&self, shard: &str, generation: u64) -> Result<(), CopyFailure> {
+        self.drop_below(shard, generation)
     }
 }

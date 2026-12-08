@@ -126,6 +126,7 @@ struct FakeCopier {
     shapes: Mutex<Vec<(CommitKey, Files)>>,
     fail: Mutex<Option<CopyFailure>>,
     during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    released: Mutex<Vec<(String, u64)>>,
 }
 
 impl CopyFiles for FakeCopier {
@@ -144,6 +145,14 @@ impl CopyFiles for FakeCopier {
         if let Some(hook) = self.during.lock().unwrap().take() {
             hook();
         }
+        self.fail.lock().unwrap().map_or(Ok(()), Err)
+    }
+
+    fn release(&self, shard: &str, generation: u64) -> Result<(), CopyFailure> {
+        self.released
+            .lock()
+            .unwrap()
+            .push((shard.to_owned(), generation));
         self.fail.lock().unwrap().map_or(Ok(()), Err)
     }
 }
@@ -435,4 +444,38 @@ fn ac10_a_request_is_in_flight_from_before_its_draining_check_to_its_answer() {
     *f.node.watched.lock().unwrap() = Some(Arc::clone(&fresh));
     assert_eq!(holder.confirm(&ask(1)), refused(Refusal::Draining));
     assert_eq!(fresh.quiet_for(), Some(std::time::Duration::MAX));
+}
+
+// docs/specs/ebs-disk-weights AC-10
+#[test]
+fn a_release_is_applied_whatever_the_holder_stands_and_copies_nothing() {
+    let f = fixture();
+    let release = CopyConfirmRequest {
+        generation: 9,
+        files: Vec::new(),
+        release: true,
+        ..ask(3)
+    };
+    let confirmed = CopyConfirmResponse::Confirmed {
+        ephemeral_id: "e1".to_owned(),
+    };
+    // Draining and not self-valid: still applied.
+    f.node.draining.store(true, Ordering::Relaxed);
+    f.node.invalid.store(true, Ordering::Relaxed);
+    assert_eq!(f.holder.confirm(&release), confirmed);
+    assert_eq!(
+        *f.copier.released.lock().unwrap(),
+        [("uuid/3".to_owned(), 9)]
+    );
+    assert!(f.copier.asked.lock().unwrap().is_empty(), "no copy");
+    assert!(recorded(&f.state).is_empty(), "no record written");
+    // A failed log answers a failure; a bad uuid is refused before it.
+    *f.copier.fail.lock().unwrap() = Some(CopyFailure::Failed);
+    assert_eq!(f.holder.confirm(&release), refused(Refusal::CopyFailed));
+    let bad = CopyConfirmRequest {
+        index_uuid: "a/b".to_owned(),
+        ..release
+    };
+    assert_eq!(f.holder.confirm(&bad), refused(Refusal::CopyFailed));
+    assert_eq!(f.copier.released.lock().unwrap().len(), 2);
 }

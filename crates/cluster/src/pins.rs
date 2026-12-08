@@ -179,6 +179,22 @@ impl<E: Ord + Clone> ShardPins<E> {
         released.into_iter().collect()
     }
 
+    /// Lets go of every set below generation `g`, the newest kept one
+    /// too, keeping `g` and above: a writer's release after its commit
+    /// over `g` was published, which no set below can count towards
+    /// (docs/specs/ebs-disk-weights). Returns the extents no kept set
+    /// names any more. Pins left empty no longer know which generation was
+    /// last seen, so a late request below `g` is taken, not refused stale:
+    /// a set that cannot count, kept until a later request lets it go.
+    pub fn drop_below(&mut self, g: u64) -> Vec<E> {
+        let kept = self.sets.split_off(&(g, 0));
+        let dropped = std::mem::replace(&mut self.sets, kept);
+        // ALLOC: one entry an extent of the sets let go, bounded by them.
+        let mut released: BTreeSet<E> = dropped.into_values().flatten().collect();
+        released.retain(|e| !self.pins(e));
+        released.into_iter().collect()
+    }
+
     fn add(&mut self, key: CommitKey, files: Files, extents: &[E]) -> Result<(), PinRefusal> {
         let newest = self
             .sets

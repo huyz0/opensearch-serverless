@@ -235,5 +235,6 @@ fn request(
         generation: key.1,
         base,
         files,
+        release: false,
     }
 }

@@ -55,6 +55,9 @@ pub struct GateStats {
     pub infeasible: AtomicU64,
     /// Commits short or stale in observe mode, swapped anyway.
     pub observed_short: AtomicU64,
+    /// Releases sent to holders a published commit did not ask
+    /// (docs/specs/ebs-disk-weights).
+    pub released: AtomicU64,
     /// Microseconds spent confirming, summed.
     pub micros: AtomicU64,
 }

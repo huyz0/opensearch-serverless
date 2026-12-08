@@ -23,6 +23,7 @@ mod config;
 mod holder;
 mod link;
 pub(crate) mod plan;
+mod release;
 mod rule;
 mod short;
 mod slots;
@@ -187,6 +188,8 @@ struct State {
     cooling: Vec<(String, Instant)>,
     /// Not ready until the instant; the wait that set it.
     backoff: Option<(Instant, Duration)>,
+    /// The commit last asked about and every holder asked for it.
+    asked: Option<(plan::Key, Vec<String>)>,
 }
 
 /// One shard's gate.
@@ -302,6 +305,7 @@ impl ShardGate {
             if ask.is_empty() {
                 break;
             }
+            self.note_asked(key, ask.iter().map(|l| l.node_id.as_str()));
             if round > 0 {
                 g.stats
                     .substitutes
@@ -469,5 +473,9 @@ impl CopyGate for ShardGate {
         }
         self.settle(verdict);
         verdict
+    }
+
+    fn swapped(&self, commit: &GateCommit<'_>) {
+        self.release_after((commit.term, commit.generation));
     }
 }

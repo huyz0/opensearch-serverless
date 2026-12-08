@@ -43,6 +43,7 @@ struct Scripted {
     ready: Mutex<bool>,
     asked: Mutex<Vec<Asked>>,
     wait: Mutex<Duration>,
+    swapped: Mutex<Vec<(u64, u64)>>,
 }
 
 impl Scripted {
@@ -79,6 +80,13 @@ impl CopyGate for Scripted {
             .expect("answers")
             .pop()
             .unwrap_or(GateVerdict::Enough)
+    }
+
+    fn swapped(&self, commit: &GateCommit<'_>) {
+        self.swapped
+            .lock()
+            .expect("swapped")
+            .push((commit.term, commit.generation));
     }
 }
 
@@ -435,3 +443,36 @@ fn a_publish_reusing_a_staged_commit_counts_its_age_against_the_pack_deadline() 
 }
 
 mod adoption;
+
+// docs/specs/ebs-disk-weights AC-9
+#[test]
+fn the_gate_is_told_of_each_applied_swap_and_never_of_a_lost_one() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let gate = Scripted::new(&[]);
+    let mut p = publisher(&store, &gate);
+    let a = commit(&mut s, "a");
+    let one = p.publish(&dir, &a, 3, "node-1", 1, 1).expect("one");
+    let other = Scripted::new(&[]);
+    let mut again = publisher(&store, &other);
+    let b = commit(&mut s, "b");
+    again.publish(&dir, &b, 3, "node-1", 2, 2).expect("moved");
+    let moved = register(&store).0;
+    let c = commit(&mut s, "c");
+    p.publish(&dir, &c, 3, "node-1", 3, 3).expect("retried");
+    let asked: Vec<(u64, u64)> = gate.asked().iter().map(|a| (a.0, a.1)).collect();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert_eq!(
+        *gate.swapped.lock().expect("swapped"),
+        [asked[0], (asked[2].0, moved)],
+        "the first swap and the retry, not the lost swap over {}",
+        one.generation
+    );
+    // A short commit swaps nothing and tells nothing.
+    let short = Scripted::new(&[GateVerdict::Short]);
+    let mut q = publisher(&store, &short);
+    let d = commit(&mut s, "d");
+    assert!(q.publish(&dir, &d, 3, "node-1", 4, 4).is_err());
+    assert!(short.swapped.lock().expect("swapped").is_empty());
+}

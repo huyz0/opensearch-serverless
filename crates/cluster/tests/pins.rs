@@ -354,3 +354,31 @@ proptest! {
         }
     }
 }
+
+// docs/specs/ebs-disk-weights AC-10
+#[test]
+fn a_release_drops_every_set_below_its_generation_and_keeps_the_rest() {
+    let mut pins = ShardPins::new();
+    ok(&mut pins, key(1, 5), Files::Whole, &[1, 2]);
+    ok(&mut pins, key(1, 6), Files::Whole, &[2, 3]);
+    ok(&mut pins, key(2, 6), Files::Whole, &[4]);
+    // A request over 7 keeps the newest below it: 6's sets.
+    let mut asked = pins.clone();
+    asked.release_below(7);
+    assert!(asked.keeps(key(1, 6)) && asked.keeps(key(2, 6)));
+    // A release at 7 drops them too; nothing at 7 or above is kept here.
+    let mut dropped = pins.clone();
+    let mut gone = dropped.drop_below(7);
+    gone.sort_unstable();
+    assert_eq!(gone, vec![1, 2, 3, 4]);
+    assert!(dropped.is_empty());
+    // At 6, the sets over 6 stay with the extents they name.
+    assert_eq!(pins.drop_below(6), vec![1]);
+    assert!(!pins.keeps(key(1, 5)));
+    assert!(pins.keeps(key(1, 6)) && pins.keeps(key(2, 6)));
+    assert_eq!(pins.pinned(), set(&[2, 3, 4]));
+    // At or below the oldest kept, nothing goes.
+    assert!(pins.drop_below(6).is_empty());
+    assert!(pins.drop_below(0).is_empty());
+    assert_eq!(pins.sets(), 2);
+}

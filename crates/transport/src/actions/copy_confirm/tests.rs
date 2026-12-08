@@ -29,6 +29,7 @@ fn request(files: Vec<CopyFile>) -> CopyConfirmRequest {
         generation: u64::MAX >> 1,
         base: Some((u64::MAX >> 1, u64::MAX >> 1)),
         files,
+        release: false,
     }
 }
 
@@ -141,7 +142,7 @@ fn bad_requests_are_refused_written_or_read() {
     );
     assert!(
         matches!(
-            reads(&forged("u", 0, 4, 0, no_files)),
+            reads(&forged("u", 0, 8, 0, no_files)),
             Err(WireError::Malformed { .. })
         ),
         "an unknown flag"
@@ -223,6 +224,60 @@ fn bad_requests_are_refused_written_or_read() {
     let mut trailing = bytes_of(|out| request(vec![file(0, 10)]).write(out));
     trailing.push(0);
     assert!(reads(&trailing).is_err());
+}
+
+// docs/specs/ebs-disk-weights AC-10
+#[test]
+fn a_release_round_trips_and_carries_no_base_and_no_files() {
+    let release = CopyConfirmRequest {
+        base: None,
+        release: true,
+        ..request(Vec::new())
+    };
+    assert_eq!(reads(&bytes_of(|out| release.write(out))).unwrap(), release);
+    let no_files = |_: &mut Output<'_>| Ok(());
+    let read = reads(&forged("u", 0, FLAG_RELEASE, 0, no_files)).unwrap();
+    assert!(read.release && read.base.is_none() && read.files.is_empty());
+    for bad in [
+        CopyConfirmRequest {
+            release: true,
+            ..request(Vec::new())
+        },
+        CopyConfirmRequest {
+            base: None,
+            release: true,
+            ..request(vec![file(0, 10)])
+        },
+    ] {
+        assert!(
+            matches!(
+                bad.write(&mut Output::new(&mut Vec::new(), 1 << 20)),
+                Err(WireError::Malformed { .. })
+            ),
+            "{bad:?}"
+        );
+    }
+    let over = bytes_of(|out| {
+        TaskId::default().write(out)?;
+        out.string("u")?;
+        for value in [0, 0, 0, FLAG_RELEASE | FLAG_OVER, 3, 4] {
+            out.vlong(value)?;
+        }
+        out.vint(0)
+    });
+    assert!(
+        matches!(reads(&over), Err(WireError::Malformed { .. })),
+        "a release with a base"
+    );
+    let with_file = forged("u", 0, FLAG_RELEASE, 1, |out| {
+        out.string("k")?;
+        out.vlong(0)?;
+        out.vlong(1)
+    });
+    assert!(
+        matches!(reads(&with_file), Err(WireError::Malformed { .. })),
+        "a release with a file"
+    );
 }
 
 // docs/specs/ebs-copy-confirm AC-1

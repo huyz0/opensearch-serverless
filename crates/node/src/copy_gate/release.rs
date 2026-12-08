@@ -1,0 +1,93 @@
+//! The gate's let-go (docs/specs/ebs-disk-weights): after a commit's swap
+//! applied, each holder the gate remembers but did not ask for that commit
+//! is told once to let go of every set below its generation, and then
+//! forgotten. Without it a holder no longer picked (its disk filled, the
+//! ranking moved) keeps its last set until a drain or a repair.
+
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use oss_transport::actions::copy_confirm::CopyConfirmRequest;
+
+use super::ShardGate;
+use super::plan::Key;
+
+/// How long a commit's releases are waited for, all of them together, on
+/// the publishing thread: the writer does not read the answers, and a
+/// release lost leaves only a set until per-node GC.
+pub(super) const RELEASE_WAIT: Duration = Duration::from_millis(250);
+
+impl ShardGate {
+    /// Notes that `nodes` were asked for the commit at `key`: none of them
+    /// is released after it.
+    pub(super) fn note_asked<'a>(&self, key: Key, nodes: impl IntoIterator<Item = &'a str>) {
+        let mut state = self.state();
+        if state.asked.as_ref().is_none_or(|(k, _)| *k != key) {
+            // ALLOC: none until a holder is noted.
+            state.asked = Some((key, Vec::new()));
+        }
+        if let Some((_, asked)) = state.asked.as_mut() {
+            for node in nodes {
+                if !asked.iter().any(|n| n == node) {
+                    // ALLOC: one name a holder asked for the key, at most
+                    // the ranking's few over two rounds.
+                    asked.push(node.to_owned());
+                }
+            }
+        }
+    }
+
+    /// The commit at `key` was published: tells each remembered holder
+    /// that was not asked for it, and does not hold it, to let go of what
+    /// it keeps below `key`'s generation. Nothing when the gate asked
+    /// nobody for `key` (a gate off, or a commit it never saw).
+    pub(super) fn release_after(&self, key: Key) {
+        let gone: Vec<String> = {
+            let mut state = self.state();
+            let Some((_, asked)) = state.asked.take().filter(|(k, _)| *k == key) else {
+                return;
+            };
+            let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut state.remembered)
+                .into_iter()
+                .partition(|(node, held)| held.key != key && !asked.contains(node));
+            state.remembered = stay;
+            gone.into_iter().map(|(node, _)| node).collect()
+        };
+        if gone.is_empty() {
+            return;
+        }
+        let g = &self.gates;
+        let leases = g.leases.current();
+        let Some(deadline) = Instant::now().checked_add(RELEASE_WAIT) else {
+            return;
+        };
+        for node in gone {
+            if Instant::now() >= deadline {
+                break;
+            }
+            // A node with no lease now: its process is gone; repair clears it.
+            let Some(lease) = leases.iter().find(|l| l.node_id == node && !l.revoked) else {
+                continue;
+            };
+            let Some(_slot) = g.slots.take(deadline) else {
+                continue;
+            };
+            let request = CopyConfirmRequest {
+                parent: oss_transport::stream::TaskId::default(),
+                // ALLOC: one uuid a release.
+                index_uuid: self.uuid.clone(),
+                index_name: None,
+                shard: self.shard,
+                term: key.0,
+                generation: key.1,
+                base: None,
+                files: Vec::new(),
+                release: true,
+            };
+            // The answer is not read (a holder answers a release with its
+            // process id, which says nothing of a copy): never retried.
+            let _ = g.link.confirm(lease, &request, deadline);
+            g.stats.released.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}

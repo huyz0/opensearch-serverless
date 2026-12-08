@@ -56,6 +56,14 @@ pub trait CopyFiles: Send + Sync {
         shape: Files,
         files: &[CopyFile],
     ) -> Result<(), CopyFailure>;
+
+    /// Lets go of every set `shard` keeps below `generation`: the writer
+    /// published its commit over `generation` without this node.
+    ///
+    /// # Errors
+    ///
+    /// The change could not be logged; the pins stay.
+    fn release(&self, shard: &str, generation: u64) -> Result<(), CopyFailure>;
 }
 
 /// What the holder knows of its own process now.
@@ -99,6 +107,9 @@ impl Holder {
     /// it is still not draining.
     #[must_use]
     pub fn confirm(&self, ask: &CopyConfirmRequest) -> CopyConfirmResponse {
+        if ask.release {
+            return self.release(ask);
+        }
         // In flight before the draining flag is read, until the answer.
         let _flight = self.activity.enter();
         match self.try_confirm(ask) {
@@ -110,6 +121,24 @@ impl Holder {
                 },
             },
             Err(reason) => CopyConfirmResponse::Refused(reason),
+        }
+    }
+
+    /// A writer's release, applied whatever the disk, the draining flag,
+    /// the record's owner or the lease: it only frees. Answered with this
+    /// process's id, which the writer does not read.
+    fn release(&self, ask: &CopyConfirmRequest) -> CopyConfirmResponse {
+        // ALLOC: one shard name, the uuid (at most 64 bytes) and a number.
+        let shard = format!("{}/{}", ask.index_uuid, ask.shard);
+        if check_holding_name(&shard).is_err() || !plain_uuid(&ask.index_uuid) {
+            return CopyConfirmResponse::Refused(Refusal::CopyFailed);
+        }
+        match self.copier.release(&shard, ask.generation) {
+            Ok(()) => CopyConfirmResponse::Confirmed {
+                // ALLOC: the ephemeral id, one an answer.
+                ephemeral_id: self.record.holdings().ephemeral().to_owned(),
+            },
+            Err(_) => CopyConfirmResponse::Refused(Refusal::CopyFailed),
         }
     }
 

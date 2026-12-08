@@ -66,7 +66,7 @@ The two reviews split on this; the tie-break chose to build it now. The reason i
 - The holder drops sets with generation < N, and only those. No set below N can count once (t, N) is published.
 - On the wire, the release is a new confirm flag, `FLAG_RELEASE = 4`. It carries the published key (t, N), no base and no files. The flag combined with `FLAG_OVER`, or with files, is malformed.
 - The current holders reject unknown flags as malformed, so a mixed fleet fails safe as a no-op.
-- The release is applied before the flood, ownership and lease checks, and logged with a new pin-log op that replays as "drop below N". `Op::Release(g)` keeps the newest set, so it cannot be reused.
+- The release is applied before the flood, ownership and lease checks. `Op::Release(g)` keeps the newest set, so it cannot be reused; the log is rewritten as a snapshot instead (see Decisions while building).
 - The writer ignores the answer and never retries. A writer restart can leak a set until per-node GC (ADR 0900, slice 6).
 
 ### What a node measures
@@ -91,13 +91,17 @@ The two reviews split on this; the tie-break chose to build it now. The reason i
 
 - **a.** Watermark settings (persisted, dynamic, stock names and defaults), the pure class function with its hysteresis, the measure (statvfs and pinned counts), and the lease field. No ranking change.
 - **b.** The holder ranking tiers (a Rust-only variant of `readers_for_at`, tier in the sort key before the cut), `flood` left out of new picks, the `flood` refusal before any GET with pins unchanged, and ENOSPC answering `NoRoom`.
-- **c.** Let go: the wire flag, the holder handling, the pin-log op, and the gate's send after a swap.
+- **c.** Let go: the wire flag, the holder handling, the pin log rewritten, and the gate's send after a swap.
 
 ## Decisions while building
 
 - Part b, readers' peers. Ranking a `flood` node with `high` ones in the readers' order would let the readers' zone picks drift from the gate's, so a holder the gate asks could fall out of `peer_candidates` (docs/specs/ebs-peer-reads AC-1). Instead, readers ask the gate's holders first; then, while any live node's class is `high` or `flood`, the holders the gate would ask with no tiers, where a demoted holder that still keeps its sets ranks as it was; then the next two of the gate's own ranking, where its substitutes come from (a code review: an untiered tail missed them). When every node is `ok` or `low`, this is today's list.
 - Part b, flood refusal. The per-request check reads the filesystem alone. The pins' share is left to the pins' own cap, so an increment that fits is still taken by a holder whose lease says `flood` for its pins (the gate no longer picks it as a new holder, but asks it again while it holds).
 - Part b, ENOSPC. The filesystem store maps a full disk to "unavailable", shared with every fs-store caller. The holder reads a failed copy while the filesystem has fewer bytes free than the extent as no room (make room, try once more, then `NoRoom`). A source failure on a nearly full disk costs one eviction and one more GET; a real ENOSPC while free space reads above the extent stays a failed copy, which the gate also substitutes. The unit test fakes the free space and fails a GET; no test fills a real filesystem.
+- Part c, who is released. The gate notes every holder it asks for a key, across both rounds. After the swap of that key applied, it releases each remembered holder that neither confirmed that key nor was asked for it: a holder asked and refusing (busy, timed out) keeps its sets, since it may confirm the next commit as an increment. A holder past the remembered bound (twice the rule's asked) or with no live lease is never released (left to per-node GC or repair).
+- Part c, cost. Releases go out on the publishing thread right after the swap, each taking a call slot, all of them within one shared 250 ms wait (a code review: one wait each added up to 1.5 s); they happen only when the asked set changed. The answer is not read and nothing is retried. No S3 request.
+- Part c, holder. A release is applied before the draining, ownership and lease checks, and without the flood check (that sits in the copy path). Its log is rewritten as a snapshot of the sets kept (or removed when none is left) and fsynced under the pins' locks before any file is deleted, so a crash never finds the sets on disk without their files. Both code reviews found that a new pin-log op would make an older binary cut the log there and lose the sets confirmed after it, so the release adds no op: the snapshot is written in frames every binary reads. Pins left empty forget the last generation seen, so a late request below the release is taken rather than refused stale; it cannot count and is let go by a later request. A shard left with no set is no longer held, but its name stays in the holdings record until the next restart reconciles it (repair errs towards more). A holder answers a release with its process id, which the writer ignores.
+- Part c, compatibility. A holder older than this rejects the flag as malformed, so a release to it is a no-op. The pin log format is unchanged.
 - Part b, tests. Unit tests turn the watermarks off unless they set them, and the booted EBS suites seed `threshold_enabled: false`, since the host's own disk may be past stock's marks (the cloud sandbox reads 97% used).
 
 ## Acceptance criteria

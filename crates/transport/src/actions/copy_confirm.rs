@@ -48,6 +48,11 @@ const FLAG_OVER: i64 = 1;
 /// The wire flag of a request that names its index, after the base.
 const FLAG_NAMED: i64 = 2;
 
+/// The wire flag of a release: the commit at the request's key is
+/// published, so the holder lets go of every set below its generation. It
+/// carries no base and no files.
+const FLAG_RELEASE: i64 = 4;
+
 const CONFIRMED: u8 = 0;
 const REFUSED: u8 = 1;
 
@@ -74,6 +79,10 @@ pub struct CopyConfirmRequest {
     pub base: Option<(u64, u64)>,
     /// The extents, at most [`MAX_CONFIRM_FILES`].
     pub files: Vec<CopyFile>,
+    /// A release, not a copy: the commit at `term` and `generation` is
+    /// published, and the holder lets go of every set below `generation`.
+    /// No base and no files go with it.
+    pub release: bool,
 }
 
 /// Why a holder did not confirm.
@@ -182,9 +191,15 @@ impl CopyConfirmRequest {
     /// [`WireError::TooLarge`] for more than [`MAX_CONFIRM_FILES`] files, a
     /// uuid, index name or key past its bound, a number past `i64::MAX`, or
     /// past the writer's limit; [`WireError::Malformed`] for an empty index
-    /// name.
+    /// name, or a release with a base or files.
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
         const WHAT: &str = "a copy confirm request";
+        if self.release && (self.base.is_some() || !self.files.is_empty()) {
+            return Err(WireError::malformed(
+                WHAT,
+                "a release has no base and no files",
+            ));
+        }
         if self.files.len() > MAX_CONFIRM_FILES {
             return Err(WireError::too_large(
                 WHAT,
@@ -204,7 +219,8 @@ impl CopyConfirmRequest {
             0
         };
         let over = if self.base.is_some() { FLAG_OVER } else { 0 };
-        out.vlong(named | over)?;
+        let release = if self.release { FLAG_RELEASE } else { 0 };
+        out.vlong(named | over | release)?;
         if let Some((term, generation)) = self.base {
             write_u64(out, term, WHAT)?;
             write_u64(out, generation, WHAT)?;
@@ -231,7 +247,8 @@ impl CopyConfirmRequest {
     /// [`WireError::TooLarge`] for more than [`MAX_CONFIRM_FILES`] files or
     /// a uuid, index name or key past its bound; [`WireError::Malformed`]
     /// for a negative number, a shard past 32 bits, an unknown flag, the
-    /// name flag with a missing or empty name, or bytes left over.
+    /// name flag with a missing or empty name, a release with a base or
+    /// files, or bytes left over.
     pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
         const WHAT: &str = "a copy confirm request";
         let parent = TaskId::read(input)?;
@@ -242,11 +259,15 @@ impl CopyConfirmRequest {
         let term = read_u64(input, WHAT)?;
         let generation = read_u64(input, WHAT)?;
         let flags = input.vlong(WHAT)?;
-        if flags & !(FLAG_OVER | FLAG_NAMED) != 0 {
+        if flags & !(FLAG_OVER | FLAG_NAMED | FLAG_RELEASE) != 0 {
             return Err(WireError::malformed(
                 WHAT,
-                "only the base and name flags are defined",
+                "only the base, name and release flags are defined",
             ));
+        }
+        let release = flags & FLAG_RELEASE != 0;
+        if release && flags & FLAG_OVER != 0 {
+            return Err(WireError::malformed(WHAT, "a release has no base"));
         }
         let base = if flags & FLAG_OVER == 0 {
             None
@@ -264,6 +285,9 @@ impl CopyConfirmRequest {
             .map_err(|_| WireError::malformed(WHAT, "a count is not negative"))?;
         if count > MAX_CONFIRM_FILES {
             return Err(WireError::too_large(WHAT, MAX_CONFIRM_FILES, count));
+        }
+        if release && count > 0 {
+            return Err(WireError::malformed(WHAT, "a release has no files"));
         }
         // ALLOC: at most `MAX_CONFIRM_FILES` files, checked above.
         let mut files = Vec::with_capacity(count);
@@ -284,6 +308,7 @@ impl CopyConfirmRequest {
             generation,
             base,
             files,
+            release,
         })
     }
 }
