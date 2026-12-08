@@ -113,6 +113,10 @@ fn a_refused_update_changes_nothing() {
         (r#"{"index.number_of_shards":3}"#, 501),
         (r#"{"index.refresh_interval":"soon"}"#, 400),
         (r#"{"index.codec":"best_compression"}"#, 501),
+        // docs/specs/ebs-opt-in AC-3 and AC-4: the storage mode is set at
+        // create only; the index gate takes three modes.
+        (r#"{"index.serverless.storage.mode":"hybrid"}"#, 501),
+        (r#"{"index.serverless.copies.publish_gate":"on"}"#, 400),
         (r#"{"index.blocks.read":"yes"}"#, 400),
         (r#"{"index.blocks.metadata":2}"#, 400),
         (r#"{"index.blocks.write":"yes"}"#, 400),
@@ -125,6 +129,20 @@ fn a_refused_update_changes_nothing() {
         assert_eq!(reply.status, status, "{body}: {}", reply.text());
     }
     assert_eq!(stored(&r), (text, version));
+}
+
+// docs/specs/ebs-opt-in AC-4: the index's gate mode is dynamic.
+#[test]
+fn the_index_gate_mode_is_updated_in_place() {
+    let r = rig();
+    let body = r#"{"index.serverless.copies.publish_gate":"observe"}"#;
+    let reply = call(&r, "PUT", "/a/_settings", Some(body));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let (text, _) = stored(&r);
+    assert!(
+        text.contains(r#""index.serverless.copies.publish_gate":"observe""#),
+        "{text}"
+    );
 }
 
 // AC-3

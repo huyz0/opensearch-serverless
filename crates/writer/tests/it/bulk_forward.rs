@@ -29,6 +29,7 @@ impl Target for Split {
             write_block: Default::default(),
             split_max_bytes: None,
             min_copies: None,
+            copy_gate: None,
             default_pipeline: None,
             final_pipeline: None,
         })

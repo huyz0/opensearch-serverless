@@ -168,3 +168,96 @@ fn a_drains_rule_never_drops_below_its_start_nor_what_it_asked_before() {
     *count.lock().unwrap() = Some(1);
     assert_eq!(of(gates.for_shard("logs", "u1", 1).rule(&config)), (5, 2));
 }
+
+// docs/specs/ebs-opt-in AC-6 and AC-7: an index's own mode in place of the
+// cluster's, learnt with no request and kept through a cache miss.
+#[test]
+fn an_index_mode_overrides_the_clusters_and_survives_a_cache_miss() {
+    let link = Scripted::confirming();
+    let (gates, _) = gates(fleet(), &link, Mode::Off);
+    // `None` a miss, `Some(None)` cached with no mode of its own.
+    let mode = Arc::new(Mutex::new(Some(Some(Mode::Enforce))));
+    let read = Arc::clone(&mode);
+    assert!(gates.set_index_modes(Box::new(move |index, uuid| {
+        if index == "logs" && uuid == "u1" {
+            *read.lock().unwrap()
+        } else {
+            Some(None)
+        }
+    })));
+    assert!(!gates.set_index_modes(Box::new(|_, _| None)), "set once");
+    let gate = gates.for_shard("logs", "u1", 0);
+    assert_eq!(gate.config().mode, Mode::Enforce, "the index's");
+    assert_eq!(ask(&gate, 10, &["_0.cfs"]), GateVerdict::Enough);
+    assert!(!link.sent().is_empty(), "an enforcing index asks holders");
+    let sibling = gates.for_shard("logs", "u2", 0);
+    let sent = link.sent().len();
+    assert_eq!(ask(&sibling, 10, &["_0.cfs"]), GateVerdict::Enough);
+    assert_eq!(
+        link.sent().len(),
+        sent,
+        "an unset index follows the cluster's off"
+    );
+    *mode.lock().unwrap() = None;
+    assert_eq!(gate.config().mode, Mode::Enforce, "a miss keeps enforce");
+    *mode.lock().unwrap() = Some(Some(Mode::Observe));
+    assert_eq!(gate.config().mode, Mode::Observe, "a new mode is taken");
+    *mode.lock().unwrap() = Some(None);
+    assert_eq!(
+        gate.config().mode,
+        Mode::Off,
+        "the setting removed: the cluster's"
+    );
+}
+
+// docs/specs/ebs-opt-in AC-7: a shard short under its index's enforce
+// that is set off is no longer shown and keeps no backoff.
+#[test]
+fn an_index_set_off_after_a_short_round_is_neither_shown_nor_backing_off() {
+    for cluster in [Mode::Enforce, Mode::Observe] {
+        let link = Scripted::new(Box::new(|_, _| {
+            Ok(CopyConfirmResponse::Refused(Refusal::NoRoom))
+        }));
+        let (gates, _) = gates(fleet(), &link, cluster);
+        let mode = Arc::new(Mutex::new(Mode::Enforce));
+        let read = Arc::clone(&mode);
+        gates.set_index_modes(Box::new(move |_, _| Some(Some(*read.lock().unwrap()))));
+        let gate = gates.for_shard("logs", "u1", 0);
+        assert_eq!(
+            ask(&gate, 10, &["_0.cfs"]),
+            GateVerdict::Short,
+            "{cluster:?}"
+        );
+        assert_eq!(gates.short_now(8, 8).shards, 1, "{cluster:?}");
+        *mode.lock().unwrap() = Mode::Off;
+        assert_eq!(
+            ask(&gate, 11, &["_0.cfs"]),
+            GateVerdict::Enough,
+            "{cluster:?}"
+        );
+        assert_eq!(gates.short_now(8, 8).shards, 0, "{cluster:?}");
+        assert!(gate.state().backoff.is_none(), "{cluster:?}");
+        // A readiness check under a mode that holds nothing back clears too.
+        gate.note_unready();
+        assert!(gate.ready(), "{cluster:?}");
+        assert_eq!(gates.short_now(8, 8).shards, 0, "{cluster:?}");
+    }
+}
+
+// docs/specs/ebs-opt-in AC-7
+#[test]
+fn an_index_set_off_publishes_without_asking_under_a_cluster_enforce() {
+    let link = Scripted::new(Box::new(|_, _| {
+        Ok(CopyConfirmResponse::Refused(Refusal::Busy))
+    }));
+    let one_zone = vec![lease("w", "e-w", "a")];
+    let (gates, _) = gates(one_zone, &link, Mode::Enforce);
+    gates.set_index_modes(Box::new(|_, _| Some(Some(Mode::Off))));
+    let gate = gates.for_shard("logs", "u1", 0);
+    assert!(
+        gate.ready(),
+        "off is never held back, though no holder exists"
+    );
+    assert_eq!(ask(&gate, 10, &["_0.cfs"]), GateVerdict::Enough);
+    assert!(link.sent().is_empty(), "nothing asked");
+}

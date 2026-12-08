@@ -14,17 +14,32 @@ use crate::route_util::refused;
 /// # Errors
 ///
 /// A fixed setting named, a key this node does not read (501), a value that
-/// does not check (400), or captured settings that are not flat text.
+/// does not check (400), captured settings that are not flat text, or
+/// settings that would keep the index off the object store (501: the `ebs`
+/// storage mode is not accepted yet, docs/specs/ebs-opt-in).
 pub(crate) fn apply(
     change: &SettingsChange,
     captured: Option<Vec<u8>>,
     shards: u32,
 ) -> Result<Option<Vec<u8>>, RestError> {
-    if change.is_empty() {
-        return Ok(captured);
+    let restored = if change.is_empty() {
+        captured
+    } else {
+        refuse_others(&change.set, |_| false)?;
+        checked(&change.set, shards, false, false)?;
+        Some(change.merge(captured.as_deref()).map_err(refused)?)
+    };
+    if restored
+        .as_deref()
+        .is_some_and(crate::descriptor_routes::storage_off_hybrid)
+    {
+        return Err(RestError::exception(
+            501,
+            oss_rest::Exception::new(
+                "unsupported_index_option",
+                "index.serverless.storage.mode other than [hybrid] is not supported yet: an index kept on node disks needs the quorum write log and EBS-only repair",
+            ),
+        ));
     }
-    refuse_others(&change.set, |_| false)?;
-    checked(&change.set, shards, false, false)?;
-    let merged = change.merge(captured.as_deref()).map_err(refused)?;
-    Ok(Some(merged))
+    Ok(restored)
 }

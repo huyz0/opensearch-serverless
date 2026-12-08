@@ -147,6 +147,30 @@ pub const PEER_READ_QUEUE: IntSetting = IntSetting::new(
     "Reads of this node's local copies queued before it answers busy; read at start.",
 );
 
+/// `index.serverless.storage.mode`: `hybrid` (the object store keeps
+/// acknowledged writes; local copies are warm) or `ebs` (node disks keep
+/// them). Final: set at create only. `ebs` is refused until the quorum log
+/// and EBS-only repair exist (docs/specs/ebs-opt-in).
+pub const STORAGE_MODE: ChoiceSetting = ChoiceSetting::new(
+    "index.serverless.storage.mode",
+    "hybrid",
+    &["hybrid", "ebs"],
+    Scope::Index,
+    "Where this index's acknowledged writes are kept: hybrid (the object store) or ebs (node disks, not yet accepted). Set at create only.",
+);
+
+/// `index.serverless.copies.publish_gate`: this index's gate mode in place
+/// of [`PUBLISH_GATE`]; unset follows the cluster.
+pub const INDEX_PUBLISH_GATE: ChoiceSetting = ChoiceSetting::new(
+    "index.serverless.copies.publish_gate",
+    "off",
+    &["off", "observe", "enforce"],
+    Scope::Index,
+    "Whether this index's commits publish only after holders keep copies: off, observe or enforce; \
+     the cluster's serverless.copies.publish_gate when unset.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     HOLDER_ENABLED.setting(),
@@ -161,4 +185,6 @@ pub static SETTINGS: &[&Setting] = &[
     PEER_READS.setting(),
     PEER_READ_WORKERS.setting(),
     PEER_READ_QUEUE.setting(),
+    STORAGE_MODE.setting(),
+    INDEX_PUBLISH_GATE.setting(),
 ];

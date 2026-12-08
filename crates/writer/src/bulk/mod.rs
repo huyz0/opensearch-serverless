@@ -25,6 +25,7 @@ pub use action::{Action, Defaults, Kind};
 pub use block::WriteBlock;
 pub use budget::{BulkBudget, Grant};
 pub use ids::IdGenerator;
+pub use info::IndexGate;
 pub use ingest::{Ingest, IngestError};
 pub use reader::{BodyReader, Op};
 pub use response::{

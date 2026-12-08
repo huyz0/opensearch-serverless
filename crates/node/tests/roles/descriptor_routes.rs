@@ -52,6 +52,7 @@ fn an_index_created_without_settings_has_the_routing_defaults() {
             write_block: Default::default(),
             split_max_bytes: None,
             min_copies: None,
+            copy_gate: None,
             default_pipeline: None,
             final_pipeline: None,
         }
@@ -230,5 +231,60 @@ fn the_routes_read_the_write_blocks_flat_nested_bool_or_text() {
             want,
             "{name}"
         );
+    }
+}
+
+// docs/specs/ebs-opt-in AC-4: an index's own gate mode, flat or nested; a
+// storage mode other than hybrid always enforces, whatever the index's gate
+// says or however unreadable its mode.
+#[test]
+fn the_routes_read_the_index_gate_mode_and_a_non_hybrid_mode_enforces() {
+    use oss_writer::bulk::IndexGate;
+    let (_, d, routes) = rig();
+    for (name, settings, want) in [
+        ("none", "{}", None),
+        (
+            "flat",
+            r#"{"index.serverless.copies.publish_gate":"observe"}"#,
+            Some(IndexGate::Observe),
+        ),
+        (
+            "nested",
+            r#"{"index":{"serverless":{"copies":{"publish_gate":"enforce"}}}}"#,
+            Some(IndexGate::Enforce),
+        ),
+        (
+            "off",
+            r#"{"index.serverless.copies.publish_gate":"off"}"#,
+            Some(IndexGate::Off),
+        ),
+        (
+            "bad",
+            r#"{"index.serverless.copies.publish_gate":"sometimes"}"#,
+            None,
+        ),
+        (
+            "hybrid",
+            r#"{"index.serverless.storage.mode":"hybrid","index.serverless.copies.publish_gate":"off"}"#,
+            Some(IndexGate::Off),
+        ),
+        (
+            "ebs",
+            r#"{"index.serverless.storage.mode":"ebs","index.serverless.copies.publish_gate":"off"}"#,
+            Some(IndexGate::Enforce),
+        ),
+        (
+            "unknown",
+            r#"{"index":{"serverless":{"storage":{"mode":"tape"}}}}"#,
+            Some(IndexGate::Enforce),
+        ),
+        (
+            "not_text",
+            r#"{"index.serverless.storage.mode":true}"#,
+            Some(IndexGate::Enforce),
+        ),
+    ] {
+        put(&d, name, 1, settings, None);
+        assert_eq!(routes.index(name).expect("found").copy_gate, want, "{name}");
     }
 }

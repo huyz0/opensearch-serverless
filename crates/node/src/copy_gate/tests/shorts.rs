@@ -173,3 +173,22 @@ fn a_full_set_names_no_index_in_the_lease() {
     let full = gates.lease_short().expect("short");
     assert_eq!((full.shards, full.uuids.len()), (4096, 0));
 }
+
+// docs/specs/ebs-opt-in AC-6: a shard whose index enforces on its own is
+// shown short whatever the cluster's mode, and a register read that keeps
+// the cluster's mode does not forget it.
+#[test]
+fn an_index_enforcing_on_its_own_is_shown_short_under_a_cluster_observe() {
+    let link = refusing();
+    let (gates, _) = gates(fleet(), &link, Mode::Observe);
+    gates.set_index_modes(Box::new(|_, uuid| {
+        Some((uuid == "u1").then_some(Mode::Enforce))
+    }));
+    let own = gates.for_shard("logs", "u1", 0);
+    assert_eq!(ask(&own, 10, &["_0.cfs"]), GateVerdict::Short, "held back");
+    let observed = gates.for_shard("logs", "u2", 0);
+    assert_eq!(ask(&observed, 10, &["_0.cfs"]), GateVerdict::Enough);
+    assert_eq!(gates.short_now(8, 8).names, vec!["logs[0]".to_owned()]);
+    gates.set_config(gates.config());
+    assert_eq!(gates.short_now(8, 8).shards, 1, "the same mode read again");
+}

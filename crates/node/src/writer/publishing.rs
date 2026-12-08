@@ -437,8 +437,9 @@ impl super::WriterRole {
     /// Installs the copy gates this role's publishers ask before each swap
     /// (docs/specs/ebs-copy-confirm); false when the role does not publish
     /// or has gates already.
-    /// Each index's own copy count is read from the index cache writes
-    /// keep, with no request (docs/specs/ebs-settings AC-9).
+    /// Each index's own copy count and gate mode are read from the index
+    /// cache writes keep, with no request; another uuid is a miss
+    /// (docs/specs/ebs-settings AC-9, docs/specs/ebs-opt-in).
     pub fn set_copy_gates(&self, gates: Arc<crate::copy_gate::CopyGates>) -> bool {
         let routes = Arc::clone(&self.routes);
         gates.set_index_copies(Box::new(move |name, uuid| {
@@ -446,6 +447,19 @@ impl super::WriterRole {
             // publish round and one a gated write.
             let index = routes.cached(name)?;
             (index.uuid == uuid).then_some(index.min_copies).flatten()
+        }));
+        let routes = Arc::clone(&self.routes);
+        gates.set_index_modes(Box::new(move |name, uuid| {
+            use crate::copy_gate::Mode;
+            use oss_writer::bulk::IndexGate;
+            // ALLOC: one cached index entry cloned a mode read, as above.
+            let index = routes.cached(name)?;
+            let gate = (index.uuid == uuid).then_some(index.copy_gate)?;
+            Some(gate.map(|g| match g {
+                IndexGate::Off => Mode::Off,
+                IndexGate::Observe => Mode::Observe,
+                IndexGate::Enforce => Mode::Enforce,
+            }))
         }));
         self.publishing
             .as_ref()

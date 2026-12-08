@@ -64,7 +64,7 @@ Two independent reviews (A and B) agreed on every group except O5, which a tie-b
   - `ebs` answers 501 `unsupported_index_option`, the status `create_settings::refuse_others` already uses for "not yet". The message names the quorum log and EBS-only repair.
   - (b) was rejected by both reviews: a mode that reads `ebs` but behaves as hybrid misreports durability, and its persisted descriptors would change meaning later.
 - **O4: (a) as an override.**
-  - Unset follows the cluster setting, and `include_defaults` shows the resolved value.
+  - Unset follows the cluster setting. `include_defaults` shows the registered default (`off`), as `index.serverless.copies.min` shows its registered 2. The resolved value would need the cluster register on a read path; this was changed while building slice a.
   - `ebs` always resolves to enforce, and any other value on an `ebs` index is refused.
   - The mode is read from the index cache the writer already uses for `copies.min` (`routes.cached`). That costs no request, and nothing is read from a register per index.
   - For an `ebs` index, an unknown mode (a cache miss, or `OSS_INDEX_CONFIRM_MS 0`) resolves to enforce. It never falls back to the cluster's `off`.
@@ -96,8 +96,8 @@ Two independent reviews (A and B) agreed on every group except O5, which a tie-b
 
 - AC-1: A create with `index.serverless.storage.mode: hybrid` succeeds and reads it back. `include_defaults` shows `hybrid` for an index that never set it. An unknown value is 400.
 - AC-2: A create, or a restore through `index_settings`, with `index.serverless.storage.mode: ebs` is 501 `unsupported_index_option`, and the message names the quorum log and EBS-only repair. `index.remote_store.enabled` stays 501.
-- AC-3: A `PUT _settings` naming `index.serverless.storage.mode` on an existing index is 400, and the index is unchanged.
-- AC-4: `index.serverless.copies.publish_gate` accepts `off`, `observe` and `enforce`, is dynamic, and any other value is 400. `include_defaults` shows the cluster's value.
+- AC-3: A `PUT _settings` naming `index.serverless.storage.mode` on an existing index is refused, as other create-only keys are (501), and the index is unchanged.
+- AC-4: `index.serverless.copies.publish_gate` accepts `off`, `observe` and `enforce`, is dynamic, and any other value is 400. `include_defaults` shows the registered default, as `index.serverless.copies.min` does.
 - AC-5: With every index resolving off, a writer with gates installed uses one flush thread, one pass thread (packs off) and the `Wide` lock, and sends no confirm request. These match today's numbers.
 - AC-6: On a writer started with the cluster gate `off`, an index set to `enforce` is gated on its next publish, without a restart: a booted test sees the publish wait for a holder. A sibling index with no setting publishes without asking. Setting the index back to `off` restores one-thread flushes.
 - AC-7: With the cluster gate `enforce`, an index set to `off` publishes without asking holders.
@@ -109,6 +109,20 @@ Two independent reviews (A and B) agreed on every group except O5, which a tie-b
   
   Write p99 with and without the quorum log is blocked on the quorum log.
 - AC-10: The existing booted gate tests (`ebs_publish_after_copies_boot`, `ebs_drain_boot`, `ebs_copy_confirm_boot`) pass unchanged.
+
+## Slice a as built
+
+Reviews of the code (two, agreeing) found two bugs, both fixed and tested:
+- A shard short under its index's enforce stayed shown after the index was set off. A round or readiness check under a mode that holds nothing back now clears it and its backoff.
+- Removing the index's mode could not undo a learnt enforce. The index source now tells a miss (`None`, the last mode is kept) from an index cached with no mode (`Some(None)`, the cluster's mode is followed).
+
+Also from the reviews:
+- the storage-mode parse fails closed on any value present that is not the text `hybrid`;
+- a restore whose captured settings name another storage mode is refused 501, whether or not `index_settings` is given.
+
+Left as known:
+- the stats section's `mode` shows the cluster's mode;
+- a readiness check made before a shard's publisher exists uses a fresh gate, which knows no index mode on a cache miss. This matters once `ebs` is accepted, and that slice must make an unknown mode of an `ebs` index enforce.
 
 ## Out of scope
 

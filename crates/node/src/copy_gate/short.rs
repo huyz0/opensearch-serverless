@@ -20,9 +20,10 @@ pub const UNOPENED: Duration = Duration::from_secs(120);
 /// count says it is capped.
 pub const MAX_SHORT: usize = 4_096;
 
-/// A short shard's index name and, for one that could not open, when it
-/// stops being shown.
-type Held = (String, Option<Instant>);
+/// A short shard's index name; for one that could not open, when it stops
+/// being shown; and whether its index enforces on its own
+/// (docs/specs/ebs-opt-in), so it is shown whatever the cluster's mode.
+type Held = (String, Option<Instant>, bool);
 
 /// What a writer's gates find short: by index uuid and shard, the index's
 /// name and, for a shard that could not open, when it stops being shown.
@@ -52,26 +53,28 @@ impl CopyGates {
     #[must_use]
     pub fn short_now(&self, names: usize, uuids: usize) -> ShortNow {
         use std::sync::atomic::Ordering::Relaxed;
-        // Only `enforce` holds commits back.
-        if self.config().mode != Mode::Enforce {
-            return ShortNow::default();
-        }
+        // Only `enforce` holds commits back: under another cluster mode only
+        // shards whose index enforces on its own are shown.
+        let every = self.config().mode == Mode::Enforce;
         let now = Instant::now();
         let mut set = self
             .shorts
             .set
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        set.retain(|_, (_, until)| until.is_none_or(|u| u > now));
+        set.retain(|_, (_, until, _)| until.is_none_or(|u| u > now));
         if set.is_empty() {
             self.shorts.full.store(false, Relaxed);
         }
         let mut found = ShortNow {
-            shards: set.len(),
             capped: self.shorts.full.load(Relaxed),
             ..ShortNow::default()
         };
-        for ((uuid, shard), (index, _)) in set.iter() {
+        for ((uuid, shard), (index, _, own)) in set.iter() {
+            if !every && !own {
+                continue;
+            }
+            found.shards = found.shards.saturating_add(1);
             if found.names.len() < names {
                 // ALLOC: at most `names` names, bounded by the caller.
                 found.names.push(format!("{index}[{shard}]"));
@@ -167,15 +170,16 @@ impl ShardGate {
         if let Some(held) = set.get_mut(&key) {
             // A round's short outlasts a readiness check's.
             held.1 = held.1.and(until);
+            held.2 = self.enforces_on_its_own();
             return;
         }
         if set.len() >= MAX_SHORT {
             let now = Instant::now();
-            set.retain(|_, (_, until)| until.is_none_or(|u| u > now));
+            set.retain(|_, (_, until, _)| until.is_none_or(|u| u > now));
         }
         if set.len() < MAX_SHORT {
             // ALLOC: one entry a short shard, at most MAX_SHORT.
-            set.insert(key, (self.index.clone(), until));
+            set.insert(key, (self.index.clone(), until, self.enforces_on_its_own()));
         } else {
             self.gates
                 .shorts

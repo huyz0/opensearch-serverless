@@ -10,12 +10,17 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use oss_cluster::copies::CopyRule;
 use oss_types::settings::Source;
 
-use super::{CopyGates, GateConfig, ShardGate};
+use super::{CopyGates, GateConfig, Mode, ShardGate};
 use crate::copies_setting::{MAX_COPIES, MIN_ZONES};
 
 /// An index's own copy count, by name and uuid, when it sets one; read with
 /// no request (the writer's index cache).
 pub type IndexCopies = Box<dyn Fn(&str, &str) -> Option<usize> + Send + Sync>;
+
+/// An index's own gate mode, by name and uuid, read with no request (the
+/// writer's index cache, docs/specs/ebs-opt-in): `None` when the index is
+/// not cached, `Some(None)` when it is and sets no mode.
+pub type IndexModes = Box<dyn Fn(&str, &str) -> Option<Option<Mode>> + Send + Sync>;
 
 /// What an index's count is taken under, as the cluster register says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +110,7 @@ fn larger(a: CopyRule, b: CopyRule) -> CopyRule {
 pub(super) struct Rules {
     shape: Mutex<Shape>,
     index: OnceLock<IndexCopies>,
+    modes: OnceLock<IndexModes>,
     /// Set for a drain: the config in force when the floor was set, whose
     /// rule a round never goes below, uncut by a later cap or zones.
     floor: OnceLock<GateConfig>,
@@ -137,6 +143,11 @@ impl CopyGates {
         self.rules.index.set(index).is_ok()
     }
 
+    /// Reads each index's own gate mode from `modes`; false when set already.
+    pub fn set_index_modes(&self, modes: IndexModes) -> bool {
+        self.rules.modes.set(modes).is_ok()
+    }
+
     /// Makes every later round of these gates ask at least the rule of the
     /// config in force now, as it stands (a later cap or zones do not cut
     /// it), and at least what any earlier round asked of the same shard: a
@@ -147,6 +158,33 @@ impl CopyGates {
 }
 
 impl ShardGate {
+    /// The settings this shard's check or round takes: the gates' own, with
+    /// the index's mode in place of the cluster's when the index sets one.
+    /// A cache miss keeps the mode last learnt; an index cached without one
+    /// follows the cluster again.
+    pub(super) fn config(&self) -> GateConfig {
+        let mut config = self.gates.config();
+        let named = self
+            .gates
+            .rules
+            .modes
+            .get()
+            .and_then(|modes| modes(&self.index, &self.uuid));
+        let mut known = self.mode.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(named) = named {
+            *known = named;
+        }
+        if let Some(mode) = *known {
+            config.mode = mode;
+        }
+        config
+    }
+
+    /// Whether the mode this gate last learnt from its index is enforce.
+    pub(super) fn enforces_on_its_own(&self) -> bool {
+        *self.mode.lock().unwrap_or_else(PoisonError::into_inner) == Some(Mode::Enforce)
+    }
+
     /// The rule this shard's round takes under `config`.
     ///
     /// The index's own count is the one its source names now, else the last
@@ -193,3 +231,6 @@ impl ShardGate {
 
 /// The index count a shard's gate last learnt.
 pub(super) type Known = Mutex<Option<usize>>;
+
+/// The index mode a shard's gate last learnt.
+pub(super) type KnownMode = Mutex<Option<Mode>>;

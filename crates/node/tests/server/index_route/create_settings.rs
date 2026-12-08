@@ -252,3 +252,33 @@ fn auto_expand_replicas_is_checked_and_stored_as_dashboards_sets_it() {
     );
     assert!(record(&r, "ae-bad").is_none());
 }
+
+// docs/specs/ebs-opt-in AC-1 and AC-2
+#[test]
+fn the_storage_mode_is_stored_as_hybrid_and_ebs_is_refused_until_built() {
+    let r = rig();
+    let body = r#"{"settings":{"index":{"serverless":{"storage":{"mode":"hybrid"},"copies":{"publish_gate":"enforce"}}}}}"#;
+    let reply = call(&r, "PUT", "/h", Some(body));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(
+        settings_text(&r, "h"),
+        r#"{"index.serverless.copies.publish_gate":"enforce","index.serverless.storage.mode":"hybrid"}"#
+    );
+    let ebs = call(
+        &r,
+        "PUT",
+        "/e",
+        Some(r#"{"settings":{"index.serverless.storage.mode":"ebs"}}"#),
+    );
+    assert_eq!(ebs.status, 501, "{}", ebs.text());
+    assert!(ebs.text().contains("quorum write log"), "{}", ebs.text());
+    let mut buf = vec![0u8; BUF];
+    assert!(r.descriptors.get("e", &mut buf).expect("read").is_none());
+    let unknown = call(
+        &r,
+        "PUT",
+        "/u",
+        Some(r#"{"settings":{"index.serverless.storage.mode":"tape"}}"#),
+    );
+    assert_eq!(unknown.status, 400, "{}", unknown.text());
+}

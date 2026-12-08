@@ -143,6 +143,7 @@ impl CopyGates {
             shard,
             state: Mutex::default(),
             known: Mutex::default(),
+            mode: Mutex::default(),
         })
     }
 
@@ -164,10 +165,13 @@ impl CopyGates {
     /// round then counts under the new. The bound on remembered holders
     /// follows the settings in force.
     pub fn set_config(&self, config: GateConfig) {
-        if config.mode != Mode::Enforce {
+        let mut held = self.config.lock().unwrap_or_else(PoisonError::into_inner);
+        // Leaving enforce drops what it held back; an index enforcing on its
+        // own marks its shards again at their next round.
+        if held.mode == Mode::Enforce && config.mode != Mode::Enforce {
             self.clear_short();
         }
-        *self.config.lock().unwrap_or_else(PoisonError::into_inner) = config;
+        *held = config;
     }
 }
 
@@ -190,6 +194,7 @@ pub struct ShardGate {
     shard: u32,
     state: Mutex<State>,
     known: rule::Known,
+    mode: rule::KnownMode,
 }
 
 fn lease_of<'a>(leases: &'a [NodeLease], node: &str) -> Option<&'a NodeLease> {
@@ -393,8 +398,10 @@ impl ShardGate {
 impl CopyGate for ShardGate {
     fn ready(&self) -> bool {
         let g = &self.gates;
-        let config = g.config();
+        let config = self.config();
         if config.mode != Mode::Enforce {
+            // An index that left enforce is no longer held back or shown.
+            self.note_round(config.mode, false);
             return true;
         }
         let now = Instant::now();
@@ -428,8 +435,11 @@ impl CopyGate for ShardGate {
     fn confirm(&self, commit: &GateCommit<'_>, budget: Duration) -> GateVerdict {
         let g = &self.gates;
         // One commit's round runs under the settings it started with.
-        let config = g.config();
+        let config = self.config();
         if config.mode == Mode::Off {
+            // Not shown short, and no backoff carried to a later enforce.
+            self.note_round(Mode::Off, false);
+            self.settle(GateVerdict::Enough);
             return GateVerdict::Enough;
         }
         g.stats.commits.fetch_add(1, Ordering::Relaxed);

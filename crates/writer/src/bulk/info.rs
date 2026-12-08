@@ -36,6 +36,22 @@ pub struct IndexInfo {
     /// `index.serverless.copies.min`, when the index sets it: the copies its
     /// commits need before they publish, in EBS mode.
     pub min_copies: Option<usize>,
+    /// `index.serverless.copies.publish_gate`, when the index sets it (an
+    /// index in the `ebs` storage mode always enforces): how its writer's
+    /// copy gate treats its commits in place of the cluster's mode.
+    pub copy_gate: Option<IndexGate>,
+}
+
+/// How one index's commits are gated on copies, in place of the cluster's
+/// `serverless.copies.publish_gate` (docs/specs/ebs-opt-in).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexGate {
+    /// Published without asking holders.
+    Off,
+    /// Holders asked and answers counted; published whatever they answer.
+    Observe,
+    /// Published only with enough copies.
+    Enforce,
 }
 
 impl IndexInfo {
@@ -97,6 +113,7 @@ mod routing_tests {
             write_block: WriteBlock::default(),
             split_max_bytes: None,
             min_copies: None,
+            copy_gate: None,
         }
     }
 

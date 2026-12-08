@@ -27,6 +27,7 @@ impl Target for Blocked {
             write_block: self.block,
             split_max_bytes: None,
             min_copies: None,
+            copy_gate: None,
             default_pipeline: None,
             final_pipeline: None,
         })

@@ -96,6 +96,40 @@ fn a_bad_value_is_400_and_an_unknown_key_501() {
     );
 }
 
+// docs/specs/ebs-opt-in AC-2: a restore cannot opt an index into ebs.
+#[test]
+fn a_restore_into_ebs_is_refused_until_it_is_built() {
+    let r = taken(true);
+    let body =
+        format!(r#"{{{RENAME},"index_settings":{{"index.serverless.storage.mode":"ebs"}}}}"#);
+    let reply = send(&r, "POST", RESTORE, Some(&body));
+    assert_eq!(reply.status, 501, "{}", reply.text());
+    assert!(
+        r.descriptors
+            .get("copy", &mut vec![0u8; 1 << 16])
+            .unwrap()
+            .is_none()
+    );
+}
+
+// docs/specs/ebs-opt-in AC-2: captured settings naming another storage
+// mode are refused too, with or without index_settings.
+#[test]
+fn a_captured_storage_mode_other_than_hybrid_is_refused() {
+    let r = crate::snapshot_restore::taken_with_aliases(true, false, |r| {
+        set_source_settings(r, r#"{"index.serverless.storage.mode":"ebs"}"#);
+    });
+    for body in [
+        format!("{{{RENAME}}}"),
+        format!(r#"{{{RENAME},"index_settings":{{"index.refresh_interval":"7s"}}}}"#),
+    ] {
+        let reply = send(&r, "POST", RESTORE, Some(&body));
+        assert_eq!(reply.status, 501, "{body}: {}", reply.text());
+    }
+    let mut buf = vec![0u8; 1 << 16];
+    assert!(r.descriptors.get("copy", &mut buf).unwrap().is_none());
+}
+
 // docs/specs/extension-analyzer AC-7: a restore cannot add a pin through
 // `index_settings`; the key is refused and nothing is created.
 #[test]

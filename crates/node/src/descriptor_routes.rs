@@ -9,7 +9,7 @@ use std::sync::Arc;
 use oss_format::IndexRecord;
 use oss_meta::{DescriptorStore, Target};
 use oss_rest::Exception;
-use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, Purpose, WriteBlock};
+use oss_writer::bulk::{IndexGate, IndexInfo, ItemResult, Owner, Planned, Purpose, WriteBlock};
 use oss_writer::mapping::Mapping;
 use oss_writer::mapping::json::{Json, parse};
 
@@ -92,6 +92,51 @@ fn min_copies(settings: &[(String, Json)]) -> Option<usize> {
             .parse(text.trim())
             .ok()
             .and_then(|v| usize::try_from(v).ok()),
+        _ => None,
+    }
+}
+
+/// The value of `key`, flat or nested, when present.
+fn value_of<'a>(settings: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
+    settings
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+        .or_else(|| nested(settings, key))
+}
+
+/// Whether the settings name a storage mode other than `hybrid`: any value
+/// present that is not the text `hybrid` counts, so an unreadable mode
+/// never relaxes what the index needs (docs/specs/ebs-opt-in).
+fn off_hybrid(settings: &[(String, Json)]) -> bool {
+    value_of(settings, crate::copies_setting::STORAGE_MODE.key())
+        .is_some_and(|v| !matches!(v, Json::Str(text) if text.trim() == "hybrid"))
+}
+
+/// [`off_hybrid`] of a descriptor's settings JSON; unparseable settings
+/// count as off hybrid.
+pub(crate) fn storage_off_hybrid(settings: &[u8]) -> bool {
+    match parse(settings) {
+        Ok(Json::Obj(members)) => off_hybrid(&members),
+        _ => !settings.is_empty(),
+    }
+}
+
+/// The index's own gate mode: always enforce for an index whose storage
+/// mode is not `hybrid` (its copies are its durability), else
+/// `index.serverless.copies.publish_gate` when set to a value it takes.
+fn copy_gate(settings: &[(String, Json)]) -> Option<IndexGate> {
+    use crate::copies_setting::INDEX_PUBLISH_GATE;
+    if off_hybrid(settings) {
+        return Some(IndexGate::Enforce);
+    }
+    let Json::Str(text) = value_of(settings, INDEX_PUBLISH_GATE.key())? else {
+        return None;
+    };
+    match INDEX_PUBLISH_GATE.parse(text.trim()) {
+        Ok("off") => Some(IndexGate::Off),
+        Ok("observe") => Some(IndexGate::Observe),
+        Ok("enforce") => Some(IndexGate::Enforce),
         _ => None,
     }
 }
@@ -296,6 +341,7 @@ fn descriptor_info(
         write_block: write_block(&settings),
         split_max_bytes: split_max_bytes(&settings),
         min_copies: min_copies(&settings),
+        copy_gate: copy_gate(&settings),
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
     };

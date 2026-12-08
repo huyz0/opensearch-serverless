@@ -37,10 +37,17 @@ pub(crate) const PERCOLATOR_UNMAPPED_AS_TEXT: &str = "index.percolator.map_unmap
 /// EBS mode (docs/specs/ebs-settings).
 pub(crate) const COPIES_MIN: &str = "index.serverless.copies.min";
 
+/// `index.serverless.storage.mode`: hybrid or ebs, final
+/// (docs/specs/ebs-opt-in).
+pub(crate) const STORAGE_MODE: &str = "index.serverless.storage.mode";
+
+/// `index.serverless.copies.publish_gate`: the index's own gate mode.
+pub(crate) const COPIES_PUBLISH_GATE: &str = "index.serverless.copies.publish_gate";
+
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 11] = [
+const READ: [&str; 13] = [
     KNN,
     KNN_EF_SEARCH,
     PERCOLATOR_UNMAPPED_AS_TEXT,
@@ -52,6 +59,8 @@ const READ: [&str; 11] = [
     SEARCH_DEFAULT_PIPELINE,
     SPLIT_MAX_UNIT_BYTES,
     COPIES_MIN,
+    STORAGE_MODE,
+    COPIES_PUBLISH_GATE,
 ];
 
 /// Records stock's implicit routing count on an ordinary multi-shard create.
@@ -80,6 +89,7 @@ pub(crate) fn is_static(key: &str) -> bool {
         KNN | PARTITION_SIZE
             | ROUTING_SHARDS
             | PERCOLATOR_UNMAPPED_AS_TEXT
+            | STORAGE_MODE
             | "index.codec"
             | "index.queries.cache.enabled"
             | "index.shard.check_on_startup"
@@ -203,6 +213,25 @@ pub(crate) fn checked(
             }
             COPIES_MIN => {
                 if let Err(e) = crate::copies_setting::INDEX_MIN_COPIES.parse(value) {
+                    return Err(bad(e.message));
+                }
+            }
+            STORAGE_MODE => match crate::copies_setting::STORAGE_MODE.parse(value) {
+                Ok("hybrid") => {}
+                Ok(_) => {
+                    return Err(refuse(
+                        501,
+                        "unsupported_index_option",
+                        // ALLOC: error path; one message.
+                        format!(
+                            "{key} [{value}] is not supported yet: an index kept on node disks needs the quorum write log and EBS-only repair"
+                        ),
+                    ));
+                }
+                Err(e) => return Err(bad(e.message)),
+            },
+            COPIES_PUBLISH_GATE => {
+                if let Err(e) = crate::copies_setting::INDEX_PUBLISH_GATE.parse(value) {
                     return Err(bad(e.message));
                 }
             }
@@ -407,5 +436,38 @@ mod tests {
             "{err:?}"
         );
         assert!(refuse_others(&given(&[("own", "1")]), |k| k == "own").is_ok());
+    }
+
+    // docs/specs/ebs-opt-in AC-1, AC-2, AC-4
+    #[test]
+    fn the_storage_mode_is_hybrid_until_ebs_is_built_and_the_gate_takes_three_modes() {
+        let kept = checked(&given(&[(STORAGE_MODE, "hybrid")]), 1, false, false).expect("hybrid");
+        assert_eq!(kept, vec![(STORAGE_MODE.to_owned(), "hybrid".to_owned())]);
+        let ebs = checked(&given(&[(STORAGE_MODE, "ebs")]), 1, false, false).expect_err("ebs");
+        let x = ebs.as_exception().expect("exception");
+        assert_eq!((ebs.status(), x.kind()), (501, "unsupported_index_option"));
+        assert!(
+            x.reason().contains("quorum write log and EBS-only repair"),
+            "{}",
+            x.reason()
+        );
+        let bad = checked(&given(&[(STORAGE_MODE, "tape")]), 1, false, false).expect_err("tape");
+        assert_eq!(bad.status(), 400);
+        assert!(is_static(STORAGE_MODE), "set at create only");
+        for mode in ["off", "observe", "enforce"] {
+            assert!(
+                checked(&given(&[(COPIES_PUBLISH_GATE, mode)]), 1, false, false).is_ok(),
+                "{mode}"
+            );
+        }
+        let bad = checked(&given(&[(COPIES_PUBLISH_GATE, "on")]), 1, false, false).expect_err("on");
+        assert_eq!(bad.status(), 400);
+        assert!(!is_static(COPIES_PUBLISH_GATE), "dynamic");
+        assert!(
+            refuse_others(&given(&[("index.remote_store.enabled", "false")]), |_| {
+                false
+            })
+            .is_err()
+        );
     }
 }

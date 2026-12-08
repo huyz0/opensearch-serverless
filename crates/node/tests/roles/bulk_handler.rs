@@ -49,6 +49,7 @@ fn info() -> IndexInfo {
         write_block: Default::default(),
         split_max_bytes: None,
         min_copies: None,
+        copy_gate: None,
         default_pipeline: None,
         final_pipeline: None,
     }
@@ -62,6 +63,7 @@ impl Routes for Indexes {
             write_block: self.0,
             split_max_bytes: None,
             min_copies: None,
+            copy_gate: None,
             ..info()
         })
     }
