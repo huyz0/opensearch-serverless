@@ -187,11 +187,7 @@ impl Parser {
                 }
             }
         }
-        let join = |mut v: Vec<Pred>| match v.len() {
-            0 => None,
-            1 => v.pop(),
-            _ => Some(Pred::And(v)),
-        };
+        let join = |v: Vec<Pred>| (!v.is_empty()).then(|| Pred::And(v));
         Ok((join(left), join(right)))
     }
 

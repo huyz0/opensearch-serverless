@@ -263,3 +263,51 @@ fn a_sort_needs_every_joined_row_within_one_block() {
     assert!(err.to_json().to_string().contains("narrow it"), "{err:?}");
     assert_eq!(jp.rows(&side(100), &side(99)).unwrap().len(), 200);
 }
+
+// docs/specs/sql-join AC-10
+#[test]
+fn sort_ties_and_kinds_keep_the_join_order_and_compare_as_values() {
+    let jp = plan_of("select a.name, a.k from l a left join r b on a.k = b.k order by a.k");
+    let left = hits(vec![
+        json!({"name": "x0"}),
+        json!({"name": "x1", "k": "a b"}),
+        json!({"name": "x2", "k": "a"}),
+        json!({"name": "x3", "k": "a"}),
+        json!({"name": "x4"}),
+        json!({"name": "x5"}),
+    ]);
+    let rows = jp.rows(&left, &hits(vec![])).unwrap();
+    let names: Vec<_> = rows.iter().map(|r| r[0].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        ["x0", "x4", "x5", "x2", "x3", "x1"],
+        "nulls first, ties in join order"
+    );
+    let jp = plan_of("select a.name, a.k from l a left join r b on a.k = b.k order by a.k desc");
+    let rows = jp.rows(&left, &hits(vec![])).unwrap();
+    let names: Vec<_> = rows.iter().map(|r| r[0].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        ["x1", "x2", "x3", "x0", "x4", "x5"],
+        "nulls last, ties in join order"
+    );
+}
+
+// docs/specs/sql-join AC-10
+#[test]
+fn a_sort_over_exactly_one_block_of_rows_is_served() {
+    let jp = plan_of("select a.name, b.n from l a join r b on a.k = b.k order by b.n");
+    let side = |n: usize| {
+        hits(
+            (0..n)
+                .map(|i| json!({"n": i, "name": "x", "k": "1"}))
+                .collect(),
+        )
+    };
+    assert_eq!(
+        jp.rows(&side(99), &side(101)).unwrap().len(),
+        200,
+        "9,999 rows"
+    );
+    assert!(jp.rows(&side(100), &side(100)).is_err(), "10,000 rows");
+}
