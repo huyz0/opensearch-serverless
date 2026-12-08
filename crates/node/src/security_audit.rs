@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 pub mod compliance;
 pub mod index_sink;
 pub mod internal;
+mod queue;
 pub mod reads;
 mod reload;
 pub mod writes;
@@ -293,28 +294,6 @@ impl Audit {
         if !self.put(queue, (false, line)) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
-    }
-
-    /// How many lines may wait for the log: the register's setting when the node follows it,
-    /// else the start's.
-    fn limit(&self) -> usize {
-        self.stored
-            .as_ref()
-            .and_then(|(_, rt)| rt.current().audit_queue)
-            .unwrap_or(self.settings.queue)
-    }
-
-    /// Puts `item` on the log queue unless `limit` lines already wait.
-    fn put(&self, queue: &SyncSender<Line>, item: Line) -> bool {
-        if self.pending.fetch_add(1, Ordering::Relaxed) >= self.limit() {
-            self.pending.fetch_sub(1, Ordering::Relaxed);
-            return false;
-        }
-        if queue.try_send(item).is_err() {
-            self.pending.fetch_sub(1, Ordering::Relaxed);
-            return false;
-        }
-        true
     }
 
     /// `GET audit` on a node with stored configuration: the stored (or

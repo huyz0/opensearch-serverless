@@ -1001,3 +1001,5 @@ src/settings/lifecycle.rs	new		cluster lifecycle timings and job bounds as clust
 src/boot/persisted/moved/cluster.rs	new		the moved cluster timing, job, registry and tombstone knobs
 src/boot/config/ml.rs	new		the ML agent bounds read from the register
 src/boot/persisted/moved/plugins.rs	new		the plugin knobs that moved to the register
+src/security_runtime/tests.rs	new		tests of the security settings a node follows
+src/security_audit/queue.rs	new		the audit queue limit in force and how a line joins it
