@@ -162,3 +162,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0196](0196-knn-quantization-is-not-built-until-a-measured-need.md) | k-NN quantization is not built until a measured need | Accepted |
 | [0197](0197-infrastructure-seams-are-in-process-providers-and-the-plugin-system-is-for-external-code.md) | Infrastructure seams are in-process providers chosen by name; the plugin system is for external code | Accepted |
 | [0198](0198-an-external-authenticator-is-an-authenticate-plugin-point-and-a-token-domain.md) | An external authenticator is an `authenticate` plugin point served as a token domain | Proposed |
+| [0199](0199-context-aware-segments-flush-per-partition-in-the-plain-writer.md) | Context-aware segments flush per partition in the plain writer | Accepted |

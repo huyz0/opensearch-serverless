@@ -19,6 +19,7 @@ use super::prepare::standby::{Standby, restore_standby};
 use oss_mem::MemoryBudget;
 
 mod adopt;
+mod context_aware;
 mod contract;
 mod locks;
 mod restore;
@@ -336,6 +337,7 @@ impl HeadOpener {
             unmapped_as_text,
             format: super::stored_codec::of(record.settings),
             gc_deletes: super::delete_retention::of(record.settings),
+            context_aware: context_aware::of(record.settings),
         };
         let adopting = self
             .takeover
