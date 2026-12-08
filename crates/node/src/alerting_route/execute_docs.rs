@@ -13,6 +13,7 @@ use oss_rest::RestError;
 use serde_json::{Map, Value, json};
 
 use super::alert;
+use super::doc_trigger;
 use super::execute::{instant, period_millis};
 use super::workflow_chain::Narrow;
 use super::{AlertingService, alerting, failed, now_millis};
@@ -24,51 +25,14 @@ const PAGE: usize = 1000;
 /// The most documents one run reports.
 const MAX_DOCS: usize = 10_000;
 const MATCH_ALL: &str = "{\"match_all\":{}}";
+/// The checkpoint of a shard with no document yet: below the first `_seq_no`.
+const EMPTY_MARK: i64 = -1;
 
 /// A document that matched, with the stored queries (by position) it matched.
-struct Found {
-    index: String,
-    id: String,
-    queries: Vec<usize>,
-}
-
-/// Whether `query` satisfies one predicate of a trigger's condition, such as
-/// `query[tag="x"]`.
-fn satisfies(query: &Value, predicate: &str) -> Option<bool> {
-    let inner = predicate.trim().strip_prefix("query[")?.strip_suffix(']')?;
-    let (field, value) = inner.split_once('=')?;
-    let value = value.trim().trim_matches('"');
-    Some(match field.trim() {
-        "tag" => {
-            let tags = query["tags"].as_array().map_or(&[][..], Vec::as_slice);
-            tags.iter().any(|t| t == value) || (value.is_empty() && tags.is_empty())
-        }
-        "name" => query["name"] == value,
-        "id" => query["id"] == value,
-        _ => return None,
-    })
-}
-
-/// Whether a document whose matching queries are `matched` triggers
-/// `source`: `||` of `&&` of `query[field="value"]`; a condition this does
-/// not read triggers every matching document.
-fn triggers(source: &str, matched: &[&Value]) -> bool {
-    let groups: Vec<Vec<&str>> = source
-        .split("||")
-        .map(|g| g.split("&&").collect())
-        .collect();
-    let all_read = groups
-        .iter()
-        .flatten()
-        .all(|p| satisfies(&Value::Null, p).is_some() || p.trim().starts_with("query["));
-    if !all_read {
-        return true;
-    }
-    groups.iter().any(|group| {
-        group
-            .iter()
-            .all(|p| matched.iter().any(|q| satisfies(q, p).unwrap_or(true)))
-    })
+pub(super) struct Found {
+    pub(super) index: String,
+    pub(super) id: String,
+    pub(super) queries: Vec<usize>,
 }
 
 /// Whether a chained delegate keeps document `id` of `index`: in an index
@@ -103,7 +67,7 @@ impl AlertingService {
         &self,
         indices: &[String],
         queries: &[Value],
-        checkpoint: &BTreeMap<String, i64>,
+        (checkpoint, dryrun): (&BTreeMap<String, i64>, bool),
         only: Option<&Narrow>,
     ) -> Result<(Vec<Found>, BTreeMap<String, i64>), RestError> {
         let Some(matches) = &self.matches else {
@@ -118,13 +82,19 @@ impl AlertingService {
         for index in indices {
             for shard in self.live_shards(index)? {
                 let key = format!("{index}/{shard}");
-                let Some(newest) = matches.newest(index, shard, MATCH_ALL)? else {
-                    continue;
+                let newest = matches.newest(index, shard, MATCH_ALL)?;
+                // A shard seen for the first time is marked at its newest
+                // document, or before the first one when it has none; a dry
+                // run reads it from the start and marks nothing.
+                let from = match (checkpoint.get(&key).copied(), dryrun) {
+                    (Some(from), _) => from,
+                    (None, true) => EMPTY_MARK,
+                    (None, false) => {
+                        keep.insert(key, newest.unwrap_or(EMPTY_MARK));
+                        continue;
+                    }
                 };
-                let Some(from) = checkpoint.get(&key).copied() else {
-                    keep.insert(key, newest);
-                    continue;
-                };
+                let Some(newest) = newest else { continue };
                 if newest <= from {
                     continue;
                 }
@@ -199,7 +169,12 @@ impl AlertingService {
             Some(s) => s.read().map_err(|e| failed(&e))?,
             None => Vec::new(),
         };
-        let (docs, keep) = self.walk(&indices, &queries, &alert::checkpoint(&stored), only)?;
+        let (docs, keep) = self.walk(
+            &indices,
+            &queries,
+            (&alert::checkpoint(&stored), dryrun),
+            only,
+        )?;
         if let (false, Some(set), Some(id)) = (dryrun, &set, id) {
             self.write_findings(monitor, id, &queries, &docs)?;
             set.change(|current| {
@@ -211,21 +186,21 @@ impl AlertingService {
             })
             .map_err(|e| failed(&e))?;
         }
+        // The documents each query matched, by the query's id; a query that
+        // matched nothing is left out.
         let mut results = Map::new();
-        for d in &docs {
-            let names: Vec<Value> = d
-                .queries
+        for (at, q) in queries.iter().enumerate() {
+            let matched: Vec<String> = docs
                 .iter()
-                .filter_map(|at| queries.get(*at))
-                .map(|q| {
-                    json!(format!(
-                        "{}|{}",
-                        q["id"].as_str().unwrap_or_default(),
-                        d.index
-                    ))
-                })
+                .filter(|d| d.queries.contains(&at))
+                .map(|d| format!("{}|{}", d.id, d.index))
                 .collect();
-            results.insert(format!("{}|{}", d.id, d.index), Value::Array(names));
+            if !matched.is_empty() {
+                results.insert(
+                    q["id"].as_str().unwrap_or_default().to_owned(),
+                    json!(matched),
+                );
+            }
         }
         let mut answers = Map::new();
         for trigger in monitor["triggers"].as_array().into_iter().flatten() {
@@ -235,22 +210,24 @@ impl AlertingService {
             let source = body["condition"]["script"]["source"]
                 .as_str()
                 .unwrap_or_default();
-            let hits: Vec<String> = docs
-                .iter()
-                .filter(|d| {
-                    let matched: Vec<&Value> =
-                        d.queries.iter().filter_map(|at| queries.get(*at)).collect();
-                    triggers(source, &matched)
-                })
-                .map(|d| format!("{}|{}", d.id, d.index))
-                .collect();
+            let (hits, error) = match doc_trigger::evaluate(source, &queries, &docs) {
+                Ok(picked) => (
+                    picked
+                        .into_iter()
+                        .filter_map(|d| docs.get(d))
+                        .map(|d| format!("{}|{}", d.id, d.index))
+                        .collect::<Vec<_>>(),
+                    Value::Null,
+                ),
+                Err(text) => (Vec::new(), json!(text)),
+            };
             answers.insert(
                 body["id"].as_str().unwrap_or_default().to_owned(),
                 json!({
                     "name": body["name"],
                     "triggeredDocs": hits,
                     "action_results": {},
-                    "error": null,
+                    "error": error,
                 }),
             );
         }
