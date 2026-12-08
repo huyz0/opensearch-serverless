@@ -72,3 +72,46 @@ fn sort_takes_an_explicit_plus_and_a_renamed_key() {
         body("source=accounts | sort age").unwrap()["sort"]
     );
 }
+
+#[test]
+fn where_after_stats_keeps_the_buckets_that_pass() {
+    let answer = serde_json::json!({"aggregations": {"composite_buckets": {"buckets": [
+        {"key": {"city": "x"}, "doc_count": 3, "count(*)": {"value": 3}},
+        {"key": {"city": "y"}, "doc_count": 1, "count(*)": {"value": 1}}]}}});
+    for q in [
+        "source=t | stats count() as c by city | where c > 1",
+        "source=t | stats count() by city | where `count()` > 1",
+        "source=t | stats count() by city | where count() > 1",
+        "source=t | stats count() as c by city | where c > 1 | sort c",
+    ] {
+        let sel = parse_ppl(q, &Limits::default()).unwrap();
+        let p = plan(&sel, &common::mapping(), 200).unwrap();
+        let rows = oss_query::rows(&p, &answer).unwrap();
+        assert_eq!(
+            rows,
+            vec![vec![serde_json::json!(3), serde_json::json!("x")]],
+            "{q}"
+        );
+    }
+}
+
+#[test]
+fn where_after_stats_is_one_comparison_of_an_aggregate() {
+    for q in [
+        "source=t | stats count() as c by city | where c > 1 and c < 5",
+        "source=t | stats count() as c by city | where city = 'x'",
+        "source=t | stats count() as c by city | where c > 1 | where c < 5",
+        "source=t | stats count() as c by city | where c > null",
+    ] {
+        let err = body(q).map(|_| ()).unwrap_err();
+        assert_eq!(err.status(), 400, "{q}");
+    }
+    let and = body("source=t | stats count() as c by city | where c > 1 and c < 5").unwrap_err();
+    assert!(
+        and.details().contains("one comparison"),
+        "{}",
+        and.details()
+    );
+    let ok = body("source=t | stats count() as c by city | where c > 1 | sort c");
+    assert!(ok.is_ok());
+}

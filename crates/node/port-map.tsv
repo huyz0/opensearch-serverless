@@ -1016,3 +1016,4 @@ src/doc_route/auto_create.rs	new		the node side of write auto-create: the live s
 src/doc_route/scratch.rs	new		where a create reserves its buffers and who it acts as, for a request or a bulk item
 src/index_route/auto.rs	new		the create an auto-created index gets
 src/index_route/caller.rs	new		the create for a caller that is a request or a bulk item
+src/boot/seams.rs	new		the seams a node declares (blob store here, membership in provider.rs), their table and one line each at start (ADR 0197)

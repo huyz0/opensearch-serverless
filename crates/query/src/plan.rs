@@ -37,7 +37,7 @@ pub(crate) enum Shape {
     /// Rows from aggregations: whether a composite pages them, and the `HAVING` to apply.
     Aggs {
         grouped: bool,
-        having: Option<(String, crate::ast::CmpOp, crate::ast::Lit)>,
+        having: Option<(usize, crate::ast::CmpOp, crate::ast::Lit)>,
         /// Columns to order the bucket rows by when the order is not on group keys.
         sort: Vec<(usize, bool)>,
         offset: usize,

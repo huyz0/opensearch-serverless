@@ -1,6 +1,6 @@
-# 0198: A write to a missing index makes it, as stock does, bounded per request
+# 0199: A write to a missing index makes it, as stock does, bounded per request
 
-**Status:** Accepted after two independent reviews (2026-12-08): both found the design sound and asked for the fixes this change carries (a failed create asked once a name, a per-request cap, the 404 shape kept). One of them preferred the default `false`; the other did not object to `true`, and the stock-compatibility goal decides it.
+**Status:** Accepted after three independent reviews (2026-12-08). The first two found the design sound and asked for the fixes this change carries (a failed create asked once a name, a per-request cap, the 404 shape kept); they split on the default (one for `false`). A third tie-break review chose `true`, so the majority is `true`: stock compatibility, with the cap and the operator setting as the bound. Operators of very large clusters should set a `+prefix*,-*` pattern.
 
 ## Context
 
