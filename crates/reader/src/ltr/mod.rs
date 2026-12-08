@@ -5,14 +5,20 @@
 //! the model's feature set, in the set's order; `NaN` marks a feature whose
 //! query did not match.
 
+pub mod derived;
 pub(crate) mod json;
 mod linear;
 pub mod models;
 mod ranklib;
+mod ranklib_text;
+pub mod script_feature;
+pub mod validation;
 mod xgboost;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_tests;
 
 use std::fmt;
 
@@ -75,6 +81,8 @@ pub enum Evaluator {
     Xgboost(xgboost::Xgboost),
     /// `model/ranklib`.
     Ranklib(ranklib::Ranklib),
+    /// `model/ranklib` of a text ranker.
+    RanklibText(ranklib_text::Text),
 }
 
 impl Evaluator {
@@ -102,7 +110,18 @@ impl Evaluator {
                 xgboost::Xgboost::parse_raw(definition, features).map(Self::Xgboost)
             }
             "model/ranklib" => {
-                ranklib::Ranklib::parse(definition, features.len()).map(Self::Ranklib)
+                let header = definition
+                    .trim_start()
+                    .strip_prefix("##")
+                    .and_then(|rest| rest.lines().next())
+                    .map(str::trim);
+                match header {
+                    Some(name) if ranklib_text::is_text(name) => {
+                        ranklib_text::Text::parse(name, definition, features.len())
+                            .map(Self::RanklibText)
+                    }
+                    _ => ranklib::Ranklib::parse(definition, features.len()).map(Self::Ranklib),
+                }
             }
             other => Err(ModelError::new(format!("unknown model type [{other}]"))),
         }
@@ -115,6 +134,7 @@ impl Evaluator {
             Self::Linear(m) => m.score(vector),
             Self::Xgboost(m) => m.score(vector),
             Self::Ranklib(m) => m.score(vector),
+            Self::RanklibText(m) => m.score(vector),
         }
     }
 
