@@ -179,3 +179,83 @@ fn native_ann_knn_filter_returns_the_filtered_nearest_like_lucene_hnsw() {
         }
     }
 }
+
+fn search_with(node: &Node, name: &str, knn: Value) -> Vec<(String, f64)> {
+    let query = json!({"size": 20, "query": {"knn": {"v": knn}}});
+    let reply = call(
+        node,
+        "POST",
+        &format!("/{name}/_search"),
+        Some(&query.to_string()),
+    );
+    reply["hits"]["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            (
+                h["_id"].as_str().unwrap().to_owned(),
+                h["_score"].as_f64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn native_ann_rescore_answers_like_lucene_hnsw_and_radial_stays_refused() {
+    let server = S3Server::start(
+        Arc::new(Emulator::new(1 << 24, 19)),
+        "ann",
+        "us-east-1",
+        Credentials::new("access", "secret"),
+    )
+    .unwrap();
+    let tier = oss_testkit::TempDir::new("boot-native-ann-radial");
+    let node = boot_with_staging(&server, Some(&tier.path().display().to_string()));
+    publish_directly(&node);
+    create_in_space(&node, "plain", "lucene", "hnsw", "l2");
+    load(&node, "plain", 60);
+    let ranked = top(&node, "plain", 10);
+    let cut = ranked[4].1 - 1e-9;
+    let radial = [
+        json!({"vector": vector(7), "min_score": cut}),
+        json!({"vector": vector(7), "max_distance": 1.0 / cut - 1.0}),
+    ];
+    let rescored = [
+        json!({"vector": vector(7), "k": 5, "rescore": true}),
+        json!({"vector": vector(7), "k": 5, "rescore": {"oversample_factor": 2.0}}),
+    ];
+    for method in ["ivf", "disk_hnsw"] {
+        if method == "disk_hnsw" && !cfg!(unix) {
+            continue;
+        }
+        let name = format!("{method}-radial");
+        create_in_space(&node, &name, "extended", method, "l2");
+        load(&node, &name, 60);
+        for knn in &radial {
+            let query = json!({"query": {"knn": {"v": knn}}}).to_string();
+            let reply = support::request(
+                node.addr(),
+                "POST",
+                &format!("/{name}/_search"),
+                Some(query.as_bytes()),
+            );
+            assert_eq!(reply.status, 400, "{name} {knn}: {}", reply.text());
+            assert!(
+                reply
+                    .text()
+                    .contains("extended k-NN serves plain top-k only")
+            );
+        }
+        for knn in &rescored {
+            let want = search_with(&node, "plain", knn.clone());
+            let got = search_with(&node, &name, knn.clone());
+            let ids = |hits: &[(String, f64)]| hits.iter().map(|h| h.0.clone()).collect::<Vec<_>>();
+            assert_eq!(ids(&got), ids(&want), "{name} {knn}");
+            assert!(!got.is_empty(), "{name} {knn}");
+            for (a, b) in got.iter().zip(&want) {
+                assert!((a.1 - b.1).abs() < 1e-4, "{name} {knn}: {a:?} vs {b:?}");
+            }
+        }
+    }
+}
