@@ -16,6 +16,8 @@ The reader reads `index.max_result_window` from the index descriptor when it ope
 - AC-4: a value outside 1 to 10,000 that reaches a descriptor (a Java node's, or older) reads as the default, not as a zero window.
 - AC-5: `PUT /{index}/_settings` stores a whole number from 1 to 10,000 as the setting the reader reads.
 - AC-6: a value above 10,000, a zero, a negative or a non-number is refused 400 `illegal_argument_exception` and nothing is stored.
+- AC-7: `PUT /{index}` accepts `index.max_result_window` as a whole number from 1 to 10,000 and stores it where the reader reads it; the update route and the create share one validator.
+- AC-8: a create with a value above 10,000, a zero or a non-number is refused 400 `illegal_argument_exception` and the index is not created.
 
 ## Test plan
 
