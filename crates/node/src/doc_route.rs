@@ -112,16 +112,16 @@ impl DocService {
         self
     }
 
-    /// The same, recording the committed write through the audit log
-    /// `writes` holds once security is assembled (docs/adr/0193).
+    /// The same, making an index a write names that is not there, as the
+    /// setting `auto` follows allows.
     #[must_use]
     pub fn with_auto_create(mut self, auto: Arc<crate::auto_create::AutoCreate>) -> Self {
         self.auto_create = Some(auto);
         self
     }
 
-    /// The same, recording committed items through the audit log `writes`
-    /// holds once security is assembled.
+    /// The same, recording the committed write through the audit log
+    /// `writes` holds once security is assembled (docs/adr/0193).
     #[must_use]
     pub fn with_audit(mut self, writes: crate::security_audit::writes::Slot) -> Self {
         self.writes = writes;

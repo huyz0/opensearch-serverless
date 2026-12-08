@@ -5,6 +5,9 @@ use oss_rest::{Exception, Meta};
 
 use super::{Bulk, IndexInfo, Target};
 
+/// The most indexes one request makes, so a bulk of many names cannot make them all.
+const MAX_MADE: usize = 100;
+
 impl<T: Target> Bulk<'_, T> {
     /// The index `name` stands for, remembered for the rest of the request,
     /// and whether `name` is an alias of it. A resolved alias is remembered
@@ -38,7 +41,21 @@ impl<T: Target> Bulk<'_, T> {
         &mut self,
         name: &str,
     ) -> Result<Option<(IndexInfo, bool)>, (u16, Exception)> {
-        if !self.target.auto_create(name)? {
+        let answer = match self.made.get(name) {
+            Some(answer) => answer.clone(),
+            None if self.made.len() >= MAX_MADE => Err((
+                400,
+                Exception::new(
+                    "illegal_argument_exception",
+                    // ALLOC: error path; one message.
+                    format!("a request may create at most {MAX_MADE} indices"),
+                ),
+            )),
+            None => self.target.auto_create(name),
+        };
+        // ALLOC: one entry a name asked for, at most MAX_MADE.
+        self.made.insert(name.to_owned(), answer.clone());
+        if !answer? {
             return Ok(None);
         }
         if let Some(Ok(None)) = self.indexes.remove(name) {

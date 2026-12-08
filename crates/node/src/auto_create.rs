@@ -13,7 +13,7 @@ use oss_coordinator::auto_create::{LivePolicy, Policy};
 use oss_mem::MemoryBudget;
 use oss_rest::{Exception, Request, RestError};
 
-use crate::index_route::{Caller, Detached};
+use crate::scratch::{Caller, Detached};
 
 /// Whoever makes the index a write named.
 pub trait Creator: Send + Sync {

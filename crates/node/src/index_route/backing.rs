@@ -4,8 +4,8 @@
 use oss_coordinator::indices::create::parse;
 use oss_rest::{Request, RestError};
 
-use super::caller::{Caller, Scratch};
 use super::{IndexService, is_bucket_key, refusal, refuse};
+use crate::scratch::{Caller, Scratch};
 
 impl IndexService {
     /// Creates the first backing index of the data stream `stream`

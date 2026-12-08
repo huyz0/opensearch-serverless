@@ -3,7 +3,7 @@
 
 use oss_rest::RestError;
 
-use crate::index_route::Scratch;
+use crate::scratch::Scratch;
 
 use super::IsmService;
 use super::templates::Entry;

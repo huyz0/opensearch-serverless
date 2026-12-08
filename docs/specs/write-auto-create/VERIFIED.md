@@ -7,4 +7,5 @@ Run on 2026-12-08 in a Linux sandbox. The tests were written after the code and 
 - AC-3: `a_bulk_makes_each_index_it_names_and_leaves_deletes_and_aliases_alone` in crates/node/tests/server/boot_auto_create.rs and `a_delete_and_a_require_alias_item_never_ask_the_target` in crates/writer/tests/it/bulk_auto_create.rs
 - AC-4: `the_setting_refuses_names_and_a_minus_pattern_refuses_before_a_plus_one` in crates/node/tests/server/boot_auto_create.rs
 - AC-5: `an_empty_pattern_is_refused_and_changes_nothing` in crates/node/tests/server/boot_auto_create.rs
-- AC-6: `each_missing_name_is_made_once_and_a_refusal_fails_its_item_alone` in crates/writer/tests/it/bulk_auto_create.rs
+- AC-7: `a_secured_write_to_a_missing_index_stays_a_404` in crates/node/tests/server/boot_auto_create.rs
+- AC-6 (also): `each_missing_name_is_made_once_and_a_refusal_fails_its_item_alone` in crates/writer/tests/it/bulk_auto_create.rs

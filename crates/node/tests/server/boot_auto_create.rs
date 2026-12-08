@@ -153,3 +153,34 @@ fn an_empty_pattern_is_refused_and_changes_nothing() {
     let (status, body) = call(&node, "PUT", "/still/_doc/1", Some("{}"));
     assert_eq!(status, 201, "{body}");
 }
+
+// AC-7
+#[test]
+fn a_secured_write_to_a_missing_index_stays_a_404() {
+    let dir = TempDir::new("boot-auto-create-secured");
+    let root = dir.path().display().to_string();
+    let hash = bcrypt::hash("Adm1n!Password", 4).expect("hash");
+    let config = NodeConfig::from_lookup(|key| match key {
+        "OSS_SECURITY_ADMIN_USER" => Some("admin".to_owned()),
+        "OSS_SECURITY_ADMIN_HASH" => Some(hash.clone()),
+        "OSS_NODE_ID" => Some("n1".to_owned()),
+        "OSS_STORE" => Some("fs".to_owned()),
+        "OSS_FS_ROOT" => Some(root.clone()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        _ => None,
+    })
+    .expect("valid");
+    let node = start(&config).expect("starts");
+    let send = |method: &str, target: &str, body: Option<&str>| {
+        support::request_as(
+            node.addr(),
+            method,
+            target,
+            body.map(str::as_bytes),
+            Some("admin:Adm1n!Password"),
+        )
+    };
+    let wrote = send("PUT", "/sec/_doc/1", Some("{}"));
+    assert_eq!(wrote.status, 404, "{}", wrote.text());
+    assert_eq!(send("HEAD", "/sec", None).status, 404);
+}

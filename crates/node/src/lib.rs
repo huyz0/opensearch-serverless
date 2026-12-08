@@ -85,6 +85,7 @@ pub mod data_stream_route;
 pub mod departed;
 #[cfg(feature = "writer")]
 pub mod descriptor_routes;
+#[cfg(feature = "writer")]
 pub mod doc_route;
 #[cfg(feature = "writer")]
 pub mod drain_gate;
@@ -296,6 +297,8 @@ pub(crate) mod restore_settings;
 pub mod rollover_route;
 #[cfg(any(feature = "writer", all(feature = "reader", feature = "coordinator")))]
 pub(crate) mod route_util;
+#[cfg(feature = "writer")]
+pub mod scratch;
 #[cfg(feature = "writer")]
 pub mod script_route;
 #[cfg(feature = "reader")]

@@ -40,6 +40,8 @@ pub struct Bulk<'t, T: Target> {
     indexes: HashMap<String, Result<Option<IndexInfo>, Exception>>,
     /// The heap bytes the remembered indexes hold beyond the map itself.
     indexes_held: usize,
+    /// What the target answered when asked to make each name, so a name is asked once.
+    made: HashMap<String, Result<bool, (u16, Exception)>>,
     written: Vec<(String, u32)>,
 }
 
@@ -67,6 +69,8 @@ impl<'t, T: Target> Bulk<'t, T> {
             // ALLOC: one entry an index the request names.
             indexes: HashMap::new(),
             indexes_held: 0,
+            // ALLOC: one entry a name asked for, at most MAX_MADE.
+            made: HashMap::new(),
             // ALLOC: one entry a shard written.
             written: Vec::new(),
         }

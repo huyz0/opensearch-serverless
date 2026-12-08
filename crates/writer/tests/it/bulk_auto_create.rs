@@ -122,7 +122,9 @@ fn each_missing_name_is_made_once_and_a_refusal_fails_its_item_alone() {
 {\"create\":{\"_index\":\"a\",\"_id\":\"2\"}}\n{\"x\":1}\n\
 {\"index\":{\"_index\":\"bad\",\"_id\":\"1\"}}\n{\"x\":1}\n\
 {\"index\":{\"_index\":\"never\",\"_id\":\"1\"}}\n{\"x\":1}\n\
-{\"update\":{\"_index\":\"b\",\"_id\":\"1\"}}\n{\"doc\":{\"x\":1}}\n";
+{\"update\":{\"_index\":\"b\",\"_id\":\"1\"}}\n{\"doc\":{\"x\":1}}\n\
+{\"index\":{\"_index\":\"bad\",\"_id\":\"2\"}}\n{\"x\":1}\n\
+{\"index\":{\"_index\":\"never\",\"_id\":\"2\"}}\n{\"x\":1}\n";
     let (response, target) = run(body);
     let got = statuses(&response);
     assert_eq!(got.first(), Some(&201), "{response}");
@@ -140,7 +142,7 @@ fn each_missing_name_is_made_once_and_a_refusal_fails_its_item_alone() {
     assert_eq!(
         target.asked,
         ["a", "bad", "never", "b"],
-        "a made name is asked once"
+        "a name is asked once, made or refused"
     );
 }
 
@@ -153,4 +155,20 @@ fn a_delete_and_a_require_alias_item_never_ask_the_target() {
     let (response, target) = run(body);
     assert_eq!(statuses(&response), [404, 404], "{response}");
     assert!(target.asked.is_empty(), "{:?}", target.asked);
+}
+
+// AC-6
+#[test]
+fn one_request_makes_at_most_a_hundred_indexes() {
+    let mut body = String::new();
+    for n in 0..101 {
+        body.push_str(&format!(
+            "{{\"index\":{{\"_index\":\"i{n}\",\"_id\":\"1\"}}}}\n{{\"x\":1}}\n"
+        ));
+    }
+    let (response, target) = run(&body);
+    let got = statuses(&response);
+    assert_eq!(got.iter().filter(|s| **s == 201).count(), 100, "{response}");
+    assert_eq!(got.last(), Some(&400), "{response}");
+    assert_eq!(target.asked.len(), 100);
 }

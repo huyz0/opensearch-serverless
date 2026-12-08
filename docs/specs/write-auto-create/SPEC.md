@@ -8,7 +8,7 @@ Stock-compat report P-01: a write that names an index that does not exist create
 
 - `PUT/POST /{index}/_doc`, `/{index}/_create` and every `index`, `create` and `update` item of `_bulk` (with or without a default index) that names no index and no alias create the index as a plain `PUT /{index}` would (templates, defaults, the ISM create hook, the lifecycle event), then write. A `delete` item, an item with `require_alias=true`, and `_update`, `_delete_by_query` and reads keep the 404.
 - `action.auto_create_index` is a persisted cluster setting, dynamic, read through the cluster register like the other keys: `true` (default), `false`, or comma-separated patterns, each optionally `+` (allow) or `-` (refuse); the first pattern a name matches decides, no match refuses. An empty pattern is refused at the settings update with 400. An item whose name the setting refuses answers the same 404 as before.
-- A name a create refuses (an underscore prefix, `.ds-`) is not created and answers the 404 it did. A create that fails (an invalid name, a full memory pool) fails that item with the create's own error; a bulk's other items go on. An index created by a concurrent request is used, not an error.
+- A name a create refuses (an underscore prefix, `.ds-`) is not created and answers the `index_not_found_exception` 404 an item of a bulk always gave (stock answers 400 `invalid_index_name_exception`; this node keeps its 404). A create that fails (an invalid name, a full memory pool) fails that item with the create's own error; a bulk's other items go on. An index created by a concurrent request is used, not an error.
 - With security on (a request that carries an identity) nothing is auto-created and the miss stays a 404: which users may create is for the security rules and is not answered here.
 - **Differs:** stock auto-creates on `_update` too; this node does not, so an update to a missing index still answers 404.
 
@@ -21,7 +21,8 @@ Setting is the switch: `action.auto_create_index=false` restores the old behavio
 - AC-3: a `_bulk` that names new indexes (one default index, and per-item indexes) creates each once and applies every item; a `delete` item and a `require_alias` item for a missing index answer 404 and create nothing.
 - AC-4: with the setting `false`, or a pattern the name does not match, the write answers 404 `index_not_found_exception` and no index exists afterwards; a `-` pattern before a `+` pattern refuses the first name only.
 - AC-5: a settings update with an empty pattern is refused with 400 and changes nothing.
-- AC-6: a bulk whose item names an index the writer's target refuses to create fails that item alone with the create's status and exception, and the target is asked once for a name however many items name it.
+- AC-6: a bulk whose item names an index the writer's target refuses to create fails that item alone with the create's status and exception, and the target is asked once for a name however many items name it (a refused or failed name too); one request makes at most 100 indices, and the 101st name fails its item with 400.
+- AC-7: with security on (an identity on the request) a write to a missing index stays a 404 and creates nothing.
 
 ## Test plan
 
