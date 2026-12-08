@@ -307,7 +307,7 @@ fn resolved(
         .get("definition")
         .and_then(Value::as_str)
         .ok_or_else(unreadable)?;
-    let _scratch = if kind == "model/xgboost+json" {
+    let _scratch = if kind.starts_with("model/xgboost+json") {
         let mut scratch = budget
             .try_reserve(Pool::OpenIndexes, oss_reader::ltr::parse_tokenizer_bytes())
             .map_err(|e| ResolveError::TooBig(e.to_string()))?;

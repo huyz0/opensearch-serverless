@@ -257,7 +257,9 @@ impl Model {
         let (definition, structured) = match inner.get("definition") {
             Some(Value::String(s)) => (s.clone(), false),
             Some(v @ Value::Object(_)) => (v.to_string(), true),
-            Some(v @ Value::Array(_)) if kind == "model/xgboost+json" => (v.to_string(), true),
+            Some(v @ Value::Array(_)) if kind.starts_with("model/xgboost+json") => {
+                (v.to_string(), true)
+            }
             _ => return bad("a model needs a [definition], a string or an object"),
         };
         // ALLOC: two strings, once, bounded by the body.
@@ -279,7 +281,7 @@ impl Model {
         features: usize,
         mut reserve: impl FnMut(usize) -> Result<(), E>,
     ) -> Result<(), E> {
-        if self.kind == "model/xgboost+json" {
+        if self.kind.starts_with("model/xgboost+json") {
             reserve(oss_reader::ltr::parse_tokenizer_bytes())?;
             reserve(oss_reader::ltr::parse_scratch_bytes(
                 &self.definition,

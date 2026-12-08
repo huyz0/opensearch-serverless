@@ -95,3 +95,16 @@ fn objects_named_stats_are_still_reached_by_their_own_routes() {
         assert!(got.text().contains("\"found\":true"), "{}", got.text());
     }
 }
+
+// docs/specs/ltr-stock-parity AC-2
+#[test]
+fn the_opendistro_root_serves_the_store_routes() {
+    let r = rig(8 << 20);
+    seed(&r);
+    for path in ["/_ltr/_featureset/fs", "/_opendistro/_ltr/_featureset/fs"] {
+        let reply = call(&r, "GET", path, None);
+        assert_eq!(reply.status, 200, "{path}: {}", reply.text());
+    }
+    let stats = call(&r, "GET", "/_opendistro/_ltr/_stats", None);
+    assert_eq!(stats.status, 200, "{}", stats.text());
+}
