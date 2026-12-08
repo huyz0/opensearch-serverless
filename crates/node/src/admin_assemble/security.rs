@@ -161,7 +161,7 @@ pub(super) fn security(
             || config.security_front.jwt_url_parameter.is_some())
     {
         return Err(AssembleError::Security(
-            "OSS_SECURITY_JWT_HEADER and OSS_SECURITY_JWT_URL_PARAMETER need a JWT or OIDC domain"
+            "serverless.security.authn.jwt.header and .url_parameter need a JWT or OIDC domain"
                 .into(),
         ));
     }

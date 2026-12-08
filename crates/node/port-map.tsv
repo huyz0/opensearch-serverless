@@ -646,6 +646,7 @@ src/security_audit/tests.rs	new		tests of the audit log
 src/security_route/audit.rs	new		GET /audit and the closed PUT and PATCH
 src/security_route/authinfo.rs	new		the authinfo route, split out of security_route.rs: who the caller is, its address and attributes
 src/security_setting/audit.rs	new		the audit categories and queue settings
+src/security_setting/knobs.rs	new		the authentication domain, audit and refresh settings that replace OSS_SECURITY_* variables (ADR 0191)
 tests/server/boot_security_audit.rs	new		tests of the audit log on a booted node
 src/ip2geo/datasource.rs	new		the stored definition of an ip2geo datasource and the most a deployment holds
 tests/ip2geo_datasource.rs	new		tests of the datasource definitions

@@ -101,6 +101,82 @@ fn each_moved_knob_is_registered_and_its_default_is_the_environments() {
     );
 }
 
+#[test]
+fn the_register_sets_the_security_knobs_and_the_environment_cannot() {
+    let pairs = [
+        ("OSS_SECURITY_REFRESH_MS", "2000"),
+        ("OSS_SECURITY_AUDIT_QUEUE", "7"),
+    ];
+    let held = held(&[
+        ("serverless.security.refresh_millis", "5000"),
+        ("serverless.security.audit.queue_size", "64"),
+        (
+            "serverless.security.audit.categories",
+            "FAILED_LOGIN,BAD_HEADERS",
+        ),
+        ("serverless.security.authn.anonymous", "true"),
+        ("serverless.security.authn.proxy.user_header", "x-user"),
+        ("serverless.security.authn.proxy.subjects", "proxy.example"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.security_refresh_millis, 5000);
+    assert_eq!(c.security_audit.queue, 64);
+    assert_eq!(c.security_audit.names(), ["FAILED_LOGIN", "BAD_HEADERS"]);
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert!(
+        warned
+            .iter()
+            .any(|w| w.contains("serverless.security.refresh_millis")),
+        "{warned:?}"
+    );
+}
+
+#[test]
+fn a_secret_or_a_node_local_path_stays_in_the_environment() {
+    let kept = [
+        "OSS_SECURITY_ADMIN_HASH",
+        "OSS_SECURITY_JWT_KEY",
+        "OSS_SECURITY_PROXY_SECRET",
+        "OSS_SECURITY_LDAP_BIND_PASSWORD",
+        "OSS_SECURITY_LDAP_CA_FILE",
+        "OSS_SECURITY_AUDIT_FILE",
+    ];
+    let names: Vec<_> = moved().into_iter().map(|(var, _)| var).collect();
+    for var in kept {
+        assert!(!names.contains(&var), "{var} is a secret or a path");
+    }
+}
+
+#[test]
+fn a_security_knob_is_written_by_the_security_administrator_only() {
+    for (var, setting) in crate::security_setting::knobs::moved() {
+        assert!(
+            crate::security_runtime::admin_only_setting(setting.key),
+            "{var}: {} is open to any cluster settings writer",
+            setting.key
+        );
+    }
+    assert!(!crate::security_runtime::admin_only_setting(
+        "serverless.security.enabled"
+    ));
+}
+
+#[test]
+fn a_refusal_names_the_setting_not_the_variable() {
+    let held = held(&[
+        ("serverless.security.authn.ldap.url", "ldaps://dir.example"),
+        ("serverless.security.authn.oidc.audience_any", "false"),
+    ]);
+    let e = NodeConfig::from_lookup(over(env(&[]), &held)).expect_err("a user base is required");
+    let named = crate::security_setting::knobs::name_settings(&e);
+    assert!(
+        named.contains("[serverless.security.authn.ldap.user_base]"),
+        "{named}"
+    );
+    assert!(!named.contains("OSS_SECURITY_LDAP_USER_BASE"), "{named}");
+}
+
 fn root(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("oss-persisted-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

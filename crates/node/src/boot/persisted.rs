@@ -278,6 +278,7 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             oss_writer::admission::settings::MAX_IN_FLIGHT.setting(),
         ),
     ]);
+    all.extend(crate::security_setting::knobs::moved());
     #[cfg(feature = "coordinator")]
     all.extend([
         ("OSS_KNN", crate::knn_setting::KNN_ENABLED.setting()),
@@ -412,7 +413,8 @@ pub fn node_config(
         .map_err(|e| format!("cluster settings: {e}"))?
         .settings;
     let warned = warnings(&env, &held);
-    let config = NodeConfig::from_lookup(over(&env, &held))?;
+    let config = NodeConfig::from_lookup(over(&env, &held))
+        .map_err(|e| crate::security_setting::knobs::name_settings(&e))?;
     Ok((config, warned))
 }
 

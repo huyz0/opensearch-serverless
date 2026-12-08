@@ -62,10 +62,14 @@ pub const MAX_KERBEROS_SKEW_SECS: i64 = 3600;
 pub const MAX_KERBEROS_PRINCIPALS: usize = 16;
 
 /// Whether `key` is a setting only the security administrator writes and a snapshot restore
-/// never sets: the SAML domain's (ADR 0146) and the Kerberos acceptor's (ADR 0192).
+/// never sets: the SAML domain's (ADR 0146), the Kerberos acceptor's (ADR 0192) and the authentication
+/// domains' and audit log's node settings (ADR 0191).
 #[must_use]
 pub fn admin_only_setting(key: &str) -> bool {
-    key.starts_with(SAML_PREFIX) || key == KERBEROS_PRINCIPALS || key == KERBEROS_SKEW
+    key.starts_with(SAML_PREFIX)
+        || key == KERBEROS_PRINCIPALS
+        || key == KERBEROS_SKEW
+        || crate::security_setting::knobs::is_knob(key)
 }
 
 /// Seconds of a Kerberos clock skew: a whole number of `s`, `m` or `h`, from 1 s to an hour.
