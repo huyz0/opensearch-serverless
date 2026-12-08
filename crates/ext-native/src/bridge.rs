@@ -80,6 +80,64 @@ pub enum Bounded<R> {
     Late,
 }
 
+/// One call's work, run on a worker thread.
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The most idle workers kept for the next call.
+const MAX_IDLE_WORKERS: usize = 8;
+
+/// How long an idle worker waits for a call before its thread ends, so a
+/// node that stops calling plugins holds no thread.
+const WORKER_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The idle workers' mailboxes, most recently idle last.
+static IDLE: std::sync::Mutex<Vec<std::sync::mpsc::SyncSender<Job>>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Runs `job` on an idle worker, or on a new one when none is idle. False
+/// when no thread could be started.
+fn dispatch(mut job: Job) -> bool {
+    loop {
+        let idle = IDLE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
+        let Some(mailbox) = idle else { break };
+        match mailbox.send(job) {
+            Ok(()) => return true,
+            // The worker's thread ended while it was listed: try the next.
+            Err(std::sync::mpsc::SendError(back)) => job = back,
+        }
+    }
+    let (mailbox, inbox) = sync_channel::<Job>(1);
+    let spawned = std::thread::Builder::new()
+        .name("oss-plugin-call".to_owned())
+        .spawn(move || work_loop(job, &mailbox, &inbox));
+    spawned.is_ok()
+}
+
+/// A worker thread: runs `job`, lists itself as idle, and waits for the next.
+/// A job still running past its deadline keeps its thread, which lists
+/// itself when it finally returns.
+fn work_loop(mut job: Job, mailbox: &std::sync::mpsc::SyncSender<Job>, inbox: &Receiver<Job>) {
+    loop {
+        job();
+        {
+            let mut idle = IDLE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if idle.len() >= MAX_IDLE_WORKERS {
+                return;
+            }
+            idle.push(mailbox.clone());
+        }
+        match inbox.recv_timeout(WORKER_IDLE) {
+            Ok(next) => job = next,
+            Err(_) => return,
+        }
+    }
+}
+
 /// What a bounded call's thread sends: a host request, or that it finished.
 enum Message<R> {
     Ask(Request),
@@ -100,18 +158,16 @@ pub fn run_bounded<R: Send + 'static>(
     let (ask, requests) = sync_channel::<Message<R>>(0);
     let (reply, answers) = sync_channel::<Answer>(1);
     let done = ask.clone();
-    let spawned = std::thread::Builder::new()
-        .name("oss-plugin-call".to_owned())
-        .spawn(move || {
-            let ask = Box::new(move |r| ask.send(Message::Ask(r)).is_ok());
-            LINK.with(|link| *link.borrow_mut() = Some(Link { ask, answers }));
-            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-            LINK.with(|link| *link.borrow_mut() = None);
-            if let Ok(out) = out {
-                let _ = done.send(Message::Done(out));
-            }
-        });
-    if spawned.is_err() {
+    let job: Job = Box::new(move || {
+        let ask = Box::new(move |r| ask.send(Message::Ask(r)).is_ok());
+        LINK.with(|link| *link.borrow_mut() = Some(Link { ask, answers }));
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+        LINK.with(|link| *link.borrow_mut() = None);
+        if let Ok(out) = out {
+            let _ = done.send(Message::Done(out));
+        }
+    });
+    if !dispatch(job) {
         return Bounded::Panicked;
     }
     let until = std::time::Instant::now()
@@ -129,5 +185,55 @@ pub fn run_bounded<R: Send + 'static>(
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Bounded::Late,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Bounded::Panicked,
         }
+    }
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+    use oss_ext::host::NoHost;
+    use std::time::Duration;
+
+    fn thread_of_call() -> std::thread::ThreadId {
+        match run_bounded(&NoHost, Duration::from_secs(5), || {
+            std::thread::current().id()
+        }) {
+            Bounded::Done(id) => id,
+            _ => panic!("the call did not finish"),
+        }
+    }
+
+    #[test]
+    fn a_finished_call_leaves_its_thread_for_the_next() {
+        let first = thread_of_call();
+        let mut reused = false;
+        // Other tests share the idle list, so allow a few tries.
+        for _ in 0..50 {
+            if thread_of_call() == first {
+                reused = true;
+                break;
+            }
+        }
+        assert!(reused, "no later call ran on the first call's thread");
+    }
+
+    #[test]
+    fn a_late_call_keeps_its_thread_and_the_next_call_still_runs() {
+        let late = run_bounded(&NoHost, Duration::from_millis(50), || {
+            std::thread::sleep(Duration::from_millis(400));
+        });
+        assert!(matches!(late, Bounded::Late));
+        let after = run_bounded(&NoHost, Duration::from_secs(5), || 7);
+        assert!(matches!(after, Bounded::Done(7)));
+    }
+
+    #[test]
+    fn a_panic_ends_the_call_and_the_thread_serves_again() {
+        let out = run_bounded(&NoHost, Duration::from_secs(5), || -> u8 { panic!("boom") });
+        assert!(matches!(out, Bounded::Panicked));
+        assert!(matches!(
+            run_bounded(&NoHost, Duration::from_secs(5), || 1),
+            Bounded::Done(1)
+        ));
     }
 }
