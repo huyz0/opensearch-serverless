@@ -103,30 +103,69 @@ pub fn readers_for_at<'a>(
     config: RampConfig,
     now: i64,
 ) -> Vec<&'a str> {
+    readers_tiered_at(key, members, role, limit, (config, now), |_| Some(0))
+}
+
+/// [`readers_for`] with each member placed by its `tier` first: a lower
+/// tier ranks before a higher one, `None` leaves the member out, and the
+/// usual order holds within a tier. Rust-only (the holder ranking of
+/// docs/specs/ebs-disk-weights): the order the Java shell shares is
+/// [`readers_for`]'s, which this equals when every tier is the same.
+pub fn readers_tiered<'a>(
+    key: ShardKey<'_>,
+    members: impl IntoIterator<Item = &'a NodeLease>,
+    role: &str,
+    limit: usize,
+    tier: impl Fn(&NodeLease) -> Option<u8>,
+) -> Vec<&'a str> {
+    let config = super::ramp_config();
+    let now = if config.is_on() {
+        super::now_millis()
+    } else {
+        0
+    };
+    readers_tiered_at(key, members, role, limit, (config, now), tier)
+}
+
+/// [`readers_tiered`] with the slow start `config` at time `now`: the tier
+/// sorts before the ramp, which sorts before the weight, and only `limit`
+/// are kept, so a member past the cut in a better tier is still reached.
+pub fn readers_tiered_at<'a>(
+    key: ShardKey<'_>,
+    members: impl IntoIterator<Item = &'a NodeLease>,
+    role: &str,
+    limit: usize,
+    (config, now): (RampConfig, i64),
+    tier: impl Fn(&NodeLease) -> Option<u8>,
+) -> Vec<&'a str> {
     if limit == 0 {
         // ALLOC: none.
         return Vec::new();
     }
     // ALLOC: at most `limit` entries; the common two-reader route keeps two.
-    let mut best: Vec<(bool, i32, &'a str)> = Vec::with_capacity(limit.min(16));
+    let mut best: Vec<(u8, bool, i32, &'a str)> = Vec::with_capacity(limit.min(16));
     for lease in members {
         if !super::has_role(lease, role) {
             continue;
         }
+        let Some(t) = tier(lease) else {
+            continue;
+        };
         let id = lease.node_id.as_str();
         let w = weight(id, key, "#");
         let ok = !config.is_on() || admitted(id, key, ramp_permille(lease, now, config));
-        let at = best
-            .partition_point(|(bok, bw, b)| (*bok && !ok) || (*bok == ok && before(*bw, b, w, id)));
+        let at = best.partition_point(|(bt, bok, bw, b)| {
+            *bt < t || (*bt == t && ((*bok && !ok) || (*bok == ok && before(*bw, b, w, id))))
+        });
         if at < limit {
             if best.len() == limit {
                 best.pop();
             }
-            best.insert(at, (ok, w, id));
+            best.insert(at, (t, ok, w, id));
         }
     }
     // ALLOC: at most `limit` ids.
-    best.into_iter().map(|(_, _, id)| id).collect()
+    best.into_iter().map(|(_, _, _, id)| id).collect()
 }
 
 /// The `limit` live ingest writers that reap the dead node `dead_id`, best

@@ -303,11 +303,11 @@ impl LocalCopies {
         }
         // Its Lucene files, each checked against its own footer.
         let blob = [self.shared.blob(extent, files)];
-        let mut copied = self.holder.copy(&blob, &self.local, buf);
+        let mut copied = self.full(self.holder.copy(&blob, &self.local, buf), *len);
         if copied == Err(BlobError::CapacityExceeded)
             && evict::make_room(&name, *len, (&self.local, &self.extents), &self.shared)
         {
-            copied = self.holder.copy(&blob, &self.local, buf);
+            copied = self.full(self.holder.copy(&blob, &self.local, buf), *len);
         }
         match copied {
             Ok(report) => {
@@ -332,6 +332,15 @@ impl LocalCopies {
                 self.shared.failed.fetch_add(1, Ordering::Relaxed);
                 Err(CopyFailure::Failed)
             }
+        }
+    }
+
+    /// `copied`, with a failure while the filesystem has less than `len`
+    /// free taken as no room (ENOSPC reads as unavailable).
+    fn full<T>(&self, copied: Result<T, BlobError>, len: u64) -> Result<T, BlobError> {
+        match copied {
+            Err(BlobError::Unavailable) if self.short_of(len) => Err(BlobError::CapacityExceeded),
+            other => other,
         }
     }
 
@@ -447,6 +456,11 @@ impl CopyFiles for LocalCopies {
         shape: Files,
         files: &[CopyFile],
     ) -> Result<(), CopyFailure> {
+        if self.past_flood() {
+            // No GET and no pin changed (docs/specs/ebs-disk-weights).
+            self.shared.refused.fetch_add(1, Ordering::Relaxed);
+            return Err(CopyFailure::NoRoom);
+        }
         // Every extent the commit's set holds: an increment's base too, so
         // a base whose copy never finished is copied now.
         let (set, pending) = self.pin((shard, index), key, shape, files)?;

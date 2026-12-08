@@ -44,6 +44,20 @@ fn now_millis() -> i64 {
 }
 
 fn node(root: &Path, copies: &Path, confirm: &str) -> Result<Node, oss_node::boot::BootError> {
+    // The host's own disk may be past stock's marks; placement by disk
+    // class has tests of its own.
+    let store: Arc<dyn oss_blob::BlobStore> = Arc::new(FsStore::new(root).unwrap());
+    let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    oss_meta::ClusterConfig::new(store, "")
+        .unwrap()
+        .update(
+            &[(
+                "cluster.routing.allocation.disk.threshold_enabled",
+                Some("false"),
+            )],
+            &mut buf,
+        )
+        .unwrap();
     let (root, copies) = (root.display().to_string(), copies.display().to_string());
     let lookup = |key: &str| match key {
         "OSS_NODE_ID" => Some("n1".to_owned()),

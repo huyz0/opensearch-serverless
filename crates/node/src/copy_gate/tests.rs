@@ -447,3 +447,23 @@ mod increments;
 mod rules;
 mod shorts;
 mod window;
+
+// docs/specs/ebs-disk-weights AC-7
+#[test]
+fn when_only_flood_stage_nodes_meet_the_zones_the_gate_is_short_and_asks_none() {
+    let link = Scripted::confirming();
+    let mut leases = fleet();
+    for lease in &mut leases {
+        if lease.zone() != Some("a") {
+            lease.disk = oss_format::DiskClass::Flood;
+        }
+    }
+    let gate = gates(leases, &link, Mode::Enforce)
+        .0
+        .for_shard("logs", "u1", 0);
+    assert_eq!(ask(&gate, 10, &["_0.cfs"]), GateVerdict::Short);
+    // a1 shares the writer's zone; no flood-stage node is asked.
+    let asked = link.nodes();
+    assert!(asked.contains(&"a1".to_owned()), "{asked:?}");
+    assert!(asked.iter().all(|n| n == "a1"), "{asked:?}");
+}

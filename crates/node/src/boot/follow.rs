@@ -129,6 +129,7 @@ pub(super) fn start(
                 copies.set_rates(tuning.recovery, tuning.replication);
                 // The lease says the class at its next renewal.
                 let marks = crate::disk_class::Marks::read(&*now);
+                copies.set_marks(marks);
                 load.set_disk(disk.observe(copies.disk_use(), marks, Instant::now()));
             }
             // Each plugin is told its settings once, and again when they change.

@@ -72,8 +72,7 @@ pub struct Settings {
     pub max_extents: usize,
     /// The most bytes a second the copy reads from S3.
     pub bytes_per_second: u64,
-    /// EBS mode: this node answers copy confirmations, on a transport lane
-    /// of its own; `None` is off.
+    /// EBS mode: answers copy confirmations on a lane of its own; `None` off.
     pub confirm: Option<ConfirmLane>,
 }
 
@@ -107,8 +106,7 @@ pub struct Stats {
     pub refused: u64,
     /// Extents whose copy failed.
     pub failed: u64,
-    /// Extents whose bytes failed a file's own checksum, counted apart
-    /// from `failed` (docs/specs/ebs-extent-checksums).
+    /// Extents failing a file's own checksum, not counted in `failed`.
     pub corrupt: u64,
     /// Extent files let go and deleted: named by no open shard any more, or
     /// given up to make room.
@@ -168,6 +166,8 @@ struct Shared {
     copied_one: Condvar,
     /// Copies from peers first.
     peers: peers::PeerReads,
+    /// The watermarks a holder's confirmations are checked against.
+    disk: disk_use::Disk,
     /// Unit tests over plain bytes only: footers not checked.
     #[cfg(test)]
     unchecked: AtomicBool,

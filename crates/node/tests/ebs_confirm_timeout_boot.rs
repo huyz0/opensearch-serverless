@@ -43,9 +43,16 @@ fn node(id: &str, root: &Path, copies: &Path) -> Node {
 fn seed(root: &Path, pairs: &[(&str, Option<&str>)]) {
     let store: Arc<dyn oss_blob::BlobStore> = Arc::new(FsStore::new(root).unwrap());
     let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    // The host's own disk may be past stock's marks; placement by disk
+    // class has tests of its own.
+    let mut all = pairs.to_vec();
+    all.push((
+        "cluster.routing.allocation.disk.threshold_enabled",
+        Some("false"),
+    ));
     oss_meta::ClusterConfig::new(store, "")
         .unwrap()
-        .update(pairs, &mut buf)
+        .update(&all, &mut buf)
         .unwrap();
 }
 

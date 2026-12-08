@@ -93,6 +93,13 @@ The two reviews split on this; the tie-break chose to build it now. The reason i
 - **b.** The holder ranking tiers (a Rust-only variant of `readers_for_at`, tier in the sort key before the cut), `flood` left out of new picks, the `flood` refusal before any GET with pins unchanged, and ENOSPC answering `NoRoom`.
 - **c.** Let go: the wire flag, the holder handling, the pin-log op, and the gate's send after a swap.
 
+## Decisions while building
+
+- Part b, readers' peers. Ranking a `flood` node with `high` ones in the readers' order would let the readers' zone picks drift from the gate's, so a holder the gate asks could fall out of `peer_candidates` (docs/specs/ebs-peer-reads AC-1). Instead, readers ask the gate's holders first; then, while any live node's class is `high` or `flood`, the holders the gate would ask with no tiers, where a demoted holder that still keeps its sets ranks as it was; then the next two of the gate's own ranking, where its substitutes come from (a code review: an untiered tail missed them). When every node is `ok` or `low`, this is today's list.
+- Part b, flood refusal. The per-request check reads the filesystem alone. The pins' share is left to the pins' own cap, so an increment that fits is still taken by a holder whose lease says `flood` for its pins (the gate no longer picks it as a new holder, but asks it again while it holds).
+- Part b, ENOSPC. The filesystem store maps a full disk to "unavailable", shared with every fs-store caller. The holder reads a failed copy while the filesystem has fewer bytes free than the extent as no room (make room, try once more, then `NoRoom`). A source failure on a nearly full disk costs one eviction and one more GET; a real ENOSPC while free space reads above the extent stays a failed copy, which the gate also substitutes. The unit test fakes the free space and fails a GET; no test fills a real filesystem.
+- Part b, tests. Unit tests turn the watermarks off unless they set them, and the booted EBS suites seed `threshold_enabled: false`, since the host's own disk may be past stock's marks (the cloud sandbox reads 97% used).
+
 ## Acceptance criteria
 
 - AC-1: The settings `cluster.routing.allocation.disk.watermark.low`, `.high` and `.flood_stage` (defaults 85%, 90%, 95%) and `cluster.routing.allocation.disk.threshold_enabled` (default true) are persisted and dynamic. A PUT with low > high, high > flood_stage, or percentages mixed with byte values is refused with 400. Unit and route tests.
@@ -108,6 +115,8 @@ The two reviews split on this; the tie-break chose to build it now. The reason i
 - AC-11: `cargo test -p oss-node --all-features --test ebs_copy_confirm_boot --test ebs_publish_after_copies_boot --test ebs_peer_reads_boot --test ebs_opt_in_boot --test ebs_confirm_timeout_boot --test ebs_drain_boot --test ebs_repair_boot` passes.
 
 ## Risks
+
+- A holder picked while another node was `high` stops being a reader candidate once that node recovers, unless it is in the tail of two; readers then read S3 until part c's release or the next copy. A cost in GETs, not in correctness.
 
 - A whole zone turning `high` sends cross-AZ copies as a burst.
 - Idle shards never re-pick holders, so the ranking can name nodes that hold nothing. Readers then miss and fall back.

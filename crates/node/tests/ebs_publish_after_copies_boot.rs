@@ -72,9 +72,16 @@ fn seed(root: &std::path::Path, pairs: &[(&str, Option<&str>)]) {
     let store: std::sync::Arc<dyn oss_blob::BlobStore> =
         std::sync::Arc::new(oss_blob::FsStore::new(root).unwrap());
     let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    // The host's own disk may be past stock's marks; placement by disk
+    // class has tests of its own.
+    let mut all = pairs.to_vec();
+    all.push((
+        "cluster.routing.allocation.disk.threshold_enabled",
+        Some("false"),
+    ));
     oss_meta::ClusterConfig::new(store, "")
         .unwrap()
-        .update(pairs, &mut buf)
+        .update(&all, &mut buf)
         .unwrap();
 }
 

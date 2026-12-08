@@ -15,7 +15,7 @@ use crate::placement::ROLE_SEARCH;
 
 mod ranking;
 
-pub use ranking::{PEER_TAIL, RANKED_PER_ASKED, peer_candidates, ranked};
+pub use ranking::{PEER_TAIL, RANKED_PER_ASKED, holder_tier, peer_candidates, ranked};
 
 /// The most copies a rule may ask for.
 pub const MAX_COPIES: usize = 8;

@@ -50,6 +50,12 @@ fn seed(root: &Path) {
         .update(
             &[
                 ("serverless.copies.holder.enabled", Some("true")),
+                // The host's own disk may be past stock's marks; placement
+                // by disk class has tests of its own.
+                (
+                    "cluster.routing.allocation.disk.threshold_enabled",
+                    Some("false"),
+                ),
                 (
                     "cluster.routing.allocation.unassigned.node_left.delayed_timeout",
                     Some("1s"),

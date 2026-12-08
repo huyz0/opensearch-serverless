@@ -3,17 +3,29 @@
 //! and the share of the local copies' bounds that pins take. The evictable
 //! reader cache is not counted: a full cache with no pins is room.
 
-use std::sync::PoisonError;
+use std::sync::{Mutex, PoisonError};
+
+use oss_format::DiskClass;
 
 use super::LocalCopies;
-use crate::disk_class::Use;
+use crate::disk_class::{Marks, Use, raw};
+
+/// The watermarks a holder checks each confirmation against, as the
+/// settings last said.
+#[derive(Default)]
+pub(super) struct Disk {
+    marks: Mutex<Marks>,
+    /// Unit tests: the free bytes the filesystem is taken to have.
+    #[cfg(test)]
+    pub(super) free: Mutex<Option<u64>>,
+}
 
 impl LocalCopies {
     /// The disk's use now: one statvfs, and the pins' counts kept as they
     /// change, so no walk under the pins' lock.
     #[must_use]
     pub fn disk_use(&self) -> Use {
-        let fs = self.local.space().map(|s| (s.free, s.total));
+        let fs = self.space();
         let pins = self
             .shared
             .pins
@@ -37,5 +49,58 @@ impl LocalCopies {
             pinned,
             evictable,
         }
+    }
+
+    /// Sets the watermarks confirmations are checked against.
+    pub fn set_marks(&self, marks: Marks) {
+        *self
+            .shared
+            .disk
+            .marks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = marks;
+    }
+
+    /// Whether the filesystem is past flood stage now, measured afresh: a
+    /// holder refuses before any GET, whatever its lease last said. The
+    /// pins' share is left to the pins' own cap, so an increment that fits
+    /// is still taken.
+    pub(super) fn past_flood(&self) -> bool {
+        let marks = *self
+            .shared
+            .disk
+            .marks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !marks.enabled {
+            return false;
+        }
+        let used = Use {
+            pinned: 0.0,
+            ..self.disk_use()
+        };
+        raw(used, marks) == DiskClass::Flood
+    }
+
+    /// Whether the filesystem has fewer than `len` bytes free: a failed
+    /// write of that many is taken as a full disk (ENOSPC), not a fault.
+    pub(super) fn short_of(&self, len: u64) -> bool {
+        self.space().is_some_and(|(free, _)| free < len)
+    }
+
+    /// The filesystem's free and total bytes under the copies.
+    fn space(&self) -> Option<(u64, u64)> {
+        let space = self.local.space().map(|s| (s.free, s.total));
+        #[cfg(test)]
+        if let Some(free) = *self
+            .shared
+            .disk
+            .free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            return space.map(|(_, total)| (free.min(total), total));
+        }
+        space
     }
 }

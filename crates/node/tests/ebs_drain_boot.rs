@@ -49,6 +49,12 @@ fn seed(root: &Path) {
         .update(
             &[
                 ("serverless.copies.holder.enabled", Some("true")),
+                // The host's own disk may be past stock's marks; placement
+                // by disk class has tests of its own.
+                (
+                    "cluster.routing.allocation.disk.threshold_enabled",
+                    Some("false"),
+                ),
                 ("serverless.copies.publish_gate", Some("enforce")),
                 ("serverless.copies.min", Some("2")),
                 ("serverless.copies.min_zones", Some("1")),

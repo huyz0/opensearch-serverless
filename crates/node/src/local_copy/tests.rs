@@ -15,6 +15,7 @@ use super::{LocalCopies, Settings};
 mod checksums;
 mod evict;
 mod held;
+mod holder_room;
 mod holder_runs;
 mod peers;
 mod pin_named;
@@ -79,7 +80,20 @@ fn start_checked(
     bytes: u64,
     max: usize,
 ) -> Arc<LocalCopies> {
-    LocalCopies::start_paced(&settings(dir, bytes, max), s3, Arc::new(NoPace), &budget()).unwrap()
+    let copies =
+        LocalCopies::start_paced(&settings(dir, bytes, max), s3, Arc::new(NoPace), &budget())
+            .unwrap();
+    marks_off(&copies);
+    copies
+}
+
+/// Turns the disk watermarks off: the host's own disk may be past stock's
+/// marks (tests/holder_room.rs sets them).
+fn marks_off(copies: &LocalCopies) {
+    copies.set_marks(crate::disk_class::Marks {
+        enabled: false,
+        ..crate::disk_class::Marks::default()
+    });
 }
 
 fn start(dir: &TempDir, s3: &Arc<Emulator>, bytes: u64, max: usize) -> Arc<LocalCopies> {
