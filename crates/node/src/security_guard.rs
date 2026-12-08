@@ -278,14 +278,29 @@ fn wants_anonymous(req: &Admission<'_>) -> bool {
 /// basic or bearer scheme, or a basic one whose credentials do not decode.
 fn malformed(header: &str) -> bool {
     match header.split_once(' ') {
-        Some((scheme, _)) if scheme.eq_ignore_ascii_case("bearer") => false,
+        Some((scheme, _))
+            if scheme.eq_ignore_ascii_case("bearer")
+                || scheme.eq_ignore_ascii_case("negotiate") =>
+        {
+            false
+        }
         Some((scheme, _)) if scheme.eq_ignore_ascii_case("basic") => basic(header).is_none(),
         _ => true,
     }
 }
 
+/// Stock's body beside a `Negotiate` challenge.
+const NEGOTIATE_BODY: &str = r#"{"error":{"header":{"WWW-Authenticate":"Negotiate"}}}"#;
+
 fn refused(auth: &Authenticator, refusal: Refusal) -> Denial {
     match refusal {
+        // A challenging Kerberos domain asks as stock's does: `Negotiate`, with its JSON body.
+        Refusal::Unauthorized if auth.negotiates() => Denial {
+            status: 401,
+            content_type: oss_rest::JSON,
+            body: NEGOTIATE_BODY.to_owned(),
+            challenge: Some("Negotiate".into()),
+        },
         Refusal::Unauthorized => Denial {
             status: 401,
             content_type: TEXT,

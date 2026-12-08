@@ -37,6 +37,7 @@ reader = [
     "dep:lucene-ivf",
 ]
 writer = [
+    "dep:aes",
     "dep:oss-writer",
     "dep:oss-blob",
     "dep:oss-transport",
@@ -89,6 +90,8 @@ zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate
 oss-coordinator = { workspace = true, optional = true }
 bcrypt = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }
+# Single AES blocks for the Kerberos acceptor's CBC with ciphertext stealing (ADR 0192).
+aes = { version = "=0.8.4", optional = true }
 oss-doc = { workspace = true, optional = true }
 serde = { version = "=1.0.229", features = ["derive"], optional = true }
 # A forwarded search's query as the JSON the reader parses.
@@ -96,7 +99,7 @@ serde_json = { version = "=1.0.145", optional = true }
 jiff = { workspace = true, optional = true }
 # SAML responses: the strict XML parser and signature check (docs/adr/0146).
 oss-xmldsig = { workspace = true, optional = true }
-# SAML: the response, the AuthnRequest and the exchanged token's parts.
+# SAML: the response, the AuthnRequest and the exchanged token's parts; Kerberos: the Negotiate token.
 base64 = { version = "=0.22.1", optional = true }
 # SAML: the redirect binding deflates the AuthnRequest.
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"], optional = true }

@@ -18,6 +18,12 @@ pub fn refusal(key: &str, value: Option<&str>) -> Option<String> {
     if key.starts_with(crate::security_runtime::SAML_PREFIX) {
         return crate::security_setting::saml::refusal(key, Some(value));
     }
+    #[cfg(feature = "writer")]
+    if key == crate::security_runtime::KERBEROS_PRINCIPALS
+        || key == crate::security_runtime::KERBEROS_SKEW
+    {
+        return crate::security_kerberos::setting_refusal(key, value);
+    }
     if key != ISM_JOB_INTERVAL {
         return None;
     }

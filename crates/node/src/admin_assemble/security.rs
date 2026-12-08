@@ -186,6 +186,13 @@ pub(super) fn security(
     if let Some(obo) = obo {
         authenticator = authenticator.with_obo(obo, Arc::clone(&config.live.security));
     }
+    // The keytab is a node-local secret; the principals and skew are cluster settings (ADR 0192).
+    if let Ok(path) = std::env::var(crate::security_kerberos::KEYTAB_VAR) {
+        let acceptor = crate::security_kerberos::Acceptor::from_file(std::path::Path::new(&path))
+            .map_err(AssembleError::Security)?;
+        authenticator =
+            authenticator.with_kerberos(Arc::new(acceptor), Arc::clone(&config.live.security));
+    }
     let runtime = Arc::downgrade(&config.live.security);
     let follow = Arc::clone(&saml);
     let followed = config.live.security.on_change(Box::new(move |_| {

@@ -928,6 +928,17 @@ src/alerting_route/workflow_chain.rs	new		the chained findings of a workflow del
 tests/server/alerting_workflow_chain.rs	new		a chained delegate keeps what its source matched, per index
 src/boot/config/tenant.rs	new		the tenant-level variables, moved out of boot config to keep it under the size limit
 src/security_route/saml.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the authtoken exchange route and its answers
+src/security_kerberos/mod.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/kerberos/HTTPSpnegoAuthenticator.java	the Kerberos acceptor's checks over the keytab, in place of JGSS
+src/security_kerberos/crypto.rs	new		aes128/aes256-cts-hmac-sha1-96 key derivation, CBC-CS3 and the truncated HMAC (RFC 3961, 3962)
+src/security_kerberos/crypto_tests.rs	new		RFC 3961 n-fold and RFC 3962 CTS vectors, sealing round trips
+src/security_kerberos/keytab.rs	new		MIT keytab format 0x502
+src/security_kerberos/replay.rs	new		the per-node replay cache of accepted authenticators
+src/security_kerberos/token.rs	new		SPNEGO and Kerberos GSS tokens, AP-REQ, ticket and authenticator
+src/security_kerberos/token_tests.rs	new		Kerberos times, integers and mechanism refusals
+src/security_kerberos/tests.rs	new		JGSS fixtures and one built token per check
+src/security_kerberos/settings_tests.rs	new		the clock skew and acceptor principal settings
+src/security_auth/negotiate.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/kerberos/HTTPSpnegoAuthenticator.java	Negotiate sign-in and the stored domain's realm rule
+tests/server/security_kerberos.rs	new		Kerberos sign-in through the guard with JGSS tokens
 src/security_saml.rs	new		the SAML domain's module root
 src/security_saml/conditions.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	subject, conditions and session checks as java-saml's strict mode runs them
 src/security_saml/exchange.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the posted body, the ACS URL resolution and the per-node replay set

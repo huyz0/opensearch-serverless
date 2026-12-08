@@ -50,6 +50,45 @@ pub const WEBHOOK_PRIVATE: &str = "plugins.security.audit.config.webhook.allow_p
 /// `plugins.security.authcz.on_behalf_of.enabled`: on-behalf-of tokens are minted and accepted (default true).
 pub const OBO_ENABLED: &str = "plugins.security.authcz.on_behalf_of.enabled";
 
+/// The Kerberos acceptor principals (docs/adr/0192): stock's list setting.
+pub const KERBEROS_PRINCIPALS: &str = "plugins.security.kerberos.acceptor_principal";
+/// The clock difference a Kerberos authenticator may have (docs/adr/0192): `30s`, `5m`, `1h`.
+pub const KERBEROS_SKEW: &str = "plugins.security.kerberos.clock_skew";
+/// The clock skew when none is set, in seconds, as Kerberos libraries default it.
+pub const DEFAULT_KERBEROS_SKEW_SECS: i64 = 300;
+/// The largest clock skew taken, in seconds.
+pub const MAX_KERBEROS_SKEW_SECS: i64 = 3600;
+/// The most acceptor principals held.
+pub const MAX_KERBEROS_PRINCIPALS: usize = 16;
+
+/// Whether `key` is a setting only the security administrator writes and a snapshot restore
+/// never sets: the SAML domain's (ADR 0146) and the Kerberos acceptor's (ADR 0192).
+#[must_use]
+pub fn admin_only_setting(key: &str) -> bool {
+    key.starts_with(SAML_PREFIX) || key == KERBEROS_PRINCIPALS || key == KERBEROS_SKEW
+}
+
+/// Seconds of a Kerberos clock skew: a whole number of `s`, `m` or `h`, from 1 s to an hour.
+#[must_use]
+pub fn kerberos_skew(value: &str) -> Option<i64> {
+    let value = value.trim();
+    let (digits, unit) = value.split_at(value.len().checked_sub(1)?);
+    let scale = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        _ => return None,
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || digits.len() > 5 {
+        return None;
+    }
+    digits
+        .parse::<i64>()
+        .ok()?
+        .checked_mul(scale)
+        .filter(|s| (1..=MAX_KERBEROS_SKEW_SECS).contains(s))
+}
+
 /// The prefix of the SAML domain's settings (docs/adr/0146): `plugins.security.saml.idp.metadata_url`...
 pub const SAML_PREFIX: &str = "plugins.security.saml.";
 /// The most SAML settings one node holds.
@@ -105,6 +144,10 @@ pub struct Held {
     pub obo_enabled: bool,
     /// The `plugins.security.saml.*` values, sorted by key, read by the SAML domain.
     pub saml: Vec<(String, String)>,
+    /// The Kerberos acceptor principals.
+    pub kerberos_principals: Vec<String>,
+    /// The Kerberos clock skew, in seconds.
+    pub kerberos_skew_secs: i64,
 }
 
 /// Called with the settings each time they change.
@@ -153,6 +196,8 @@ impl Default for Held {
             audit_webhook_private: false,
             obo_enabled: true,
             saml: Vec::new(),
+            kerberos_principals: Vec::new(),
+            kerberos_skew_secs: DEFAULT_KERBEROS_SKEW_SECS,
         }
     }
 }
@@ -254,6 +299,15 @@ impl SecurityRuntime {
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|w| (AUDIT_WINDOW_RANGE.0..=AUDIT_WINDOW_RANGE.1).contains(w))
             .unwrap_or(DEFAULT_AUDIT_WINDOW_SECS);
+        next.kerberos_principals = held
+            .value(KERBEROS_PRINCIPALS)
+            .map(list)
+            .unwrap_or_default();
+        next.kerberos_principals.truncate(MAX_KERBEROS_PRINCIPALS);
+        next.kerberos_skew_secs = held
+            .value(KERBEROS_SKEW)
+            .and_then(kerberos_skew)
+            .unwrap_or(DEFAULT_KERBEROS_SKEW_SECS);
         let mut saml = held.with_prefix(SAML_PREFIX);
         saml.sort_unstable();
         next.saml = saml
