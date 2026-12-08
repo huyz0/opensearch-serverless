@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use oss_coordinator::indices::admin::check_name;
-use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan_with_reservation};
+use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan_limited};
 use oss_mem::{MemoryBudget, Pool};
 use oss_meta::{MetaError, Target};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use oss_ext::pin::{Pin, ResolvedLimits};
 use oss_rest::Exception;
-use oss_writer::mapping::{Mapping, ParseOptions};
+use oss_writer::mapping::{Limits, Mapping, ParseOptions};
 
 use super::{IndexService, refusal};
 use crate::route_util::{read_body, refuse};
@@ -163,10 +163,11 @@ impl IndexService {
             };
             let mut comparison = None;
             let mut comparison_error = None;
-            let planned = plan_with_reservation(
+            let planned = plan_limited(
                 record.mapping.as_deref(),
                 Some(body),
                 options,
+                Limits::of_settings(record.settings),
                 &mut |bytes| {
                     // Each comparison has released its arrays before the next call.
                     drop(comparison.take());
@@ -267,7 +268,9 @@ impl IndexService {
         text: &str,
         pins: &[(Pin, ResolvedLimits)],
         index_knn: Option<bool>,
+        read: &[(String, String)],
     ) -> Result<(String, Vec<String>), RestError> {
+        let limits = crate::create_settings::limits_of(read);
         // An index that does not set `index.knn` takes it as true where the
         // node accepts the type, so a create that omits it keeps working.
         let options = ParseOptions {
@@ -279,18 +282,14 @@ impl IndexService {
             geo: self.geo,
             percolator: cfg!(feature = "reader"),
         };
-        let parsed = if pins.is_empty() {
-            Mapping::parse_with(text.as_bytes(), options)
-        } else {
-            Mapping::parse_pinned(text.as_bytes(), options)
-        }
-        .map_err(|e| {
-            if e.is_unsupported() {
-                return refuse(400, "mapper_parsing_exception", e.reason);
-            }
-            // A mapping the parse refused is already `Failed to parse mapping [_doc]`.
-            RestError::exception(400, mapping_failure(&e))
-        })?;
+        let parsed = Mapping::parse_limited(text.as_bytes(), options, !pins.is_empty(), limits)
+            .map_err(|e| {
+                if e.is_unsupported() {
+                    return refuse(400, "mapper_parsing_exception", e.reason);
+                }
+                // A mapping the parse refused is already `Failed to parse mapping [_doc]`.
+                RestError::exception(400, mapping_failure(&e))
+            })?;
         if let Some(name) = parsed
             .ext_analyzer_names()
             .into_iter()

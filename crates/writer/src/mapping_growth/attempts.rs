@@ -54,8 +54,9 @@ pub fn grow_by(
         if record.uuid != uuid {
             return Err(deleted(index));
         }
-        let mut merged =
-            Mapping::from_descriptor(record.mapping.as_deref()).map_err(GrowthError::Conflict)?;
+        let mut merged = Mapping::from_descriptor(record.mapping.as_deref())
+            .map_err(GrowthError::Conflict)?
+            .with_limits(oss_doc::mapping::Limits::of_settings(record.settings));
         for addition in additions {
             merged = merged.merge(addition).map_err(GrowthError::Conflict)?;
         }

@@ -2,7 +2,7 @@
 //! merge over what is stored, whether anything changed, and the status each
 //! refusal answers with.
 
-use oss_doc::mapping::{Mapping, MappingError, ParseOptions};
+use oss_doc::mapping::{Limits, Mapping, MappingError, ParseOptions};
 
 use crate::route::resolve::Refusal;
 
@@ -66,6 +66,21 @@ pub fn plan_with_reservation(
     options: ParseOptions,
     reserve: &mut dyn FnMut(usize) -> Result<(), MappingError>,
 ) -> Result<MappingPlan, Refusal> {
+    plan_limited(current, body, options, Limits::default(), reserve)
+}
+
+/// As [`plan_with_reservation`], for an index whose mapping limits are
+/// `limits` (`index.mapping.total_fields.limit` and the other two).
+///
+/// # Errors
+/// As [`plan_with_reservation`].
+pub fn plan_limited(
+    current: Option<&str>,
+    body: Option<&[u8]>,
+    options: ParseOptions,
+    limits: Limits,
+    reserve: &mut dyn FnMut(usize) -> Result<(), MappingError>,
+) -> Result<MappingPlan, Refusal> {
     let body = body.filter(|b| !b.is_empty());
     let Some(body) = body else {
         return Err(Refusal::new(
@@ -74,7 +89,9 @@ pub fn plan_with_reservation(
             "a mapping body is required",
         ));
     };
-    let stored = Mapping::from_descriptor(current).map_err(refusal)?;
+    let stored = Mapping::from_descriptor(current)
+        .map_err(refusal)?
+        .with_limits(limits);
     let update = stored
         .parse_update_with_reservation(body, options, reserve)
         .map_err(refusal)?;

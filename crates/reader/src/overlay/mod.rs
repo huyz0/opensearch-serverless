@@ -301,7 +301,7 @@ impl Overlay {
                     Some(f) => f.finish(r.seq_no(), r.primary_term(), r.version()),
                     None => {
                         let parsed =
-                            document::parse_replayed_with_knn(current, r.id(), source, index_knn)
+                            document::parse_admitted_with_knn(current, r.id(), source, index_knn)
                                 // ALLOC: one message on a failed build.
                                 .map_err(|e| refuse(format!("{e:?}")))?;
                         let meta = Meta {
