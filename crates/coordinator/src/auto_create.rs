@@ -39,6 +39,7 @@ impl Policy {
             "false" => return Ok(Self::All(false)),
             _ => {}
         }
+        // ALLOC: one entry a pattern, once a setting change.
         let mut rules = Vec::new();
         for part in value.split(',') {
             let part = part.trim();

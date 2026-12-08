@@ -96,6 +96,7 @@ fn expect(req: &Request<'_>) -> Result<Expect, RestError> {
 
 /// The document write service of an assembled node: its audit sink and its
 /// auto-create setting are the node's.
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub(crate) fn assembled(
     role: &Arc<WriterRole>,
     config: &crate::assemble_config::Config,
