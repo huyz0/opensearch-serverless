@@ -224,7 +224,7 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
         None => (field, None),
     };
     exact::check_storage(knn, field)?;
-    traversal::check_extended(knn, scope, cx, field.engine)?;
+    traversal::check_extended(knn, scope, cx, field)?;
     let dimension = field.dimension;
     // A binary field's dimension counts bits; each component of its vectors is eight.
     let width = if field.binary { 8 } else { 1 };
