@@ -1,6 +1,6 @@
 # Native ANN formats
 
-Expose the pinned lucene-rust segment-trained IVF and disk HNSW codecs through explicit `extended` mappings. The first contract covers float L2 vectors and plain top-k. The existing methods and defaults retain their current behavior.
+Expose the pinned lucene-rust segment-trained IVF and disk HNSW codecs through explicit `extended` mappings. The contract covers float vectors in `l2`, `cosinesimil` and `innerproduct`, and top-k with an optional `filter`. The existing methods and defaults retain their current behavior.
 
 ## Acceptance criteria
 
@@ -10,6 +10,8 @@ Expose the pinned lucene-rust segment-trained IVF and disk HNSW codecs through e
 - AC-4: Keep segment files in the existing immutable segment blob. Neither format becomes the default. Publish observed costs and host limitations before claiming an S3 advantage.
 - AC-5: Under a page-cache budget smaller than the vector files, Disk HNSW completes traversal from locally backed inputs. Its S3 request count scales with transferred ranges and segment count. Increasing the number of graph rounds adds no S3 requests once its inputs have been staged. A lexical-only cold query reads no additional ANN payloads.
 - AC-6: Reserve the reader's decoded metadata, traversal scratch and the writer's flush scratch before allocating them. Exercise peak retained and temporary memory in tests for search, reindex and merge.
+- AC-7: `ivf` and `disk_hnsw` fields accept `space_type` `l2`, `cosinesimil` and `innerproduct` and return the ids and scores a Lucene HNSW field of the same space returns.
+- AC-8: A `knn` `filter` over an `ivf` or `disk_hnsw` field returns the nearest documents that match it, as a Lucene HNSW field does, an empty match included. The filter is an ordinary query and adds no S3 request.
 
 Disk HNSW searches require Unix readers with the cluster setting `serverless.page_cache.disk_hnsw_spill_bytes` (read at node start) set to a positive finite quota and a configured page-cache disk tier. The quota is shared across open shards on a node and is additional to `OSS_PAGE_CACHE_BYTES`. The first Disk HNSW query for a segment reserves space for the code and node files together before fetching either payload. The space is released when the segment's reader closes.
 

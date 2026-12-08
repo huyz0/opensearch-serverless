@@ -198,6 +198,86 @@ fn native_ann_cosine_and_inner_product_rank_and_score_like_lucene_hnsw() {
     }
 }
 
+fn create_grouped(node: &Node, name: &str, engine: &str, method: &str) {
+    let mapping = json!({
+        "settings": {"index.knn": true, "number_of_replicas": 0, "refresh_interval": "-1"},
+        "mappings": {"properties": {
+            "g": {"type": "integer"},
+            "v": {"type": "knn_vector", "dimension": DIM,
+                  "method": {"engine": engine, "name": method, "space_type": "l2"}}
+        }}
+    });
+    call(node, "PUT", &format!("/{name}"), Some(&mapping.to_string()));
+    let mut body = String::new();
+    for id in 0..90 {
+        body.push_str(&json!({"index": {"_index": name, "_id": id.to_string()}}).to_string());
+        body.push('\n');
+        body.push_str(&json!({"g": id % 3, "v": vector(id)}).to_string());
+        body.push('\n');
+    }
+    let reply = support::request(
+        node.addr(),
+        "POST",
+        "/_bulk?refresh=true",
+        Some(body.as_bytes()),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+}
+
+fn filtered(node: &Node, name: &str, filter: Value) -> Vec<String> {
+    let query = json!({"size": 5, "query": {"knn": {"v": {
+        "vector": vector(7), "k": 5, "filter": filter
+    }}}});
+    let reply = call(
+        node,
+        "POST",
+        &format!("/{name}/_search"),
+        Some(&query.to_string()),
+    );
+    reply["hits"]["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["_id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn native_ann_knn_filter_returns_the_filtered_nearest_like_lucene_hnsw() {
+    let server = S3Server::start(
+        Arc::new(Emulator::new(1 << 24, 19)),
+        "ann",
+        "us-east-1",
+        Credentials::new("access", "secret"),
+    )
+    .unwrap();
+    let tier = oss_testkit::TempDir::new("boot-native-ann-filter");
+    let node = boot_with_staging(&server, Some(&tier.path().display().to_string()));
+    publish_directly(&node);
+    create_grouped(&node, "plain", "lucene", "hnsw");
+    for filter in [
+        json!({"term": {"g": 1}}),
+        json!({"range": {"g": {"gte": 2}}}),
+        json!({"term": {"g": 9}}),
+    ] {
+        let expected = filtered(&node, "plain", filter.clone());
+        for method in ["ivf", "disk_hnsw"] {
+            if method == "disk_hnsw" && !cfg!(unix) {
+                continue;
+            }
+            let name = format!("{method}-grouped");
+            if filter == json!({"term": {"g": 1}}) {
+                create_grouped(&node, &name, "extended", method);
+            }
+            assert_eq!(
+                filtered(&node, &name, filter.clone()),
+                expected,
+                "{name} {filter}"
+            );
+        }
+    }
+}
+
 fn publish_directly(node: &Node) {
     call(
         node,

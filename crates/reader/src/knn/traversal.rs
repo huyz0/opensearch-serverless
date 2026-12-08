@@ -196,7 +196,6 @@ pub(super) fn check_extended(
         && (!matches!(knn.mode, Mode::TopK(_))
             || scope.is_some()
             || cx.mapping.nested_parent(&knn.field).is_some()
-            || knn.filter.is_some()
             || knn.method_parameters.is_some()
             || matches!(knn.rescore, Some(Rescore::Enabled(_)))
             || knn.script_space.is_some()
