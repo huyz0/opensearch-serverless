@@ -126,8 +126,13 @@ fn a_lost_swap_rechecks_the_rivals_removed_faiss_template_eligibility() {
     descriptors(&store)
         .create(&original, 1, &mut vec![0; BUF])
         .unwrap();
-    let svc = service(&store).with_knn(true);
-    let rival = service(&store).with_knn(true);
+    let off = || Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let svc = service(&store)
+        .with_knn(true)
+        .with_knn_faiss_hnsw_gate(off());
+    let rival = service(&store)
+        .with_knn(true)
+        .with_knn_faiss_hnsw_gate(off());
     let before = stored(&store).1;
     let body = raw.replace(
         r#""a":{"type":"keyword"}"#,
