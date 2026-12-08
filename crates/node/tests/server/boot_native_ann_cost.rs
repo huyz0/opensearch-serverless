@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 
 use crate::support;
 
+#[path = "boot_native_ann_cost/ivf_quantizer.rs"]
+mod ivf_quantizer;
 #[path = "boot_native_ann_cost/nested.rs"]
 mod nested;
 #[path = "boot_native_ann_cost/spaces_filters.rs"]
