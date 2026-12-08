@@ -217,11 +217,24 @@ mod tests {
     fn every_provided_setting_in_the_workspace_is_registered() {
         /// The keys each `*Setting::new(` in `text` defines.
         fn defined(text: &str) -> Vec<String> {
-            text.split("Setting::new(")
+            let direct = text
+                .split("Setting::new(")
                 .skip(1)
                 .filter_map(|rest| rest.trim_start().strip_prefix('"'))
-                .filter_map(|rest| rest.split_once('"').map(|(key, _)| key.to_owned()))
-                .collect()
+                .filter_map(|rest| rest.split_once('"').map(|(key, _)| key.to_owned()));
+            // A file that defines its settings through a local macro names
+            // the key as the second argument: `flag!(NAME, "key", ...)`.
+            let by_macro = text
+                .split("!(")
+                .skip(1)
+                .filter_map(|rest| rest.split_once(',').map(|(_, after)| after.trim_start()))
+                .filter_map(|after| after.strip_prefix('"'))
+                .filter_map(|after| after.split_once('"').map(|(key, _)| key))
+                .filter(|key| {
+                    key.starts_with("serverless.") || key.starts_with("index.serverless.")
+                })
+                .map(str::to_owned);
+            direct.chain(by_macro).collect()
         }
 
         fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
