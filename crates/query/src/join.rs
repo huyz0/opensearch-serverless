@@ -37,6 +37,7 @@ pub struct JoinPlan {
     cap: usize,
     left_capped: bool,
     after: Option<(u64, u64)>,
+    sort: Option<(usize, bool)>,
 }
 
 /// Plans a `join` or `lookup`: the left search, the right search, and the output columns.
@@ -136,11 +137,25 @@ pub fn plan_join(
         .collect();
     let left_capped = sel.limit.is_none();
     let planned = plan(&one, left, block.saturating_add(1))?;
-    let right_body = json!({
-        "size": block.saturating_add(1),
-        "_source": {"includes": right_fields},
-        "sort": [{"_doc": {"order": "asc"}}],
-    });
+    let right_body = match &join.right_filter {
+        None => json!({
+            "size": block.saturating_add(1),
+            "_source": {"includes": right_fields},
+            "sort": [{"_doc": {"order": "asc"}}],
+        }),
+        Some(filter) => {
+            let mut side = one.clone();
+            side.from = vec![join.index.clone()];
+            side.filter = Some(filter.clone());
+            side.items = right_fields
+                .iter()
+                .map(|n| Item::Field(n.clone(), None))
+                .collect();
+            let mut body = plan(&side, right, block.saturating_add(1))?.body().clone();
+            body["sort"] = json!([{"_doc": {"order": "asc"}}]);
+            body
+        }
+    };
     let mut out = planned.clone();
     out.columns = columns;
     out.shape = Shape::Hits;
@@ -156,6 +171,7 @@ pub fn plan_join(
         cap: block,
         left_capped,
         after,
+        sort: join.sort,
     })
 }
 
@@ -224,11 +240,15 @@ impl JoinPlan {
         }
         // The rows wanted: the `head`'s window, else at most one block, so a many-to-many join
         // never builds more than it keeps.
-        let want = self.after.map_or(self.cap, |(from, n)| {
+        let mut want = self.after.map_or(self.cap, |(from, n)| {
             usize::try_from(from)
                 .unwrap_or(usize::MAX)
                 .saturating_add(usize::try_from(n).unwrap_or(usize::MAX))
         });
+        if self.sort.is_some() {
+            // A sort needs every joined row, so one more than a block means it does not fit.
+            want = self.cap.saturating_add(1);
+        }
         let mut out = Vec::new();
         'rows: for row in &lrows {
             let vals: Vec<&Value> = self.keys.iter().map(|(i, _)| &row[*i]).collect();
@@ -247,6 +267,15 @@ impl JoinPlan {
                     break 'rows;
                 }
             }
+        }
+        if let Some((at, desc)) = self.sort {
+            if out.len() > self.cap {
+                return Err(page());
+            }
+            out.sort_by(|a, b| {
+                let o = by_value(&a[at], &b[at]);
+                if desc { o.reverse() } else { o }
+            });
         }
         if let Some((from, n)) = self.after {
             let from = usize::try_from(from).unwrap_or(usize::MAX);
@@ -291,4 +320,19 @@ fn key(values: &[&Value]) -> Option<String> {
             .collect::<Vec<_>>()
             .join("\u{1}"),
     )
+}
+
+/// Nulls first, then numbers by value and everything else by its text.
+fn by_value(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (a, b) {
+        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
+        (Value::Null, _) => std::cmp::Ordering::Less,
+        (_, Value::Null) => std::cmp::Ordering::Greater,
+        (Value::Number(x), Value::Number(y)) => x
+            .as_f64()
+            .partial_cmp(&y.as_f64())
+            .unwrap_or(std::cmp::Ordering::Equal),
+        (Value::String(x), Value::String(y)) => x.cmp(y),
+        _ => a.to_string().cmp(&b.to_string()),
+    }
 }

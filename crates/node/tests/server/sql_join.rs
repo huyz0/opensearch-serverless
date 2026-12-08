@@ -98,14 +98,21 @@ fn a_join_is_two_searches_and_answers_in_the_jdbc_shape() {
         json!([["ann", 10], ["ann", 20], ["cy", null]])
     );
     assert_eq!(searches.load(Ordering::SeqCst), 2, "one search a side");
+    let (status, sorted) = post(
+        &server,
+        "SELECT a.name, b.n FROM people a JOIN orders b ON a.k = b.k WHERE b.n > 5 ORDER BY b.n DESC",
+    );
+    assert_eq!(status, 200, "{sorted}");
+    assert_eq!(sorted["datarows"], json!([["ann", 20], ["ann", 10]]));
+    assert_eq!(searches.load(Ordering::SeqCst), 4, "still one search a side");
     let (status, refused) = post(
         &server,
-        "SELECT a.name FROM people a JOIN orders b ON a.k = b.k WHERE a.n = 1",
+        "SELECT a.name FROM people a JOIN orders b ON a.k = b.k GROUP BY a.name",
     );
     assert_eq!(status, 400, "{refused}");
     assert_eq!(
         searches.load(Ordering::SeqCst),
-        2,
+        4,
         "a refusal runs no search"
     );
 }

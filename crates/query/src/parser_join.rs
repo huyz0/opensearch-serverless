@@ -1,7 +1,7 @@
 //! A SQL `[INNER|LEFT [OUTER]] JOIN` of two indices on equal fields: the same hash join of one
 //! page a side that a PPL `join` is (see `join.rs`), with the columns named as written.
 
-use crate::ast::{Dialect, Item, Join, Select, Side};
+use crate::ast::{Dialect, Item, Join, Pred, Select, Side};
 use crate::error::Error;
 use crate::lexer::Kind;
 use crate::parser::{Parser, STOP};
@@ -71,6 +71,33 @@ impl Parser {
             });
             labels.push(path);
         }
+        let (filter, right_filter) = if self.eat_word("where") {
+            let whole = self.or(None)?;
+            Self::split_where(whole, &names)?
+        } else {
+            (None, None)
+        };
+        let mut sort = None;
+        if self.eat_word("order") {
+            self.expect_word("by")?;
+            let path = self.path()?;
+            let key = Self::qualified(&path, &names).map(|(side, rest)| (Some(side), rest));
+            let at = key.and_then(|k| out.iter().position(|o| *o == k)).ok_or_else(|| {
+                Error::unsupported("a joined ORDER BY names one of the selected columns, written with its table name")
+            })?;
+            let desc = if self.eat_word("desc") {
+                true
+            } else {
+                self.eat_word("asc");
+                false
+            };
+            if self.is_sym(",") || self.is_word("nulls") {
+                return Err(Error::unsupported(
+                    "a joined ORDER BY takes one key, without NULLS FIRST or LAST",
+                ));
+            }
+            sort = Some((at, desc));
+        }
         let mut after = None;
         if self.eat_word("limit") {
             let first = self.uint()?;
@@ -83,8 +110,7 @@ impl Parser {
             });
         }
         for stop in [
-            "where", "group", "order", "having", "union", "join", "inner", "left", "right",
-            "cross", "full",
+            "group", "having", "union", "join", "inner", "left", "right", "cross", "full",
         ] {
             if self.is_word(stop) {
                 return Err(Error::unsupported(format!(
@@ -97,7 +123,7 @@ impl Parser {
             dialect: Dialect::Sql,
             items: Vec::new(),
             from: vec![left],
-            filter: None,
+            filter,
             distinct: false,
             group: Vec::new(),
             having: None,
@@ -118,8 +144,84 @@ impl Parser {
                 out: Some(out),
                 after,
                 labels: Some(labels),
+                right_filter,
+                sort,
             })),
         })
+    }
+
+    /// The conditions of a `WHERE` that name the left side, and those that name the right one:
+    /// each top-level `AND` part names one side only, and its fields lose their table name.
+    fn split_where(
+        whole: Pred,
+        names: &(String, String),
+    ) -> Result<(Option<Pred>, Option<Pred>), Error> {
+        let mut parts = Vec::new();
+        Self::flatten(whole, &mut parts);
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        for mut part in parts {
+            let mut fields = Vec::new();
+            Self::fields_of(&mut part, &mut fields)?;
+            let mut side = None;
+            for f in fields {
+                let Some((s, rest)) = Self::qualified(f, names) else {
+                    return Err(Error::unsupported(
+                        "a WHERE of a JOIN writes each field with its table name",
+                    ));
+                };
+                if side.is_some_and(|x| x != s) {
+                    return Err(Error::unsupported(
+                        "a WHERE condition of a JOIN names the fields of one table; join them with AND",
+                    ));
+                }
+                side = Some(s);
+                *f = rest;
+            }
+            match side {
+                Some(Side::Left) => left.push(part),
+                Some(Side::Right) => right.push(part),
+                None => {
+                    return Err(Error::unsupported(
+                        "a WHERE condition of a JOIN names a field",
+                    ));
+                }
+            }
+        }
+        let join = |mut v: Vec<Pred>| match v.len() {
+            0 => None,
+            1 => v.pop(),
+            _ => Some(Pred::And(v)),
+        };
+        Ok((join(left), join(right)))
+    }
+
+    fn flatten(pred: Pred, out: &mut Vec<Pred>) {
+        match pred {
+            Pred::And(parts) => parts.into_iter().for_each(|p| Self::flatten(p, out)),
+            other => out.push(other),
+        }
+    }
+
+    fn fields_of<'a>(pred: &'a mut Pred, out: &mut Vec<&'a mut String>) -> Result<(), Error> {
+        match pred {
+            Pred::And(parts) | Pred::Or(parts) => {
+                for p in parts {
+                    Self::fields_of(p, out)?;
+                }
+            }
+            Pred::Not(inner) => Self::fields_of(inner, out)?,
+            Pred::Cmp(f, ..)
+            | Pred::Between(f, ..)
+            | Pred::In(f, ..)
+            | Pred::IsNull(f, _)
+            | Pred::Like(f, ..) => out.push(f),
+            Pred::Rel(_) | Pred::Script(..) => {
+                return Err(Error::unsupported(
+                    "a function in the WHERE of a JOIN is not supported",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The side and field of a path written with one of the two names (any case).

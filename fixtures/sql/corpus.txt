@@ -72,6 +72,17 @@ scalar-where|sql|select name from compat-sql where abs(balance) > 10
 where-in-expression|sql|select name from compat-sql where length(name) = 3
 join|sql|select a.name from compat-sql a join compat-sql-b b on a.name = b.name
 left-join|sql|select a.name, b.n from compat-sql a left join compat-sql-b b on a.name = b.name
+join-where-left|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name where a.age > 30
+join-where-right|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name where b.n > 10
+join-where-both|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name where a.age > 30 and b.n > 10
+join-order|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name order by a.name desc
+join-order-right|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name order by b.n desc
+left-join-where-right|sql|select a.name, b.n from compat-sql a left join compat-sql-b b on a.name = b.name where b.n > 10
+left-join-where-left|sql|select a.name, b.n from compat-sql a left join compat-sql-b b on a.name = b.name where a.age > 30
+join-order-two|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name order by a.name asc, b.n desc
+join-order-limit|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name order by b.n desc limit 2
+join-where-or|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name where a.age > 30 or b.n > 10
+join-order-unselected|sql|select a.name from compat-sql a join compat-sql-b b on a.name = b.name order by b.n desc
 subquery|sql|select name from compat-sql where age in (select n from compat-sql-b)
 subquery-from|sql|select x.name from (select name from compat-sql) x
 union|sql|select name from compat-sql union select name from compat-sql-b
