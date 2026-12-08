@@ -75,6 +75,7 @@ mod boot_knn_faiss_admission;
 mod boot_knn_half_float;
 mod boot_knn_model_fields;
 mod boot_knn_model_radial;
+mod boot_knn_modes;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_lease_load;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
