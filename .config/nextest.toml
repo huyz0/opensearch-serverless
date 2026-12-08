@@ -49,3 +49,11 @@ fail-fast = false
 
 [profile.ci.junit]
 path = "junit.xml"
+
+[profile.mutants]
+
+# A cheap assertion can catch a mutant before an integration test waits for
+# its deadline. This changes order only; the same tests remain selected.
+[[profile.mutants.overrides]]
+filter = 'kind(lib)'
+priority = 100
