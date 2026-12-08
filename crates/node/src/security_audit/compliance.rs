@@ -46,6 +46,12 @@ impl Budget {
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
+
+    /// Whether this request has built all the events its cap allows.
+    #[must_use]
+    pub fn full(&self) -> bool {
+        self.built >= REQUEST_CAP
+    }
 }
 
 /// Appends `text` to `out` as a JSON string, cut at `limit` bytes on a

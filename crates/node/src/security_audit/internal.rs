@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use oss_coordinator::security::ComplianceKind;
-use oss_rest::{Method, Request, ResponseHook};
+use oss_rest::{BodyTap, Method, Request, ResponseHook};
 
 use super::Audit;
 use super::compliance::{Budget, Record};
@@ -49,6 +49,10 @@ impl InternalConfig {
 }
 
 impl ResponseHook for InternalConfig {
+    fn tap(&self, req: &Request<'_>) -> Option<Box<dyn BodyTap>> {
+        super::reads::tap_for(&self.audit, req)
+    }
+
     fn after(&self, req: &Request<'_>, status: u16) {
         let kind = config_type(req.raw_path());
         // Past the node's first answer, a request off the API costs one atomic load.

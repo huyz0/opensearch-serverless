@@ -52,13 +52,15 @@ Two reviewers agreed on every point. A third broke their tie on where the read h
 - **Writes are recorded per item, on the node that answers the REST request, after the write is committed.**
   - Hooks: `_bulk`, `_doc` and `_create` index, `_update`, and delete.
   - Each event takes the concrete index, id, version and operation from the item's result.
-  - The source comes from the request body, cut, when `write_metadata_only` is false. For `_update` that is the partial document or script, not the merged document stock logs; this is documented as a difference.
+  - The source comes from the request body, cut, when `write_metadata_only` is false. For `_update` it is the merged document, as stock logs it. A `_bulk` item carries none, because bulk sources are streamed; this is documented as a difference.
   - The owner-side bulk handler is not hooked. It does not know the user, and it would see the audit sink's own bulks.
-- **Reads are recorded per document, on the node that answers the REST request, at the points where hits are rendered after field-level security and masking.**
-  - Hooks: the local `Shards::render` and `render_top_hits` (search, scroll and msearch all pass through them), GET and mget's `write_doc`/`write_source`, explain, and termvectors.
-  - A per-request plan is decided once, where the security view is taken: is the category on, and is the user not ignored. With no plan, a request pays one `Option` check.
-  - Per hit, only a hit whose concrete `_index` matches a watched pattern is scanned for watched keys. An event is raised only when a watched field is present, as stock does.
-  - Reads made by a write (an update's internal get) raise nothing.
+- **Reads are recorded per document, on the node that answers the REST request, by a tap on the response body** (amended; see "Amendment: the response tap" below).
+  - The router's response hook gives a tap for each request when the category is on and the user is not ignored. With none, a request pays one `Option` check.
+  - The tap sees every body byte the handler writes, before `filter_path` cuts it, so a filter cannot hide a read.
+  - A streaming scanner finds each object holding `_source` beside an `_index`, its own or the nearest enclosing object's (explain's `get._source`), at any depth: search, scroll, msearch, top_hits, inner_hits, GET, mget and explain alike. It never looks for documents inside a `_source`.
+  - The `_source` of an unwatched index is skipped unparsed. In a watched one each leaf's dotted path is matched against the watched fields, and an event is raised only when one is present, as stock does.
+  - Document writes (`_bulk`, `_update`, `_create`, and `_doc` with `PUT`, `POST` or `DELETE`) are not tapped, so a write's answer is never also a read.
+  - Past the per-request cap, events are counted without being formatted.
   - The security `ReadView` is not used. It is `None` for an unrestricted caller, so a hook on it would never record administrators. The reader crate is untouched.
 
 ## Costs
@@ -69,8 +71,9 @@ Two reviewers agreed on every point. A third broke their tie on where the read h
   - The audit index is one a cluster a day, never one a tenant.
 - **CPU:**
   - A request with no plan pays one check.
-  - A hit on an unwatched index pays one pattern match against the compiled list.
-  - A watched hit pays a key scan of its returned source and one line's formatting, both bounded by the per-request cap.
+  - A request from an audited user pays one linear pass of the scanner over its JSON response, with no allocation past a few fixed buffers (64 frames, names of 256 bytes, paths of 1 KiB, 3 KiB of fields a document). Not measured yet; a later change may skip the tap when no target of the request can match a watched pattern.
+  - A hit on an unwatched index pays one pattern match against the compiled list, and its source is skipped by bracket counting.
+  - A watched hit pays a field match per leaf of its returned source and one line's formatting, the formatting bounded by the per-request cap.
 - **Memory:** a line is at most 2 KiB. Queues are bounded as before, and compliance takes at most half of the log queue.
 
 ## Where the reviews differed
@@ -83,3 +86,14 @@ Two reviewers agreed on every point. A third broke their tie on where the read h
     - Making it `Some` would change every route that branches on it.
     - A flat per-request list cannot express index-pattern-to-field rules over wildcard and alias reads.
 - **`write_log_diffs`.** B would refuse it whenever it is true. A would refuse only the pair stock diffs under. A's rule was kept, because stock configurations with the harmless pair stay loadable.
+
+## Amendment: the response tap
+
+The render seams were dropped before they were built. Building them found about ten render paths (search, scroll, msearch, top_hits, inner_hits, collapse, GET, mget, explain, termvectors) plus rank_eval, each a place a new route could miss. Two new independent reviews were asked to choose between those seams, a reader-side hook, and a tap on the response body. Both chose the tap:
+
+- One seam sees every route that returns documents, including routes added later, and no reader or coordinator code changes.
+- The tap must sit before `filter_path`, on the raw bytes the handler writes, and tap every route by default except a fixed list of document writes.
+- The scanner must be structural and streaming, with bounded memory, and must not look for documents inside a `_source`, so a stored document cannot forge an event.
+- Both asked for the differences to be written down: SQL rows, `fields` and `docvalue_fields`, termvectors, and a `GET _source` body (no envelope) are not seen; a response that fails mid-stream still records the documents already sent; non-JSON formats (YAML, CBOR, SMILE) are not seen.
+- One reviewer asked for a check that classifies every route as read or write. A unit-level pin of the write list stands in for it; the check is a follow-up.
+

@@ -970,4 +970,8 @@ src/security_audit/internal.rs	new		the response hook raising security configura
 tests/server/security_compliance.rs	new		compliance events for the security API and the external configuration over a node
 src/security_audit/writes.rs	new		committed document writes on record, one event an item in a watched index
 src/security_audit/writes/tests.rs	new		tests of the write history
+src/security_audit/reads.rs	new		document reads on record, a tap on the response body of an audited user
+src/security_audit/reads/fields.rs	new		the watched fields of one returned document and the event body they render to
+src/security_audit/reads/scan.rs	new		streaming scan of a JSON response for returned documents and their watched fields
+src/security_audit/reads/scan_tests.rs	new		tests of the read scan
 tests/server/boot_security_compliance.rs	new		the compliance write history on a booted node

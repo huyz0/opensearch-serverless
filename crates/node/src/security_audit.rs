@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 pub mod compliance;
 pub mod index_sink;
 pub mod internal;
+pub mod reads;
 mod reload;
 pub mod writes;
 

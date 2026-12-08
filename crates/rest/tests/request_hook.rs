@@ -6,7 +6,9 @@ mod support;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use oss_rest::{IndexMap, Method, Request, RequestHook, Response, ResponseHook, RestError, Router};
+use oss_rest::{
+    BodyTap, IndexMap, Method, Request, RequestHook, Response, ResponseHook, RestError, Router,
+};
 use support::{Client, get, small, start};
 
 #[derive(Debug)]
@@ -117,4 +119,64 @@ fn the_response_hook_sees_each_handled_request_and_its_status() {
         vec![("/a/_x".to_owned(), 200), ("/bad/_x".to_owned(), 404)],
         "a handler error and an unrouted path are not handled answers"
     );
+}
+
+type Bytes = Arc<std::sync::Mutex<(Vec<u8>, usize)>>;
+
+struct Tapping(Bytes);
+
+struct Tap(Bytes);
+
+impl BodyTap for Tap {
+    fn feed(&mut self, data: &[u8]) {
+        self.0.lock().expect("lock").0.extend_from_slice(data);
+    }
+}
+
+impl Drop for Tap {
+    fn drop(&mut self) {
+        let mut held = self.0.lock().expect("lock");
+        held.1 = held.1.saturating_add(1);
+    }
+}
+
+impl ResponseHook for Tapping {
+    fn after(&self, _: &Request<'_>, _: u16) {}
+
+    fn tap(&self, req: &Request<'_>) -> Option<Box<dyn BodyTap>> {
+        (!req.raw_path().starts_with("/skip"))
+            .then(|| Box::new(Tap(Arc::clone(&self.0))) as Box<dyn BodyTap>)
+    }
+}
+
+// docs/specs/security-parity AC-90
+#[test]
+fn the_tap_sees_the_body_before_filter_path_cuts_it() {
+    let bytes: Bytes = Arc::default();
+    let router = Router::new()
+        .route(
+            Method::Get,
+            "/{index}/_x",
+            &[],
+            |_: &mut Request<'_>, resp: &mut Response<'_>| {
+                resp.send(
+                    200,
+                    "application/json; charset=UTF-8",
+                    br#"{"a":1,"hits":{"_source":{"b":2}}}"#,
+                )
+            },
+        )
+        .expect("route")
+        .with_response_hook(Arc::new(Tapping(Arc::clone(&bytes))) as Arc<dyn ResponseHook>);
+    let server = start(small(), router);
+    let mut client = Client::connect(server.local_addr());
+    let reply = client.request(&get("/a/_x?filter_path=a"));
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.body, br#"{"a":1}"#);
+    let reply = client.request(&get("/skip/_x"));
+    assert_eq!(reply.status, 200);
+    server.shutdown();
+    let (seen, dropped) = bytes.lock().expect("lock").clone();
+    assert_eq!(seen, br#"{"a":1,"hits":{"_source":{"b":2}}}"#);
+    assert_eq!(dropped, 1, "one tap, ended with its response");
 }
