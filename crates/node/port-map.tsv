@@ -963,6 +963,7 @@ src/security_setting/saml.rs	new		the SAML domain's variables
 src/security_setting/saml_tests.rs	new		tests of the SAML variables
 tests/server/security_saml.rs	new		SAML sign-in through a served node
 tests/server/boot_security_saml.rs	new		SAML sign-in on a booted node configured by its variables
+src/search_scope_tests.rs	new		tests of the security view reference check
 src/security_audit/compliance.rs	new		compliance lines within a per-request cap, half the log queue, and the external configuration event
 src/security_audit/compliance/tests.rs	new		tests of compliance lines, caps and the external configuration event
 src/security_audit/internal.rs	new		the response hook raising security configuration reads and writes

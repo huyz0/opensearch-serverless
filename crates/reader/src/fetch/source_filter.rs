@@ -27,10 +27,13 @@ pub struct SourceFilter {
     pub excludes: Vec<String>,
     /// `stored_fields: _none_`: the hit has no `_id` either.
     pub no_id: bool,
-    /// The fields whose values a hit carries as a digest, by dotted path.
+    /// The masking entries (`field`, `field::ALGORITHM`, `field::/re/::text`), the
+    /// field a dotted path pattern; a hit's matching values are rewritten.
     pub masked: Vec<String>,
     /// The salt the digests are keyed with.
     pub salt: String,
+    /// `masked`, compiled once and shared by every clone.
+    pub rules: super::source_mask::Rules,
 }
 
 impl SourceFilter {

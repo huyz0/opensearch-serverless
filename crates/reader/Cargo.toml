@@ -10,6 +10,8 @@ repository.workspace = true
 
 [dependencies]
 blake2 = "0.10"
+regex = { workspace = true }
+sha2 = "=0.11.1"
 self_cell = { workspace = true }
 smallvec = "1.16"
 oss-types = { workspace = true }

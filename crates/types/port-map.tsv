@@ -6,3 +6,4 @@ src/settings/layers.rs	port	serverless/shell/src/main/java/org/opensearch/server
 src/settings/registry.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/settings/ServerlessSettings.java@3920dc36	the definitions collected once and checked; check_update as AbstractScopedSettings.validate for the serverless. and index.serverless. keys, with its messages but no did-you-mean suggestion
 src/settings/live.rs	new		the node's current register settings, swapped whole when a newer generation is read
 src/stored_scripts.rs	new		the resolver trait a node installs for a script named by id, shared by reader and writer
+src/mask.rs	new		the grammar of one masked_fields entry, shared by the node and the reader

@@ -83,6 +83,7 @@ fn whole_sources_and_none_are_not_filtered() {
             excludes: vec!["b".into()],
             masked: Vec::new(),
             salt: String::new(),
+            rules: Default::default(),
         })
     );
 }
@@ -211,6 +212,7 @@ fn deeper_paths_and_nested_arrays_filter_as_opensearch_filters() {
             excludes: excludes.iter().map(|s| (*s).to_owned()).collect(),
             masked: Vec::new(),
             salt: String::new(),
+            rules: Default::default(),
         };
         let mut out = Vec::new();
         write_filtered(&mut out, &f, source.as_bytes()).expect("writes");
