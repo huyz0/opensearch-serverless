@@ -215,9 +215,18 @@ mod tests {
     fn every_provided_setting_in_the_workspace_is_registered() {
         /// The keys each `*Setting::new(` in `text` defines.
         fn defined(text: &str) -> Vec<String> {
-            text.split("Setting::new(")
+            let direct = text
+                .split("Setting::new(")
                 .skip(1)
-                .filter_map(|rest| rest.trim_start().strip_prefix('"'))
+                .filter_map(|rest| rest.trim_start().strip_prefix('"'));
+            // A knob file defines its settings through `name!(CONST, "key", ..)`.
+            let by_macro = ["text!(", "text_or!(", "flag!(", "number!("]
+                .iter()
+                .flat_map(|m| text.split(m).skip(1))
+                .filter_map(|rest| rest.split_once(','))
+                .filter_map(|(_, rest)| rest.trim_start().strip_prefix('"'));
+            direct
+                .chain(by_macro)
                 .filter_map(|rest| rest.split_once('"').map(|(key, _)| key.to_owned()))
                 .collect()
         }
