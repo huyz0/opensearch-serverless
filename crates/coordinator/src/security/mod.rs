@@ -22,6 +22,7 @@ mod schema;
 mod source;
 mod stored_audit;
 mod stored_config;
+mod stored_kerberos;
 mod substitute;
 mod tenant_held;
 mod tokens;

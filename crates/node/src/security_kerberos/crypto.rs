@@ -30,6 +30,8 @@ pub fn key_len(etype: i32) -> Option<usize> {
     }
 }
 
+// Built on the stack for one call and never stored, so its size does not matter.
+#[allow(clippy::large_enum_variant)]
 enum Aes {
     A128(aes::Aes128),
     A256(aes::Aes256),

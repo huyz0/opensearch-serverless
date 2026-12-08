@@ -62,3 +62,39 @@ impl Replay {
         self.order.len()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // docs/specs/security-parity AC-85
+    #[test]
+    fn the_replay_cache_forgets_after_the_skew_and_refuses_when_full() {
+        let mut r = Replay::default();
+        assert!(r.admit([1; 16], 100, 0).is_ok());
+        assert_eq!(
+            r.admit([1; 16], 100, 50),
+            Err("the authenticator was used before")
+        );
+        assert!(
+            r.admit([1; 16], 300, 101).is_ok(),
+            "expired, so taken again"
+        );
+        let mut full = Replay::default();
+        for i in 0..MAX_ENTRIES {
+            let mut seen = [0u8; 16];
+            seen[..8].copy_from_slice(&(i as u64).to_be_bytes());
+            full.admit(seen, 1000, 0).expect("room");
+        }
+        assert_eq!(full.len(), MAX_ENTRIES);
+        assert_eq!(
+            full.admit([0xff; 16], 1000, 1),
+            Err("too many logins within the clock skew to check for replays")
+        );
+        assert!(
+            full.admit([0xff; 16], 2000, 1000).is_ok(),
+            "expired entries make room"
+        );
+        assert_eq!(full.len(), 1);
+    }
+}

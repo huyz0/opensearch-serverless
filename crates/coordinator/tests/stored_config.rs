@@ -69,8 +69,16 @@ fn what_the_plugin_would_refuse_is_refused() {
             "disallow, warn or nowarn",
         ),
         (
-            r#"{"dynamic":{"authc":{"k":{"http_authenticator":{"type":"kerberos"}}}}}"#,
+            r#"{"dynamic":{"authc":{"k":{"http_authenticator":{"type":"spnego"}}}}}"#,
             "does not provide",
+        ),
+        (
+            r#"{"dynamic":{"authc":{"k":{"http_authenticator":{"type":"kerberos","config":{"krb_debug":"yes"}}}}}}"#,
+            "is not served",
+        ),
+        (
+            r#"{"dynamic":{"authc":{"k":{"http_authenticator":{"type":"kerberos","config":{"acceptor_keytab_filepath":"k"}}}}}}"#,
+            "OSS_SECURITY_KERBEROS_KEYTAB",
         ),
         (
             r#"{"dynamic":{"authc":{"k":{"http_authenticator":{"type":"basic"},"order":-1}}}}"#,
@@ -168,4 +176,29 @@ fn a_stored_saml_domain_is_read_and_skips_its_users() {
         "{}",
         refused.body
     );
+}
+
+// docs/specs/security-parity AC-85
+#[test]
+fn a_kerberos_domain_is_stored_with_its_realm_rule() {
+    let cfg = StoredConfig::from_body(
+        br#"{"dynamic":{"authc":{"k":{"http_authenticator":{"type":"kerberos","challenge":true,
+            "config":{"strip_realm_from_principal":false,"krb_debug":true}},"order":2}}}}"#,
+    )
+    .expect("stores");
+    let k = cfg.kerberos().expect("a kerberos domain");
+    assert!(!k.strip_realm && k.challenge);
+    let plain = StoredConfig::from_body(
+        br#"{"dynamic":{"authc":{"k":{"http_authenticator":{"type":"kerberos"}}}}}"#,
+    )
+    .expect("stores");
+    assert!(
+        plain.kerberos().expect("domain").strip_realm,
+        "stock's default"
+    );
+    let off = StoredConfig::from_body(
+        br#"{"dynamic":{"authc":{"k":{"http_enabled":false,"http_authenticator":{"type":"kerberos"}}}}}"#,
+    )
+    .expect("stores");
+    assert!(off.kerberos().is_none());
 }

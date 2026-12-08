@@ -1,6 +1,10 @@
 //! The acceptor against tokens Java's JGSS made (fixtures/kerberos) and against tokens built
 //! here, one per check, each of which the check must refuse.
 
+// ARITH: test sizes are small constants; an overflow panics the test, which
+// fails it as it should.
+#![allow(clippy::arithmetic_side_effects)]
+
 use super::crypto::{AES128, AES256, encrypt};
 use super::*;
 use crate::security_ldap::ber::tlv;
@@ -12,7 +16,9 @@ fn fixture(name: &str) -> String {
         "{}/../../fixtures/kerberos/{name}.json",
         env!("CARGO_MANIFEST_DIR")
     );
-    std::fs::read_to_string(path).expect("fixture")
+    #[allow(clippy::disallowed_methods, reason = "a test reads its fixture whole")]
+    let text = std::fs::read_to_string(path).expect("fixture");
+    text
 }
 
 /// The string value after `"key":"` (after `within`'s first occurrence, when given).
@@ -77,16 +83,26 @@ fn a_jgss_token_is_refused_out_of_time_for_another_principal_or_under_rc4() {
     for (principals, at, why) in [
         (vec!["HTTP/other".to_owned()], now, "principal"),
         (vec![format!("{SVC}@OTHER.REALM")], now, "realm"),
-        (ours.clone(), now + 2 * DEFAULT_SKEW_SECS, "authenticator time"),
+        (
+            ours.clone(),
+            now + 2 * DEFAULT_SKEW_SECS,
+            "authenticator time",
+        ),
         (ours.clone(), now + 2 * 86_400, "ticket end"),
     ] {
         assert!(
-            acceptor_of(&text).accept(&token, check(&principals, at)).is_err(),
+            acceptor_of(&text)
+                .accept(&token, check(&principals, at))
+                .is_err(),
             "{why}"
         );
     }
     let with_realm = vec![format!("{SVC}@EXAMPLE.COM")];
-    assert!(acceptor_of(&text).accept(&token, check(&with_realm, now)).is_ok());
+    assert!(
+        acceptor_of(&text)
+            .accept(&token, check(&with_realm, now))
+            .is_ok()
+    );
     let rc4 = fixture("rc4");
     assert!(
         keytab::parse(&STANDARD.decode(value(&rc4, None, "keytab")).expect("b64")).is_err(),
@@ -222,7 +238,13 @@ fn token(b: &Build) -> String {
         0x63,
         &seq(&[
             ctx(0, &tlv(0x03, &[0, b.flags, 0, 0, 0])),
-            ctx(1, &seq(&[ctx(0, &int(i64::from(b.session_type))), ctx(1, &tlv(0x04, &b.session))])),
+            ctx(
+                1,
+                &seq(&[
+                    ctx(0, &int(i64::from(b.session_type))),
+                    ctx(1, &tlv(0x04, &b.session)),
+                ]),
+            ),
             ctx(2, &gstr(b.realm)),
             ctx(3, &name(&b.ticket_client)),
             ctx(4, &seq(&[ctx(0, &int(1)), ctx(1, &tlv(0x04, &[]))])),
@@ -253,8 +275,8 @@ fn token(b: &Build) -> String {
     auth_fields.push(ctx(4, &int(0)));
     auth_fields.push(ctx(5, &ktime(b.ctime)));
     let auth = tlv(0x62, &seq(&auth_fields));
-    let auth_cipher = encrypt(b.session_type, &b.session, 11, [b.confounder; 16], &auth)
-        .expect("session key");
+    let auth_cipher =
+        encrypt(b.session_type, &b.session, 11, [b.confounder; 16], &auth).expect("session key");
     let ap_req = tlv(
         0x6e,
         &seq(&[
@@ -265,7 +287,10 @@ fn token(b: &Build) -> String {
             ctx(4, &sealed(b.auth_type, None, &auth_cipher)),
         ]),
     );
-    let krb5_oid = tlv(0x06, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02]);
+    let krb5_oid = tlv(
+        0x06,
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02],
+    );
     let mut inner = krb5_oid.clone();
     inner.extend_from_slice(&[1, 0]);
     inner.extend_from_slice(&ap_req);
@@ -293,48 +318,94 @@ fn a_built_token_is_accepted_and_every_check_refuses_its_own_fault() {
         run(&base()).map(|a| a.user(false)),
         Ok("alice/admin@EXAMPLE.COM".to_owned())
     );
-    assert!(run(&Build { spnego: false, ..base() }).is_ok(), "raw krb5");
+    assert!(
+        run(&Build {
+            spnego: false,
+            ..base()
+        })
+        .is_ok(),
+        "raw krb5"
+    );
     let mut short_gss = base();
     short_gss.checksum = Some((0x8003, vec![16, 0, 0, 0]));
     let mut other_gss = base();
     other_gss.checksum = Some((1, vec![0; 24]));
     let cases: Vec<(Build, Refusal)> = vec![
         (
-            Build { server: vec!["HTTP", "other"], ..base() },
+            Build {
+                server: vec!["HTTP", "other"],
+                ..base()
+            },
             "the ticket is for a principal this node does not accept for",
         ),
         (
-            Build { etype: 23, ..base() },
+            Build {
+                etype: 23,
+                ..base()
+            },
             "the ticket's encryption type is not aes128 or aes256-cts-hmac-sha1-96",
         ),
         (
-            Build { kvno: Some(3), ..base() },
+            Build {
+                kvno: Some(3),
+                ..base()
+            },
             "the keytab has no key of the ticket's principal, version and type",
         ),
         (
-            Build { service_key: vec![9; 32], ..base() },
+            Build {
+                service_key: vec![9; 32],
+                ..base()
+            },
             "the ticket does not decrypt",
         ),
-        (Build { flags: 0x01, ..base() }, "the ticket is marked invalid"),
         (
-            Build { start: NOW + 3600, ..base() },
+            Build {
+                flags: 0x01,
+                ..base()
+            },
+            "the ticket is marked invalid",
+        ),
+        (
+            Build {
+                start: NOW + 3600,
+                ..base()
+            },
             "the ticket is not valid now",
         ),
-        (Build { end: NOW - 3600, ..base() }, "the ticket is not valid now"),
         (
-            Build { auth_type: AES256, ..base() },
+            Build {
+                end: NOW - 3600,
+                ..base()
+            },
+            "the ticket is not valid now",
+        ),
+        (
+            Build {
+                auth_type: AES256,
+                ..base()
+            },
             "the authenticator's encryption type is not the session key's",
         ),
         (
-            Build { ctime: NOW - DEFAULT_SKEW_SECS - 1, ..base() },
+            Build {
+                ctime: NOW - DEFAULT_SKEW_SECS - 1,
+                ..base()
+            },
             "the authenticator's time is outside the clock skew",
         ),
         (
-            Build { auth_client: vec!["alice"], ..base() },
+            Build {
+                auth_client: vec!["alice"],
+                ..base()
+            },
             "the authenticator names another client than the ticket",
         ),
         (
-            Build { checksum: None, ..base() },
+            Build {
+                checksum: None,
+                ..base()
+            },
             "the authenticator has no GSS checksum",
         ),
         (short_gss, "the authenticator has no GSS checksum"),
@@ -344,7 +415,13 @@ fn a_built_token_is_accepted_and_every_check_refuses_its_own_fault() {
         assert_eq!(run(&b), Err(why));
     }
     // A ticket without a key version takes the keytab's key.
-    assert!(run(&Build { kvno: None, ..base() }).is_ok());
+    assert!(
+        run(&Build {
+            kvno: None,
+            ..base()
+        })
+        .is_ok()
+    );
 }
 
 // docs/specs/security-parity AC-85
@@ -354,15 +431,20 @@ fn junk_is_refused_without_a_panic() {
     let good = STANDARD.decode(token(&base())).expect("b64");
     let principals = [SVC.to_owned()];
     assert!(acceptor.accept("!!", check(&principals, NOW)).is_err());
-    assert!(acceptor
-        .accept(&"A".repeat(MAX_HEADER + 1), check(&principals, NOW))
-        .is_err());
+    assert!(
+        acceptor
+            .accept(&"A".repeat(MAX_HEADER + 1), check(&principals, NOW))
+            .is_err()
+    );
     // Every truncation and every single-byte change of a good token is refused or accepted
     // without a panic; none but the token itself is accepted as another user.
     let mut seed = 0x2545_f491_u32;
     for cut in 0..good.len() {
         let t = STANDARD.encode(&good[..cut]);
-        assert!(acceptor.accept(&t, check(&principals, NOW)).is_err(), "{cut}");
+        assert!(
+            acceptor.accept(&t, check(&principals, NOW)).is_err(),
+            "{cut}"
+        );
     }
     for _ in 0..2000 {
         seed ^= seed << 13;
@@ -375,26 +457,4 @@ fn junk_is_refused_without_a_panic() {
             assert_eq!(a.user(false), "alice/admin@EXAMPLE.COM", "{at}");
         }
     }
-}
-
-// docs/specs/security-parity AC-85
-#[test]
-fn the_replay_cache_forgets_after_the_skew_and_refuses_when_full() {
-    let mut r = replay::Replay::default();
-    assert!(r.admit([1; 16], 100, 0).is_ok());
-    assert_eq!(r.admit([1; 16], 100, 50), Err("the authenticator was used before"));
-    assert!(r.admit([1; 16], 300, 101).is_ok(), "expired, so taken again");
-    let mut full = replay::Replay::default();
-    for i in 0..replay::MAX_ENTRIES {
-        let mut seen = [0u8; 16];
-        seen[..8].copy_from_slice(&(i as u64).to_be_bytes());
-        full.admit(seen, 1000, 0).expect("room");
-    }
-    assert_eq!(full.len(), replay::MAX_ENTRIES);
-    assert_eq!(
-        full.admit([0xff; 16], 1000, 1),
-        Err("too many logins within the clock skew to check for replays")
-    );
-    assert!(full.admit([0xff; 16], 2000, 1000).is_ok(), "expired entries make room");
-    assert_eq!(full.len(), 1);
 }

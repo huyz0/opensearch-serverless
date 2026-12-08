@@ -112,9 +112,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Key>, String> {
         }
     }
     if keys.is_empty() {
-        return Err(
-            "the keytab holds no aes128- or aes256-cts-hmac-sha1-96 key".to_owned(),
-        );
+        return Err("the keytab holds no aes128- or aes256-cts-hmac-sha1-96 key".to_owned());
     }
     Ok(keys)
 }
@@ -154,6 +152,8 @@ fn entry(body: &[u8]) -> Option<Option<Key>> {
 
 #[cfg(test)]
 mod tests {
+    // ARITH: test sizes are small constants; an overflow panics the test.
+    #![allow(clippy::arithmetic_side_effects)]
     use super::*;
 
     fn entry_bytes(name: &[&str], etype: u16, key: &[u8], kvno: Option<u32>) -> Vec<u8> {
@@ -196,20 +196,23 @@ mod tests {
         assert_eq!(keys[0].principal(), "HTTP/node@EXAMPLE.COM");
         assert_eq!((keys[0].kvno, keys[0].etype), (300, 18));
         assert_eq!((keys[1].kvno, keys[1].etype), (3, 17));
-        assert!(!format!("{:?}", keys[0]).contains('2'), "no key in debug output");
+        assert!(
+            !format!("{:?}", keys[0]).contains('2'),
+            "no key in debug output"
+        );
     }
 
     #[test]
     fn a_bad_file_is_refused() {
         let good = entry_bytes(&["HTTP", "node"], 18, &[2; 32], None);
-        let mut hole = file(&[good.clone()]);
+        let mut hole = file(std::slice::from_ref(&good));
         hole.extend_from_slice(&(-4i32).to_be_bytes());
         hole.extend_from_slice(&[0; 4]);
         assert_eq!(parse(&hole).expect("a hole is skipped").len(), 1);
         for bad in [
             vec![5, 1],
             file(&[entry_bytes(&["HTTP"], 23, &[1; 16], None)]),
-            file(&[good.clone()])[..20].to_vec(),
+            file(std::slice::from_ref(&good))[..20].to_vec(),
             file(&[entry_bytes(&["HTTP"], 18, &[1; 16], None)]),
             vec![0; MAX_BYTES + 1],
         ] {

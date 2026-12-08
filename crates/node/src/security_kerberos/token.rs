@@ -122,10 +122,7 @@ fn mech_token(body: &[u8]) -> Option<&[u8]> {
 
 /// The body of context field `[n]` of a constructed SEQUENCE's children.
 fn field<'a>(fields: &[Element<'a>], n: u8) -> Option<&'a [u8]> {
-    fields
-        .iter()
-        .find(|f| f.tag == 0xa0 | n)
-        .map(|f| f.body)
+    fields.iter().find(|f| f.tag == 0xa0 | n).map(|f| f.body)
 }
 
 /// The children of `[APPLICATION n] SEQUENCE`.
@@ -218,8 +215,10 @@ fn time(body: &[u8]) -> Option<i64> {
     let num = |from: usize, len: usize| -> Option<i64> {
         let digits = t.get(from..from.checked_add(len)?)?;
         digits.iter().try_fold(0i64, |acc, d| {
-            d.is_ascii_digit()
-                .then(|| acc.checked_mul(10)?.checked_add(i64::from(d.wrapping_sub(b'0'))))?
+            d.is_ascii_digit().then(|| {
+                acc.checked_mul(10)?
+                    .checked_add(i64::from(d.wrapping_sub(b'0')))
+            })?
         })
     };
     let (y, mo, d) = (num(0, 4)?, num(4, 2)?, num(6, 2)?);

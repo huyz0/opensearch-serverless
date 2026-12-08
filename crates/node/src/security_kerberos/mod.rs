@@ -22,12 +22,36 @@ const GSS_CHECKSUM: i32 = 0x8003;
 
 /// The keytab variable: the path of the node's service keytab, a node-local secret.
 pub const KEYTAB_VAR: &str = "OSS_SECURITY_KERBEROS_KEYTAB";
-/// The acceptor principals setting.
-pub const PRINCIPALS: &str = "plugins.security.kerberos.acceptor_principal";
-/// The clock skew setting.
-pub const SKEW: &str = "plugins.security.kerberos.clock_skew";
 /// The default clock skew, in seconds.
-pub const DEFAULT_SKEW_SECS: i64 = 300;
+pub const DEFAULT_SKEW_SECS: i64 = crate::security_runtime::DEFAULT_KERBEROS_SKEW_SECS;
+/// The longest acceptor principal, in bytes.
+pub const MAX_PRINCIPAL_BYTES: usize = 255;
+
+/// The refusal of `value` for the acceptor principals or clock skew setting, or `None`.
+#[must_use]
+pub fn setting_refusal(key: &str, value: &str) -> Option<String> {
+    use crate::security_runtime::{KERBEROS_SKEW, MAX_KERBEROS_PRINCIPALS, kerberos_skew};
+    if key == KERBEROS_SKEW {
+        return kerberos_skew(value).is_none().then(|| {
+            // ALLOC: error path; one message.
+            format!(
+                "Failed to parse value [{value}] for setting [{key}]: a whole number of s, m or h from 1s to 1h"
+            )
+        });
+    }
+    // ALLOC: one entry per listed principal, on a settings write.
+    let names: Vec<&str> = value.split(',').map(str::trim).collect();
+    let bad = names.len() > MAX_KERBEROS_PRINCIPALS
+        || names.iter().any(|n| {
+            n.is_empty() || n.len() > MAX_PRINCIPAL_BYTES || n.chars().any(char::is_whitespace)
+        });
+    // ALLOC: error path; one message.
+    bad.then(|| {
+        format!(
+            "[{key}] holds 1 to {MAX_KERBEROS_PRINCIPALS} principals such as HTTP/node.example.com, each of 1 to {MAX_PRINCIPAL_BYTES} bytes"
+        )
+    })
+}
 
 /// Why a token was refused: a fixed reason for the log, never key material.
 pub type Refusal = &'static str;
@@ -89,12 +113,21 @@ impl Acceptor {
     ///
     /// The file cannot be read or is refused by [`keytab::parse`].
     pub fn from_file(path: &std::path::Path) -> Result<Self, String> {
-        let meta = std::fs::metadata(path).map_err(|e| format!("{KEYTAB_VAR}: {e}"))?;
-        if meta.len() > u64::try_from(keytab::MAX_BYTES).unwrap_or(u64::MAX) {
-            return Err(format!("{KEYTAB_VAR}: over {} bytes", keytab::MAX_BYTES));
+        use std::io::Read as _;
+        let mut file = std::fs::File::open(path).map_err(|e| format!("{KEYTAB_VAR}: {e}"))?;
+        // ALLOC: one keytab of at most MAX_BYTES, plus the byte that shows it is longer, at start.
+        let mut bytes = vec![0u8; keytab::MAX_BYTES.saturating_add(1)];
+        let mut len = 0;
+        while let Some(free) = bytes.get_mut(len..).filter(|f| !f.is_empty()) {
+            match file.read(free).map_err(|e| format!("{KEYTAB_VAR}: {e}"))? {
+                0 => break,
+                n => len = len.saturating_add(n),
+            }
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("{KEYTAB_VAR}: {e}"))?;
-        Ok(Self::new(keytab::parse(&bytes).map_err(|e| format!("{KEYTAB_VAR}: {e}"))?))
+        bytes.truncate(len);
+        Ok(Self::new(
+            keytab::parse(&bytes).map_err(|e| format!("{KEYTAB_VAR}: {e}"))?,
+        ))
     }
 
     /// The keytab's principals, for the log at start.
@@ -191,3 +224,7 @@ impl Acceptor {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "settings_tests.rs"]
+mod settings_tests;

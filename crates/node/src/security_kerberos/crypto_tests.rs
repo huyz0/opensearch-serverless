@@ -1,3 +1,7 @@
+// ARITH: test sizes are small constants; an overflow panics the test, which
+// fails it as it should.
+#![allow(clippy::arithmetic_side_effects)]
+
 use super::*;
 
 fn hex(s: &str) -> Vec<u8> {
@@ -13,7 +17,11 @@ fn n_fold_matches_rfc_3961() {
         ("012345", 64, "be072631276b1955"),
         ("password", 56, "78a07b6caf85fa"),
         ("Rough Consensus, and Running Code", 64, "bb6ed30870b7f0e0"),
-        ("password", 168, "59e4a8ca7c0385c3c37b3f6d2000247cb6e6bd5b3e"),
+        (
+            "password",
+            168,
+            "59e4a8ca7c0385c3c37b3f6d2000247cb6e6bd5b3e",
+        ),
         (
             "MASSACHVSETTS INSTITVTE OF TECHNOLOGY",
             192,
@@ -59,7 +67,9 @@ fn cts_matches_rfc_3962() {
 fn what_is_encrypted_decrypts_and_any_change_is_refused() {
     for (etype, key) in [(AES128, vec![7u8; 16]), (AES256, vec![9u8; 32])] {
         for len in [0usize, 1, 15, 16, 17, 31, 32, 33, 100] {
-            let plain: Vec<u8> = (0..len).map(|i| u8::try_from(i % 251).expect("byte")).collect();
+            let plain: Vec<u8> = (0..len)
+                .map(|i| u8::try_from(i % 251).expect("byte"))
+                .collect();
             let sealed = encrypt(etype, &key, 2, [3; 16], &plain).expect("seals");
             assert_eq!(sealed.len(), len + 28);
             assert_eq!(decrypt(etype, &key, 2, &sealed), Some(plain.clone()));
@@ -75,6 +85,10 @@ fn what_is_encrypted_decrypts_and_any_change_is_refused() {
         }
     }
     assert_eq!(decrypt(23, &[0; 16], 2, &[0; 64]), None, "rc4 is not taken");
-    assert_eq!(decrypt(AES128, &[0; 32], 2, &[0; 64]), None, "wrong key length");
+    assert_eq!(
+        decrypt(AES128, &[0; 32], 2, &[0; 64]),
+        None,
+        "wrong key length"
+    );
     assert_eq!(decrypt(AES128, &[0; 16], 2, &[0; 27]), None, "too short");
 }
