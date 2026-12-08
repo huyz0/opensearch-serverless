@@ -7,6 +7,7 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use oss_coordinator::indices::admin::check_name;
 use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan_with_reservation};
@@ -155,6 +156,7 @@ impl IndexService {
             let options = ParseOptions {
                 knn: index_knn,
                 knn_models: self.knn_on() && self.model_refs.is_some(),
+                faiss_hnsw: self.knn_faiss_hnsw.load(Ordering::Relaxed),
                 geo: self.geo,
                 percolator: cfg!(feature = "reader"),
                 ..ParseOptions::default()
@@ -272,6 +274,7 @@ impl IndexService {
             knn: self.knn_on().then_some(index_knn.unwrap_or(true)),
             // A model field is accepted only where its references are kept.
             knn_models: self.knn_on() && self.model_refs.is_some(),
+            faiss_hnsw: self.knn_faiss_hnsw.load(Ordering::Relaxed),
             nested: self.nested_on(),
             geo: self.geo,
             percolator: cfg!(feature = "reader"),

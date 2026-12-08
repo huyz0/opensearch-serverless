@@ -135,3 +135,5 @@ Logs: /tmp/knn-faiss-doc-mutants-final.log,
 /tmp/knn-faiss-doc-mutants.log and
 /tmp/knn-faiss-coordinator-mutants-final.log. No mutation failure was hidden
 by a passing wrapper or resolved by weakening an existing oracle.
+
+- AC-7: `with_the_setting_on_a_new_faiss_hnsw_field_is_admitted_as_the_stock_plugin_does` and `with_the_setting_on_a_faiss_template_is_admitted_and_off_it_refuses` (parser, both modes); `a_stock_faiss_hnsw_mapping_is_admitted_by_default_and_refused_with_the_setting_off` (booted node, setting flipped through `PUT /_cluster/settings`). The existing refusal tests run with the setting off.

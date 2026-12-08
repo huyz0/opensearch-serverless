@@ -330,6 +330,9 @@ mod tests {
     #[test]
     fn a_restore_leaves_the_saml_settings_alone() {
         assert!(!restorable("plugins.security.saml.idp.metadata_url"));
+        assert!(!restorable("serverless.snapshots.stock.fs_roots"));
+        assert!(!restorable("serverless.snapshots.stock.export.s3_roots"));
+        assert!(restorable("serverless.snapshots.stock.enabled"));
         assert!(restorable("plugins.security.restapi.roles_enabled"));
         assert!(restorable("serverless.sql.enabled"));
     }
