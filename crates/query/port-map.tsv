@@ -37,3 +37,5 @@ tests/sql_params.rs	new		SQL request parameters bound to ? placeholders
 src/bound.rs	new		the typed values a SQL request binds to its ? placeholders (docs/specs/sql-parameters)
 src/plan_filter.rs	new		the request filter ANDed to a statement that reads rows (docs/specs/sql-filter)
 tests/sql_filter.rs	new		SQL request filter on a planned statement
+tests/ppl_reverse.rs	new		PPL reverse and table
+src/ppl_order.rs	new		the PPL sort, reverse and head commands
