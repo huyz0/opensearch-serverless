@@ -14,6 +14,7 @@ use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
 use oss_transport::version::WireVersion;
 
+mod answering;
 mod batch;
 
 use super::{ConfirmHandler, CopyFailure, CopyFiles, GroupRecord, Holder, HolderState};
@@ -127,6 +128,10 @@ struct FakeCopier {
     fail: Mutex<Option<CopyFailure>>,
     during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     released: Mutex<Vec<(String, u64)>>,
+    /// Each `begin` and `end`, in order.
+    answers: Mutex<Vec<String>>,
+    /// Run at each `end`.
+    at_end: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl CopyFiles for FakeCopier {
@@ -154,6 +159,17 @@ impl CopyFiles for FakeCopier {
             .unwrap()
             .push((shard.to_owned(), generation));
         self.fail.lock().unwrap().map_or(Ok(()), Err)
+    }
+
+    fn begin(&self, shard: &str) {
+        self.answers.lock().unwrap().push(format!("begin {shard}"));
+    }
+
+    fn end(&self, shard: &str) {
+        if let Some(hook) = &*self.at_end.lock().unwrap() {
+            hook();
+        }
+        self.answers.lock().unwrap().push(format!("end {shard}"));
     }
 }
 

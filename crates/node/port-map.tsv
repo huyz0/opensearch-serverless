@@ -873,6 +873,7 @@ src/copy_confirm.rs	new		the holder side of copy confirmations: copy, record in 
 src/copy_confirm/activity.rs	new		the holder's confirmations in flight and the last one given, for a drain's barrier
 src/copy_confirm/group.rs	new		group commit of holdings adds from concurrent confirmations
 src/copy_confirm/tests.rs	new		the copy confirm holder and handler tests and their fakes
+src/copy_confirm/tests/answering.rs	new		the copy confirm test that a shard is answering from before its copy until after its record write
 src/copy_confirm/tests/batch.rs	new		the copy confirm tests of group commit, names refused before a copy and record errors
 src/copy_gate.rs	new		the writer's copy gate: holders asked before a commit swap (docs/specs/ebs-copy-confirm)
 src/ebs_drain.rs	new		a draining holder's evacuation of its held shards in EBS mode: barrier, asks, register re-read, release
@@ -897,6 +898,8 @@ src/copies_setting.rs	new		EBS mode copy settings in the cluster register: holde
 src/copy_tuning.rs	new		stock recovery keys (indices.recovery/replication max_bytes_per_sec, node_concurrent_outgoing_recoveries) read to pace EBS copies and size a drain walk
 src/disk_class.rs	new		stock disk watermark keys read for a holder's disk class, checked together on update, with hysteresis (docs/specs/ebs-disk-weights)
 src/disk_class_tests.rs	new		tests of the disk class: watermark parsing, ordering, the raw class and its hysteresis
+src/disk_shed.rs	new		a holder past the high disk mark sheds idle held shards each settings poll, stopping on the raw class (docs/specs/ebs-disk-shed)
+src/disk_shed_tests.rs	new		tests of the shed tick and its settings
 src/copy_gate/holder.rs	new		asking one holder for one commit, whole or increment
 src/copy_gate/plan.rs	new		what a writer sends one holder: whole list, increment or nothing
 src/copy_gate/release.rs	new		after a published commit, one release to each remembered holder the gate did not ask
@@ -912,12 +915,14 @@ src/writer/publishing/copy_gates_tests.rs	new		publishing after copies: no publi
 src/local_copy/held.rs	new		a held shard's pinned copies in EBS mode: pinned before copying, fsynced, never evicted
 src/local_copy/claim.rs	new		one copy of an extent in flight: a claim taken before copying, let go with waiters woken (moved out of held.rs)
 src/local_copy/let_go.rs	new		a writer's release: every set below a generation dropped, logged and fsynced before deletes
+src/local_copy/shed.rs	new		shedding one idle held shard: the one freeing the most, never one being answered, pin log removed before deletes
 src/local_copy/held_runs.rs	new		a held shard's files joined into runs read with one GET each
 src/local_copy/disk_use.rs	new		what a holder measures for its disk class: filesystem room and the pins' share of the local copies' bounds
 src/local_copy/tests/held.rs	new		the held shard copy tests
 src/local_copy/tests/holder_runs.rs	new		tests of a holder's GETs a run of touching files
 src/local_copy/tests/holder_room.rs	new		tests of a holder refusing past flood stage and on a full filesystem
 src/local_copy/tests/let_go.rs	new		tests of a writer's release on the holder, across a restart
+src/local_copy/tests/shed.rs	new		tests of shedding held shards: order, answering, failed log removal, restart
 src/local_copy/pin_log.rs	new		a held shard's pin log on local disk: appended and fsynced before confirming, replayed at start, rewritten past twice its size
 src/local_copy/pin_log/codec.rs	new		the pin log's CRC-checked frames and payloads
 src/local_copy/pin_log/tests.rs	new		unit tests of the pin log codec

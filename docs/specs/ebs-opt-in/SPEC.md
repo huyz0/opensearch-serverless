@@ -91,6 +91,7 @@ Two independent reviews (A and B) agreed on every group except O5, which a tie-b
   - lowering `min_zones` or `copies.max` under a live `ebs` index (`Shape` cuts the count);
   - delete and tombstone records with no object-store copy;
   - cross-AZ bytes billed both ways for the quorum log, to be measured beside AC-7.
+  - a holder past the high disk mark sheds idle shards without copying them first (docs/specs/ebs-disk-shed). Shards of an `ebs` index need the copy-first walk instead, and the drain's final reconcile must reconcile against `held_shards()`.
 
 ## Acceptance criteria
 

@@ -186,6 +186,20 @@ impl Named {
         self.shards.get(shard).map_or(&[], |(_, runs)| runs)
     }
 
+    /// The bytes of the extents `shard` names that no other shard names:
+    /// what forgetting it lets go of.
+    pub(super) fn own_bytes(&self, shard: &str) -> u64 {
+        self.of(shard)
+            .iter()
+            .filter(|(key, offset, len)| {
+                self.refs
+                    .get(&**key)
+                    .and_then(|runs| runs.get(&(*offset, *len)))
+                    .is_some_and(|count| *count == 1)
+            })
+            .fold(0, |sum, run| sum.saturating_add(run.2))
+    }
+
     /// The shared copy of `key`, taken from the extents named already.
     pub(super) fn intern(&self, key: &str) -> Arc<str> {
         self.refs

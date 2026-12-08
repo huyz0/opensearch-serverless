@@ -115,6 +115,34 @@ pub const CONFIRM_TIMEOUT_MILLIS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// The shortest [`SHED_IDLE_MILLIS`] takes: a writer may publish counting
+/// a confirmation for up to the longest confirm timeout plus the drain's
+/// swap room after it was answered (docs/specs/ebs-disk-shed).
+pub const MIN_SHED_IDLE_MILLIS: i64 = MAX_CONFIRM_TIMEOUT_MILLIS + 15_000;
+
+/// `serverless.copies.shed_idle.enabled`: whether a holder past the high
+/// disk mark sheds held shards no writer asked about for
+/// [`SHED_IDLE_MILLIS`] (hybrid mode: the object store keeps them).
+pub const SHED_IDLE_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.copies.shed_idle.enabled",
+    true,
+    Scope::Node,
+    "Whether a holder past the high disk watermark gives up the copies of shards no writer asked it about for serverless.copies.shed_idle_after_millis.",
+)
+.dynamic();
+
+/// `serverless.copies.shed_idle_after_millis`: how long a held shard goes
+/// unasked before a holder past the high mark may shed it.
+pub const SHED_IDLE_MILLIS: LongSetting = LongSetting::new(
+    "serverless.copies.shed_idle_after_millis",
+    600_000,
+    MIN_SHED_IDLE_MILLIS,
+    86_400_000,
+    Scope::Node,
+    "How long, in milliseconds, a held shard goes unasked before a holder past the high disk watermark may give up its copy.",
+)
+.dynamic();
+
 /// `serverless.copies.peer_reads`: `off`, or `copies` (a node copying a
 /// shard's extents asks a same-zone node likely to hold them before S3).
 /// Read each batch the copier copies.
@@ -186,6 +214,8 @@ pub static SETTINGS: &[&Setting] = &[
     MAX_COPIES.setting(),
     MIN_ZONES.setting(),
     CONFIRM_TIMEOUT_MILLIS.setting(),
+    SHED_IDLE_ENABLED.setting(),
+    SHED_IDLE_MILLIS.setting(),
     PEER_READS.setting(),
     PEER_READ_WORKERS.setting(),
     PEER_READ_QUEUE.setting(),

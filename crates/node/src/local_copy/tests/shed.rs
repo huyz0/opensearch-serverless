@@ -1,0 +1,229 @@
+//! docs/specs/ebs-disk-shed AC-2 to AC-5, AC-7 and AC-8: a holder past the
+//! high mark sheds the idle held shard freeing the most, never one being
+//! answered or answered within the window, and only after its pin log is
+//! gone.
+
+// ARITH: instants and durations of a few minutes in tests.
+#![allow(clippy::arithmetic_side_effects)]
+
+use std::sync::{Arc, PoisonError, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use oss_blob::copy::local_key;
+use oss_blob::{BlobStore, FsStore};
+use oss_cluster::pins::{CommitKey, Files};
+use oss_testkit::TempDir;
+use oss_transport::actions::copy_confirm::CopyFile;
+
+use super::{LocalCopies, WAIT, extents_dir, s3, start};
+use crate::copy_confirm::{CopyFailure, CopyFiles};
+
+const IDLE: Duration = Duration::from_secs(75);
+
+fn key(generation: u64) -> CommitKey {
+    CommitKey {
+        term: 1,
+        generation,
+    }
+}
+
+fn file(key: &str, offset: u64, len: u64) -> CopyFile {
+    CopyFile {
+        key: key.to_owned(),
+        offset,
+        len,
+    }
+}
+
+fn holds(copies: &LocalCopies, shard: &str) -> bool {
+    copies
+        .shared
+        .pins
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .holds(shard)
+}
+
+fn on_disk(dir: &TempDir, key: &str, offset: u64, len: u64) -> bool {
+    FsStore::new(extents_dir(dir))
+        .unwrap()
+        .head(&local_key(key, offset, len))
+        .unwrap()
+        .is_some()
+}
+
+fn hold(copies: &LocalCopies, shard: &str, files: &[CopyFile]) {
+    copies
+        .copy((shard, Some("logs")), key(5), Files::Whole, files)
+        .unwrap();
+}
+
+/// `a/0` shares seg/a with `b/0`, which also has 3,000 bytes of its own;
+/// `c/0` has 1,000 of its own.
+fn three(copies: &LocalCopies) {
+    hold(copies, "a/0", &[file("seg/a", 0, 10_000)]);
+    hold(
+        copies,
+        "b/0",
+        &[file("seg/a", 0, 10_000), file("pack/p", 0, 3_000)],
+    );
+    hold(copies, "c/0", &[file("pack/p", 10_000, 1_000)]);
+}
+
+// docs/specs/ebs-disk-shed AC-2, AC-5
+#[test]
+fn the_idle_shard_freeing_the_most_goes_first_and_shared_extents_stay() {
+    let dir = TempDir::new("shed-order");
+    let s3 = s3();
+    let since = Instant::now();
+    let late = since + IDLE + Duration::from_secs(1);
+    {
+        let copies = start(&dir, &s3, 1 << 20, 100);
+        three(&copies);
+        // A reader names c/0's extent too.
+        let mut read = [("pack/p", 10_000, 1_000)].into_iter();
+        copies.opened("r/0", &mut read);
+        assert!(copies.wait_idle(WAIT));
+        let requests = s3.meter().total();
+        // Within the window counted from start: nothing.
+        assert_eq!(copies.shed_one(IDLE, since + IDLE / 2, since), None);
+        assert!(holds(&copies, "a/0") && holds(&copies, "b/0") && holds(&copies, "c/0"));
+        assert_eq!(copies.shed_one(IDLE, late, since), Some(3_000));
+        assert!(!holds(&copies, "b/0"));
+        assert!(!on_disk(&dir, "pack/p", 0, 3_000), "b/0's own extent goes");
+        assert!(on_disk(&dir, "seg/a", 0, 10_000), "a/0 still keeps seg/a");
+        // a/0 now names seg/a alone: it frees more than c/0, whose extent
+        // the reader keeps.
+        assert_eq!(copies.shed_one(IDLE, late, since), Some(10_000));
+        assert!(!on_disk(&dir, "seg/a", 0, 10_000));
+        assert_eq!(copies.shed_one(IDLE, late, since), Some(0));
+        assert!(
+            on_disk(&dir, "pack/p", 10_000, 1_000),
+            "the reader keeps it"
+        );
+        assert_eq!(copies.shed_one(IDLE, late, since), None, "none left");
+        assert_eq!(s3.meter().total(), requests, "a shed makes no request");
+        assert_eq!(
+            copies.shed_stats_json().as_deref(),
+            Some(r#"{"shed":3,"shed_bytes":13000,"failed":0}"#)
+        );
+    }
+    // Over a restart the shed shards are not held.
+    let copies = start(&dir, &s3, 1 << 20, 100);
+    assert!(copies.held_shards().is_empty());
+    assert_eq!(copies.shed_one(IDLE, late, since), None);
+}
+
+// docs/specs/ebs-disk-shed AC-3
+#[test]
+fn a_shard_being_answered_or_answered_within_the_window_is_not_shed() {
+    let dir = TempDir::new("shed-answering");
+    let s3 = s3();
+    let copies = start(&dir, &s3, 1 << 20, 100);
+    // Started long ago: every shard not answered since is idle.
+    let since = Instant::now().checked_sub(IDLE * 2).unwrap();
+    hold(&copies, "b/0", &[file("pack/p", 0, 3_000)]);
+    hold(&copies, "c/0", &[file("pack/p", 10_000, 1_000)]);
+    // b/0 frees the most, but a confirmation for it is being answered.
+    copies.begin("b/0");
+    let late = Instant::now() + IDLE * 2;
+    assert_eq!(
+        copies.shed_one(IDLE, late, since),
+        Some(1_000),
+        "c/0 instead"
+    );
+    assert_eq!(copies.shed_one(IDLE, late, since), None);
+    // Answered now: idle from now, not from start.
+    copies.end("b/0");
+    let answered = Instant::now();
+    assert_eq!(
+        copies.shed_one(IDLE, answered + Duration::from_secs(1), since),
+        None
+    );
+    assert!(holds(&copies, "b/0"));
+    assert_eq!(
+        copies.shed_one(IDLE, answered + IDLE + Duration::from_secs(1), since),
+        Some(3_000)
+    );
+}
+
+// docs/specs/ebs-disk-shed AC-3
+#[test]
+fn a_set_shed_during_its_copy_is_answered_busy() {
+    let dir = TempDir::new("shed-mid-copy");
+    let s3 = s3();
+    let copies = start(&dir, &s3, 1 << 20, 100);
+    let since = Instant::now();
+    let extent = ("seg/a".to_owned(), 0, 10_000);
+    let claim = copies.shared.claim(&extent);
+    let (send, done) = mpsc::sync_channel(1);
+    let holder = Arc::clone(&copies);
+    thread::spawn(move || {
+        send.send(holder.copy(
+            ("i/0", None),
+            key(5),
+            Files::Whole,
+            &[file("seg/a", 0, 10_000)],
+        ))
+    });
+    while !holds(&copies, "i/0") {
+        thread::yield_now();
+    }
+    assert!(copies.shed_one(IDLE, since + IDLE * 2, since).is_some());
+    drop(claim);
+    assert_eq!(done.recv_timeout(WAIT), Ok(Err(CopyFailure::Busy)));
+    assert!(!holds(&copies, "i/0"));
+}
+
+// docs/specs/ebs-disk-shed AC-4
+#[test]
+fn a_pin_log_that_cannot_be_removed_leaves_the_shard_held_and_its_files() {
+    let dir = TempDir::new("shed-log-stuck");
+    let s3 = s3();
+    let copies = start(&dir, &s3, 1 << 20, 100);
+    let since = Instant::now();
+    hold(&copies, "i/0", &[file("pack/p", 0, 3_000)]);
+    // The log replaced by a directory that is not empty: no remove works.
+    let logs: Vec<_> = std::fs::read_dir(dir.path().join("pins"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "pins"))
+        .collect();
+    assert_eq!(logs.len(), 1);
+    std::fs::remove_file(&logs[0]).unwrap();
+    std::fs::create_dir(&logs[0]).unwrap();
+    std::fs::write(logs[0].join("x"), b"x").unwrap();
+    assert_eq!(copies.shed_one(IDLE, since + IDLE * 2, since), None);
+    assert!(holds(&copies, "i/0"));
+    assert!(on_disk(&dir, "pack/p", 0, 3_000));
+    assert_eq!(
+        copies.shed_stats_json().as_deref(),
+        Some(r#"{"shed":0,"shed_bytes":0,"failed":1}"#)
+    );
+}
+
+// docs/specs/ebs-disk-shed AC-7
+#[test]
+fn after_a_shed_an_increment_needs_the_whole_list_and_a_whole_copy_confirms() {
+    let dir = TempDir::new("shed-then-whole");
+    let s3 = s3();
+    let copies = start(&dir, &s3, 1 << 20, 100);
+    let since = Instant::now();
+    assert_eq!(
+        copies.shed_stats_json(),
+        None,
+        "nothing shown before a shed"
+    );
+    hold(&copies, "i/0", &[file("pack/p", 0, 3_000)]);
+    assert_eq!(copies.shed_one(IDLE, since + IDLE * 2, since), Some(3_000));
+    let more = [file("seg/a", 0, 10_000)];
+    assert_eq!(
+        copies.copy(("i/0", None), key(6), Files::Over(key(5)), &more),
+        Err(CopyFailure::NeedWhole)
+    );
+    copies
+        .copy(("i/0", None), key(6), Files::Whole, &more)
+        .unwrap();
+    assert!(holds(&copies, "i/0"));
+}

@@ -97,6 +97,7 @@ pub(super) fn start(
     let copies = assembled.search.local_copies().map(Arc::clone);
     let poll = Duration::from_millis(config.meta.poll_millis);
     let (load, disk) = (Arc::clone(load), crate::disk_class::Watch::new(poll));
+    let shedder = crate::disk_class::shed::Shedder::new(Instant::now(), poll);
     let get_hedge = Arc::clone(&assembled.get_hedge);
     let plugin_settings = Arc::clone(&assembled.plugin_settings);
     let events = assembled.events.clone();
@@ -131,6 +132,8 @@ pub(super) fn start(
                 let marks = crate::disk_class::Marks::read(&*now);
                 copies.set_marks(marks);
                 load.set_disk(disk.observe(copies.disk_use(), marks, Instant::now()));
+                let idle = crate::disk_class::shed::idle_after(&*now);
+                shedder.tick(&**copies, marks, idle, Instant::now());
             }
             // Each plugin is told its settings once, and again when they change.
             plugin_settings.deliver(&*feed.live().current(), &events, crate::clock::now_millis());

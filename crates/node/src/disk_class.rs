@@ -14,6 +14,10 @@
 //! count). It worsens at once and improves only after [`TO_IMPROVE`] reads
 //! in a row below the next mark down, so a disk near a mark does not flap.
 
+#[cfg(feature = "reader")]
+#[path = "disk_shed.rs"]
+pub mod shed;
+
 use oss_format::DiskClass;
 use oss_types::settings::Source;
 

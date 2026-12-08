@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
+use std::time::Instant;
 
 use oss_blob::ShardCopier;
 use oss_blob::copy::local_key;
@@ -23,6 +24,8 @@ use crate::copy_confirm::{CopyFailure, CopyFiles};
 mod claim;
 #[path = "let_go.rs"]
 mod let_go;
+#[path = "shed.rs"]
+mod shed;
 
 /// The buffer one holder copy streams through.
 const COPY_BUFFER: usize = 64 << 10;
@@ -48,6 +51,8 @@ pub(super) struct Held {
     log: LogState,
     /// The shard's index name, from a writer's request or the log.
     index: Option<Arc<str>>,
+    /// When a confirmation for it was last answered; `None`: not since start.
+    touched: Option<Instant>,
 }
 
 /// The held shards' pinned sets, and the entries they store in all.
@@ -57,23 +62,14 @@ pub(super) struct Pins {
     pub(super) stored: usize,
     /// The bytes every held shard pins, each shard's extents once.
     pub(super) bytes: u64,
+    /// By shard, the confirmations being answered: never shed meanwhile.
+    answering: HashMap<String, u32>,
 }
 
 impl Pins {
     /// Whether `shard` still pins `key`.
     pub(super) fn keeps(&self, shard: &str, key: CommitKey) -> bool {
         self.by_shard.get(shard).is_some_and(|h| h.pins.keeps(key))
-    }
-
-    /// Every kept set of `shard`, with its extents.
-    #[cfg(test)]
-    pub(super) fn snapshot(&self, shard: &str) -> Vec<(CommitKey, Vec<Owned>)> {
-        self.by_shard.get(shard).map_or_else(Vec::new, |h| {
-            h.pins
-                .each()
-                .map(|(k, set)| (k, set.iter().map(|r| (r.0.to_string(), r.1, r.2)).collect()))
-                .collect()
-        })
     }
 }
 
@@ -125,6 +121,7 @@ pub(super) fn restore(files: &PinFiles, shared: &Shared) -> std::io::Result<u64>
                 bytes,
                 log,
                 index: index.map(Arc::from),
+                touched: None,
             },
         );
     }
@@ -489,5 +486,13 @@ impl CopyFiles for LocalCopies {
 
     fn release(&self, shard: &str, generation: u64) -> Result<(), CopyFailure> {
         self.drop_below(shard, generation)
+    }
+
+    fn begin(&self, shard: &str) {
+        self.begin_answer(shard);
+    }
+
+    fn end(&self, shard: &str) {
+        self.end_answer(shard);
     }
 }

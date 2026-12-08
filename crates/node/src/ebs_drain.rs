@@ -41,6 +41,10 @@ pub const SWAP_ROOM: Duration = Duration::from_secs(15);
 /// (docs/specs/ebs-confirm-timeout).
 pub const BARRIER: Duration = Duration::from_secs(75);
 
+// A shed shard was answered longer ago than the barrier waits.
+const _: () =
+    assert!(crate::copies_setting::MIN_SHED_IDLE_MILLIS.unsigned_abs() >= BARRIER.as_secs() * 1000);
+
 const _: () = assert!(
     crate::copy_gate::CAP.as_millis() + SWAP_ROOM.as_millis() <= BARRIER.as_millis(),
     "a drain must wait out every count a writer may still make"

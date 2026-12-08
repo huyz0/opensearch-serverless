@@ -365,6 +365,10 @@ impl crate::assemble::Assembled {
                                     .and_then(|c| c.peer_stats())
                                     .map(|s| s.json()),
                             ),
+                            (
+                                "shed",
+                                search.local_copies().and_then(|c| c.shed_stats_json()),
+                            ),
                         ],
                     )
                 })),
@@ -383,7 +387,8 @@ impl crate::assemble::Assembled {
 /// The `serverless_copies` stats section: the publish gates' object, with
 /// each of `parts` that is there under its name: the repair's under
 /// `repair` (docs/specs/ebs-repair AC-6), the peer copies' under
-/// `peer_reads` (docs/specs/ebs-peer-reads AC-7).
+/// `peer_reads` (docs/specs/ebs-peer-reads AC-7), the sheds' under `shed`
+/// (docs/specs/ebs-disk-shed AC-8).
 #[cfg(feature = "reader")]
 fn copies_section(gates: Option<String>, parts: &[(&str, Option<String>)]) -> Option<String> {
     let mut there = parts

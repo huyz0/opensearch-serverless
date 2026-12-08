@@ -3,6 +3,7 @@
 //! and the share of the local copies' bounds that pins take. The evictable
 //! reader cache is not counted: a full cache with no pins is room.
 
+use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, PoisonError};
 
 use oss_format::DiskClass;
@@ -15,6 +16,12 @@ use crate::disk_class::{Marks, Use, raw};
 #[derive(Default)]
 pub(super) struct Disk {
     marks: Mutex<Marks>,
+    /// Held shards shed past the high mark (docs/specs/ebs-disk-shed).
+    pub(super) shed: AtomicU64,
+    /// The bytes those sheds let go of.
+    pub(super) shed_bytes: AtomicU64,
+    /// Sheds given up because the shard's pin log could not be removed.
+    pub(super) shed_failed: AtomicU64,
     /// Unit tests: the free bytes the filesystem is taken to have.
     #[cfg(test)]
     pub(super) free: Mutex<Option<u64>>,

@@ -64,6 +64,22 @@ pub trait CopyFiles: Send + Sync {
     ///
     /// The change could not be logged; the pins stay.
     fn release(&self, shard: &str, generation: u64) -> Result<(), CopyFailure>;
+
+    /// A confirmation for `shard` starts: until [`CopyFiles::end`], the
+    /// shard is not shed (docs/specs/ebs-disk-shed).
+    fn begin(&self, _shard: &str) {}
+
+    /// The confirmation for `shard` is answered, after its record write.
+    fn end(&self, _shard: &str) {}
+}
+
+/// Tells the copier a confirmation was answered, however it ends.
+struct Answering<'a>(&'a dyn CopyFiles, &'a str);
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        self.0.end(self.1);
+    }
 }
 
 /// What the holder knows of its own process now.
@@ -161,6 +177,9 @@ impl Holder {
             return Err(Refusal::CopyFailed);
         }
         self.standing()?;
+        // Until the answer, the record write included.
+        self.copier.begin(&shard);
+        let _answering = Answering(&*self.copier, &shard);
         let key = CommitKey {
             term: ask.term,
             generation: ask.generation,
