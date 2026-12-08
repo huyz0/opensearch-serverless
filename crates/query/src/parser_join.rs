@@ -187,7 +187,7 @@ impl Parser {
                 }
             }
         }
-        let join = |v: Vec<Pred>| (!v.is_empty()).then(|| Pred::And(v));
+        let join = |v: Vec<Pred>| (!v.is_empty()).then_some(Pred::And(v));
         Ok((join(left), join(right)))
     }
 
