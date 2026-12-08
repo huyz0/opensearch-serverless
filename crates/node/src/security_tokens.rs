@@ -102,10 +102,16 @@ pub fn admit(config: &Config, token: &str, now: u64) -> Option<Arc<Identity>> {
     let want = stored.map_or(decoy.as_str(), |t| t.hash.as_str());
     let same = same_bytes(sha256_hex(secret).as_bytes(), want.as_bytes());
     let t: &ApiToken = stored.filter(|t| same && t.live(now))?;
-    Some(Identity::delegated(
-        Arc::from(format!("api_token:{}", t.id)),
-        t.roles.clone(),
-    ))
+    let name = Arc::from(format!("api_token:{}", t.id));
+    Some(match &t.role {
+        // ALLOC: one copy of the token's role a request, at most its 4 KiB request's lists.
+        Some(role) => Identity::api_token(
+            name,
+            t.roles.clone(),
+            oss_rest::Permissions::new(role.clone()),
+        ),
+        None => Identity::delegated(name, t.roles.clone()),
+    })
 }
 
 // ARITH: a chunk is at most three bytes, so every shift is under 24 bits and every index under 4.

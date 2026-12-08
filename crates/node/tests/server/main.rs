@@ -98,6 +98,7 @@ mod boot_security_dls;
 mod boot_security_fls;
 mod boot_security_saml;
 mod boot_security_tenants;
+mod boot_security_token_lists;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_snapshots;
 mod boot_templates_ingest;
