@@ -388,7 +388,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     // Claimed only by a process holding its node's lease: renew refuses a duplicate.
     let (live, held) = (following.live(), (config, ephemeral.as_str(), &store));
     let at = (&membership, &readiness, &clock, (&client, &auth, live));
-    copy_confirm::wire(confirm.as_ref(), &assembled, held, at)?;
+    let repairing = copy_confirm::wire(confirm.as_ref(), &assembled, held, at)?;
     shard_action.age.mark();
     let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
     let view = renew::view_source(config, &client, &auth, &membership);
@@ -406,7 +406,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         &threshold_slot,
     );
     loops.extend(probe.into_iter().chain(pinging));
-    loops.extend(held_readers);
+    loops.extend(held_readers.into_iter().chain(repairing));
     let events = assembled.events.clone();
     let running = assembled
         .start(listener, config.rest_config(), &budget)

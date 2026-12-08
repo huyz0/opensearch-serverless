@@ -349,10 +349,15 @@ impl crate::assemble::Assembled {
         (node, cluster, http): (&str, &str, std::net::SocketAddr),
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
-        let role = Arc::clone(&self.role);
+        let (role, repair) = (Arc::clone(&self.role), Arc::clone(&self.repair));
         let nodes = Arc::new(
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
-                .with_copies(Box::new(move || role.copy_gates().map(|g| g.stats_json()))),
+                .with_copies(Box::new(move || {
+                    copies_section(
+                        role.copy_gates().map(|g| g.stats_json()),
+                        repair.get().map(|r| r.stats().json()),
+                    )
+                })),
         );
         let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
         self.router = routes(self.router, health)
@@ -362,5 +367,49 @@ impl crate::assemble::Assembled {
             .and_then(|r| crate::plugins::cat_routes(r, node))
             .map_err(crate::assemble::AssembleError::Route)?;
         Ok(self)
+    }
+}
+
+/// The `serverless_copies` stats section: the publish gates' object, with
+/// the repair's under `repair` (docs/specs/ebs-repair AC-6).
+#[cfg(feature = "reader")]
+fn copies_section(gates: Option<String>, repair: Option<String>) -> Option<String> {
+    let Some(repair) = repair else {
+        return gates;
+    };
+    // The gates' object without its last brace, unless it is empty.
+    let open = gates
+        .as_deref()
+        .and_then(|g| g.trim_end().strip_suffix('}'))
+        .filter(|g| g.trim_end() != "{");
+    Some(match open {
+        // ALLOC: one stats section a call.
+        Some(open) => format!("{open},\"repair\":{repair}}}"),
+        // ALLOC: as above.
+        None => format!("{{\"repair\":{repair}}}"),
+    })
+}
+
+#[cfg(all(test, feature = "reader"))]
+mod copies_section_tests {
+    use super::copies_section;
+
+    // docs/specs/ebs-repair AC-6
+    #[test]
+    fn the_repair_joins_the_gates_section_or_stands_alone() {
+        let repair = || Some("{\"pending\":1}".to_owned());
+        assert_eq!(copies_section(None, None), None);
+        assert_eq!(
+            copies_section(Some("{\"mode\":\"off\",\"x\":{}}".to_owned()), repair()).as_deref(),
+            Some("{\"mode\":\"off\",\"x\":{},\"repair\":{\"pending\":1}}")
+        );
+        assert_eq!(
+            copies_section(None, repair()).as_deref(),
+            Some("{\"repair\":{\"pending\":1}}")
+        );
+        assert_eq!(
+            copies_section(Some("{}".to_owned()), repair()).as_deref(),
+            Some("{\"repair\":{\"pending\":1}}")
+        );
     }
 }

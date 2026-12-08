@@ -74,20 +74,20 @@ Two design reviews, then a tie-break on Q1 and Q5 (majority with the tie-break);
 - AC-6: Node stats show the pending entries this node coordinates, cleared and kept counts.
 - AC-7: Booted: a holder's process lost, its record cleared after the grace by another holder; a holder restarted within the grace keeps its record.
 
+## Deviations in the build (4c)
+
+- **The grace** is stock's cluster key `cluster.routing.allocation.unassigned.node_left.delayed_timeout` (1m; stock reads it when an index sets no `index.unassigned.node_left.delayed_timeout`), followed from the cluster register and read at each tick. The index key is not read in hybrid mode (a record names shards, not indices).
+- **Where it runs:** on every node with the holder switch (`serverless.copies.holder.enabled`) and a local copies directory, a tick each lease refresh period, on a thread of its own. The winner is chosen over the live leases with the `search` role (a holder's capability is not on its lease), so in a fleet where some search nodes run no repair (no local copies directory), the deaths those nodes would win wait; in hybrid mode the object store holds the data, and the waiting record costs storage only. Documented risk until a holder mark is on leases.
+- **Retries (from the build's reviews):** a failed lease read or clear of an entry waits 10 s, doubling to 10 min; an entry ended whose removal failed is only removed again (no second lease read or clear); a departed node whose lease or owner read, or whose add, failed is tried again at later ticks until settled; entries the full register refused are tried again only once the register was seen with room (this node removed an entry, or read it below its bound), and dropped once their node is live or another node wins them; an add answered `Present` (a lost answer, or a peer with another view added it first) is coordinated as an add. A dead lease a refresh could not read once is probed again when it is back (one read an error).
+- **A view taken from a peer** (`serverless.lease.peer_view`): in place of a refresh of its own, a node reads once the lease of each node that left its view without a dead lease in it (only the winner reads); a lease run out joins the dead list, a lease gone (a clean leave deleted it) with a record owner adds that owner as lost. One read a departure, nothing while the members stay.
+- **A lease the view still lists after it ran out** (between refreshes, or under the heartbeat anchor, where the view keeps a crashed node's lease until its stamp lapses) counts as dead: no request.
+- **When the register is read:** at start, when a dead lease is first seen, and when the live members change (a join or a leave can make this node the winner of an entry it never read): one read a member change a node.
+- **A process holding the node's id in the view** (a restart, or the lost process back from a pause) ends the entry with no request. Otherwise **the lease read after the grace** finds a live process holding the node's id (any ephemeral, the lost one included, in case its process came back from a pause): the entry ends with nothing deleted. A `clear` that finds another process owning the record ends it the same way.
+- **Stats:** `GET /_nodes/stats/serverless_copies` carries `repair` {pending, coordinated, waiting, waiting_room, probed, added, cleared, revived, chunks_deleted, chunks_kept, errors}.
+
 ## Cost (to be measured in the build)
 
 Hybrid, as decided: per death, one owner-register read, one pending swap, the lease read, the record read (1,024 GETs plus one a chunk past 64 KiB), `clear` (owner read and delete, a delete a chunk), one pending swap. The figures below are for EBS-only's walk.
 
 
 Per lost holder: the record read once (1,024 GETs plus one per chunk past 64 KiB), for each shard a descriptor GET (cached) and a register GET a look (as the drain), the copies themselves (bytes paced), `clear` (owner read and delete, one delete a chunk), one lease swap. Nothing while no holder is lost. A refresh that finds dead holders costs nothing extra (leases it reads anyway).
-
-## Build order first drafted (superseded by the decision)
-
-- 4a: the `holder` role on holder leases, dead holders in the refresh, prune keeps them, the role dropped by a swap.
-- 4b: index names in holdings records.
-- 4c: the repair loop over seams (grace, step reuse, clear), with scripted tests.
-- 4d: boot wiring behind `serverless.copies.repair`, the rendezvous winner, a booted two- or three-node repair test.
-
-## Acceptance criteria
-
-To be written once the design questions are decided.

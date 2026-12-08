@@ -1,0 +1,256 @@
+//! Repair of a lost holder (docs/specs/ebs-repair), in the S3-backed
+//! (hybrid) mode: once a holder's process is lost, its holdings record is
+//! cleared after a grace period, and nothing is copied. A writer's gate
+//! asks for the rule's copies at every publish and never counts a dead
+//! lease, so an active shard regains its warm copy at its next publish and
+//! an idle one costs nothing.
+//!
+//! Each lost process is handled by one coordinator, the rendezvous winner
+//! over the live search nodes for the lost node's id, the same everywhere.
+//! It learns of the loss from the dead leases its refresh already reads (or,
+//! for a node that left its view without one, from one read of that node's
+//! lease), reads the node's record owner once, and when the lost process
+//! still owns it, adds `(node, process, dead since)` to the pending repairs
+//! register. Every node reads that register at its start, when it first
+//! sees a dead lease, and when the live members change, so a new winner
+//! finds the entries it now coordinates. After the grace, the winner reads
+//! the node's lease once: a live process (a restart) ends the entry; else
+//! the record is cleared and the entry removed.
+
+mod end;
+mod find;
+mod seams;
+#[cfg(test)]
+mod tests;
+
+pub use seams::{Fleet, MembershipFleet, Records, StoreRecords};
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, PoisonError};
+
+use oss_cluster::lease::DeadLease;
+use oss_cluster::placement::{ROLE_SEARCH, has_role, murmur3};
+use oss_format::{NodeLease, PendingRepair};
+
+/// The live search node that coordinates the repair of `dead` at `now`:
+/// the highest rendezvous weight for its id, the lower id on a tie; never
+/// `dead` itself, a revoked lease or one run out.
+#[must_use]
+pub fn winner<'a>(dead: &str, live: &'a [NodeLease], now: i64) -> Option<&'a str> {
+    let mut best: Option<(i32, &'a str)> = None;
+    for lease in live {
+        let id = lease.node_id.as_str();
+        if id == dead || gone(lease, now) || !has_role(lease, ROLE_SEARCH) {
+            continue;
+        }
+        let weight = murmur3(&["repair", "/", dead, "/", id]);
+        if best.is_none_or(|(w, b)| weight > w || (weight == w && id < b)) {
+            best = Some((weight, id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// What the repair reaches: the fleet, the records, the clock and the grace.
+pub struct Seams {
+    /// The leases.
+    pub fleet: Box<dyn Fleet>,
+    /// The holdings records and the pending repairs register.
+    pub records: Box<dyn Records>,
+    /// The wall clock, epoch milliseconds.
+    pub now: Box<dyn Fn() -> i64 + Send + Sync>,
+    /// The grace after a lease runs out, milliseconds, read at each tick.
+    pub grace: Box<dyn Fn() -> i64 + Send + Sync>,
+}
+
+/// What the repair has done, for node stats.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepairStats {
+    /// Entries in the pending register, as this node last read it.
+    pub pending: usize,
+    /// Of those, the ones this node coordinates.
+    pub coordinated: usize,
+    /// Of those, the ones in their grace (or still live in the view).
+    pub waiting: usize,
+    /// Lost processes waiting for room in the full register.
+    pub waiting_room: usize,
+    /// Owner registers read for a lost process.
+    pub probed: u64,
+    /// Entries this node added.
+    pub added: u64,
+    /// Entries ended by a clear.
+    pub cleared: u64,
+    /// Entries ended because the node's id is live again.
+    pub revived: u64,
+    /// Record chunks deleted.
+    pub chunks_deleted: u64,
+    /// Record chunks kept (a live process rewrote them).
+    pub chunks_kept: u64,
+    /// Requests that failed; each is tried again at a later tick.
+    pub errors: u64,
+}
+
+impl RepairStats {
+    /// The stats as a JSON object.
+    #[must_use]
+    pub fn json(&self) -> String {
+        // ALLOC: one short object a stats call.
+        format!(
+            "{{\"pending\":{},\"coordinated\":{},\"waiting\":{},\"waiting_room\":{},\"probed\":{},\
+             \"added\":{},\"cleared\":{},\"revived\":{},\"chunks_deleted\":{},\"chunks_kept\":{},\
+             \"errors\":{}}}",
+            self.pending,
+            self.coordinated,
+            self.waiting,
+            self.waiting_room,
+            self.probed,
+            self.added,
+            self.cleared,
+            self.revived,
+            self.chunks_deleted,
+            self.chunks_kept,
+            self.errors
+        )
+    }
+}
+
+/// What one tick carries to the next.
+#[derive(Default)]
+struct State {
+    /// Lost processes whose owner was read (or need not be).
+    probed: HashSet<(String, String)>,
+    /// Lost processes seen, so a first sighting re-reads the register.
+    seen: HashSet<(String, String)>,
+    /// The live ids at the last tick, to find a node that left the view
+    /// without a dead lease in it.
+    live: HashSet<String>,
+    /// The register as last read, with this node's own changes since.
+    pending: Vec<PendingRepair>,
+    /// Whether `pending` must be read again.
+    stale: bool,
+    /// Entries the full register refused, tried again once it has room.
+    waiting_room: Vec<PendingRepair>,
+    /// Whether the register was last seen with room (this node removed an
+    /// entry, or read it below its bound).
+    room: bool,
+    /// Departed nodes whose lease or owner read, or whose add, failed:
+    /// tried again at later ticks, at most one id a member.
+    retry: HashSet<String>,
+    /// Entries already ended whose removal failed: only removed again.
+    ended: HashSet<(String, String)>,
+    /// Entries whose lease read or clear failed: when to try again, and
+    /// the wait after that.
+    backoff: HashMap<(String, String), (i64, i64)>,
+    /// The last error printed, so a repeated one is printed once.
+    last_error: Option<String>,
+}
+
+/// The repair coordinator of one node.
+pub struct Repair {
+    self_id: String,
+    seams: Seams,
+    state: Mutex<State>,
+    stats: Mutex<RepairStats>,
+}
+
+impl Repair {
+    /// The coordinator of node `self_id`.
+    #[must_use]
+    pub fn new(self_id: &str, seams: Seams) -> Self {
+        Self {
+            self_id: self_id.to_owned(),
+            seams,
+            state: Mutex::new(State {
+                stale: true,
+                ..State::default()
+            }),
+            stats: Mutex::new(RepairStats::default()),
+        }
+    }
+
+    /// The stats so far.
+    #[must_use]
+    pub fn stats(&self) -> RepairStats {
+        self.stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// One pass: find lost processes, add those this node coordinates to
+    /// the register, and end each entry it coordinates whose grace has
+    /// passed. Requests: none while nobody is lost and the members stay.
+    pub fn tick(&self) {
+        let now = (self.seams.now)();
+        let live = self.seams.fleet.live();
+        let mut dead = self.seams.fleet.dead();
+        // A lease the view still lists after it ran out (a view between
+        // refreshes, or one anchored by heartbeats) is dead too.
+        for lease in live
+            .iter()
+            .filter(|l| gone(l, now) && !l.ephemeral_id.is_empty())
+        {
+            if !dead
+                .iter()
+                .any(|d| d.node_id == lease.node_id && d.ephemeral_id == lease.ephemeral_id)
+            {
+                dead.push(DeadLease {
+                    // ALLOC: one entry a dead member, at most max_members.
+                    node_id: lease.node_id.clone(),
+                    // ALLOC: as above.
+                    ephemeral_id: lease.ephemeral_id.clone(),
+                    expires_at_millis: lease.expires_at_millis,
+                    revoked: lease.revoked,
+                });
+            }
+        }
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut stats = self.stats();
+        // ALLOC: one id a live member, at most max_members.
+        let ids: HashSet<String> = live.iter().map(|l| l.node_id.clone()).collect();
+        if ids != state.live {
+            // A join or a leave may make this node the winner of an entry.
+            state.stale = true;
+        }
+        let mut adds = self.departed(&mut state, &mut stats, (&live, &ids), &dead, now);
+        state.live = ids;
+        adds.extend(self.probe(&mut state, &mut stats, &live, &dead, now));
+        if state.stale {
+            match self.seams.records.pending() {
+                Ok(pending) => {
+                    state.room = pending.len() < oss_format::MAX_PENDING;
+                    state.pending = pending;
+                    state.stale = false;
+                }
+                Err(e) => failed(&mut state, &mut stats, "reading the pending repairs", &e),
+            }
+        }
+        self.add(&mut state, &mut stats, adds, &live, now);
+        self.repair(&mut state, &mut stats, &live, now);
+        stats.pending = state.pending.len();
+        stats.waiting_room = state.waiting_room.len();
+        drop(state);
+        *self.stats.lock().unwrap_or_else(PoisonError::into_inner) = stats;
+    }
+}
+
+/// Whether `lease` names no live process at `now`: run out or revoked.
+fn gone(lease: &NodeLease, now: i64) -> bool {
+    lease.revoked || lease.is_expired_at(now)
+}
+
+/// `n` as a counter.
+fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// Counts a failed request, and prints it unless it repeats the last one.
+fn failed(state: &mut State, stats: &mut RepairStats, what: &str, error: &str) {
+    stats.errors = stats.errors.saturating_add(1);
+    // ALLOC: one line an error.
+    let line = format!("ebs repair: {what} failed, trying again: {error}");
+    if state.last_error.as_deref() != Some(line.as_str()) {
+        eprintln!("{line}");
+        state.last_error = Some(line);
+    }
+}

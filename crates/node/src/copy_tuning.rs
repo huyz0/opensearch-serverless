@@ -12,6 +12,11 @@
 //!   shards a drain asks about at once; unset, it takes
 //!   `cluster.routing.allocation.node_concurrent_recoveries`, as stock's
 //!   does, and 8 when neither is set (stock's is 2).
+//! - `cluster.routing.allocation.unassigned.node_left.delayed_timeout`: the
+//!   grace after a lost holder's lease runs out before its holdings record
+//!   is repaired (docs/specs/ebs-repair), 1m as stock's. Stock's index-level
+//!   `index.unassigned.node_left.delayed_timeout` is not read: a lost
+//!   holder's record names shards, not indices.
 //!
 //! A recovery rate of 0 or `-1` paces nothing, as stock's does.
 
@@ -29,8 +34,32 @@ pub const OUTGOING: &str = "cluster.routing.allocation.node_concurrent_outgoing_
 /// What [`OUTGOING`] takes when unset.
 pub const RECOVERIES: &str = "cluster.routing.allocation.node_concurrent_recoveries";
 
+/// The repair's grace after a holder's lease runs out.
+pub const NODE_LEFT_DELAYED: &str =
+    "cluster.routing.allocation.unassigned.node_left.delayed_timeout";
+
 /// Every key read here.
-pub const KEYS: &[&str] = &[RECOVERY_RATE, REPLICATION_RATE, OUTGOING, RECOVERIES];
+pub const KEYS: &[&str] = &[
+    RECOVERY_RATE,
+    REPLICATION_RATE,
+    OUTGOING,
+    RECOVERIES,
+    NODE_LEFT_DELAYED,
+];
+
+/// The repair's grace when the register names none: stock's 1m.
+pub const DEFAULT_NODE_LEFT_DELAYED_MILLIS: u64 = 60_000;
+
+/// The repair's grace `source` names, milliseconds; stock's default for a
+/// value it refuses.
+#[cfg(feature = "reader")]
+#[must_use]
+pub fn node_left_delayed_millis(source: &dyn Source) -> u64 {
+    source
+        .value(NODE_LEFT_DELAYED)
+        .and_then(|v| crate::time_value::time_millis(NODE_LEFT_DELAYED, v).ok())
+        .unwrap_or(DEFAULT_NODE_LEFT_DELAYED_MILLIS)
+}
 
 /// The recovery rate when the register names none: the measured local copy
 /// rate, 128 MiB/s.
@@ -85,6 +114,13 @@ pub fn refusal(key: &str, value: Option<&str>) -> Option<String> {
         RECOVERY_RATE => bytes(key, value).err(),
         REPLICATION_RATE => bytes(key, value).err(),
         OUTGOING | RECOVERIES => count(key, value).err(),
+        #[cfg(any(feature = "reader", feature = "writer"))]
+        NODE_LEFT_DELAYED => crate::time_value::time_millis(key, value).err().map(|e| {
+            e.as_exception().map_or_else(
+                || format!("bad time value for [{key}]"),
+                |x| x.reason().to_owned(),
+            )
+        }),
         _ => None,
     }
 }
@@ -170,6 +206,21 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    // docs/specs/ebs-repair AC-5
+    #[test]
+    fn the_repair_grace_is_stocks_cluster_node_left_timeout() {
+        assert_eq!(node_left_delayed_millis(&register(&[])), 60_000);
+        let set = register(&[(NODE_LEFT_DELAYED, "5s")]);
+        assert_eq!(node_left_delayed_millis(&set), 5_000);
+        assert_eq!(
+            node_left_delayed_millis(&register(&[(NODE_LEFT_DELAYED, "0")])),
+            0
+        );
+        let refused = refusal(NODE_LEFT_DELAYED, Some("soon")).expect("refused");
+        assert!(refused.contains("as a time value"), "{refused}");
+        assert_eq!(refusal(NODE_LEFT_DELAYED, Some("2m")), None);
     }
 
     // docs/specs/ebs-settings AC-6

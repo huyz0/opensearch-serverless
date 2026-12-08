@@ -25,6 +25,7 @@ use crate::lifecycle::Readiness;
 use crate::local_copy::ConfirmLane;
 
 mod ebs_drain;
+mod ebs_repair;
 
 /// The lane, when the switch is on.
 fn lane(config: &NodeConfig) -> Option<ConfirmLane> {
@@ -98,22 +99,40 @@ type At<'a> = (
 );
 
 /// Fills `slot` with a holder over `search`'s local copies and this node's
-/// holdings record in `store`, claimed for `ephemeral`; nothing with the
-/// switch off.
+/// holdings record in `store`, claimed for `ephemeral`, and starts the
+/// repair of lost holders (docs/specs/ebs-repair); nothing with the switch
+/// off.
 ///
 /// # Errors
 ///
-/// The switch is on and the node keeps no local copies (it serves no
-/// reads), or the record cannot be claimed.
+/// The record cannot be claimed, or a thread cannot start.
 pub(super) fn wire(
     slot: Option<&Arc<Slot>>,
     assembled: &crate::assemble::Assembled,
     (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
     (membership, readiness, clock, (client, auth, live)): At<'_>,
-) -> Result<(), BootError> {
+) -> Result<Option<super::renew::Renewal>, BootError> {
     let Some(slot) = slot else {
-        return Ok(());
+        return Ok(None);
     };
+    let shared = (store, membership, clock);
+    let repairing = ebs_repair::start(config, shared, Arc::clone(&live), &assembled.repair)?;
+    holder(
+        slot,
+        assembled,
+        (config, ephemeral, store),
+        (membership, readiness, clock, (client, auth, live)),
+    )?;
+    Ok(Some(repairing))
+}
+
+/// The holder [`wire`] fills `slot` with.
+fn holder(
+    slot: &Arc<Slot>,
+    assembled: &crate::assemble::Assembled,
+    (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
+    (membership, readiness, clock, (client, auth, live)): At<'_>,
+) -> Result<(), BootError> {
     let Some(copies) = assembled.search.local_copies() else {
         // The holder switch is the cluster's: a node that keeps no copies
         // (it serves no reads) holds nothing and answers `Off`.

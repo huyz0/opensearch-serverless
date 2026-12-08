@@ -878,6 +878,12 @@ src/ebs_drain/seams.rs	new		what a drain runs over and reports: its seams and st
 src/ebs_drain/tests.rs	new		the drain's test fakes: held shards, registers, the record and a scripted link
 src/ebs_drain/wiring.rs	new		the drain's real seams: confirm activity, holdings record, index looks over the store
 src/ebs_drain/tests/asks.rs	new		the drain's tests of what it asks, of whom, and when a shard goes
+src/ebs_repair.rs	new		repair of a lost holder in hybrid mode: rendezvous coordinator, owner probe, pending register, record cleared after the grace (docs/specs/ebs-repair)
+src/ebs_repair/find.rs	new		how the repair finds lost processes: dead leases in the view and nodes that left it, with retries
+src/ebs_repair/end.rs	new		how the repair adds entries and ends those it coordinates: grace, backoff, lease read, clear, removal
+src/ebs_repair/seams.rs	new		what the repair reads and writes: the fleet's leases, holdings records and pending register, over membership and the state store
+src/ebs_repair/tests.rs	new		scripted tests of the repair coordinator over an in-memory fleet and records
+src/ebs_repair/tests/retries.rs	new		the repair's tests of retries, room in the register and departures
 src/ebs_drain/tests/start.rs	new		the drain tests of starting on its own thread and the status JSON
 src/ebs_drain/tests/walks.rs	new		the drain's tests of the barrier, waiting shards, backoff, stop and the final reconcile
 src/ebs_drain/tests/wiring.rs	new		the drain's real seams over the S3 emulator: index looks and the holdings record
@@ -904,3 +910,4 @@ src/local_copy/tests/pin_restart.rs	new		tests of pins surviving a restart throu
 src/local_copy/tests/pin_named.rs	new		tests of a held shard's index name surviving a restart
 src/boot/copy_confirm.rs	new		EBS mode copy confirmations wired at boot behind OSS_EBS_COPY_CONFIRM, on their own transport lane
 src/boot/copy_confirm/ebs_drain.rs	new		the node drain wired: its own gates, index looks, and the evacuation built once the record is reconciled
+src/boot/copy_confirm/ebs_repair.rs	new		the repair of lost holders wired on a holder: its thread, seams over membership and the store, the grace from the register

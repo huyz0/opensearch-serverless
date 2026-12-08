@@ -72,6 +72,8 @@ pub struct Assembled {
     /// The jobs plugins registered, for the loops that run them.
     #[cfg(feature = "coordinator")]
     pub(crate) schedules: Arc<crate::plugins::PluginSchedules>,
+    /// The repair of lost holders, once a holder starts it: for node stats.
+    pub(crate) repair: Arc<std::sync::OnceLock<Arc<crate::ebs_repair::Repair>>>,
 }
 
 /// A node listening.
@@ -491,5 +493,6 @@ pub fn assemble(
         tail: None,
         budget: budget.clone(),
         cache_records,
+        repair: Arc::default(),
     })
 }
