@@ -149,7 +149,7 @@ number!(
 text!(
     LDAP_URL,
     "serverless.security.authn.ldap.url",
-    "ldaps://host[:port] (or ldap:// to loopback), comma-separated for failover; empty turns the domain off. Read at start."
+    "ldaps://host with an optional port (or ldap:// to loopback), comma-separated for failover; empty turns the domain off. Read at start."
 );
 flag!(
     LDAP_STARTTLS,
