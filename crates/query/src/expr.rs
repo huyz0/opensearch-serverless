@@ -38,6 +38,8 @@ pub enum Expr {
 /// The functions and the number of arguments each takes.
 pub(crate) const FUNCTIONS: &[(&str, usize)] = &[
     ("abs", 1),
+    ("round", 1),
+    ("round", 2),
     ("upper", 1),
     ("lower", 1),
     ("length", 1),
@@ -96,7 +98,7 @@ impl Expr {
                 .to_owned()
             }
             Self::Call(name, args) => match name.as_str() {
-                "abs" | "ifnull" => args
+                "abs" | "ifnull" | "round" => args
                     .first()
                     .map_or("keyword".into(), |a| a.sql_type(mapping)),
                 "length" | "year" | "month" => "integer".into(),
@@ -266,6 +268,44 @@ fn date_format(v: &Value, fmt: &str) -> Value {
     json!(out)
 }
 
+/// `round(x[, digits])`: halves go away from zero; a whole number keeps its type.
+fn round(x: &Value, digits: Option<&Value>) -> Value {
+    let d = match digits {
+        None => 0,
+        Some(d) => match d.as_i64() {
+            Some(d) if (-300..=300).contains(&d) => d,
+            _ => return Value::Null,
+        },
+    };
+    if let Some(n) = x.as_i64() {
+        if d >= 0 {
+            return json!(n);
+        }
+        let unit = u32::try_from(d.unsigned_abs())
+            .ok()
+            .and_then(|e| 10_i64.checked_pow(e));
+        return unit.map_or(json!(0), |u| {
+            let (Some(q), Some(r)) = (n.checked_div(u), n.checked_rem(u)) else {
+                return Value::Null;
+            };
+            let up = r.unsigned_abs().saturating_mul(2) >= u.unsigned_abs();
+            let q = if up {
+                q.checked_add(n.signum())
+            } else {
+                Some(q)
+            };
+            q.and_then(|q| q.checked_mul(u))
+                .map_or(Value::Null, |v| json!(v))
+        });
+    }
+    let Some(f) = x.as_f64() else {
+        return Value::Null;
+    };
+    let scale = 10_f64.powi(i32::try_from(d).unwrap_or(0));
+    let r = (f * scale).round() / scale;
+    if r.is_finite() { json!(r) } else { Value::Null }
+}
+
 fn call(name: &str, v: &[Value]) -> Value {
     let one = v.first().unwrap_or(&Value::Null);
     match name {
@@ -274,6 +314,7 @@ fn call(name: &str, v: &[Value]) -> Value {
             (_, Some(f)) => json!(f.abs()),
             _ => Value::Null,
         },
+        "round" => round(one, v.get(1)),
         "upper" => one
             .as_str()
             .map_or(Value::Null, |s| json!(s.to_uppercase())),
