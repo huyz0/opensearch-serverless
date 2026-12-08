@@ -440,6 +440,11 @@ impl Mapping {
         stored: bool,
         previous: Option<&Mapping>,
     ) -> Result<(), MappingError> {
+        for (name, leaf) in self.leaves() {
+            if leaf.ty() == FieldType::Knn {
+                super::knn_quantization::check_quantization_params(&name, leaf)?;
+            }
+        }
         if options.knn == Some(false) {
             return super::knn_exact::apply(&mut self.root, previous.map(|p| &p.root));
         }

@@ -47,13 +47,11 @@ fn a_half_float_field_is_accepted() {
 fn the_shapes_this_writer_does_not_index_are_unsupported_not_invalid() {
     for extra in [
         r#","method":{"name":"hnsw","engine":null}"#,
-        // A mode or compression level quantizes, which is not indexed.
-        r#","mode":"on_disk""#,
-        r#","compression_level":"16x""#,
         r#","store":true,"method":{"name":"hnsw","engine":"lucene"}"#,
         r#","doc_values":true,"method":{"name":"hnsw","engine":"lucene"}"#,
-        r#","mode":"on_disk","method":{"name":"hnsw","engine":"lucene"}"#,
-        r#","compression_level":"16x","method":{"name":"hnsw","engine":"lucene"}"#,
+        // The shapes the stock recording does not show with a mode or a level.
+        r#","mode":"on_disk","data_type":"half_float""#,
+        r#","mode":"on_disk","method":{"name":"hnsw","engine":"faiss","parameters":{"encoder":{"name":"flat"}}}"#,
         r#","engine":"lucene","method":{"name":"hnsw","engine":"lucene"}"#,
     ] {
         assert!(unsupported(&field(extra)), "{extra}");
@@ -187,7 +185,10 @@ fn each_unsupported_shape_says_which_it_is() {
         reason(r#","method":{"name":"flat"}"#),
         "knn_vector flat method"
     );
-    assert_eq!(reason(r#","mode":"on_disk""#), "[mode] on field [v]");
+    assert_eq!(
+        reason(r#","mode":"on_disk","data_type":"half_float""#),
+        "[mode] or [compression_level] with this vector shape on field [v]"
+    );
     assert_eq!(
         reason(r#","method":{"name":"hnsw","engine":"lucene","parameters":{"m":null}}"#),
         "knn_vector null method parameter"
@@ -310,4 +311,39 @@ fn a_binary_field_takes_hamming_and_a_dimension_of_whole_bytes() {
     assert!(reason(binary(16, r#","method":{"name":"ivf","engine":"faiss"}"#)).contains("ivf"));
     assert!(binary(16, r#","method":{"name":"hnsw","engine":"nmslib"}"#).is_err());
     assert!(binary(16, r#","method":{"name":"hnsw","parameters":{"foo":1}}"#).is_err());
+}
+
+// docs/specs/knn-plugin-api AC-39: the recording's accepted and refused values.
+#[test]
+fn mode_and_compression_level_are_validated_and_kept_as_written() {
+    for extra in [
+        r#","mode":"on_disk""#,
+        r#","mode":"in_memory""#,
+        r#","compression_level":"""#,
+        r#","compression_level":"1x""#,
+        r#","compression_level":"32x","mode":"on_disk""#,
+        r#","mode":"on_disk","method":{"name":"hnsw","engine":"lucene"}"#,
+        r#","compression_level":"16x","space_type":"innerproduct""#,
+    ] {
+        let mapping = Mapping::parse_with(field(extra).as_bytes(), ON).expect(extra);
+        let out = mapping.to_json();
+        for key in ["mode", "compression_level"] {
+            if extra.contains(&format!("\"{key}\"")) {
+                assert!(out.contains(&format!("\"{key}\":")), "{extra}: {out}");
+            }
+        }
+    }
+    let error = |extra: &str| Mapping::parse_with(field(extra).as_bytes(), ON).unwrap_err();
+    assert_eq!(
+        error(r#","compression_level":"3x""#).reason,
+        "Failed to parse mapping [_doc]: Unknown value [3x] for field [compression_level] - accepted values are [, 1x, 2x, 4x, 8x, 16x, 32x]"
+    );
+    assert_eq!(
+        error(r#","mode":"bogus""#).reason,
+        "Failed to parse mapping [_doc]: Unknown value [bogus] for field [mode] - accepted values are [null, in_memory, on_disk]"
+    );
+    assert_eq!(
+        error(r#","mode":"on_disk","data_type":"byte""#).reason,
+        "Failed to parse mapping [_doc]: Mode cannot be used for non-float data type for field v"
+    );
 }

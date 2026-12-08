@@ -409,8 +409,8 @@ pub(crate) const KNN: &[Def] = &[
     p("meta", Kind::Meta, Upd, D::Empty),
     p("method", Kind::KnnMethod, Fixed, D::Null),
     p("model_id", Kind::NullString, Fixed, D::Null),
-    only("mode", Kind::NullString, Fixed, D::Null),
-    only("compression_level", Kind::NullString, Fixed, D::Null),
+    p("mode", Kind::KnnMode, Fixed, D::Null),
+    p("compression_level", Kind::KnnCompression, Fixed, D::Null),
     p("space_type", Kind::KnnSpace, Fixed, D::Str("undefined")),
     only("engine", Kind::NullString, Fixed, D::Str("undefined")),
 ];
