@@ -33,7 +33,6 @@ pub struct JoinPlan {
     /// Each key: the left column's position and the right field.
     keys: Vec<(usize, String)>,
     outer: bool,
-    lookup: bool,
     cap: usize,
     left_capped: bool,
     after: Option<(u64, u64)>,
@@ -167,7 +166,6 @@ pub fn plan_join(
         picks,
         keys,
         outer: join.outer,
-        lookup: join.lookup,
         cap: block,
         left_capped,
         after,
@@ -254,8 +252,7 @@ impl JoinPlan {
             let vals: Vec<&Value> = self.keys.iter().map(|(i, _)| &row[*i]).collect();
             let hits = key(&vals).and_then(|k| table.get(&k));
             let matches: &[&Value] = hits.map_or(&[], Vec::as_slice);
-            let take = if self.lookup { 1 } else { matches.len() };
-            for m in matches.iter().take(take) {
+            for m in matches {
                 out.push(self.build(row, Some(m)));
                 if out.len() >= want {
                     break 'rows;
