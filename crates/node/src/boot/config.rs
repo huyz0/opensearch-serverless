@@ -29,6 +29,7 @@ pub(super) mod snapshots;
 pub(super) mod sql;
 mod store;
 mod store_debug;
+mod tenant;
 pub(super) mod write_limit;
 
 pub use store::StoreChoice;
@@ -140,6 +141,8 @@ pub struct NodeConfig {
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
     /// The LDAP domain (`OSS_SECURITY_LDAP_*`), when a URL is set.
     pub security_ldap: Option<crate::security_ldap::LdapSettings>,
+    /// The SAML domain's node-local values: its exchange key and a metadata file.
+    pub security_saml: crate::security_setting::saml::SamlBoot,
     /// The trusted-proxy and anonymous domains (`OSS_SECURITY_PROXY_*`, `OSS_SECURITY_ANONYMOUS_AUTH`).
     pub security_front: crate::security_setting::FrontSettings,
     /// The audit log (`OSS_SECURITY_AUDIT_*`).
@@ -332,31 +335,11 @@ impl NodeConfig {
         let security = flag("OSS_SECURITY", &security_admin.is_some().to_string())?;
         let store_usage = flag("OSS_STORE_USAGE", "true")?;
         let store_usage_max_indices = bounded("OSS_STORE_USAGE_MAX_INDICES", "1000", 1, 1_000_000)?;
-        let tenant_levels = match or("OSS_TENANT_LEVELS", "observe").as_str() {
-            "off" => "off",
-            "observe" => "observe",
-            "enforce" => "enforce",
-            other => {
-                return Err(format!(
-                    "OSS_TENANT_LEVELS is [{other}], not off, observe or enforce"
-                ));
-            }
-        };
+        let (tenant_levels, tenant_default_tier) = tenant::read(&or)?;
         let tenant_budget_per_minute =
             bounded("OSS_TENANT_BUDGET_PER_MINUTE", "2000", 1, 100_000_000)?;
         let tenant_budget_small = bounded("OSS_TENANT_BUDGET_SMALL", "20", 1, 100_000_000)?;
         let tenant_budget_standard = bounded("OSS_TENANT_BUDGET_STANDARD", "200", 1, 100_000_000)?;
-        let tenant_default_tier = match or("OSS_TENANT_DEFAULT_TIER", "").as_str() {
-            "" => "",
-            "small" => "small",
-            "standard" => "standard",
-            "large" => "large",
-            other => {
-                return Err(format!(
-                    "OSS_TENANT_DEFAULT_TIER is [{other}], not small, standard or large"
-                ));
-            }
-        };
         let tenant_tick_millis = bounded("OSS_TENANT_TICK_MS", "10000", 10, 3_600_000)?;
         let write_limit = write_limit::read(&bounded)?;
         let search_slots = search_slots::read(&bounded)?;
@@ -453,6 +436,7 @@ impl NodeConfig {
             security_admin,
             security_jwt,
             security_ldap: crate::security_setting::read_ldap(&get)?,
+            security_saml: crate::security_setting::read_saml_boot(&get)?,
             security_front: crate::security_setting::read_front(&get)?,
             security_audit: crate::security_setting::read_audit(&get)?,
             security_refresh_millis,

@@ -2159,8 +2159,10 @@ dependencies = [
 name = "oss-node"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bcrypt",
  "bytes",
+ "flate2",
  "h2",
  "h3",
  "h3-quinn",
@@ -2198,6 +2200,7 @@ dependencies = [
  "oss-transport",
  "oss-types",
  "oss-writer",
+ "oss-xmldsig",
  "prost",
  "prost-reflect",
  "quinn",
@@ -2360,6 +2363,15 @@ dependencies = [
  "oss-types",
  "rustix",
  "serde_json",
+]
+
+[[package]]
+name = "oss-xmldsig"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "x509-parser",
 ]
 
 [[package]]

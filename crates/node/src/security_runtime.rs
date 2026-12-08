@@ -7,7 +7,7 @@
 //! request reads one `Arc`; nothing here touches the object store, and the
 //! register read that already runs sets it.
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use oss_types::settings::Source;
 
@@ -49,6 +49,11 @@ pub const WEBHOOK_PRIVATE: &str = "plugins.security.audit.config.webhook.allow_p
 
 /// `plugins.security.authcz.on_behalf_of.enabled`: on-behalf-of tokens are minted and accepted (default true).
 pub const OBO_ENABLED: &str = "plugins.security.authcz.on_behalf_of.enabled";
+
+/// The prefix of the SAML domain's settings (docs/adr/0146): `plugins.security.saml.idp.metadata_url`...
+pub const SAML_PREFIX: &str = "plugins.security.saml.";
+/// The most SAML settings one node holds.
+const MAX_SAML: usize = 32;
 
 /// The longest password regular expression a setting may hold.
 pub const MAX_REGEX_BYTES: usize = 1024;
@@ -98,12 +103,26 @@ pub struct Held {
     pub audit_webhook_private: bool,
     /// On-behalf-of tokens are minted and accepted.
     pub obo_enabled: bool,
+    /// The `plugins.security.saml.*` values, sorted by key, read by the SAML domain.
+    pub saml: Vec<(String, String)>,
 }
 
+/// Called with the settings each time they change.
+type Listener = Box<dyn Fn(&Held) + Send + Sync>;
+
 /// The security settings a node follows.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SecurityRuntime {
     held: RwLock<Arc<Held>>,
+    listener: OnceLock<Listener>,
+}
+
+impl std::fmt::Debug for SecurityRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecurityRuntime")
+            .field("held", &self.current())
+            .finish_non_exhaustive()
+    }
 }
 
 fn list(value: &str) -> Vec<String> {
@@ -133,6 +152,7 @@ impl Default for Held {
             audit_webhook_plain: false,
             audit_webhook_private: false,
             obo_enabled: true,
+            saml: Vec::new(),
         }
     }
 }
@@ -147,6 +167,21 @@ impl SecurityRuntime {
     /// What is in force.
     pub fn current(&self) -> Arc<Held> {
         Arc::clone(&self.held.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Calls `listener` with what is in force now and after each change, on the thread that
+    /// applied it; two changes applied on two threads may reach it in either order, so it
+    /// should read [`SecurityRuntime::current`] again. Gives `false`, and sets nothing, when a
+    /// listener is already set.
+    #[must_use]
+    pub fn on_change(&self, listener: Listener) -> bool {
+        if self.listener.set(listener).is_err() {
+            return false;
+        }
+        if let Some(listener) = self.listener.get() {
+            listener(&self.current());
+        }
+        true
     }
 
     /// Reads the settings from `held`. A password rule that is too long or
@@ -219,9 +254,25 @@ impl SecurityRuntime {
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|w| (AUDIT_WINDOW_RANGE.0..=AUDIT_WINDOW_RANGE.1).contains(w))
             .unwrap_or(DEFAULT_AUDIT_WINDOW_SECS);
-        let mut slot = self.held.write().unwrap_or_else(PoisonError::into_inner);
-        if **slot != next {
-            *slot = Arc::new(next);
+        let mut saml = held.with_prefix(SAML_PREFIX);
+        saml.sort_unstable();
+        next.saml = saml
+            .into_iter()
+            .take(MAX_SAML)
+            // ALLOC: at most MAX_SAML pairs, at each register read.
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let changed = {
+            let mut slot = self.held.write().unwrap_or_else(PoisonError::into_inner);
+            if **slot == next {
+                None
+            } else {
+                *slot = Arc::new(next);
+                Some(Arc::clone(&slot))
+            }
+        };
+        if let (Some(now), Some(listener)) = (changed, self.listener.get()) {
+            listener(&now);
         }
     }
 }
@@ -353,5 +404,30 @@ mod tests {
             &"a".repeat(MAX_REGEX_BYTES + 1),
         )]));
         assert_eq!(rt.current().password_regex, None);
+    }
+
+    // docs/specs/security-parity AC-59
+    #[test]
+    fn the_saml_settings_reach_the_listener_once_a_change() {
+        use std::sync::Mutex;
+        let rt = SecurityRuntime::new();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        assert!(rt.on_change(Box::new(move |h| log.lock().unwrap().push(h.saml.clone()))));
+        assert!(!rt.on_change(Box::new(|_| {})), "one listener");
+        let url = "plugins.security.saml.idp.metadata_url";
+        rt.apply(&source(&[(url, "https://idp/md"), (ROLES_ENABLED, "ops")]));
+        rt.apply(&source(&[(url, "https://idp/md"), (ROLES_ENABLED, "ops")]));
+        rt.apply(&source(&[]));
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            *seen,
+            vec![
+                Vec::new(),
+                vec![(url.to_owned(), "https://idp/md".to_owned())],
+                Vec::new(),
+            ],
+            "now, then each change, never an unchanged read"
+        );
     }
 }

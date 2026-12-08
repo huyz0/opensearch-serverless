@@ -28,6 +28,7 @@ mod dirs;
 mod patch;
 mod probes;
 mod reload;
+mod saml;
 mod stored;
 mod tokens;
 mod upgrade;
@@ -43,6 +44,7 @@ pub use compat::{LEGACY_WARNING, compat_routes};
 pub use dashboards::dashboards_routes;
 pub use probes::probe_routes;
 pub use reload::{CERTS_RELOAD_ACTION, reload_routes};
+pub use saml::{AUTHTOKEN, saml_routes};
 pub use tokens::token_routes;
 pub use upgrade::upgrade_routes;
 
@@ -86,6 +88,8 @@ pub struct SecurityService {
     /// The sixth set, where `securityconfig` is stored.
     stored: Option<DocSet>,
     runtime: Option<Arc<crate::security_runtime::SecurityRuntime>>,
+    /// The SAML domain: the exchange route, `authinfo`'s logout URL and the sign-in options.
+    pub(crate) saml: Option<Arc<crate::security_saml::slot::SamlSlot>>,
 }
 
 impl SecurityService {
@@ -122,6 +126,7 @@ impl SecurityService {
             ldap: None,
             stored: None,
             runtime: None,
+            saml: None,
         })
     }
 
@@ -141,7 +146,7 @@ impl SecurityService {
     }
 
     /// The refusal for a caller who is not an administrator, if it is not.
-    pub(super) fn admin_only(&self, req: &Request<'_>) -> Result<Option<Answer>, RestError> {
+    pub(crate) fn admin_only(&self, req: &Request<'_>) -> Result<Option<Answer>, RestError> {
         let Some(state) = &self.state else {
             return Ok(None);
         };
@@ -166,6 +171,13 @@ impl SecurityService {
     #[must_use]
     pub fn with_openid(mut self, rules: oss_coordinator::security::Rules, url: String) -> Self {
         self.openid = Some((rules, url));
+        self
+    }
+
+    /// Serves the SAML exchange and logout URL of `saml`.
+    #[must_use]
+    pub fn with_saml(mut self, saml: Arc<crate::security_saml::slot::SamlSlot>) -> Self {
+        self.saml = Some(saml);
         self
     }
 
@@ -467,7 +479,8 @@ pub fn all(
     router
         .mount_for("security", |router| {
             let router = routes(router, service)?;
-            let router = authinfo_route(router, state)?;
+            let router = authinfo_route(router, state, service.saml.as_ref())?;
+            let router = saml_routes(router, service)?;
             let router = config_routes(router, service, state)?;
             let router = dashboards_routes(router, service)?;
             let router = probe_routes(router, service)?;

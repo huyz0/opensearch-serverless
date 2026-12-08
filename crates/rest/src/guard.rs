@@ -164,6 +164,23 @@ impl Identity {
         })
     }
 
+    /// A user a token vouched for, holding `backend_roles`, with the claims stock exposes as
+    /// attributes (`attr.jwt.<claim>`).
+    pub fn token_with(
+        name: Arc<str>,
+        backend_roles: Vec<String>,
+        attributes: Vec<(Box<str>, Box<str>)>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            name,
+            token_roles: Some(backend_roles.into()),
+            attributes: attributes.into(),
+            permissions: None,
+            forwarded_for: None,
+            delegated: false,
+        })
+    }
+
     /// A user a trusted proxy vouched for: its backend roles, its attributes (named as stock
     /// names them, `attr.proxy.<name>`) and the client address the proxy forwarded:
     /// `None` when it forwarded none, `Some(None)` when what it forwarded did not parse.
@@ -297,7 +314,7 @@ pub struct Denial {
     /// The body.
     pub body: String,
     /// A `WWW-Authenticate` challenge to send with it.
-    pub challenge: Option<&'static str>,
+    pub challenge: Option<std::borrow::Cow<'static, str>>,
 }
 
 /// What a guard decides.
