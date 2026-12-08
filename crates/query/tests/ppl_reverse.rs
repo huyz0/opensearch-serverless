@@ -106,4 +106,12 @@ fn where_after_stats_is_one_comparison_of_an_aggregate() {
         let err = body(q).map(|_| ()).unwrap_err();
         assert_eq!(err.status(), 400, "{q}");
     }
+    let and = body("source=t | stats count() as c by city | where c > 1 and c < 5").unwrap_err();
+    assert!(
+        and.details().contains("one comparison"),
+        "{}",
+        and.details()
+    );
+    let ok = body("source=t | stats count() as c by city | where c > 1 | sort c");
+    assert!(ok.is_ok());
 }

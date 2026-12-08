@@ -84,7 +84,7 @@ impl Parser {
         };
         let op = self.cmp_op()?;
         let lit = self.literal()?;
-        if matches!(lit, Lit::Null) || self.at < self.tokens.len() && !self.is_sym("|") {
+        if matches!(lit, Lit::Null) || self.peek().is_some() && !self.is_sym("|") {
             return Err(Error::unsupported(
                 "a where after stats takes one comparison of an aggregate with a value",
             ));
