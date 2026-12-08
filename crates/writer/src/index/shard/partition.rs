@@ -58,7 +58,12 @@ impl Shard<'_> {
     /// Names the partition of the document about to be written, flushing
     /// the buffer when it holds another; `source` is `None` for a write with
     /// no document (a delete's tombstone), which takes the default partition.
-    pub(super) fn enter_partition(&mut self, source: Option<&[u8]>) -> Result<(), Refused> {
+    /// `bounded` is false for a replayed write, which `max_partitions` never refuses.
+    pub(super) fn enter_partition(
+        &mut self,
+        source: Option<&[u8]>,
+        bounded: bool,
+    ) -> Result<(), Refused> {
         if !self.context_aware {
             return Ok(());
         }
@@ -70,7 +75,8 @@ impl Shard<'_> {
         if let Some(p) = &partition
             && !self.partitions.contains(p)
         {
-            if self.partitions.len() >= self.max_partitions {
+            // A replayed write was accepted once: its partition is never refused.
+            if bounded && self.partitions.len() >= self.max_partitions {
                 // ALLOC: error path; one message.
                 return Err(Refused::Mapping(MappingError::of_kind(
                     "circuit_breaking_exception",

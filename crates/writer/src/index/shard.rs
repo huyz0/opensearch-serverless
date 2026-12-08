@@ -397,7 +397,7 @@ impl<'d> Shard<'d> {
                 "no document read",
             )));
         }
-        self.enter_partition(Some(source))?;
+        self.enter_partition(Some(source), true)?;
         self.write_block(&key, soft.is_some(), trusted, docs, vectors)?;
         self.next_seq_no();
         let current = Current {
@@ -445,7 +445,7 @@ impl<'d> Shard<'d> {
             .map_err(Refused::Mapping)?;
         // ALLOC: one tombstone a delete.
         let docs = vec![tombstone];
-        self.enter_partition(None)?;
+        self.enter_partition(None, true)?;
         if p.not_found_or_deleted {
             self.writer.add_explicit_documents(docs)
         } else {

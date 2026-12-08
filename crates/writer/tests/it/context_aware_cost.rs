@@ -65,3 +65,69 @@ fn the_cost_of_partitioning_a_write() {
     run("on, 8 partitions in runs of 100", true, 8);
     run("off (again)", false, 1);
 }
+
+/// The process's peak resident memory in KiB, from `/proc/self/status`.
+fn peak_kib() -> u64 {
+    use std::io::{BufRead, BufReader};
+    let Ok(file) = std::fs::File::open("/proc/self/status") else {
+        return 0;
+    };
+    BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|l| l.strip_prefix("VmHWM:").map(str::to_owned))
+        .and_then(|v| v.split_whitespace().next().and_then(|n| n.parse().ok()))
+        .unwrap_or(0)
+}
+
+fn memory(aware: bool, partitions: usize) {
+    let dir = ByteBuffersDirectory::new();
+    let mut w = IndexWriter::open(&dir, Vec::new(), "Lucene104", VERSION).expect("writer");
+    w.enable_explicit_documents().expect("explicit");
+    let mapping = Mapping::parse(
+        br#"{"properties":{"tenant":{"type":"keyword"},"msg":{"type":"text"},"n":{"type":"integer"}}}"#,
+    )
+    .expect("mapping");
+    let s = Shard::new(&dir, w, mapping, 1, Box::new(|| 0)).expect("shard");
+    let mut s = if aware {
+        s.with_context_aware(Some("tenant"), 128)
+    } else {
+        s
+    };
+    let base = peak_kib();
+    for i in 0..60_000usize {
+        let tenant = i % partitions;
+        let source =
+            format!(r#"{{"tenant":"t{tenant}","msg":"event number {i} of the run","n":{i}}}"#);
+        s.index(
+            &format!("d{i}"),
+            source.as_bytes(),
+            false,
+            &Expect::default(),
+        )
+        .expect("indexed");
+    }
+    println!(
+        "aware={aware} partitions={partitions}: peak {} KiB, {} KiB over the start",
+        peak_kib(),
+        peak_kib().saturating_sub(base)
+    );
+}
+
+#[test]
+#[ignore = "a measurement, run by hand in its own process"]
+fn memory_off() {
+    memory(false, 1);
+}
+
+#[test]
+#[ignore = "a measurement, run by hand in its own process"]
+fn memory_on_one_partition() {
+    memory(true, 1);
+}
+
+#[test]
+#[ignore = "a measurement, run by hand in its own process"]
+fn memory_on_sixteen_interleaved_partitions() {
+    memory(true, 16);
+}

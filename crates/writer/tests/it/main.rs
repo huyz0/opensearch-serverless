@@ -23,6 +23,7 @@ mod commit_checkpoint;
 mod common;
 mod context_aware;
 mod context_aware_cost;
+mod context_aware_puts;
 mod document_fixtures;
 mod fast_trusted;
 mod indexing_memory;

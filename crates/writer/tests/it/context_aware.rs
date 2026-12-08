@@ -7,6 +7,7 @@ use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::{self, LuceneVersion};
 use lucene_index::segment_infos;
 use lucene_store::{ByteBuffersDirectory, Directory};
+use oss_format::WalRecord;
 use oss_writer::index::{Expect, Shard};
 use oss_writer::mapping::Mapping;
 
@@ -185,4 +186,25 @@ fn a_partition_past_the_bound_is_refused_until_the_next_refresh() {
     write(&mut s, "d3", "c");
     s.refresh().expect("refresh");
     assert_eq!(live(&dir), 4);
+}
+
+// A replayed write was accepted once: the bound never refuses it.
+#[test]
+fn replay_takes_more_partitions_than_the_bound_without_a_refresh() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir, Some("tenant")).with_context_aware(Some("tenant"), 2);
+    for (seq, t) in ["a", "b", "c"].into_iter().enumerate() {
+        let seq = i64::try_from(seq).expect("small");
+        let record = WalRecord::index(
+            format!("d{seq}"),
+            format!(r#"{{"tenant":"{t}","n":1}}"#),
+            seq,
+            1,
+            1,
+        );
+        s.replay(&record).expect("replays");
+    }
+    s.refresh().expect("refresh");
+    assert_eq!(buckets(&dir).len(), 3);
+    assert_eq!(live(&dir), 3);
 }
