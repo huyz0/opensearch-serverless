@@ -60,6 +60,11 @@
 - AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`, `events_waiting_when_a_window_opens_all_go_in_that_window`
 - AC-43: `a_failed_login_flood_is_capped_and_cannot_crowd_out_other_events`
 - AC-44: `the_webhook_posts_one_array_a_window_and_never_reaches_a_private_address_unasked`
+- AC-6.1: `algorithm_regex_and_wildcard_masked_entries_grant_and_are_carried_whole`, `include_lists_mixed_lists_and_masked_fields_grant_nothing`
+- AC-6.2: `a_masked_entry_is_read_by_its_field_part`, `a_wildcard_masked_field_names_what_it_could_match`
+- AC-6.3: `an_algorithm_a_regex_and_a_wildcard_mask_as_stock_entries_say`, `a_named_algorithm_hashes_the_salt_then_the_value`, `a_regex_entry_replaces_matches_in_the_text_and_leaves_the_rest`, `a_wildcard_field_name_masks_every_path_it_matches`, `an_entry_that_cannot_be_compiled_masks_by_the_default_digest_never_raw`, `the_first_entry_for_a_path_wins`
+- AC-6.4: `a_plain_name_is_the_default_digest`, `algorithms_ignore_case_and_dashes`, `a_regex_entry_splits_at_the_last_closing_marker`, `malformed_and_oversized_entries_are_refused`
+- AC-6.5: `a_regex_that_finds_nothing_never_exposes_a_value_a_later_digest_masks`, `more_masked_entries_than_the_bound_grant_nothing`, `a_wildcard_in_the_middle_of_a_masked_field_still_names_its_parents`
 - AC-45: `an_on_behalf_of_token_acts_as_the_user_with_the_roles_it_was_minted_with`
 - AC-46: `a_token_signed_with_another_key_or_altered_is_refused_and_a_previous_key_still_works`
 - AC-47: `a_token_cannot_mint_a_token_and_the_static_administrator_has_nothing_to_delegate`

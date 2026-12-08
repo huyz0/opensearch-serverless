@@ -88,3 +88,96 @@ fn hidden_wins_over_masked() {
         .expect("writes");
     assert_eq!(String::from_utf8(out).expect("utf8"), r#"{"o":1}"#);
 }
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn a_named_algorithm_hashes_the_salt_then_the_value() {
+    use sha2::{Digest as _, Sha256, Sha512};
+    let want256 = hex(&Sha256::digest(b"sabc"));
+    let want512 = hex(&Sha512::digest(b"sabc"));
+    assert_eq!(
+        masked(
+            r#"{"a":"abc","b":"abc"}"#,
+            &["a::SHA-256", "b::SHA-512"],
+            "s"
+        ),
+        format!(r#"{{"a":"{want256}","b":"{want512}"}}"#)
+    );
+}
+
+#[test]
+fn a_regex_entry_replaces_matches_in_the_text_and_leaves_the_rest() {
+    assert_eq!(
+        masked(
+            r#"{"card":"1234-5678-9012-3456","n":"x"}"#,
+            &[r"card::/\d{4}-\d{4}-\d{4}-(\d{4})/::XXXX-XXXX-XXXX-$1"],
+            "s"
+        ),
+        r#"{"card":"XXXX-XXXX-XXXX-3456","n":"x"}"#
+    );
+    // A number is matched by its text; every array element is rewritten.
+    assert_eq!(
+        masked(r#"{"v":[12,"a1"]}"#, &[r"v::/\d/::#"], ""),
+        "{\"v\":[\"##\",\"a#\"]}"
+    );
+}
+
+#[test]
+fn a_wildcard_field_name_masks_every_path_it_matches() {
+    let h = |v: &str| digest("", v);
+    assert_eq!(
+        masked(r#"{"pii":{"ssn":"1","dob":"2"},"ok":"3"}"#, &["pii.*"], ""),
+        format!(
+            r#"{{"pii":{{"dob":"{}","ssn":"{}"}},"ok":"3"}}"#,
+            h("2"),
+            h("1")
+        )
+    );
+    assert_eq!(
+        masked(r#"{"a1":"x","a22":"y"}"#, &["a?"], ""),
+        format!(r#"{{"a1":"{}","a22":"y"}}"#, h("x"))
+    );
+}
+
+#[test]
+fn an_entry_that_cannot_be_compiled_masks_by_the_default_digest_never_raw() {
+    // A regex the engine refuses (a back-reference) must not show the value.
+    let out = masked(r#"{"a":"x"}"#, &[r"a::/(x)\1/::y"], "");
+    assert_eq!(out, format!(r#"{{"a":"{}"}}"#, digest("", "x")));
+}
+
+#[test]
+fn the_first_entry_for_a_path_wins() {
+    let h = hex(&<sha2::Sha256 as sha2::Digest>::digest(b"x"));
+    assert_eq!(
+        masked(r#"{"a":"x"}"#, &["a::SHA-256", "a"], ""),
+        format!(r#"{{"a":"{h}"}}"#)
+    );
+}
+
+#[test]
+fn a_regex_that_finds_nothing_never_exposes_a_value_a_later_digest_masks() {
+    let h = digest("", "abc");
+    assert_eq!(
+        masked(
+            r#"{"pii":{"ssn":"abc"}}"#,
+            &[r"pii.*::/\d/::x", "pii.ssn"],
+            ""
+        ),
+        format!(r#"{{"pii":{{"ssn":"{}"}}}}"#, digest("", "abc"))
+    );
+    // The regex rewrites first when it matches, then the digest masks the result.
+    let want = digest("", "ab#");
+    assert_eq!(
+        masked(
+            r#"{"pii":{"ssn":"ab1"}}"#,
+            &[r"pii.*::/\d/::#", "pii.ssn"],
+            ""
+        ),
+        format!(r#"{{"pii":{{"ssn":"{want}"}}}}"#)
+    );
+    assert_ne!(h, want);
+}
