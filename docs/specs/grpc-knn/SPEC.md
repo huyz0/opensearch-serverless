@@ -7,6 +7,11 @@ stock `KnnQuery` translation. Keep the vendored schema pin unchanged. Forward
 through the existing REST loopback, authorization, coordinator and common k-NN
 parser. Do not add an ANN implementation or mapping semantics.
 
+Credentials and tenant metadata use the bounded HTTP header translator. Verified
+peer/certificate identity and the gRPC transport use the existing authenticated
+connection preface (ADR 0140), never client-supplied identity headers. A vouched
+call without its scoped client fails closed before opening an upstream connection.
+
 Supported fields are `field`, `vector`, `k`, `min_score`, `max_distance`,
 `filter` using the frontend's covered query types, `boost`, `rescore` (boolean
 or context with `oversample_factor`) and `expand_nested_docs`. Preserve optional

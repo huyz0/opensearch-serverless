@@ -175,6 +175,10 @@ mod tests {
         headers.insert("securitytenant", http::HeaderValue::from_static("private"));
         headers.insert("x-oss-client-dn", http::HeaderValue::from_static("forged"));
         headers.insert(
+            "x-oss-client-addr",
+            http::HeaderValue::from_static("10.0.0.1:1"),
+        );
+        headers.insert(
             "x-oss-client-secret",
             http::HeaderValue::from_static("forged-secret"),
         );
@@ -253,6 +257,104 @@ mod tests {
             .code,
             super::super::status::INVALID_ARGUMENT
         );
+    }
+
+    #[tokio::test]
+    async fn a_vouched_call_keeps_its_client_preface_and_http_credentials() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+        let mut config = EdgeConfig::new(listener.local_addr().expect("addr"), 16);
+        config.trusted_secret = Some(crate::config::Secret::new("process-secret"));
+        let shared = Shared {
+            config,
+            streams: Arc::new(Semaphore::new(1)),
+            connections: Arc::new(Semaphore::new(1)),
+        };
+        let client = Arc::new(Client {
+            peer: "203.0.113.7:4242".parse().expect("peer"),
+            subject: Some(Arc::from("CN=alice,O=Example")),
+            dn: true,
+        });
+        let expected = preface::encode(&client, Transport::Grpc, "process-secret").expect("fits");
+        let seen = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accepts");
+            let mut prefix = vec![0; expected.len()];
+            socket.read_exact(&mut prefix).await.expect("preface");
+            assert_eq!(prefix, expected);
+            let mut head = Vec::new();
+            loop {
+                let mut piece = [0; 4096];
+                let n = socket.read(&mut piece).await.expect("request");
+                assert_ne!(n, 0, "request ended early");
+                head.extend_from_slice(&piece[..n]);
+                assert!(head.len() <= 4096, "test request bound");
+                if let Some(end) = head.windows(4).position(|p| p == b"\r\n\r\n")
+                    && head.len() >= end + 6
+                {
+                    break;
+                }
+            }
+            socket
+                .write_all(&answer("200 OK", "{}"))
+                .await
+                .expect("answer");
+            String::from_utf8(head).expect("ASCII")
+        });
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            http::HeaderValue::from_static("Basic dTpw"),
+        );
+        headers.insert("securitytenant", http::HeaderValue::from_static("private"));
+        for name in [
+            "x-oss-client-dn",
+            "x-oss-client-secret",
+            "x-oss-client-addr",
+        ] {
+            headers.insert(name, http::HeaderValue::from_static("forged"));
+        }
+        let context = Context {
+            shared: &shared,
+            headers: &headers,
+        };
+        let got = CLIENT
+            .scope(client, unary(&context, "POST", "/docs/_search", b"{}"))
+            .await
+            .expect("call");
+        assert_eq!(got.status, 200);
+        let head = seen.await.expect("upstream");
+        assert!(
+            head.starts_with("POST /docs/_search HTTP/1.1\r\n"),
+            "{head}"
+        );
+        assert!(head.contains("authorization: Basic dTpw\r\n"), "{head}");
+        assert!(head.contains("securitytenant: private\r\n"), "{head}");
+        assert!(
+            !head.contains("x-oss-client-") && !head.contains("forged"),
+            "{head}"
+        );
+        assert!(head.ends_with("\r\n\r\n{}"), "{head}");
+    }
+
+    #[tokio::test]
+    async fn a_vouched_call_without_its_client_scope_fails_closed() {
+        let (mut shared, seen) = stub(answer("200 OK", "{}")).await;
+        shared.config.trusted_secret = Some(crate::config::Secret::new("process-secret"));
+        let headers = HeaderMap::new();
+        let status = unary(
+            &Context {
+                shared: &shared,
+                headers: &headers,
+            },
+            "POST",
+            "/docs/_search",
+            b"{}",
+        )
+        .await
+        .err()
+        .expect("missing client refused");
+        assert_eq!(status.code, INTERNAL);
+        assert!(!seen.is_finished(), "unvouched request reached upstream");
+        seen.abort();
     }
 
     #[tokio::test]
