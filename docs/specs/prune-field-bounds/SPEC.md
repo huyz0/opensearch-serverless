@@ -8,7 +8,7 @@
 
 1. **Manifest key `field_bounds`** (new top-level key beside `digest`; the Java skips unknown top-level keys, `CommitManifest.parse` `default -> skipChildren`, so Java readers and writers are untouched, and a Java republish simply drops it).
    - `keywords`: per `keyword` mapped field that is indexed, `{"min": s, "max": s}`: the smallest and largest term of any segment's terms dictionary for it (`FieldTerms::min_term`/`max_term`, already parsed at open: no extra read). Only a bound that is valid UTF-8 and at most `MAX_BOUND_BYTES` (32) long is written; a field with a longer or non-UTF-8 bound is left out (a "maybe"). A field missing from some segments is covered by the union over the segments that hold it.
-   - `absent`: the mapped, indexed leaf fields (any type) that no segment of the commit holds in any structure (no terms, points, doc values, norms or vectors in any segment's field infos). At most `MAX_ABSENT` (256) names, sorted.
+   - `absent`: the mapped, indexed leaf fields (any type) that no segment of the commit holds in any structure (no terms, points, doc values, norms or vectors in any segment's field infos). At most `MAX_ABSENT` (64) names, sorted.
    - A whole `field_bounds` object is capped at `MAX_FIELD_BOUNDS_BYTES` (2 KiB); fields past it are left out, never truncated.
 2. **Judge** (`oss-reader::prune_judge`), on the lowered query, only on `MUST`/`FILTER` paths as today. Lowered shapes (checked against the code): keyword `term` is `ConstantScore(Term)` (already carried); `terms` is a bare `Clause::TermInSet`; `prefix` a bare `Clause::Prefix`; a keyword range is `Extended(MultiTerm(TermRange))` and is unwrapped; `exists` is `ConstantScore(Exists)` for a field with doc values or a text field, and `ConstantScore(Term("_field_names", name))` for an indexed-only keyword. New arms:
    - `Term`, `TermInSet` (every term), `Prefix`, and the `TermRange` inside `MultiTerm`, on a field with `keywords` bounds: excluded when every term it can match is below `min` or above `max` (byte order). A prefix `p` excludes only when `p > max` bytewise and `max` does not start with `p`, or when `min > p` and `min` does not start with `p`; a prefix of `min` never excludes.
@@ -28,7 +28,7 @@
 
 ## S3 request budget
 
-GET, PUT, LIST, HEAD: no new request of any kind. The register carries up to 4 KiB more (2 KiB at most, measured in VERIFIED), read where it was already read. Saved: each pruned cold shard avoids its commit's opening reads, its commit and opening reads (a pruned shard still pays one head GET, the descriptor stays shared). Idle: 0. CPU: at publish, one pass over segments x fields of already-parsed metadata; at judge, one byte comparison per bounded clause and a sorted-list lookup per absent check.
+GET, PUT, LIST, HEAD: no new request of any kind. The register carries up to 2 KiB more (2 KiB at most, measured in VERIFIED; how often the register is read per index was not measured), read where it was already read. Saved: each pruned cold shard avoids its commit's opening reads, its commit and opening reads (a pruned shard still pays one head GET, the descriptor stays shared). Idle: 0. CPU: at publish, one pass over segments x fields of already-parsed metadata; at judge, one byte comparison per bounded clause and a sorted-list lookup per absent check.
 
 ## Memory
 
