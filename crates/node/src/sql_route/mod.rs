@@ -12,6 +12,7 @@ mod guard;
 mod handle;
 mod lister;
 mod mount;
+mod multi;
 mod names;
 mod routes;
 mod settings;

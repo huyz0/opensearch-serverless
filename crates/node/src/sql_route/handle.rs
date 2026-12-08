@@ -400,7 +400,12 @@ impl SqlService {
             return resp.send(403, JSON, body.as_bytes());
         }
         let first = names.first().map_or("", String::as_str);
-        let mapping = match self.mapping_of(first) {
+        let mapping = if names.len() > 1 && sel.is_sql() {
+            self.merged_mapping(&names)
+        } else {
+            self.mapping_of(first)
+        };
+        let mapping = match mapping {
             Ok(m) => m,
             Err(f) => return failure(resp, f),
         };
