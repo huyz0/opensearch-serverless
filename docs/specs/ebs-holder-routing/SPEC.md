@@ -1,0 +1,80 @@
+# Holder routing and peer read-through
+
+Status: decided 2026-12-08 after two design reviews and a tie-break (first slice, and the shard lookup).
+
+## Problem
+
+Plan item 3 (/mnt/project-files/design/ebs-plan.md): "Searches go to nodes that hold a confirmed copy. A search node without the shard reads through from a peer." In hybrid mode S3 holds every commit, so a cold searcher is correct today, only slower: every foreground miss is an S3 GET while its background copier fills local disk (peer-first since docs/specs/ebs-peer-reads slice 1). In EBS-only mode (opt-in, still answering 501, docs/specs/ebs-opt-in) there is no S3 copy, so a searcher that holds nothing cannot serve at all. This item is the read side EBS-only needs, and a latency win for cold searchers in hybrid.
+
+## Today
+
+- A Rust node runs every shard of a search it receives itself. There is no Rust-to-Rust per-shard search routing. `internal:serverless/search/shard` answers a Java coordinator's last-resort ask for a shard the node owns, with a limited query and aggregation set (crates/transport/src/actions/search_shard, about 3,300 lines, behind `OSS_SEARCH_SHARD_ACTION`). Which node gets a search is the client's or load balancer's choice.
+- A search node's store is `LocalFirst` over S3 (crates/blob/src/copy/local_first.rs): a range inside an extent held on local disk is read from disk, anything else from S3. `HedgedGets` (crates/blob/src/hedge_get.rs) can re-send a slow ranged S3 GET of at most 1 MiB.
+- An open calls `LocalCopies::opened(shard, files)`, which queues the commit's extents for the background copier. The copier asks same-zone peers first (`PeerReads`: candidates from `oss_cluster::copies::peer_candidates`, the gate's own pick plus the next 2, a 300 ms deadline, a negative cache by peer and shard), then S3. Peer bytes are footer-checked (docs/specs/ebs-extent-checksums).
+- A peer serves only ranges inside extents it holds (`BlobReadHandler` on its own lane, `serverless.copies.peer_reads.workers`/`.queue`); a part-held range answers NotFound.
+- Holders are picked by the writer's gate from a rendezvous ranking over live search leases. In hybrid with the default rule (2 copies, S3 counted as one), one holder per shard, often in another zone than a given searcher.
+
+## Costs that decide the design
+
+- Same-AZ traffic between instances is free; cross-AZ costs about $0.02/GB billed. One 8 MiB part across zones costs about 400 S3 GETs. So in hybrid mode a peer read only pays within a zone; in EBS-only mode any zone, since there is nothing else.
+- No new state-store or S3 request to find holders (METADATA COST GUARD): a searcher finds candidates from what it holds (leases, the descriptor it caches, the shard's owner).
+- A foreground miss is on the user's latency path; a peer that does not answer must cost at most a short delay before S3 (hybrid).
+
+## Questions and options
+
+**H1. What "searches go to holders" means.**
+- (a) Shard-level fan-out: a node receiving a search sends each shard's query phase to a node holding it (a holder, or the writer) over a full shard-search action, and reduces the answers, as stock does. Needs every query, aggregation, sort, highlight, scroll and PIT feature on the wire, a fetch phase, and new request budgets; today's action covers a subset for the Java shell.
+- (b) Bring the bytes to the searcher: the node receiving the search still runs it, and a foreground miss reads from a same-zone holder before S3 (peer read-through), on top of the copier's peer-first copies. In EBS-only mode, holders in any zone, and no S3.
+- (c) Steer the client: answer which nodes hold which shards (for example in `_cat/shards` or a search-preference hint), so a load balancer can send an index's searches to its holders. No data-path change; depends on clients.
+- (d) A mix: (b) now, (c) as a small add, (a) only once EBS-only is accepted and measured to need it.
+
+**H2. How a foreground miss finds its shard and peers** (for (b)). `LocalFirst` sees a blob key and a range, not a shard.
+- (a) The copier's queue knows it: every extent an open queued is in a batch that names its shard. A miss looks the key and range up among queued and in-flight extents (a map key to batch, kept while queued), and asks that shard's candidates. Extents not queued (evicted after copy, or never opened through `opened`) go to S3.
+- (b) A key-to-shards map in `Named` for every open shard: covers evicted extents too, costs memory per extent and a lock per miss.
+- (c) The search passes its shard down to the store (a scoped context at open/search time): exact, but threads a shard through store APIs shared with the writer and the Java-format readers.
+
+**H3. Waiting on a peer in the foreground.**
+- (a) Hedge: ask the peer first, send the S3 GET after a short delay (the `HedgedGets` delay, or a fixed 20-50 ms) if the peer has not answered; first answer wins. In EBS-only, no hedge, and a longer deadline.
+- (b) Peer only up to its deadline (300 ms today), then S3.
+- (c) S3 first, peer as the hedge: saves no GETs, only tail latency.
+
+**H4. Range shape.** A foreground read is usually a small range (a page). The peer action reads at most 1 MiB a call.
+- (a) Read exactly the range asked from the peer.
+- (b) Read the whole extent from the peer into local disk (as the copier would), serving the range from it: one peer call fills the cache, but the first read waits for more bytes.
+
+**H5. Switch and default.** `serverless.copies.peer_reads` gains `read_through` (implies `copies`), dynamic, default stays `off` until a cold-search p99 measurement (emulator, provisional) shows a win without a regression elsewhere. Or a separate setting.
+
+**H6. Zones.** As docs/specs/ebs-peer-reads Q3: hybrid reads only from holders whose lease zone equals the searcher's (both known); EBS-only any zone. Open: whether EBS-only prefers same-zone holders first (yes seems obvious) and how it orders the rest.
+
+## Out of scope
+
+EBS-only's refusal path when no holder answers (part of lifting the 501), the quorum log (item 4), refresh lag (item 5), and the writer's own opens.
+
+## Decision
+
+- **H1: (b) now** (both reviews). The node receiving a search still runs it; a foreground miss reads from a peer before S3. Shard fan-out (a) waits until EBS-only is accepted and measured to need it: there it ships results instead of bytes across zones. A holder hint (c) is optional, later, from the same candidate function with no request.
+- **H2: the shard comes from the blob key** (tie-break). `Whole` and `Packed` keys are `{base}segments/{index}#{uuid}#{shard}/...` (crates/format/src/keys.rs), so the miss path parses the index, uuid and shard with no state and no lock. Node-pack keys (`{base}packs/{node}/...`) name no shard: in slice 1 they go to S3 and are counted. If the count matters, a shard tag in `Named`'s refs is looked up with `try_lock` only (contention goes to S3). Never block on `Named`: its lock is held across file deletes, `make_room`, let-go and fsyncs (both reviews' concern, confirmed by the tie-break).
+- **H3: sequential** (both reviews): peer first with a short foreground deadline (25 ms, a constant until measured), then S3 once through the existing `HedgedGets` (never stacked hedges, never more S3 GETs than today). A fast NotFound, busy or unavailable goes to S3 at once. The copier's negative cache (`PeerReads` misses) is shared; a foreground timeout notes the peer slow. Its own timed peer, not the copier's 300 ms one.
+- **H4: (a), the exact range** (both reviews), at most 1 MiB (one peer call) and inside one extent; `ByteRange::Full` never goes to a peer. Fall back to S3 only before the first byte reaches the sink. Foreground bytes never enter `Extents` or local disk: the copier fills it. Ranged peer bytes carry no footer check: the same trust as reading local disk, since a holder's extents were checked when copied (revisit before EBS-only depends on it).
+- **H5:** `serverless.copies.peer_reads` gains `read_through`, which implies `copies` (the `FleetPeers` check for exactly `copies` must accept it). Dynamic, read per miss, default `off`.
+- **H6:** hybrid reads only from peers whose zone equals the searcher's (both known). EBS-only, when built: same zone first, then the rest in ranking order, more peers, no S3 leg, a longer deadline.
+- **First slice (tie-break, with both reviews' guards):** build read-through behind the switch, and run the same lookup with the switch off as a shadow: count the foreground misses a same-zone candidate not in the negative cache would have been asked for, with no peer call. Report the copier's existing peer stats beside it. A second slice measures cold-search p99, S3 GETs and holder-lane busy answers on the emulator (provisional) before any default.
+
+## Slices
+
+- **1, read-through:** a `PeerFirst` store in crates/node as `LocalFirst`'s remote (`LocalFirst(local, PeerFirst(HedgedGets(S3)))`), key parsing, the shared misses, the deadline, the shadow counter, the setting value, stats.
+- **2, measure:** emulator cold-search p99, GETs per cold search, hit and miss reasons, lane busy rate. Default decided from these.
+- **3 (optional):** the holder hint. **4:** EBS-only ordering, with lifting the 501.
+
+## Acceptance criteria (slice 1)
+
+- AC-1: With the setting `off` or `copies`, no foreground peer call, and every existing request-count test passes unchanged; the shadow counter counts the misses a same-zone candidate would have been asked for.
+- AC-2: With `read_through`, a same-zone peer holding the extent and the extent not local, a ranged GET of at most 1 MiB inside it makes 0 S3 GETs and 1 peer call, with the same bytes.
+- AC-3: A peer NotFound costs exactly 1 S3 GET, sent without waiting for the deadline; a second miss of that shard within the cooldown asks no peer.
+- AC-4: A hung peer delays the miss by at most the deadline plus slack, then exactly 1 S3 GET; later misses skip that peer.
+- AC-5: No peer call for a whole GET, a range over 1 MiB, a node-pack key, another zone, or a zoneless lease on either side.
+- AC-6: With `read_through`, the copier still copies peer-first.
+- AC-7: The miss path never takes `Named`'s lock (a test holds it and a miss still completes).
+- AC-8: Node stats show foreground asks, hits, bytes, S3 GETs avoided, misses by reason, the shadow count, and node-pack misses.
+- AC-9: Switching back to `off` stops peer calls at the next miss.
+
