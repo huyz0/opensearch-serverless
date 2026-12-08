@@ -85,6 +85,14 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             crate::page_cache_setting::DEMAND_PAGING.setting(),
         ),
         (
+            "OSS_PAGE_CACHE_MAX_INFLIGHT_BYTES",
+            crate::page_cache_setting::MAX_INFLIGHT_BYTES.setting(),
+        ),
+        (
+            "OSS_DISK_HNSW_SPILL_BYTES",
+            crate::page_cache_setting::DISK_HNSW_SPILL_BYTES.setting(),
+        ),
+        (
             "OSS_SYSTEM_INDEX_PATTERNS",
             crate::security_setting::SYSTEM_INDICES.setting(),
         ),

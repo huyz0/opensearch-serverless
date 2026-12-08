@@ -10,10 +10,14 @@ use crate::{Error, Plan};
 pub enum Format {
     /// The default: `schema`, `datarows`, `total`, `size`, `status`.
     Jdbc,
-    /// Comma separated, with a header row.
+    /// Comma separated, with a header row; a cell that starts like a formula gets a quote.
     Csv,
-    /// Pipe separated, no header, no quoting.
+    /// Comma separated as `Csv`, a formula-like cell left as it is (`sanitize=false`).
+    CsvUnsanitized,
+    /// Pipe separated, with a header row; a cell holding a pipe or a quote is quoted.
     Raw,
+    /// PPL only: `data` by column, `metadata.fields`, `size`, `status`.
+    Viz,
 }
 
 pub(crate) fn dig<'a>(src: &'a Value, path: &str) -> Option<&'a Value> {
@@ -166,29 +170,72 @@ pub fn write(
                 .collect();
             jdbc(&mut out, schema, rows, !plan.ppl)?;
         }
-        Format::Csv => {
+        Format::Viz => viz(&mut out, plan, rows)?,
+        Format::Csv | Format::CsvUnsanitized | Format::Raw => {
+            let (sep, sanitize) = match format {
+                Format::Csv => (',', true),
+                Format::CsvUnsanitized => (',', false),
+                _ => ('|', false),
+            };
             let header: Vec<String> = plan
                 .columns()
                 .iter()
-                .map(|c| csv_cell(&Value::String(c.alias().unwrap_or(c.name()).to_owned())))
+                .map(|c| {
+                    let name = Value::String(c.alias().unwrap_or(c.name()).to_owned());
+                    cell(&name, sep, sanitize)
+                })
                 .collect();
-            out.push(&header.join(","))?;
+            out.push(&header.join(&sep.to_string()))?;
             out.push("\n")?;
             for r in rows {
-                let cells: Vec<String> = r.iter().map(csv_cell).collect();
-                out.push(&cells.join(","))?;
-                out.push("\n")?;
-            }
-        }
-        Format::Raw => {
-            for r in rows {
-                let cells: Vec<String> = r.iter().map(plain).collect();
-                out.push(&cells.join("|"))?;
+                let cells: Vec<String> = r.iter().map(|v| cell(v, sep, sanitize)).collect();
+                out.push(&cells.join(&sep.to_string()))?;
                 out.push("\n")?;
             }
         }
     }
     Ok(out.finish())
+}
+
+/// The mapping type name a `viz` field carries: the PPL names turned back (text reads as keyword).
+fn viz_type(ty: &str) -> &str {
+    match ty {
+        "string" => "keyword",
+        "int" => "integer",
+        "bigint" => "long",
+        "smallint" => "short",
+        "tinyint" => "byte",
+        "struct" => "object",
+        other => other,
+    }
+}
+
+/// The `viz` form: each column's values as one array, the columns in order.
+fn viz(out: &mut Out, plan: &Plan, rows: &[Vec<Value>]) -> Result<(), Error> {
+    out.push("{\"data\":{")?;
+    for (i, c) in plan.columns().iter().enumerate() {
+        if i > 0 {
+            out.push(",")?;
+        }
+        out.push(&Value::String(c.alias().unwrap_or(c.name()).to_owned()).to_string())?;
+        out.push(":[")?;
+        for (n, r) in rows.iter().enumerate() {
+            if n > 0 {
+                out.push(",")?;
+            }
+            out.push(&r.get(i).unwrap_or(&Value::Null).to_string())?;
+        }
+        out.push("]")?;
+    }
+    out.push("},\"metadata\":{\"fields\":[")?;
+    for (i, c) in plan.columns().iter().enumerate() {
+        if i > 0 {
+            out.push(",")?;
+        }
+        let field = json!({"name": c.alias().unwrap_or(c.name()), "type": viz_type(c.sql_type())});
+        out.push(&field.to_string())?;
+    }
+    out.push(&format!("]}},\"size\":{},\"status\":200}}", rows.len()))
 }
 
 /// The `jdbc` form of `schema` and `rows`, written row by row against the bound.
@@ -214,22 +261,44 @@ pub(crate) fn jdbc(
     ))
 }
 
+/// A value the way the plugin prints it in a text format: a map or a list as Java prints it.
 fn plain(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
+        Value::Array(a) => {
+            // ALLOC: the text of one cell, bounded by the row it came from.
+            let parts: Vec<String> = a.iter().map(nested).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        Value::Object(m) => {
+            let parts: Vec<String> = m
+                .iter()
+                .map(|(k, v)| format!("{k}={}", nested(v)))
+                .collect();
+            format!("{{{}}}", parts.join(", "))
+        }
         other => other.to_string(),
     }
 }
 
-fn csv_cell(v: &Value) -> String {
-    let mut s = plain(v);
-    let mut quote = false;
-    if matches!(v, Value::String(_)) && s.starts_with(['=', '+', '-', '@']) {
-        s.insert(0, '\'');
-        quote = true;
+/// A value inside a list or map: a null is written out.
+fn nested(v: &Value) -> String {
+    if v.is_null() {
+        "null".to_owned()
+    } else {
+        plain(v)
     }
-    if quote || s.contains([',', '"', '\n', '\r']) {
+}
+
+/// One cell: a formula-like string gets a quote when `sanitize`, and a cell holding the
+/// separator, a quote or a line break is quoted.
+fn cell(v: &Value, sep: char, sanitize: bool) -> String {
+    let mut s = plain(v);
+    if sanitize && s.starts_with(['=', '+', '-', '@']) {
+        s.insert(0, '\'');
+    }
+    if s.contains([sep, '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s

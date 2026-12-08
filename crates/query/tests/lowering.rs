@@ -263,7 +263,6 @@ fn what_cannot_be_pushed_is_refused_with_a_400_and_no_body() {
         "SELECT firstname, count(*) FROM accounts GROUP BY city",
         "SELECT sum(city) FROM accounts",
         "SELECT * FROM a JOIN b ON a.id = b.id",
-        "SELECT * FROM a, b",
         "SELECT * FROM accounts WHERE age IN (SELECT age FROM b)",
         "SELECT * FROM a UNION SELECT * FROM b",
         "SELECT reverse(city) FROM accounts",

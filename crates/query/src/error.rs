@@ -45,6 +45,18 @@ impl Error {
         }
     }
 
+    /// A `format` the plugin has no executor for.
+    #[must_use]
+    pub fn unknown_format(format: &str) -> Self {
+        Self {
+            status: 400,
+            kind: "IllegalArgumentException",
+            reason: "Invalid SQL query".into(),
+            // ALLOC: the format name, bounded by the request line.
+            details: format!("Failed to create executor due to unknown response format: {format}"),
+        }
+    }
+
     /// A comparison of two types the plugin has no function for.
     #[must_use]
     pub fn type_mismatch(func: &str, left: &str, right: &str) -> Self {

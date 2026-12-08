@@ -194,6 +194,10 @@ fn force_merge_and_index_priority_complete_as_skipped_without_a_backend_call() {
             json!({"index_priority":{"priority":5}}),
             "attempt_set_index_priority",
         ),
+        (
+            json!({"allocation":{"require":{"box":"hot"}}}),
+            "attempt_allocation",
+        ),
     ] {
         let asked = Asked::default();
         let s = evaluate(&started(), &policy(action), 2000, &asked);

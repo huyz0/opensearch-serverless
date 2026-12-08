@@ -301,14 +301,14 @@ pub fn resolve(
         Some("lucene") => {}
         Some("extended") => {
             if !matches!(method.name.as_str(), "ivf" | "disk_hnsw")
-                || space != "l2"
+                || !matches!(space, "l2" | "cosinesimil" | "innerproduct")
                 || method
                     .params
                     .as_ref()
                     .is_none_or(|params| !params.is_empty())
             {
                 return Err(MappingError::unsupported(
-                    "extended k-NN requires ivf or disk_hnsw, l2, and default parameters",
+                    "extended k-NN requires ivf or disk_hnsw, l2, cosinesimil or innerproduct, and default parameters",
                 ));
             }
             check_dimension(dimension, "extended")?;

@@ -32,7 +32,8 @@ fn action_refusal(name: &str) -> String {
         "force_merge" => "no native merge request exists",
         "index_priority" => "the setting has no effect on this node",
         "close" | "open" => "an index is never closed or opened here",
-        "shrink" | "allocation" => "an index has no replicas or node placement to change here",
+        "allocation" => "the setting has no effect on this node",
+        "shrink" => "an index has no replicas or node placement to change here",
         "rollup" | "transform" => "rollup and transform jobs are not ported",
         _ => return format!("Invalid field: [{name}] found in Actions."),
     };
@@ -111,7 +112,7 @@ fn action(a: &Value, state: &str) -> Result<(), String> {
             string(body, "repository", "snapshot")?;
             string(body, "snapshot", "snapshot")?;
         }
-        "force_merge" | "index_priority" => super::noop::check(name, body)?,
+        "force_merge" | "index_priority" | "allocation" => super::noop::check(name, body)?,
         "replica_count" => {
             if body.get("number_of_replicas").and_then(Value::as_i64) != Some(0) {
                 return Err("replica_count accepts only [number_of_replicas] 0 here".to_owned());

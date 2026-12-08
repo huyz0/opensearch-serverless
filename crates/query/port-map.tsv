@@ -32,3 +32,4 @@ tests/sql_join.rs	new		SQL JOIN planning and refusals
 tests/sql_window.rs	new		SQL window functions
 src/parser_window.rs	new		SQL window function parsing
 src/parser_join.rs	new		a SQL JOIN parsed to the PPL join plan
+tests/sql_multi.rs	new		SQL FROM with several tables: order, alias refusal, bound
