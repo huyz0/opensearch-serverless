@@ -273,3 +273,22 @@ fn the_pack_bucket_janitor_and_usage_knobs_come_from_the_register_and_their_vari
     let warned = warnings(&env(&pairs), &held);
     assert_eq!(warned.len(), 5, "{warned:?}");
 }
+
+#[test]
+fn the_template_and_pipeline_switches_come_from_the_register_and_their_variables_are_ignored() {
+    let pairs = [
+        ("OSS_INDEX_TEMPLATES", "true"),
+        ("OSS_INGEST_PIPELINES", "true"),
+    ];
+    let held = held(&[
+        ("serverless.index_templates.enabled", "false"),
+        ("serverless.ingest.pipelines.enabled", "false"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert!(!c.authoring.index_templates);
+    assert!(!c.authoring.ingest_pipelines);
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert!(none.authoring.index_templates && none.authoring.ingest_pipelines);
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 2, "{warned:?}");
+}

@@ -176,8 +176,26 @@ pub const STORE_USAGE_MAX_INDICES: IntSetting = IntSetting::new(
     "How many indices the usage tracks before counting the rest together. Read at node start.",
 );
 
+/// `serverless.index_templates.enabled` (`OSS_INDEX_TEMPLATES`).
+pub const INDEX_TEMPLATES_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.index_templates.enabled",
+    true,
+    Scope::Node,
+    "Serve the index template routes and apply a template at index create; it costs one marker GET on a create. Read at node start.",
+);
+
+/// `serverless.ingest.pipelines.enabled` (`OSS_INGEST_PIPELINES`).
+pub const INGEST_PIPELINES_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.ingest.pipelines.enabled",
+    true,
+    Scope::Node,
+    "Serve the ingest pipeline routes and run the pipeline a write names. Read at node start.",
+);
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
+    INDEX_TEMPLATES_ENABLED.setting(),
+    INGEST_PIPELINES_ENABLED.setting(),
     JANITOR_EVERY_MILLIS.setting(),
     STORE_USAGE_ENABLED.setting(),
     STORE_USAGE_MAX_INDICES.setting(),
