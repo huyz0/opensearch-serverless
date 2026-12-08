@@ -98,6 +98,9 @@ impl Evaluator {
             "model/xgboost+json" => {
                 xgboost::Xgboost::parse(definition, features).map(Self::Xgboost)
             }
+            "model/xgboost+json+raw" => {
+                xgboost::Xgboost::parse_raw(definition, features).map(Self::Xgboost)
+            }
             "model/ranklib" => {
                 ranklib::Ranklib::parse(definition, features.len()).map(Self::Ranklib)
             }
