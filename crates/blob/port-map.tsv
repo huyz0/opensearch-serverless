@@ -61,4 +61,5 @@ src/copy/local_first.rs	new		LocalFirst: serve GETs of copied blobs from local d
 src/copy/pace.rs	new		Pace and RatePace: bound the bytes a copy moves per second, on an injected clock
 src/copy/footer.rs	new		the check of each copied Lucene file against its own footer CRC, file by file as a run streams; ports CodecUtil.checkFooter's rule
 src/fs/streamed.rs	new		FsStore::create_streamed: a conditional create whose body the caller pushes, for copies from another store
+src/fs/space.rs	new		FsStore::space: the filesystem's free and total bytes (statvfs), for a holder's disk class; no store request
 src/copy/extent.rs	new		Extents: the unit of a local copy, one contiguous run of a shard's bytes in one blob, with the planner, the local key and the held index

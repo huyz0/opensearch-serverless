@@ -24,8 +24,11 @@ use crate::json::out::Out;
 use crate::json::{Reader, Token};
 
 mod copies;
+mod disk;
+mod epochs;
 
 pub use copies::{CopiesShort, MAX_SHORT_UUIDS};
+pub use disk::DiskClass;
 
 const WHAT: &str = "node lease";
 
@@ -87,6 +90,8 @@ pub struct NodeLease {
     /// The shards this writer holds back short of copies; `None` when none
     /// (a `shards` of 0 is written as none).
     pub copies_short: Option<CopiesShort>,
+    /// How full the node's disk is, for holder picks; `Ok` is not written.
+    pub disk: DiskClass,
 }
 
 /// The Java's `String.compareTo`: by UTF-16 code unit, which differs from
@@ -125,6 +130,7 @@ impl NodeLease {
             // ALLOC: none until epochs are set.
             node_log: Vec::new(),
             copies_short: None,
+            disk: DiskClass::Ok,
         }
     }
 
@@ -247,6 +253,7 @@ impl NodeLease {
             }
             out.end_array();
         }
+        disk::write(&mut out, self.disk);
         if let Some((shards, uuids)) = short {
             copies::write(&mut out, shards, uuids);
         }
@@ -299,9 +306,10 @@ struct Fields {
     ramp: Option<i64>,
     node_log: Vec<NodeLogEpoch>,
     copies_short: Option<CopiesShort>,
+    disk: DiskClass,
 }
 
-const FIELDS: [&str; 17] = [
+const FIELDS: [&str; 18] = [
     "node_id",
     "ephemeral_id",
     "address",
@@ -319,6 +327,7 @@ const FIELDS: [&str; 17] = [
     "search_since",
     "ramp_permille",
     "copies_short",
+    "disk",
 ];
 
 impl Fields {
@@ -342,6 +351,7 @@ impl Fields {
             // ALLOC: none until epochs are read.
             node_log: Vec::new(),
             copies_short: None,
+            disk: DiskClass::Ok,
         }
     }
 
@@ -376,10 +386,11 @@ impl Fields {
                 }
             }
             12 => self.zone = Some(text(json)?),
-            13 => self.node_log = epochs(json)?,
+            13 => self.node_log = epochs::epochs(json)?,
             14 => self.search_since = Some(int(json)?),
             15 => self.ramp = Some(int(json)?),
-            _ => self.copies_short = copies::read(json)?,
+            16 => self.copies_short = copies::read(json)?,
+            _ => self.disk = disk::read(json)?,
         }
         Ok(())
     }
@@ -410,6 +421,7 @@ impl Fields {
             ramp_permille: None,
             node_log: self.node_log,
             copies_short: self.copies_short,
+            disk: self.disk,
         };
         lease.set_ramp_permille(
             self.ramp
@@ -448,53 +460,4 @@ fn roles(json: &mut Reader<'_>) -> Result<Vec<String>, FormatError> {
             _ => return Err(json.error("a role is a string")),
         }
     }
-}
-
-fn epochs(json: &mut Reader<'_>) -> Result<Vec<NodeLogEpoch>, FormatError> {
-    if json.expect_token()? != Token::StartArray {
-        return Err(json.error("node_log is an array"));
-    }
-    // ALLOC: the lease's epochs, bounded by MAX_LEASE_BYTES.
-    let mut epochs = Vec::new();
-    loop {
-        match json.expect_token()? {
-            Token::EndArray => return Ok(epochs),
-            Token::StartObject => epochs.push(epoch(json)?),
-            _ => return Err(json.error("a node_log entry is an object")),
-        }
-    }
-}
-
-fn epoch(json: &mut Reader<'_>) -> Result<NodeLogEpoch, FormatError> {
-    let mut found: [Option<i64>; 3] = [None; 3];
-    while let Some(field) = json.next_field()? {
-        let at = match field.as_ref() {
-            "epoch" => 0,
-            "trim" => 1,
-            "landed" => 2,
-            _ => {
-                json.skip_value()?;
-                continue;
-            }
-        };
-        let n = int(json)?;
-        if let Some(slot) = found.get_mut(at)
-            && slot.replace(n).is_some()
-        {
-            return Err(json.error("a node_log field is repeated"));
-        }
-    }
-    let [epoch, trim, landed] = found;
-    let Some(epoch) = epoch else {
-        return Err(json.error("a node_log entry has no epoch"));
-    };
-    let (trim, landed) = (trim.unwrap_or(0), landed.unwrap_or(0));
-    if epoch < 0 || trim < 0 || landed < 0 {
-        return Err(json.error("a node_log entry's numbers are not negative"));
-    }
-    Ok(NodeLogEpoch {
-        epoch,
-        trim,
-        landed,
-    })
 }

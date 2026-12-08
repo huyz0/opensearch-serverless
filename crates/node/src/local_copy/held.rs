@@ -19,52 +19,15 @@ use super::pin_log::{LogState, Op, Pending, PinFiles};
 use super::{LocalCopies, Owned, Shared, evict, held_runs, worker};
 use crate::copy_confirm::{CopyFailure, CopyFiles};
 
+#[path = "claim.rs"]
+mod claim;
+
 /// The buffer one holder copy streams through.
 const COPY_BUFFER: usize = 64 << 10;
 
 /// The share of the extent bound the held shards' pins may take, in
 /// percent: the rest stays for the copies of the shards this node reads.
 pub(super) const PINNED_PERCENT: usize = 70;
-
-/// One extent claimed for copying; let go, with every waiter woken, when
-/// dropped.
-pub(super) struct Claim<'a> {
-    shared: &'a Shared,
-    extent: Owned,
-}
-
-impl Drop for Claim<'_> {
-    fn drop(&mut self) {
-        self.shared
-            .copying
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.extent);
-        self.shared.copied_one.notify_all();
-    }
-}
-
-impl Shared {
-    /// Claims `extent` for copying, waiting while another copy of it runs,
-    /// so a copy that fails cannot give back the index slot of one that
-    /// succeeded.
-    pub(super) fn claim(&self, extent: &Owned) -> Claim<'_> {
-        let mut copying = self.copying.lock().unwrap_or_else(PoisonError::into_inner);
-        while copying.contains(extent) {
-            copying = self
-                .copied_one
-                .wait(copying)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        // ALLOC: one extent a copy in flight, bounded by the copying threads.
-        copying.insert(extent.clone());
-        Claim {
-            shared: self,
-            // ALLOC: the claimed extent, once a copy.
-            extent: extent.clone(),
-        }
-    }
-}
 
 fn failure(refusal: PinRefusal) -> CopyFailure {
     match refusal {
@@ -77,7 +40,9 @@ fn failure(refusal: PinRefusal) -> CopyFailure {
 /// One held shard's pins and where its log stands.
 #[derive(Default)]
 pub(super) struct Held {
-    pins: ShardPins<Run>,
+    pub(super) pins: ShardPins<Run>,
+    /// The bytes `pins` pins, each extent once.
+    bytes: u64,
     log: LogState,
     /// The shard's index name, from a writer's request or the log.
     index: Option<Arc<str>>,
@@ -86,8 +51,10 @@ pub(super) struct Held {
 /// The held shards' pinned sets, and the entries they store in all.
 #[derive(Default)]
 pub(super) struct Pins {
-    by_shard: HashMap<String, Held>,
-    stored: usize,
+    pub(super) by_shard: HashMap<String, Held>,
+    pub(super) stored: usize,
+    /// The bytes every held shard pins, each shard's extents once.
+    pub(super) bytes: u64,
 }
 
 impl Pins {
@@ -106,6 +73,11 @@ impl Pins {
                 .collect()
         })
     }
+}
+
+/// The bytes `pins` pins, each extent once.
+fn pinned_bytes(pins: &ShardPins<Run>) -> u64 {
+    pins.pinned().iter().map(|run| run.2).sum()
 }
 
 /// Every extent `pins` pins, borrowed from `pinned`, as `Named` takes them.
@@ -141,11 +113,14 @@ pub(super) fn restore(files: &PinFiles, shared: &Shared) -> std::io::Result<u64>
             shared_keys.restore(key, set.iter().map(|(k, o, l)| (named.intern(k), *o, *l)));
         }
         pins.stored = pins.stored.saturating_add(shared_keys.stored());
+        let bytes = pinned_bytes(&shared_keys);
+        pins.bytes = pins.bytes.saturating_add(bytes);
         // ALLOC: one entry a held shard, bounded by the pins' share of the index.
         pins.by_shard.insert(
             shard,
             Held {
                 pins: shared_keys,
+                bytes,
                 log,
                 index: index.map(Arc::from),
             },
@@ -159,7 +134,7 @@ pub(super) fn restore(files: &PinFiles, shared: &Shared) -> std::io::Result<u64>
 
 impl LocalCopies {
     /// The pins' share of the extent bound.
-    fn pin_cap(&self) -> usize {
+    pub(super) fn pin_cap(&self) -> usize {
         self.extents.max_len().saturating_mul(PINNED_PERCENT) / 100
     }
 
@@ -254,6 +229,9 @@ impl LocalCopies {
         };
         held.pins = next;
         pins.stored = others.saturating_add(held.pins.stored());
+        let bytes = pinned_bytes(&held.pins);
+        pins.bytes = pins.bytes.saturating_sub(held.bytes).saturating_add(bytes);
+        held.bytes = bytes;
         // ALLOC: one run an extent of the key's set, keys shared.
         let set: Vec<Run> = held
             .pins
@@ -447,6 +425,7 @@ impl LocalCopies {
                 .unwrap_or_else(PoisonError::into_inner);
             if let Some(gone) = pins.by_shard.remove(shard) {
                 pins.stored = pins.stored.saturating_sub(gone.pins.stored());
+                pins.bytes = pins.bytes.saturating_sub(gone.bytes);
                 if gone.log.len > 0 {
                     // A log left behind replays the pins at start: kept,
                     // not lost.

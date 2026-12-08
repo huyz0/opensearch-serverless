@@ -3,7 +3,7 @@
 //! refresh visibility.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oss_blob::{BlobStore, GetHedge};
 use oss_types::settings::{Live, Source};
@@ -86,6 +86,7 @@ pub(super) fn start(
     node: &Config,
     store: Arc<dyn BlobStore>,
     config: &NodeConfig,
+    load: &Arc<crate::writer::LoadReport>,
 ) -> Result<Following, BootError> {
     let heartbeat = Arc::<super::heartbeat::ping::ModeCell>::default();
     let applying = Arc::clone(&heartbeat);
@@ -94,6 +95,8 @@ pub(super) fn start(
     // Installed after this starts: looked up at each read.
     let role = Arc::clone(&assembled.role);
     let copies = assembled.search.local_copies().map(Arc::clone);
+    let poll = Duration::from_millis(config.meta.poll_millis);
+    let (load, disk) = (Arc::clone(load), crate::disk_class::Watch::new(poll));
     let get_hedge = Arc::clone(&assembled.get_hedge);
     let plugin_settings = Arc::clone(&assembled.plugin_settings);
     let events = assembled.events.clone();
@@ -124,6 +127,9 @@ pub(super) fn start(
             if let Some(copies) = &copies {
                 let tuning = crate::copy_tuning::Tuning::read(&*now);
                 copies.set_rates(tuning.recovery, tuning.replication);
+                // The lease says the class at its next renewal.
+                let marks = crate::disk_class::Marks::read(&*now);
+                load.set_disk(disk.observe(copies.disk_use(), marks, Instant::now()));
             }
             // Each plugin is told its settings once, and again when they change.
             plugin_settings.deliver(&*feed.live().current(), &events, crate::clock::now_millis());

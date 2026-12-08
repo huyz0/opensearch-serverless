@@ -158,3 +158,46 @@ fn a_run_stays_while_any_of_its_files_is_pinned() {
         .unwrap();
     assert_eq!(s3.meter().total(), before, "the run still serves both");
 }
+
+// docs/specs/ebs-disk-weights AC-2: what a holder measures. The reader
+// cache is evictable room, never a pinned share; pins count in extents and
+// in bytes, and stop counting once released.
+#[test]
+fn disk_use_counts_pins_and_leaves_the_reader_cache_evictable() {
+    let s3 = Arc::new(Emulator::new(64 << 20, 7));
+    let at = blob(&s3, "t=1/_0.seg", &[&[1_u8; 4_000], &[2_u8; 4_000]]);
+    let other = blob(&s3, "t=2/_0.seg", &[&[3_u8; 2_000]]);
+    let dir = TempDir::new("holder-disk-use");
+    // Room for 16 KiB and 10 extents: pins may take 7.
+    let copies = start_checked(&dir, Arc::clone(&s3) as Arc<dyn BlobStore>, 16 << 10, 10);
+    let fresh = copies.disk_use();
+    assert_eq!((fresh.pinned, fresh.evictable), (0.0, 0));
+    assert!(fresh.fs.is_some_and(|(free, total)| free <= total));
+    // A reader's copy of another shard: held, evictable, not pinned.
+    let (o, l) = other[0];
+    copies.opened("r/0", &mut [("t=2/_0.seg", o, l)].into_iter());
+    assert!(copies.wait_idle(super::WAIT));
+    let read = copies.disk_use();
+    assert_eq!(read.pinned, 0.0, "{read:?}");
+    assert_eq!(read.evictable, l);
+    copies
+        .copy(
+            ("i/0", None),
+            key(5),
+            Files::Whole,
+            &files("t=1/_0.seg", &at),
+        )
+        .unwrap();
+    let held = copies.disk_use();
+    let bytes = len_of(&at);
+    // Two files pinned of 7, or their bytes of 16 KiB, whichever is more.
+    let by_bytes = bytes as f64 / f64::from(16_u32 << 10);
+    let want = (2.0 / 7.0_f64).max(by_bytes);
+    assert!((held.pinned - want).abs() < 1e-9, "{held:?} want {want}");
+    assert_eq!(
+        held.evictable, l,
+        "the run is pinned, the reader's copy is not"
+    );
+    copies.release_held("i/0");
+    assert_eq!(copies.disk_use().pinned, 0.0);
+}

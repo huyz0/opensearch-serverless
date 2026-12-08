@@ -104,7 +104,8 @@ fn registry_check(
                 .err()
                 .map(|e| e.message),
             None => crate::cluster_plugin_keys::refusal(key, value.as_deref())
-                .or_else(|| crate::copy_tuning::refusal(key, value.as_deref())),
+                .or_else(|| crate::copy_tuning::refusal(key, value.as_deref()))
+                .or_else(|| crate::disk_class::refusal(key, value.as_deref())),
         };
         if let Some(message) = refused {
             // ALLOC: error path; the refusal's words.
@@ -116,6 +117,7 @@ fn registry_check(
         if value.is_some()
             && !SHELL_KEYS.contains(&key.as_str())
             && !crate::copy_tuning::KEYS.contains(&key.as_str())
+            && !crate::disk_class::KEYS.contains(&key.as_str())
             && !is_awareness(key)
             && !is_remote_store(key)
         {
@@ -317,14 +319,19 @@ impl ClusterService {
         let names_switch = changes
             .iter()
             .any(|(key, _)| oss_writer::publish::staging::is_switch(key));
+        let names_mark = changes
+            .iter()
+            .any(|(key, _)| crate::disk_class::names_mark(key));
         let written = self
             .config
             .update_checked(&changes, &mut buf, &|merged| {
                 if names_switch {
-                    oss_writer::publish::staging::check_switches(merged)
-                } else {
-                    Ok(())
+                    oss_writer::publish::staging::check_switches(merged)?;
                 }
+                if names_mark {
+                    crate::disk_class::check(merged)?;
+                }
+                Ok(())
             })
             .map_err(|e| failed(&e))?;
         if let Some(gates) = &self.gates {

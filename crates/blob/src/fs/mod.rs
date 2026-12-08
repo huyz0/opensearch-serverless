@@ -28,7 +28,10 @@ mod list;
 mod lock;
 mod path;
 mod register;
+mod space;
 mod streamed;
+
+pub use space::Space;
 
 pub(crate) use path::io_error;
 

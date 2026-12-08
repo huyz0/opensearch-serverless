@@ -142,7 +142,7 @@ fn count(key: &str, value: &str) -> Result<usize, String> {
 /// A byte size as stock's `ByteSizeValue.parseBytesSizeValue` reads it:
 /// `-1`, `0`, or a number (a fraction allowed) with one of the units `b`,
 /// `k`/`kb`, `m`/`mb`, `g`/`gb`, `t`/`tb`, `p`/`pb`, case ignored.
-fn bytes(key: &str, value: &str) -> Result<i64, String> {
+pub(crate) fn bytes(key: &str, value: &str) -> Result<i64, String> {
     let text = value.trim().to_ascii_lowercase();
     if text == "-1" {
         return Ok(-1);

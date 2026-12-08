@@ -364,7 +364,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         Arc::clone(&clock),
         Arc::clone(&store),
     )?;
-    let following = follow::start(&assembled, &node_config, Arc::clone(&store), config)?;
+    let following = follow::start(&assembled, &node_config, Arc::clone(&store), config, &load)?;
     hints.follow(&following, &assembled.search);
     transport::wire_bulk_get(&assembled, &late_slots, config, &descriptor_routes)?;
     tasks::wire(&assembled, &late_tasks_slot, &client, &auth, &membership);
@@ -384,6 +384,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     // Enrolled last: a peer that sees the lease can reach everything it names.
     // A node still warming enrols without the search role, as its renewals do.
     readiness.stamp(&mut lease_for_enrolment);
+    load.stamp(&mut lease_for_enrolment);
     membership.renew(&lease_for_enrolment).map_err(cluster)?;
     // Claimed only by a process holding its node's lease: renew refuses a duplicate.
     let (live, held) = (following.live(), (config, ephemeral.as_str(), &store));

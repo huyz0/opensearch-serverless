@@ -6,10 +6,8 @@
 //! background thread copies them from S3, paced, and holds them. The
 //! reader's store is then a [`LocalFirst`] over S3, which reads a range
 //! inside a held extent from disk. At start the index of held extents is
-//! rebuilt from the directory alone.
-//!
-//! The extents live in the `extents` subdirectory of the configured one, so
-//! a directory named by mistake loses nothing outside it at start.
+//! rebuilt from the directory alone: the `extents` subdirectory of the
+//! configured one, so a directory named by mistake loses nothing outside it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -19,11 +17,13 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use oss_blob::copy::{Blob, Extents, LocalFirst, Pace, RatePace, RelayCopier};
-use oss_blob::copy::{SystemClock, plan_runs};
+use oss_blob::copy::{
+    Blob, Extents, LocalFirst, Pace, RatePace, RelayCopier, SystemClock, plan_runs,
+};
 use oss_blob::{BlobStore, FsStore};
 use oss_mem::{MemoryBudget, Pool, Reservation};
 
+mod disk_use;
 mod evict;
 mod held;
 mod held_runs;

@@ -4,11 +4,11 @@
 //! The Java's `LeaseWriter` over `BlobLeaseMembership.renew`: the lease as
 //! this node last described itself, its `node_log` replaced by the epochs.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_cluster::Membership;
-use oss_format::{CopiesShort, NodeLease, NodeLogEpoch};
+use oss_format::{CopiesShort, DiskClass, NodeLease, NodeLogEpoch};
 use oss_writer::log::{LeaseWrite, Refusal};
 
 /// What the node holds and may hold, as its lease reports it to peers.
@@ -17,6 +17,8 @@ pub struct LoadReport {
     held: AtomicI32,
     cap: AtomicI32,
     copies: CopiesReport,
+    /// The disk class, as `DiskClass::wire` numbers it.
+    disk: AtomicI64,
 }
 
 impl Default for LoadReport {
@@ -26,6 +28,7 @@ impl Default for LoadReport {
             held: AtomicI32::new(-1),
             cap: AtomicI32::new(-1),
             copies: CopiesReport::default(),
+            disk: AtomicI64::new(0),
         }
     }
 }
@@ -44,10 +47,17 @@ impl LoadReport {
         &self.copies
     }
 
-    /// Puts the load, and the shards short of copies, in `lease`.
+    /// Records the disk class the next lease says (docs/specs/ebs-disk-weights).
+    pub fn set_disk(&self, class: DiskClass) {
+        self.disk.store(class.wire(), Ordering::Relaxed);
+    }
+
+    /// Puts the load, the disk class and the shards short of copies in
+    /// `lease`.
     pub fn stamp(&self, lease: &mut NodeLease) {
         lease.held = self.held.load(Ordering::Relaxed);
         lease.cap = self.cap.load(Ordering::Relaxed);
+        lease.disk = DiskClass::from_wire(self.disk.load(Ordering::Relaxed));
         self.copies.stamp(lease);
     }
 }
