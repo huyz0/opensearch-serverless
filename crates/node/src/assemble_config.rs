@@ -72,6 +72,8 @@ pub struct Config {
     pub trusted_secret: Option<String>,
     /// The audit log.
     pub security_audit: crate::security_setting::AuditSettings,
+    /// Where the write routes find the audit log once security is assembled.
+    pub write_audit: crate::security_audit::writes::Slot,
     /// How long a snapshot of the security configuration is used.
     pub security_refresh_millis: u64,
     /// The bcrypt cost an internal user's password is hashed at.
@@ -232,6 +234,7 @@ impl Config {
             security_front: crate::security_setting::FrontSettings::default(),
             trusted_secret: None,
             security_audit: crate::security_setting::AuditSettings::default(),
+            write_audit: crate::security_audit::writes::Slot::default(),
             security_refresh_millis: 10_000,
             security_bcrypt_cost: crate::security_route::DEFAULT_COST,
             security_certs: None,

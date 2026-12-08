@@ -260,9 +260,11 @@ pub fn assemble(
             config.address,
         )
         .with_ingest(ingest.clone())
-        .with_scripts(Arc::clone(&script_source) as _),
+        .with_scripts(Arc::clone(&script_source) as _)
+        .with_audit(config.write_audit.clone()),
     );
-    let docs = Arc::new(DocService::new(Arc::clone(&role), config.address).with_ingest(ingest));
+    let docs = DocService::new(Arc::clone(&role), config.address).with_ingest(ingest);
+    let docs = Arc::new(docs.with_audit(config.write_audit.clone()));
     let router =
         search::routes(Router::new(), Arc::clone(&search)).map_err(AssembleError::Route)?;
     let router = search::knn_api::routes(router.gated(Some(Arc::clone(&config.live.knn))), &search)
@@ -273,14 +275,10 @@ pub fn assemble(
     let gets = Arc::new(GetService::new(Arc::clone(&role)));
     search.set_doc_source(Arc::clone(&gets) as _);
     let router = get_route::routes(router, Arc::clone(&gets)).map_err(AssembleError::Route)?;
-    let router = update_route::routes(
-        router,
-        Arc::new(
-            UpdateService::new(Arc::clone(&role), config.address)
-                .with_scripts(Arc::clone(&script_source) as _),
-        ),
-    )
-    .map_err(AssembleError::Route)?;
+    let updates = UpdateService::new(Arc::clone(&role), config.address)
+        .with_scripts(Arc::clone(&script_source) as _);
+    let updates = Arc::new(updates.with_audit(config.write_audit.clone()));
+    let router = update_route::routes(router, updates).map_err(AssembleError::Route)?;
     let refresh = RefreshService::for_deployment(config, &store, &role)?;
     let router = refresh_route::routes(router, refresh)
         .and_then(|r| {

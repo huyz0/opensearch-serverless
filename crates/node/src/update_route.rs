@@ -44,6 +44,7 @@ pub struct UpdateService {
     role: Arc<WriterRole>,
     ids: IdLanes,
     scripts: Option<Arc<dyn StoredScripts>>,
+    writes: crate::security_audit::writes::Slot,
 }
 
 fn rest(f: Failure) -> RestError {
@@ -57,7 +58,17 @@ impl UpdateService {
             role,
             ids: IdLanes::new(address),
             scripts: None,
+            writes: crate::security_audit::writes::Slot::default(),
         }
+    }
+
+    /// The same, recording the committed write, with the merged document as
+    /// stock records it, through the audit log `writes` holds once security
+    /// is assembled (docs/adr/0193).
+    #[must_use]
+    pub fn with_audit(mut self, writes: crate::security_audit::writes::Slot) -> Self {
+        self.writes = writes;
+        self
     }
 
     /// The same, resolving a script named by `id` through `scripts`.
@@ -98,6 +109,7 @@ impl UpdateService {
             Err(e) => return Err(RestError::exception(400, e)),
         };
         let shard = crate::get_route::shard_of(&index, &id, routing.as_deref())?;
+        let plan = crate::security_audit::writes::Plan::of(&self.writes, req.principal());
         let mut last = None;
         for _ in 0..update::attempts(retry) {
             let resolved = resolve_once(
@@ -141,6 +153,7 @@ impl UpdateService {
             };
             // ALLOC: the new source again, once, only when the request asked for `get`.
             let echo = (ask.is_some() && kind == Kind::Index).then(|| source.clone());
+            let kept = crate::security_audit::writes::kept(plan.as_ref(), &source);
             let action = Action {
                 kind,
                 index: Some(index.name.clone()),
@@ -167,6 +180,9 @@ impl UpdateService {
             if doc_status(&item) == 409 {
                 last = Some(item);
                 continue;
+            }
+            if let Some(plan) = &plan {
+                plan.record(std::slice::from_ref(&item), kept.as_deref());
             }
             return answer(resp, &item, ask, echo.as_deref());
         }

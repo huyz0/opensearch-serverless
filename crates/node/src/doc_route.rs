@@ -52,6 +52,7 @@ pub struct DocService {
     role: Arc<WriterRole>,
     ids: IdLanes,
     ingest: Option<Arc<IngestPipelines>>,
+    writes: crate::security_audit::writes::Slot,
 }
 
 pub(crate) fn now_millis() -> u64 {
@@ -97,6 +98,7 @@ impl DocService {
             role,
             ids: IdLanes::new(address),
             ingest: None,
+            writes: crate::security_audit::writes::Slot::default(),
         }
     }
 
@@ -105,6 +107,14 @@ impl DocService {
     #[must_use]
     pub fn with_ingest(mut self, ingest: Option<Arc<IngestPipelines>>) -> Self {
         self.ingest = ingest;
+        self
+    }
+
+    /// The same, recording the committed write through the audit log
+    /// `writes` holds once security is assembled (docs/adr/0193).
+    #[must_use]
+    pub fn with_audit(mut self, writes: crate::security_audit::writes::Slot) -> Self {
+        self.writes = writes;
         self
     }
 
@@ -159,6 +169,9 @@ impl DocService {
         } else {
             Self::source(req)?
         };
+        let plan = crate::security_audit::writes::Plan::of(&self.writes, req.principal());
+        // The document as sent: an ingest pipeline may change what is stored.
+        let kept = crate::security_audit::writes::kept(plan.as_ref(), &source);
         let mut target = RoleTarget::new(&self.role);
         let mut ids = self.ids.generator();
         // The index's own default or final pipeline may run whatever the
@@ -174,6 +187,9 @@ impl DocService {
         }
         run.slice(&[Op { action, source }])?;
         let items = run.finish()?;
+        if let Some(plan) = &plan {
+            plan.record(&items, kept.as_deref());
+        }
         let Some(item) = items.first() else {
             return Err(RestError::simple(500, "the write produced no result"));
         };

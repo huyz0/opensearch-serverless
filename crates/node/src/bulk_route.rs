@@ -60,6 +60,7 @@ pub struct BulkService {
     ids: IdLanes,
     ingest: Option<Arc<IngestPipelines>>,
     scripts: Option<Arc<dyn oss_types::stored_scripts::StoredScripts>>,
+    writes: crate::security_audit::writes::Slot,
 }
 
 /// A request body as a reader: each chunk is copied out whole, so the buffer
@@ -130,7 +131,16 @@ impl BulkService {
             ids: IdLanes::new(address),
             ingest: None,
             scripts: None,
+            writes: crate::security_audit::writes::Slot::default(),
         }
+    }
+
+    /// The same, recording committed items through the audit log `writes`
+    /// holds once security is assembled (docs/adr/0193).
+    #[must_use]
+    pub fn with_audit(mut self, writes: crate::security_audit::writes::Slot) -> Self {
+        self.writes = writes;
+        self
     }
 
     /// The same, resolving a script named by `id` in an update item through
@@ -209,6 +219,7 @@ impl BulkService {
         let refresh = refresh(req.param("refresh").as_deref())?;
         crate::doc_route::write_params::check_ack(req)?;
         check_source(req)?;
+        let plan = crate::security_audit::writes::Plan::of(&self.writes, req.principal());
         let mut config = self.config;
         let declared = req.body().declared_length();
         if let Some(declared) = declared.filter(|_| self.role.pipeline_depth() > 1) {
@@ -259,6 +270,9 @@ impl BulkService {
         // whole-request refusal.
         let unapplied = streamed?;
         let items = run.finish()?;
+        if let Some(plan) = &plan {
+            plan.record(&items, None);
+        }
         let skipped = pipelines
             .as_ref()
             .map_or(0, crate::ingest_run::Run::geo_skipped);
