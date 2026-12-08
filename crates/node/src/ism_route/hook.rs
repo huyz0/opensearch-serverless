@@ -1,7 +1,9 @@
 //! The create hook of `ism_template`: attaches the policy whose template
 //! matches a new index.
 
-use oss_rest::{Request, RestError};
+use oss_rest::RestError;
+
+use crate::doc_route::scratch::Scratch;
 
 use super::IsmService;
 use super::templates::Entry;
@@ -47,20 +49,20 @@ impl IsmService {
     #[must_use]
     pub fn on_create(self: &std::sync::Arc<Self>) -> crate::index_route::Created {
         let service = std::sync::Arc::clone(self);
-        std::sync::Arc::new(move |req, index, uuid, created| {
-            let _ = service.attach_matching(req, index, uuid, created);
+        std::sync::Arc::new(move |scratch, index, uuid, created| {
+            let _ = service.attach_matching(scratch, index, uuid, created);
         })
     }
 
     fn attach_matching(
         &self,
-        req: &mut Request<'_>,
+        scratch: &mut dyn Scratch,
         index: &str,
         uuid: &str,
         created: i64,
     ) -> Result<(), RestError> {
-        let mut marker = self.marker(req)?;
-        let mut doc = Self::doc_buffer(req)?;
+        let mut marker = self.marker_in(scratch)?;
+        let mut doc = Self::doc_buffer_in(scratch)?;
         let entries = self.all_templates(&mut marker, &mut doc)?;
         if let Some(policy) = matching(&entries, index)
             && let Some(stored) = self.stored(policy, &mut marker, &mut doc)?

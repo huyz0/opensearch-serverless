@@ -11,10 +11,14 @@ use oss_coordinator::route::resolve::Refusal;
 use oss_ext::pin::{Pin, ResolvedLimits, parse_pins, render};
 use oss_format::IndexRecord;
 use oss_meta::{DescriptorStore, MetaError, PitClock, Target, new_id};
-use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{
+    Exception, Identity, JSON, Method, Request, Response, RestError, RouteError, Router,
+};
 use oss_writer::bucket::policy;
 
+mod auto;
 mod backing;
+mod caller;
 mod created;
 mod ensure;
 mod get;
@@ -25,6 +29,7 @@ mod options;
 mod shard_mode;
 mod tenant;
 
+pub use crate::doc_route::scratch::{Caller, Detached, Scratch};
 use shard_mode::{is_create_key, shard_mode};
 
 use crate::index_templates::TemplateSets;
@@ -130,7 +135,7 @@ impl IndexService {
     /// policy or the user may not pin, and each module read and probed.
     fn pinned(
         &self,
-        req: &Request<'_>,
+        identity: Option<&Identity>,
         settings: &[(String, Option<String>)],
     ) -> Result<Vec<(Pin, ResolvedLimits)>, RestError> {
         // ALLOC: the pin keys of one create, bounded by the body.
@@ -153,7 +158,7 @@ impl IndexService {
                 "pinned analyzers are not enabled on this node",
             ));
         };
-        if !policy.authorised(req.identity()) {
+        if !policy.authorised(identity) {
             return Err(refuse(
                 403,
                 "security_exception",
@@ -234,55 +239,11 @@ impl IndexService {
         resp.send(200, JSON, create_ack(&index).as_bytes())
     }
 
-    /// Creates `index` as the request `asked` says: the pins split off, the
-    /// templates layered, the settings read. The uuid and the shard count.
-    pub(crate) fn create_asked(
-        &self,
-        req: &mut Request<'_>,
-        index: &str,
-        mut asked: oss_coordinator::indices::create::CreateRequest,
-    ) -> Result<(String, u32), RestError> {
-        // A setting the node does not read is refused before any request.
-        // ALLOC: the non-pin settings of one create, bounded by the body.
-        let own: Vec<_> = asked
-            .settings
-            .iter()
-            .filter(|(k, _)| !is_pin_key(k))
-            .cloned()
-            .collect();
-        crate::create_settings::refuse_others(&own, is_create_key)?;
-        let pins = self.pinned(req, &asked.settings)?;
-        asked.settings = own;
-        if !asked.aliases.is_empty() {
-            return Err(unsupported(
-                "aliases at create are not supported by this node yet: create the index, then add them",
-            ));
-        }
-        let asked = match &self.templates {
-            Some(templates) => {
-                let (mut marker, mut doc, held) = self.template_scratch(req)?;
-                let applied = templates
-                    .apply(index, asked, &mut marker, &mut doc)
-                    .map_err(refusal);
-                drop((marker, doc));
-                req.body().release(held);
-                let asked = applied?;
-                crate::create_settings::refuse_others(&asked.settings, is_create_key)?;
-                asked
-            }
-            None => asked,
-        };
-        let shards = asked.shards;
-        let uuid = self.build(req, index, asked, &pins)?;
-        self.notify_created(req, index, &uuid);
-        Ok((uuid, shards))
-    }
-
     /// Creates the index `index` as `asked` says, after the templates and
     /// pins are settled; the uuid it was created with.
     fn build(
         &self,
-        req: &mut Request<'_>,
+        caller: &mut Caller<'_>,
         index: &str,
         mut asked: oss_coordinator::indices::create::CreateRequest,
         pins: &[(Pin, ResolvedLimits)],
@@ -308,7 +269,7 @@ impl IndexService {
             }
             None => (None, Vec::new()),
         };
-        req.body().reserve(self.buffer_bytes)?;
+        caller.scratch.reserve(self.buffer_bytes)?;
         // ALLOC: one buffer a create, buffer_bytes, reserved above.
         let mut buf = vec![0u8; self.buffer_bytes];
         let uuid = new_id().map_err(|e| refuse(500, "index_create_failure", e.to_string()))?;

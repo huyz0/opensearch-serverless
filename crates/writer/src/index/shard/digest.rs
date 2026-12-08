@@ -8,7 +8,8 @@
 //! shard's reader parses once a segment. The union over the segments covers
 //! every document of the commit, deleted ones too, so it is never narrower.
 
-use oss_format::{DigestBound, DigestField, DigestType, PruningDigest};
+use lucene_search::reader::LeafReader;
+use oss_format::{DigestBound, DigestField, DigestType, FieldBounds, KeywordBound, PruningDigest};
 
 use super::Shard;
 use crate::mapping::Mapping;
@@ -106,7 +107,10 @@ pub(crate) fn digest_of(
             }
         }
     }
-    Ok(PruningDigest::new(found))
+    // Bounds the metadata cannot give are left out, never guessed: a failed
+    // read gives no `absent` claim either.
+    let bounds = bounds_of(mapping, segments).unwrap_or_default();
+    Ok(PruningDigest::new(found).with_bounds(bounds))
 }
 
 fn widen(existing: &mut DigestField, more: &DigestField) {
@@ -161,4 +165,143 @@ fn sortable_long(packed: &[u8]) -> Option<i64> {
 fn sortable_int(packed: &[u8]) -> Option<i32> {
     let bytes: [u8; 4] = packed.get(..4)?.try_into().ok()?;
     Some(i32::from_be_bytes(bytes) ^ i32::MIN)
+}
+
+/// The mapping types whose Lucene field is named as the mapping names it, so
+/// that a field no segment holds can be called absent.
+const NAMED_AS_MAPPED: &[&str] = &[
+    "keyword",
+    "text",
+    "long",
+    "integer",
+    "short",
+    "byte",
+    "double",
+    "float",
+    "half_float",
+    "scaled_float",
+    "date",
+    "date_nanos",
+    "boolean",
+    "ip",
+];
+
+/// One keyword field's bound while the segments are folded in.
+struct Folding {
+    name: String,
+    /// Smallest and largest term so far; none once a segment's cannot be used.
+    range: Option<(Vec<u8>, Vec<u8>)>,
+    spoiled: bool,
+}
+
+/// The keyword bounds and absent fields of `segments` under `mapping`: from
+/// each segment's field infos and terms metadata, which the segment's open
+/// has read already. Fails on a read that fails, so an unread segment never
+/// makes a field look absent.
+fn bounds_of(
+    mapping: &Mapping,
+    segments: &[lucene_search::directory_reader::SegmentReader],
+) -> Result<FieldBounds, String> {
+    let mut mapped: Vec<(String, bool)> = mapping
+        .leaves()
+        .into_iter()
+        .filter(|(_, leaf)| NAMED_AS_MAPPED.contains(&leaf.ty().name()))
+        // ALLOC: one entry a mapped leaf, at most the mapping's field limit.
+        .map(|(name, leaf)| (name, leaf.ty().name() == "keyword"))
+        .collect();
+    mapped.sort_by(|a, b| a.0.cmp(&b.0));
+    // ALLOC: one flag a mapped leaf, at most the mapping's field limit.
+    let mut held = vec![false; mapped.len()];
+    // ALLOC: one entry a keyword field with terms, at most the mapping's field limit.
+    let mut folding: Vec<Folding> = Vec::new();
+    for segment in segments {
+        for info in &segment.field_infos().fields {
+            let Ok(at) = mapped.binary_search_by(|m| m.0.as_str().cmp(&info.name)) else {
+                continue;
+            };
+            let Some(((name, keyword), seen)) = mapped.get(at).zip(held.get_mut(at)) else {
+                continue;
+            };
+            if holds_something(info) {
+                *seen = true;
+            }
+            if !*keyword {
+                continue;
+            }
+            // ALLOC: error path; one message.
+            let Some(terms) = segment.terms(name).map_err(|e| e.to_string())? else {
+                continue;
+            };
+            let (min, max) = (
+                // ALLOC: error path; one message.
+                terms.min().map_err(|e| e.to_string())?,
+                // ALLOC: error path; one message.
+                terms.max().map_err(|e| e.to_string())?,
+            );
+            let slot = match folding.iter().position(|f| f.name == *name) {
+                Some(slot) => slot,
+                None => {
+                    // ALLOC: one entry a keyword field with terms, at most the mapping's field limit.
+                    folding.push(Folding {
+                        name: name.clone(),
+                        range: None,
+                        spoiled: false,
+                    });
+                    folding.len().saturating_sub(1)
+                }
+            };
+            let Some(entry) = folding.get_mut(slot) else {
+                continue;
+            };
+            match (min, max) {
+                (Some(min), Some(max)) => match entry.range.as_mut() {
+                    None if !entry.spoiled => entry.range = Some((min, max)),
+                    Some((lo, hi)) => {
+                        if min < *lo {
+                            *lo = min;
+                        }
+                        if max > *hi {
+                            *hi = max;
+                        }
+                    }
+                    None => {}
+                },
+                // A segment with terms and no bounds: no claim for the field.
+                _ => {
+                    entry.spoiled = true;
+                    entry.range = None;
+                }
+            }
+        }
+    }
+    let keywords = folding
+        .into_iter()
+        .filter_map(|f| {
+            let (min, max) = f.range?;
+            Some(KeywordBound {
+                name: f.name,
+                min: String::from_utf8(min).ok()?,
+                max: String::from_utf8(max).ok()?,
+            })
+        })
+        // ALLOC: one entry a bounded keyword field.
+        .collect();
+    let absent = mapped
+        .into_iter()
+        .zip(held)
+        .filter(|(_, seen)| !seen)
+        .map(|((name, _), _)| name)
+        // ALLOC: one name an absent field, capped by `FieldBounds::new`.
+        .collect();
+    Ok(FieldBounds::new(keywords, absent))
+}
+
+/// Whether a segment's field info says the segment holds the field in any
+/// structure at all.
+fn holds_something(info: &lucene_codecs::field_infos::FieldInfo) -> bool {
+    use lucene_codecs::field_infos::{DocValuesType, IndexOptions};
+    info.index_options != IndexOptions::None
+        || info.doc_values_type != DocValuesType::None
+        || info.point_dimension_count > 0
+        || info.vector_dimension > 0
 }

@@ -262,7 +262,8 @@ pub(super) fn routes(router: Router, service: &Arc<IndexService>) -> Result<Rout
 impl IndexService {
     /// Parses the mapping of a create as the node indexes, and returns it as
     /// `MapperService` keeps it, parameters in its order. `index_knn` is the
-    /// create's `index.knn`, if it gives one.
+    /// create's `index.knn`, if it gives one. A `context_aware_grouping` is
+    /// refused unless the create sets `index.context_aware.enabled`.
     pub(super) fn create_mapping(
         &self,
         text: &str,
@@ -271,6 +272,7 @@ impl IndexService {
         read: &[(String, String)],
     ) -> Result<(String, Vec<String>), RestError> {
         let limits = crate::create_settings::limits_of(read);
+        let context_aware = crate::create_settings::context_aware_of(read);
         // An index that does not set `index.knn` takes it as true where the
         // node accepts the type, so a create that omits it keeps working.
         let options = ParseOptions {
@@ -300,6 +302,13 @@ impl IndexService {
                 "mapper_parsing_exception",
                 // ALLOC: error path; one message.
                 format!("analyzer [{name}] has not been configured in mappings"),
+            ));
+        }
+        if parsed.context_aware_grouping().is_some() && !context_aware {
+            return Err(refuse(
+                400,
+                "mapper_parsing_exception",
+                "[context_aware_grouping] requires the setting [index.context_aware.enabled] to be true",
             ));
         }
         Ok((parsed.to_json(), parsed.model_ids()))

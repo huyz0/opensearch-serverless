@@ -54,6 +54,9 @@ pub struct PluginGates {
     /// `serverless.system_indices.patterns`: the names callers may not use and snapshots refuse.
     #[cfg(feature = "writer")]
     pub system_indices: Arc<oss_coordinator::system_indices::LiveSystemIndices>,
+    /// `action.auto_create_index`: which names a write may create, and the node's creator.
+    #[cfg(feature = "writer")]
+    pub auto_create: Arc<crate::doc_route::auto_create::AutoCreate>,
     /// The `plugins.security.*` settings the security routes follow.
     pub security: Arc<crate::security_runtime::SecurityRuntime>,
     /// The `serverless.split.*` settings: unit splits and their size.
@@ -128,6 +131,11 @@ impl PluginGates {
             crate::ism_setting::set_noop_accepted(on);
         }
         self.security.apply(held);
+        #[cfg(feature = "writer")]
+        match held.value(oss_coordinator::auto_create::KEY) {
+            Some(value) => self.auto_create.policy.set(value),
+            None => self.auto_create.policy.reset(),
+        }
         #[cfg(feature = "writer")]
         self.system_indices
             .set(crate::security_setting::SYSTEM_INDICES.get(held));

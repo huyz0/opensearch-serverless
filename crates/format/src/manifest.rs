@@ -23,6 +23,7 @@
 use std::borrow::Cow;
 
 use crate::error::{FormatError, corrupt, len64};
+use crate::field_bounds::FieldBounds;
 use crate::json::{Reader, Token};
 use crate::json_write::{push_string, push_u64};
 use crate::location::FileLocation;
@@ -171,9 +172,13 @@ pub fn encode_with_docs(
         }
         out.push(b'}');
     }
-    if let Some(digest) = digest.filter(|d| !d.is_empty()) {
+    if let Some(digest) = digest.filter(|d| !d.has_no_fields()) {
         out.extend_from_slice(b",\"digest\":");
         digest.write_json(&mut out);
+    }
+    if let Some(bounds) = digest.map(PruningDigest::bounds).filter(|b| !b.is_empty()) {
+        out.extend_from_slice(b",\"field_bounds\":");
+        bounds.write_json(&mut out);
     }
     if let Some(docs) = docs {
         out.extend_from_slice(b",\"docs\":");
@@ -249,6 +254,7 @@ impl<'a> CommitManifest<'a> {
                 "files"
                     | "lengths"
                     | "digest"
+                    | "field_bounds"
                     | "docs"
                     | "term"
                     | "wal_ordinal"
@@ -262,7 +268,22 @@ impl<'a> CommitManifest<'a> {
                 if !json.next_is_object() {
                     return Err(json.error("digest must be an object"));
                 }
-                digest = Some(PruningDigest::read(&mut json)?);
+                let numeric = PruningDigest::read(&mut json)?;
+                digest = Some(
+                    numeric.with_bounds(
+                        digest
+                            .map(|d: PruningDigest| d.bounds().clone())
+                            .unwrap_or_default(),
+                    ),
+                );
+                continue;
+            }
+            if field == "field_bounds" {
+                if !json.next_is_object() {
+                    return Err(json.error("field_bounds must be an object"));
+                }
+                let bounds = FieldBounds::read(&mut json)?;
+                digest = Some(digest.unwrap_or_default().with_bounds(bounds));
                 continue;
             }
             let token = json.expect_token()?;

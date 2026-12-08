@@ -26,6 +26,14 @@ pub enum StoreChoice {
 }
 
 impl StoreChoice {
+    /// The `OSS_STORE` value for this choice, which is its provider's name.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Fs { .. } => "fs",
+            Self::S3 { .. } => "s3",
+        }
+    }
+
     /// The store `OSS_STORE` names, with the variables it needs.
     ///
     /// # Errors

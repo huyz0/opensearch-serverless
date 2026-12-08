@@ -117,3 +117,5 @@ src/index/shard/percolate.rs	new		the shard parse with a percolator query check 
 src/bulk/run/lookup.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	the index a bulk item names resolved once a request, an alias standing for its write index, and the missing-index and require_alias refusals split from run.rs
 src/index/shard/retention.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	resolveDocVersion separates logical expiration from reader fallback
 src/index/shard/knn_mode.rs	new		selects exact vector storage for a shard from its index setting
+src/index/shard/partition.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@429b4cbc	the partition a write belongs to in a context-aware index: the grouping field value, else the default
+src/index/shard/builders.rs	new		the options a shard is built with that reach its indexer, split out of shard.rs
