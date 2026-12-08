@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 
 use crate::support;
 
+#[path = "boot_native_ann_cost/spaces_filters.rs"]
+mod spaces_filters;
 #[path = "boot_native_ann_cost/wal_mapping.rs"]
 mod wal_mapping;
 
@@ -196,7 +198,7 @@ fn disk_hnsw_search_requires_a_local_quota_on_the_reader() {
     assert!(
         reply
             .text()
-            .contains("Disk HNSW search requires OSS_DISK_HNSW_SPILL_BYTES")
+            .contains("Disk HNSW search requires serverless.page_cache.disk_hnsw_spill_bytes")
     );
     #[cfg(unix)]
     {

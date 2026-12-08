@@ -75,12 +75,14 @@ pub(in crate::boot) fn read(
             return Err("OSS_WARM_ON_JOIN needs OSS_PAGE_CACHE_DIR".to_owned());
         }
         if disk_hnsw_spill_bytes != 0 {
-            return Err("OSS_DISK_HNSW_SPILL_BYTES needs OSS_PAGE_CACHE_DIR".to_owned());
+            return Err(
+                "serverless.page_cache.disk_hnsw_spill_bytes needs OSS_PAGE_CACHE_DIR".to_owned(),
+            );
         }
         return Ok(None);
     }
     if !cfg!(unix) && disk_hnsw_spill_bytes != 0 {
-        return Err("OSS_DISK_HNSW_SPILL_BYTES requires Unix".to_owned());
+        return Err("serverless.page_cache.disk_hnsw_spill_bytes requires Unix".to_owned());
     }
     let bytes = bounded("OSS_PAGE_CACHE_BYTES", "0", 0, MAX_BYTES)?;
     if bytes < 1 << 20 {

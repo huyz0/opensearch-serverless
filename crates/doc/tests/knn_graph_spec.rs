@@ -126,7 +126,7 @@ fn explicit_native_methods_select_their_codec_after_mapping_round_trip() {
 fn native_methods_refuse_other_encodings_metrics_and_parameters() {
     for extra in [
         r#""method":{"name":"ivf","engine":"extended"},"data_type":"byte""#,
-        r#""method":{"name":"ivf","engine":"extended","space_type":"innerproduct"}"#,
+        r#""method":{"name":"ivf","engine":"extended","space_type":"l1"}"#,
         r#""method":{"name":"ivf","engine":"extended","parameters":{"nlist":12}}"#,
         r#""method":{"name":"hnsw","engine":"extended"}"#,
     ] {

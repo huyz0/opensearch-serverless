@@ -38,9 +38,24 @@ pub const DEMAND_PAGING: BoolSetting = BoolSetting::new(
     "Whether the page cache fills files on demand through userfaultfd; false reads them through instead. Read at node start.",
 );
 
+/// `serverless.page_cache.disk_hnsw_spill_bytes`
+/// (`OSS_DISK_HNSW_SPILL_BYTES`): the local-disk quota shared by the open
+/// shards of a node for the code and node files of Disk HNSW fields. 0, the
+/// default, leaves Disk HNSW search off; a positive value needs the disk tier
+/// and a Unix host.
+pub const DISK_HNSW_SPILL_BYTES: LongSetting = LongSetting::new(
+    "serverless.page_cache.disk_hnsw_spill_bytes",
+    0,
+    0,
+    1 << 50,
+    Scope::Node,
+    "The local-disk bytes a node may stage for Disk HNSW fields, shared by its open shards and on top of the page cache; 0 turns Disk HNSW search off. Needs the disk tier and a Unix host. Read at node start.",
+);
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     HEAP_BYTES.setting(),
     SPILL_BYTES.setting(),
     DEMAND_PAGING.setting(),
+    DISK_HNSW_SPILL_BYTES.setting(),
 ];
