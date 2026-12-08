@@ -66,9 +66,9 @@ EBS-only's refusal path when no holder answers (part of lifting the 501), the qu
 - **2, measure:** emulator cold-search p99, GETs per cold search, hit and miss reasons, lane busy rate. Default decided from these.
 - **3 (optional):** the holder hint. **4:** EBS-only ordering, with lifting the 501.
 
-## Acceptance criteria (slice 1)
+## Acceptance criteria
 
-- AC-1: With the setting `off` or `copies`, no foreground peer call, and every existing request-count test passes unchanged; the shadow counter counts the misses a same-zone candidate would have been asked for.
+- AC-1: (Slice 1, as every AC here.) With the setting `off` or `copies`, no foreground peer call, and every existing request-count test passes unchanged; the shadow counter counts the misses a same-zone candidate would have been asked for.
 - AC-2: With `read_through`, a same-zone peer holding the extent and the extent not local, a ranged GET of at most 1 MiB inside it makes 0 S3 GETs and 1 peer call, with the same bytes.
 - AC-3: A peer NotFound costs exactly 1 S3 GET, sent without waiting for the deadline; a second miss of that shard within the cooldown asks no peer.
 - AC-4: A hung peer delays the miss by at most the deadline plus slack, then exactly 1 S3 GET; later misses skip that peer.
