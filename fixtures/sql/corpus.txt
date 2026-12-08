@@ -165,3 +165,15 @@ window-alias|sql|select name, rank() over (order by age) as r from compat-sql
 window-where|sql|select name, rank() over (order by age) from compat-sql where age > 25
 window-ntile|sql|select name, ntile(2) over (order by age) from compat-sql
 window-min|sql|select name, min(age) over (partition by city) from compat-sql
+agg-distinct|sql|select count(distinct city) from compat-sql
+agg-distinct-group|sql|select city, count(distinct age) from compat-sql group by city
+agg-distinct-empty|sql|select count(distinct city) from compat-sql where age = 999
+agg-distinct-two|sql|select count(distinct age), count(distinct score) from compat-sql
+agg-var|sql|select var_samp(age), var_pop(age), stddev_samp(age), stddev_pop(age) from compat-sql
+agg-var-group|sql|select city, stddev_samp(age), var_pop(age) from compat-sql group by city
+agg-var-names|sql|select variance(age), stddev(age) from compat-sql
+agg-var-one|sql|select var_samp(age), var_pop(age) from compat-sql where age = 30
+ppl-dc|ppl|source=compat-sql | stats dc(city)
+ppl-dc-by|ppl|source=compat-sql | stats dc(age) by city
+ppl-distinct-count-text|ppl|source=compat-sql | stats distinct_count(bio)
+ppl-stddev-by|ppl|source=compat-sql | stats stddev_pop(age) as sd, var_samp(age) by city

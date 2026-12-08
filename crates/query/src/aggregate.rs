@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::ast::{Agg, CmpOp, Item, Lit, Select};
+use crate::ast::{Agg, CmpOp, Dialect, Item, Lit, Select};
 use crate::mapping::Field;
 use crate::plan::{Column, Plan, Shape, Source, exact_name, lookup};
 use crate::plan_query::query;
@@ -30,6 +30,10 @@ fn lower(agg: &Agg, mapping: &Mapping) -> Result<(Value, String), Error> {
         ));
     };
     let f = lookup(mapping, field)?;
+    if agg.distinct {
+        let name = exact_name(field, f, "count the distinct values of")?;
+        return Ok((json!({"cardinality": {"field": name}}), "long".to_owned()));
+    }
     if agg.func == "count" {
         return Ok((json!({"value_count": {"field": field}}), "long".to_owned()));
     }
@@ -40,6 +44,12 @@ fn lower(agg: &Agg, mapping: &Mapping) -> Result<(Value, String), Error> {
             f.sql_type()
         )));
     }
+    if stat_key(&agg.func) != "value" {
+        return Ok((
+            json!({"extended_stats": {"field": field, "sigma": 2.0}}),
+            "double".to_owned(),
+        ));
+    }
     let ty = if agg.func == "avg" {
         "double"
     } else {
@@ -48,10 +58,23 @@ fn lower(agg: &Agg, mapping: &Mapping) -> Result<(Value, String), Error> {
     Ok((json!({agg.func.clone(): {"field": field}}), ty.to_owned()))
 }
 
+/// Where an aggregate's answer is in its aggregation: `value`, or the member of an
+/// `extended_stats` that the variance or deviation function reads.
+fn stat_key(func: &str) -> &'static str {
+    match func {
+        "var_samp" => "variance_sampling",
+        "var_pop" | "variance" => "variance_population",
+        "stddev_samp" => "std_deviation_sampling",
+        "stddev_pop" | "stddev" => "std_deviation_population",
+        _ => "value",
+    }
+}
+
 pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, Error> {
     let mut group: Vec<String> = sel.group.clone();
     let mut columns = Vec::new();
     let mut aggs = Map::new();
+    let mut distinct_seen = false;
     for item in &sel.items {
         match item {
             Item::Flatten(_) | Item::Window(_) => {
@@ -85,6 +108,12 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                 });
             }
             Item::Agg(agg, alias) => {
+                if agg.distinct && sel.dialect == Dialect::Sql && distinct_seen {
+                    return Err(Error::unsupported(
+                        "more than one COUNT(DISTINCT ...) in a statement is answered by the plugin's legacy engine, which is not ported",
+                    ));
+                }
+                distinct_seen |= agg.distinct;
                 let (body, ty) = lower(agg, mapping)?;
                 let name = agg.name();
                 aggs.insert(name.clone(), body);
@@ -240,7 +269,7 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
                     .and_then(|k| k.get(g))
                     .cloned()
                     .unwrap_or(Value::Null),
-                Source::Agg(a) => typed(&c.ty, b.get(a).and_then(|x| x.get("value"))),
+                Source::Agg(a) => typed(&c.ty, b.get(a).and_then(|x| x.get(stat_key(func_of(a))))),
                 Source::Top(f) => b
                     .get(crate::dedup::TOP)
                     .and_then(|t| t.get("hits"))
@@ -265,6 +294,11 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
         out.push(row);
     }
     Ok(out)
+}
+
+/// The function of an aggregate's column name: `var_samp` of `var_samp(age)`.
+fn func_of(name: &str) -> &str {
+    name.split('(').next().unwrap_or(name)
 }
 
 fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
