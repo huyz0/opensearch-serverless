@@ -56,6 +56,7 @@ pub fn validate(template: &str, features: &[&str], params: &[String]) -> Result<
 ///
 /// The reason the expression does not compile.
 pub fn check_syntax(template: &str) -> Result<(), String> {
+    // ALLOC: error path; one message.
     compile(template).map(|_| ()).map_err(|e| e.to_string())
 }
 
