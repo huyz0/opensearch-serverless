@@ -147,11 +147,13 @@ fn entries_are_typed_as_the_plugin_types_them() {
 
 #[test]
 fn bound_values_count_against_the_token_bound() {
-    let l = Limits {
-        max_tokens: 4,
+    // eight tokens, the last of them the placeholder
+    let sql = "select a from t where b > ?";
+    let at = |max_tokens| Limits {
+        max_tokens,
         ..Limits::default()
     };
-    let err =
-        parse_with("select a from t where b > ?", &l, Some(&[Bound::Int(-1)])).expect_err("past");
+    let err = parse_with(sql, &at(7), Some(&[Bound::Int(-1)])).expect_err("past");
     assert!(err.details().contains("tokens"), "{}", err.details());
+    parse_with(sql, &at(8), Some(&[Bound::Int(-1)])).expect("exactly the bound");
 }
