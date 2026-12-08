@@ -54,6 +54,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::geospatial_setting::SETTINGS,
         crate::page_cache_setting::SETTINGS,
         crate::security_setting::SETTINGS,
+        crate::security_setting::knobs::SETTINGS,
         crate::ad_setting::SETTINGS,
         crate::ism_setting::SETTINGS,
         crate::async_search_setting::SETTINGS,

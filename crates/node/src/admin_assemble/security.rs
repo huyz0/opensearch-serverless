@@ -97,6 +97,7 @@ pub(super) fn security(
         Box::new(move |req| Ok(gate.admin_only(req)?.map(|a| (a.status, a.body)))),
         Box::new(move |merged| {
             use oss_types::settings::Source as _;
+            crate::security_setting::knobs::check_merged(merged)?;
             let pairs = merged.with_prefix(crate::security_runtime::SAML_PREFIX);
             let get = |key: &str| {
                 pairs
@@ -161,7 +162,7 @@ pub(super) fn security(
             || config.security_front.jwt_url_parameter.is_some())
     {
         return Err(AssembleError::Security(
-            "OSS_SECURITY_JWT_HEADER and OSS_SECURITY_JWT_URL_PARAMETER need a JWT or OIDC domain"
+            "serverless.security.authn.jwt.header and .url_parameter need a JWT or OIDC domain"
                 .into(),
         ));
     }

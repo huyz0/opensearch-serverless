@@ -54,6 +54,8 @@ pub static SETTINGS: &[&Setting] = &[
     PRIVATE_TENANT_ENABLED.setting(),
 ];
 
+pub mod knobs;
+
 /// The static administrator from its two variables: both or neither.
 ///
 /// # Errors
