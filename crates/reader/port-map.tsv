@@ -572,6 +572,10 @@ src/lucene_text.rs	new		the analysed text of a query on one field, split out of 
 tests/knn_explain_preflight.rs	new		unsupported document vector explanations preserve query counters and all warm object-store operations/bytes before and after lexical explanations
 src/ltr/xgboost/dump.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/ranker/parser/XGBoostJsonParser.java@3.10.0.0	named numeric tree dumps and missing feature routing
 src/ltr/xgboost/raw.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/ranker/parser/XGBoostRawJsonParser.java@3.10.0.0	saved XGBoost model with named features and base weights
+src/ltr/derived.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/query/DerivedExpressionQuery.java@3.10.0.0	expression over feature scores and numeric params
+src/ltr/script_feature.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/feature/store/ScriptFeature.java@3.10.0.0	Painless score script feature without term stats
+src/ltr/validation.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/query/ValidatingLtrQueryBuilder.java@3.10.0.0	template check of a put's validation block, no search
+src/search_ltr_query.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/query/RankerQuery.java@3.10.0.0	model as a query over every hit, bounded by max_window
 src/search_cutoff_tests.rs	new		stock-shaped cutoff checks over numeric, scored and composite query leaves
 src/query_cache_setting.rs	new		applies the index's static query-cache opt-out to shard segment cores
 src/knn/exact.rs	new		KNNScoreScript and KNNScoringSpace over binary doc values for an exact-only index (opensearch-project/k-NN 3.10.0.0)
@@ -580,3 +584,6 @@ src/field_guard_tests.rs	new		tests of the include-list field guard
 src/search_slices.rs	new		hands a long search's remaining segments to idle cores
 src/search_slices_tests.rs	new		reduce and idle-core checks for the segment slices
 src/aggs/bucket/engine_slices.rs	new		splits a reducible aggregation pass across idle cores
+src/ltr/ranklib_text.rs	port	opensearch-learning-to-rank-base/../RankyMcRankFace/src/main/java/ciir/umass/edu/learning/Ranker.java@0.4.0	RankLib text rankers (coordinate ascent, AdaRank, linear regression, RankBoost, RankNet, LambdaRank, ListNet)
+src/ltr/text_tests.rs	new		unit tests of the RankLib text rankers
+src/knn/native_params.rs	new		method_parameters over ivf and disk_hnsw fields (nprobes, ef_search)

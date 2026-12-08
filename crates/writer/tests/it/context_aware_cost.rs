@@ -1,4 +1,4 @@
-// A hand-run measurement over small constants; see docs/arithmetic-gate.md.
+// ARITH: a hand-run measurement over small constants; an overflow would be a test bug, and debug builds panic on it.
 #![allow(clippy::arithmetic_side_effects)]
 
 //! docs/specs/context-aware-segments AC-9: the cost of partitioning a write.

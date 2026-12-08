@@ -3,6 +3,7 @@
 use oss_types::settings::Setting;
 
 mod cluster;
+pub(in crate::boot) mod membership;
 use oss_writer::publish::staging;
 
 mod plugins;
@@ -422,6 +423,7 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
     all.extend(crate::security_setting::knobs::moved());
     all.extend(cluster::moved());
     all.extend(plugins::moved());
+    all.extend(membership::moved());
     #[cfg(feature = "coordinator")]
     all.extend([
         ("OSS_KNN", crate::knn_setting::KNN_ENABLED.setting()),

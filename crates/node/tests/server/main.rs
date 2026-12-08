@@ -318,6 +318,7 @@ mod sql_formats;
 mod sql_join;
 mod sql_multi_index;
 mod sql_names;
+mod sql_parameters;
 mod sql_settings;
 mod sql_window;
 mod stock_diff;

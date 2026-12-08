@@ -22,10 +22,11 @@ use crate::dsl::queries::sltr::Sltr;
 use crate::dsl::query::Query;
 use crate::failure::Failure;
 use crate::fetch::docvalue_fields::{HitField, ValueKind};
+use crate::ltr::derived::Derived;
 use crate::ltr::models::{Feature, FeatureSet, ResolveError, Resolved, installed};
 use crate::lucene_query::{QueryContext, shard_failure};
 use crate::search::{Hit, ShardError};
-use crate::search_ltr::{LtrScope, feature_queries, vectors};
+use crate::search_ltr::{LtrScope, derived_features, feature_queries, vectors};
 
 /// One log's feature values for every hit of the page.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +51,7 @@ struct One {
     name: String,
     names: Vec<String>,
     queries: Vec<Option<BooleanQuery>>,
+    derived: Vec<Option<Derived>>,
     missing_as_zero: bool,
 }
 
@@ -164,11 +166,14 @@ pub(crate) fn plan<S: BlobStore + 'static>(
         let what = q.featureset.as_deref().unwrap_or(&q.model);
         let queries = feature_queries(features.as_slice(), (q, what), cx, None)
             .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
+        let derived = derived_features(features.as_slice(), q)
+            .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
         logs.push(One {
             // ALLOC: one name a log.
             name: spec.name.clone(),
             names: features.as_slice().iter().map(|f| f.name.clone()).collect(),
             queries,
+            derived,
             missing_as_zero: spec.missing_as_zero,
         });
     }
@@ -246,7 +251,7 @@ impl Plan {
         // ALLOC: one entry a log, at most MAX_LOGS.
         let mut logs = Vec::with_capacity(self.logs.len());
         for log in &self.logs {
-            let flat = vectors(&ctx, &window, &log.queries)?;
+            let flat = vectors(&ctx, &window, &log.queries, &log.derived)?;
             let width = log.queries.len();
             // ALLOC: one row a hit of the page.
             let mut rows = HashMap::with_capacity(window.len());

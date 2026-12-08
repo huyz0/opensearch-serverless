@@ -5,7 +5,7 @@ use oss_meta::MetaError;
 use oss_rest::{Request, Response, RestError};
 use serde_json::Value;
 
-use super::objects::FeatureSet;
+use super::objects::{self, FeatureSet};
 use super::{LtrService, Object, bad, failed, missing};
 use crate::route_util::refuse;
 
@@ -116,6 +116,7 @@ impl LtrService {
         if set.features.len() > oss_reader::ltr::MAX_FEATURES {
             return Err(bad("a feature set holds at most 10000 features"));
         }
+        objects::check_derived(&set.features).map_err(bad)?;
         self.store_doc(
             Object::FeatureSet,
             &store,

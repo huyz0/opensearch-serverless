@@ -97,7 +97,7 @@ pub(super) fn configure_vector(
             KnnVectorsFormat::hnsw_hamming(spec.m, spec.beam_width)
         }
         Some(NativeVectorFormat::DiskHnsw) => {
-            KnnVectorsFormat::hnsw_disk(0, spec.m, spec.beam_width)
+            KnnVectorsFormat::hnsw_disk(spec.quantizer, spec.m, spec.beam_width)
         }
         None => {
             numbers.vector_graph(name, spec.m, spec.beam_width);

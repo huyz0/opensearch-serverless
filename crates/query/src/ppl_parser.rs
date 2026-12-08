@@ -21,7 +21,7 @@ pub fn parse_ppl(src: &str, limits: &Limits) -> Result<Select, Error> {
     if src.trim().is_empty() {
         return Err(Error::empty());
     }
-    let tokens = lex(src, limits)?;
+    let tokens = lex(src, limits, None)?;
     let mut p = Parser {
         tokens,
         at: 0,
@@ -370,6 +370,7 @@ impl Parser {
                         Agg {
                             func: "count".into(),
                             field: None,
+                            distinct: false,
                         },
                         Some("count".into()),
                     ),
@@ -478,6 +479,7 @@ impl Parser {
             return Ok(Some(Agg {
                 func: "count".into(),
                 field: None,
+                distinct: false,
             }));
         }
         self.agg_call(None)

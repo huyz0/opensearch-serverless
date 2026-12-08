@@ -19,6 +19,26 @@ pub struct Feature {
     pub params: Vec<String>,
     /// The template's source: a query object as JSON text, or a string.
     pub template: String,
+    /// What the template is written in.
+    pub language: Language,
+}
+
+/// A feature's `template_language`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    /// A Mustache template for a query.
+    Mustache,
+    /// A Lucene expression over the other features and the query's params.
+    Derived,
+    /// A Painless score script run over every document.
+    Script,
+}
+
+impl Feature {
+    /// Whether the feature is computed from the others, not by a query.
+    pub fn is_derived(&self) -> bool {
+        self.language == Language::Derived
+    }
 }
 
 /// A model with the feature set it scores.
@@ -60,6 +80,11 @@ impl Resolved {
     pub fn with_normalizers(mut self, normalizers: Vec<FeatureNormalization>) -> Self {
         self.normalizers = normalizers;
         self
+    }
+
+    /// The model's score of one document's feature row, as a rescore computes it.
+    pub(crate) fn rescore_row(&self, row: &mut [f32]) -> f32 {
+        self.rescore(row)
     }
 
     /// Normalizes the scratch row in place, leaving the raw logging vector separate.

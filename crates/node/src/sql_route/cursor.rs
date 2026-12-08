@@ -18,6 +18,21 @@ pub(super) struct Request0 {
     pub(super) offset: usize,
     /// The request carried a cursor rather than a statement.
     pub(super) cursor: bool,
+    /// The `parameters` entries the statement's `?` placeholders take, as sent.
+    pub(super) params: Option<Vec<Value>>,
+    /// The request's `filter`: a query DSL ANDed to a statement that reads rows.
+    pub(super) filter: Option<Value>,
+}
+
+impl Request0 {
+    /// The parameters as values to bind; each entry was checked when the request was read.
+    pub(super) fn bound(&self) -> Option<Vec<oss_query::Bound>> {
+        self.params.as_ref().map(|p| {
+            p.iter()
+                .filter_map(|e| oss_query::Bound::from_json(e).ok())
+                .collect()
+        })
+    }
 }
 
 /// A request body: `{"query": "...", "fetch_size"?}` or `{"cursor": "..."}`.
@@ -27,20 +42,21 @@ pub(super) fn request_of(body: &[u8]) -> Result<Request0, Error> {
     if let Some(cursor) = v.get("cursor") {
         return decode(cursor.as_str().unwrap_or_default());
     }
-    // Neither is applied to the statement here, so answering without it
-    // would return rows the caller excluded.
-    if v.get("filter").is_some_and(|f| !f.is_null()) {
-        return Err(Error::unsupported(
-            "the request body [filter] is not supported; put the condition in the WHERE clause",
-        ));
-    }
-    if v.get("parameters")
-        .is_some_and(|p| !p.is_null() && p.as_array().is_none_or(|a| !a.is_empty()))
-    {
-        return Err(Error::unsupported(
-            "the request body [parameters] is not supported; write the values into the statement",
-        ));
-    }
+    let filter = match v.get("filter") {
+        None | Some(Value::Null) => None,
+        Some(f) if f.is_object() => Some(f.clone()),
+        Some(_) => return Err(Error::bad_payload()),
+    };
+    let params = match v.get("parameters") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) => {
+            for e in a {
+                oss_query::Bound::from_json(e)?;
+            }
+            Some(a.clone())
+        }
+        Some(_) => return Err(Error::bad_payload()),
+    };
     let fetch = match v.get("fetch_size") {
         None | Some(Value::Null) => 0,
         Some(n) => n
@@ -55,6 +71,8 @@ pub(super) fn request_of(body: &[u8]) -> Result<Request0, Error> {
             fetch,
             offset: 0,
             cursor: false,
+            params,
+            filter,
         })
         .ok_or_else(|| Error::syntax("request body has no [query]", 0))
 }
@@ -71,12 +89,19 @@ pub(super) fn window(all: Vec<Vec<Value>>, page: &Request0) -> (Vec<Vec<Value>>,
         .take(page.fetch)
         // ALLOC: one row of the page, at most `fetch_size` and the row cap.
         .collect();
-    let cursor = more.then(|| encode(&page.text, page.fetch, end));
+    let cursor = more.then(|| encode(page, end));
     (rows, cursor)
 }
 
-fn encode(text: &str, fetch: usize, offset: usize) -> String {
-    let body = json!({"q": text, "f": fetch, "o": offset}).to_string();
+fn encode(page: &Request0, offset: usize) -> String {
+    let mut body = json!({"q": page.text, "f": page.fetch, "o": offset});
+    if let Some(p) = &page.params {
+        body["p"] = Value::Array(p.clone());
+    }
+    if let Some(f) = &page.filter {
+        body["F"] = f.clone();
+    }
+    let body = body.to_string();
     let mut out = String::from(PREFIX);
     for b in body.bytes() {
         out.push(char::from(HEX[usize::from(b >> 4)]));
@@ -120,6 +145,8 @@ pub(super) fn decode(cursor: &str) -> Result<Request0, Error> {
         fetch: number("f").filter(|f| *f > 0).ok_or_else(bad)?,
         offset: number("o").ok_or_else(bad)?,
         cursor: true,
+        params: v.get("p").and_then(Value::as_array).cloned(),
+        filter: v.get("F").filter(|f| f.is_object()).cloned(),
     })
 }
 

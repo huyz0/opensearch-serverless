@@ -96,14 +96,25 @@ pub struct Agg {
     pub func: String,
     /// The field, or `None` for `*`.
     pub field: Option<String>,
+    /// `count(DISTINCT field)`.
+    pub distinct: bool,
 }
 
 impl Agg {
-    /// The name the plugin gives the column: `count(*)`, `sum(age)`.
+    /// The name the plugin gives the column: `count(*)`, `sum(age)`, `count(distinct city)`.
     #[must_use]
     pub fn name(&self) -> String {
         // ALLOC: one name, bounded by the identifier limit.
-        format!("{}({})", self.func, self.field.as_deref().unwrap_or("*"))
+        format!(
+            "{}({}{})",
+            self.func,
+            if self.distinct && self.func == "count" {
+                "distinct "
+            } else {
+                ""
+            },
+            self.field.as_deref().unwrap_or("*")
+        )
     }
 }
 
