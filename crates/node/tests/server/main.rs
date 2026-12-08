@@ -255,6 +255,7 @@ mod security_hardening;
 mod security_ids_in_use;
 mod security_jwt;
 mod security_jwt_sources;
+mod security_kerberos;
 mod security_ldap;
 mod security_ldap_authz;
 mod security_ldap_hosts;

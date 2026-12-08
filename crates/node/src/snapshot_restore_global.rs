@@ -235,7 +235,7 @@ impl SnapshotRestoreService {
 /// the identity provider every node trusts, so only the security administrator writes them,
 /// through `PUT _cluster/settings`; a restore leaves them as they are (docs/adr/0146).
 fn restorable(key: &str) -> bool {
-    if key.starts_with(crate::security_runtime::SAML_PREFIX) {
+    if crate::security_runtime::admin_only_setting(key) {
         eprintln!(
             "snapshot restore leaves [{key}] as it is: only the security administrator sets it"
         );

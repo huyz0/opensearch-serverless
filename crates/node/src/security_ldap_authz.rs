@@ -38,6 +38,8 @@ pub enum Kind {
     /// ([ADR 0144](../../../docs/adr/0144-a-client-certificate-can-name-its-user-by-the-whole-subject-dn.md));
     /// looked up when `cert` is listed, never named by a setting.
     CertDn,
+    /// A Kerberos principal (docs/adr/0192).
+    Kerberos,
 }
 
 impl Kind {
@@ -49,6 +51,7 @@ impl Kind {
             "openid" => Self::Openid,
             "proxy" => Self::Proxy,
             "cert" => Self::Cert,
+            "kerberos" => Self::Kerberos,
             _ => return None,
         })
     }

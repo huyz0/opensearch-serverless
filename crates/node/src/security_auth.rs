@@ -13,6 +13,7 @@ use crate::security_jwt::Jwt;
 use crate::security_state::{Clock, SecurityState};
 
 mod bearer;
+mod negotiate;
 
 /// The most password checks that run at once; the next is refused.
 pub const MAX_VERIFICATIONS: usize = 4;
@@ -104,6 +105,8 @@ pub struct Authenticator {
     pub(crate) directory_roles: Option<Arc<crate::security_ldap_authz::DirectoryRoles>>,
     /// The SAML domain, whose exchanged tokens are tried before the token domain's.
     pub(crate) saml: Option<Arc<crate::security_saml::slot::SamlSlot>>,
+    /// The Kerberos acceptor and the settings naming its principals and skew.
+    pub(crate) kerberos: Option<negotiate::Kerberos>,
 }
 
 /// The cost a bcrypt hash asks for (`$2b$12$...`); past the cap when it is
@@ -158,6 +161,7 @@ impl Authenticator {
             front: crate::security_proxy::Front::default(),
             directory_roles: None,
             saml: None,
+            kerberos: None,
         }
     }
 
@@ -354,13 +358,14 @@ impl Authenticator {
     ///
     /// [`Refusal`].
     pub fn admit_identity(&self, header: Option<&str>) -> Result<Arc<Identity>, Refusal> {
-        let bearer = header
-            .and_then(|h| h.split_once(' '))
-            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-            .map(|(_, token)| token.trim());
-        match bearer {
-            Some(token) => self.admit_token(token),
-            None => self.admit_basic(header),
+        match header.and_then(|h| h.split_once(' ')) {
+            Some((scheme, token)) if scheme.eq_ignore_ascii_case("bearer") => {
+                self.admit_token(token.trim())
+            }
+            Some((scheme, token)) if scheme.eq_ignore_ascii_case("negotiate") => {
+                self.admit_negotiate(token)
+            }
+            _ => self.admit_basic(header),
         }
     }
 

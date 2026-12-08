@@ -155,3 +155,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0172](0172-on-behalf-of-and-api-tokens.md) | Stateless on-behalf-of tokens, API tokens as documents in the settings set | Accepted |
 | [0190](0190-sharded-security-directory-sets.md) | Internal users and tenants are sharded directory sets, looked up by name | Accepted |
 | [0191](0191-operational-settings-are-persisted-not-env.md) | Operational settings are persisted settings, not environment variables | Accepted |
+| [0192](0192-kerberos-by-a-native-ticket-acceptor.md) | Kerberos (SPNEGO) by a native ticket acceptor, without GSSAPI | Accepted |

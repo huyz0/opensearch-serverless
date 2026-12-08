@@ -333,6 +333,8 @@ pub mod security_jwks;
 #[cfg(feature = "writer")]
 pub mod security_jwt;
 #[cfg(feature = "writer")]
+pub mod security_kerberos;
+#[cfg(feature = "writer")]
 pub mod security_ldap;
 #[cfg(feature = "writer")]
 pub mod security_ldap_authz;
