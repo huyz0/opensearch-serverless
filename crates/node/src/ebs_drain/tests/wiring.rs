@@ -274,3 +274,43 @@ fn a_look_notes_the_count_its_index_sets_with_no_other_request() {
     drain.look("logs", "u1", 0);
     assert_eq!(drain.copies_of("u1"), None);
 }
+
+// docs/specs/ebs-repair-walk AC-8, AC-6
+#[test]
+fn a_walk_reads_one_descriptor_an_index_until_it_forgets() {
+    let s3 = store();
+    let walk = commits(&s3).caching();
+    let slow = br#"{"index":{"unassigned":{"node_left":{"delayed_timeout":"5m"}}}}"#;
+    create(
+        &s3,
+        &IndexRecord {
+            settings: slow,
+            ..IndexRecord::new("logs", "u1", 2)
+        },
+    );
+    register(&s3, "u1", 0, &manifest(&["_0.si"]));
+    register(&s3, "u1", 1, &manifest(&["_1.si"]));
+    let gets = || s3.meter().count(S3Op::Get);
+    let before = gets();
+    assert_eq!(walk.node_left_delayed("logs"), Ok(Some(300_000)));
+    assert_eq!(gets() - before, 1, "the descriptor");
+    for shard in [0, 1, 0, 1] {
+        assert!(matches!(
+            walk.look("logs", "u1", shard),
+            Look::Commit { .. }
+        ));
+    }
+    assert_eq!(gets() - before, 5, "a register read a look, no other");
+    assert_eq!(walk.copies_of("u1"), None);
+    walk.forget();
+    assert!(matches!(walk.look("logs", "u1", 0), Look::Commit { .. }));
+    assert_eq!(gets() - before, 7, "read again after forget");
+    // A drain's reads keep nothing.
+    let drain = commits(&s3);
+    let before = gets();
+    for _ in 0..2 {
+        assert!(matches!(drain.look("logs", "u1", 0), Look::Commit { .. }));
+    }
+    assert_eq!(gets() - before, 4);
+    assert_eq!(drain.node_left_delayed("absent"), Ok(None));
+}

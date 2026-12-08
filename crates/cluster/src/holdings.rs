@@ -395,9 +395,25 @@ impl Holdings {
         node: &str,
         visit: &mut dyn FnMut(&str, Option<&str>),
     ) -> HoldingsResult<()> {
+        Self::read_lines_of(state, base, node, 0..HOLDINGS_CHUNKS, visit)
+    }
+
+    /// [`Holdings::read_lines`] over `chunks` alone: one read a chunk.
+    ///
+    /// # Errors
+    ///
+    /// As [`Holdings::read`]; [`HoldingsError::Refused`] for a chunk past
+    /// the record's.
+    pub fn read_lines_of(
+        state: &dyn StateStore,
+        base: &str,
+        node: &str,
+        chunks: impl IntoIterator<Item = usize>,
+        visit: &mut dyn FnMut(&str, Option<&str>),
+    ) -> HoldingsResult<()> {
         // ALLOC: one read buffer, at most the store's `max_value`.
         let mut buf = Vec::new();
-        for chunk in 0..HOLDINGS_CHUNKS {
+        for chunk in chunks {
             let key = holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused)?;
             let current = load(state, &key, &mut buf)?;
             for line in decode(&current)?.1 {

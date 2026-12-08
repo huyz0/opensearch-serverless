@@ -141,6 +141,20 @@ fn copy_gate(settings: &[(String, Json)]) -> Option<IndexGate> {
     }
 }
 
+/// `index.unassigned.node_left.delayed_timeout` in a descriptor's settings
+/// JSON, milliseconds, when set to a time value.
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub(crate) fn index_node_left_delayed_millis(settings: &[u8]) -> Option<u64> {
+    const KEY: &str = "index.unassigned.node_left.delayed_timeout";
+    let Ok(Json::Obj(members)) = parse(settings) else {
+        return None;
+    };
+    match value_of(&members, KEY)? {
+        Json::Str(text) => crate::time_value::time_millis(KEY, text.trim()).ok(),
+        _ => None,
+    }
+}
+
 /// `index.serverless.copies.min` in a descriptor's settings JSON, when set
 /// and within bounds.
 pub(crate) fn index_min_copies(settings: &[u8]) -> Option<usize> {

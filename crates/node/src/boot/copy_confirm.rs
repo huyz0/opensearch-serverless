@@ -158,7 +158,12 @@ pub(super) fn wire(
         return Ok(None);
     };
     let shared = (store, membership, clock);
-    let repairing = ebs_repair::start(config, shared, Arc::clone(&live), &assembled.repair)?;
+    let repairing = ebs_repair::start(
+        config,
+        shared,
+        (client, auth, Arc::clone(&live)),
+        &assembled.repair,
+    )?;
     holder(
         slot,
         assembled,

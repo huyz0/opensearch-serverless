@@ -7,12 +7,15 @@ Slice a: index names in records.
 - AC-1: `lines_carry_an_index_name_and_are_ordered_by_shard_name` in crates/format/src/holdings.rs. `a_shard_is_recorded_once_with_its_index_and_matched_by_its_name`, `a_reconcile_writes_names_learnt_and_keeps_names_not_known_now`, `a_name_that_does_not_fit_is_recorded_as_the_shard_alone` and `clear_matches_named_lines_by_shard_name` in crates/cluster/tests/holdings/named.rs. The existing holdings tests pass unchanged: `cargo test -p oss-cluster --test holdings`. Red with lines ordered by the whole line, with the index name unchecked, with a line naming no index replacing a recorded name, with no fallback to the shard's name alone, with the chunk chosen by the whole line, with clear matching whole lines, with a reconcile not writing names learnt, with removes matching whole lines, and (after the code reviews) with a bare line in a batch dropping the name given earlier in it, with the size fallback keeping recorded names, with a reconcile counting a write it did not make, and with a shard given twice to a reconcile keeping the bare line.
 - AC-2: `the_record_names_the_index_a_writer_said` in crates/node/src/copy_confirm/tests/answering.rs. `a_restarted_holder_records_exactly_what_its_disk_holds` in crates/node/tests/ebs_copy_confirm_boot.rs (the name taken off the record comes back from the pins at the restart's reconcile). Red with the holder recording the shard alone, and with the restart's reconcile given shard names alone.
 
-Slices b and c are not built yet.
+Slice b: the walk.
 
-- AC-3: NOT-RUN: slice b, not built yet.
-- AC-4: NOT-RUN: slice b, not built yet.
-- AC-5: NOT-RUN: slice b, not built yet.
-- AC-6: NOT-RUN: slice b, not built yet.
+- AC-3: The drain's tests pass unchanged on the shared step in crates/node/src/ebs_drain/step.rs: `cargo test -p oss-node --all-features --lib ebs_drain`, 21 passed, with no test file changed.
+- AC-4: `a_walk_copies_named_shards_clears_gone_and_unnamed_ones_without_a_copy_then_the_record`, `a_shard_still_waiting_keeps_its_chunk_and_a_retry_reads_only_that_chunk`, `past_the_give_up_time_a_shard_is_cleared_without_a_copy` `with_the_walk_off_the_record_is_cleared_at_once_as_before` and `a_retry_copies_only_the_shards_still_waiting_in_a_kept_chunk` in crates/node/src/ebs_repair/tests/walk.rs; `a_clear_names_the_chunks_it_kept_and_a_retry_reads_only_those` in crates/cluster/tests/holdings/named.rs. Red with unnamed lines kept, gone shards kept, the give-up time ignored, a retry reading the whole record, the switch ignored, the shards a walk repaired not kept for the next, and the partial clear ignoring the chunks it is given.
+- AC-5: `the_walk_runs_off_the_tick`, `a_revival_seen_before_a_batch_stops_the_walk` and `a_new_winner_seen_before_the_clear_leaves_the_record_and_the_entry` in crates/node/src/ebs_repair/tests/walk.rs; `a_repair_or_drain_keep_never_sends_a_release` in crates/node/src/copy_gate/tests/release.rs. Red with the tick waiting for the walk (the test hangs), with no lease read before a later batch, with no winner check before the clear, and with a drain or repair ask releasing after it.
+- AC-6: `a_longer_index_grace_is_waited_and_read_once_and_a_shorter_one_is_clamped` and `the_give_up_time_counts_from_a_longer_index_grace` in crates/node/src/ebs_repair/tests/walk.rs. Red with the index's grace ignored, with the graces read not kept between walks, and with the give-up time counted from the cluster's grace. A shorter grace needs no code: a walk starts only after the cluster's grace.
+- AC-9: `a_lost_holders_shard_is_copied_to_a_live_node_before_its_record_is_cleared` in crates/node/tests/ebs_repair_walk_boot.rs, passed 4 times out of 4. Red with the walk switched off in the boot wiring: the record is cleared, but no live node keeps the shard.
+
+Slice c is not built yet.
+
 - AC-7: NOT-RUN: slice c, not built yet.
-- AC-8: NOT-RUN: slices b and c, not built yet.
-- AC-9: NOT-RUN: slice b, not built yet.
+- AC-8: NOT-RUN: slice c's start-time reads are not built. For slice b: `a_walk_reads_one_descriptor_an_index_until_it_forgets` in crates/node/src/ebs_drain/tests/wiring.rs counts, over the S3 emulator, one descriptor GET an index and one register GET a look, with the drain's reads unchanged (red with the cache off, and with the cache not dropped at a walk's start); the walk tests count one whole-record read, then the kept chunks only.

@@ -151,3 +151,29 @@ fn a_holder_with_no_lease_is_forgotten_without_a_call() {
     assert_eq!(link.sent().len(), calls, "no call to a node with no lease");
     assert_eq!(gates.stats().released.load(Ordering::Relaxed), 0);
 }
+
+// docs/specs/ebs-repair-walk AC-5
+#[test]
+fn a_repair_or_drain_keep_never_sends_a_release() {
+    let link = Scripted::confirming();
+    let (gates, leases) = gates(fleet(), &link, Mode::Enforce);
+    let gate = gates.for_shard("logs", "u1", 0);
+    let files: std::sync::Arc<[_]> = vec![super::file("_0.cfs")].into();
+    let writer = oss_cluster::copies::WriterCopy::Regional;
+    let budget = std::time::Duration::from_secs(5);
+    assert_eq!(
+        gate.keep(writer, (3, 10), &files, budget),
+        GateVerdict::Enough
+    );
+    let first = link.nodes();
+    flood(&leases, &first[0]);
+    assert_eq!(
+        gate.keep(writer, (3, 11), &files, budget),
+        GateVerdict::Enough
+    );
+    assert_eq!(
+        gate.keep(writer, (3, 12), &files, budget),
+        GateVerdict::Enough
+    );
+    assert!(releases(&link).is_empty(), "{:?}", link.sent());
+}

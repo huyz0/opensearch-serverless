@@ -45,6 +45,27 @@ impl Holdings {
         dead: &str,
         repaired: &dyn Fn(&str) -> bool,
     ) -> HoldingsResult<Cleared> {
+        // ALLOC: one number a chunk kept, at most HOLDINGS_CHUNKS.
+        let mut kept = Vec::new();
+        Self::clear_chunks(state, base, node, dead, (repaired, None), &mut kept)
+    }
+
+    /// [`Holdings::clear`] over `chunks` alone (every chunk for `None`),
+    /// pushing each chunk it keeps onto `kept`: a repair trying again reads
+    /// only the chunks an earlier clear kept.
+    ///
+    /// # Errors
+    ///
+    /// As [`Holdings::clear`]; [`HoldingsError::Refused`] for a chunk past
+    /// the record's.
+    pub fn clear_chunks(
+        state: &dyn StateStore,
+        base: &str,
+        node: &str,
+        dead: &str,
+        (repaired, chunks): Repaired<'_>,
+        kept: &mut Vec<usize>,
+    ) -> HoldingsResult<Cleared> {
         let owner_key = holdings_owner_key(base, node).map_err(HoldingsError::Refused)?;
         let (owner_generation, owner) = read_owner(state, &owner_key)?;
         let mut cleared = Cleared::default();
@@ -61,7 +82,16 @@ impl Holdings {
         }
         // ALLOC: one read buffer, at most the store's `max_value`.
         let mut buf = Vec::new();
-        for chunk in 0..HOLDINGS_CHUNKS {
+        let all: Vec<usize>;
+        let chunks = match chunks {
+            Some(chunks) => chunks,
+            None => {
+                // ALLOC: one number a chunk, HOLDINGS_CHUNKS.
+                all = (0..HOLDINGS_CHUNKS).collect();
+                &all
+            }
+        };
+        for &chunk in chunks {
             let key = holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused)?;
             let current = load(state, &key, &mut buf)?;
             if current.generation == ABSENT_GENERATION {
@@ -88,11 +118,17 @@ impl Holdings {
                 cleared.deleted = cleared.deleted.saturating_add(1);
             } else {
                 cleared.kept = cleared.kept.saturating_add(1);
+                // ALLOC: one number a chunk kept, at most HOLDINGS_CHUNKS.
+                kept.push(chunk);
             }
         }
         Ok(cleared)
     }
 }
+
+/// What [`Holdings::clear_chunks`] counts as repaired, and the chunks it
+/// reads (every chunk for `None`).
+pub type Repaired<'a> = (&'a dyn Fn(&str) -> bool, Option<&'a [usize]>);
 
 /// What [`Holdings::clear`] did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -19,14 +19,21 @@
 
 mod end;
 mod find;
+#[cfg(feature = "writer")]
+mod gate_copy;
 mod seams;
 #[cfg(test)]
 mod tests;
+mod walk;
+mod walking;
 
+#[cfg(feature = "writer")]
+pub use gate_copy::GateCopy;
 pub use seams::{Fleet, MembershipFleet, Records, StoreRecords};
+pub use walk::{Copied, ShardCopy, Walk, WalkRecords, WalkSettings, WalkStats};
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_cluster::lease::DeadLease;
 use oss_cluster::placement::{ROLE_SEARCH, has_role, murmur3};
@@ -88,6 +95,8 @@ pub struct RepairStats {
     pub chunks_kept: u64,
     /// Requests that failed; each is tried again at a later tick.
     pub errors: u64,
+    /// The repair walks, once one ended (docs/specs/ebs-repair-walk).
+    pub walk: Option<WalkStats>,
 }
 
 impl RepairStats {
@@ -95,10 +104,16 @@ impl RepairStats {
     #[must_use]
     pub fn json(&self) -> String {
         // ALLOC: one short object a stats call.
+        let walk = self
+            .walk
+            .as_ref()
+            // ALLOC: as above.
+            .map_or_else(String::new, |w| format!(",\"walk\":{}", w.json()));
+        // ALLOC: as above.
         format!(
             "{{\"pending\":{},\"coordinated\":{},\"waiting\":{},\"waiting_room\":{},\"probed\":{},\
              \"added\":{},\"cleared\":{},\"revived\":{},\"chunks_deleted\":{},\"chunks_kept\":{},\
-             \"errors\":{}}}",
+             \"errors\":{}{walk}}}",
             self.pending,
             self.coordinated,
             self.waiting,
@@ -143,6 +158,12 @@ struct State {
     backoff: HashMap<(String, String), (i64, i64)>,
     /// The last error printed, so a repeated one is printed once.
     last_error: Option<String>,
+    /// The walk running, if any.
+    job: Option<walking::Job>,
+    /// Walks ended, not yet taken by their entry.
+    reports: HashMap<(String, String), walk::Report>,
+    /// What each entry walked carries to its next walk.
+    memos: HashMap<(String, String), walking::Memo>,
 }
 
 /// The repair coordinator of one node.
@@ -151,6 +172,7 @@ pub struct Repair {
     seams: Seams,
     state: Mutex<State>,
     stats: Mutex<RepairStats>,
+    walk: Option<Arc<Walk>>,
 }
 
 impl Repair {
@@ -165,7 +187,17 @@ impl Repair {
                 ..State::default()
             }),
             stats: Mutex::new(RepairStats::default()),
+            walk: None,
         }
+    }
+
+    /// The coordinator, walking a lost holder's record before clearing it
+    /// while `walk`'s settings say so (docs/specs/ebs-repair-walk).
+    #[must_use]
+    pub fn walking(mut self, walk: Walk) -> Self {
+        // ALLOC: once a node.
+        self.walk = Some(Arc::new(walk));
+        self
     }
 
     /// The stats so far.

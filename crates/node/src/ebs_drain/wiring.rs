@@ -59,6 +59,41 @@ impl Record for HoldingsRecord {
     }
 }
 
+/// The most indices a walk's descriptor cache keeps; past it, a look reads
+/// the descriptor again.
+const MAX_CACHED: usize = 4_096;
+
+/// What a look needs of an index's descriptor, owned so a walk can keep it.
+#[derive(Debug)]
+struct Desc {
+    uuid: String,
+    bucket: bool,
+    number_of_shards: u32,
+    layout: Option<Box<[u8]>>,
+    restoring: bool,
+    copies: Option<usize>,
+    node_left: Option<u64>,
+}
+
+impl Desc {
+    fn of(record: &IndexRecord<'_>) -> Self {
+        Self {
+            // ALLOC: one descriptor's facts a look, or an index a walk caches.
+            uuid: record.uuid.to_string(),
+            bucket: record.bucket.is_some(),
+            number_of_shards: record.number_of_shards,
+            // ALLOC: as above, the layout's bytes.
+            layout: record.unit_layout.map(Box::from),
+            restoring: is_restoring(record.settings),
+            copies: crate::descriptor_routes::index_min_copies(record.settings),
+            node_left: crate::descriptor_routes::index_node_left_delayed_millis(record.settings),
+        }
+    }
+}
+
+/// An index's descriptor as cached: `None` when there is no such index.
+type Cached = Option<Arc<Desc>>;
+
 /// The held shards' indices in the store under `base`.
 pub struct DrainCommits {
     descriptors: DescriptorStore,
@@ -66,6 +101,9 @@ pub struct DrainCommits {
     base: String,
     /// Each index's own copy count, by uuid, as its last look read it.
     copies: Mutex<HashMap<String, usize>>,
+    /// Descriptors read since [`Self::forget`], by index name, when
+    /// caching (a repair walk); a drain reads each look's afresh.
+    cache: Option<Mutex<HashMap<String, Cached>>>,
 }
 
 impl DrainCommits {
@@ -78,6 +116,23 @@ impl DrainCommits {
             // ALLOC: once a drain, the deployment's base.
             base: base.to_owned(),
             copies: Mutex::default(),
+            cache: None,
+        }
+    }
+
+    /// These reads, keeping each index's descriptor until [`Self::forget`]:
+    /// a repair walk reads one descriptor an index
+    /// (docs/specs/ebs-repair-walk, AC-8).
+    #[must_use]
+    pub fn caching(mut self) -> Self {
+        self.cache = Some(Mutex::default());
+        self
+    }
+
+    /// Drops the descriptors kept: the next look of each index reads it.
+    pub fn forget(&self) {
+        if let Some(cache) = &self.cache {
+            cache.lock().unwrap_or_else(PoisonError::into_inner).clear();
         }
     }
 
@@ -86,6 +141,44 @@ impl DrainCommits {
     pub fn copies_of(&self, uuid: &str) -> Option<usize> {
         let copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
         copies.get(uuid).copied()
+    }
+
+    /// Index `index`'s own `index.unassigned.node_left.delayed_timeout`,
+    /// milliseconds: `None` when unset, or when the index is gone. One
+    /// descriptor read, none when cached.
+    ///
+    /// # Errors
+    ///
+    /// The read failed.
+    pub fn node_left_delayed(&self, index: &str) -> Result<Option<u64>, String> {
+        // ALLOC: one buffer a read, LOOK_BUFFER; once an index a repair walks.
+        let mut buf = vec![0u8; LOOK_BUFFER];
+        Ok(self.descriptor(index, &mut buf)?.and_then(|d| d.node_left))
+    }
+
+    /// Index `index`'s descriptor, from the cache or read through `buf`.
+    fn descriptor(&self, index: &str, buf: &mut [u8]) -> Result<Cached, String> {
+        if let Some(cache) = &self.cache {
+            let cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(found) = cache.get(index) {
+                return Ok(found.clone());
+            }
+        }
+        let found = match self.descriptors.get(index, buf) {
+            // ALLOC: one descriptor's facts a read.
+            Ok(Some(record)) => Some(Arc::new(Desc::of(&record))),
+            // No index by that name, a tombstone or an alias.
+            Ok(None) => None,
+            Err(e) => return Err(e.to_string()),
+        };
+        if let Some(cache) = &self.cache {
+            let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+            if cache.len() < MAX_CACHED {
+                // ALLOC: one entry an index, at most MAX_CACHED.
+                cache.insert(index.to_owned(), found.clone());
+            }
+        }
+        Ok(found)
     }
 
     /// Notes the count the descriptor of `uuid` sets, or that it sets none.
@@ -139,34 +232,30 @@ impl Commits for DrainCommits {
         // ALLOC: one buffer a look, LOOK_BUFFER; a drain's background
         // threads, at most its shards at once.
         let mut buf = vec![0u8; LOOK_BUFFER];
-        let record = match self.descriptors.get(index, &mut buf) {
-            Ok(Some(record)) => record,
-            // No index by that name, a tombstone or an alias.
+        let desc = match self.descriptor(index, &mut buf) {
+            Ok(Some(desc)) => desc,
             Ok(None) => return Look::Gone,
             Err(_) => return Look::Wait(Waiting::Error),
         };
-        if let Some(early) = standing(&record, uuid, shard) {
+        if let Some(early) = standing(&desc, uuid, shard) {
             return early;
         }
-        self.note(
-            uuid,
-            crate::descriptor_routes::index_min_copies(record.settings),
-        );
+        self.note(uuid, desc.copies);
         self.commit(&ShardRef { index, uuid, shard }, &mut buf)
     }
 }
 
 /// What the descriptor alone says of shard `shard` of index `uuid`: `None`
 /// when its commit decides.
-fn standing(record: &IndexRecord<'_>, uuid: &str, shard: u32) -> Option<Look> {
+fn standing(record: &Desc, uuid: &str, shard: u32) -> Option<Look> {
     if record.uuid != uuid {
         // The name now stands for another index.
         return Some(Look::Gone);
     }
-    if record.bucket.is_some() {
+    if record.bucket {
         return Some(Look::Wait(Waiting::Bucket));
     }
-    let present = match record.unit_layout {
+    let present = match record.layout.as_deref() {
         None => shard < record.number_of_shards,
         Some(bytes) => match UnitLayout::parse(bytes) {
             // A layout this node cannot read says nothing of the shard.
@@ -184,5 +273,5 @@ fn standing(record: &IndexRecord<'_>, uuid: &str, shard: u32) -> Option<Look> {
     if !present {
         return Some(Look::Gone);
     }
-    is_restoring(record.settings).then_some(Look::Wait(Waiting::Restoring))
+    record.restoring.then_some(Look::Wait(Waiting::Restoring))
 }

@@ -15,8 +15,8 @@
 //! - `cluster.routing.allocation.unassigned.node_left.delayed_timeout`: the
 //!   grace after a lost holder's lease runs out before its holdings record
 //!   is repaired (docs/specs/ebs-repair), 1m as stock's. Stock's index-level
-//!   `index.unassigned.node_left.delayed_timeout` is not read: a lost
-//!   holder's record names shards, not indices.
+//!   `index.unassigned.node_left.delayed_timeout` lengthens it for that
+//!   index's shards in a repair walk (docs/specs/ebs-repair-walk).
 //!
 //! A recovery rate of 0 or `-1` paces nothing, as stock's does.
 

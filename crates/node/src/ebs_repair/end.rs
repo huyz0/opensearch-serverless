@@ -4,6 +4,7 @@
 use oss_cluster::holdings::pending::Added;
 use oss_format::{MAX_PENDING, NodeLease, PendingRepair};
 
+use super::walking::Walked;
 use super::{RepairStats, State, count, failed, gone, winner};
 
 /// The wait after a first failed lease read or clear of an entry,
@@ -86,6 +87,8 @@ impl super::Repair {
         now: i64,
     ) {
         let grace = (self.seams.grace)().max(0);
+        Self::reap(state);
+        let walk = self.walk.as_ref().filter(|w| (w.settings)().on);
         let (mut coordinated, mut waiting) = (0usize, 0usize);
         // ALLOC: the entries, at most MAX_PENDING.
         let entries = state.pending.clone();
@@ -111,6 +114,16 @@ impl super::Repair {
                 } else if now < entry.dead_since.saturating_add(grace) {
                     waiting = waiting.saturating_add(1);
                     continue;
+                } else if let Some(walk) = walk {
+                    match self.walk_entry(walk, (state, stats), &entry, grace) {
+                        Walked::Running => {
+                            waiting = waiting.saturating_add(1);
+                            continue;
+                        }
+                        Walked::Again => None,
+                        Walked::Revived => Some(Ended::Revived),
+                        Walked::Cleared => Some(Ended::Cleared),
+                    }
                 } else {
                     self.end(state, stats, &entry, now)
                 };
@@ -156,6 +169,8 @@ impl super::Repair {
         };
         state.ended.retain(listed);
         state.backoff.retain(|key, _| listed(key));
+        state.reports.retain(|key, _| listed(key));
+        state.memos.retain(|key, _| listed(key));
         stats.coordinated = coordinated;
         stats.waiting = waiting;
     }

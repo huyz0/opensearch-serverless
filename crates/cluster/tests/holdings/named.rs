@@ -140,3 +140,52 @@ fn clear_matches_named_lines_by_shard_name() {
     assert_eq!(cleared.kept, 1, "the other shard's chunk is kept");
     assert_eq!(read(&state), [in_chunk("u-other", 5, 0)]);
 }
+
+// docs/specs/ebs-repair-walk AC-4: a retry reads and clears only the
+// chunks an earlier clear kept.
+#[test]
+fn a_clear_names_the_chunks_it_kept_and_a_retry_reads_only_those() {
+    let state = Counted::new();
+    let holdings = claim(&state, "e1");
+    let done = in_chunk("u-done", 2, 0);
+    let waiting = in_chunk("u-wait", 9, 0);
+    holdings.add(&format!("{done} logs")).unwrap();
+    holdings.add(&format!("{waiting} logs")).unwrap();
+    drop(holdings);
+    let mut kept = Vec::new();
+    let repaired = |s: &str| s == done;
+    let cleared =
+        Holdings::clear_chunks(&*state, "b/", "node-1", "e1", (&repaired, None), &mut kept)
+            .unwrap();
+    assert_eq!((cleared.deleted, cleared.kept), (1, 1));
+    assert_eq!(kept, [9]);
+    let mut found = Vec::new();
+    let reads = state.calls().0;
+    Holdings::read_lines_of(
+        &*state,
+        "b/",
+        "node-1",
+        kept.iter().copied(),
+        &mut |s, i| {
+            found.push((s.to_owned(), i.map(str::to_owned)));
+        },
+    )
+    .unwrap();
+    assert_eq!(found, [named(&waiting, Some("logs"))]);
+    assert_eq!(state.calls().0, reads + 1, "one read a kept chunk");
+    let mut again = Vec::new();
+    let reads = state.calls().0;
+    let cleared = Holdings::clear_chunks(
+        &*state,
+        "b/",
+        "node-1",
+        "e1",
+        (&|_: &str| true, Some(&kept)),
+        &mut again,
+    )
+    .unwrap();
+    assert_eq!((cleared.deleted, cleared.kept), (1, 0));
+    assert!(again.is_empty());
+    assert_eq!(state.calls().0, reads + 2, "the owner and the one chunk");
+    assert!(read(&state).is_empty());
+}

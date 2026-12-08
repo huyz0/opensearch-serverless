@@ -9,6 +9,8 @@ use oss_cluster::holdings::{Cleared, Holdings};
 use oss_cluster::lease::{DeadLease, Membership};
 use oss_format::{MAX_LEASE_BYTES, NodeLease, PendingRepair, lease_key};
 
+use super::walk::WalkRecords;
+
 /// The leases the repair reads.
 pub trait Fleet: Send + Sync {
     /// The live members as last refreshed, this node among them. No request.
@@ -149,5 +151,53 @@ impl Records for StoreRecords {
 
     fn clear(&self, node: &str, dead: &str) -> Result<Cleared, String> {
         Holdings::clear(&*self.state, &self.base, node, dead, &|_| true).map_err(|e| e.to_string())
+    }
+}
+
+impl WalkRecords for StoreRecords {
+    fn lines(
+        &self,
+        node: &str,
+        chunks: Option<&[usize]>,
+    ) -> Result<Vec<(String, Option<String>)>, String> {
+        // ALLOC: one entry a line of the record, at most its chunks' lines.
+        let mut lines = Vec::new();
+        let mut visit = |key: &str, index: Option<&str>| {
+            // ALLOC: as above.
+            lines.push((key.to_owned(), index.map(str::to_owned)));
+        };
+        match chunks {
+            None => Holdings::read_lines(&*self.state, &self.base, node, &mut visit),
+            Some(chunks) => Holdings::read_lines_of(
+                &*self.state,
+                &self.base,
+                node,
+                chunks.iter().copied(),
+                &mut visit,
+            ),
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(lines)
+    }
+
+    fn clear_some(
+        &self,
+        node: &str,
+        dead: &str,
+        repaired: &dyn Fn(&str) -> bool,
+        chunks: Option<&[usize]>,
+    ) -> Result<(Cleared, Vec<usize>), String> {
+        // ALLOC: one number a chunk kept, at most HOLDINGS_CHUNKS.
+        let mut kept = Vec::new();
+        let cleared = Holdings::clear_chunks(
+            &*self.state,
+            &self.base,
+            node,
+            dead,
+            (repaired, chunks),
+            &mut kept,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok((cleared, kept))
     }
 }

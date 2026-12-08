@@ -143,6 +143,33 @@ pub const SHED_IDLE_MILLIS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// `serverless.copies.repair`: `off` (a lost holder's record is cleared
+/// after the grace, nothing copied) or `hybrid` (its recorded shards are
+/// copied up to the rule on live holders first, the object store counted
+/// as one copy; costs S3 GETs). Read at each repair tick
+/// (docs/specs/ebs-repair-walk).
+pub const REPAIR: ChoiceSetting = ChoiceSetting::new(
+    "serverless.copies.repair",
+    "off",
+    &["off", "hybrid"],
+    Scope::Node,
+    "Whether a lost holder's shards are copied up to the rule on live holders before its record is cleared: off or hybrid.",
+)
+.dynamic();
+
+/// `serverless.copies.repair.give_up_millis`: how long after the grace a
+/// repair walk keeps trying a shard before clearing it without a copy (the
+/// object store holds its commits).
+pub const REPAIR_GIVE_UP_MILLIS: LongSetting = LongSetting::new(
+    "serverless.copies.repair.give_up_millis",
+    3_600_000,
+    0,
+    604_800_000,
+    Scope::Node,
+    "How long, in milliseconds, after the grace a repair walk keeps trying to copy a lost holder's shard before clearing it without a copy.",
+)
+.dynamic();
+
 /// `serverless.copies.peer_reads`: `off`, or `copies` (a node copying a
 /// shard's extents asks a same-zone node likely to hold them before S3).
 /// Read each batch the copier copies.
@@ -216,6 +243,8 @@ pub static SETTINGS: &[&Setting] = &[
     CONFIRM_TIMEOUT_MILLIS.setting(),
     SHED_IDLE_ENABLED.setting(),
     SHED_IDLE_MILLIS.setting(),
+    REPAIR.setting(),
+    REPAIR_GIVE_UP_MILLIS.setting(),
     PEER_READS.setting(),
     PEER_READ_WORKERS.setting(),
     PEER_READ_QUEUE.setting(),

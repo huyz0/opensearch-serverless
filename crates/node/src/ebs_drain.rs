@@ -19,16 +19,17 @@ use std::time::Duration;
 
 use oss_cluster::copies::WriterCopy;
 use oss_transport::actions::copy_confirm::CopyFile;
-use oss_writer::publish::GateVerdict;
 
 use crate::copy_gate::CopyGates;
 
 mod seams;
+mod step;
 #[cfg(test)]
 pub(crate) mod tests;
 mod wiring;
 
 pub use seams::{Commits, DrainStatus, Held, Look, Phase, Quiet, Record, Waiting};
+pub use step::{Kept, Shard, Step, ToKeep, keep_up};
 pub use wiring::{DrainCommits, HoldingsRecord};
 
 /// The room left for a writer's swap after the last confirmation its gate
@@ -383,54 +384,27 @@ impl Evacuation {
         } else {
             WriterCopy::Absent
         };
-        let mut look = self.commits.look(index, uuid, number);
-        for _ in 0..MOVES {
-            let (term, generation, files) = match look {
-                Look::Gone => {
-                    self.release(shard);
-                    return Ok(());
-                }
-                Look::Wait(reason) => return Err(reason),
-                Look::Commit {
-                    term,
-                    generation,
-                    files,
-                } => (term, generation, files),
-            };
-            let mut stale = false;
-            for (key, files) in self.to_keep(shard, (term, generation), &files) {
-                if self.stopped.load(Ordering::Acquire) {
-                    return Err(Waiting::Error);
-                }
-                match gate.keep(writer, key, &files, self.config.budget) {
-                    GateVerdict::Enough => {}
-                    GateVerdict::Stale => {
-                        stale = true;
-                        break;
-                    }
-                    GateVerdict::Short => return Err(Waiting::Fleet),
-                }
-            }
-            let again = self.commits.look(index, uuid, number);
-            let moved = !matches!(
-                &again,
-                Look::Commit { term: t, generation: g, .. } if (*t, *g) == (term, generation)
-            );
-            if stale && !moved {
-                return Err(Waiting::Stale);
-            }
-            if !stale && !moved {
-                // A confirmation that came after the barrier may count
-                // this node for a commit nobody else holds yet.
-                if self.quiet.quiet_for().is_none_or(|q| q < BARRIER) {
-                    return Err(Waiting::Confirming);
-                }
-                self.release(shard);
-                return Ok(());
-            }
-            look = again;
+        let at = Shard {
+            index,
+            uuid,
+            number,
+            gate: &gate,
+            writer,
+            budget: self.config.budget,
+        };
+        let step = keep_up(
+            &*self.commits,
+            &at,
+            &|key, files| self.to_keep(shard, key, files),
+            &|| self.stopped.load(Ordering::Acquire),
+        )?;
+        // A confirmation that came after the barrier may count this node
+        // for a commit nobody else holds yet.
+        if step == Step::Settled && self.quiet.quiet_for().is_none_or(|q| q < BARRIER) {
+            return Err(Waiting::Confirming);
         }
-        Err(Waiting::Moving)
+        self.release(shard);
+        Ok(())
     }
 }
 
@@ -462,9 +436,6 @@ impl Evacuation {
         above
     }
 }
-
-/// A set other holders must keep: its (term, generation) and extents.
-type Kept = ((u64, u64), Arc<[CopyFile]>);
 
 /// A held shard's uuid and number, from `<uuid>/<n>`.
 fn split_shard(shard: &str) -> Option<(&str, u32)> {
