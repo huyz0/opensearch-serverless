@@ -172,3 +172,7 @@ mod plugin_tests;
 #[cfg(test)]
 #[path = "persisted_tenant_tests.rs"]
 mod tenant_tests;
+
+#[cfg(test)]
+#[path = "persisted_membership_tests.rs"]
+mod membership_tests;

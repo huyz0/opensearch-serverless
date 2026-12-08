@@ -1004,3 +1004,6 @@ src/boot/config/ml.rs	new		the ML agent bounds read from the register
 src/boot/persisted/moved/plugins.rs	new		the plugin knobs that moved to the register
 src/security_runtime/tests.rs	new		tests of the security settings a node follows
 src/security_audit/queue.rs	new		the audit queue limit in force and how a line joins it
+src/settings/membership.rs	new		the membership provider settings; stock discovery settings (discovery.seed_hosts) name seeds, these name a hint source (ADR 0105, 0197)
+src/boot/persisted/moved/membership.rs	new		the moved membership variables and their settings
+src/boot/persisted_membership_tests.rs	new		tests for the moved membership knobs
