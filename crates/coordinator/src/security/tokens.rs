@@ -7,7 +7,11 @@
 
 use oss_doc::mapping::json::{Json, parse, write_str};
 
-use super::Answer;
+use super::{Answer, Role};
+
+pub mod permissions;
+
+pub use permissions::Lists;
 
 /// The prefix of a token document's name.
 pub const DOC_PREFIX: &str = "tok-";
@@ -41,6 +45,10 @@ pub struct ApiToken {
     pub expires: Option<u64>,
     /// The SHA-256 of the secret, lowercase hex.
     pub hash: String,
+    /// Stock's permission lists, held as the token's own role besides its backend roles.
+    pub permissions: Lists,
+    /// The role [`ApiToken::permissions`] grant, read once when the token is; none when empty.
+    pub role: Option<Role>,
 }
 
 /// What a request to create a token asks for.
@@ -52,6 +60,8 @@ pub struct NewToken {
     pub roles: Vec<String>,
     /// How long it lives, in milliseconds, if it expires.
     pub lifetime: Option<u64>,
+    /// Stock's `cluster_permissions` and `index_permissions`.
+    pub permissions: Lists,
 }
 
 fn bad(message: &str) -> Answer {
@@ -87,16 +97,16 @@ pub fn valid_id(id: &str) -> bool {
 /// # Errors
 ///
 /// The `400` for a body that is not one JSON object with a `name`, optional
-/// `roles` and optional `expiration` (a lifetime in milliseconds), or that
-/// holds a key this server does not honour: stock's `cluster_permissions` and
-/// `index_permissions` among them, because a token acts with roles here and
-/// a permission list would silently grant nothing.
+/// `roles`, optional stock `cluster_permissions` and `index_permissions`, and
+/// an optional lifetime: `expiration` in milliseconds or stock's
+/// `duration_seconds`, not both; or that holds any other key.
 pub fn parse_request(body: &[u8]) -> Result<NewToken, Answer> {
     let Ok(Json::Obj(members)) = parse(body) else {
         return Err(bad("the body is not a JSON object"));
     };
     // ALLOC: one request's roles, at most the 4 KiB body.
     let (mut name, mut roles, mut lifetime) = (None, Vec::new(), None);
+    let mut permissions = Lists::default();
     for (key, value) in members {
         match (key.as_str(), value) {
             ("name", Json::Str(n)) => name = Some(n),
@@ -108,16 +118,27 @@ pub fn parse_request(body: &[u8]) -> Result<NewToken, Answer> {
                     roles.push(role);
                 }
             }
-            ("expiration", Json::Num(n)) => {
+            ("expiration", Json::Num(n)) if lifetime.is_none() => {
                 lifetime = Some(
                     n.parse::<u64>()
                         .map_err(|_| bad("expiration is a whole number of milliseconds"))?,
                 );
             }
-            ("cluster_permissions" | "index_permissions", _) => {
-                return Err(bad(
-                    "a token acts with backend roles here: send roles, not permission lists",
-                ));
+            ("duration_seconds", Json::Num(n)) if lifetime.is_none() => {
+                let secs =
+                    n.parse::<u64>().ok().filter(|s| *s > 0).ok_or_else(|| {
+                        bad("duration_seconds is a whole number of seconds above 0")
+                    })?;
+                lifetime = Some(secs.saturating_mul(1000));
+            }
+            ("expiration" | "duration_seconds", Json::Num(_)) => {
+                return Err(bad("send expiration or duration_seconds once"));
+            }
+            ("cluster_permissions", value) if permissions.cluster.is_empty() => {
+                permissions.read_cluster(&value).map_err(|e| bad(&e))?;
+            }
+            ("index_permissions", value) if permissions.index.is_empty() => {
+                permissions.read_index(&value).map_err(|e| bad(&e))?;
             }
             // ALLOC: error path; one message.
             _ => return Err(bad(&format!("unknown or mistyped key [{key}]"))),
@@ -134,13 +155,17 @@ pub fn parse_request(body: &[u8]) -> Result<NewToken, Answer> {
     {
         return Err(bad("at most 8 roles of 1 to 64 bytes"));
     }
-    if lifetime.is_some_and(|l| l == 0 || l > MAX_LIFETIME_MILLIS) {
+    if lifetime == Some(0) {
+        return Err(bad("expiration is above 0"));
+    }
+    if lifetime.is_some_and(|l| l > MAX_LIFETIME_MILLIS) {
         return Err(bad("expiration is at most 365 days"));
     }
     Ok(NewToken {
         name,
         roles,
         lifetime,
+        permissions,
     })
 }
 
@@ -148,7 +173,7 @@ impl ApiToken {
     /// The stored document.
     #[must_use]
     pub fn to_stored(&self) -> String {
-        // ALLOC: one document, at most 1 KiB.
+        // ALLOC: one document, under 8 KiB (lists bounded by the 4 KiB request).
         let mut roles = String::new();
         for (i, r) in self.roles.iter().enumerate() {
             if i > 0 {
@@ -156,17 +181,25 @@ impl ApiToken {
             }
             write_str(&mut roles, r);
         }
-        // ALLOC: one document, at most 1 KiB.
+        // ALLOC: one document, under 8 KiB (lists bounded by the 4 KiB request).
         let (mut name, mut creator) = (String::new(), String::new());
         write_str(&mut name, &self.name);
         write_str(&mut creator, &self.creator);
         let expires = self
             .expires
-            // ALLOC: one document, at most 1 KiB.
+            // ALLOC: one document, under 8 KiB (lists bounded by the 4 KiB request).
             .map_or_else(|| "null".to_owned(), |e| e.to_string());
-        // ALLOC: one document, at most 4 KiB.
+        let lists = if self.permissions.is_empty() {
+            String::new()
+        } else {
+            let mut text = Json::Obj(self.permissions.to_members()).to_json();
+            text.pop();
+            text.replace_range(..1, ",");
+            text
+        };
+        // ALLOC: one document, at most 8 KiB.
         format!(
-            r#"{{"id":"{}","name":{name},"creator":{creator},"roles":[{roles}],"created":{},"expires":{expires},"hash":"{}"}}"#,
+            r#"{{"id":"{}","name":{name},"creator":{creator},"roles":[{roles}],"created":{},"expires":{expires},"hash":"{}"{lists}}}"#,
             self.id, self.created, self.hash
         )
     }
@@ -200,6 +233,14 @@ impl ApiToken {
         if roles.len() > MAX_TOKEN_ROLES {
             return None;
         }
+        let mut permissions = Lists::default();
+        if let Some(value) = doc.get("cluster_permissions") {
+            permissions.read_cluster(value).ok()?;
+        }
+        if let Some(value) = doc.get("index_permissions") {
+            permissions.read_index(value).ok()?;
+        }
+        let role = (!permissions.is_empty()).then(|| permissions.role());
         Some(Self {
             id,
             name: text("name")?,
@@ -208,6 +249,8 @@ impl ApiToken {
             created: millis("created")??,
             expires: millis("expires")?,
             hash,
+            permissions,
+            role,
         })
     }
 

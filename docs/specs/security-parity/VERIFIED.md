@@ -90,3 +90,4 @@
 - AC-81: `a_grant_on_an_index_serves_a_search_and_count_through_its_alias_and_nothing_else`
 - AC-82: `an_alias_of_several_indices_is_served_only_when_every_member_is_granted_one_query`
 - AC-83: `an_inline_role_is_held_in_addition_to_the_mapped_roles`, `a_role_is_covered_only_when_its_creator_holds_all_of_it`, `an_api_token_identity_carries_its_own_role_into_who`
+- AC-84: `stock_permission_lists_are_read_stored_and_made_a_role`, `permission_lists_past_their_bounds_or_sent_twice_are_refused`, `a_token_with_permission_lists_reads_only_what_they_grant`

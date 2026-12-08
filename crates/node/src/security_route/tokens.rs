@@ -10,6 +10,8 @@ use oss_coordinator::security::{
 use oss_doc::mapping::json::{Json, parse, write_str};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
+use super::certs::CERTS_INFO_ACTION;
+use super::reload::CERTS_RELOAD_ACTION;
 use super::{SecurityService, failure, who_of};
 use crate::route_util::{read_body, refuse};
 use crate::security_audit::wall_millis;
@@ -113,6 +115,24 @@ impl SecurityService {
         if config.all_access(held) || config.grants_admin(&config.roles_of(held)) {
             return Ok(error(400, "an API token cannot hold administrator access"));
         }
+        let role = (!request.permissions.is_empty()).then(|| request.permissions.role());
+        if let Some(role) = &role {
+            let own = held.with_permissions(role);
+            let lists = Who::token("api_token", &[]).with_permissions(role);
+            if config.all_access(own)
+                || [CERTS_INFO_ACTION, CERTS_RELOAD_ACTION]
+                    .iter()
+                    .any(|action| config.cluster_allows(lists, action))
+            {
+                return Ok(error(400, "an API token cannot hold administrator access"));
+            }
+            if !config.allows_role(who_of(req), role) {
+                return Ok(error(
+                    400,
+                    "the token's permissions are not all held by its creator, without document or field rules",
+                ));
+            }
+        }
         let Some(fresh) = issue() else {
             return Ok(error(500, "no randomness to make a token"));
         };
@@ -125,6 +145,8 @@ impl SecurityService {
             created: now,
             expires: request.lifetime.map(|l| now.saturating_add(l)),
             hash: fresh.hash,
+            permissions: request.permissions,
+            role,
         };
         req.body().reserve(self.buffer_bytes)?;
         // ALLOC: one marker buffer a request, buffer_bytes, reserved above.
