@@ -6,10 +6,11 @@ ADR 0004 (bounded memory) and the disk-based text search lucene-rust exposes (`P
 
 ## Change
 
-Three node-scope cluster settings, OpenSearch style (set with `PUT /_cluster/settings`, persisted in the cluster register, read once at node start like `serverless.lease.ttl_millis`), passed to the page cache. They are registered and listed in `persisted::moved()`; the `OSS_PAGE_CACHE_HEAP_BYTES`, `_SPILL_BYTES` and `_DEMAND_PAGING` names are only the internal lookup the register answers through, and a variable set in the environment is ignored with a warning naming the setting.
+Four node-scope cluster settings, OpenSearch style (set with `PUT /_cluster/settings`, persisted in the cluster register, read once at node start like `serverless.lease.ttl_millis`), passed to the page cache. They are registered and listed in `persisted::moved()`; the `OSS_PAGE_CACHE_HEAP_BYTES`, `_SPILL_BYTES` and `_DEMAND_PAGING` names are only the internal lookup the register answers through, and a variable set in the environment is ignored with a warning naming the setting.
 
 - `serverless.page_cache.heap_bytes` (0 to 1 PiB, default 0): the most bytes of files held whole on the heap at once. 0 leaves the engine's default (unbounded). A value from 1 up to 16 MiB is raised to 16 MiB. A file that would pass the bound fails to open (an I/O error, so the search answers 5xx or a shard failure, never an out-of-memory kill).
 - `serverless.page_cache.spill_bytes` (0 to 1 PiB, default 0): on a node with the disk tier (`OSS_PAGE_CACHE_DIR`, bootstrap), the most bytes of files streamed to local disk, where demand paging is unavailable, that may be open at once. 0 leaves the engine's default (unbounded). A node without the tier ignores it, because the register is shared.
+- `serverless.page_cache.max_inflight_bytes` (0 to 1 PiB, default 0): the most bytes of ranged object-store requests the cache holds in flight at once, the heap its fetching may use. 0 leaves the engine's 512 MiB. A value under one request (8 MiB) is raised to it, one over the `page_cache` memory pool is held to the pool, and a pool under one request leaves the default (the register is shared and cannot refuse a start). It changes latency and heap, not the number of requests.
 - `serverless.page_cache.demand_paging` (default true): false makes the engine read through, which is how a host that cannot or must not use `userfaultfd` runs and how this path is tested on a host that can.
 
 `GET /_nodes/stats` carries a `page_cache` section: `demand_paging_available`, `heap_open_bytes`, `heap_opens`, `demand_paged_opens`, `spill_open_bytes`, `spill_opens`, `disk_footprint_bytes`, `store_requests` and `store_fetched_bytes`, from one read of the cache's counters (no store request). A register heap bound under the 16 MiB floor is named in a start-up warning.
@@ -22,6 +23,8 @@ Three node-scope cluster settings, OpenSearch style (set with `PUT /_cluster/set
 - AC-4 (stats): the page cache's counters are reported in `_nodes/stats` under `page_cache`.
 - AC-5: the three keys are registered node settings, the register's value decides them whatever the environment says, a variable set in the environment is ignored and named, and a heap bound under the floor is named in a warning.
 - AC-6: a heap bound makes a whole-file open past it fail before any byte is fetched, and the bound is returned when the file's input drops.
+
+- AC-7: `max_inflight_bytes` reaches the page cache as set, 0 leaves the engine's default, a value under one request is raised to it and one over the `page_cache` pool is held to it.
 
 ## Test plan
 
