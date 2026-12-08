@@ -202,8 +202,14 @@ fn where_conditions_go_to_the_search_of_their_side() {
          where a.n > 3 and b.n >= 20 and not b.n = 21 and a.name in ('x') and b.k is null",
     );
     let left = jp.left_body()["query"].to_string();
-    assert!(left.contains("\"n\"") && left.contains("\"name\""), "{left}");
-    assert!(!left.contains("\"k\":{") || left.contains("\"exists\""), "{left}");
+    assert!(
+        left.contains("\"n\"") && left.contains("\"name\""),
+        "{left}"
+    );
+    assert!(
+        !left.contains("\"k\":{") || left.contains("\"exists\""),
+        "{left}"
+    );
     let right = jp.right_body();
     assert_eq!(right["size"], 10_000);
     assert_eq!(right["sort"], json!([{"_doc": {"order": "asc"}}]));
@@ -237,8 +243,8 @@ fn one_selected_column_orders_the_joined_rows() {
     let (_, rows) = run(&format!("{left}desc")).unwrap();
     assert_eq!(rows[3], vec![json!("cy"), Value::Null]);
     // strings, and a mix of kinds
-    let (_, rows) = run("select a.name, a.k from l a join r b on a.k = b.k order by a.k desc")
-        .unwrap();
+    let (_, rows) =
+        run("select a.name, a.k from l a join r b on a.k = b.k order by a.k desc").unwrap();
     assert_eq!(rows[0][1], json!("2"));
 }
 
@@ -247,7 +253,11 @@ fn one_selected_column_orders_the_joined_rows() {
 fn a_sort_needs_every_joined_row_within_one_block() {
     let jp = plan_of("select a.name, b.n from l a join r b on a.k = b.k order by b.n");
     let side = |n: usize| {
-        hits((0..n).map(|i| json!({"n": i, "name": "x", "k": "1"})).collect())
+        hits(
+            (0..n)
+                .map(|i| json!({"n": i, "name": "x", "k": "1"}))
+                .collect(),
+        )
     };
     let err = jp.rows(&side(200), &side(60)).expect_err("12,000 rows");
     assert!(err.to_json().to_string().contains("narrow it"), "{err:?}");

@@ -104,7 +104,11 @@ fn a_join_is_two_searches_and_answers_in_the_jdbc_shape() {
     );
     assert_eq!(status, 200, "{sorted}");
     assert_eq!(sorted["datarows"], json!([["ann", 20], ["ann", 10]]));
-    assert_eq!(searches.load(Ordering::SeqCst), 4, "still one search a side");
+    assert_eq!(
+        searches.load(Ordering::SeqCst),
+        4,
+        "still one search a side"
+    );
     let (status, refused) = post(
         &server,
         "SELECT a.name FROM people a JOIN orders b ON a.k = b.k GROUP BY a.name",
