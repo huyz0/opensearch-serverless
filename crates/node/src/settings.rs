@@ -66,9 +66,9 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::notifications_setting::SETTINGS,
         crate::jobs_setting::SETTINGS,
         search_admission::SETTINGS,
+        snapshots::SETTINGS,
         warm::SETTINGS,
         write_pipeline::SETTINGS,
-        snapshots::SETTINGS,
         crate::ltr_setting::SETTINGS,
         crate::sql_setting::SETTINGS,
         crate::observability_setting::SETTINGS,
@@ -220,21 +220,17 @@ mod tests {
             let direct = text
                 .split("Setting::new(")
                 .skip(1)
-                .filter_map(|rest| rest.trim_start().strip_prefix('"'))
-                .filter_map(|rest| rest.split_once('"').map(|(key, _)| key.to_owned()));
-            // A file that defines its settings through a local macro names
-            // the key as the second argument: `flag!(NAME, "key", ...)`.
-            let by_macro = text
-                .split("!(")
-                .skip(1)
-                .filter_map(|rest| rest.split_once(',').map(|(_, after)| after.trim_start()))
-                .filter_map(|after| after.strip_prefix('"'))
-                .filter_map(|after| after.split_once('"').map(|(key, _)| key))
-                .filter(|key| {
-                    key.starts_with("serverless.") || key.starts_with("index.serverless.")
-                })
-                .map(str::to_owned);
-            direct.chain(by_macro).collect()
+                .filter_map(|rest| rest.trim_start().strip_prefix('"'));
+            // A knob file defines its settings through `name!(CONST, "key", ..)`.
+            let by_macro = ["text!(", "text_or!(", "flag!(", "number!("]
+                .iter()
+                .flat_map(|m| text.split(m).skip(1))
+                .filter_map(|rest| rest.split_once(','))
+                .filter_map(|(_, rest)| rest.trim_start().strip_prefix('"'));
+            direct
+                .chain(by_macro)
+                .filter_map(|rest| rest.split_once('"').map(|(key, _)| key.to_owned()))
+                .collect()
         }
 
         fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

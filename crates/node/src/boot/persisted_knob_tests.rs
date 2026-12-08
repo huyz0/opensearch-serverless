@@ -1,6 +1,14 @@
-use super::tests::{env, held, held_none};
+//! The knobs that moved to the cluster register, one test a group: the
+//! register's value beats the environment's, an unset key takes its default
+//! and the old variable is named in a warning.
+
+use super::tests::{env, held};
 use super::{over, warnings};
 use crate::boot::config::NodeConfig;
+
+fn held_none() -> impl oss_types::settings::Source {
+    held(&[])
+}
 
 #[test]
 fn the_system_index_patterns_come_from_the_register_and_their_variable_is_ignored_and_named() {
@@ -120,4 +128,38 @@ fn the_warm_write_and_merge_knobs_come_from_the_register_and_their_variables_are
     assert!(none.merge.enabled, "merging defaults on");
     let warned = warnings(&env(&pairs), &held);
     assert_eq!(warned.len(), 3, "{warned:?}");
+}
+
+#[test]
+fn the_lifecycle_knobs_come_from_the_register_and_their_variables_are_ignored_and_named() {
+    let pairs = [
+        ("OSS_PROACTIVE_REAPERS", "9"),
+        ("OSS_HAND_OFF", "true"),
+        ("OSS_EVICT_AFTER_MS", "1"),
+        ("OSS_TAIL_OVERLAY", "false"),
+        ("OSS_LOG_WINDOW_MILLIS", "250"),
+    ];
+    let held = held(&[
+        ("serverless.takeover.proactive.reapers", "3"),
+        ("serverless.activation.hand_off.enabled", "false"),
+        ("serverless.activation.evict_after_millis", "9000"),
+        ("serverless.search.tail_overlay.enabled", "true"),
+        ("serverless.wal.node_log.window_millis", "200"),
+        ("serverless.activation.pinned_indexes", "a, b"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.proactive_reapers, 3);
+    assert!(!c.hand_off);
+    assert_eq!(c.evict_after_millis, 9000);
+    assert!(c.tail_overlay);
+    assert_eq!(c.log_window.millis, 200);
+    assert_eq!(c.pinned_indexes.len(), 2);
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert_eq!(none.proactive_reapers, 2);
+    assert!(!none.hand_off);
+    assert_eq!(none.evict_after_millis, 60_000);
+    assert!(none.tail_overlay, "on by default");
+    assert_eq!(none.log_window.millis, 100);
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 5, "{warned:?}");
 }

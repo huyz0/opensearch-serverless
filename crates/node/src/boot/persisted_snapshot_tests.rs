@@ -1,4 +1,4 @@
-use super::tests::{env, held, held_none};
+use super::tests::{env, held};
 use super::{over, warnings};
 use crate::boot::config::NodeConfig;
 
@@ -88,4 +88,8 @@ fn a_snapshot_value_out_of_its_range_falls_back_to_its_default_and_is_named() {
         );
         assert!(warnings(&env(&[]), &bad).iter().any(|w| w.contains(key)));
     }
+}
+
+fn held_none() -> impl oss_types::settings::Source {
+    held(&[])
 }

@@ -468,7 +468,3 @@ fn a_heap_bound_under_the_floor_is_named_in_a_warning() {
         );
     }
 }
-
-pub(super) fn held_none() -> Held {
-    held(&[])
-}
