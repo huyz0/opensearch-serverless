@@ -3,6 +3,7 @@
 //! a while which peer missed which shard, and which peer failed or was
 //! slow, so a wrong guess costs one call a peer, not one an extent.
 
+mod read_through;
 mod watched;
 
 use std::collections::HashMap;
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant};
 use oss_blob::copy::{Blob, CopyReport, Extents, Pace};
 use oss_blob::{BlobError, BlobResult, BlobStore, FsStore, RelayCopier, ShardCopier};
 
+pub(super) use read_through::PeerFirst;
+pub use read_through::{MAX_READ_THROUGH, READ_DEADLINE, ReadStats};
 use watched::{Blame, Watched};
 pub use watched::{FIRST_BYTE, MIN_PEER_RATE};
 
@@ -66,6 +69,34 @@ pub trait PeerSource: Send + Sync {
     ///
     /// Why no peer is asked.
     fn peers(&self, shard: &str) -> Result<Vec<Peer>, NoPeer>;
+
+    /// The nodes a search's read missing the local copies of shard
+    /// `shard` (`index/n`) may ask before S3, best first, never empty, and
+    /// whether it asks them at all; or why there are none. Asked once a
+    /// miss; no request. None by default.
+    ///
+    /// # Errors
+    ///
+    /// Why no peer is a candidate.
+    fn read_peers(&self, _shard: &str) -> Result<ReadPeers, NoPeer> {
+        Err(NoPeer::Off)
+    }
+
+    /// A store over node `id`'s local copies whose reads wait at most
+    /// [`READ_DEADLINE`]; `None` by default.
+    fn read_store(&self, _id: &str) -> Option<Arc<dyn BlobStore>> {
+        None
+    }
+}
+
+/// The candidates of a search's read that misses the local copies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadPeers {
+    /// Whether the read asks one (`read_through`), or only counts that it
+    /// would have.
+    pub on: bool,
+    /// The candidates' node ids, best first, never empty.
+    pub ids: Vec<String>,
 }
 
 /// What peer copies have done since the node started.
@@ -116,6 +147,17 @@ impl PeerStats {
             self.no_candidate
         )
     }
+}
+
+/// How a peer failed a read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Miss {
+    /// It did not hold the extent.
+    NotFound,
+    /// It was busy.
+    Busy,
+    /// It failed otherwise.
+    Failed,
 }
 
 /// Peers not asked until a time: for one shard, or for every shard.
@@ -193,6 +235,39 @@ pub(super) struct PeerReads {
     no_zone: AtomicU64,
     other_zone: AtomicU64,
     no_candidate: AtomicU64,
+    /// What searches' reads that missed the local copies did.
+    reads: read_through::ReadCounters,
+    /// The misses searches' reads saw: kept apart, so a foreground miss
+    /// (a range crossing extents, a 25 ms deadline) never keeps the copier
+    /// from a peer, which would cost S3 GETs.
+    read_misses: Mutex<Misses>,
+}
+
+fn lock(misses: &Mutex<Misses>) -> std::sync::MutexGuard<'_, Misses> {
+    misses.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Remembers in `misses` that `peer` failed `shard` with `error`: a peer
+/// without the extent for that shard, a busy or failing one for every
+/// shard. Says which kind it was.
+fn remember(misses: &Mutex<Misses>, peer: &str, shard: &str, error: &BlobError) -> Miss {
+    let (miss, scope, wait) = match error {
+        BlobError::NotFound => (Miss::NotFound, Some(shard), NOT_FOUND_FOR),
+        BlobError::Throttled | BlobError::Busy => (Miss::Busy, None, BUSY_FOR),
+        _ => (Miss::Failed, None, FAILED_FOR),
+    };
+    note(misses, peer, scope, wait);
+    miss
+}
+
+/// Remembers in `misses` that `peer` is not asked for `shard` (every shard
+/// when `None`) for `wait`.
+fn note(misses: &Mutex<Misses>, peer: &str, shard: Option<&str>, wait: Duration) {
+    let now = Instant::now();
+    let Some(until) = now.checked_add(wait) else {
+        return;
+    };
+    lock(misses).note((peer, shard), until, now);
 }
 
 /// The copiers over one batch's peers, built once a batch.
@@ -305,35 +380,25 @@ impl PeerReads {
         None
     }
 
-    /// Whether `peer` missed `shard`, or failed, lately.
-    fn missed(&self, peer: &str, shard: &str, now: Instant) -> bool {
-        self.misses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .missed(peer, shard, now)
+    /// Whether `peer` missed `shard`, or failed, lately, as the copier
+    /// saw it.
+    pub(super) fn missed(&self, peer: &str, shard: &str, now: Instant) -> bool {
+        lock(&self.misses).missed(peer, shard, now)
     }
 
     /// Remembers that `peer` failed `shard` with `error`: a peer without
     /// the extent for that shard, a busy or failing one for every shard.
     fn miss(&self, peer: &str, shard: &str, error: &BlobError) {
-        let (counter, scope, wait) = match error {
-            BlobError::NotFound => (&self.not_found, Some(shard), NOT_FOUND_FOR),
-            BlobError::Throttled | BlobError::Busy => (&self.busy, None, BUSY_FOR),
-            _ => (&self.failed, None, FAILED_FOR),
+        let counter = match remember(&self.misses, peer, shard, error) {
+            Miss::NotFound => &self.not_found,
+            Miss::Busy => &self.busy,
+            Miss::Failed => &self.failed,
         };
         counter.fetch_add(1, Ordering::Relaxed);
-        self.note(peer, scope, wait);
     }
 
     fn note(&self, peer: &str, shard: Option<&str>, wait: Duration) {
-        let now = Instant::now();
-        let Some(until) = now.checked_add(wait) else {
-            return;
-        };
-        self.misses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .note((peer, shard), until, now);
+        note(&self.misses, peer, shard, wait);
     }
 
     fn stats(&self) -> Option<PeerStats> {
@@ -358,6 +423,19 @@ impl PeerReads {
 }
 
 impl super::LocalCopies {
+    /// The reader's store: `remote` with ranges inside held extents read
+    /// from disk, and other ranges of a shard asked of a peer first while
+    /// read-through is on (docs/specs/ebs-holder-routing).
+    #[must_use]
+    pub fn reader_store(&self, remote: Arc<dyn BlobStore>) -> Arc<dyn BlobStore> {
+        let remote = Arc::new(PeerFirst::new(remote, Arc::clone(&self.shared)));
+        Arc::new(oss_blob::copy::LocalFirst::new(
+            Arc::clone(&self.local),
+            remote,
+            Arc::clone(&self.extents),
+        ))
+    }
+
     /// Asks `source`'s peers before S3 for each copy; once only. Returns
     /// whether this call set it.
     pub fn set_peer_source(&self, source: Arc<dyn PeerSource>) -> bool {
@@ -380,6 +458,13 @@ impl super::LocalCopies {
     #[must_use]
     pub fn peer_stats(&self) -> Option<PeerStats> {
         self.shared.peers.stats()
+    }
+
+    /// What searches' reads missing these copies did with peers; `None`
+    /// until one was asked or counted.
+    #[must_use]
+    pub fn read_through_stats(&self) -> Option<ReadStats> {
+        self.shared.peers.reads.stats()
     }
 }
 

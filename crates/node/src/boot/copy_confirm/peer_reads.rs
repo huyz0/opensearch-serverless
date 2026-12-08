@@ -1,8 +1,9 @@
 //! Peer reads (docs/specs/ebs-peer-reads) on a node that keeps local
 //! copies: it answers other nodes' reads of its held extents on a lane of
-//! its own, and its copier asks the peers [`FleetPeers`] names before S3,
-//! each over the signed transport with a short deadline. Whether it asks at
-//! all is `serverless.copies.peer_reads`, read each batch.
+//! its own, and its copier, and a search's read missing its copies, ask the
+//! peers [`FleetPeers`] names before S3, each over the signed transport
+//! with a short deadline. Whether they ask at all is
+//! `serverless.copies.peer_reads`, read each batch and each miss.
 
 use std::sync::Arc;
 
@@ -17,7 +18,7 @@ use crate::boot::config::NodeConfig;
 use crate::boot::support::Held;
 use crate::boot::transport::Slot;
 use crate::peer_blob::{PeerBlobStore, TimedPeer};
-use crate::peer_source::{FleetPeers, PEER_DEADLINE, ShardFacts};
+use crate::peer_source::{FleetPeers, ShardFacts};
 use crate::warm_join::TransportPeer;
 
 /// Serves peer reads from the node's local copies through `serve`, and
@@ -59,13 +60,11 @@ pub(super) fn install(
         Arc::clone(auth),
         Held(Arc::clone(membership)),
     );
-    let connect = move |id: &str| {
+    let connect = move |id: &str, deadline: std::time::Duration| {
         let peer = TransportPeer::new(Arc::clone(&client), Arc::clone(&auth), leases.clone(), id);
-        // ALLOC: one store a peer asked a batch, a few a batch.
-        Arc::new(PeerBlobStore::new(Arc::new(TimedPeer::new(
-            peer,
-            PEER_DEADLINE,
-        )))) as Arc<dyn BlobStore>
+        // ALLOC: one store a peer asked: a few a copier's batch, one a
+        // search's read that missed the local copies under read_through.
+        Arc::new(PeerBlobStore::new(Arc::new(TimedPeer::new(peer, deadline)))) as Arc<dyn BlobStore>
     };
     let clock = Arc::clone(clock);
     let source = FleetPeers::new(

@@ -1,11 +1,13 @@
 # Verified: holder routing and peer read-through
 
-- AC-1: NOT-RUN: slice 1 not built yet.
-- AC-2: NOT-RUN: slice 1 not built yet.
-- AC-3: NOT-RUN: slice 1 not built yet.
-- AC-4: NOT-RUN: slice 1 not built yet.
-- AC-5: NOT-RUN: slice 1 not built yet.
-- AC-6: NOT-RUN: slice 1 not built yet.
-- AC-7: NOT-RUN: slice 1 not built yet.
-- AC-8: NOT-RUN: slice 1 not built yet.
-- AC-9: NOT-RUN: slice 1 not built yet.
+Each planted fault named was put in, seen to fail the tests named, and taken out. Slice 1 tests are in crates/node/src/local_copy/tests/read_through.rs unless named otherwise.
+
+- AC-1: `while_off_no_peer_is_called_and_the_shadow_counts_the_miss`; `a_reads_candidates_are_the_copiers_asked_only_under_read_through` in crates/node/src/peer_source_tests.rs. The local copy suite and the booted EBS suites pass with no test changed (listed in the slice's commit). Red with the shadow branch asking the peer, and with the on flag read as true under any value.
+- AC-2: `a_peer_holding_the_range_answers_it_with_no_s3_get`; booted: `with_read_through_a_search_missing_its_copies_reads_from_the_holder` in crates/node/tests/ebs_peer_reads_boot.rs (node packs off and the reader's own copies paced to a crawl there: see the SPEC's findings). Red with a peer's answer dropped, and (booted) with the on flag always false.
+- AC-3: `a_peer_without_the_range_costs_one_s3_get_at_once_and_is_not_asked_again_for_the_shard`, `a_busy_peer_sends_the_read_to_s3_at_once`, `a_foreground_miss_never_keeps_the_copier_from_the_peer`, `the_callers_own_refusal_does_not_cool_the_peer`. Red with the cooling check skipped, with a throttled answer counted as a failure, with foreground misses written to the copier's, and with the caller's refusal cooling the peer.
+- AC-4: `a_peer_past_the_deadline_is_noted_slow_and_skipped_for_every_shard`, `a_slow_not_found_cools_the_shard_alone_not_the_peer` (red with any slow answer counted as a timeout); `a_reads_candidates_are_the_copiers_asked_only_under_read_through` checks the read store is connected at `READ_DEADLINE`, the copier's at `PEER_DEADLINE` (`read_through_still_copies_from_peers_at_the_copy_deadline`). Red with the deadline check widened a hundredfold, and with the read store connected at the copy deadline.
+- AC-5: `no_peer_is_asked_for_a_whole_get_a_long_range_a_pack_or_another_key`, `reads_with_no_candidate_go_to_s3_counted_by_reason`; zones: `a_read_has_no_candidate_in_another_zone_or_without_one` in crates/node/src/peer_source_tests.rs; keys: crates/node/src/local_copy/peers/read_through_tests.rs. Red with the 1 MiB bound off by one, with the bound ignoring the read's buffer, with a packed blob name holding `/` not parsed, with a pack key read as a shard, and with other-zone misses counted as zoneless.
+- AC-6: `read_through_still_copies_from_peers_at_the_copy_deadline` in crates/node/src/peer_source_tests.rs. Red with the copier accepting only copies.
+- AC-7: `a_miss_completes_while_the_named_lock_is_held`. Red with the miss path taking `Named`'s lock (the read timed out).
+- AC-8: `the_stats_name_every_count`; booted: `with_read_through_a_search_missing_its_copies_reads_from_the_holder` reads hits, asks and failures from `_nodes/stats`. Also `a_peer_failing_after_its_first_byte_fails_the_read_with_no_s3_get`, red with a failure after bytes sent to S3.
+- AC-9: `switching_back_to_off_stops_asking_at_the_next_read` in crates/node/src/peer_source_tests.rs. Red with the on flag read as true under any value. `switching_off_stops_peer_calls_at_the_next_miss`, red with the off branch skipped.

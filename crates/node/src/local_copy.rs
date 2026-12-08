@@ -4,7 +4,7 @@
 //! S3 stays the durable copy. Each shard open hands its commit's file
 //! ranges here; the extents not yet held go on a bounded queue, and one
 //! background thread copies them from S3, paced, and holds them. The
-//! reader's store is then a [`LocalFirst`] over S3, which reads a range
+//! reader's store is then a [`LocalFirst`](oss_blob::copy::LocalFirst) over S3, which reads a range
 //! inside a held extent from disk. At start the index of held extents is
 //! rebuilt from the directory alone: the `extents` subdirectory of the
 //! configured one, so a directory named by mistake loses nothing outside it.
@@ -17,9 +17,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use oss_blob::copy::{
-    Blob, Extents, LocalFirst, Pace, RatePace, RelayCopier, SystemClock, plan_runs,
-};
+use oss_blob::copy::{Blob, Extents, Pace, RatePace, RelayCopier, SystemClock, plan_runs};
 use oss_blob::{BlobStore, FsStore};
 use oss_mem::{MemoryBudget, Pool, Reservation};
 
@@ -34,7 +32,8 @@ mod rebuild;
 mod worker;
 
 pub use peers::{
-    FIRST_BYTE, MAX_ASKED, MIN_PEER_RATE, MISSES_MAX, NoPeer, Peer, PeerSource, PeerStats,
+    FIRST_BYTE, MAX_ASKED, MAX_READ_THROUGH, MIN_PEER_RATE, MISSES_MAX, NoPeer, Peer, PeerSource,
+    PeerStats, READ_DEADLINE, ReadPeers, ReadStats,
 };
 
 #[cfg(test)]
@@ -345,17 +344,6 @@ impl LocalCopies {
             self.reader_pace.get().map(|p| p.rate()),
             self.holder_pace.rate(),
         )
-    }
-
-    /// The reader's store: `remote` with ranges inside held extents read
-    /// from disk.
-    #[must_use]
-    pub fn reader_store(&self, remote: Arc<dyn BlobStore>) -> Arc<dyn BlobStore> {
-        Arc::new(LocalFirst::new(
-            Arc::clone(&self.local),
-            remote,
-            Arc::clone(&self.extents),
-        ))
     }
 
     /// The held extents.

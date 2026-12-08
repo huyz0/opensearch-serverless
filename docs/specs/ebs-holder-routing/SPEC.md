@@ -66,6 +66,15 @@ EBS-only's refusal path when no holder answers (part of lifting the 501), the qu
 - **2, measure:** emulator cold-search p99, GETs per cold search, hit and miss reasons, lane busy rate. Default decided from these.
 - **3 (optional):** the holder hint. **4:** EBS-only ordering, with lifting the 501.
 
+## Findings (slice 1)
+
+- **Node packs hold a small shard's bytes.** In the booted three-node test with packs on (the default), every range a search missed was in a node pack (`packs/<node>/e=...`), so read-through asked no peer and counted `packs`. The test of AC-2 turns packs off (`OSS_NODE_PACKS=false`, which is still read from the environment). Slice 2 measures the `packs` share against the `shadow` share; if packs dominate, the shard tag of H2 (looked up with `try_lock` only, or a map of pack ranges to shards beside `Named`, filled where `opened` names them) comes before any default.
+- **One peer a read, not two:** a foreground read asks the first candidate not cooling down and then S3, so a hung peer costs at most one deadline.
+- **One call a read** (both code reviews): the peer store sends one call a buffer, and the reader's buffers are 64 KiB, so a range is asked of a peer only when it fits one call (`min(buffer, 1 MiB)`); a failure after a first call would fail a read S3 could answer. Longer ranges go to S3. Slice 2 measures how many misses that leaves out.
+- **Foreground misses are kept apart** (both code reviews): a read checks the copier's misses and its own, and writes only its own, so a 25 ms deadline or a range crossing extents never keeps the copier from a peer (which would cost extent GETs). The caller's own refusal or argument error cools no peer.
+- **Timeouts are told by time and kind:** the transport answers a timeout and an unreachable peer alike (unavailable), so an unavailable answer that took at least the deadline counts as `timed_out` and cools the peer as slow (60 s); other answers cool as their kind does, whatever they took.
+- **Shadow cost:** the shadow lookup (the candidate ranking) runs on every miss while the value is off; slice 2 measures its CPU, and caches candidates per lease and settings generation if it shows.
+
 ## Acceptance criteria
 
 - AC-1: (Slice 1, as every AC here.) With the setting `off` or `copies`, no foreground peer call, and every existing request-count test passes unchanged; the shadow counter counts the misses a same-zone candidate would have been asked for.

@@ -170,15 +170,17 @@ pub const REPAIR_GIVE_UP_MILLIS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
-/// `serverless.copies.peer_reads`: `off`, or `copies` (a node copying a
-/// shard's extents asks a same-zone node likely to hold them before S3).
-/// Read each batch the copier copies.
+/// `serverless.copies.peer_reads`: `off`; `copies` (a node copying a
+/// shard's extents asks a same-zone node likely to hold them before S3);
+/// or `read_through`, which is `copies` and also asks such a node for a
+/// search's read that misses the local copies, before S3
+/// (docs/specs/ebs-holder-routing). Read each batch and each miss.
 pub const PEER_READS: ChoiceSetting = ChoiceSetting::new(
     "serverless.copies.peer_reads",
     "off",
-    &["off", "copies"],
+    &["off", "copies", "read_through"],
     Scope::Node,
-    "Whether local copies are copied from a same-zone peer that holds them before S3: off or copies.",
+    "Whether local copies are copied, and reads missing them read, from a same-zone peer that holds them before S3: off, copies or read_through.",
 )
 .dynamic();
 

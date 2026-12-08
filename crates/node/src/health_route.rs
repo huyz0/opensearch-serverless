@@ -366,6 +366,13 @@ impl crate::assemble::Assembled {
                                     .map(|s| s.json()),
                             ),
                             (
+                                "read_through",
+                                search
+                                    .local_copies()
+                                    .and_then(|c| c.read_through_stats())
+                                    .map(|s| s.json()),
+                            ),
+                            (
                                 "shed",
                                 search.local_copies().and_then(|c| c.shed_stats_json()),
                             ),

@@ -1,9 +1,11 @@
 //! The peers a node copying a shard asks (docs/specs/ebs-peer-reads AC-4,
 //! AC-6): none while the setting is off, none across zones or without a
-//! zone, the gate's holders otherwise.
+//! zone, the gate's holders otherwise; and the same candidates for a
+//! search's read missing the local copies (docs/specs/ebs-holder-routing).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use oss_blob::{BlobStore, Emulator};
 use oss_cluster::copies::{CopyRule, WriterCopy, peer_candidates};
@@ -58,8 +60,10 @@ fn fleet(
         (Arc::new(Fixed(leases.into())), live(settings)),
         (
             Box::new(move |_, _| facts.clone()),
-            Box::new(move |id| {
-                seen.lock().unwrap().push(id.to_owned());
+            Box::new(move |id, deadline: Duration| {
+                seen.lock()
+                    .unwrap()
+                    .push(format!("{id}@{}", deadline.as_millis()));
                 Arc::new(Emulator::new(1 << 20, 1)) as Arc<dyn BlobStore>
             }),
         ),
@@ -199,4 +203,85 @@ fn the_indexs_own_count_widens_the_asked() {
     .unwrap()
     .len();
     assert!(five > two, "{five} <= {two}");
+}
+
+const READ_THROUGH: &[(&str, &str)] = &[("serverless.copies.peer_reads", "read_through")];
+
+// docs/specs/ebs-holder-routing AC-6
+#[test]
+fn read_through_still_copies_from_peers_at_the_copy_deadline() {
+    let (peers, connected) = fleet("n0", same_zone(), READ_THROUGH, writer("n1"));
+    let got = peers.peers("logs/3").unwrap();
+    assert!(!got.is_empty());
+    let want: Vec<String> = got
+        .iter()
+        .map(|p| format!("{}@{}", p.id, PEER_DEADLINE.as_millis()))
+        .collect();
+    assert_eq!(*connected.lock().unwrap(), want);
+}
+
+// docs/specs/ebs-holder-routing AC-1, AC-5
+#[test]
+fn a_reads_candidates_are_the_copiers_asked_only_under_read_through() {
+    let leases = same_zone();
+    for (settings, on) in [(&[][..], false), (ON, false), (READ_THROUGH, true)] {
+        let (peers, connected) = fleet("n0", leases.clone(), settings, writer("n1"));
+        let read = peers.read_peers("logs/3").unwrap();
+        assert_eq!(read.on, on, "{settings:?}");
+        let copier = fleet("n0", leases.clone(), READ_THROUGH, writer("n1"))
+            .0
+            .peers("logs/3")
+            .unwrap();
+        let ids: Vec<String> = copier.into_iter().map(|p| p.id).collect();
+        assert_eq!(read.ids, ids);
+        assert!(
+            connected.lock().unwrap().is_empty(),
+            "no store for a lookup"
+        );
+    }
+    let (peers, connected) = fleet("n0", leases, READ_THROUGH, writer("n1"));
+    assert!(peers.read_store("n2").is_some());
+    let at = format!("n2@{}", READ_DEADLINE.as_millis());
+    assert_eq!(*connected.lock().unwrap(), vec![at]);
+}
+
+// docs/specs/ebs-holder-routing AC-5
+#[test]
+fn a_read_has_no_candidate_in_another_zone_or_without_one() {
+    let mut leases = same_zone();
+    leases.push(lease("me", Some("b")));
+    let (peers, _) = fleet("me", leases, READ_THROUGH, writer("n1"));
+    assert_eq!(peers.read_peers("logs/0").err(), Some(NoPeer::OtherZone));
+
+    let mut leases = same_zone();
+    leases.push(lease("me", None));
+    let (peers, _) = fleet("me", leases, READ_THROUGH, writer("n1"));
+    assert_eq!(peers.read_peers("logs/0").err(), Some(NoPeer::NoZone));
+
+    let mut leases: Vec<NodeLease> = (0..6).map(|i| lease(&format!("n{i}"), None)).collect();
+    leases.push(lease("me", Some("a")));
+    let (peers, _) = fleet("me", leases, READ_THROUGH, writer("n1"));
+    assert_eq!(peers.read_peers("logs/0").err(), Some(NoPeer::OtherZone));
+}
+
+// docs/specs/ebs-holder-routing AC-9
+#[test]
+fn switching_back_to_off_stops_asking_at_the_next_read() {
+    let live = live(READ_THROUGH);
+    let peers = FleetPeers::new(
+        "n0",
+        (Arc::new(Fixed(same_zone().into())), Arc::clone(&live)),
+        (
+            Box::new(|_, _| writer("n1")),
+            Box::new(|_, _| Arc::new(Emulator::new(1 << 20, 1)) as Arc<dyn BlobStore>),
+        ),
+        Box::new(|| NOW),
+    );
+    assert!(peers.read_peers("logs/3").unwrap().on);
+    live.replace(Snapshot {
+        generation: 2,
+        values: BTreeMap::from([("serverless.copies.peer_reads".to_owned(), "off".to_owned())]),
+    });
+    assert!(!peers.read_peers("logs/3").unwrap().on);
+    assert_eq!(peers.peers("logs/3").err(), Some(NoPeer::Off));
 }

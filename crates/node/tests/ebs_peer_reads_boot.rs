@@ -16,7 +16,8 @@ use oss_blob::FsStore;
 use oss_node::boot::{Node, start};
 use oss_testkit::TempDir;
 
-fn node(id: &str, root: &Path, copies: &Path) -> Node {
+fn node(id: &str, root: &Path, copies: &Path, packs: bool) -> Node {
+    let packs = if packs { "true" } else { "false" };
     let (root, copies) = (root.display().to_string(), copies.display().to_string());
     let lookup = |key: &str| {
         Some(
@@ -31,6 +32,7 @@ fn node(id: &str, root: &Path, copies: &Path) -> Node {
                 "OSS_REFRESH_VISIBILITY" => "owner",
                 "OSS_CLUSTER_SETTINGS_POLL_MS" => "100",
                 "OSS_NODE_ATTR_ZONE" => "az1",
+                "OSS_NODE_PACKS" => packs,
                 _ => return None,
             }
             .to_owned(),
@@ -41,28 +43,27 @@ fn node(id: &str, root: &Path, copies: &Path) -> Node {
 }
 
 /// The cluster's copy settings, in the register every node reads at start.
-fn seed(root: &Path, peer_reads: &str) {
+fn seed(root: &Path, peer_reads: &str, extra: &[(&str, &str)]) {
     let store: Arc<dyn oss_blob::BlobStore> = Arc::new(FsStore::new(root).unwrap());
     let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    let mut pairs = vec![
+        ("serverless.copies.holder.enabled", Some("true")),
+        // The host's own disk may be past stock's marks; placement
+        // by disk class has tests of its own.
+        (
+            "cluster.routing.allocation.disk.threshold_enabled",
+            Some("false"),
+        ),
+        ("serverless.copies.publish_gate", Some("enforce")),
+        ("serverless.copies.min", Some("2")),
+        ("serverless.copies.min_zones", Some("1")),
+        ("serverless.copies.confirm_timeout_millis", Some("2000")),
+        ("serverless.copies.peer_reads", Some(peer_reads)),
+    ];
+    pairs.extend(extra.iter().map(|(k, v)| (*k, Some(*v))));
     oss_meta::ClusterConfig::new(store, "")
         .unwrap()
-        .update(
-            &[
-                ("serverless.copies.holder.enabled", Some("true")),
-                // The host's own disk may be past stock's marks; placement
-                // by disk class has tests of its own.
-                (
-                    "cluster.routing.allocation.disk.threshold_enabled",
-                    Some("false"),
-                ),
-                ("serverless.copies.publish_gate", Some("enforce")),
-                ("serverless.copies.min", Some("2")),
-                ("serverless.copies.min_zones", Some("1")),
-                ("serverless.copies.confirm_timeout_millis", Some("2000")),
-                ("serverless.copies.peer_reads", Some(peer_reads)),
-            ],
-            &mut buf,
-        )
+        .update(&pairs, &mut buf)
         .unwrap();
 }
 
@@ -128,14 +129,23 @@ fn copied(copies: &Path) -> bool {
 /// Starts three nodes, writes one document, publishes it once a holder
 /// keeps a copy, and searches it on every node.
 fn fleet(name: &str, peer_reads: &str) -> (TempDir, Vec<Node>) {
+    fleet_with(name, (peer_reads, &[]), true)
+}
+
+/// [`fleet`], with `extra` cluster settings and node packs on or off.
+fn fleet_with(
+    name: &str,
+    (peer_reads, extra): (&str, &[(&str, &str)]),
+    packs: bool,
+) -> (TempDir, Vec<Node>) {
     let dir = TempDir::new(name);
     let root = dir.path().join("store");
     std::fs::create_dir_all(&root).unwrap();
-    seed(&root, peer_reads);
+    seed(&root, peer_reads, extra);
     let nodes: Vec<Node> = (1..=3)
         .map(|i| {
             let copies = dir.path().join(format!("copies-{i}"));
-            node(&format!("n{i}"), &root, &copies)
+            node(&format!("n{i}"), &root, &copies, packs)
         })
         .collect();
     let addr = nodes[0].addr();
@@ -215,5 +225,49 @@ fn with_peer_reads_off_no_node_asks_a_peer() {
     for node in &nodes {
         let stats = copies_stats(node);
         assert!(!stats.contains("peer_reads"), "{stats}");
+    }
+}
+
+/// Field `field` of the node's `read_through` stats, 0 when not shown.
+fn read_through(node: &Node, field: &str) -> u64 {
+    let stats = copies_stats(node);
+    let Some(at) = stats.find(r#""read_through":{"#) else {
+        return 0;
+    };
+    let rest = &stats[at..];
+    let name = format!("\"{field}\":");
+    let Some(found) = rest.find(&name) else {
+        return 0;
+    };
+    rest[found.saturating_add(name.len())..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .unwrap_or(0)
+}
+
+// docs/specs/ebs-holder-routing AC-2, AC-8
+#[test]
+fn with_read_through_a_search_missing_its_copies_reads_from_the_holder() {
+    // A node pack's key names no shard, so its reads go to S3 (counted
+    // as `packs`): the shard's files are its own blobs here.
+    // A reader's own copies paced to a crawl: its searches find nothing
+    // local, so the race with its copier cannot go the other way.
+    // Holders keep their own pace.
+    let slow = [
+        ("indices.recovery.max_bytes_per_sec", "1b"),
+        ("indices.replication.max_bytes_per_sec", "1gb"),
+    ];
+    let (_dir, nodes) = fleet_with("ebs-read-through-boot", ("read_through", &slow), false);
+    // A node searching the shard without the copies read the missing
+    // ranges from a peer holding them, over the transport.
+    let stats: Vec<String> = nodes.iter().map(copies_stats).collect();
+    let hits: u64 = nodes.iter().map(|n| read_through(n, "hits")).sum();
+    assert!(hits > 0, "no read from a peer: {stats:?}");
+    for node in &nodes {
+        let (asked, hits) = (read_through(node, "asked"), read_through(node, "hits"));
+        assert!(hits <= asked, "{stats:?}");
+        assert_eq!(read_through(node, "failed"), 0, "{stats:?}");
     }
 }

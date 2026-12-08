@@ -945,4 +945,7 @@ src/peer_blob/transport_tests.rs	new		peer blob reads over the transport: the de
 src/boot/copy_confirm/peer_reads.rs	new		installs the peer source on a node's local copies at boot
 src/local_copy/peers/watched.rs	new		a peer store that tells who failed a copy and cuts a peer slower than its allowance
 src/local_copy/peers/tests.rs	new		the peer miss cache and slow-peer tests
+src/local_copy/peers/read_through.rs	new		a search's read missing the local copies asks one same-zone peer before S3 under read_through, a shadow count otherwise (docs/specs/ebs-holder-routing)
+src/local_copy/peers/read_through_tests.rs	new		what a blob key names: a shard's term blob, a node pack, or nothing
+src/local_copy/tests/read_through.rs	new		the read-through tests over emulator peers and S3
 tests/ebs_peer_reads_boot.rs	new		booted three-node test: a node opening a shard copies it from the holder
