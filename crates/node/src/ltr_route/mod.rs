@@ -351,6 +351,7 @@ impl LtrService {
         if set.features.len() > oss_reader::ltr::MAX_FEATURES {
             return Err(bad("a feature set holds at most 10000 features"));
         }
+        objects::check_derived(&set.features).map_err(bad)?;
         self.store_doc(
             Object::FeatureSet,
             &store,

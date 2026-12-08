@@ -166,3 +166,27 @@ fn a_script_feature_is_checked_at_put() {
     );
     assert_eq!(bad.status, 400, "{}", bad.text());
 }
+
+// docs/specs/ltr-stock-parity AC-3
+#[test]
+fn a_standalone_derived_feature_joins_a_set_that_names_its_variables() {
+    let r = rig(8 << 20);
+    seed(&r);
+    let feature =
+        r#"{"feature":{"params":[],"template_language":"derived_expression","template":"a * 2"}}"#;
+    let put = call(&r, "PUT", "/_ltr/_feature/dd", Some(feature));
+    assert!(put.status == 200 || put.status == 201, "{}", put.text());
+    let base = r#"{"featureset":{"features":[{"name":"a","template":{"match_all":{}}}]}}"#;
+    call(&r, "PUT", "/_ltr/_featureset/dset2", Some(base));
+    let add = call(&r, "POST", "/_ltr/_featureset/dset2/_addfeatures/dd", None);
+    assert_eq!(add.status, 200, "{}", add.text());
+    // a set that lacks the variable refuses it
+    call(
+        &r,
+        "PUT",
+        "/_ltr/_featureset/dset3",
+        Some(r#"{"featureset":{"features":[{"name":"b","template":{"match_all":{}}}]}}"#),
+    );
+    let bad = call(&r, "POST", "/_ltr/_featureset/dset3/_addfeatures/dd", None);
+    assert_eq!(bad.status, 400, "{}", bad.text());
+}

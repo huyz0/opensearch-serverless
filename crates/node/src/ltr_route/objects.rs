@@ -125,14 +125,13 @@ pub(super) fn features(value: &Value) -> Result<Vec<Value>, Reason> {
             "template": template,
         }));
     }
-    check_derived(&out)?;
     check_scripts(&out)?;
     Ok(out)
 }
 
 /// Checks every derived expression of a set against the set's names and its
 /// own declared params.
-fn check_derived(features: &[Value]) -> Result<(), Reason> {
+pub(super) fn check_derived(features: &[Value]) -> Result<(), Reason> {
     // ALLOC: one name a feature, at most MAX_FEATURES.
     let names: Vec<&str> = features.iter().filter_map(|f| f["name"].as_str()).collect();
     for feature in features {
@@ -200,6 +199,11 @@ pub(super) fn feature_from_put(name: &str, body: &Value) -> Result<Value, Reason
     let Some(feature) = checked.pop() else {
         return bad("the body must hold a [feature] object");
     };
+    // Its variables name other features, which are known once it joins a set.
+    if feature["template_language"] == "derived_expression" {
+        oss_reader::ltr::derived::check_syntax(feature["template"].as_str().unwrap_or_default())
+            .map_err(|reason| format!("feature [{name}]: {reason}"))?;
+    }
     Ok(json!({"name": name, "type": "feature", "feature": feature}))
 }
 
@@ -219,6 +223,7 @@ impl FeatureSet {
             ));
         }
         let features = features(set.get("features").unwrap_or(&Value::Null))?;
+        check_derived(&features)?;
         // ALLOC: one name, once.
         Ok(Self {
             name: name.to_owned(),
@@ -233,6 +238,7 @@ impl FeatureSet {
         };
         check_name("feature set", name)?;
         let features = features(set.get("features").unwrap_or(&Value::Null))?;
+        check_derived(&features)?;
         // ALLOC: one name, once.
         Ok(Self {
             name: name.to_owned(),

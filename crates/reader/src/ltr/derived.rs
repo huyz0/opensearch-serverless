@@ -49,6 +49,16 @@ pub fn validate(template: &str, features: &[&str], params: &[String]) -> Result<
     Ok(())
 }
 
+/// Checks only that `template` compiles: a standalone feature's variables name
+/// features of a set it has not joined yet.
+///
+/// # Errors
+///
+/// The reason the expression does not compile.
+pub fn check_syntax(template: &str) -> Result<(), String> {
+    compile(template).map(|_| ()).map_err(|e| e.to_string())
+}
+
 impl Derived {
     /// Binds `template`'s variables: a name in `params` is the query's number
     /// (params first, as stock), any other is a feature of `names`.
