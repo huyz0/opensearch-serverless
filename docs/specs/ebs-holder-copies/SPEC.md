@@ -66,3 +66,54 @@ Fewer GETs per gated publish (O1), and none added anywhere.
 - A file held under exactly its own extent while that copy is in flight is waited for (its claim) before the run is planned. A wider extent in flight is waited for too, in the on-disk check. Two copies of differing shapes that overlap without either covering the other (for example two concurrent confirmations planned before either landed) can still read the shared files twice and store them twice. That costs GETs and disk, never correctness. Not covered by a test (a race).
 - `copied` in the copy stats now counts runs, not files, for a holder: the field counts extents copied, as documented.
 - Reader runs have no 16 MiB split, so on a node that reads and holds a shard with a file over 16 MiB, a reader run spanning two holder runs is not covered and is copied again; a peer read past a holder run's end falls back to S3.
+
+## Holder peer copies: deferred (decided 2026-12-08)
+
+Option O3, re-examined after this slice shipped, with options A to D below. Nothing is built from it.
+
+### Problem
+
+Holders now read a commit with one GET a run of touching files ([ebs-holder-copies](../ebs-holder-copies/SPEC.md)). Gated publishes measured 8.3 GETs against 6.4 ungated (emulator, provisional), about 1.9 GETs a publish a holder at the default rule (2 copies, 2 zones: writer plus one holder, the holder in the other zone). Readers already copy from same-zone peers first ([ebs-peer-reads](../ebs-peer-reads/SPEC.md)): `local_copy/peers.rs` PeerReads, `peer_source.rs` FleetPeers (zones::same, zoneless = no peer read), now checksum-protected ([ebs-extent-checksums](../ebs-extent-checksums/SPEC.md)). Holders copy only from S3 (`local_copy/held.rs` copy_pinned, own RelayCopier + pace).
+
+### Facts that bound the gain
+
+- A holder's per-publish copy is of files the writer has just uploaded. Other holders of the same publish copy in parallel, so no peer holds them yet; only the writer has the bytes, and the writer does not keep its uploads in local copies today.
+- At the default rule the only holder is in another zone from the writer. Cross-AZ transfer is about $0.01/GB each way; one S3 GET is $0.0004/1000. 1 MiB cross-AZ costs about as much as 50 GETs; a 16 MiB run about 800. Same-region S3 transfer is free. So for a cross-zone holder S3 is the cheaper source, by a wide margin, for any run over ~20 KB.
+- Same-zone peers exist for a holder when copies >= 3, or zones = 1, or a substitute/drain/repair target lands in the writer's zone or another holder's zone.
+- Whole copies (substitute after a timeout, NeedWhole, drain evacuation, restart) copy files older holders already have: here a same-zone peer can serve.
+- Each GET of a 16 MiB run costs $0.0000004; a whole 1.8 GiB shard copy is ~115 GETs ($0.00005).
+
+### Options
+
+- A. Holder peer-first for every holder copy, same zone only, reusing PeerReads (candidates = holders the gate would ask + ranking, self dropped). Helps Whole copies and multi-copy rules; per-publish new files miss (NotFound, cached 60 s a (peer, shard)) unless the writer serves them.
+- B. Writer serves its fresh uploads: the writer keeps each just-uploaded blob in its local copies (or a short-lived serve cache) and same-zone holders ask it first. Removes the per-publish GETs only for same-zone holders (none at the default rule); costs writer disk and a write of each blob locally.
+- C. Writer pushes the bytes with the confirm request. Removes the GETs for every holder but moves bytes cross-AZ (more expensive than the GETs at default), grows the confirm message (fixed format: new action), and puts writer egress on the publish path.
+- D. Defer: no holder peer reads now; move on to the remaining EBS plan (EBS-only repair walk with index names and per-index grace, disk weights, state role ADR, quorum log ADR). Revisit when EBS-only (no S3 copy) mode needs peers as the only source.
+
+### Decision
+
+D, deferred. Two independent reviews both picked it, so no tie-break was needed.
+
+- At the default rule, `holders_to_ask_with` picks one holder for each missing zone first. With the writer counted (`WriterCopy::Node`), the only holder sits in the other zone. So A and B save nothing there, and C trades about 1.9 GETs for cross-AZ bytes. Cross-AZ is billed on both sides, about $0.02/GB, so that loses for any run over about 21 KB.
+- A helps only whole copies, and those already cost little from S3: a whole 1.8 GiB copy is about 115 GETs. Its real gain is latency and availability, which matters most in EBS-only mode, where peers become the only source.
+- The measurements agree. Observe with peer reads on measured 8.65 GETs a publish, against 8.55 with them off ([ebs-holder-copies VERIFIED](VERIFIED.md)).
+
+### Corrections to the facts above (from the reviews)
+
+- "copies >= 3" does not give a same-zone peer. The first picks go one per zone, so 3 copies over 3 zones still puts every holder in a different zone. A same-zone pair is certain only when copies exceed the fleet's zones, or when zones = 1.
+- A `Whole` copy is sent whenever the gate has no memory of the holder's process (copy_gate/plan.rs). It includes the new commit's fresh files, which no peer has yet.
+- Drain evacuation does not help either. A draining node loses the search role, so `ranked` and the search filter drop it, and it is the one node that holds the files.
+- After a restart on its own disk, the pins are replayed and little is copied. After a restart on a fresh disk at (2, 2), there is no same-zone holder.
+- A substitute's same-zone peer is usually the holder that just timed out. It is likely to fail, and then waits out the 300 s cooldown.
+- B needs the writer as a peer candidate, but `peer_candidates` leaves the writer out on purpose. The writer's bytes are in its Lucene directory, not its local copies, so B would need a handler that maps blob ranges onto directory files.
+
+### Constraints on a later narrowed A (the EBS-only slice)
+
+- A persisted setting for holder peer reads, default off, separate from `serverless.copies.peer_reads`.
+- Ask peers only for extents of commits older than the requested key. Fresh extents never cost a peer call.
+- A holder's NotFound must never mark (peer, shard) for reader copies. Use a separate miss cache, or a miss only by the holder: today one NotFound blocks the node's reader copies of that shard for 60 s.
+- A slow or failed peer adds at most `PEER_DEADLINE` plus a chunk to a run, and the run stays inside the confirm window ([ebs-confirm-timeout](../ebs-confirm-timeout/SPEC.md)).
+- Same zone only, never across zones, and a node with no zone asks no peer.
+- A drain target must be able to name the draining node as a candidate, whatever its roles.
+- Checksum failures are blamed on the peer, then the run is read from another source. In EBS-only mode, with no S3, that means refuse rather than serve.
+- Don't hold claims or pins open while waiting on a peer.
