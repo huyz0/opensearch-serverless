@@ -33,6 +33,9 @@ pub struct IndexInfo {
     /// `index.serverless.split.max_unit_bytes`, when the index sets it: the
     /// published bytes past which a unit of it splits.
     pub split_max_bytes: Option<u64>,
+    /// `index.serverless.copies.min`, when the index sets it: the copies its
+    /// commits need before they publish, in EBS mode.
+    pub min_copies: Option<usize>,
 }
 
 impl IndexInfo {
@@ -93,6 +96,7 @@ mod routing_tests {
             final_pipeline: None,
             write_block: WriteBlock::default(),
             split_max_bytes: None,
+            min_copies: None,
         }
     }
 

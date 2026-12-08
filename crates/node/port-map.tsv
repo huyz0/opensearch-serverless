@@ -881,6 +881,7 @@ src/ebs_drain/tests/walks.rs	new		the drain's tests of the barrier, waiting shar
 src/ebs_drain/tests/wiring.rs	new		the drain's real seams over the S3 emulator: index looks and the holdings record
 src/copy_gate/link.rs	new		the signed transport call that asks one holder to confirm
 src/copy_gate/config.rs	new		the copy gate settings (mode, rule, deadline) and its counters
+src/copy_gate/rule.rs	new		the rule a shard's copy round takes: index count, cluster cap, forced awareness zones, a drain's floor
 src/copies_setting.rs	new		EBS mode copy settings in the cluster register: holder switch, confirm lane, publish gate, copies, zones, timeout
 src/copy_tuning.rs	new		stock recovery keys (indices.recovery/replication max_bytes_per_sec, node_concurrent_outgoing_recoveries) read to pace EBS copies and size a drain walk
 src/copy_gate/holder.rs	new		asking one holder for one commit, whole or increment
@@ -888,6 +889,7 @@ src/copy_gate/plan.rs	new		what a writer sends one holder: whole list, increment
 src/copy_gate/slots.rs	new		the bound on confirm calls in flight across the node
 src/copy_gate/tests.rs	new		the copy gate's acceptance tests
 src/copy_gate/tests/increments.rs	new		the copy gate's whole-list and increment tests
+src/copy_gate/tests/rules.rs	new		tests of the rule a shard's copy round takes
 src/writer/publishing/copy_gates_tests.rs	new		publishing after copies: no publish before the gates, readiness from the fleet
 src/local_copy/held.rs	new		a held shard's pinned copies in EBS mode: pinned before copying, fsynced, never evicted
 src/local_copy/tests/held.rs	new		the held shard copy tests

@@ -2,7 +2,8 @@
 //! record, and the held shards' indices read from the store (a descriptor
 //! and a commit register a look, nothing else, no LIST).
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use oss_blob::BlobStore;
@@ -63,6 +64,8 @@ pub struct DrainCommits {
     descriptors: DescriptorStore,
     store: Arc<dyn BlobStore>,
     base: String,
+    /// Each index's own copy count, by uuid, as its last look read it.
+    copies: Mutex<HashMap<String, usize>>,
 }
 
 impl DrainCommits {
@@ -74,6 +77,24 @@ impl DrainCommits {
             store,
             // ALLOC: once a drain, the deployment's base.
             base: base.to_owned(),
+            copies: Mutex::default(),
+        }
+    }
+
+    /// The copy count index `uuid` set, as its last look read it.
+    #[must_use]
+    pub fn copies_of(&self, uuid: &str) -> Option<usize> {
+        let copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        copies.get(uuid).copied()
+    }
+
+    /// Notes the count the descriptor of `uuid` sets, or that it sets none.
+    fn note(&self, uuid: &str, count: Option<usize>) {
+        let mut copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        match count {
+            // ALLOC: one entry an index held, at most the shards held.
+            Some(n) => drop(copies.insert(uuid.to_owned(), n)),
+            None => drop(copies.remove(uuid)),
         }
     }
 
@@ -127,6 +148,10 @@ impl Commits for DrainCommits {
         if let Some(early) = standing(&record, uuid, shard) {
             return early;
         }
+        self.note(
+            uuid,
+            crate::descriptor_routes::index_min_copies(record.settings),
+        );
         self.commit(&ShardRef { index, uuid, shard }, &mut buf)
     }
 }

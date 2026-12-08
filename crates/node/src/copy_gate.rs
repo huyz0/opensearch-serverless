@@ -23,12 +23,14 @@ mod config;
 mod holder;
 mod link;
 pub(crate) mod plan;
+mod rule;
 mod slots;
 #[cfg(test)]
 mod tests;
 
 pub use config::{GateConfig, GateStats, Mode};
 pub use link::TransportConfirmLink;
+pub use rule::{IndexCopies, Shape};
 
 use holder::Answer;
 use plan::Remembered;
@@ -79,6 +81,7 @@ pub struct CopyGates {
     config: Mutex<GateConfig>,
     slots: Slots,
     stats: GateStats,
+    rules: rule::Rules,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -123,6 +126,7 @@ impl CopyGates {
             config: Mutex::new(config),
             slots: Slots::default(),
             stats: GateStats::default(),
+            rules: rule::Rules::default(),
             clock,
         })
     }
@@ -137,6 +141,7 @@ impl CopyGates {
             uuid: uuid.to_owned(),
             shard,
             state: Mutex::default(),
+            known: Mutex::default(),
         })
     }
 
@@ -180,6 +185,7 @@ pub struct ShardGate {
     uuid: String,
     shard: u32,
     state: Mutex<State>,
+    known: rule::Known,
 }
 
 fn lease_of<'a>(leases: &'a [NodeLease], node: &str) -> Option<&'a NodeLease> {
@@ -386,7 +392,7 @@ impl ShardGate {
     ) -> GateVerdict {
         let now = Instant::now();
         let deadline = now.checked_add(budget).unwrap_or(now);
-        let rule = self.gates.config().rule;
+        let rule = self.rule(&self.gates.config());
         self.decide_files(rule, writer, key, files, deadline)
     }
 
@@ -420,9 +426,10 @@ impl CopyGate for ShardGate {
         let leases = g.leases.current();
         let at = (g.clock)();
         let writer = WriterCopy::Node(&g.node_id);
-        let ranked = self.ranked(config.rule, writer, &leases, at);
+        let rule = self.rule(&config);
+        let ranked = self.ranked(rule, writer, &leases, at);
         let excluded = self.cooling(now);
-        let ask = self.to_ask(config.rule, writer, &ranked, &excluded, &leases, at);
+        let ask = self.to_ask(rule, writer, &ranked, &excluded, &leases, at);
         let would: Vec<Confirmation<'_>> = ask
             .iter()
             .filter_map(|n| lease_of(&leases, n))
@@ -432,7 +439,7 @@ impl CopyGate for ShardGate {
             })
             // ALLOC: one entry a candidate, at most the rule's asked.
             .collect();
-        let feasible = enough_with(config.rule, writer, &would, &leases, at);
+        let feasible = enough_with(rule, writer, &would, &leases, at);
         if !feasible {
             g.stats.infeasible.fetch_add(1, Ordering::Relaxed);
         }
@@ -451,7 +458,7 @@ impl CopyGate for ShardGate {
         let deadline = started
             .checked_add(budget.min(config.deadline))
             .unwrap_or(started);
-        let verdict = self.decide(config.rule, commit, deadline);
+        let verdict = self.decide(self.rule(&config), commit, deadline);
         g.stats.micros.fetch_add(
             u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
             Ordering::Relaxed,

@@ -62,6 +62,15 @@ const SHELL_KEYS: &[&str] = &[
     CHECKPOINT_KEY,
 ];
 
+/// Whether `key` is an awareness setting EBS copies read: the attributes,
+/// or an attribute's forced values.
+fn is_awareness(key: &str) -> bool {
+    key == oss_cluster::zones::AWARENESS_ATTRIBUTES
+        || key
+            .strip_prefix("cluster.routing.allocation.awareness.force.")
+            .is_some_and(|rest| rest.ends_with(".values"))
+}
+
 /// Whether `key` names a replication remote's store, which the remote check reads.
 fn is_remote_store(key: &str) -> bool {
     key.strip_prefix("cluster.remote.")
@@ -107,6 +116,7 @@ fn registry_check(
         if value.is_some()
             && !SHELL_KEYS.contains(&key.as_str())
             && !crate::copy_tuning::KEYS.contains(&key.as_str())
+            && !is_awareness(key)
             && !is_remote_store(key)
         {
             // ALLOC: one message a key nothing reads, bounded by the body.

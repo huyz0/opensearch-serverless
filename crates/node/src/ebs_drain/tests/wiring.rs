@@ -239,3 +239,38 @@ fn ac11_the_extents_are_the_writers_and_the_key_is_the_registers() {
         }
     );
 }
+
+// docs/specs/ebs-settings AC-10
+#[test]
+fn a_look_notes_the_count_its_index_sets_with_no_other_request() {
+    let s3 = store();
+    let drain = commits(&s3);
+    let three = br#"{"index":{"serverless":{"copies":{"min":"3"}}}}"#;
+    create(
+        &s3,
+        &IndexRecord {
+            settings: three,
+            ..IndexRecord::new("logs", "u1", 1)
+        },
+    );
+    register(&s3, "u1", 0, &manifest(&["_0.si"]));
+    assert_eq!(drain.copies_of("u1"), None, "nothing looked at yet");
+    let before = s3.meter().count(S3Op::Get);
+    assert!(matches!(drain.look("logs", "u1", 0), Look::Commit { .. }));
+    assert_eq!(s3.meter().count(S3Op::Get) - before, 2, "no extra request");
+    assert_eq!(drain.copies_of("u1"), Some(3));
+    // Set out of bounds, or not at all: none.
+    let s3 = store();
+    let drain = commits(&s3);
+    let flat = br#"{"index.serverless.copies.min":"9"}"#;
+    create(
+        &s3,
+        &IndexRecord {
+            settings: flat,
+            ..IndexRecord::new("logs", "u1", 1)
+        },
+    );
+    register(&s3, "u1", 0, &manifest(&["_0.si"]));
+    drain.look("logs", "u1", 0);
+    assert_eq!(drain.copies_of("u1"), None);
+}

@@ -33,10 +33,14 @@ pub(crate) const SPLIT_MAX_UNIT_BYTES: &str = "index.serverless.split.max_unit_b
 /// shard opens.
 pub(crate) const PERCOLATOR_UNMAPPED_AS_TEXT: &str = "index.percolator.map_unmapped_fields_as_text";
 
+/// `index.serverless.copies.min`: the copies an index's commits need in
+/// EBS mode (docs/specs/ebs-settings).
+pub(crate) const COPIES_MIN: &str = "index.serverless.copies.min";
+
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 10] = [
+const READ: [&str; 11] = [
     KNN,
     KNN_EF_SEARCH,
     PERCOLATOR_UNMAPPED_AS_TEXT,
@@ -47,6 +51,7 @@ const READ: [&str; 10] = [
     FINAL_PIPELINE,
     SEARCH_DEFAULT_PIPELINE,
     SPLIT_MAX_UNIT_BYTES,
+    COPIES_MIN,
 ];
 
 /// Records stock's implicit routing count on an ordinary multi-shard create.
@@ -194,6 +199,11 @@ pub(crate) fn checked(
                     return Err(bad(format!(
                         "failed to parse value [{value}] for setting [{key}], must be >= {SPLIT_MIN_UNIT_BYTES}"
                     )));
+                }
+            }
+            COPIES_MIN => {
+                if let Err(e) = crate::copies_setting::INDEX_MIN_COPIES.parse(value) {
+                    return Err(bad(e.message));
                 }
             }
             DEFAULT_PIPELINE | FINAL_PIPELINE => {

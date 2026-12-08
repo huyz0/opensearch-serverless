@@ -62,6 +62,30 @@ pub const MIN_COPIES: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `index.serverless.copies.min`: one index's own copy count, in place of
+/// [`MIN_COPIES`], never more than [`MAX_COPIES`].
+pub const INDEX_MIN_COPIES: IntSetting = IntSetting::new(
+    "index.serverless.copies.min",
+    2,
+    1,
+    8,
+    Scope::Index,
+    "Copies this index's commits need before they publish, the writer's own included; \
+     the cluster's serverless.copies.min when unset, never more than serverless.copies.max.",
+)
+.dynamic();
+
+/// `serverless.copies.max`: the most copies any index's count is taken at.
+pub const MAX_COPIES: IntSetting = IntSetting::new(
+    "serverless.copies.max",
+    8,
+    1,
+    8,
+    Scope::Node,
+    "The most copies an index's serverless.copies.min is taken at; a larger count is cut to it.",
+)
+.dynamic();
+
 /// `serverless.copies.min_zones` (was `OSS_EBS_MIN_ZONES`): zones those
 /// copies span, never more than the copies.
 pub const MIN_ZONES: IntSetting = IntSetting::new(
@@ -94,6 +118,8 @@ pub static SETTINGS: &[&Setting] = &[
     CONFIRM_QUEUE.setting(),
     PUBLISH_GATE.setting(),
     MIN_COPIES.setting(),
+    INDEX_MIN_COPIES.setting(),
+    MAX_COPIES.setting(),
     MIN_ZONES.setting(),
     CONFIRM_TIMEOUT_MILLIS.setting(),
 ];

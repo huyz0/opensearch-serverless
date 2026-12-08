@@ -73,6 +73,7 @@ impl Local {
             routing_required: mapping.routing_required(),
             write_block: Default::default(),
             split_max_bytes: None,
+            min_copies: None,
             default_pipeline: None,
             final_pipeline: None,
         };

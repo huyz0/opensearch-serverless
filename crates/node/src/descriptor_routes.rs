@@ -78,6 +78,33 @@ fn split_max_bytes(settings: &[(String, Json)]) -> Option<u64> {
     }
 }
 
+/// `index.serverless.copies.min`, flat or nested, when set and within the
+/// setting's bounds.
+fn min_copies(settings: &[(String, Json)]) -> Option<usize> {
+    let setting = &crate::copies_setting::INDEX_MIN_COPIES;
+    let value = settings
+        .iter()
+        .find(|(k, _)| k == setting.key())
+        .map(|(_, v)| v)
+        .or_else(|| nested(settings, setting.key()))?;
+    match value {
+        Json::Num(text) | Json::Str(text) => setting
+            .parse(text.trim())
+            .ok()
+            .and_then(|v| usize::try_from(v).ok()),
+        _ => None,
+    }
+}
+
+/// `index.serverless.copies.min` in a descriptor's settings JSON, when set
+/// and within bounds.
+pub(crate) fn index_min_copies(settings: &[u8]) -> Option<usize> {
+    match parse(settings) {
+        Ok(Json::Obj(members)) => min_copies(&members),
+        _ => None,
+    }
+}
+
 /// Whether the boolean setting `key` is `true`, as a bool or as text, flat or nested.
 fn is_on(settings: &[(String, Json)], key: &str) -> bool {
     let value = settings
@@ -268,6 +295,7 @@ fn descriptor_info(
         routing_required,
         write_block: write_block(&settings),
         split_max_bytes: split_max_bytes(&settings),
+        min_copies: min_copies(&settings),
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
     };

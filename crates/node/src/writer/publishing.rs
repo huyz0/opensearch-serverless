@@ -434,7 +434,16 @@ impl super::WriterRole {
     /// Installs the copy gates this role's publishers ask before each swap
     /// (docs/specs/ebs-copy-confirm); false when the role does not publish
     /// or has gates already.
+    /// Each index's own copy count is read from the index cache writes
+    /// keep, with no request (docs/specs/ebs-settings AC-9).
     pub fn set_copy_gates(&self, gates: Arc<crate::copy_gate::CopyGates>) -> bool {
+        let routes = Arc::clone(&self.routes);
+        gates.set_index_copies(Box::new(move |name, uuid| {
+            // ALLOC: one cached index entry cloned a rule read: a few a
+            // publish round and one a gated write.
+            let index = routes.cached(name)?;
+            (index.uuid == uuid).then_some(index.min_copies).flatten()
+        }));
         self.publishing
             .as_ref()
             .is_some_and(|p| p.set_copy_gates(gates))

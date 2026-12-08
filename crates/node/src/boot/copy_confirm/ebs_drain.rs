@@ -193,14 +193,23 @@ pub(in crate::boot) fn install(
     holdings: Arc<Holdings>,
     live: Arc<oss_types::settings::Live>,
 ) {
+    // ALLOC: once a node.
+    let commits = Arc::new(parts.commits);
+    let gates = parts.gates;
+    // Each index's own count, from the descriptor the drain's look read; a
+    // drain never asks for fewer copies than when the node started, nor
+    // fewer than it asked a shard's holders before (docs/specs/ebs-settings
+    // AC-10).
+    let counts = Arc::clone(&commits);
+    gates.set_index_copies(Box::new(move |_, uuid| counts.copies_of(uuid)));
+    gates.keep_floor();
     let evacuation = Evacuation::new(
         Seams {
             held: copies,
             quiet: activity,
-            // ALLOC: once a node.
-            commits: Arc::new(parts.commits),
+            commits,
             record: Arc::new(HoldingsRecord(holdings)),
-            gates: parts.gates,
+            gates: Arc::clone(&gates),
         },
         DrainConfig {
             shards: SHARDS,
@@ -212,8 +221,14 @@ pub(in crate::boot) fn install(
     );
     // `node_concurrent_outgoing_recoveries`, as the node follows the
     // register, read at each walk.
+    // The copy settings too, enforced whatever the publish gate's mode.
     evacuation.set_shards_source(Box::new(move || {
-        crate::copy_tuning::Tuning::read(&*live.current()).outgoing
+        let now = live.current();
+        let mut config = gates.config().followed(&*now);
+        config.mode = Mode::Enforce;
+        gates.set_config(config);
+        gates.set_shape(crate::copy_gate::Shape::read(&*now));
+        crate::copy_tuning::Tuning::read(&*now).outgoing
     }));
     drain.install(evacuation);
 }

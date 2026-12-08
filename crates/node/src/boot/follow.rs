@@ -131,6 +131,7 @@ pub(super) fn start(
             let now = feed.live().current();
             if let Some(gates) = role.copy_gates() {
                 gates.set_config(gates.config().followed(&*now));
+                gates.set_shape(crate::copy_gate::Shape::read(&*now));
             }
             if let Some(copies) = &copies {
                 let tuning = crate::copy_tuning::Tuning::read(&*now);

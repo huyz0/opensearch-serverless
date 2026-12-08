@@ -127,6 +127,7 @@ fn a_writer_reads_the_incarnation_once_a_window_and_refuses_a_replaced_index() {
             routing_required: false,
             write_block: Default::default(),
             split_max_bytes: None,
+            min_copies: None,
             default_pipeline: None,
             final_pipeline: None,
         }

@@ -26,6 +26,7 @@ impl Target for Blocked {
             routing_required: false,
             write_block: self.block,
             split_max_bytes: None,
+            min_copies: None,
             default_pipeline: None,
             final_pipeline: None,
         })

@@ -88,7 +88,10 @@ impl ShardGate {
 
     /// Remembers what `node` confirmed, within the bound.
     pub(super) fn remember(&self, node: &str, held: Remembered) {
-        let most = self.gates.config().rule.max_asked().saturating_mul(2);
+        let most = self
+            .rule(&self.gates.config())
+            .max_asked()
+            .saturating_mul(2);
         let mut state = self.state();
         state.remembered.retain(|(n, _)| n != node);
         // ALLOC: one entry a holder, at most twice the rule's asked.

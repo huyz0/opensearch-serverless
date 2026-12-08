@@ -1,9 +1,7 @@
 //! The node writer role on the emulator: a write is applied, staged in the
 //! node's one log, and only then acknowledged.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{collections::BTreeSet, sync::Arc, sync::Mutex, time::Duration};
 
 use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_format::{NodeLogEntry, NodeLogEpoch, ShardKey};
@@ -109,6 +107,7 @@ pub(super) fn info(name: &str, shards: u32) -> IndexInfo {
         routing_required: false,
         write_block: Default::default(),
         split_max_bytes: None,
+        min_copies: None,
         default_pipeline: None,
         final_pipeline: None,
     }

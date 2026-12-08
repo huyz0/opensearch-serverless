@@ -28,6 +28,7 @@ impl Target for Records {
             routing_required: false,
             write_block: Default::default(),
             split_max_bytes: None,
+            min_copies: None,
             default_pipeline: self.default.map(str::to_owned),
             final_pipeline: self.last.map(str::to_owned),
         })

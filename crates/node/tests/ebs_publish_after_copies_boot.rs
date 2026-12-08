@@ -142,3 +142,78 @@ fn a_running_writer_follows_the_copy_settings_of_the_cluster_register() {
         "enforce kept: too few copies to publish"
     );
 }
+
+// docs/specs/ebs-settings AC-9
+#[test]
+fn an_index_sets_its_own_copies_under_the_cluster_cap() {
+    let dir = TempDir::new("publish-after-copies-index");
+    seed(
+        dir.path(),
+        &[
+            ("serverless.copies.publish_gate", Some("enforce")),
+            ("serverless.copies.min_zones", Some("1")),
+            ("serverless.copies.confirm_timeout_millis", Some("500")),
+        ],
+    );
+    let root = dir.path().display().to_string();
+    let lookup = |key: &str| match key {
+        "OSS_NODE_ID" => Some("n1".to_owned()),
+        "OSS_STORE" => Some("fs".to_owned()),
+        "OSS_FS_ROOT" => Some(root.clone()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        "OSS_REFRESH_VISIBILITY" => Some("owner".to_owned()),
+        "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("100".to_owned()),
+        _ => None,
+    };
+    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let node = start(&config).expect("starts");
+    let addr = node.addr();
+    let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;
+    let published = |index: &str| {
+        let put = support::request(
+            addr,
+            "PUT",
+            &format!("/{index}/_doc/1"),
+            Some(br#"{"n":1}"#),
+        );
+        (200..300).contains(&put.status)
+            && support::request(addr, "POST", &format!("/{index}/_refresh"), None).text() == ok
+    };
+    // One copy, the index's own: the lone writer is enough.
+    let solo = br#"{"settings":{"index.serverless.copies.min":1}}"#;
+    assert_eq!(
+        support::request(addr, "PUT", "/solo", Some(solo)).status,
+        200
+    );
+    assert!(published("solo"), "the index's own count");
+    // An index that sets none takes the cluster's two.
+    assert_eq!(support::request(addr, "PUT", "/pair", None).status, 200);
+    assert!(!published("pair"), "the cluster's count");
+    let until = |index: &str| {
+        let end = std::time::Instant::now()
+            .checked_add(std::time::Duration::from_secs(20))
+            .expect("near");
+        while !published(index) {
+            assert!(std::time::Instant::now() < end, "{index} never published");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    // An update reaches the open writer: the next write publishes.
+    let one = br#"{"index.serverless.copies.min":1}"#;
+    let reply = support::request(addr, "PUT", "/pair/_settings", Some(one));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    until("pair");
+    // A count past the setting's bounds is refused.
+    let nine = br#"{"index.serverless.copies.min":9}"#;
+    assert_eq!(
+        support::request(addr, "PUT", "/solo/_settings", Some(nine)).status,
+        400
+    );
+    // The cluster's cap cuts every count, with no restart.
+    assert_eq!(support::request(addr, "PUT", "/trio", None).status, 200);
+    assert!(!published("trio"), "the cluster's count");
+    let cap = br#"{"persistent":{"serverless.copies.max":1}}"#;
+    let reply = support::request(addr, "PUT", "/_cluster/settings", Some(cap));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    until("trio");
+}

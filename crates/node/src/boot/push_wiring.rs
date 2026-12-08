@@ -158,6 +158,11 @@ fn wire_copy_gates(
             deadline: Duration::from_millis(gate.deadline_millis),
         },
     );
+    if config.index_confirm_millis == 0 {
+        eprintln!(
+            "the publish gate is on with OSS_INDEX_CONFIRM_MS 0: no index cache, so every index is gated at serverless.copies.min, whatever its index.serverless.copies.min"
+        );
+    }
     if !assembled.role.set_copy_gates(gates) {
         eprintln!("OSS_EBS_PUBLISH_AFTER_COPIES is on but this node does not publish");
     }
