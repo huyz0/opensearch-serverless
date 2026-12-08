@@ -281,11 +281,14 @@ fn features_of(set: &[Value]) -> Result<Vec<Feature>, ResolveError> {
                 params
             })
             .unwrap_or_default();
+        let derived =
+            f.get("template_language").and_then(Value::as_str) == Some("derived_expression");
         // ALLOC: one feature, bounded by the stored set.
         features.push(Feature {
             name: name.to_owned(),
             params,
             template,
+            derived,
         });
     }
     Ok(features)

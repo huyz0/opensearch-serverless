@@ -19,6 +19,9 @@ pub struct Feature {
     pub params: Vec<String>,
     /// The template's source: a query object as JSON text, or a string.
     pub template: String,
+    /// Whether the template is a `derived_expression` over the other features
+    /// and the query's params, not a query.
+    pub derived: bool,
 }
 
 /// A model with the feature set it scores.

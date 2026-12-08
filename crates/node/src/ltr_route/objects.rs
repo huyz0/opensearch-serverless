@@ -103,22 +103,58 @@ pub(super) fn features(value: &Value) -> Result<Vec<Value>, Reason> {
                 ));
             }
         };
-        match object.get("template_language").and_then(Value::as_str) {
-            None | Some("mustache") => {}
+        let language = match object.get("template_language").and_then(Value::as_str) {
+            None | Some("mustache") => "mustache",
+            Some("derived_expression") => "derived_expression",
             Some(other) => {
                 return bad(format!(
-                    "feature [{name}] template_language [{other}] is not supported; use mustache"
+                    "feature [{name}] template_language [{other}] is not supported; use mustache or derived_expression"
                 ));
             }
+        };
+        if language == "derived_expression" && !template.is_string() {
+            return bad(format!(
+                "feature [{name}] is a derived_expression and needs a [template] string"
+            ));
         }
         out.push(json!({
             "name": name,
             "params": params,
-            "template_language": "mustache",
+            "template_language": language,
             "template": template,
         }));
     }
+    check_derived(&out)?;
     Ok(out)
+}
+
+/// Checks every derived expression of a set against the set's names and its
+/// own declared params.
+fn check_derived(features: &[Value]) -> Result<(), Reason> {
+    // ALLOC: one name a feature, at most MAX_FEATURES.
+    let names: Vec<&str> = features.iter().filter_map(|f| f["name"].as_str()).collect();
+    for feature in features {
+        if feature["template_language"] != "derived_expression" {
+            continue;
+        }
+        let params: Vec<String> = feature["params"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let template = feature["template"].as_str().unwrap_or_default();
+        oss_reader::ltr::derived::validate(template, &names, &params).map_err(|reason| {
+            // ALLOC: error path; one message.
+            format!(
+                "feature [{}]: {reason}",
+                feature["name"].as_str().unwrap_or_default()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// Reads a standalone feature put, `{"feature":{"name"?,"params"?,"template"..}}`; the

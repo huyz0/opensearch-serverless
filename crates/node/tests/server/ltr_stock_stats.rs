@@ -108,3 +108,35 @@ fn the_opendistro_root_serves_the_store_routes() {
     let stats = call(&r, "GET", "/_opendistro/_ltr/_stats", None);
     assert_eq!(stats.status, 200, "{}", stats.text());
 }
+
+// docs/specs/ltr-stock-parity AC-3
+#[test]
+fn a_derived_expression_feature_is_checked_against_the_set_at_put() {
+    let r = rig(8 << 20);
+    seed(&r);
+    let set = |template: &str, params: &str| {
+        format!(
+            r#"{{"featureset":{{"features":[
+  {{"name":"a","template":{{"match_all":{{}}}}}},
+  {{"name":"d","params":{params},"template_language":"derived_expression","template":"{template}"}}]}}}}"#
+        )
+    };
+    let ok = call(
+        &r,
+        "PUT",
+        "/_ltr/_featureset/dset",
+        Some(&set("a * 2 + w", r#"["w"]"#)),
+    );
+    assert!(ok.status == 200 || ok.status == 201, "{}", ok.text());
+    let got = call(&r, "GET", "/_ltr/_featureset/dset", None).text();
+    assert!(got.contains("derived_expression"), "{got}");
+    for (template, params) in [("a * nope", "[]"), ("a +", "[]"), ("a + w", r#"["w","a"]"#)] {
+        let bad = call(
+            &r,
+            "PUT",
+            "/_ltr/_featureset/dbad",
+            Some(&set(template, params)),
+        );
+        assert_eq!(bad.status, 400, "{template}: {}", bad.text());
+    }
+}

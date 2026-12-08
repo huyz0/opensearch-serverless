@@ -20,25 +20,37 @@ fn features() -> Vec<Feature> {
             name: "animal".into(),
             params: vec![],
             template: ANIMAL.into(),
+            derived: false,
         },
         Feature {
             name: "food".into(),
             params: vec!["w".into()],
             template: FOOD.into(),
+            derived: false,
         },
     ]
 }
 
 impl Models for Fake {
     fn resolve(&self, store: Option<&str>, name: &str) -> Result<Arc<Resolved>, ResolveError> {
-        if store.is_some() || !matches!(name, "lin" | "dump" | "zero") {
+        if store.is_some() || !matches!(name, "lin" | "dump" | "zero" | "derived") {
             return Err(ResolveError::NotFound(format!(
                 "model [{name}] does not exist"
             )));
         }
-        let features = features();
+        let mut features = features();
+        if name == "derived" {
+            features.push(Feature {
+                name: "boosted".into(),
+                params: vec!["w".into()],
+                template: "animal * 2 + w".into(),
+                derived: true,
+            });
+        }
         let names: Vec<String> = features.iter().map(|f| f.name.clone()).collect();
-        let evaluator = if name == "lin" {
+        let evaluator = if name == "derived" {
+            Evaluator::parse("model/linear", r#"{"boosted":1.0}"#, &names)
+        } else if name == "lin" {
             Evaluator::parse("model/linear", r#"{"animal":2.0,"food":1.0}"#, &names)
         } else {
             let fixture: Value = serde_json::from_str(STOCK).expect("recording");
@@ -230,4 +242,21 @@ fn an_sltr_query_anywhere_but_a_rescore_is_refused() {
     );
     assert_eq!(r.status, 400, "{}", r.text());
     assert!(r.text().contains("rescore_query"), "{}", r.text());
+}
+
+// docs/specs/ltr-stock-parity AC-3
+#[test]
+fn a_derived_expression_feature_reads_other_features_and_params() {
+    let inner = r#""rescore_query":{"sltr":{"model":"derived","params":{"w":3}}},"query_weight":0"#;
+    let (status, body) = run(inner, 10);
+    assert_eq!(status, 200, "{body}");
+    for (id, score) in scores(&body) {
+        // animal documents: 5 * 2 + 3; the others: the param alone
+        let want = if matches!(id.as_str(), "1" | "2" | "5") {
+            13.0
+        } else {
+            3.0
+        };
+        assert_eq!(score, want, "{id}: {body}");
+    }
 }

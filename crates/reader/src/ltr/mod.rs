@@ -5,6 +5,7 @@
 //! the model's feature set, in the set's order; `NaN` marks a feature whose
 //! query did not match.
 
+pub mod derived;
 pub(crate) mod json;
 mod linear;
 pub mod models;
