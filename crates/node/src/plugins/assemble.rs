@@ -323,8 +323,10 @@ fn wasm_modules(
 }
 
 /// Where a plugin's `log` lines go: the node's standard error, tagged with the plugin.
+#[cfg(feature = "writer")]
 struct StderrLog;
 
+#[cfg(feature = "writer")]
 impl oss_ext::caller::LogSink for StderrLog {
     fn line(&self, plugin: &str, line: &str) {
         eprintln!("opensearch-serverless node: plugin {plugin}: {line}");
