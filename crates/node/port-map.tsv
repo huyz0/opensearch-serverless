@@ -987,3 +987,5 @@ src/settings/snapshots.rs	new		the snapshot switches, bounds and stock roots as 
 src/boot/persisted_snapshot_tests.rs	new		tests of the snapshot settings read from the register
 src/boot/persisted/moved.rs	new		the table of knobs that moved from the environment to cluster settings
 src/boot/persisted_knob_tests.rs	new		tests that each moved group reads the register and ignores its variables
+src/settings/plugin_bounds.rs	new		plugin host, alerting, extension replay and script cache bounds as cluster settings
+src/boot/persisted_plugin_tests.rs	new		tests that the plugin knobs read the register and ignore their variables

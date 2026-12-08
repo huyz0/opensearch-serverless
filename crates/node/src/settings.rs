@@ -4,6 +4,7 @@
 use oss_types::settings::{Registry, RegistryError, Setting};
 
 #[cfg(feature = "coordinator")]
+pub(crate) mod plugin_bounds;
 pub(crate) mod replicas;
 pub(crate) mod search_admission;
 pub(crate) mod snapshots;
@@ -59,6 +60,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::ad_setting::SETTINGS,
         crate::ism_setting::SETTINGS,
         crate::async_search_setting::SETTINGS,
+        plugin_bounds::SETTINGS,
         crate::plugins_grpc_setting::SETTINGS,
         crate::plugins_native_setting::SETTINGS,
         crate::ml_setting::SETTINGS,
