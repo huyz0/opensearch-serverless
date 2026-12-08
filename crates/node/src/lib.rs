@@ -299,7 +299,6 @@ pub(crate) mod route_util;
 pub mod script_route;
 #[cfg(feature = "reader")]
 pub mod search;
-pub mod search_admission_setting;
 #[cfg(feature = "reader")]
 pub mod search_modules;
 #[cfg(all(feature = "reader", feature = "writer"))]
