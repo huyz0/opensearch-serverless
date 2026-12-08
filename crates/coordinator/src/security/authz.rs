@@ -378,7 +378,7 @@ impl Authz {
     /// permissions' queries, each made by `substitute` (which refuses a
     /// query it cannot make safely). The granting permissions must agree on
     /// the masked fields; their field-level security is the union of what
-    /// each shows ([`fields::union`]), and every index must carry one query,
+    /// each shows (the `fields::union` rule), and every index must carry one query,
     /// one field view and one mask list, since the read carries one.
     /// Permissions with an invalid `fls` or masked entry never count.
     pub fn index_scope<'r>(
