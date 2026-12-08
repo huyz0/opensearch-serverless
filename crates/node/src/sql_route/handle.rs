@@ -174,12 +174,17 @@ impl SqlService {
             drop(bytes);
             return self.ppl_describe(req, resp, &table);
         }
+        let bound = request.as_ref().and_then(super::cursor::Request0::bound);
         let parsed = text.and_then(|text| {
-            if ppl {
+            if ppl && bound.is_some() {
+                Err(Error::unsupported(
+                    "the request body [parameters] is not supported in PPL",
+                ))
+            } else if ppl {
                 oss_query::parse_ppl(&text, &Limits::default())
                     .map(|s| Statement::Select(Box::new(s)))
             } else {
-                oss_query::parse(&text, &Limits::default())
+                oss_query::parse_with(&text, &Limits::default(), bound.as_deref())
             }
         });
         drop(bytes);

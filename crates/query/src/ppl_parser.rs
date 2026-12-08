@@ -21,7 +21,7 @@ pub fn parse_ppl(src: &str, limits: &Limits) -> Result<Select, Error> {
     if src.trim().is_empty() {
         return Err(Error::empty());
     }
-    let tokens = lex(src, limits)?;
+    let tokens = lex(src, limits, None)?;
     let mut p = Parser {
         tokens,
         at: 0,

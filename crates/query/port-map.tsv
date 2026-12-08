@@ -33,3 +33,5 @@ tests/sql_window.rs	new		SQL window functions
 src/parser_window.rs	new		SQL window function parsing
 src/parser_join.rs	new		a SQL JOIN parsed to the PPL join plan
 tests/sql_multi.rs	new		SQL FROM with several tables: order, alias refusal, bound
+tests/sql_params.rs	new		SQL request parameters bound to ? placeholders
+src/bound.rs	new		the typed values a SQL request binds to its ? placeholders (docs/specs/sql-parameters)
