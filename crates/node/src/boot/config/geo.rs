@@ -3,9 +3,9 @@
 /// What the geospatial features are switched and bounded by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Geo {
-    /// `OSS_GEOSPATIAL_FIELDS`: accept `geo_point` in a created index's mapping.
+    /// `serverless.geospatial.index_fields` (was `OSS_GEOSPATIAL_FIELDS`): accept `geo_point` in a created index's mapping.
     pub fields: bool,
-    /// `OSS_GEOSPATIAL_MAX_BUCKETS`: the most `ip2geo` buckets a write request reads.
+    /// `serverless.geospatial.max_buckets_per_request` (was `OSS_GEOSPATIAL_MAX_BUCKETS`): the most `ip2geo` buckets a write request reads.
     pub max_buckets: usize,
 }
 
