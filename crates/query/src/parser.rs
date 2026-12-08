@@ -1,6 +1,7 @@
 //! A recursive-descent parser for the statements of slice 1.
 
 use crate::ast::{Dialect, Item, Order, Select, Statement};
+use crate::bound::Bound;
 use crate::lexer::{Kind, Token, lex};
 use crate::{Error, Limits};
 
@@ -31,6 +32,19 @@ pub(crate) const STOP: [&str; 14] = [
 ///
 /// A bound passed, a syntax error, or a construct the planner cannot push.
 pub fn parse(sql: &str, limits: &Limits) -> Result<Statement, Error> {
+    parse_with(sql, limits, None)
+}
+
+/// Parses one statement whose `?` placeholders take `params` in order.
+///
+/// # Errors
+///
+/// As [`parse`], and more placeholders than `params`.
+pub fn parse_with(
+    sql: &str,
+    limits: &Limits,
+    params: Option<&[Bound]>,
+) -> Result<Statement, Error> {
     let first = sql.split_whitespace().next().map(str::to_ascii_lowercase);
     match first.as_deref() {
         None => return Err(Error::empty()),
@@ -40,7 +54,7 @@ pub fn parse(sql: &str, limits: &Limits) -> Result<Statement, Error> {
         }
         Some(_) => {}
     }
-    let tokens = lex(sql, limits)?;
+    let tokens = lex(sql, limits, params)?;
     let mut p = Parser {
         tokens,
         at: 0,

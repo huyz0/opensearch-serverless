@@ -179,6 +179,20 @@ fn judge(
     if let Err(e) = manifest.for_tier(tier) {
         return refuse(format!("manifest: {}: {}", e.key(), e.reason()));
     }
+    // A reserved point has no dispatcher: a plugin that names one would
+    // validate and then never be called, so it is refused at load.
+    if let Some(p) = manifest.points().iter().find(|p| {
+        oss_ext::point(p.name())
+            .is_some_and(|s| s.activation() == oss_ext::PointActivation::Reserved)
+    }) {
+        return refuse(format!(
+            "point `{}` is reserved: the node has no dispatcher for it yet",
+            p.name()
+        ));
+    }
+    if manifest.capabilities().contains(&Capability::Metrics) {
+        return refuse("capability `metrics` is not implemented yet");
+    }
     for c in manifest.capabilities() {
         if !entry.grants.contains(c) {
             return refuse(format!("asks for {c} which the policy does not grant"));

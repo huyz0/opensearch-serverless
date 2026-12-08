@@ -7,6 +7,7 @@
 
 mod aggregate;
 mod ast;
+mod bound;
 mod dates;
 mod dedup;
 mod error;
@@ -26,6 +27,7 @@ mod parser_join;
 mod parser_pred;
 mod parser_window;
 mod plan;
+mod plan_filter;
 mod plan_query;
 mod ppl_describe;
 mod ppl_grok;
@@ -37,11 +39,12 @@ mod result;
 mod window;
 
 pub use ast::{Agg, CmpOp, Dialect, Having, Item, Lit, Order, Pred, Relevance, Select, Statement};
+pub use bound::Bound;
 pub use error::Error;
 pub use join::{JoinPlan, plan_join};
 pub use mapping::{Field, Mapping};
 pub use meta::{describe, describe_many, like, prefix_of, show_tables};
-pub use parser::parse;
+pub use parser::{parse, parse_with};
 pub use plan::{Column, Plan, plan};
 pub use ppl_describe::{ppl_describe, ppl_describe_target};
 pub use ppl_parser::parse_ppl;

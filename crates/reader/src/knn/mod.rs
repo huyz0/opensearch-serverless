@@ -29,6 +29,7 @@ pub(crate) use effort::reserved as effort_bytes;
 pub use effort::{SearchEffort, index_effort, needs_index_effort};
 mod model;
 pub mod models;
+mod native_params;
 mod nested;
 mod radial;
 pub(crate) use radial::radial;
@@ -223,7 +224,7 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
         None => (field, None),
     };
     exact::check_storage(knn, field)?;
-    traversal::check_extended(knn, scope, cx, field.engine)?;
+    traversal::check_extended(knn, scope, cx, field)?;
     let dimension = field.dimension;
     // A binary field's dimension counts bits; each component of its vectors is eight.
     let width = if field.binary { 8 } else { 1 };
@@ -257,6 +258,9 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
     if let Some(method) = &knn.method_parameters {
         match nlist {
             Some(nlist) => check_model_method(method, nlist, mode_name(&knn.mode))?,
+            None if field.engine == Engine::Extended => {
+                native_params::check(knn, method, field)?;
+            }
             None => check_method(knn, method, field.engine)?,
         }
     }
@@ -419,7 +423,8 @@ fn run_with_index_effort(
         }
         let scope = results.scopes.get(&addr).map(String::as_str);
         let field = check(knn, cx, scope)?;
-        let candidates = effort::candidates(knn, k, field, index_effort);
+        let candidates =
+            native_params::beam(knn, field, effort::candidates(knn, k, field, index_effort));
         stats::record(knn.mode, knn.filter.is_some());
         let target = byte::target_of(knn, cx);
         // A nested field inside the `nested` query that parents it ranks the
@@ -449,13 +454,8 @@ fn run_with_index_effort(
                     None => None,
                 };
                 // A model field's `nprobes`; 0 lets each segment probe what it calibrated.
-                let nprobes = knn
-                    .method_parameters
-                    .as_ref()
-                    .and_then(|m| m.nprobes)
-                    .and_then(|n| usize::try_from(n).ok())
-                    .filter(|_| cx.mapping.model_of(&knn.field).is_some())
-                    .unwrap_or(0);
+                let nprobes =
+                    native_params::nprobes(knn, field, cx.mapping.model_of(&knn.field).is_some());
                 knn_top_hits_with(
                     segments,
                     &knn.field,

@@ -28,7 +28,9 @@ A manifest names each point it serves with the version the host serves. A call c
 
 For a `registry` point, the host calls the plugin when its route, subscription, job or provider is
 configured and triggered. `pinned_wasm` requires an index pin and uses the analyzer module path.
-`reserved` entries pass manifest validation for the listed tiers but have no dispatcher.
+`reserved` entries pass manifest validation for the listed tiers but have no dispatcher, so a plugin
+that names one is refused at load (ADR 0197). `rescore` and a manifest `mappings` key are not points yet;
+they wait for a plugin that needs them.
 `ingest` requires a named consumer before activation and will operate on document batches of up to
 1,000 documents and 4 MiB, with a result for each document. A gRPC process that needs a schedule
 runs its own and calls the node's public API.
@@ -36,8 +38,9 @@ runs its own and calls the node's public API.
 For each ready policy plugin, `GET /_plugins/_serverless/plugins` reports its declared `points`
 with their version and activation, and its granted `capabilities` with an `implemented` boolean.
 The boolean reports whether the host implements the grant for that plugin's tier. Per-call
-authorization and budgets still apply. The production host reports `identity`, host-call `log`
-and host-call `metrics` as unavailable. WASM's `oss.log` import is separate.
+authorization and budgets still apply. The production host implements `identity` (the tenant the call serves) and `log` (one clean line of at
+most 1,024 bytes, at most 20 a second for a plugin). `metrics` has no host call: a manifest asking for it
+is refused at load until a plugin needs it. WASM's `oss.log` import is separate.
 
 ## Status codes
 

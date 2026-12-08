@@ -94,7 +94,7 @@ fn explicit_native_methods_select_their_codec_after_mapping_round_trip() {
         ("ivf", KnnVectorsFormat::ivf(128, 0).unwrap()),
         (
             "disk_hnsw",
-            KnnVectorsFormat::hnsw_disk(0, 16, 100).unwrap(),
+            KnnVectorsFormat::hnsw_disk(2, 16, 100).unwrap(),
         ),
     ] {
         let text = format!(
@@ -119,6 +119,52 @@ fn explicit_native_methods_select_their_codec_after_mapping_round_trip() {
             .unwrap();
         assert_eq!(numbers.formats, [format]);
         assert!(numbers.graphs.is_empty());
+    }
+}
+
+/// docs/specs/native-ann AC-12: the disk HNSW code quantizer is `nibble`
+/// unless the mapping says `bbq`; the choice survives the mapping's echo.
+#[test]
+fn disk_hnsw_quantizer_is_a_mapping_parameter() {
+    for (params, wire) in [
+        ("", 2),
+        (r#","parameters":{"quantizer":"nibble"}"#, 2),
+        (r#","parameters":{"quantizer":"bbq"}"#, 0),
+    ] {
+        let text = format!(
+            r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":2,"method":{{"name":"disk_hnsw","engine":"extended"{params}}}}}}}}}"#
+        );
+        let mapping = Mapping::parse_with(text.as_bytes(), ON).unwrap();
+        let echoed = mapping.to_json();
+        let mapping = Mapping::parse_with(echoed.as_bytes(), ON).unwrap();
+        let source = br#"{"v":[1,2]}"#;
+        let parsed = document::parse(&mapping, "1", source).unwrap();
+        let meta = Meta {
+            id: "1",
+            seq_no: 0,
+            primary_term: 1,
+            version: 1,
+            source,
+        };
+        let mut numbers = Numbers::default();
+        Indexer::new()
+            .document_with_vectors(&mut numbers, &mapping, &parsed, &meta, None)
+            .unwrap();
+        assert_eq!(
+            numbers.formats,
+            [KnnVectorsFormat::hnsw_disk(wire, 16, 100).unwrap()]
+        );
+    }
+    for extra in [
+        r#"{"name":"disk_hnsw","engine":"extended","parameters":{"quantizer":"int7"}}"#,
+        r#"{"name":"disk_hnsw","engine":"extended","parameters":{"quantizer":2}}"#,
+        r#"{"name":"disk_hnsw","engine":"extended","parameters":{"quantizer":"bbq","m":8}}"#,
+        r#"{"name":"ivf","engine":"extended","parameters":{"quantizer":"bbq"}}"#,
+    ] {
+        let text = format!(
+            r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":2,"method":{extra}}}}}}}"#
+        );
+        assert!(Mapping::parse_with(text.as_bytes(), ON).is_err(), "{text}");
     }
 }
 

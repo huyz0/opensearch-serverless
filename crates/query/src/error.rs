@@ -129,6 +129,43 @@ impl Error {
         }
     }
 
+    /// A `parameters` entry the plugin cannot read.
+    #[must_use]
+    pub fn bad_payload() -> Self {
+        Self {
+            status: 400,
+            kind: "IllegalArgumentException",
+            reason: "Invalid SQL query".into(),
+            details: "Failed to parse request payload".to_owned(),
+        }
+    }
+
+    /// A `parameters` entry of a type the plugin has no binding for.
+    #[must_use]
+    pub fn parameter_type(name: &str) -> Self {
+        Self {
+            status: 400,
+            kind: "IllegalArgumentException",
+            reason: "Invalid SQL query".into(),
+            // ALLOC: one message, bounded by the request body.
+            details: format!("Unsupported parameter type {name}"),
+        }
+    }
+
+    /// More `?` placeholders than `parameters` entries (the plugin answers this as a 500).
+    #[must_use]
+    pub fn placeholders(given: usize) -> Self {
+        Self {
+            status: 500,
+            kind: "IllegalStateException",
+            reason: "There was internal problem at backend".into(),
+            // ALLOC: one message of fixed size.
+            details: format!(
+                "Placeholder count is greater than parameter number {given} . Cannot convert PreparedStatement to sql query"
+            ),
+        }
+    }
+
     /// A statement that is not a `SELECT`, `SHOW` or `DESCRIBE`.
     #[must_use]
     pub fn not_a_query(sql: &str) -> Self {
