@@ -4,11 +4,11 @@
 //! The Java's `LeaseWriter` over `BlobLeaseMembership.renew`: the lease as
 //! this node last described itself, its `node_log` replaced by the epochs.
 
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_cluster::Membership;
-use oss_format::{NodeLease, NodeLogEpoch};
+use oss_format::{CopiesShort, NodeLease, NodeLogEpoch};
 use oss_writer::log::{LeaseWrite, Refusal};
 
 /// What the node holds and may hold, as its lease reports it to peers.
@@ -16,6 +16,7 @@ use oss_writer::log::{LeaseWrite, Refusal};
 pub struct LoadReport {
     held: AtomicI32,
     cap: AtomicI32,
+    copies: CopiesReport,
 }
 
 impl Default for LoadReport {
@@ -24,6 +25,7 @@ impl Default for LoadReport {
         Self {
             held: AtomicI32::new(-1),
             cap: AtomicI32::new(-1),
+            copies: CopiesReport::default(),
         }
     }
 }
@@ -37,10 +39,65 @@ impl LoadReport {
             .store(i32::try_from(cap).unwrap_or(i32::MAX), Ordering::Relaxed);
     }
 
-    /// Puts the load in `lease`.
+    /// The shards held back short of copies the lease reports.
+    pub fn copies(&self) -> &CopiesReport {
+        &self.copies
+    }
+
+    /// Puts the load, and the shards short of copies, in `lease`.
     pub fn stamp(&self, lease: &mut NodeLease) {
         lease.held = self.held.load(Ordering::Relaxed);
         lease.cap = self.cap.load(Ordering::Relaxed);
+        self.copies.stamp(lease);
+    }
+}
+
+/// The shards held back short of copies, as the lease reports them
+/// (docs/specs/ebs-settings): set before each renewal, `None` when none.
+#[derive(Debug, Default)]
+pub struct CopiesReport {
+    short: Mutex<Option<CopiesShort>>,
+    /// Whether the last lease that had shards short had to leave them out.
+    cut: AtomicBool,
+}
+
+impl CopiesReport {
+    /// Records what the next lease says.
+    pub fn set(&self, short: Option<CopiesShort>) {
+        *self.short.lock().unwrap_or_else(PoisonError::into_inner) = short.filter(|s| s.shards > 0);
+    }
+
+    /// Puts the report in `lease`.
+    pub fn stamp(&self, lease: &mut NodeLease) {
+        // ALLOC: at most MAX_SHORT_UUIDS uuids, once a lease write.
+        lease
+            .copies_short
+            .clone_from(&self.short.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// Says once, when `lease` names shards short but its bound leaves the
+    /// field out (health then reads green), and again after it next fits.
+    /// Returns whether the field was left out.
+    pub fn check_fits(&self, lease: &NodeLease) -> bool {
+        if lease.copies_short.is_none() {
+            return false;
+        }
+        let mut buf = [0u8; oss_format::MAX_LEASE_BYTES];
+        let cut = lease.write(&mut buf).is_ok_and(|n| {
+            let tail: &[u8] = b"\"copies_short\":";
+            !buf.get(..n)
+                .unwrap_or_default()
+                .windows(tail.len())
+                .any(|w| w == tail)
+        });
+        if cut && !self.cut.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "the lease has no room to say its shards short of copies: health reads green while they are"
+            );
+        } else if !cut {
+            self.cut.store(false, Ordering::Relaxed);
+        }
+        cut
     }
 }
 
@@ -93,6 +150,9 @@ impl LeaseWrite for MembershipLeaseWrite {
         if let Some(readiness) = &self.readiness {
             readiness.stamp(&mut written);
         }
+        if let Some(load) = &self.load {
+            load.copies().check_fits(&written);
+        }
         self.membership
             .renew(&written)
             .map(|_| ())
@@ -117,5 +177,43 @@ mod tests {
         load.set(3, 0);
         load.stamp(&mut lease);
         assert_eq!((lease.held, lease.cap), (3, 0));
+    }
+
+    // docs/specs/ebs-settings AC-12
+    #[test]
+    fn the_copies_a_lease_reports_are_what_was_last_set() {
+        let copies = CopiesReport::default();
+        let mut lease = NodeLease::new("n", "e", "a", 0);
+        copies.stamp(&mut lease);
+        assert_eq!(lease.copies_short, None);
+        let two = CopiesShort {
+            shards: 2,
+            uuids: vec!["u".to_owned()],
+        };
+        copies.set(Some(two.clone()));
+        copies.stamp(&mut lease);
+        assert_eq!(lease.copies_short, Some(two));
+        copies.set(Some(CopiesShort {
+            shards: 0,
+            uuids: Vec::new(),
+        }));
+        copies.stamp(&mut lease);
+        assert_eq!(lease.copies_short, None, "none short is none");
+    }
+
+    // docs/specs/ebs-settings AC-12
+    #[test]
+    fn a_lease_too_full_for_the_field_is_noticed() {
+        let copies = CopiesReport::default();
+        let mut lease = NodeLease::new("n", "e", "a", 0);
+        assert!(!copies.check_fits(&lease), "nothing short");
+        lease.copies_short = Some(CopiesShort {
+            shards: 1,
+            uuids: Vec::new(),
+        });
+        assert!(!copies.check_fits(&lease), "fits");
+        lease.address = "x".repeat(oss_format::MAX_LEASE_BYTES - 100);
+        assert!(copies.check_fits(&lease), "left out");
+        assert!(copies.check_fits(&lease), "still left out");
     }
 }

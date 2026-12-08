@@ -13,12 +13,19 @@
 //! Where the Java coerces a JSON type it never writes there (a number as
 //! text, `null` as absent), or keeps the last of a repeated field, this
 //! refuses: such a lease came from no shell node (`fixtures/node-leases/strict.txt`).
+//!
+//! `copies_short` is the Rust writer's own field, which the Java skips: see
+//! the `copies` module.
 
 use std::cmp::Ordering;
 
 use crate::error::FormatError;
 use crate::json::out::Out;
 use crate::json::{Reader, Token};
+
+mod copies;
+
+pub use copies::{CopiesShort, MAX_SHORT_UUIDS};
 
 const WHAT: &str = "node lease";
 
@@ -77,6 +84,9 @@ pub struct NodeLease {
     ramp_permille: Option<i32>,
     /// The write-log epochs a successor must fence and replay, oldest first.
     pub node_log: Vec<NodeLogEpoch>,
+    /// The shards this writer holds back short of copies; `None` when none
+    /// (a `shards` of 0 is written as none).
+    pub copies_short: Option<CopiesShort>,
 }
 
 /// The Java's `String.compareTo`: by UTF-16 code unit, which differs from
@@ -114,6 +124,7 @@ impl NodeLease {
             ramp_permille: None,
             // ALLOC: none until epochs are set.
             node_log: Vec::new(),
+            copies_short: None,
         }
     }
 
@@ -171,8 +182,20 @@ impl NodeLease {
     /// # Errors
     ///
     /// [`FormatError::TooLarge`] when the lease is longer than `buf` or than
-    /// [`MAX_LEASE_BYTES`]: `actual` is the length it needs.
+    /// [`MAX_LEASE_BYTES`] even without `copies_short`: `actual` is the
+    /// length it needs. A `copies_short` that does not fit is cut: its
+    /// uuids, then the whole field.
     pub fn write(&self, buf: &mut [u8]) -> Result<usize, FormatError> {
+        copies::fit(self.copies_short.as_ref(), |short| {
+            self.write_with(buf, short)
+        })
+    }
+
+    fn write_with(
+        &self,
+        buf: &mut [u8],
+        short: Option<(u32, &[String])>,
+    ) -> Result<usize, FormatError> {
         let cap = buf.len().min(MAX_LEASE_BYTES);
         let mut out = Out::new(buf.get_mut(..cap).unwrap_or_default());
         out.start_object();
@@ -224,6 +247,9 @@ impl NodeLease {
             }
             out.end_array();
         }
+        if let Some((shards, uuids)) = short {
+            copies::write(&mut out, shards, uuids);
+        }
         out.end_object();
         out.finish(WHAT)
     }
@@ -258,7 +284,7 @@ impl NodeLease {
 
 /// The fields read so far, each at most once.
 struct Fields {
-    seen: u16,
+    seen: u32,
     node_id: Option<String>,
     ephemeral_id: Option<String>,
     address: Option<String>,
@@ -272,9 +298,10 @@ struct Fields {
     search_since: Option<i64>,
     ramp: Option<i64>,
     node_log: Vec<NodeLogEpoch>,
+    copies_short: Option<CopiesShort>,
 }
 
-const FIELDS: [&str; 16] = [
+const FIELDS: [&str; 17] = [
     "node_id",
     "ephemeral_id",
     "address",
@@ -291,6 +318,7 @@ const FIELDS: [&str; 16] = [
     "node_log",
     "search_since",
     "ramp_permille",
+    "copies_short",
 ];
 
 impl Fields {
@@ -313,6 +341,7 @@ impl Fields {
             ramp: None,
             // ALLOC: none until epochs are read.
             node_log: Vec::new(),
+            copies_short: None,
         }
     }
 
@@ -320,7 +349,7 @@ impl Fields {
         let Some(at) = FIELDS.iter().position(|f| *f == field) else {
             return json.skip_value();
         };
-        let bit = 1u16 << at;
+        let bit = 1u32 << at;
         if self.seen & bit != 0 {
             return Err(json.error("a lease field is repeated"));
         }
@@ -349,7 +378,8 @@ impl Fields {
             12 => self.zone = Some(text(json)?),
             13 => self.node_log = epochs(json)?,
             14 => self.search_since = Some(int(json)?),
-            _ => self.ramp = Some(int(json)?),
+            15 => self.ramp = Some(int(json)?),
+            _ => self.copies_short = copies::read(json)?,
         }
         Ok(())
     }
@@ -379,6 +409,7 @@ impl Fields {
             search_since: self.search_since,
             ramp_permille: None,
             node_log: self.node_log,
+            copies_short: self.copies_short,
         };
         lease.set_ramp_permille(
             self.ramp

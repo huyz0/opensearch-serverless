@@ -290,6 +290,8 @@ impl FleetTick {
     pub(super) fn renewing(&self) {
         let stats = self.role.shard_cap_stats();
         self.load.set(stats.held, stats.max);
+        let short = self.role.copy_gates().and_then(|g| g.lease_short());
+        self.load.copies().set(short);
         if let Some(feed) = &self.ramp {
             feed.renewing();
         }

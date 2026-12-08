@@ -151,7 +151,9 @@ pub use monitor_index::{
     MAX_MONITOR_BYTES, MAX_MONITOR_ID_BYTES, MAX_MONITOR_INDEX_BYTES, MAX_MONITORS,
     MAX_SCHEDULE_BYTES, MonitorEntry, MonitorIndex, monitor_content_key, monitor_index_key,
 };
-pub use node_lease::{MAX_LEASE_BYTES, NodeLease, NodeLogEpoch, java_order};
+pub use node_lease::{
+    CopiesShort, MAX_LEASE_BYTES, MAX_SHORT_UUIDS, NodeLease, NodeLogEpoch, java_order,
+};
 pub use node_log::{
     EncodedNodeLog, NodeLogEntry, NodeLogFence, NodeLogHeader, OrdinalRange, ShardBatch, ShardKey,
     Slice, SliceRecords, slice_records, trim_below, with_ordinal,

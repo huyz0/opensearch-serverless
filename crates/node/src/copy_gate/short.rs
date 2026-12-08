@@ -84,6 +84,22 @@ impl CopyGates {
         found
     }
 
+    /// What the lease says of the shards short now: `None` when none; the
+    /// uuids only when every one fits (none when more indices, or a full
+    /// set, leave some unnamed).
+    #[must_use]
+    pub fn lease_short(&self) -> Option<oss_format::CopiesShort> {
+        let now = self.short_now(0, oss_format::MAX_SHORT_UUIDS.saturating_add(1));
+        if now.shards == 0 {
+            return None;
+        }
+        let named = !now.capped && now.uuids.len() <= oss_format::MAX_SHORT_UUIDS;
+        Some(oss_format::CopiesShort {
+            shards: u32::try_from(now.shards).unwrap_or(u32::MAX),
+            uuids: if named { now.uuids } else { Vec::new() },
+        })
+    }
+
     /// Lets shard `shard` of index `uuid` go: it is no longer shown short.
     pub fn forget_short(&self, uuid: &str, shard: u32) {
         let mut set = self

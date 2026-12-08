@@ -125,3 +125,51 @@ fn the_short_set_is_bounded() {
     assert_eq!(names.shards, MAX_SHORT - 1);
     assert!(names.uuids.contains(&"u2".to_owned()), "made room");
 }
+
+// docs/specs/ebs-settings AC-12
+#[test]
+fn the_lease_names_every_short_index_or_none() {
+    let link = refusing();
+    let (gates, _) = gates(fleet(), &link, Mode::Enforce);
+    assert_eq!(gates.lease_short(), None);
+    let uuids: Vec<String> = (0..oss_format::MAX_SHORT_UUIDS)
+        .map(|i| format!("u{i}"))
+        .collect();
+    for uuid in &uuids {
+        gates
+            .for_shard("logs", uuid, 0)
+            .note_round(Mode::Enforce, true);
+        gates
+            .for_shard("logs", uuid, 1)
+            .note_round(Mode::Enforce, true);
+    }
+    let all = gates.lease_short().expect("short");
+    assert_eq!((all.shards, all.uuids), (16, uuids));
+    gates
+        .for_shard("other", "v", 0)
+        .note_round(Mode::Enforce, true);
+    let past = gates.lease_short().expect("short");
+    assert_eq!(
+        (past.shards, past.uuids.len()),
+        (17, 0),
+        "one more than fits"
+    );
+    let mut config = gates.config();
+    config.mode = Mode::Observe;
+    gates.set_config(config);
+    assert_eq!(gates.lease_short(), None, "only enforce");
+}
+
+// docs/specs/ebs-settings AC-12
+#[test]
+fn a_full_set_names_no_index_in_the_lease() {
+    let link = refusing();
+    let (gates, _) = gates(fleet(), &link, Mode::Enforce);
+    for shard in 0..u32::try_from(MAX_SHORT + 1).expect("small") {
+        gates
+            .for_shard("logs", "u1", shard)
+            .note_round(Mode::Enforce, true);
+    }
+    let full = gates.lease_short().expect("short");
+    assert_eq!((full.shards, full.uuids.len()), (4096, 0));
+}

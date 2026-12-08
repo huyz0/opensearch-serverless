@@ -98,12 +98,28 @@ fn a_running_writer_follows_the_copy_settings_of_the_cluster_register() {
         "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
         "OSS_REFRESH_VISIBILITY" => Some("owner".to_owned()),
         "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("100".to_owned()),
+        "OSS_LEASE_TTL_MS" => Some("3000".to_owned()),
         _ => None,
     };
     let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
     let node = start(&config).expect("starts");
     let addr = node.addr();
     assert_eq!(support::request(addr, "PUT", "/logs", None).status, 200);
+    // docs/specs/ebs-settings AC-12: what the node's own lease says.
+    let store = oss_blob::FsStore::new(dir.path()).expect("store");
+    let key = oss_format::lease_key("", "n1").expect("key");
+    let lease_short = || {
+        use oss_blob::BlobStore;
+        let mut buf = vec![0u8; oss_format::MAX_LEASE_BYTES];
+        let read = store
+            .read_register(&key, &mut buf)
+            .expect("read")
+            .expect("lease");
+        oss_format::NodeLease::parse(&buf[..read.len])
+            .expect("parses")
+            .copies_short
+    };
+    assert_eq!(lease_short(), None, "nothing short yet");
     // Two copies and no holder: the shard is not taken.
     let put = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
     assert!(put.text().contains("too few holders"), "{}", put.text());
@@ -115,14 +131,6 @@ fn a_running_writer_follows_the_copy_settings_of_the_cluster_register() {
         short.contains(r#""short_shards":1,"short_shards_capped":false,"short_names":["logs[0]"]"#),
         "{short}"
     );
-    // One copy, set in the register, is followed without a restart; the
-    // mode stays enforce.
-    let set_min = |n: &str| {
-        let body = format!(r#"{{"persistent":{{"serverless.copies.min":"{n}"}}}}"#);
-        let reply = support::request(addr, "PUT", "/_cluster/settings", Some(body.as_bytes()));
-        assert_eq!(reply.status, 200, "{}", reply.text());
-    };
-    set_min("1");
     let until = |what: &dyn Fn() -> bool| {
         let end = std::time::Instant::now()
             .checked_add(std::time::Duration::from_secs(20))
@@ -132,6 +140,27 @@ fn a_running_writer_follows_the_copy_settings_of_the_cluster_register() {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     };
+    let uuid = {
+        let got = support::request(addr, "GET", "/logs/_settings", None).text();
+        let at = got.find(r#""uuid":""#).expect("uuid") + 8;
+        got[at..].split('"').next().expect("closed").to_owned()
+    };
+    // The next renewal names the short shard and its index.
+    until(&|| {
+        lease_short()
+            == Some(oss_format::CopiesShort {
+                shards: 1,
+                uuids: vec![uuid.clone()],
+            })
+    });
+    // One copy, set in the register, is followed without a restart; the
+    // mode stays enforce.
+    let set_min = |n: &str| {
+        let body = format!(r#"{{"persistent":{{"serverless.copies.min":"{n}"}}}}"#);
+        let reply = support::request(addr, "PUT", "/_cluster/settings", Some(body.as_bytes()));
+        assert_eq!(reply.status, 200, "{}", reply.text());
+    };
+    set_min("1");
     let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;
     until(&|| {
         let put = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
@@ -140,6 +169,7 @@ fn a_running_writer_follows_the_copy_settings_of_the_cluster_register() {
     });
     let none = stats();
     assert!(none.contains(r#""short_shards":0,"#), "{none}");
+    until(&|| lease_short().is_none());
     // Two again: still enforcing, a new write is not published.
     set_min("2");
     std::thread::sleep(std::time::Duration::from_millis(500));
