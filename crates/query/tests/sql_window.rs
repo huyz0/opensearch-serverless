@@ -189,3 +189,26 @@ fn a_result_past_the_cap_is_refused_and_a_table_alias_is_dropped() {
         json!({"city": {"order": "asc", "missing": "_first"}})
     );
 }
+
+// docs/specs/sql-window AC-2
+#[test]
+fn column_types_are_as_recorded() {
+    let ty = |f: &str| {
+        let sql = format!("select {f} over (partition by city order by age) from t");
+        let sql = if f.contains("rank") || f.contains("row") {
+            sql
+        } else {
+            sql.replace(" order by age", "")
+        };
+        planned(&sql, 200).unwrap().columns()[0]
+            .sql_type()
+            .to_owned()
+    };
+    assert_eq!(ty("rank()"), "integer");
+    assert_eq!(ty("count(age)"), "long");
+    assert_eq!(ty("count(*)"), "long");
+    assert_eq!(ty("sum(age)"), "integer");
+    assert_eq!(ty("avg(age)"), "double");
+    assert_eq!(ty("min(age)"), "integer");
+    assert_eq!(ty("max(age)"), "integer");
+}

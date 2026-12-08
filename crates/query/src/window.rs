@@ -238,7 +238,8 @@ pub(crate) fn column_type(w: &Window, mapping: &crate::mapping::Mapping) -> Resu
     }
     Ok(match w.func.as_str() {
         "count" => "long".to_owned(),
-        "sum" if whole && !w.sql => "long".to_owned(),
+        "sum" if whole && w.sql => ty,
+        "sum" if whole => "long".to_owned(),
         "sum" | "avg" | "sma" => "double".to_owned(),
         _ => ty,
     })
