@@ -109,6 +109,95 @@ fn create(node: &Node, name: &str, engine: &str, method: &str) {
     call(node, "PUT", &format!("/{name}"), Some(&mapping.to_string()));
 }
 
+fn create_in_space(node: &Node, name: &str, engine: &str, method: &str, space: &str) {
+    let mapping = json!({
+        "settings": {"index.knn": true, "number_of_replicas": 0, "refresh_interval": "-1"},
+        "mappings": {"properties": {"v": {
+            "type": "knn_vector",
+            "dimension": DIM,
+            "method": {"engine": engine, "name": method, "space_type": space}
+        }}}
+    });
+    call(node, "PUT", &format!("/{name}"), Some(&mapping.to_string()));
+}
+
+fn load(node: &Node, name: &str, docs: usize) {
+    let mut body = String::new();
+    for id in 0..docs {
+        body.push_str(&json!({"index": {"_index": name, "_id": id.to_string()}}).to_string());
+        body.push('\n');
+        body.push_str(&json!({"v": vector(id)}).to_string());
+        body.push('\n');
+    }
+    let reply = support::request(
+        node.addr(),
+        "POST",
+        "/_bulk?refresh=true",
+        Some(body.as_bytes()),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert!(
+        reply.text().contains("\"errors\":false"),
+        "{}",
+        reply.text()
+    );
+}
+
+fn top(node: &Node, name: &str, k: usize) -> Vec<(String, f64)> {
+    let query = json!({"size": k, "query": {"knn": {"v": {"vector": vector(7), "k": k}}}});
+    let reply = call(
+        node,
+        "POST",
+        &format!("/{name}/_search"),
+        Some(&query.to_string()),
+    );
+    reply["hits"]["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            (
+                h["_id"].as_str().unwrap().to_owned(),
+                h["_score"].as_f64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn native_ann_cosine_and_inner_product_rank_and_score_like_lucene_hnsw() {
+    let server = S3Server::start(
+        Arc::new(Emulator::new(1 << 24, 19)),
+        "ann",
+        "us-east-1",
+        Credentials::new("access", "secret"),
+    )
+    .unwrap();
+    let tier = oss_testkit::TempDir::new("boot-native-ann-spaces");
+    let node = boot_with_staging(&server, Some(&tier.path().display().to_string()));
+    publish_directly(&node);
+    for space in ["cosinesimil", "innerproduct"] {
+        create_in_space(&node, &format!("plain-{space}"), "lucene", "hnsw", space);
+        load(&node, &format!("plain-{space}"), 60);
+        let expected = top(&node, &format!("plain-{space}"), 5);
+        assert_eq!(expected.len(), 5);
+        for method in ["ivf", "disk_hnsw"] {
+            if method == "disk_hnsw" && !cfg!(unix) {
+                continue;
+            }
+            let name = format!("{method}-{space}");
+            create_in_space(&node, &name, "extended", method, space);
+            load(&node, &name, 60);
+            let got = top(&node, &name, 5);
+            let ids = |hits: &[(String, f64)]| hits.iter().map(|h| h.0.clone()).collect::<Vec<_>>();
+            assert_eq!(ids(&got), ids(&expected), "{name}");
+            for (a, b) in got.iter().zip(&expected) {
+                assert!((a.1 - b.1).abs() < 1e-4, "{name}: {a:?} vs {b:?}");
+            }
+        }
+    }
+}
+
 fn publish_directly(node: &Node) {
     call(
         node,
