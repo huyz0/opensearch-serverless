@@ -73,6 +73,7 @@ impl Indexer {
             m: 0,
             beam_width: 0,
             byte: false,
+            quantizer: 0,
             native: None,
             model: Some(ModelSpec {
                 quantizer,
