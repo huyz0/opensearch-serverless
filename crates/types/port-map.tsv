@@ -8,3 +8,4 @@ src/settings/live.rs	new		the node's current register settings, swapped whole wh
 src/stored_scripts.rs	new		the resolver trait a node installs for a script named by id, shared by reader and writer
 src/mask.rs	new		the grammar of one masked_fields entry, shared by the node and the reader
 src/fields.rs	new		field-name pattern matching shared by the node and the reader's security checks
+src/provider.rs	new		a seam: a trait chosen by name from built-in providers (ADR 0197)
