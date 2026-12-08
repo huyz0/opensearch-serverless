@@ -5,11 +5,14 @@ use std::sync::{Arc, Mutex};
 
 use oss_blob::{BlobError, BlobResult, ListPage, MemState, RegisterRead, StateStore, SwapOutcome};
 
+/// A deleted key, and the registers written right after its delete.
+pub type AfterDelete = (String, Vec<(String, Vec<u8>)>);
+
 /// `MemState` counting reads, swaps, deletes and listings, with faults
 /// armed one at a time: lose the answer of the next swap after applying
 /// it, fail the next swap before applying it, answer every swap with a
 /// conflict or one error, fail reads, rewrite one register right after it
-/// is read, with its own value or another,, and hold small values only.
+/// is read, with its own value or another, and hold small values only.
 pub struct Counted {
     pub inner: MemState,
     pub reads: AtomicUsize,
@@ -24,6 +27,8 @@ pub struct Counted {
     /// A key, and the value to write there right after it is next read
     /// (`None` for the value read).
     pub rewrite_after_read: Mutex<Option<(String, Option<Vec<u8>>)>>,
+    /// A key, and the registers to write right after it is deleted.
+    pub after_delete: Mutex<Option<AfterDelete>>,
     pub max_value: usize,
 }
 
@@ -45,6 +50,7 @@ impl Counted {
             swap_error: Mutex::new(None),
             read_error: Mutex::new(None),
             rewrite_after_read: Mutex::new(None),
+            after_delete: Mutex::new(None),
             max_value,
         })
     }
@@ -105,7 +111,19 @@ impl StateStore for Counted {
 
     fn delete(&self, key: &str, expected: u64) -> BlobResult<bool> {
         self.deletes.fetch_add(1, Ordering::Relaxed);
-        self.inner.delete(key, expected)
+        let deleted = self.inner.delete(key, expected)?;
+        let mut after = self.after_delete.lock().unwrap();
+        if deleted && after.as_ref().is_some_and(|(k, _)| k == key) {
+            for (k, value) in after.take().map(|(_, w)| w).unwrap_or_default() {
+                let mut buf = vec![0u8; 1 << 16];
+                let at = self
+                    .inner
+                    .read(&k, &mut buf)?
+                    .map_or(oss_blob::register::ABSENT_GENERATION, |r| r.generation);
+                self.inner.swap(&k, at, &value)?;
+            }
+        }
+        Ok(deleted)
     }
 
     fn list(

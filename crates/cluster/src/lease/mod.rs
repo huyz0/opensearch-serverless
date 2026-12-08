@@ -42,7 +42,7 @@ use std::time::Duration;
 use oss_format::NodeLease;
 
 pub use dead::DeadOutcome;
-pub use dead_hold::DeadReadPolicy;
+pub use dead_hold::{DeadLease, DeadReadPolicy};
 pub use early_revoke::{ConnectProbe, EarlyRevoke, PEER_VIEW, TcpProbe, Verdict};
 pub use membership::Membership;
 pub use oracle::LivenessOracle;

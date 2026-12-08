@@ -84,3 +84,4 @@ tests/plugin_jobs.rs	new		the plugin job register: order, bounds, damage and the
 src/verdicts.rs	new		the register counting death verdicts a minute across the cluster (ADR 0113 stage 2); the Java shell never reads it
 src/snapshot_record/detail.rs	new		file totals from a shell snapshot record, using its captured files and lengths
 src/holdings.rs	new		the keys and bytes of EBS-mode holdings records (docs/specs/ebs-holdings); the Java shell never reads them
+src/holdings_pending.rs	new		the bytes of the pending repairs register (docs/specs/ebs-repair)

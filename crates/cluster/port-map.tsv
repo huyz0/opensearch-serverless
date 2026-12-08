@@ -10,6 +10,7 @@ tests/leases/main.rs	new		test support: a simulated clock and a store that races
 tests/leases/renew.rs	new		renewal, enrolment, release and self-validity tests
 tests/leases/revoke.rs	new		revocation and liveness oracle tests
 tests/leases/refresh.rs	new		refresh, digest and pruning tests
+tests/leases/dead_leases.rs	new		the dead leases a refresh names until they are pruned (docs/specs/ebs-repair)
 tests/leases/budget.rs	new		request budgets
 tests/leases/java.rs	new		a Java lease on the filesystem store
 src/placement/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/ShardAssignment.java@1455ff58	ShardAssignment, and the role names from node/NodeCore.java
@@ -62,9 +63,12 @@ src/lease/membership/count.rs	new		counts live cached leases without cloning the
 src/lease/membership/view.rs	new		borrowed membership inspection alongside the existing owned snapshot
 src/holdings.rs	new		per-node holdings records in the state store, owned by one process at a time and read by a repair coordinator (docs/specs/ebs-holdings); no Java counterpart
 src/holdings/reconcile.rs	new		a restarted process makes its holdings record name exactly the shards it holds on disk (docs/specs/ebs-holdings); no Java counterpart
+src/holdings/clear.rs	new		clears a lost process's holdings record for its repair, keeping chunks a live process relies on (docs/specs/ebs-repair); no Java counterpart
+src/holdings/pending.rs	new		the pending repairs register of lost holders, by conditional swap (docs/specs/ebs-repair)
 tests/holdings/main.rs	new		tests of the holdings records over a counting MemState
 tests/holdings/counted.rs	new		a MemState wrapper counting calls and injecting faults for the holdings tests
 tests/holdings/fencing.rs	new		tests of claims, fencing and clearing of the holdings records
+tests/holdings/pending.rs	new		tests of the pending repairs register and the owner probe
 src/copies.rs	new		EBS-mode copy counts: which holders a writer asks and when confirmations are enough (docs/specs/ebs-copy-confirm); no Java counterpart
 tests/copies.rs	new		tests of the copy-count rules over hand-built leases
 src/pins.rs	new		EBS-mode holder pins: the extents a holder keeps for a held shard until a later publish is proved (docs/specs/ebs-copy-confirm); no Java counterpart

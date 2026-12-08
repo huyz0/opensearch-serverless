@@ -192,6 +192,8 @@ impl Membership {
         view.source_read_at = Some(read_at);
         // ALLOC: the dead members that name epochs, at most max_members.
         view.dead.clone_from(&dead);
+        // ALLOC: as above.
+        view.expired = dead.iter().map(super::dead_hold::DeadLease::of).collect();
         drop(view);
         let refreshed = self.publish(live, dead);
         self.set_snapshot(&refreshed, pulled.index_generation, read_at);

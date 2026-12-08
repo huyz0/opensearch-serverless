@@ -87,13 +87,61 @@ impl Membership {
                     // ALLOC: one entry a dead member naming epochs, at most max_members.
                     view.dead_held.insert(id.to_owned(), held);
                 }
+                found.expired.push(DeadLease::of(&lease));
                 // ALLOC: as above.
                 found.dead.push(*lease);
+            }
+            Ok(Member::Expired(lease)) => {
+                view.last_read.remove(id);
+                // A prune marker names no process: nothing to report.
+                if !lease.ephemeral_id.is_empty() {
+                    found.expired.push(DeadLease::of(&lease));
+                }
             }
             Ok(Member::Kept) | Err(_) => {
                 view.last_read.remove(id);
             }
         }
+    }
+}
+
+/// A listed dead lease not yet pruned: run out or revoked, as a refresh
+/// last read it (docs/specs/ebs-repair).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeadLease {
+    /// The node.
+    pub node_id: String,
+    /// The process whose lease ran out.
+    pub ephemeral_id: String,
+    /// The expiry it was stamped with, epoch milliseconds; a revoked
+    /// lease keeps its stamp, which may be in the future.
+    pub expires_at_millis: i64,
+    /// Whether a successor revoked it.
+    pub revoked: bool,
+}
+
+impl DeadLease {
+    pub(super) fn of(lease: &NodeLease) -> Self {
+        Self {
+            // ALLOC: one entry a dead member, at most max_members.
+            node_id: lease.node_id.clone(),
+            // ALLOC: as above.
+            ephemeral_id: lease.ephemeral_id.clone(),
+            expires_at_millis: lease.expires_at_millis,
+            revoked: lease.revoked,
+        }
+    }
+}
+
+impl Membership {
+    /// Every listed dead lease the last refresh read and has not pruned,
+    /// with or without write-log epochs (after a view taken from a peer,
+    /// only those naming epochs, which the peer sends; a lease a refresh
+    /// could not read this time is left out). Never a prune marker. No
+    /// request.
+    pub fn dead_leases(&self) -> Vec<DeadLease> {
+        // ALLOC: one entry a dead member, at most max_members.
+        lock(&self.view).expired.clone()
     }
 }
 
@@ -103,6 +151,7 @@ pub(super) struct Found {
     pub(super) live: Vec<NodeLease>,
     pub(super) prunable: Vec<(String, u64)>,
     pub(super) dead: Vec<NodeLease>,
+    pub(super) expired: Vec<DeadLease>,
 }
 
 /// What a read of one listed member found.
@@ -112,7 +161,9 @@ pub(super) enum Member {
     Prunable(u64),
     /// Expired or revoked, naming write-log epochs: kept, and reported.
     Dead(Box<NodeLease>),
-    /// Expired but kept, or not claimed.
+    /// Expired, naming no epoch, not pruned yet.
+    Expired(Box<NodeLease>),
+    /// Not claimed for pruning, or not readable as a lease.
     Kept,
 }
 

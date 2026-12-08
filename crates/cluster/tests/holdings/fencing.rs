@@ -206,3 +206,58 @@ fn ac7_a_claim_racing_clear_keeps_the_owner_register_and_every_chunk() {
     assert_eq!(read(&state), ["u-a/0"]);
     assert!(claim(&state, "e2").owned().unwrap());
 }
+
+// docs/specs/ebs-repair AC-1
+#[test]
+fn clear_keeps_a_chunk_a_process_that_claimed_after_the_owner_went_took_over() {
+    let state = Counted::new();
+    let dead = claim(&state, "e1");
+    let a = "u-a/0";
+    let far = in_chunk("u-far", chunk_of(a).saturating_add(1) % CHUNKS, 0);
+    dead.apply(&[a, &far], &[]).unwrap();
+    // A revived process claims as soon as the owner register is deleted,
+    // and its reconcile takes the first chunk over before clear reads it.
+    let a_chunk = chunk_key(chunk_of(a));
+    let theirs = oss_format::encode_holdings_chunk("e2", [a].into_iter());
+    *state.after_delete.lock().unwrap() = Some((
+        owner_key(),
+        vec![
+            (owner_key(), b"e2".to_vec()),
+            (a_chunk, theirs.into_bytes()),
+        ],
+    ));
+    let cleared = clear(&state, "e1", &|_: &str| true);
+    assert_eq!(
+        cleared,
+        Cleared {
+            deleted: 1,
+            kept: 1,
+            live: false
+        }
+    );
+    assert_eq!(
+        read(&state),
+        vec![a.to_owned()],
+        "the revived process's chunk stays"
+    );
+}
+
+// docs/specs/ebs-repair AC-1: a chunk an older process left, with no claimant
+#[test]
+fn clear_deletes_an_older_processs_chunk_while_nobody_claims() {
+    let state = Counted::new();
+    let older = claim(&state, "e0");
+    let a = "u-a/0";
+    older.add(a).unwrap();
+    // `dead` claimed, then died before its reconcile rewrote e0's chunk.
+    drop(claim(&state, "e1"));
+    assert_eq!(
+        clear(&state, "e1", &|_: &str| true),
+        Cleared {
+            deleted: 1,
+            kept: 0,
+            live: false
+        }
+    );
+    assert!(read(&state).is_empty());
+}

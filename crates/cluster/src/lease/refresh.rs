@@ -20,7 +20,7 @@ use oss_blob::SwapOutcome;
 use oss_blob::register::ABSENT_GENERATION;
 use oss_format::{MAX_LEASE_BYTES, NodeLease, decode_digest, encode_digest, java_order, lease_key};
 
-use super::dead_hold::{DeadHeld, Found, Member};
+use super::dead_hold::{DeadHeld, DeadLease, Found, Member};
 use super::membership::{Membership, index_bytes};
 use super::{DEAD_LEASE_PRUNE_TTLS, LeaseConfig, MembershipDelta, lock, same_member};
 use crate::error::ClusterError;
@@ -49,6 +49,8 @@ pub(crate) struct View {
     pub(super) dead: Vec<NodeLease>,
     /// Dead members naming epochs, as read, until their next read is due.
     pub(super) dead_held: HashMap<String, DeadHeld>,
+    /// Every listed dead lease not yet pruned, as the last refresh found it.
+    pub(super) expired: Vec<DeadLease>,
 }
 
 impl View {
@@ -79,6 +81,8 @@ impl View {
             dead: Vec::new(),
             // ALLOC: as above.
             dead_held: HashMap::new(),
+            // ALLOC: none until a refresh finds a dead lease.
+            expired: Vec::new(),
         }
     }
 }
@@ -221,6 +225,7 @@ impl Membership {
                 continue;
             };
             oldest = oldest.min(held.read_at);
+            found.expired.push(DeadLease::of(&held.lease));
             // ALLOC: as above.
             found.dead.push(held.lease.clone());
         }
@@ -228,7 +233,9 @@ impl Membership {
             live,
             prunable,
             dead,
+            expired,
         } = found;
+        view.expired = expired;
         if let Some((generation, ids)) = &index
             && !prunable.is_empty()
         {
@@ -321,7 +328,8 @@ impl Membership {
             return Ok(Member::Dead(Box::new(lease)));
         }
         if !indexed || !long_dead {
-            return Ok(Member::Kept);
+            // ALLOC: one lease a dead member kept, bounded by MAX_LEASE_BYTES.
+            return Ok(Member::Expired(Box::new(lease)));
         }
         // The same value swapped, so the generation moves and a renewal
         // racing this prune finds it moved and enrols again.

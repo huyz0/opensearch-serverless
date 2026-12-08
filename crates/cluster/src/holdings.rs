@@ -25,7 +25,11 @@ use oss_format::{
 
 use crate::placement::murmur3;
 
+mod clear;
+pub mod pending;
 mod reconcile;
+
+pub use clear::Cleared;
 
 pub use reconcile::Reconciled;
 
@@ -338,72 +342,6 @@ impl Holdings {
         }
         Ok(())
     }
-
-    /// Clears the record of `node` after process `dead` was lost, for its
-    /// repair. When the owner register names another process, the record
-    /// is that process's and nothing is deleted. Otherwise the owner
-    /// register goes first, at the generation read, so `dead`'s `owned()`
-    /// turns false and it can create no chunk; then each chunk whose every
-    /// shard `repaired` accepts is deleted at the generation read, whoever
-    /// wrote it, so a chunk a process rewrote meanwhile stays. Only after
-    /// `dead` can no longer write: its lease revoked or expired.
-    ///
-    /// # Errors
-    ///
-    /// As [`Holdings::read`], and the store's error deleting.
-    pub fn clear(
-        state: &dyn StateStore,
-        base: &str,
-        node: &str,
-        dead: &str,
-        repaired: &dyn Fn(&str) -> bool,
-    ) -> HoldingsResult<Cleared> {
-        let owner_key = holdings_owner_key(base, node).map_err(HoldingsError::Refused)?;
-        let (owner_generation, owner) = read_owner(state, &owner_key)?;
-        let mut cleared = Cleared::default();
-        let gone = match owner.as_deref() {
-            None => true,
-            Some(owner) if owner == dead => state
-                .delete(&owner_key, owner_generation)
-                .map_err(HoldingsError::Store)?,
-            Some(_) => false,
-        };
-        if !gone {
-            cleared.live = true;
-            return Ok(cleared);
-        }
-        // ALLOC: one read buffer, at most the store's `max_value`.
-        let mut buf = Vec::new();
-        for chunk in 0..HOLDINGS_CHUNKS {
-            let key = holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused)?;
-            let current = load(state, &key, &mut buf)?;
-            if current.generation == ABSENT_GENERATION {
-                continue;
-            }
-            let done = decode(&current)?.1.iter().all(|shard| repaired(shard));
-            if done
-                && state
-                    .delete(&key, current.generation)
-                    .map_err(HoldingsError::Store)?
-            {
-                cleared.deleted = cleared.deleted.saturating_add(1);
-            } else {
-                cleared.kept = cleared.kept.saturating_add(1);
-            }
-        }
-        Ok(cleared)
-    }
-}
-
-/// What [`Holdings::clear`] did.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Cleared {
-    /// Chunks deleted.
-    pub deleted: usize,
-    /// Chunks kept: a shard not yet repaired, or rewritten meanwhile.
-    pub kept: usize,
-    /// The owner register names a live process: nothing was deleted.
-    pub live: bool,
 }
 
 /// A store error that retrying the same write cannot fix.
