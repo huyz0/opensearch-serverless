@@ -23,7 +23,9 @@ use crate::dsl::query::parse_inner;
 use crate::dsl::rescore::Rescorer;
 use crate::failure::Failure;
 use crate::ltr::derived::Derived;
-use crate::ltr::models::{Charge, Feature, FeatureSet, Models, ResolveError, Resolved, installed};
+use crate::ltr::models::{
+    Charge, Feature, FeatureSet, Language, Models, ResolveError, Resolved, installed,
+};
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
 use crate::search::ShardError;
 
@@ -118,7 +120,7 @@ pub(crate) fn feature_set_clause(q: &Sltr, cx: &QueryContext<'_>) -> Result<Clau
     let set = sets
         .resolve(models.as_ref(), q.store.as_deref(), name)
         .map_err(resolve_failure)?;
-    if set.features.iter().any(|f| f.derived) {
+    if set.features.iter().any(|f| f.is_derived()) {
         return Err(crate::lucene_query::unsupported(
             "a derived_expression feature in a feature-set [sltr] query",
         ));
@@ -264,7 +266,7 @@ pub(crate) fn feature_queries(
             .active_features
             .as_ref()
             .is_none_or(|a| a.is_empty() || a.contains(&feature.name));
-        if !active || feature.derived {
+        if !active || feature.is_derived() {
             queries.push(None);
             continue;
         }
@@ -287,9 +289,15 @@ pub(crate) fn feature_queries(
         } else {
             None
         };
-        let text = crate::template::render(&feature.template, &q.params, RENDER_LIMIT)
-            // ALLOC: one message or window copy a request, bounded by the request's window.
-            .map_err(|e| bad(format!("feature [{}] does not render: {e:?}", feature.name)))?;
+        let text = if feature.language == Language::Script {
+            crate::ltr::script_feature::query_text(&feature.template, &feature.params, &q.params)
+                // ALLOC: error path; one message.
+                .map_err(|e| bad(format!("feature [{}]: {e}", feature.name)))?
+        } else {
+            crate::template::render(&feature.template, &q.params, RENDER_LIMIT)
+                // ALLOC: one message or window copy a request, bounded by the request's window.
+                .map_err(|e| bad(format!("feature [{}] does not render: {e:?}", feature.name)))?
+        };
         let rec = crate::ltr::json::record(&text)
             // ALLOC: one message or window copy a request, bounded by the request's window.
             .map_err(|e| bad(format!("feature [{}] is not a query: {e}", feature.name)))?;
@@ -421,6 +429,7 @@ pub(crate) fn derived_features(
     features: &[Feature],
     q: &Sltr,
 ) -> Result<Vec<Option<Derived>>, Failure> {
+    // ALLOC: bounded by the stored template, the query params and the feature set, each of which has a limit.
     let names: Vec<&str> = features.iter().map(|f| f.name.as_str()).collect();
     // ALLOC: one entry a feature of the set, at most MAX_FEATURES.
     let mut out = Vec::with_capacity(features.len());
@@ -429,7 +438,7 @@ pub(crate) fn derived_features(
             .active_features
             .as_ref()
             .is_none_or(|a| a.is_empty() || a.contains(&feature.name));
-        if feature.derived && active {
+        if feature.is_derived() && active {
             let bound = Derived::bind(&feature.template, &names, &q.params).map_err(|reason| {
                 // ALLOC: error path; one message.
                 Failure::opensearch(

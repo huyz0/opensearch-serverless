@@ -19,9 +19,26 @@ pub struct Feature {
     pub params: Vec<String>,
     /// The template's source: a query object as JSON text, or a string.
     pub template: String,
-    /// Whether the template is a `derived_expression` over the other features
-    /// and the query's params, not a query.
-    pub derived: bool,
+    /// What the template is written in.
+    pub language: Language,
+}
+
+/// A feature's `template_language`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    /// A Mustache template for a query.
+    Mustache,
+    /// A Lucene expression over the other features and the query's params.
+    Derived,
+    /// A Painless score script run over every document.
+    Script,
+}
+
+impl Feature {
+    /// Whether the feature is computed from the others, not by a query.
+    pub fn is_derived(&self) -> bool {
+        self.language == Language::Derived
+    }
 }
 
 /// A model with the feature set it scores.

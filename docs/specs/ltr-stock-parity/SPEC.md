@@ -7,13 +7,16 @@ Audit of the native LTR port against the stock plugin's source (opensearch-learn
 - AC-1: `model/xgboost+json+raw` accepts the JSON `save_model` writes. Split features come from `feature_names`, each of which must be in the feature set; every `feature_types` entry must be `float` and match `feature_names` in length. A node is a split when both children are not -1, its threshold is `split_conditions`, a leaf scores its `base_weights` entry, a missing value follows `default_left`, and `base_score` is ignored, as the stock parser does. The objective is `learner.objective.name`, with the stock set (`binary:logitraw`, `rank:ndcg`, `rank:map`, `rank:pairwise`, `reg:linear` as margin; `binary:logistic`, `reg:logistic` as sigmoid); any other objective is a 400. A top-level `missing_as_zero` is honoured.
 - AC-2: the store routes answer under `/_opendistro/_ltr` as they do under `/_ltr` and `/_plugins/_ltr`.
 
+- AC-3: `template_language: derived_expression` is a Lucene expression over the set's other features and the query's numeric params. A variable must be a feature of the set or a declared param, not both (400 at put otherwise); a param wins over a feature at search; a feature that did not match reads 0; derived features are computed after the query features, in set order, for `sltr` rescore and `ltr_log`. A feature-set `sltr` query (the filter form) with a derived feature is refused 400.
+- AC-4: `template_language: script_feature` is an inline Painless score script (`lang` painless, `source`) run on every document. The feature's declared params are copied from the query into the script params, renamed by `params.extra_script_params`. A stored script `id`, `term_stat`, `feature_vector` and `extra_logging` are refused 400 at put. It runs through the `script_score` path, so it needs the Painless switch.
+
 ## Cost
 
 No store request changes. The raw form builds the dump's bounded node arrays and takes the same decode reservation as `model/xgboost+json`.
 
 ## Still different from stock (not built here)
 
-- `template_language` `derived_expression` and `script_feature` (feature sets accept `mustache` only).
+- `script_feature` reading `feature_vector`, `term_stat` or `extra_logging`, and stored script ids.
 - The `validation` block on feature, feature set and model puts (stock runs the query once before saving).
 - RankLib rankers other than MART, LambdaMART and Random Forests (stock loads whatever RankLib's factory loads).
 - `sltr` with a `model` outside a rescore `rescore_query` (refused 400; stock scores every hit).

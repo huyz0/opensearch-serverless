@@ -28,16 +28,19 @@ pub struct Derived {
 ///
 /// The reason the expression does not compile or names something unknown.
 pub fn validate(template: &str, features: &[&str], params: &[String]) -> Result<(), String> {
+    // ALLOC: bounded by the stored template, the query params and the feature set, each of which has a limit.
     let expression = compile(template).map_err(|e| e.to_string())?;
     for variable in &expression.variables {
         let feature = features.contains(&variable.as_str());
         let param = params.iter().any(|p| p == variable);
         if feature && param {
+            // ALLOC: bounded by the stored template, the query params and the feature set, each of which has a limit.
             return Err(format!(
                 "Variable [{variable}] is both a feature and a query param"
             ));
         }
         if !feature && !param {
+            // ALLOC: bounded by the stored template, the query params and the feature set, each of which has a limit.
             return Err(format!(
                 "Unknown variable [{variable}]: it is neither a feature of the set nor a query param"
             ));
@@ -54,6 +57,7 @@ impl Derived {
     ///
     /// A bad expression, an unknown variable or a param that is not a number.
     pub fn bind(template: &str, names: &[&str], params: &Val) -> Result<Self, String> {
+        // ALLOC: bounded by the stored template, the query params and the feature set, each of which has a limit.
         let expression = compile(template).map_err(|e| e.to_string())?;
         // ALLOC: one input a variable of the expression, bounded by its text.
         let mut inputs = Vec::with_capacity(expression.variables.len());
@@ -62,12 +66,14 @@ impl Derived {
                 let number = match value {
                     Val::Int(i) => *i as f64,
                     Val::Double(d) => *d,
+                    // ALLOC: bounded by the stored template, the query params and the feature set, each of which has a limit.
                     _ => return Err(format!("Parameter [{variable}] should be a Double")),
                 };
                 inputs.push(Input::Param(number));
             } else if let Some(ordinal) = names.iter().position(|n| n == variable) {
                 inputs.push(Input::Feature(ordinal));
             } else {
+                // ALLOC: bounded by the stored template, the query params and the feature set, each of which has a limit.
                 return Err(format!("Unknown variable [{variable}]"));
             }
         }
@@ -87,6 +93,7 @@ impl Derived {
                     if v.is_nan() { 0.0 } else { f64::from(v) }
                 }
             })
+            // ALLOC: bounded by the stored template, the query params and the feature set, each of which has a limit.
             .collect();
         self.expression
             .evaluate_row(&columns)

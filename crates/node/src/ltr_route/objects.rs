@@ -106,9 +106,10 @@ pub(super) fn features(value: &Value) -> Result<Vec<Value>, Reason> {
         let language = match object.get("template_language").and_then(Value::as_str) {
             None | Some("mustache") => "mustache",
             Some("derived_expression") => "derived_expression",
+            Some("script_feature") => "script_feature",
             Some(other) => {
                 return bad(format!(
-                    "feature [{name}] template_language [{other}] is not supported; use mustache or derived_expression"
+                    "feature [{name}] template_language [{other}] is not supported; use mustache, derived_expression or script_feature"
                 ));
             }
         };
@@ -125,6 +126,7 @@ pub(super) fn features(value: &Value) -> Result<Vec<Value>, Reason> {
         }));
     }
     check_derived(&out)?;
+    check_scripts(&out)?;
     Ok(out)
 }
 
@@ -147,6 +149,27 @@ fn check_derived(features: &[Value]) -> Result<(), Reason> {
             .unwrap_or_default();
         let template = feature["template"].as_str().unwrap_or_default();
         oss_reader::ltr::derived::validate(template, &names, &params).map_err(|reason| {
+            // ALLOC: error path; one message.
+            format!(
+                "feature [{}]: {reason}",
+                feature["name"].as_str().unwrap_or_default()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Checks every script feature of a set can run on this node.
+fn check_scripts(features: &[Value]) -> Result<(), Reason> {
+    for feature in features {
+        if feature["template_language"] != "script_feature" {
+            continue;
+        }
+        let template = match &feature["template"] {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        oss_reader::ltr::script_feature::validate(&template).map_err(|reason| {
             // ALLOC: error path; one message.
             format!(
                 "feature [{}]: {reason}",

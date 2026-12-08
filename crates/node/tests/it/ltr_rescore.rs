@@ -5,7 +5,9 @@ use std::sync::{Arc, Once};
 
 use crate::support::{request, start};
 use oss_reader::ltr::Evaluator;
-use oss_reader::ltr::models::{Feature, FeatureSet, Models, ResolveError, Resolved, install};
+use oss_reader::ltr::models::{
+    Feature, FeatureSet, Language, Models, ResolveError, Resolved, install,
+};
 use serde_json::{Value, json};
 
 const ANIMAL: &str = r#"{"constant_score":{"filter":{"term":{"tag":"animal"}},"boost":5}}"#;
@@ -20,20 +22,20 @@ fn features() -> Vec<Feature> {
             name: "animal".into(),
             params: vec![],
             template: ANIMAL.into(),
-            derived: false,
+            language: Language::Mustache,
         },
         Feature {
             name: "food".into(),
             params: vec!["w".into()],
             template: FOOD.into(),
-            derived: false,
+            language: Language::Mustache,
         },
     ]
 }
 
 impl Models for Fake {
     fn resolve(&self, store: Option<&str>, name: &str) -> Result<Arc<Resolved>, ResolveError> {
-        if store.is_some() || !matches!(name, "lin" | "dump" | "zero" | "derived") {
+        if store.is_some() || !matches!(name, "lin" | "dump" | "zero" | "derived" | "script") {
             return Err(ResolveError::NotFound(format!(
                 "model [{name}] does not exist"
             )));
@@ -44,11 +46,23 @@ impl Models for Fake {
                 name: "boosted".into(),
                 params: vec!["w".into()],
                 template: "animal * 2 + w".into(),
-                derived: true,
+                language: Language::Derived,
+            });
+        }
+        if name == "script" {
+            features.push(Feature {
+                name: "doubled".into(),
+                params: vec!["w".into()],
+                template:
+                    r#"{"lang":"painless","source":"params.w * 2 + params.k","params":{"k":1}}"#
+                        .into(),
+                language: Language::Script,
             });
         }
         let names: Vec<String> = features.iter().map(|f| f.name.clone()).collect();
-        let evaluator = if name == "derived" {
+        let evaluator = if name == "script" {
+            Evaluator::parse("model/linear", r#"{"doubled":1.0}"#, &names)
+        } else if name == "derived" {
             Evaluator::parse("model/linear", r#"{"boosted":1.0}"#, &names)
         } else if name == "lin" {
             Evaluator::parse("model/linear", r#"{"animal":2.0,"food":1.0}"#, &names)
@@ -259,4 +273,17 @@ fn a_derived_expression_feature_reads_other_features_and_params() {
         };
         assert_eq!(score, want, "{id}: {body}");
     }
+}
+
+// docs/specs/ltr-stock-parity AC-4
+#[test]
+fn a_script_feature_runs_its_painless_score_script_with_the_query_params() {
+    oss_reader::painless_switch::set_native_compile(true);
+    let inner = r#""rescore_query":{"sltr":{"model":"script","params":{"w":3}}},"query_weight":0"#;
+    let (status, body) = run(inner, 10);
+    assert_eq!(status, 200, "{body}");
+    let got = scores(&body);
+    assert!(!got.is_empty(), "{body}");
+    // 3 * 2 + 1 on every document
+    assert!(got.iter().all(|(_, s)| *s == 7.0), "{body}");
 }

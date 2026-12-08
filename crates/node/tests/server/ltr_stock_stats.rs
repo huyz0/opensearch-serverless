@@ -140,3 +140,29 @@ fn a_derived_expression_feature_is_checked_against_the_set_at_put() {
         assert_eq!(bad.status, 400, "{template}: {}", bad.text());
     }
 }
+
+// docs/specs/ltr-stock-parity AC-4
+#[test]
+fn a_script_feature_is_checked_at_put() {
+    let r = rig(8 << 20);
+    seed(&r);
+    let set = |source: &str| {
+        format!(
+            r#"{{"featureset":{{"features":[{{"name":"s","params":["w"],"template_language":"script_feature","template":{{"lang":"painless","source":"{source}"}}}}]}}}}"#
+        )
+    };
+    let ok = call(
+        &r,
+        "PUT",
+        "/_ltr/_featureset/sset",
+        Some(&set("params.w * 2")),
+    );
+    assert!(ok.status == 200 || ok.status == 201, "{}", ok.text());
+    let bad = call(
+        &r,
+        "PUT",
+        "/_ltr/_featureset/sbad",
+        Some(&set("params.feature_vector.size()")),
+    );
+    assert_eq!(bad.status, 400, "{}", bad.text());
+}

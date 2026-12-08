@@ -19,7 +19,9 @@ use oss_format::DocKind;
 use oss_mem::{MemoryBudget, Pool};
 use oss_meta::{DocSet, MetaError};
 use oss_reader::ltr::Evaluator;
-use oss_reader::ltr::models::{Charge, Feature, FeatureSet, Models, ResolveError, Resolved};
+use oss_reader::ltr::models::{
+    Charge, Feature, FeatureSet, Language, Models, ResolveError, Resolved,
+};
 use serde_json::Value;
 
 use super::{DEFAULT, normalizers, objects};
@@ -281,14 +283,17 @@ fn features_of(set: &[Value]) -> Result<Vec<Feature>, ResolveError> {
                 params
             })
             .unwrap_or_default();
-        let derived =
-            f.get("template_language").and_then(Value::as_str) == Some("derived_expression");
+        let language = match f.get("template_language").and_then(Value::as_str) {
+            Some("derived_expression") => Language::Derived,
+            Some("script_feature") => Language::Script,
+            _ => Language::Mustache,
+        };
         // ALLOC: one feature, bounded by the stored set.
         features.push(Feature {
             name: name.to_owned(),
             params,
             template,
-            derived,
+            language,
         });
     }
     Ok(features)

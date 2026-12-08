@@ -10,6 +10,7 @@ pub(crate) mod json;
 mod linear;
 pub mod models;
 mod ranklib;
+pub mod script_feature;
 mod xgboost;
 
 #[cfg(test)]
