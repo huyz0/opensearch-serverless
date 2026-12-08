@@ -4,8 +4,8 @@
 use oss_types::settings::{Registry, RegistryError, Setting};
 
 pub(crate) mod index_cache;
-pub(crate) mod plugin_bounds;
 pub(crate) mod lifecycle;
+pub(crate) mod plugin_bounds;
 #[cfg(feature = "coordinator")]
 pub(crate) mod replicas;
 pub(crate) mod search_admission;
