@@ -46,6 +46,31 @@ const NODE: &[&str] = &[
     "describe-columns",
 ];
 
+/// Statements whose csv or raw text differs from stock in a way a later slice closes.
+const FORMATS_LATER: &[&str] = &[
+    // the legacy engine behind a join prints its own columns and no raw header
+    "join",
+    "left-join",
+    // `score > 100` falls back to the legacy engine in stock, which prints no raw header
+    "where-long",
+    // a map's keys come out in the order of the source document in stock
+    "all-fields",
+];
+
+/// The recorded text and ours: the header as written, the rows in order or as a set.
+fn same_text(want: &str, ours: &str, ordered: bool) -> bool {
+    let (w, o) = (want.trim_end(), ours.trim_end());
+    let (mut w, mut o): (Vec<&str>, Vec<&str>) = (w.lines().collect(), o.lines().collect());
+    if w.first() != o.first() || w.len() != o.len() {
+        return false;
+    }
+    if !ordered && !w.is_empty() {
+        w[1..].sort_unstable();
+        o[1..].sort_unstable();
+    }
+    w == o
+}
+
 fn later(name: &str) -> bool {
     LATER.iter().any(|p| name.starts_with(p))
 }
@@ -76,8 +101,25 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Our rows for a statement over the recorded documents.
-fn run(sql: &str, docs: &[Value], mapping: &Value) -> Result<Vec<Value>, oss_query::Error> {
+/// Our answer to a statement: the jdbc rows and the csv and raw texts.
+struct Done {
+    rows: Vec<Value>,
+    csv: String,
+    raw: String,
+}
+
+fn done(p: &oss_query::Plan, r: &[Vec<Value>]) -> Done {
+    let out = write(Format::Jdbc, p, r, 1 << 20).unwrap();
+    let v: Value = serde_json::from_str(&out).unwrap();
+    Done {
+        rows: v["datarows"].as_array().cloned().unwrap_or_default(),
+        csv: write(Format::Csv, p, r, 1 << 20).unwrap(),
+        raw: write(Format::Raw, p, r, 1 << 20).unwrap(),
+    }
+}
+
+/// Our answer for a statement over the recorded documents.
+fn run(sql: &str, docs: &[Value], mapping: &Value) -> Result<Done, oss_query::Error> {
     let m = Mapping::from_json(mapping).unwrap();
     let Statement::Select(sel) = parse(sql, &Limits::default())? else {
         return Err(oss_query::Error::unsupported("not a select"));
@@ -95,13 +137,11 @@ fn run(sql: &str, docs: &[Value], mapping: &Value) -> Result<Vec<Value>, oss_que
             sql,
         );
         let r = jp.rows(&left, &right)?;
-        let out = write(Format::Jdbc, jp.plan(), &r, 1 << 20).unwrap();
-        let v: Value = serde_json::from_str(&out).unwrap();
-        return Ok(v["datarows"].as_array().cloned().unwrap_or_default());
+        return Ok(done(jp.plan(), &r));
     }
     let p = plan(&sel, &m, 10_000)?;
     let answer = answer_of(p.body(), docs, mapping, sql);
-    Ok(finish(&p, &answer))
+    Ok(done(&p, &rows(&p, &answer).unwrap()))
 }
 
 /// The search answer for `body` over `docs`, as the stock engine evaluates it.
@@ -150,13 +190,6 @@ fn answer_of(body: &Value, docs: &[Value], mapping: &Value, sql: &str) -> Value 
     let page: Vec<Value> = hits.into_iter().skip(from).take(size).collect();
     let answer = json!({"hits": {"total": {"value": page.len(), "relation": "eq"}, "hits": page}});
     answer
-}
-
-fn finish(p: &oss_query::Plan, answer: &Value) -> Vec<Value> {
-    let r = rows(p, answer).unwrap();
-    let out = write(Format::Jdbc, p, &r, 1 << 20).unwrap();
-    let v: Value = serde_json::from_str(&out).unwrap();
-    v["datarows"].as_array().cloned().unwrap_or_default()
 }
 
 #[test]
@@ -213,8 +246,19 @@ fn every_statement_gives_stock_rows_or_is_a_listed_refusal() {
             Ok(_) if later(&name) => bad.push(format!("{name}: now served, remove it from LATER")),
             // read over one search here; the node test sql_multi_index holds it over two indices
             Ok(_) if name.starts_with("multi-index") => {}
-            Ok(mut rows) => {
+            Ok(done) => {
+                let mut rows = done.rows.clone();
                 let ordered = sql.to_lowercase().contains("order by");
+                for (ext, text) in [("csv", &done.csv), ("raw", &done.raw)] {
+                    if let Ok(want) = fs::read_to_string(c.join(format!("{name}.{ext}")))
+                        && !same_text(&want, text, ordered)
+                        && !FORMATS_LATER.iter().any(|p| name.starts_with(p))
+                    {
+                        bad.push(format!(
+                            "{name}.{ext}: {sql}\n   stock {want:?}\n   ours  {text:?}"
+                        ));
+                    }
+                }
                 let (mut w, mut r) = (want.clone(), rows.clone());
                 if !ordered {
                     w.sort_by_key(Value::to_string);

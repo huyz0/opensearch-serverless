@@ -456,6 +456,7 @@ src/boot/config/sql.rs	new		the SQL row and request bounds read from the environ
 src/search_sql.rs	new		the SQL backend over the node search service
 src/sql_route/guard.rs	new		the per-name authorisation of the names a SQL statement reads
 src/sql_route/handle.rs	new		the SQL request handler: parse, authorise, plan, search, write
+src/sql_route/format.rs	new		the output format of a SQL or PPL request (docs/specs/sql-formats)
 src/sql_route/mod.rs	new		the SQL service and its backend trait, per ADR 0082
 src/sql_route/routes.rs	new		the SQL and explain routes under the plugin and legacy prefixes
 src/sql_setting.rs	new		serverless.sql.enabled
@@ -997,6 +998,7 @@ src/settings/tenant.rs	new		tenant levels, tier budgets and tick as cluster sett
 src/boot/persisted_tenant_tests.rs	new		tests of the tenant and shard-cap settings read from the register
 tests/server/sql_join.rs	new		a SQL JOIN over two searches
 tests/server/sql_window.rs	new		a SQL window function over one sorted search
+tests/server/sql_formats.rs	new		SQL csv, raw and viz output
 src/settings/index_cache.rs	new		the index cache confirm window as a cluster setting read at start
 src/settings/lifecycle.rs	new		cluster lifecycle timings and job bounds as cluster settings read at start
 src/boot/persisted/moved/cluster.rs	new		the moved cluster timing, job, registry and tombstone knobs
