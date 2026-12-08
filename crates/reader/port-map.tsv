@@ -584,3 +584,5 @@ src/field_guard_tests.rs	new		tests of the include-list field guard
 src/search_slices.rs	new		hands a long search's remaining segments to idle cores
 src/search_slices_tests.rs	new		reduce and idle-core checks for the segment slices
 src/aggs/bucket/engine_slices.rs	new		splits a reducible aggregation pass across idle cores
+src/ltr/ranklib_text.rs	port	opensearch-learning-to-rank-base/../RankyMcRankFace/src/main/java/ciir/umass/edu/learning/Ranker.java@0.4.0	RankLib text rankers (coordinate ascent, AdaRank, linear regression, RankBoost, RankNet, LambdaRank, ListNet)
+src/ltr/text_tests.rs	new		unit tests of the RankLib text rankers

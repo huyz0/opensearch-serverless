@@ -268,13 +268,10 @@ fn a_ranklib_random_forest_averages_its_bags() {
 
 #[test]
 fn ranklib_other_rankers_and_bad_models_are_refused() {
-    let e = parse(
-        "model/ranklib",
-        &RANKLIB.replace("LambdaMART", "AdaRank"),
-        2,
-    )
-    .expect_err("refused");
-    assert!(e.reason().contains("AdaRank"), "{e}");
+    // an unknown ranker header stays refused, and a text ranker's body is checked
+    let e = parse("model/ranklib", "## Mystery\n1:0.5", 2).expect_err("refused");
+    assert!(e.reason().contains("Mystery"), "{e}");
+    assert!(parse("model/ranklib", "## AdaRank\nnot a pair", 2).is_err());
     // a feature beyond the set, and feature 0 (RankLib counts from 1)
     assert!(parse("model/ranklib", RANKLIB, 1).is_err());
     assert!(
