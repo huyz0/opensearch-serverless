@@ -396,3 +396,44 @@ fn the_search_admission_knobs_come_from_the_register_and_their_variables_are_ign
     assert_eq!(warned.len(), 2, "{warned:?}");
     assert!(warned.iter().any(|w| w.contains("serverless.search.slots")));
 }
+
+#[test]
+fn the_plugin_bounds_come_from_the_register_and_their_variables_are_ignored_and_named() {
+    let pairs = [("OSS_LTR_MAX_WINDOW", "5"), ("OSS_SQL_SIZE_LIMIT", "7")];
+    let held = held(&[
+        ("serverless.ltr.max_window", "500"),
+        ("serverless.sql.size_limit", "50"),
+        ("serverless.sql.max_buckets", "99"),
+        ("serverless.geospatial.max_buckets_per_request", "8"),
+        ("serverless.geospatial.index_fields", "false"),
+        ("serverless.plugins.native.max_stuck", "2"),
+        ("serverless.plugins.native.stuck_action", "exit"),
+        ("serverless.ltr.cache_ttl", "9"),
+        ("serverless.ltr.cache_bytes", "2097152"),
+        ("serverless.sql.max_request_bytes", "4096"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.ltr_bounds.max_window, 500);
+    assert_eq!(c.sql_bounds.size_limit, 50);
+    assert_eq!(c.sql_bounds.max_buckets, 99);
+    assert_eq!(c.geo.max_buckets, 8);
+    assert!(!c.geo.fields);
+    assert_eq!(c.plugins.native_stuck.max_stuck, 2);
+    assert!(matches!(
+        c.plugins.native_stuck.action,
+        crate::plugins::StuckAction::Exit
+    ));
+    assert_eq!(c.ltr_bounds.cache_ttl_secs, 9);
+    assert_eq!(c.ltr_bounds.cache_bytes, 2_097_152);
+    assert_eq!(c.sql_bounds.max_request_bytes, 4_096);
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert_eq!(none.ltr_bounds.max_window, 1_000, "the default, not 5");
+    assert_eq!(none.sql_bounds.size_limit, 200, "the default, not 7");
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert!(
+        warned
+            .iter()
+            .any(|w| w.contains("serverless.ltr.max_window"))
+    );
+}

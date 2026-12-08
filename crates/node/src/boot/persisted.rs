@@ -144,6 +144,46 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_SEARCH_SHARD_ACTION_MAX_CONCURRENT",
             crate::settings::search_admission::SHARD_ACTION_MAX_CONCURRENT.setting(),
         ),
+        (
+            "OSS_LTR_MAX_WINDOW",
+            crate::ltr_setting::LTR_MAX_WINDOW.setting(),
+        ),
+        (
+            "OSS_LTR_CACHE_TTL",
+            crate::ltr_setting::LTR_CACHE_TTL.setting(),
+        ),
+        (
+            "OSS_LTR_CACHE_BYTES",
+            crate::ltr_setting::LTR_CACHE_BYTES.setting(),
+        ),
+        (
+            "OSS_SQL_SIZE_LIMIT",
+            crate::sql_setting::SQL_SIZE_LIMIT.setting(),
+        ),
+        (
+            "OSS_SQL_MAX_REQUEST_BYTES",
+            crate::sql_setting::SQL_MAX_REQUEST_BYTES.setting(),
+        ),
+        (
+            "OSS_SQL_MAX_BUCKETS",
+            crate::sql_setting::SQL_MAX_BUCKETS.setting(),
+        ),
+        (
+            "OSS_PLUGINS_NATIVE_STUCK_ACTION",
+            crate::plugins_native_setting::NATIVE_STUCK_ACTION.setting(),
+        ),
+        (
+            "OSS_PLUGINS_NATIVE_MAX_STUCK",
+            crate::plugins_native_setting::NATIVE_MAX_STUCK.setting(),
+        ),
+        (
+            "OSS_GEOSPATIAL_FIELDS",
+            crate::geospatial_setting::GEOSPATIAL_INDEX_FIELDS.setting(),
+        ),
+        (
+            "OSS_GEOSPATIAL_MAX_BUCKETS",
+            crate::geospatial_setting::GEOSPATIAL_MAX_BUCKETS.setting(),
+        ),
         ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
         ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
         (
