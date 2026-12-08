@@ -465,15 +465,9 @@ impl crate::assemble::Assembled {
                 .with_search_slots({
                     let search = Arc::clone(&self.search);
                     Arc::new(move || {
-                        let to = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
                         search
                             .search_slots_report()
-                            .map(|r| crate::nodes_route::GateCounts {
-                                slots: to(r.slots),
-                                waiting: to(r.waiting),
-                                in_use: to(r.in_use),
-                                admitted: r.admitted,
-                            })
+                            .map(|r| crate::nodes_route::gate_counts(&r))
                     })
                 }),
         );

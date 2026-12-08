@@ -9,3 +9,5 @@ Run on 2026-12-03 in a Linux sandbox: `cargo test -p oss-node --all-features --t
 - AC-5: `cluster_stats_count_the_live_nodes_from_their_leases` in crates/node/tests/nodes_routes.rs
 - AC-6: `the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_body` in crates/node/src/security_authz/tests.rs
 - AC-7: `the_search_pool_is_the_search_gates_counters_and_the_others_stay_zeros` in crates/node/src/nodes_stats.rs, and `each_proc_file_is_read_as_linux_writes_it` in crates/node/src/proc_stats.rs
+
+AC-7 was run on 2026-12-08 (`cargo test -p oss-node --all-features --lib`, the nodes_stats, proc_stats and gate_tests cases); the lines above date from 2026-12-03. The mapping of each gate counter to its pool field is `each_gate_counter_lands_in_its_own_pool_field` in crates/node/src/nodes_route/gate.rs.

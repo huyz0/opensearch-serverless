@@ -80,26 +80,28 @@ fn pool(
     out: &mut Vec<u8>,
     name: &str,
     (threads, queue, active, completed): (u64, u64, u64, u64),
+    rejected: u64,
 ) -> std::io::Result<()> {
     write!(
         out,
-        "\"{name}\":{{\"threads\":{threads},\"queue\":{queue},\"active\":{active},\"rejected\":0,\"largest\":{threads},\"completed\":{completed}}}"
+        "\"{name}\":{{\"threads\":{threads},\"queue\":{queue},\"active\":{active},\"rejected\":{rejected},\"largest\":{threads},\"completed\":{completed}}}"
     )
 }
 
 /// Stock's search, get and write thread pools. The search pool is the
-/// search gate's counters when one is installed (its slots, searches
-/// waiting and holding a slot, searches admitted); a search is never
-/// rejected, so `rejected` is 0. `get` and `write` have no counters here and
+/// search gate's counters when one is installed: its slots, the searches
+/// waiting and holding a slot, the searches admitted, and, as `rejected`,
+/// the searches that ran past a full gate (stock would have queued or
+/// rejected them). `get` and `write` have no counters here and
 /// stay zeros.
 fn thread_pool(out: &mut Vec<u8>, gate: Option<super::GateCounts>) -> std::io::Result<()> {
     let search = gate.map_or((0, 0, 0, 0), |g| (g.slots, g.waiting, g.in_use, g.admitted));
     out.write_all(b",\"thread_pool\":{")?;
-    pool(out, "search", search)?;
+    pool(out, "search", search, gate.map_or(0, |g| g.overflow))?;
     out.push(b',');
-    pool(out, "get", (0, 0, 0, 0))?;
+    pool(out, "get", (0, 0, 0, 0), 0)?;
     out.push(b',');
-    pool(out, "write", (0, 0, 0, 0))?;
+    pool(out, "write", (0, 0, 0, 0), 0)?;
     out.push(b'}');
     Ok(())
 }
@@ -476,6 +478,7 @@ mod page_cache_tests {
             in_use: 3,
             waiting: 2,
             admitted: 41,
+            overflow: 6,
         };
         let pools = draw(Some(gate));
         let search = &pools["search"];
@@ -484,7 +487,7 @@ mod page_cache_tests {
         assert_eq!(search["active"], 3);
         assert_eq!(search["queue"], 2);
         assert_eq!(search["completed"], 41);
-        assert_eq!(search["rejected"], 0, "a search is never rejected");
+        assert_eq!(search["rejected"], 6, "searches that ran past a full gate");
         assert_eq!(pools["write"]["completed"], 0);
         assert_eq!(pools["get"]["threads"], 0);
         assert_eq!(draw(None)["search"]["threads"], 0, "no gate installed");

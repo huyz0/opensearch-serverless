@@ -7,8 +7,8 @@
 //! addresses, version, roles and zone attribute, and the asking node's HTTP
 //! publish address, which a sniffing client connects to. The leases are the
 //! membership's last refresh, so an answer makes no store request. The
-//! sections a node does not measure (`os`, `jvm`, `thread_pool` and the
-//! rest) are left out rather than invented.
+//! sections `_nodes` info does not measure (`os`, `jvm`, `thread_pool` and
+//! the rest) are left out rather than invented; `_nodes/stats` draws them.
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -31,6 +31,8 @@ mod path;
 #[path = "nodes_stats.rs"]
 mod stats;
 
+#[cfg(feature = "reader")]
+pub(crate) use gate::gate_counts;
 pub use gate::{GateCounts, SlotsReport};
 use path::split;
 
