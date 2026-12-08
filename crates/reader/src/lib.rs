@@ -90,6 +90,7 @@ pub mod suggest_term;
 pub use search_collapse_inner::GroupHits;
 pub use search_inner_hits::{InnerResult, ParentInner};
 mod index_layout;
+pub mod search_slices;
 mod search_sort_missing;
 mod search_sort_nested;
 mod search_sort_value;

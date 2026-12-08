@@ -13,12 +13,14 @@ mod ad_preview;
 mod ad_results;
 mod ad_routes;
 mod ad_run;
+mod ad_stats;
 mod ad_stock;
 mod ad_takeover;
 mod ad_tasks;
 mod ad_top;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod alerting_actions;
+mod alerting_comments_stock;
 mod alerting_docs;
 mod alerting_execute;
 mod alerting_findings;
@@ -26,6 +28,10 @@ mod alerting_routes;
 mod alerting_run;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod alerting_stock;
+mod alerting_uri_input;
+mod alerting_workflow_actions;
+mod alerting_workflow_chain;
+mod alerting_workflow_stock;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod alias_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -87,9 +93,12 @@ mod boot_search_queue;
 mod boot_search_slots;
 mod boot_security_audit;
 mod boot_security_cert;
+mod boot_security_certs_api;
 mod boot_security_dls;
 mod boot_security_fls;
+mod boot_security_saml;
 mod boot_security_tenants;
+mod boot_security_token_lists;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_snapshots;
 mod boot_templates_ingest;
@@ -128,6 +137,8 @@ mod ism_delete_action;
 mod ism_node_actions;
 // Shared with `process_defaults`, whose ISM test uses the rest of it.
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod ism_alias_targets;
+mod ism_refresh;
 #[allow(dead_code)]
 mod ism_rig;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -224,38 +235,56 @@ mod search_default_pipeline_setting;
 mod search_pipeline_route;
 mod security_account;
 mod security_action_scopes;
+mod security_alias_grants;
+mod security_anonymous;
+mod security_attr_dls;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_authn;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_authz;
 mod security_builtin;
+mod security_cert_dn;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_compat_routes;
 mod security_config_api;
 mod security_dashboards;
 mod security_dashboards_capabilities;
+mod security_directory;
+mod security_dnff_lists;
 mod security_hardening;
+mod security_ids_in_use;
 mod security_jwt;
+mod security_jwt_sources;
+mod security_kerberos;
 mod security_ldap;
+mod security_ldap_authz;
+mod security_ldap_hosts;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;
 mod security_mget;
 mod security_mget_alias;
+mod security_notifications_actions;
 mod security_oidc;
 mod security_patch;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_plugin_tenant;
 mod security_probes;
+mod security_proxy;
+mod security_proxy_rig;
 mod security_read_scope_recheck;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_read_sql_recheck;
 mod security_revocation;
 mod security_route;
+mod security_saml;
 mod security_stored_audit;
 mod security_stored_config;
+mod security_system_indices;
+mod security_tenant_cost;
 mod security_tenant_isolation;
 mod security_tenant_recheck;
 mod security_tenant_refusals;
+mod security_tokens;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod settings_route;
 mod snapshot_delete;

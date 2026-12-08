@@ -36,8 +36,25 @@ pub(crate) struct Rig {
 }
 
 pub(crate) fn rig() -> Rig {
+    rig_with(None)
+}
+
+pub(crate) fn rig_with(obo: Option<Arc<oss_node::security_tokens::Obo>>) -> Rig {
+    rig_full(obo, None, 1_000_000)
+}
+
+/// A rig whose authenticator also takes Kerberos tokens with `acceptor`, its clock at `now_ms`.
+pub(crate) fn rig_kerberos(acceptor: oss_node::security_kerberos::Acceptor, now_ms: u64) -> Rig {
+    rig_full(None, Some(acceptor), now_ms)
+}
+
+fn rig_full(
+    obo: Option<Arc<oss_node::security_tokens::Obo>>,
+    kerberos: Option<oss_node::security_kerberos::Acceptor>,
+    now_ms: u64,
+) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
-    let now = Arc::new(AtomicU64::new(1_000_000));
+    let now = Arc::new(AtomicU64::new(now_ms));
     let clock: Clock = {
         let now = Arc::clone(&now);
         Arc::new(move || now.load(Ordering::SeqCst))
@@ -83,12 +100,20 @@ pub(crate) fn rig() -> Rig {
         Some((Arc::clone(&state), Arc::clone(&runtime))),
     )
     .expect("audit");
-    let auth = Arc::new(Authenticator::new(Arc::clone(&state), clock));
+    let mut auth = Authenticator::new(Arc::clone(&state), clock);
+    if let Some(obo) = &obo {
+        auth = auth.with_obo(Arc::clone(obo), Arc::clone(&runtime));
+    }
+    if let Some(acceptor) = kerberos {
+        auth = auth.with_kerberos(Arc::new(acceptor), Arc::clone(&runtime));
+    }
+    let auth = Arc::new(auth);
     let router = routes(Router::new(), &service).expect("routes");
     let router = compat_routes(router, &service, Some(&state)).expect("compat routes");
     let router = config_routes(router, &service, &state).expect("config routes");
     let router =
         oss_node::security_route::audit_routes(router, &service, &audit).expect("audit routes");
+    let router = oss_node::security_route::token_routes(router, &service, obo).expect("tokens");
     let router = account_routes(router, &service, &state)
         .expect("account routes")
         .with_guard(Arc::new(AuthGuard(auth, Some(Arc::clone(&audit)))));
@@ -187,7 +212,7 @@ fn a_body_the_plugin_would_refuse_stores_nothing() {
     for body in [
         "not json",
         r#"{"dynamic":{"bogus":true}}"#,
-        r#"{"dynamic":{"authc":{"k":{"http_authenticator":{"type":"kerberos"}}}}}"#,
+        r#"{"dynamic":{"authc":{"k":{"http_authenticator":{"type":"spnego"}}}}}"#,
     ] {
         let got = call(&r, ADMIN, "PUT", "/securityconfig/config", Some(body));
         assert_eq!(got.0, 400, "{body}: {}", got.1);
@@ -266,7 +291,7 @@ fn a_stored_document_that_does_not_check_leaves_the_node_serving_the_defaults() 
     let mut marker = vec![0u8; BUF];
     set.put(
         "config",
-        br#"{"dynamic":{"authc":{"x":{"http_authenticator":{"type":"kerberos"}}}}}"#,
+        br#"{"dynamic":{"authc":{"x":{"http_authenticator":{"type":"spnego"}}}}}"#,
         false,
         &mut marker,
     )

@@ -27,6 +27,8 @@ use h2::Reason;
 use h2::server::SendResponse;
 use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 
+use crate::preface::Client;
+
 use self::status::{DEADLINE_EXCEEDED, INVALID_ARGUMENT, Status, UNAVAILABLE, UNIMPLEMENTED};
 use crate::stream::{Shared, send_all};
 
@@ -80,6 +82,18 @@ fn plain(respond: &mut SendResponse<Bytes>, code: StatusCode) {
 
 /// Serves one gRPC call to its end.
 pub(crate) async fn serve(
+    request: Request<h2::RecvStream>,
+    respond: SendResponse<Bytes>,
+    shared: Arc<Shared>,
+    client: Arc<Client>,
+) {
+    call::CLIENT
+        .scope(client, serve_call(request, respond, shared))
+        .await;
+}
+
+/// Serves one gRPC call, with its client in [`call::CLIENT`].
+async fn serve_call(
     request: Request<h2::RecvStream>,
     mut respond: SendResponse<Bytes>,
     shared: Arc<Shared>,

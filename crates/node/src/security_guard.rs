@@ -8,6 +8,7 @@ use oss_coordinator::security::basic;
 use oss_rest::{Admission, Denial, Guard, Identity, Router, TrustedSecret, Verdict};
 
 use crate::security_auth::{Authenticator, Refusal};
+use crate::security_proxy::Outcome;
 use crate::security_setting::Category;
 
 const TEXT: &str = "text/plain; charset=UTF-8";
@@ -56,6 +57,11 @@ impl AuthGuard {
             pattern: None,
             status,
             source,
+            remote: match identity.and_then(Identity::forwarded_for) {
+                Some(forwarded) => forwarded,
+                None => req.remote_address(),
+            }
+            .map(|a| a.ip()),
         });
     }
 }
@@ -110,13 +116,64 @@ impl AuthGuard {
 
 impl Guard for AuthGuard {
     fn admit(&self, req: &Admission<'_>) -> Verdict {
+        // The SAML exchange is open: its caller has no credentials yet (docs/adr/0146).
+        if req.authorization().is_none()
+            && crate::security_saml::exchange::is_exchange(req.method(), req.path())
+            && self.0.saml.as_ref().is_some_and(|s| s.current().is_some())
+        {
+            let name = crate::security_saml::exchange::EXCHANGE_CALLER;
+            return Verdict::Allow(Some(Identity::token(Arc::from(name), Vec::new())));
+        }
+        let mut listed = false;
+        if let Some(domain) = self.0.proxy() {
+            listed = domain.lists(req.subject(), req.subject_is_dn());
+            match domain.claim(req, &|| self.0.config()) {
+                Outcome::Admit(identity) => {
+                    let name = identity.name().to_owned();
+                    let identity = self.0.with_roles_of(
+                        crate::security_ldap_authz::Kind::Proxy,
+                        &name,
+                        identity,
+                    );
+                    self.audit(
+                        req,
+                        Category::Authenticated,
+                        Some(&identity),
+                        None,
+                        Some("proxy"),
+                    );
+                    return self.with_tenant(req, identity);
+                }
+                Outcome::Refuse(refusal, note) => {
+                    let denial = refused(&self.0, refusal);
+                    self.audit(
+                        req,
+                        Category::FailedLogin,
+                        None,
+                        Some(denial.status),
+                        Some(note),
+                    );
+                    return Verdict::Deny(denial);
+                }
+                Outcome::NoUser | Outcome::NotProxy => {}
+            }
+        }
         // A name a trusted front vouched for wins over any credentials sent; it is
         // namespaced, so it cannot equal a stored, administrator, directory or token name.
-        if let Some(name) = req.subject() {
+        // A listed proxy's own name is never an identity.
+        // A whole DN has a prefix of its own, so no attribute value (which may hold `=` and
+        // `,`) can stand for it (ADR 0144).
+        if let Some(name) = req.subject().filter(|_| !listed) {
+            let (prefix, kind) = if req.subject_is_dn() {
+                ("certdn", crate::security_ldap_authz::Kind::CertDn)
+            } else {
+                ("cert", crate::security_ldap_authz::Kind::Cert)
+            };
             let identity = Identity::token(
-                Arc::from(format!("cert:{name}")),
-                vec![format!("cert:{name}")],
+                Arc::from(format!("{prefix}:{name}")),
+                vec![format!("{prefix}:{name}")],
             );
+            let identity = self.0.with_roles_of(kind, name, identity);
             self.audit(
                 req,
                 Category::Authenticated,
@@ -126,7 +183,29 @@ impl Guard for AuthGuard {
             );
             return self.with_tenant(req, identity);
         }
-        match self.0.admit_identity(req.authorization()) {
+        let token_header = match self.0.jwt_header().map(|h| req.header(h)) {
+            Some((_, true)) => {
+                let denial = refused(&self.0, Refusal::Unauthorized);
+                self.audit(
+                    req,
+                    Category::FailedLogin,
+                    None,
+                    Some(401),
+                    Some("repeated token header"),
+                );
+                return Verdict::Deny(denial);
+            }
+            Some((value, false)) => Some(value),
+            None => None,
+        };
+        let sent = token_header.flatten().is_some() || req.url_token().is_some();
+        if self.0.anonymous() && !sent && wants_anonymous(req) {
+            return self.anonymous(req);
+        }
+        match self
+            .0
+            .admit_request(req.authorization(), token_header, req.url_token())
+        {
             Ok(identity) => {
                 self.audit(req, Category::Authenticated, Some(&identity), None, None);
                 self.with_tenant(req, identity)
@@ -146,27 +225,99 @@ impl Guard for AuthGuard {
     }
 }
 
+impl AuthGuard {
+    /// Admits `req` as the anonymous user, or refuses it over gRPC as stock does.
+    fn anonymous(&self, req: &Admission<'_>) -> Verdict {
+        if req.transport() == Some(oss_rest::Transport::Grpc) {
+            let denial = Denial {
+                status: 400,
+                content_type: TEXT,
+                body: "Anonymous auth not supported over gRPC".to_owned(),
+                challenge: None,
+            };
+            self.audit(
+                req,
+                Category::FailedLogin,
+                None,
+                Some(400),
+                Some("anonymous"),
+            );
+            return Verdict::Deny(denial);
+        }
+        let identity = Identity::token(
+            Arc::from(ANONYMOUS_USER),
+            vec![ANONYMOUS_BACKEND_ROLE.to_owned()],
+        );
+        self.audit(
+            req,
+            Category::Authenticated,
+            Some(&identity),
+            None,
+            Some("anonymous"),
+        );
+        self.with_tenant(req, identity)
+    }
+}
+
+/// The user an anonymous request acts as, as on stock.
+pub const ANONYMOUS_USER: &str = "opendistro_security_anonymous";
+/// The backend role the anonymous user holds, as on stock.
+pub const ANONYMOUS_BACKEND_ROLE: &str = "opendistro_security_anonymous_backendrole";
+
+/// Whether `req` asks for anonymous login: it sends no `Authorization` header and either no
+/// `auth_type` or `auth_type=anonymous` (stock's `isRequestForAnonymousLogin`). Credentials sent
+/// are always checked, so anonymous login is never a way around a wrong password.
+fn wants_anonymous(req: &Admission<'_>) -> bool {
+    req.authorization().is_none()
+        && req
+            .query_param("auth_type")
+            .is_none_or(|kind| kind == "anonymous")
+}
+
 /// Whether an `Authorization` header is not one this server reads: not a
 /// basic or bearer scheme, or a basic one whose credentials do not decode.
 fn malformed(header: &str) -> bool {
     match header.split_once(' ') {
-        Some((scheme, _)) if scheme.eq_ignore_ascii_case("bearer") => false,
+        Some((scheme, _))
+            if scheme.eq_ignore_ascii_case("bearer")
+                || scheme.eq_ignore_ascii_case("negotiate") =>
+        {
+            false
+        }
         Some((scheme, _)) if scheme.eq_ignore_ascii_case("basic") => basic(header).is_none(),
         _ => true,
     }
 }
 
+/// Stock's body beside a `Negotiate` challenge.
+const NEGOTIATE_BODY: &str = r#"{"error":{"header":{"WWW-Authenticate":"Negotiate"}}}"#;
+
 fn refused(auth: &Authenticator, refusal: Refusal) -> Denial {
     match refusal {
+        // A challenging Kerberos domain asks as stock's does: `Negotiate`, with its JSON body.
+        Refusal::Unauthorized if auth.negotiates() => Denial {
+            status: 401,
+            content_type: oss_rest::JSON,
+            body: NEGOTIATE_BODY.to_owned(),
+            challenge: Some("Negotiate".into()),
+        },
         Refusal::Unauthorized => Denial {
             status: 401,
             content_type: TEXT,
             body: "Unauthorized".to_owned(),
-            challenge: Some(if auth.has_jwt() {
-                "Basic realm=\"OpenSearch Security\", Bearer"
-            } else {
-                "Basic realm=\"OpenSearch Security\""
-            }),
+            // With SAML on, its IdP challenge alone, as stock sends its one challenging domain's.
+            challenge: Some(
+                match auth
+                    .saml
+                    .as_ref()
+                    .and_then(|s| s.current())
+                    .and_then(|s| s.challenge())
+                {
+                    Some(idp) => idp.into(),
+                    None if auth.has_jwt() => "Basic realm=\"OpenSearch Security\", Bearer".into(),
+                    None => "Basic realm=\"OpenSearch Security\"".into(),
+                },
+            ),
         },
         Refusal::Throttled => Denial {
             status: 429,

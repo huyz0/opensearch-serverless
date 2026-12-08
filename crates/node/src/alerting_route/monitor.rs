@@ -16,6 +16,10 @@ const KINDS: &[&str] = &[
     "doc_level_monitor",
 ];
 
+/// Why a `uri` (cluster metrics) input is refused.
+pub(super) const URI_REFUSED: &str = "a cluster metrics input (uri) is not served by this node: \
+     a monitor's input is a search or a document-level input";
+
 /// A refused body: the plugin's status and message, and the exception it
 /// wraps as the cause (`None` when it has none).
 pub(super) struct Refused {
@@ -24,7 +28,7 @@ pub(super) struct Refused {
     pub(super) cause: Option<String>,
 }
 
-fn illegal(reason: impl Into<String>) -> Refused {
+pub(super) fn illegal(reason: impl Into<String>) -> Refused {
     let reason = reason.into();
     Refused {
         status: 400,
@@ -54,7 +58,7 @@ fn unit_secs(unit: &str) -> Option<u64> {
 
 /// The schedule of `body` in the index's text form, refusing one below
 /// `min_interval_secs`.
-fn schedule_of(body: &Value, min_interval_secs: u64) -> Result<String, Refused> {
+pub(super) fn schedule_of(body: &Value, min_interval_secs: u64) -> Result<String, Refused> {
     let schedule = body
         .get("schedule")
         .and_then(Value::as_object)
@@ -163,7 +167,7 @@ fn fresh_id() -> Result<Value, Refused> {
     })
 }
 
-fn set_id(object: &mut Map<String, Value>) -> Result<(), Refused> {
+pub(super) fn set_id(object: &mut Map<String, Value>) -> Result<(), Refused> {
     if !object.get("id").is_some_and(Value::is_string) {
         object.insert("id".to_owned(), fresh_id()?);
     }
@@ -225,6 +229,13 @@ fn normalize_inputs(inputs: &mut [Value]) -> Result<(), Refused> {
         let Some(input) = input.as_object_mut() else {
             return Err(illegal("an input must be an object"));
         };
+        if input.contains_key("uri") {
+            return Err(Refused {
+                status: 501,
+                reason: URI_REFUSED.to_owned(),
+                cause: None,
+            });
+        }
         if let Some(search) = input.get_mut("search").and_then(Value::as_object_mut)
             && let Some(query) = search.get_mut("query")
         {

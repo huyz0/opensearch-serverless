@@ -66,7 +66,7 @@ pub struct EdgeConfig {
     pub key: Option<PathBuf>,
     /// PEM CA certificates a client certificate is verified against on the `tls` and TLS `grpc` listeners; none asks for none.
     pub client_ca: Option<PathBuf>,
-    /// The subject attribute (`CN`, `O`, `OU`, `C`, `L` or `ST`) a verified certificate's name is read from.
+    /// The subject attribute (`CN`, `O`, `OU`, `C`, `L` or `ST`) a verified certificate's name is read from, or `DN` for the whole subject.
     pub subject_attribute: String,
     /// The per-process secret the server needs to accept the name; required with `client_ca`.
     pub trusted_secret: Option<Secret>,
@@ -201,6 +201,12 @@ impl EdgeConfig {
         if self.h3.is_some() && (self.cert.is_none() || self.key.is_none()) {
             return Err("the edge h3 listener needs both a certificate and a key".into());
         }
+        if self.trusted_secret.is_some() && !self.upstream.ip().is_loopback() {
+            return Err(
+                "an edge with the trusted secret needs a loopback upstream: the secret crosses it"
+                    .into(),
+            );
+        }
         if self.client_ca.is_some() {
             if self.tls.is_none() && self.grpc.is_none() {
                 return Err("edge client_ca needs a tls or grpc listener".into());
@@ -208,13 +214,8 @@ impl EdgeConfig {
             if self.trusted_secret.is_none() {
                 return Err("edge client_ca needs the trusted secret the server shares".into());
             }
-            if !self.upstream.ip().is_loopback() {
-                return Err(
-                    "edge client_ca needs a loopback upstream: the secret crosses it".into(),
-                );
-            }
             if !crate::subject::known(&self.subject_attribute) {
-                return Err("edge subject_attribute is one of CN, O, OU, C, L, ST".into());
+                return Err("edge subject_attribute is one of CN, O, OU, C, L, ST, DN".into());
             }
         }
         Ok(())

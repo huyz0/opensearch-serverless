@@ -122,6 +122,7 @@ impl SnapshotRestoreService {
         let values: Vec<(&str, String)> = state
             .settings
             .iter()
+            .filter(|(k, _)| restorable(k))
             .map(|(k, v)| (k.as_str(), text(v)))
             .collect();
         let changes: Vec<(&str, Option<&str>)> =
@@ -213,6 +214,7 @@ impl SnapshotRestoreService {
         let values: Vec<(&str, String)> = state
             .settings
             .iter()
+            .filter(|(k, _)| restorable(k))
             .map(|(k, v)| (k.as_str(), text(v)))
             .collect();
         let changes: Vec<(&str, Option<&str>)> =
@@ -227,6 +229,19 @@ impl SnapshotRestoreService {
             }
         }
     }
+}
+
+/// Whether a snapshot's persistent setting `key` is restored. The SAML domain's settings name
+/// the identity provider every node trusts, so only the security administrator writes them,
+/// through `PUT _cluster/settings`; a restore leaves them as they are (docs/adr/0146).
+fn restorable(key: &str) -> bool {
+    if crate::security_runtime::admin_only_setting(key) {
+        eprintln!(
+            "snapshot restore leaves [{key}] as it is: only the security administrator sets it"
+        );
+        return false;
+    }
+    true
 }
 
 #[cfg(test)]
@@ -309,5 +324,13 @@ mod tests {
         assert!(!valid(StateSet::SearchPipelines, "p", b"[]"));
         assert!(!valid(StateSet::IndexTemplates, "_t", b"{}"));
         assert!(!valid(StateSet::ComponentTemplates, "t", b"[]"));
+    }
+
+    // docs/specs/security-parity AC-59
+    #[test]
+    fn a_restore_leaves_the_saml_settings_alone() {
+        assert!(!restorable("plugins.security.saml.idp.metadata_url"));
+        assert!(restorable("plugins.security.restapi.roles_enabled"));
+        assert!(restorable("serverless.sql.enabled"));
     }
 }

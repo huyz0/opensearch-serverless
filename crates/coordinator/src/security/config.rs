@@ -1,14 +1,17 @@
 //! The security configuration a node holds: the users, role mappings and
 //! tenants read from the five document sets, and which roles a user has.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use oss_doc::mapping::json::{Json, parse};
+use oss_doc::mapping::json::Json;
 
 use super::Kind;
-use super::authz::{Authz, Filter, MAX_FILTER_BYTES, Scope};
+use super::authz::{Authz, Filter, Held, Role, Scope};
+use super::source::{Lookup, LookupError, Source};
 use super::stored_audit::StoredAudit;
 use super::stored_config::StoredConfig;
+use super::substitute::substitute;
 
 /// The built-in role a static administrator holds.
 pub const ALL_ACCESS: &str = "all_access";
@@ -22,12 +25,23 @@ pub struct Who<'a> {
     pub name: &'a str,
     /// The token's backend roles; `None` for a stored user.
     pub token: Option<&'a [String]>,
+    /// The role an API token carries of its own, held in addition to the roles its backend
+    /// roles map to.
+    pub permissions: Option<&'a Role>,
+    /// The attributes the identity carries (`attr.proxy.*`, ...), as the
+    /// request's authentication named them.
+    pub attributes: &'a [(Box<str>, Box<str>)],
 }
 
 impl<'a> Who<'a> {
     /// A stored user.
     pub fn stored(name: &'a str) -> Self {
-        Self { name, token: None }
+        Self {
+            name,
+            token: None,
+            attributes: &[],
+            permissions: None,
+        }
     }
 
     /// A user a token vouched for, holding `backend_roles`.
@@ -35,7 +49,22 @@ impl<'a> Who<'a> {
         Self {
             name,
             token: Some(backend_roles),
+            attributes: &[],
+            permissions: None,
         }
+    }
+
+    /// The same user holding `permissions` as a role of its own.
+    pub fn with_permissions(self, permissions: &'a Role) -> Self {
+        Self {
+            permissions: Some(permissions),
+            ..self
+        }
+    }
+
+    /// The same user carrying `attributes`.
+    pub fn with_attributes(self, attributes: &'a [(Box<str>, Box<str>)]) -> Self {
+        Self { attributes, ..self }
     }
 }
 
@@ -56,6 +85,9 @@ pub struct User {
     pub roles: Vec<String>,
     /// Names of the user's attributes.
     pub attributes: Vec<String>,
+    /// The attributes whose value is a string, number or boolean, as text
+    /// (`${attr.internal.<name>}` in a query).
+    pub values: Vec<(String, String)>,
 }
 
 /// Who a role is granted to.
@@ -74,12 +106,15 @@ pub struct Mapping {
 pub struct Config {
     users: BTreeMap<String, User>,
     mappings: BTreeMap<String, Mapping>,
-    tenants: Vec<String>,
+    pub(super) tenants: Vec<String>,
     admin: Option<String>,
-    authz: Authz,
+    pub(super) authz: Authz,
     stored: StoredConfig,
     audit: Option<StoredAudit>,
+    tokens: BTreeMap<String, super::ApiToken>,
     admin_roles: Option<Vec<String>>,
+    source: Source,
+    pub(super) tenant_source: Source,
 }
 
 fn strings(doc: &Json, key: &str) -> Vec<String> {
@@ -120,6 +155,7 @@ impl Config {
                 roles: vec![ALL_ACCESS.to_owned()],
                 // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
                 attributes: Vec::new(),
+                values: Vec::new(),
             },
         );
         // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
@@ -132,26 +168,8 @@ impl Config {
     pub fn add(&mut self, kind: Kind, name: &str, doc: &Json) {
         match kind {
             Kind::InternalUsers if self.admin.as_deref() != Some(name) => {
-                let attributes = match doc.get("attributes") {
-                    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-                    Some(Json::Obj(members)) => members.iter().map(|(k, _)| k.clone()).collect(),
-                    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-                    _ => Vec::new(),
-                };
-                self.users.insert(
-                    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-                    name.to_owned(),
-                    User {
-                        hash: match doc.get("hash") {
-                            Some(Json::Str(h)) => h.clone(),
-                            // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-                            _ => String::new(),
-                        },
-                        backend_roles: strings(doc, "backend_roles"),
-                        roles: strings(doc, "opendistro_security_roles"),
-                        attributes,
-                    },
-                );
+                // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
+                self.users.insert(name.to_owned(), User::from_doc(doc));
             }
             Kind::RolesMapping => {
                 self.mappings.insert(
@@ -186,6 +204,24 @@ impl Config {
         self
     }
 
+    /// Adds the API token a stored document holds; a document that does not
+    /// check adds none.
+    pub fn add_token(&mut self, bytes: &[u8]) {
+        if let Some(token) = super::ApiToken::from_stored(bytes) {
+            self.tokens.insert(token.id.clone(), token);
+        }
+    }
+
+    /// The API token `id`, if one is stored.
+    pub fn api_token(&self, id: &str) -> Option<&super::ApiToken> {
+        self.tokens.get(id)
+    }
+
+    /// The stored API tokens, in no order.
+    pub fn api_tokens(&self) -> impl Iterator<Item = &super::ApiToken> {
+        self.tokens.values()
+    }
+
     /// The stored audit configuration, if one is stored.
     pub fn audit(&self) -> Option<&StoredAudit> {
         self.audit.as_ref()
@@ -217,9 +253,34 @@ impl Config {
         })
     }
 
-    /// The user `name`, if there is one.
-    pub fn user(&self, name: &str) -> Option<&User> {
-        self.users.get(name)
+    /// The user `name`, if there is one: held in the snapshot, or read by
+    /// name from a moved set. A user that could not be read is none.
+    pub fn user(&self, name: &str) -> Option<Cow<'_, User>> {
+        self.user_checked(name).ok().flatten()
+    }
+
+    /// As [`Config::user`], telling a user that is not there from one that
+    /// could not be looked up, which is never an answer either way.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError`].
+    pub fn user_checked(&self, name: &str) -> Result<Option<Cow<'_, User>>, LookupError> {
+        if let Some(user) = self.users.get(name) {
+            return Ok(Some(Cow::Borrowed(user)));
+        }
+        match self.source.lookup(name) {
+            Lookup::Found(user) => Ok(Some(Cow::Owned(user))),
+            Lookup::Absent => Ok(None),
+            Lookup::Failed(e) => Err(e),
+        }
+    }
+
+    /// Reads users the snapshot does not hold from `source`.
+    #[must_use]
+    pub fn with_source(mut self, source: Source) -> Self {
+        self.source = source;
+        self
     }
 
     /// Whether `who` is the static administrator. A token identity never is.
@@ -230,14 +291,15 @@ impl Config {
 
     /// The backend roles of `who`: the token's for a token identity, the
     /// stored user's otherwise.
-    pub fn backend_roles_of<'a>(&'a self, who: impl Into<Who<'a>>) -> &'a [String] {
+    pub fn backend_roles_of<'a>(&'a self, who: impl Into<Who<'a>>) -> Cow<'a, [String]> {
         let who = who.into();
         match who.token {
-            Some(roles) => roles,
-            None => self
-                .users
-                .get(who.name)
-                .map_or(&[][..], |u| u.backend_roles.as_slice()),
+            Some(roles) => Cow::Borrowed(roles),
+            None => match self.user(who.name) {
+                Some(Cow::Borrowed(u)) => Cow::Borrowed(u.backend_roles.as_slice()),
+                Some(Cow::Owned(u)) => Cow::Owned(u.backend_roles),
+                None => Cow::Borrowed(&[]),
+            },
         }
     }
 
@@ -248,7 +310,7 @@ impl Config {
     /// applies to a token).
     pub fn roles_of<'a>(&self, who: impl Into<Who<'a>>) -> Vec<String> {
         let who = who.into();
-        let user = self.users.get(who.name);
+        let user = self.user(who.name);
         if who.token.is_none() && user.is_none() {
             // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
             return Vec::new();
@@ -276,12 +338,16 @@ impl Config {
 
     /// Whether `who` holds what `all_access` holds.
     pub fn all_access<'a>(&self, who: impl Into<Who<'a>>) -> bool {
-        self.authz.all_access(&self.roles_of(who))
+        let who = who.into();
+        self.authz
+            .all_access(Held::new(&self.roles_of(who), who.permissions))
     }
 
     /// Whether `who` may take the cluster-level `action`.
     pub fn cluster_allows<'a>(&self, who: impl Into<Who<'a>>, action: &str) -> bool {
-        self.authz.cluster_allows(&self.roles_of(who), action)
+        let who = who.into();
+        self.authz
+            .cluster_allows(Held::new(&self.roles_of(who), who.permissions), action)
     }
 
     /// Whether `who` may take `action` on every one of `indices` (none
@@ -293,8 +359,19 @@ impl Config {
         indices: &[&str],
     ) -> bool {
         let who = who.into();
+        self.authz.indices_allow(
+            Held::new(&self.roles_of(who), who.permissions),
+            who.name,
+            action,
+            indices,
+        )
+    }
+
+    /// Whether `who` holds `action` on some index pattern.
+    pub fn grants_anywhere<'a>(&self, who: impl Into<Who<'a>>, action: &str) -> bool {
+        let who = who.into();
         self.authz
-            .indices_allow(&self.roles_of(who), who.name, action, indices)
+            .grants_anywhere(Held::new(&self.roles_of(who), who.permissions), action)
     }
 
     /// The filter a read of `indices` by `who` carries (document-level
@@ -308,11 +385,11 @@ impl Config {
         let who = who.into();
         let backend = self.backend_roles_of(who);
         self.authz.index_filter(
-            &self.roles_of(who),
+            Held::new(&self.roles_of(who), who.permissions),
             who.name,
             action,
             indices,
-            &|template| substitute(template, who.name, backend),
+            &|template| substitute(template, who.name, &backend, &|n| self.attribute_of(who, n)),
         )
     }
 
@@ -327,12 +404,33 @@ impl Config {
         let who = who.into();
         let backend = self.backend_roles_of(who);
         self.authz.index_scope(
-            &self.roles_of(who),
+            Held::new(&self.roles_of(who), who.permissions),
             who.name,
             action,
             indices,
-            &|template| substitute(template, who.name, backend),
+            &|template| substitute(template, who.name, &backend, &|n| self.attribute_of(who, n)),
         )
+    }
+
+    /// The value of attribute `name` for `who`: `attr.internal.<n>` from the stored user
+    /// (never for a token identity), any other from what the identity carries.
+    fn attribute_of(&self, who: Who<'_>, name: &str) -> Option<String> {
+        if let Some(key) = name.strip_prefix("attr.internal.") {
+            if who.token.is_some() {
+                return None;
+            }
+            let user = self.user(who.name)?;
+            return user
+                .values
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone());
+        }
+        who.attributes
+            .iter()
+            .find(|(k, _)| &**k == name)
+            // ALLOC: one attribute value, bounded by the identity limit.
+            .map(|(_, v)| v.to_string())
     }
 
     /// The tenants `name` can use: its own private one, and for the
@@ -364,7 +462,8 @@ impl Config {
             // ALLOC: one request's tenant set, at most the stored tenants.
             names.iter().map(|n| ((*n).to_owned(), true)).collect()
         } else {
-            self.authz.tenants_granted(&self.roles_of(who), &names)
+            self.authz
+                .tenants_granted(Held::new(&self.roles_of(who), who.permissions), &names)
         };
         // ALLOC: one request's tenant name.
         access.insert(who.name.to_owned(), true);
@@ -380,88 +479,11 @@ impl Config {
             return Some(true);
         }
         self.authz
-            .tenants_granted(&self.roles_of(who), &["global_tenant"])
+            .tenants_granted(
+                Held::new(&self.roles_of(who), who.permissions),
+                &["global_tenant"],
+            )
             .get("global_tenant")
             .copied()
     }
-}
-
-/// A JSON string's content: `text` with what a string cannot hold escaped.
-fn escaped(text: &str) -> String {
-    // ALLOC: one substituted value, at most twice its length.
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            // ALLOC: one control character's escape, six bytes.
-            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// `template` with `${user.name}` and `${user.roles}` replaced, each value
-/// escaped so it cannot leave its string. `${user.name}` is taken only inside
-/// a JSON string, and `${user.roles}` (a comma-separated list of quoted
-/// strings) only outside one, so no value can restructure the query. `None`
-/// for any other variable, an unclosed one, a variable in the wrong place, a
-/// template or result over [`MAX_FILTER_BYTES`] (checked as it grows), or a
-/// result that is not JSON.
-fn substitute(template: &str, name: &str, backend_roles: &[String]) -> Option<String> {
-    if template.len() > MAX_FILTER_BYTES {
-        return None;
-    }
-    // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
-    let mut out = String::with_capacity(template.len());
-    let mut in_string = false;
-    let mut escaped_next = false;
-    let mut chars = template.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        if c == '$' && template[at..].starts_with("${") {
-            let end = template[at..].find('}')?;
-            let variable = template.get(at.checked_add(2)?..at.checked_add(end)?)?;
-            match (variable, in_string) {
-                ("user.name", true) => out.push_str(&escaped(name)),
-                ("user.roles", false) => {
-                    for (i, role) in backend_roles.iter().enumerate() {
-                        if i > 0 {
-                            out.push(',');
-                        }
-                        out.push('"');
-                        out.push_str(&escaped(role));
-                        out.push('"');
-                        if out.len() > MAX_FILTER_BYTES {
-                            return None;
-                        }
-                    }
-                }
-                _ => return None,
-            }
-            // Skip the variable's text.
-            let stop = at.checked_add(end)?;
-            while chars.peek().is_some_and(|(i, _)| *i <= stop) {
-                chars.next();
-            }
-        } else {
-            if in_string {
-                if escaped_next {
-                    escaped_next = false;
-                } else if c == '\\' {
-                    escaped_next = true;
-                } else if c == '"' {
-                    in_string = false;
-                }
-            } else if c == '"' {
-                in_string = true;
-            }
-            out.push(c);
-        }
-        if out.len() > MAX_FILTER_BYTES {
-            return None;
-        }
-    }
-    parse(out.as_bytes()).ok()?;
-    Some(out)
 }

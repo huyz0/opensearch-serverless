@@ -52,6 +52,10 @@ pub enum DomainKind {
     Jwt,
     /// A bearer token from an OpenID Connect provider.
     Openid,
+    /// A bearer token exchanged for a SAML response.
+    Saml,
+    /// A Kerberos ticket in a SPNEGO token (docs/adr/0192).
+    Kerberos,
 }
 
 /// What one stored domain says.
@@ -69,6 +73,9 @@ pub struct Domain {
     pub challenge: bool,
     /// Users it never authenticates.
     pub skip_users: Vec<String>,
+    /// A Kerberos domain's `strip_realm_from_principal` (default true): the user is
+    /// `alice/admin`, not `alice/admin@EXAMPLE.COM`.
+    pub strip_realm: bool,
 }
 
 /// The stored configuration as a node holds it: none, or the validated
@@ -81,7 +88,7 @@ pub struct StoredConfig {
 
 impl Eq for StoredConfig {}
 
-fn bad(message: &str) -> Answer {
+pub(super) fn bad(message: &str) -> Answer {
     // ALLOC: error path; one message.
     let mut text = String::new();
     write_str(&mut text, message);
@@ -107,6 +114,8 @@ fn kind_of(name: &str, domain: &Json) -> Result<DomainKind, Answer> {
         (Some("basic"), None | Some("intern" | "internal")) => Ok(DomainKind::Basic),
         (Some("jwt"), _) => Ok(DomainKind::Jwt),
         (Some("openid"), _) => Ok(DomainKind::Openid),
+        (Some("saml"), _) => Ok(DomainKind::Saml),
+        (Some("kerberos"), _) => Ok(DomainKind::Kerberos),
         // ALLOC: error path; one message.
         (Some(other), _) => Err(bad(&format!(
             "authc domain [{name}] has an authenticator of type [{other}] that this server does not provide"
@@ -124,6 +133,19 @@ fn domain_of(name: &str, doc: &Json) -> Result<Domain, Answer> {
         return Err(bad(&format!("authc domain [{name}] is not an object")));
     }
     let kind = kind_of(name, doc)?;
+    // SAML is configured by persisted cluster settings, never this document (docs/adr/0146).
+    if kind == DomainKind::Saml
+        && doc
+            .get("http_authenticator")
+            .and_then(|a| a.get("config"))
+            .is_some_and(|c| !matches!(c, Json::Obj(members) if members.is_empty()))
+    {
+        // ALLOC: error path; one message.
+        return Err(bad(&format!(
+            "authc domain [{name}] is a saml domain with a config: set it with the plugins.security.saml.* cluster settings, and the exchange key with OSS_SECURITY_SAML_EXCHANGE_KEY on every node"
+        )));
+    }
+    let kerberos = super::stored_kerberos::kerberos_config(name, kind, doc)?;
     let flag = |at: &Json, key: &str, default: bool| match at.get(key) {
         None => Ok(default),
         Some(Json::Bool(b)) => Ok(*b),
@@ -185,6 +207,7 @@ fn domain_of(name: &str, doc: &Json) -> Result<Domain, Answer> {
         order,
         challenge,
         skip_users,
+        strip_realm: kerberos,
     })
 }
 
@@ -303,6 +326,15 @@ impl StoredConfig {
                 && d.http_enabled
                 && user.is_none_or(|u| !d.skip_users.iter().any(|s| s == u))
         })
+    }
+
+    /// The first enabled Kerberos domain, in order, when one is stored.
+    #[must_use]
+    pub fn kerberos(&self) -> Option<&Domain> {
+        self.domains
+            .iter()
+            .filter(|d| d.kind == DomainKind::Kerberos && d.http_enabled)
+            .min_by_key(|d| d.order)
     }
 
     /// The domains that ask the client for credentials, in order.

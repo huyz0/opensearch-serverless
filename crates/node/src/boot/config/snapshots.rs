@@ -102,8 +102,6 @@ pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config
     to.snapshots_partial_shards = from.snapshots.take_partial_shards;
     to.snapshots_capture_global_state = from.snapshots.take_capture_global_state;
     to.snapshots_restore = from.snapshots.restore;
-    to.system_index_patterns
-        .clone_from(&from.snapshots.system_index_patterns);
     to.snapshots_stock = from.snapshots.stock;
     to.stock_roots = (
         from.snapshots.stock_fs_roots.clone(),
@@ -352,7 +350,6 @@ mod tests {
         let mut to = crate::assemble::Config::new("", "n1", [0; 6]);
         super::apply(&from, &mut to);
         assert!(to.snapshots && to.snapshots_take && to.snapshots_restore);
-        assert_eq!(to.system_index_patterns, ".kibana*");
         let from = NodeConfig::from_lookup(lookup(&with(&[
             ("OSS_SNAPSHOTS_STOCK_ENABLED", "true"),
             ("OSS_STOCK_REPO_ROOTS", "/srv"),

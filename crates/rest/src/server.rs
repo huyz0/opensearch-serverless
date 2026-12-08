@@ -302,6 +302,7 @@ fn work(mut worker: Worker, rx: &Mutex<Receiver<TcpStream>>, shared: &Shared, co
             let replay = Replay {
                 bytes: entry.bytes,
                 permit,
+                facts: entry.facts,
             };
             run(&mut worker, entry.stream, shared, counters, Some(replay));
             // The permit may have gone unused (a denied replay, a failed
@@ -354,10 +355,7 @@ fn run(
     let served = panic::catch_unwind(AssertUnwindSafe(|| serve(worker, &stream, shared, replay)));
     if let (Ok(Some(ticket)), Some(queue)) = (served, &shared.queue) {
         std::mem::forget(open);
-        queue.park(
-            Entry::new(stream, ticket.bytes, ticket.tenant),
-            &counters.open,
-        );
+        queue.park(Entry::new(stream, ticket), &counters.open);
         return;
     }
     drop(stream);

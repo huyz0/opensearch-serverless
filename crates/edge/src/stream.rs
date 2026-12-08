@@ -1,18 +1,17 @@
 //! One HTTP/2 request stream, bridged to one HTTP/1.1 connection on the node's own listener.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use bytes::Bytes;
 use h2::server::SendResponse;
 use h2::{Reason, RecvStream, SendStream};
 use http::{HeaderValue, Method, Request, Response, StatusCode};
 use tokio::io::AsyncWriteExt;
-use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::sync::Semaphore;
 
 use crate::config::EdgeConfig;
+use crate::preface::{self, Client, Transport};
 use crate::translate::{self, Head, Refusal};
 use crate::upstream::Response as Upstream;
 
@@ -22,8 +21,6 @@ pub(crate) struct Shared {
     pub(crate) streams: Arc<Semaphore>,
     pub(crate) connections: Arc<Semaphore>,
 }
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn status_only(respond: &mut SendResponse<Bytes>, status: StatusCode) {
     if let Ok(response) = Response::builder().status(status).body(()) {
@@ -37,7 +34,7 @@ pub(crate) async fn serve(
     mut respond: SendResponse<Bytes>,
     alt_svc: Option<HeaderValue>,
     shared: Arc<Shared>,
-    subject: Option<Arc<str>>,
+    client: Arc<Client>,
 ) {
     let Ok(_permit) = Arc::clone(&shared.streams).try_acquire_owned() else {
         respond.send_reset(Reason::REFUSED_STREAM);
@@ -57,9 +54,6 @@ pub(crate) async fn serve(
         headers: &parts.headers,
         length,
         end_of_stream,
-        trusted: subject
-            .as_deref()
-            .zip(shared.config.trusted_secret.as_ref().map(|s| s.expose())),
     };
     let bytes = match translate::write_head(
         &head,
@@ -72,12 +66,9 @@ pub(crate) async fn serve(
             return status_only(&mut respond, StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE);
         }
     };
-    let connected =
-        tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(shared.config.upstream)).await;
-    let Ok(Ok(socket)) = connected else {
+    let Ok(socket) = preface::connect(&shared, Some(&client), Transport::H2).await else {
         return status_only(&mut respond, StatusCode::BAD_GATEWAY);
     };
-    let _ = socket.set_nodelay(true);
     let (rd, mut wr) = socket.into_split();
     if wr.write_all(&bytes).await.is_err() {
         return status_only(&mut respond, StatusCode::BAD_GATEWAY);

@@ -14,13 +14,20 @@ use crate::security_state::SecurityState;
 mod doc_reads;
 #[path = "security_authz_handler.rs"]
 mod handler;
+#[path = "security_authz_ids.rs"]
+mod ids;
 pub use handler::HANDLER;
 #[path = "security_authz_knn.rs"]
 mod knn;
 #[path = "security_authz_maintenance.rs"]
 mod maintenance;
+#[path = "security_authz_notifications.rs"]
+mod notifications;
+#[path = "security_authz_system.rs"]
+mod system;
 #[path = "security_authz_table.rs"]
 mod table;
+pub use system::SystemGuard;
 
 const JSON: &str = "application/json; charset=UTF-8";
 const TEXT: &str = "text/plain; charset=UTF-8";
@@ -234,12 +241,12 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     (
         POST,
         "/{index}/_pit",
-        Rule::Index("indices:data/read/point_in_time/create"),
+        Rule::Filtered("indices:data/read/point_in_time/create"),
     ),
     (
         POST,
         "/{index}/_search/point_in_time",
-        Rule::Index("indices:data/read/point_in_time/create"),
+        Rule::Filtered("indices:data/read/point_in_time/create"),
     ),
 ];
 
@@ -289,18 +296,30 @@ pub(crate) fn elements(expression: &str) -> Option<Vec<&str>> {
 pub struct RouteAuthorizer {
     state: Arc<SecurityState>,
     audit: Option<Arc<crate::security_audit::Audit>>,
+    system: SystemGuard,
 }
 
 impl RouteAuthorizer {
     /// An authorizer over `state`.
     pub fn new(state: Arc<SecurityState>) -> Self {
-        Self { state, audit: None }
+        Self {
+            state,
+            audit: None,
+            system: SystemGuard::default(),
+        }
     }
 
     /// The same authorizer, recording its decisions in `audit`.
     #[must_use]
     pub fn with_audit(mut self, audit: Arc<crate::security_audit::Audit>) -> Self {
         self.audit = Some(audit);
+        self
+    }
+
+    /// The same authorizer, also refusing the system indices `guard` names.
+    #[must_use]
+    pub fn with_system(mut self, guard: SystemGuard) -> Self {
+        self.system = guard;
         self
     }
 
@@ -320,6 +339,7 @@ impl RouteAuthorizer {
             pattern: Some(req.pattern()),
             status: denial.map(|d| d.status),
             source: None,
+            remote: req.remote_address().map(|a| a.ip()),
         });
     }
 }
@@ -346,6 +366,7 @@ fn refuse(config: &Config, user: Who<'_>, action: &str) -> Denial {
 
 fn allowed(
     config: &Config,
+    system: &SystemGuard,
     user: Who<'_>,
     rule: Rule,
     req: &Authorization<'_>,
@@ -381,9 +402,9 @@ fn allowed(
                 return Err(action.to_owned());
             };
             let granted = if matches!(rule, Rule::Filtered(_)) {
-                config.index_scope(user, action, &refs).is_some()
+                system.filtered_allows(config, user, action, &refs, req.pattern())
             } else {
-                config.indices_allow(user, action, &refs)
+                !system.refuses(config, user, &refs) && config.indices_allow(user, action, &refs)
             };
             granted.then_some(()).ok_or_else(|| action.to_owned())
         }
@@ -467,7 +488,7 @@ impl RouteAuthorizer {
                 challenge: None,
             });
         }
-        allowed(&config, user, rule, req)
+        allowed(&config, &self.system, user, rule, req)
             .err()
             .or_else(|| read_only(tenant, rule, req))
             .map(|action| refuse(&config, user, &action))

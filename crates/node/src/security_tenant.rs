@@ -23,12 +23,22 @@ pub enum Refusal {
 }
 
 /// The tenancy switches a node follows, set from the cluster register.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Tenancy {
     /// Private and named tenants are isolated, not refused.
     pub enabled: Arc<AtomicBool>,
     /// A user may select their own private tenant.
     pub private: Arc<AtomicBool>,
+}
+
+impl Default for Tenancy {
+    /// Both switches on, the settings' defaults.
+    fn default() -> Self {
+        Self {
+            enabled: Arc::new(AtomicBool::new(true)),
+            private: Arc::new(AtomicBool::new(true)),
+        }
+    }
 }
 
 impl Tenancy {
@@ -127,10 +137,11 @@ pub fn access(
             // ALLOC: one refusal, fixed global name.
             .ok_or_else(|| Refusal::Forbidden(name.to_owned()));
     }
-    let (_, writable) = config
-        .tenant_access(who)
-        .into_iter()
-        .find(|(held, _)| held == name)
+    // A lookup that failed is a refusal, never a grant.
+    let writable = config
+        .tenant_held(who, name)
+        .ok()
+        .flatten()
         // ALLOC: one refusal, bounded by the parsed tenant header.
         .ok_or_else(|| Refusal::Forbidden(name.to_owned()))?;
     if !view.enabled {

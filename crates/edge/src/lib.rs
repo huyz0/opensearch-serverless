@@ -6,13 +6,17 @@
 //! bounded by construction: `max_streams` in flight and `max_connections` open, charged to the
 //! request-body pool when it starts.
 
+pub mod cert_info;
 mod config;
 mod grpc;
 mod h3stream;
+mod preface;
 mod quic;
+pub mod reload;
 mod serve;
 mod stream;
 mod subject;
+mod subject_dn;
 mod tls;
 mod translate;
 mod upstream;
@@ -65,6 +69,7 @@ pub struct Edge {
     h3: Option<SocketAddr>,
     retries: quic::Retries,
     grpc: Option<SocketAddr>,
+    reloader: Option<Arc<reload::Reloader>>,
     _reservation: Reservation,
 }
 
@@ -77,14 +82,26 @@ impl Edge {
     /// or key is unusable, or a socket cannot be bound.
     pub fn start(config: EdgeConfig, budget: &MemoryBudget) -> Result<Self, EdgeError> {
         config.validate().map_err(EdgeError::Config)?;
-        let acceptor = match (&config.cert, &config.key) {
-            (Some(cert), Some(key)) if config.tls.is_some() || config.grpc.is_some() => Some(
-                tls::acceptor(cert, key, config.client_ca.as_deref()).map_err(EdgeError::Tls)?,
+        let tcp_tls = config.tls.is_some() || config.grpc.is_some();
+        let material = match (&config.cert, &config.key) {
+            (Some(cert), Some(key)) if tcp_tls || config.h3.is_some() => Some(
+                tls::Material::load(cert, key, config.client_ca.as_deref())
+                    .map_err(EdgeError::Tls)?,
             ),
             _ => None,
         };
-        let quic_crypto = match (&config.cert, &config.key, config.h3) {
-            (Some(cert), Some(key), Some(_)) => Some(tls::quic(cert, key).map_err(EdgeError::Tls)?),
+        let acceptor: Option<serve::Tls> = match &material {
+            Some(m) if tcp_tls => Some(Arc::new(std::sync::RwLock::new(
+                m.acceptor().map_err(EdgeError::Tls)?,
+            ))),
+            _ => None,
+        };
+        let quic_crypto = match &material {
+            Some(m) if config.h3.is_some() => Some(m.quic().map_err(EdgeError::Tls)?),
+            _ => None,
+        };
+        let config_paths = match (&config.cert, &config.key) {
+            (Some(cert), Some(key)) => Some((cert.clone(), key.clone(), config.client_ca.clone())),
             _ => None,
         };
         let reservation = budget
@@ -136,6 +153,8 @@ impl Edge {
             connections: Arc::new(Semaphore::new(config.max_connections)),
             config,
         });
+        let mut quic_endpoint = None;
+        let tcp_acceptor = acceptor.clone();
         {
             let _guard = runtime.enter();
             if let Some(l) = h2c {
@@ -173,6 +192,7 @@ impl Edge {
             }
             if let (Some(socket), Some(crypto)) = (h3_socket, quic_crypto) {
                 let endpoint = quic::endpoint(socket, crypto, &shared)?;
+                quic_endpoint = Some((endpoint.clone(), Arc::clone(&shared)));
                 runtime.spawn(quic::accept_loop(
                     endpoint,
                     Arc::clone(&shared),
@@ -181,6 +201,14 @@ impl Edge {
                 ));
             }
         }
+        // The certificates a TLS listener serves, and the way to replace them.
+        let reloader = match (&material, &config_paths) {
+            (Some(m), Some(paths)) => Some(Arc::new(
+                reload::Reloader::new(paths.clone(), m, tcp_acceptor, quic_endpoint)
+                    .map_err(EdgeError::Tls)?,
+            )),
+            _ => None,
+        };
         Ok(Self {
             runtime: Some(runtime),
             stop,
@@ -189,6 +217,7 @@ impl Edge {
             h3: h3_addr,
             retries,
             grpc: grpc_addr,
+            reloader,
             _reservation: reservation,
         })
     }
@@ -222,6 +251,20 @@ impl Edge {
     #[must_use]
     pub fn grpc_addr(&self) -> Option<SocketAddr> {
         self.grpc
+    }
+
+    /// The certificates the TLS listeners serve, client-CA certificates first; `None` when no
+    /// listener uses TLS.
+    #[must_use]
+    pub fn certificates(&self) -> Option<Arc<[cert_info::CertInfo]>> {
+        self.reloader.as_ref().map(|r| r.certificates())
+    }
+
+    /// What reloads the TLS listeners' certificates from their files; `None` when no listener
+    /// uses TLS.
+    #[must_use]
+    pub fn reloader(&self) -> Option<Arc<reload::Reloader>> {
+        self.reloader.clone()
     }
 
     /// Stops accepting, drops open connections and returns the memory.

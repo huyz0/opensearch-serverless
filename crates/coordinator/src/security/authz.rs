@@ -7,8 +7,10 @@ use std::sync::OnceLock;
 
 use oss_doc::mapping::json::{Json, parse};
 
+mod held;
 mod permission;
 mod tenants;
+pub use held::Held;
 pub use tenants::TenantPermission;
 
 /// The stock plugin's built-in action groups and roles, as shipped.
@@ -311,8 +313,9 @@ impl Authz {
 
     /// Whether `roles` hold what `all_access` holds: the cluster permission
     /// `*` and an index permission over `*` granting `*`, written as such.
-    pub fn all_access(&self, roles: &[String]) -> bool {
-        let held = || roles.iter().filter_map(|r| self.roles.get(r));
+    pub fn all_access<'r>(&self, roles: impl Into<Held<'r>>) -> bool {
+        let roles = roles.into();
+        let held = || roles.iter(self);
         held().any(|r| r.cluster.iter().any(|c| c == "*"))
             && held().any(|r| {
                 r.indices.iter().filter(|p| !p.restricted).any(|p| {
@@ -322,11 +325,9 @@ impl Authz {
     }
 
     /// Whether any of `roles` grants the cluster-level `action`.
-    pub fn cluster_allows(&self, roles: &[String], action: &str) -> bool {
-        roles
-            .iter()
-            .filter_map(|r| self.roles.get(r))
-            .any(|r| self.grants(&r.cluster, action))
+    pub fn cluster_allows<'r>(&self, roles: impl Into<Held<'r>>, action: &str) -> bool {
+        let roles = roles.into();
+        roles.iter(self).any(|r| self.grants(&r.cluster, action))
     }
 
     /// Whether any of `roles` grants `action` on every index in `indices`,
@@ -334,24 +335,33 @@ impl Authz {
     /// permission's pattern that grants the action. No index is the request
     /// for all of them. `user` replaces `${user.name}` in a pattern, except
     /// that a name holding a wildcard voids the pattern.
-    pub fn indices_allow(
+    pub fn indices_allow<'r>(
         &self,
-        roles: &[String],
+        roles: impl Into<Held<'r>>,
         user: &str,
         action: &str,
         indices: &[&str],
     ) -> bool {
+        let roles = roles.into();
         let all = ["*"];
         let wanted: &[&str] = if indices.is_empty() { &all } else { indices };
         wanted.iter().all(|index| {
             roles
-                .iter()
-                .filter_map(|r| self.roles.get(r))
+                .iter(self)
                 .flat_map(|r| r.indices.iter())
                 .filter(|p| !p.restricted && self.grants(&p.actions, action))
                 .flat_map(|p| p.patterns.iter())
                 .any(|pattern| covers_for(pattern, user, index))
         })
+    }
+
+    /// Whether any of `roles` grants `action` on some index pattern.
+    pub fn grants_anywhere<'r>(&self, roles: impl Into<Held<'r>>, action: &str) -> bool {
+        let roles = roles.into();
+        roles
+            .iter(self)
+            .flat_map(|r| r.indices.iter())
+            .any(|p| !p.field_rules && self.grants(&p.actions, action))
     }
 
     /// What a read of `indices` carries for `roles`, or `None` when it is not
@@ -363,14 +373,15 @@ impl Authz {
     /// the fields they hide, and every index on one query and one hidden
     /// set, since the read carries one. Permissions with an include-list
     /// `fls` or masked fields never count.
-    pub fn index_scope(
+    pub fn index_scope<'r>(
         &self,
-        roles: &[String],
+        roles: impl Into<Held<'r>>,
         user: &str,
         action: &str,
         indices: &[&str],
         substitute: &dyn Fn(&str) -> Option<String>,
     ) -> Option<Scope> {
+        let roles = roles.into();
         let all = ["*"];
         let wanted: &[&str] = if indices.is_empty() { &all } else { indices };
         // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
@@ -380,8 +391,7 @@ impl Authz {
         let mut made: BTreeMap<&str, Option<String>> = BTreeMap::new();
         for index in wanted {
             let granting: Vec<&IndexPermission> = roles
-                .iter()
-                .filter_map(|r| self.roles.get(r))
+                .iter(self)
                 .flat_map(|r| r.indices.iter())
                 .filter(|p| !p.field_rules && self.grants(&p.actions, action))
                 .filter(|p| p.patterns.iter().any(|pat| covers_for(pat, user, index)))
@@ -435,14 +445,15 @@ impl Authz {
 
     /// The query alone ([`Self::index_scope`]): refused when the read would
     /// also hide fields, which a query cannot carry.
-    pub fn index_filter(
+    pub fn index_filter<'r>(
         &self,
-        roles: &[String],
+        roles: impl Into<Held<'r>>,
         user: &str,
         action: &str,
         indices: &[&str],
         substitute: &dyn Fn(&str) -> Option<String>,
     ) -> Filter {
+        let roles = roles.into();
         match self.index_scope(roles, user, action, indices, substitute) {
             Some(Scope {
                 query,

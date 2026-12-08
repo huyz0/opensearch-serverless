@@ -83,3 +83,12 @@ src/search_fuse.rs	new		the hybrid search fusion across shards, split from searc
 src/indices/byte_value.rs	new		parse and print a byte size as a rollover size condition reads one (docs/specs/rollover-size)
 src/security/stored_config.rs	new		the editable securityconfig stored as one document: domain switches the node applies, validated as the plugin validates it
 src/security/stored_audit.rs	new		the editable audit and compliance configuration stored as one document, answered in the recorded shape
+src/security/tokens.rs	new		API token documents, one per token in the settings set
+src/security/tokens/permissions.rs	new		an API token's stock permission lists, read into its role
+src/security/stored_kerberos.rs	new		a stored Kerberos domain's own fields
+src/security/source.rs	new		users looked up by name from a moved set instead of held in the snapshot (ADR 0190)
+src/security/tenant_held.rs	new		whether a caller holds one named tenant, checked by name without listing (ADR 0190)
+src/security/substitute.rs	new		DLS query variable substitution
+src/security/authz/held.rs	new		the roles a user holds, one possibly inline
+src/security/role_within.rs	new		whether a creator's grants cover a role
+tests/it/security_inline_role.rs	new		inline roles and role coverage

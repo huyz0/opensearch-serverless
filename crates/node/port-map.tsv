@@ -96,6 +96,12 @@ src/index_delete/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serve
 tests/server/index_delete/options.rs	new		stock root delete and destructive parameter refusal socket tests
 src/index_delete/params.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestDeleteIndexAction.java@3.10.0	checks acknowledgement and index options before either delete path mutates storage
 tests/server/security_authz/root_delete.rs	new		authorization socket assertions for the endpoint
+tests/server/security_proxy.rs	new		the trusted-proxy and anonymous domains through a running server with an edge preface
+tests/server/security_proxy_rig.rs	new		the rig of the trusted-proxy and anonymous server tests: a node with an edge preface
+tests/server/security_jwt_sources.rs	new		tests of the JWT custom header, URL parameter, several keys and optional exp
+tests/server/security_ldap_hosts.rs	new		tests of LDAP StartTLS, several hosts, nested groups and attribute roles
+tests/server/security_ldap_authz.rs	new		tests of directory roles for token users: TTL, flush, skip, breaker, stale
+tests/server/security_anonymous.rs	new		anonymous login and the authinfo client address through a running server
 src/index_delete/heads.rs	new		ShardHeads over the shard head registers
 src/index_delete/pins.rs	new		ShardPins over the live points in time, with a snapshot source hook
 src/index_delete/timer.rs	new		the thread that drains the reclaim queue each interval
@@ -202,6 +208,7 @@ src/security_who.rs	new		the security snapshot's view of a request's identity
 src/security_auth.rs	new		credential checks with bounded bcrypt, and the guard
 src/clock.rs	new		the wall clock in milliseconds
 src/boot/config/tests/security.rs	new		tests for the security settings of the node configuration
+src/boot/config/tests/security_tokens.rs	new		tests of the JWT key list, optional exp and token header and parameter settings
 src/lifecycle/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/SearchReadiness.java@e71d4233	ready or draining and the lease roles it advertises; no warming state until the hot-set copy exists
 src/lifecycle/routes.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ServerlessDrainHandler.java@e71d4233	/_serverless/ready and /_serverless/drain; the drain waits for the lease to lose the role and hands no blocks to peers yet
 src/lifecycle/tests.rs	new		unit tests of the readiness and the lease roles it advertises; the shell has none for SearchReadiness
@@ -390,6 +397,7 @@ src/ism_setting.rs	new		serverless.ism.enabled
 src/ism_route/mod.rs	new		the index state management policy service over a document set; the Java plugin is ported natively by ADR 0077
 src/ism_route/policy.rs	new		policy validation: the actions and conditions a serverless node can run
 src/ism_route/routes.rs	new		the route table under /_plugins/_ism and /_opendistro/_ism
+src/ism_route/targets.rs	new		the indices an ISM request names, aliases expanded to their members
 src/ml_setting.rs	new		serverless.ml.enabled
 src/ml_route/mod.rs	new		the ML Commons model group service over a document set and name claims; the Java plugin is ported natively by ADR 0079
 src/ml_route/claims.rs	new		the conditional-create name claims of model groups
@@ -410,6 +418,9 @@ src/plugins/tests.rs	new		the policy reader and the registry's refusals, tested 
 src/alerting_route/mod.rs	new		the alerting monitor routes over a tenant's monitor index; the Java plugin is ported natively by ADR 0075
 src/alerting_route/monitor.rs	new		a monitor body as the plugin takes it: checks, schedule text, bookkeeping fields
 src/alerting_route/routes.rs	new		the route table on /_plugins/_alerting and /_opendistro/_alerting
+src/alerting_route/workflow.rs	new		the workflow routes: put checks, create, replace, read and delete over the monitor index
+src/alerting_route/workflow_exec.rs	new		a workflow run: delegates in order, chained trigger alerts, acknowledge
+src/alerting_route/workflow_expr.rs	new		the chained trigger expression over the delegates that triggered
 src/security_route/patch.rs	new		list and PATCH of the security configuration
 src/notifications_setting.rs	new		serverless.notifications.enabled
 src/notifications_route/mod.rs	new		the notifications plugin config service over two document sets; the Java plugin is ported natively by ADR 0081
@@ -424,6 +435,7 @@ src/ad_setting.rs	new		serverless.ad.enabled
 src/ad_route/mod.rs	new		the anomaly detection detector service over a document set; the Java plugin is ported natively by ADR 0078
 src/ad_route/detector.rs	new		detector validation: the features, filters and bounds a serverless node can run
 src/ad_route/search.rs	new		the _search query a detectors id can answer without reading every detector
+src/ad_route/stats.rs	new		the stats routes: detector counts by kind and this node's counters
 src/ad_route/routes.rs	new		the route table under /_plugins/_anomaly_detection and /_opendistro/_anomaly_detection
 src/ad_route/windows.rs	new		the reader search for a detector's windows and the windows read back from its answer
 src/ad_route/windows_tests.rs	new		tests of windows.rs
@@ -498,7 +510,7 @@ src/ml_route/predict.rs	new		POST _predict for remote models: opens the connecto
 src/boot/ad_loop.rs	new		the thread that ticks the anomaly detection scheduler with the live nodes; no stock recording exists (AC-15 gap)
 src/boot/node_impl.rs	new		the running node's accessors and drop order, moved out of boot/mod.rs to keep it under the module size limit
 src/notifications_route/notifier.rs	new		the in-process sender alerting and ISM call: a config by id through a per-node cache
-src/security_jwt.rs	new		the signature check of a JSON Web Token against the configured key
+src/security_jwt.rs	new		the signature check of a JSON Web Token against the configured keys, and where a request's token is read from
 src/ism_run/schedule.rs	new		the runner schedule: the indices this node owns and evaluates, found by registry and rendezvous, claimed by slot
 src/ism_run/schedule_tests.rs	new		the schedule over an emulator
 src/ism_run/schedule_fence_tests.rs	new		the runner's record write is dropped over a record that changed meanwhile
@@ -565,11 +577,22 @@ src/alerting_route/execute_bucket.rs	new		one run of a bucket-level monitor: the
 src/security_fetch.rs	new		the bounded GET of an identity provider's documents
 src/security_jwks.rs	new		the signing keys of a JSON Web Key Set
 src/security_oidc.rs	new		the provider's keys, refreshed in the background
+src/security_proxy.rs	new		the trusted-proxy domain: a proxy proven by a listed certificate name or the proxy secret names its client's user, roles, attributes and address
+src/security_proxy_tests.rs	new		tests for security_proxy.rs
 src/security_ldap/mod.rs	new		a login against an LDAP directory: bind, search, bind, groups
 src/security_ldap/ber.rs	new		the BER subset LDAP v3 messages use
 src/security_ldap/client.rs	new		one bounded LDAP connection and its bind and search
 src/security_ldap/filter.rs	new		LDAP search filters and the escaping of values
+src/security_ldap_authz_tests.rs	new		tests of the skip-users wildcard and the domain kinds
+src/security_ldap_authz.rs	new		directory roles for users other domains authenticated: cache, breaker, slots
+src/security_ldap/address.rs	new		a directory address and the host list of OSS_SECURITY_LDAP_URL
+src/security_ldap/dn.rs	new		the first RDN of a distinguished name, for roles named by a group DN
+src/security_ldap/roles.rs	new		a directory user's roles: attribute values, the role search and nested groups
 src/security_setting/ldap.rs	new		the LDAP domain settings read from the variables
+src/security_setting/proxy.rs	new		the trusted-proxy and anonymous domain settings read from the variables
+src/security_setting/dn.rs	new		certificate DNs listed in settings: split and checked as the edge prints them
+src/security_setting/dn_tests.rs	new		tests of the listed-DN check against recorded Java output
+tests/server/security_cert_dn.rs	new		tests of whole-DN certificate identities and proxies listed by DN
 src/knn_model_query.rs	new		the query, sort and _source choices of a k-NN model search, and the shape of a hit
 src/index_route/mapping_field.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetFieldMappingAction.java	GET /{index}/_mapping/field/{fields}: exact and comma-listed names, include_defaults for geo_point only; a wildcard name is refused
 tests/server/knn_models_train.rs	new		tests of the k-NN training routes over the model store
@@ -621,6 +644,7 @@ tests/ip2geo_refresh.rs	new		tests of a datasource refresh
 src/security_audit.rs	new		the audit log: a bounded queue and one writer thread, JSON lines
 src/security_audit/tests.rs	new		tests of the audit log
 src/security_route/audit.rs	new		GET /audit and the closed PUT and PATCH
+src/security_route/authinfo.rs	new		the authinfo route, split out of security_route.rs: who the caller is, its address and attributes
 src/security_setting/audit.rs	new		the audit categories and queue settings
 tests/server/boot_security_audit.rs	new		tests of the audit log on a booted node
 src/ip2geo/datasource.rs	new		the stored definition of an ip2geo datasource and the most a deployment holds
@@ -853,6 +877,7 @@ src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/acti
 src/page_cache_setting.rs	new		the page cache file limits; lucene-rust exposes them and the shell has no page cache
 tests/server/tasks_group_by.rs	new		a task listing grouped by node, flat or by parent (docs/specs/node-tasks AC-15)
 tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
+src/security_authz_ids.rs	new		the routes that continue or release a scroll or point in time by id and the _msearch routes, each held to the stock cluster action; the index is checked per use
 src/index_route/tenant.rs	new		Dashboards tenant saved-object index check and first-write create (ADR 0180)
 src/security_tenant/hook.rs	new		per-request tenant namespace hook and saved-object route allowlist (ADR 0180)
 src/security_tenant/namespace.rs	new		tenant index name derivation as the security plugin names tenant indices (ADR 0180)
@@ -867,5 +892,75 @@ src/security_audit/index_sink/tests.rs	new		window caps and counters of the inde
 src/security_audit/webhook.rs	new		the webhook audit sink with a connect-time address guard
 tests/server/security_stored_audit.rs	new		the stored audit configuration and its sinks over a node
 tests/server/security_stored_config.rs	new		the stored securityconfig and plugins.security settings over a node
+src/security_tokens.rs	new		API token and on-behalf-of token checks, signing and issue
+src/security_route/tokens.rs	new		generateonbehalfoftoken and apitokens routes
 src/security_route/compat.rs	new		stock 3.10 route forms: singular user and actiongroup, whole-kind PUT, per-user cache flush
 src/security_authz_handler.rs	new		the management API patterns whose handlers decide, split out of security_authz.rs
+src/security_auth/bearer.rs	new		bearer-token admission and its per-token throttle, split out of security_auth.rs
+src/security_authz_system.rs	new		the system indices a caller that is not all_access may not name, stock list plus the operator list
+tests/server/security_alias_grants.rs	new		a grant on an alias name serves a search through the alias
+tests/server/security_system_indices.rs	new		a user that is not all_access cannot name a system index
+tests/server/security_ids_in_use.rs	new		scroll ids, _msearch items and DLS refusals for a scoped user
+src/security_directory.rs	new		the moved users set as the snapshot's user source, with a per-node bound on cold lookups (ADR 0190)
+src/security_route/dirs.rs	new		one stored security document read or written whichever form its kind is in, and paged lists of a moved set
+tests/server/security_directory.rs	new		internal users past 1000 names through the routes and the security state
+tests/server/security_attr_dls.rs	new		DLS queries take stored-user attributes
+src/alerting_route/comments.rs	new		the alert comment routes: create, update, delete and search over the comments in an alert set
+tests/server/alerting_comments_stock.rs	new		the stock alert comment recording replayed against the routes
+tests/server/alerting_workflow_actions.rs	new		the actions of a chained trigger sent, throttled and failed like a monitor's
+src/ism_route/refresh.rs	new		the refresh of search analyzers: names the indices, with nothing to reload
+tests/server/ism_refresh.rs	new		the refresh of search analyzers against the stock shapes
+tests/server/alerting_uri_input.rs	new		a cluster-metrics input refused at put and when a stored monitor runs
+tests/server/security_dnff_lists.rs	new		_search and _count over a list drop forbidden names
+src/security_authz_notifications.rs	new		notifications routes and their stock cluster actions
+tests/server/security_notifications_actions.rs	new		notifications cluster actions open only their routes
+src/alerting_route/comments/tests.rs	new		unit tests of the comment routes
+src/security_route/upgrade.rs	new		the configuration upgrade check and perform, answered as stock with nothing to upgrade
+src/boot/certs.rs	new		the node's certificate view made before assembly, its transport handler registered and its forwarder set
+src/security_certs.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/dlic/rest/api/ssl/CertificateInfo.java	the edge certificates as the certificate APIs print them; the transport handler
+src/security_certs/fanout.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/dlic/rest/api/ssl/TransportCertificatesInfoNodesAction.java	the certificates listing across lease-listed nodes, 32 at a time, failures counted
+src/security_certs/tests.rs	new		unit tests of the certificate view, its rendering and the fan-out
+src/security_route/certs.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/dlic/rest/api/CertificatesApiAction.java	the certificates and ssl/certs routes and their access rule
+src/security_certs/reload.rs	new		the node view of an edge certificate reload and its outcome
+src/security_route/reload.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/dlic/rest/api/SecuritySSLCertsApiAction.java	the reloadcerts route, its settings, answers and audit
+src/security_audit/reload.rs	new		the audit line of a certificate reload
+src/alerting_route/workflow_chain.rs	new		the chained findings of a workflow delegate: validation, type checks and the narrowing set
+tests/server/alerting_workflow_chain.rs	new		a chained delegate keeps what its source matched, per index
+src/boot/config/tenant.rs	new		the tenant-level variables, moved out of boot config to keep it under the size limit
+src/security_route/saml.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the authtoken exchange route and its answers
+src/security_kerberos/mod.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/kerberos/HTTPSpnegoAuthenticator.java	the Kerberos acceptor's checks over the keytab, in place of JGSS
+src/security_kerberos/crypto.rs	new		aes128/aes256-cts-hmac-sha1-96 key derivation, CBC-CS3 and the truncated HMAC (RFC 3961, 3962)
+src/security_kerberos/crypto_tests.rs	new		RFC 3961 n-fold and RFC 3962 CTS vectors, sealing round trips
+src/security_kerberos/keytab.rs	new		MIT keytab format 0x502
+src/security_kerberos/replay.rs	new		the per-node replay cache of accepted authenticators
+src/security_kerberos/token.rs	new		SPNEGO and Kerberos GSS tokens, AP-REQ, ticket and authenticator
+src/security_kerberos/token_tests.rs	new		Kerberos times, integers and mechanism refusals
+src/security_kerberos/tests.rs	new		JGSS fixtures and one built token per check
+src/security_kerberos/settings_tests.rs	new		the clock skew and acceptor principal settings
+src/security_auth/negotiate.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/kerberos/HTTPSpnegoAuthenticator.java	Negotiate sign-in and the stored domain's realm rule
+tests/server/security_kerberos.rs	new		Kerberos sign-in through the guard with JGSS tokens
+src/security_saml.rs	new		the SAML domain's module root
+src/security_saml/conditions.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	subject, conditions and session checks as java-saml's strict mode runs them
+src/security_saml/exchange.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the posted body, the ACS URL resolution and the per-node replay set
+src/security_saml/exchange_tests.rs	new		tests of the posted body, the ACS URL rules and the replay set
+src/security_saml/live.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/Saml2SettingsProvider.java	IdP metadata held by the node, fetched in the background
+src/security_saml/live_tests.rs	new		tests of fixed and fetched metadata and staleness
+src/security_saml/slot.rs	new		the SAML domain in force, rebuilt when its persisted settings change
+src/security_saml/slot_tests.rs	new		tests of rebuilding the domain from its settings
+src/security_saml/metadata.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/Saml2SettingsProvider.java	the IdP's SSO and SLO URLs and signing keys from its metadata
+src/security_saml/metadata_tests.rs	new		tests of entity choice, bindings, key use and caps
+src/security_saml/request.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/HTTPSamlAuthenticator.java	the AuthnRequest challenge and the LogoutRequest URL
+src/security_saml/request_tests.rs	new		tests of the redirect requests and the JDK quoting
+src/security_saml/response.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the response's structure, issuers and signatures
+src/security_saml/response_tests.rs	new		tests of each response check with planted refusals and a JDK-signed fixture
+src/security_saml/service.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the domain: exchange, throttle, challenge, token check and logout URL
+src/security_saml/service_tests.rs	new		end-to-end tests of the domain with a test IdP
+src/security_saml/settings.rs	new		the SAML domain's settings
+src/security_saml/test_idp.rs	new		a test IdP signing responses with a key made at test time
+src/security_saml/token.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the exchanged HS512 token, its key derivation and expiry
+src/security_saml/token_tests.rs	new		tests of the token against JDK-recorded values
+src/security_setting/saml.rs	new		the SAML domain's variables
+src/security_setting/saml_tests.rs	new		tests of the SAML variables
+tests/server/security_saml.rs	new		SAML sign-in through a served node
+tests/server/boot_security_saml.rs	new		SAML sign-in on a booted node configured by its variables
+src/search_scope_tests.rs	new		tests of the security view reference check

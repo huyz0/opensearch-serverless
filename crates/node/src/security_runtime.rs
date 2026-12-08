@@ -7,7 +7,7 @@
 //! request reads one `Arc`; nothing here touches the object store, and the
 //! register read that already runs sets it.
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use oss_types::settings::Source;
 
@@ -18,6 +18,14 @@ pub const ALLOW_CONFIG_MODIFICATION: &str =
 pub const ROLES_ENABLED: &str = "plugins.security.restapi.roles_enabled";
 /// The prefix of `plugins.security.restapi.endpoints_disabled.<role>.<ENDPOINT>`.
 pub const ENDPOINTS_DISABLED: &str = "plugins.security.restapi.endpoints_disabled.";
+/// `plugins.security.restapi.admin.enabled`: roles may grant the `restapi:admin/*` actions,
+/// such as reading the certificates.
+pub const ADMIN_API_ENABLED: &str = "plugins.security.restapi.admin.enabled";
+/// `plugins.security.ssl_cert_reload_enabled`: `PUT api/ssl/{certType}/reloadcerts` reloads.
+pub const CERT_RELOAD_ENABLED: &str = "plugins.security.ssl_cert_reload_enabled";
+/// `plugins.security.ssl.http.enforce_cert_reload_dn_verification`: a reload keeps the names.
+pub const CERT_RELOAD_SAME_NAMES: &str =
+    "plugins.security.ssl.http.enforce_cert_reload_dn_verification";
 /// `plugins.security.password.validation_regex`.
 pub const PASSWORD_REGEX: &str = "plugins.security.password.validation_regex";
 /// `plugins.security.password.validation_error_message`.
@@ -38,6 +46,53 @@ pub const WEBHOOK_URL: &str = "plugins.security.audit.config.webhook.url";
 pub const WEBHOOK_PLAIN: &str = "plugins.security.audit.config.webhook.allow_http";
 /// `plugins.security.audit.config.webhook.allow_private`: reach private, loopback and link-local addresses.
 pub const WEBHOOK_PRIVATE: &str = "plugins.security.audit.config.webhook.allow_private";
+
+/// `plugins.security.authcz.on_behalf_of.enabled`: on-behalf-of tokens are minted and accepted (default true).
+pub const OBO_ENABLED: &str = "plugins.security.authcz.on_behalf_of.enabled";
+
+/// The Kerberos acceptor principals (docs/adr/0192): stock's list setting.
+pub const KERBEROS_PRINCIPALS: &str = "plugins.security.kerberos.acceptor_principal";
+/// The clock difference a Kerberos authenticator may have (docs/adr/0192): `30s`, `5m`, `1h`.
+pub const KERBEROS_SKEW: &str = "plugins.security.kerberos.clock_skew";
+/// The clock skew when none is set, in seconds, as Kerberos libraries default it.
+pub const DEFAULT_KERBEROS_SKEW_SECS: i64 = 300;
+/// The largest clock skew taken, in seconds.
+pub const MAX_KERBEROS_SKEW_SECS: i64 = 3600;
+/// The most acceptor principals held.
+pub const MAX_KERBEROS_PRINCIPALS: usize = 16;
+
+/// Whether `key` is a setting only the security administrator writes and a snapshot restore
+/// never sets: the SAML domain's (ADR 0146) and the Kerberos acceptor's (ADR 0192).
+#[must_use]
+pub fn admin_only_setting(key: &str) -> bool {
+    key.starts_with(SAML_PREFIX) || key == KERBEROS_PRINCIPALS || key == KERBEROS_SKEW
+}
+
+/// Seconds of a Kerberos clock skew: a whole number of `s`, `m` or `h`, from 1 s to an hour.
+#[must_use]
+pub fn kerberos_skew(value: &str) -> Option<i64> {
+    let value = value.trim();
+    let (digits, unit) = value.split_at(value.len().checked_sub(1)?);
+    let scale = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        _ => return None,
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || digits.len() > 5 {
+        return None;
+    }
+    digits
+        .parse::<i64>()
+        .ok()?
+        .checked_mul(scale)
+        .filter(|s| (1..=MAX_KERBEROS_SKEW_SECS).contains(s))
+}
+
+/// The prefix of the SAML domain's settings (docs/adr/0146): `plugins.security.saml.idp.metadata_url`...
+pub const SAML_PREFIX: &str = "plugins.security.saml.";
+/// The most SAML settings one node holds.
+const MAX_SAML: usize = 32;
 
 /// The longest password regular expression a setting may hold.
 pub const MAX_REGEX_BYTES: usize = 1024;
@@ -65,6 +120,12 @@ pub struct Held {
     pub roles_enabled: Option<Vec<String>>,
     /// Endpoints a role may not use.
     pub disabled: Vec<Disabled>,
+    /// Roles may grant the `restapi:admin/*` actions.
+    pub admin_api: bool,
+    /// Certificates may be reloaded from their files.
+    pub cert_reload: bool,
+    /// A reload must keep the loaded subject DNs, issuer DNs and SANs.
+    pub cert_reload_same_names: bool,
     /// The password rule and its message.
     pub password_regex: Option<String>,
     /// The message shown when the rule refuses.
@@ -79,12 +140,32 @@ pub struct Held {
     pub audit_webhook_plain: bool,
     /// Whether the webhook may reach private addresses.
     pub audit_webhook_private: bool,
+    /// On-behalf-of tokens are minted and accepted.
+    pub obo_enabled: bool,
+    /// The `plugins.security.saml.*` values, sorted by key, read by the SAML domain.
+    pub saml: Vec<(String, String)>,
+    /// The Kerberos acceptor principals.
+    pub kerberos_principals: Vec<String>,
+    /// The Kerberos clock skew, in seconds.
+    pub kerberos_skew_secs: i64,
 }
 
+/// Called with the settings each time they change.
+type Listener = Box<dyn Fn(&Held) + Send + Sync>;
+
 /// The security settings a node follows.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SecurityRuntime {
     held: RwLock<Arc<Held>>,
+    listener: OnceLock<Listener>,
+}
+
+impl std::fmt::Debug for SecurityRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecurityRuntime")
+            .field("held", &self.current())
+            .finish_non_exhaustive()
+    }
 }
 
 fn list(value: &str) -> Vec<String> {
@@ -103,6 +184,9 @@ impl Default for Held {
             allow_config_write: false,
             roles_enabled: None,
             disabled: Vec::new(),
+            admin_api: false,
+            cert_reload: false,
+            cert_reload_same_names: true,
             password_regex: None,
             password_message: None,
             audit_index: false,
@@ -110,6 +194,10 @@ impl Default for Held {
             audit_webhook: None,
             audit_webhook_plain: false,
             audit_webhook_private: false,
+            obo_enabled: true,
+            saml: Vec::new(),
+            kerberos_principals: Vec::new(),
+            kerberos_skew_secs: DEFAULT_KERBEROS_SKEW_SECS,
         }
     }
 }
@@ -126,6 +214,21 @@ impl SecurityRuntime {
         Arc::clone(&self.held.read().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// Calls `listener` with what is in force now and after each change, on the thread that
+    /// applied it; two changes applied on two threads may reach it in either order, so it
+    /// should read [`SecurityRuntime::current`] again. Gives `false`, and sets nothing, when a
+    /// listener is already set.
+    #[must_use]
+    pub fn on_change(&self, listener: Listener) -> bool {
+        if self.listener.set(listener).is_err() {
+            return false;
+        }
+        if let Some(listener) = self.listener.get() {
+            listener(&self.current());
+        }
+        true
+    }
+
     /// Reads the settings from `held`. A password rule that is too long or
     /// is not a regular expression is not put in force.
     pub fn apply(&self, held: &dyn Source) {
@@ -134,6 +237,15 @@ impl SecurityRuntime {
                 .value(ALLOW_CONFIG_MODIFICATION)
                 .is_some_and(|v| v.eq_ignore_ascii_case("true")),
             roles_enabled: held.value(ROLES_ENABLED).map(list),
+            admin_api: held
+                .value(ADMIN_API_ENABLED)
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            cert_reload: held
+                .value(CERT_RELOAD_ENABLED)
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            cert_reload_same_names: !held
+                .value(CERT_RELOAD_SAME_NAMES)
+                .is_some_and(|v| v.eq_ignore_ascii_case("false")),
             ..Held::default()
         };
         // The securityconfig endpoints are never disabled by a setting.
@@ -163,6 +275,9 @@ impl SecurityRuntime {
             .value(PASSWORD_REGEX)
             .filter(|r| !r.is_empty() && r.len() <= MAX_REGEX_BYTES && regex::Regex::new(r).is_ok())
             .map(str::to_owned);
+        next.obo_enabled = !held
+            .value(OBO_ENABLED)
+            .is_some_and(|v| v.eq_ignore_ascii_case("false"));
         next.password_message = held.value(PASSWORD_MESSAGE).map(str::to_owned);
         next.audit_index = held
             .value(AUDIT_TYPE)
@@ -184,9 +299,34 @@ impl SecurityRuntime {
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|w| (AUDIT_WINDOW_RANGE.0..=AUDIT_WINDOW_RANGE.1).contains(w))
             .unwrap_or(DEFAULT_AUDIT_WINDOW_SECS);
-        let mut slot = self.held.write().unwrap_or_else(PoisonError::into_inner);
-        if **slot != next {
-            *slot = Arc::new(next);
+        next.kerberos_principals = held
+            .value(KERBEROS_PRINCIPALS)
+            .map(list)
+            .unwrap_or_default();
+        next.kerberos_principals.truncate(MAX_KERBEROS_PRINCIPALS);
+        next.kerberos_skew_secs = held
+            .value(KERBEROS_SKEW)
+            .and_then(kerberos_skew)
+            .unwrap_or(DEFAULT_KERBEROS_SKEW_SECS);
+        let mut saml = held.with_prefix(SAML_PREFIX);
+        saml.sort_unstable();
+        next.saml = saml
+            .into_iter()
+            .take(MAX_SAML)
+            // ALLOC: at most MAX_SAML pairs, at each register read.
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let changed = {
+            let mut slot = self.held.write().unwrap_or_else(PoisonError::into_inner);
+            if **slot == next {
+                None
+            } else {
+                *slot = Arc::new(next);
+                Some(Arc::clone(&slot))
+            }
+        };
+        if let (Some(now), Some(listener)) = (changed, self.listener.get()) {
+            listener(&now);
         }
     }
 }
@@ -277,6 +417,37 @@ mod tests {
         assert_eq!(held.password_refusal("longenough"), None);
     }
 
+    // docs/specs/security-parity AC-65
+    #[test]
+    fn the_admin_api_switch_is_read_and_off_unless_true() {
+        let rt = SecurityRuntime::new();
+        assert!(!rt.current().admin_api);
+        rt.apply(&source(&[(ADMIN_API_ENABLED, "TRUE")]));
+        assert!(rt.current().admin_api);
+        rt.apply(&source(&[(ADMIN_API_ENABLED, "yes")]));
+        assert!(!rt.current().admin_api);
+    }
+
+    // docs/specs/security-parity AC-67
+    #[test]
+    fn reload_is_off_and_keeps_the_names_unless_set_otherwise() {
+        let rt = SecurityRuntime::new();
+        assert!(!rt.current().cert_reload);
+        assert!(rt.current().cert_reload_same_names);
+        rt.apply(&source(&[
+            (CERT_RELOAD_ENABLED, "true"),
+            (CERT_RELOAD_SAME_NAMES, "FALSE"),
+        ]));
+        assert!(rt.current().cert_reload);
+        assert!(!rt.current().cert_reload_same_names);
+        rt.apply(&source(&[(CERT_RELOAD_SAME_NAMES, "no")]));
+        assert!(!rt.current().cert_reload, "unset again");
+        assert!(
+            rt.current().cert_reload_same_names,
+            "only false turns it off"
+        );
+    }
+
     #[test]
     fn a_rule_that_is_not_a_regex_is_not_put_in_force() {
         let rt = SecurityRuntime::new();
@@ -287,5 +458,30 @@ mod tests {
             &"a".repeat(MAX_REGEX_BYTES + 1),
         )]));
         assert_eq!(rt.current().password_regex, None);
+    }
+
+    // docs/specs/security-parity AC-59
+    #[test]
+    fn the_saml_settings_reach_the_listener_once_a_change() {
+        use std::sync::Mutex;
+        let rt = SecurityRuntime::new();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        assert!(rt.on_change(Box::new(move |h| log.lock().unwrap().push(h.saml.clone()))));
+        assert!(!rt.on_change(Box::new(|_| {})), "one listener");
+        let url = "plugins.security.saml.idp.metadata_url";
+        rt.apply(&source(&[(url, "https://idp/md"), (ROLES_ENABLED, "ops")]));
+        rt.apply(&source(&[(url, "https://idp/md"), (ROLES_ENABLED, "ops")]));
+        rt.apply(&source(&[]));
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            *seen,
+            vec![
+                Vec::new(),
+                vec![(url.to_owned(), "https://idp/md".to_owned())],
+                Vec::new(),
+            ],
+            "now, then each change, never an unchanged read"
+        );
     }
 }

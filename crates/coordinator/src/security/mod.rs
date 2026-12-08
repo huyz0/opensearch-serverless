@@ -17,16 +17,26 @@ mod info;
 mod jwt;
 mod patch;
 mod render;
+mod role_within;
 mod schema;
+mod source;
 mod stored_audit;
 mod stored_config;
+mod stored_kerberos;
+mod substitute;
+mod tenant_held;
+mod tokens;
 mod validate;
 
 pub use account::{
     account, account_has_no_password, account_reserved, password_change, wrong_current,
 };
-pub use authn::{MAX_HEADER_BYTES, authinfo, authinfo_in, basic, forbidden};
-pub use authz::{Authz, Filter, IndexPermission, MAX_FILTER_BYTES, Role, Scope, TenantPermission};
+pub use authn::{
+    MAX_HEADER_BYTES, authinfo, authinfo_from, authinfo_in, basic, forbidden, forbidden_reason,
+};
+pub use authz::{
+    Authz, Filter, Held, IndexPermission, MAX_FILTER_BYTES, Role, Scope, TenantPermission,
+};
 use builtin::DATA as BUILTIN_DATA;
 pub use builtin::{Builtin, builtin, builtins, protection, read_builtin};
 pub use config::{ALL_ACCESS, Config, Mapping, User, Who};
@@ -43,8 +53,13 @@ pub use patch::{
     resources_updated,
 };
 pub use render::{MAX_LIST_BYTES, deleted, missing, render, render_list, saved};
+pub use source::{Lookup, LookupError, Source, UserSource};
 pub use stored_audit::{CATEGORIES, MAX_AUDIT_BYTES, StoredAudit};
 pub use stored_config::{Domain, DomainKind, MAX_CONFIG_BYTES, StoredConfig};
+pub use tokens::{
+    ApiToken, DOC_PREFIX, Lists, MAX_API_TOKENS, MAX_REQUEST_BYTES, NewToken, doc_name,
+    parse_request, valid_id,
+};
 pub use validate::{
     MIN_PASSWORD_CHARS, needs_credentials, password_ok, validate, weak_password, with_hash,
 };

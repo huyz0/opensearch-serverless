@@ -168,6 +168,7 @@ pub fn search_at_effort<S: BlobStore + 'static>(
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
     index_effort: crate::knn::SearchEffort,
 ) -> Result<Hits, ShardError> {
+    let _running = crate::search_slices::InFlight::enter();
     let source = crate::alias_resolve::resolve_source(source, &shard.meta.mapping)
         .map_err(ShardError::bad_request)?;
     crate::suggest_term::searched(shard, &source, analyzer, |s| {

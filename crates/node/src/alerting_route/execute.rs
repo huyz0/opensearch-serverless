@@ -11,7 +11,7 @@ use oss_rest::{JSON, Request, Response, RestError};
 use serde_json::{Map, Value, json};
 
 use super::alert::{Outcome, Subject};
-use super::monitor::Checked;
+use super::monitor::{Checked, URI_REFUSED};
 use super::{AlertingService, alerting, bad, now_millis, refused, status_cause};
 use crate::route_util::read_body;
 
@@ -180,6 +180,12 @@ impl AlertingService {
         end: i64,
         after: Option<(&str, &Value)>,
     ) -> Result<Option<Value>, RestError> {
+        if monitor["inputs"]
+            .get(0)
+            .is_some_and(|i| i.get("uri").is_some())
+        {
+            return Err(alerting(501, URI_REFUSED, None));
+        }
         let Some(search) = monitor["inputs"].get(0).and_then(|i| i.get("search")) else {
             return Ok(None);
         };
@@ -338,7 +344,7 @@ impl AlertingService {
         monitor: &Value,
         answer: &Value,
         (id, version): (&str, i64),
-    ) -> Result<(), RestError> {
+    ) -> Result<Vec<String>, RestError> {
         let results = answer["trigger_results"].as_object();
         let mut outcomes = Vec::new();
         for trigger in monitor["triggers"].as_array().into_iter().flatten() {

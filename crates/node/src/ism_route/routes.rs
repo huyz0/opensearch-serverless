@@ -34,7 +34,7 @@ type Handler = fn(&IsmService, &mut Request<'_>, &mut Response<'_>) -> Result<()
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<IsmService>) -> Result<Router, RouteError> {
     router.mount_for("ism", |mut router| {
-        let table: [(Method, &'static str, Handler); 12] = [
+        let table: [(Method, &'static str, Handler); 14] = [
             (Method::Put, "/policies/{id}", IsmService::put),
             (Method::Get, "/policies/{id}", IsmService::get),
             (Method::Head, "/policies/{id}", IsmService::get),
@@ -49,6 +49,8 @@ pub fn routes(router: Router, service: &Arc<IsmService>) -> Result<Router, Route
                 IsmService::change_policy,
             ),
             (Method::Post, "/retry/{index}", IsmService::retry),
+            (Method::Get, "/explain", IsmService::explain),
+            (Method::Post, "/explain", IsmService::explain),
             (Method::Get, "/explain/{index}", IsmService::explain),
             (Method::Post, "/explain/{index}", IsmService::explain),
         ];
@@ -64,6 +66,34 @@ pub fn routes(router: Router, service: &Arc<IsmService>) -> Result<Router, Route
                     move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
                 )?;
             }
+        }
+        // The refresh of search analyzers is under the plugin root, not `_ism`.
+        let refresh: [(&'static str, Handler); 4] = [
+            (
+                "/_plugins/_refresh_search_analyzers/{index}",
+                IsmService::refresh_analyzers,
+            ),
+            (
+                "/_opendistro/_refresh_search_analyzers/{index}",
+                IsmService::refresh_analyzers,
+            ),
+            (
+                "/_plugins/_refresh_search_analyzers",
+                IsmService::refresh_analyzers_missing,
+            ),
+            (
+                "/_opendistro/_refresh_search_analyzers",
+                IsmService::refresh_analyzers_missing,
+            ),
+        ];
+        for (path, handler) in refresh {
+            let service = Arc::clone(service);
+            router = router.route(
+                Method::Post,
+                path,
+                PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
+            )?;
         }
         Ok(router)
     })

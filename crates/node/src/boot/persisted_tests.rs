@@ -353,3 +353,20 @@ fn a_heap_bound_under_the_floor_is_named_in_a_warning() {
         );
     }
 }
+
+fn held_none() -> Held {
+    held(&[])
+}
+
+#[test]
+fn the_system_index_patterns_come_from_the_register_and_their_variable_is_ignored_and_named() {
+    let pairs = [("OSS_SYSTEM_INDEX_PATTERNS", ".env*")];
+    let held = held(&[("serverless.system_indices.patterns", ".kibana*,.tasks")]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.snapshots.system_index_patterns, ".kibana*,.tasks");
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert_eq!(none.snapshots.system_index_patterns, "");
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].contains("serverless.system_indices.patterns"));
+}

@@ -82,6 +82,8 @@ pub(super) fn security(
         Some(l) => service.with_ldap(l.clone()),
         None => service,
     };
+    let saml = saml_slot(config);
+    let service = service.with_saml(Arc::clone(&saml));
     let service = Arc::new(match &config.security_jwt {
         Some(crate::security_setting::JwtSettings {
             keys: crate::security_setting::Keys::Discovered(d),
@@ -89,7 +91,50 @@ pub(super) fn security(
         }) => service.with_openid(rules.clone(), d.url.clone()),
         other => service.with_jwt_rules(other.as_ref().map(|j| j.rules.clone())),
     });
-    let router = security_route::all(router, &service, &state).map_err(AssembleError::Route)?;
+    let gate = Arc::clone(&service);
+    let boot = config.security_saml.clone();
+    cluster.with_security_admin(
+        Box::new(move |req| Ok(gate.admin_only(req)?.map(|a| (a.status, a.body)))),
+        Box::new(move |merged| {
+            use oss_types::settings::Source as _;
+            let pairs = merged.with_prefix(crate::security_runtime::SAML_PREFIX);
+            let get = |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| (*v).to_owned())
+            };
+            match crate::security_setting::saml::saml_settings(&get, &boot)? {
+                Some(crate::security_saml::settings::SamlSettings {
+                    metadata: crate::security_saml::settings::Metadata::Content(xml),
+                    idp_entity_id,
+                    ..
+                }) => crate::security_saml::metadata::parse(&xml, &idp_entity_id).map(drop),
+                _ => Ok(()),
+            }
+        }),
+    );
+    let obo = match std::env::var("OSS_SECURITY_OBO_KEY") {
+        Ok(key) => {
+            let previous = std::env::var("OSS_SECURITY_OBO_KEY_PREVIOUS").ok();
+            let now: crate::security_jwt::WallClock = Arc::new(crate::security_jwt::wall_secs);
+            Some(Arc::new(
+                crate::security_tokens::Obo::new(&key, previous.as_deref(), now)
+                    .map_err(AssembleError::Security)?,
+            ))
+        }
+        Err(_) => None,
+    };
+    let certs = config.security_certs.clone().unwrap_or_else(|| {
+        Arc::new(crate::security_certs::Certificates::new(
+            &config.node_id,
+            "",
+        ))
+    });
+    let router =
+        security_route::all(router, &service, &state, &certs).map_err(AssembleError::Route)?;
+    let router = security_route::token_routes(router, &service, obo.clone())
+        .map_err(AssembleError::Route)?;
     let audit = if stored {
         crate::security_audit::Audit::start_with(
             config.security_audit.clone(),
@@ -103,18 +148,83 @@ pub(super) fn security(
     .map_err(AssembleError::Security)?;
     let router = crate::security_route::audit_routes(router, &service, &audit)
         .map_err(AssembleError::Route)?;
-    let authorizer = RouteAuthorizer::new(Arc::clone(&state)).with_audit(Arc::clone(&audit));
-    let mut authenticator =
-        Authenticator::new(Arc::clone(&state), clock).with_domain(config.security_jwt.as_ref());
+    let router = crate::security_route::reload_routes(router, &service, &state, (&certs, &audit))
+        .map_err(AssembleError::Route)?;
+    let authorizer = RouteAuthorizer::new(Arc::clone(&state))
+        .with_audit(Arc::clone(&audit))
+        .with_system(crate::security_authz::SystemGuard::live(Arc::clone(
+            &config.live.system_indices,
+        )));
+    if config.security_jwt.is_none()
+        && (config.security_front.jwt_header.is_some()
+            || config.security_front.jwt_url_parameter.is_some())
+    {
+        return Err(AssembleError::Security(
+            "OSS_SECURITY_JWT_HEADER and OSS_SECURITY_JWT_URL_PARAMETER need a JWT or OIDC domain"
+                .into(),
+        ));
+    }
+    let mut authenticator = Authenticator::new(Arc::clone(&state), Arc::clone(&clock))
+        .with_domain(config.security_jwt.as_ref())
+        .with_front(&config.security_front, Arc::clone(&clock));
     if let Some(settings) = &config.security_ldap {
         let directory =
             crate::security_ldap::Ldap::new(settings.clone()).map_err(AssembleError::Security)?;
         authenticator = authenticator.with_directory(directory);
+        if let Some(authz) = &settings.authz {
+            let ldap = crate::security_ldap::Ldap::new(settings.clone())
+                .map_err(AssembleError::Security)?;
+            let roles = crate::security_ldap_authz::DirectoryRoles::new(
+                Arc::new(ldap),
+                authz.clone(),
+                Arc::clone(&state),
+                clock,
+            );
+            authenticator = authenticator.with_directory_roles(Arc::new(roles));
+        }
     }
+    if let Some(obo) = obo {
+        authenticator = authenticator.with_obo(obo, Arc::clone(&config.live.security));
+    }
+    // The keytab is a node-local secret; the principals and skew are cluster settings (ADR 0192).
+    if let Ok(path) = std::env::var(crate::security_kerberos::KEYTAB_VAR) {
+        let acceptor = crate::security_kerberos::Acceptor::from_file(std::path::Path::new(&path))
+            .map_err(AssembleError::Security)?;
+        authenticator =
+            authenticator.with_kerberos(Arc::new(acceptor), Arc::clone(&config.live.security));
+    }
+    let runtime = Arc::downgrade(&config.live.security);
+    let follow = Arc::clone(&saml);
+    let followed = config.live.security.on_change(Box::new(move |_| {
+        follow.follow(&|| {
+            runtime
+                .upgrade()
+                .map(|r| r.current().saml.clone())
+                .unwrap_or_default()
+        });
+    }));
+    if !followed {
+        return Err(AssembleError::Security(
+            "the security settings already have a SAML follower".to_owned(),
+        ));
+    }
+    authenticator = authenticator.with_saml(saml);
+    let router = crate::security_proxy::proxy_headers(router, &authenticator);
     let guard = AuthGuard(Arc::new(authenticator), Some(Arc::clone(&audit)));
-    let router = crate::security_guard::trust(router, config.trusted_secret.as_deref());
     let router = router
         .with_guard(Arc::new(guard))
         .with_authorizer(Arc::new(authorizer));
     Ok((router, Security { state, audit }))
+}
+
+/// The SAML slot, which follows the `plugins.security.saml.*` settings: URL metadata is
+/// fetched with a 1 MiB bound by the domain's own task, through a lookup that reaches private
+/// addresses only when its setting allows (docs/adr/0146).
+fn saml_slot(config: &Config) -> Arc<crate::security_saml::slot::SamlSlot> {
+    let bound = crate::security_saml::metadata::MAX_METADATA as u64;
+    crate::security_saml::slot::SamlSlot::new(
+        config.security_saml.clone(),
+        Arc::new(move |private| crate::security_fetch::guarded_fetch(bound, private)),
+        Arc::new(crate::security_jwt::wall_secs),
+    )
 }

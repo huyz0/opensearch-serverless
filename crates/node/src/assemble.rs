@@ -142,13 +142,14 @@ impl Assembled {
     ///
     /// # Errors
     ///
-    /// [`AssembleError::Server`] when the server does not start.
+    /// [`AssembleError::Server`] when the server does not start; `Security` for a taken JWT parameter.
     pub fn start(
         self,
         listener: TcpListener,
         config: ServerConfig,
         budget: &MemoryBudget,
     ) -> Result<Running, AssembleError> {
+        crate::security_proxy::free_token_param(&self.router).map_err(AssembleError::Security)?;
         self.cat_help.capture(&self.router);
         let server =
             Server::start(listener, config, self.router, budget).map_err(AssembleError::Server)?;
@@ -312,9 +313,11 @@ pub fn assemble(
     }
     let sec = get_route::security::install(&gets, security)?;
     if let Some(state) = &sec {
-        search.set_read_scope(Arc::new(crate::security_scope::SecurityScope::new(
-            Arc::clone(state),
-        )));
+        search.set_read_scope(Arc::new(
+            crate::security_scope::SecurityScope::new(Arc::clone(state)).with_system(
+                crate::security_authz::SystemGuard::live(Arc::clone(&config.live.system_indices)),
+            ),
+        ));
     }
     let router = crate::admin_assemble::ad_routes(router, config, &store, &search)?;
     let router = crate::knn_train_route::mount_training(

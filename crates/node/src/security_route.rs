@@ -9,32 +9,51 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_coordinator::security::{
-    Answer, Kind, Who, authinfo_in, builtin, deleted, missing, needs_credentials, password_ok,
-    protection, read_builtin, render, saved, validate, weak_password, with_hash,
+    Answer, Kind, builtin, deleted, missing, needs_credentials, password_ok, protection,
+    read_builtin, render, saved, validate, weak_password, with_hash,
 };
 use oss_doc::mapping::json::{Json, parse};
 use oss_format::{DocKind, MAX_DOC_BYTES};
-use oss_meta::{DocSet, MetaError};
+use oss_meta::{Directory, DocSet, MetaError};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 mod account;
 mod admin;
 mod audit;
+mod authinfo;
+mod certs;
 mod compat;
 mod dashboards;
+mod dirs;
 mod patch;
 mod probes;
+mod reload;
+mod saml;
 mod stored;
+mod tokens;
+mod upgrade;
+
+pub use authinfo::authinfo_route;
+pub(crate) use authinfo::who_of;
 
 pub use account::account_routes;
 pub use admin::{admin_refusal, config_routes};
 pub use audit::audit_routes;
+pub use certs::{CERTS_INFO_ACTION, certs_routes};
 pub use compat::{LEGACY_WARNING, compat_routes};
 pub use dashboards::dashboards_routes;
 pub use probes::probe_routes;
+pub use reload::{CERTS_RELOAD_ACTION, reload_routes};
+pub use saml::{AUTHTOKEN, saml_routes};
+pub use tokens::token_routes;
+pub use upgrade::upgrade_routes;
 
 use crate::route_util::{read_body, refuse};
 use crate::security_state::SecurityState;
+use dirs::failure;
+
+/// The query parameters a list of a sharded kind takes.
+pub(crate) const PAGE_PARAMS: &[&str] = &["size", "from"];
 
 /// The bcrypt cost the plugin's own hashes use.
 pub const DEFAULT_COST: u32 = 12;
@@ -55,6 +74,9 @@ fn doc_kind(kind: Kind) -> DocKind {
 /// Serves the management routes over the five sets.
 pub struct SecurityService {
     sets: [DocSet; 5],
+    /// The internal users, which move to shards past 1000 names.
+    users: Directory,
+    tenants: Directory,
     buffer_bytes: usize,
     cost: u32,
     state: Option<Arc<SecurityState>>,
@@ -66,6 +88,8 @@ pub struct SecurityService {
     /// The sixth set, where `securityconfig` is stored.
     stored: Option<DocSet>,
     runtime: Option<Arc<crate::security_runtime::SecurityRuntime>>,
+    /// The SAML domain: the exchange route, `authinfo`'s logout URL and the sign-in options.
+    pub(crate) saml: Option<Arc<crate::security_saml::slot::SamlSlot>>,
 }
 
 impl SecurityService {
@@ -84,6 +108,8 @@ impl SecurityService {
     ) -> Result<Self, MetaError> {
         let set = |kind: Kind| DocSet::new(Arc::clone(store), base, doc_kind(kind));
         Ok(Self {
+            users: Directory::new(Arc::clone(store), base, doc_kind(Kind::InternalUsers), 0)?,
+            tenants: Directory::new(Arc::clone(store), base, doc_kind(Kind::Tenants), 0)?,
             sets: [
                 set(Kind::Roles)?,
                 set(Kind::RolesMapping)?,
@@ -100,6 +126,7 @@ impl SecurityService {
             ldap: None,
             stored: None,
             runtime: None,
+            saml: None,
         })
     }
 
@@ -119,7 +146,7 @@ impl SecurityService {
     }
 
     /// The refusal for a caller who is not an administrator, if it is not.
-    pub(super) fn admin_only(&self, req: &Request<'_>) -> Result<Option<Answer>, RestError> {
+    pub(crate) fn admin_only(&self, req: &Request<'_>) -> Result<Option<Answer>, RestError> {
         let Some(state) = &self.state else {
             return Ok(None);
         };
@@ -144,6 +171,13 @@ impl SecurityService {
     #[must_use]
     pub fn with_openid(mut self, rules: oss_coordinator::security::Rules, url: String) -> Self {
         self.openid = Some((rules, url));
+        self
+    }
+
+    /// Serves the SAML exchange and logout URL of `saml`.
+    #[must_use]
+    pub fn with_saml(mut self, saml: Arc<crate::security_saml::slot::SamlSlot>) -> Self {
+        self.saml = Some(saml);
         self
     }
 
@@ -179,7 +213,7 @@ impl SecurityService {
         marker: &mut [u8],
         doc: &mut [u8],
     ) -> Result<Option<Json>, MetaError> {
-        let Some(len) = self.set(kind).get(name, marker, doc)? else {
+        let Some(len) = self.doc_get(kind, name, marker, doc)? else {
             return Ok(None);
         };
         parse(&doc[..len])
@@ -207,7 +241,7 @@ impl SecurityService {
         let existing = self
             .read(kind, name, &mut marker, &mut doc)
             .map_err(|e| failure(&e))?;
-        self.commit(kind, name, stored, existing.as_ref(), &mut marker)
+        self.commit(kind, name, stored, existing.as_ref(), &mut marker, &mut doc)
     }
 
     /// The refusal of a mapping whose role is not there.
@@ -235,16 +269,17 @@ impl SecurityService {
         mut stored: Json,
         existing: Option<&Json>,
         marker: &mut [u8],
+        doc: &mut [u8],
     ) -> Result<Answer, RestError> {
+        if let Some(answer) = reserved_user(kind, name) {
+            return Ok(answer);
+        }
         if kind == Kind::InternalUsers
             && let Err(answer) = self.credentials(&mut stored, existing)
         {
             return Ok(answer);
         }
-        self.after_write(
-            self.set(kind)
-                .put(name, stored.to_json().as_bytes(), false, marker),
-        )?;
+        self.after_write(self.doc_put(kind, name, stored.to_json().as_bytes(), marker, doc))?;
         Ok(saved(name, existing.is_none()))
     }
 
@@ -308,7 +343,7 @@ impl SecurityService {
                 req.body().reserve(self.buffer_bytes)?;
                 // ALLOC: one marker buffer a request, buffer_bytes, reserved above.
                 let mut marker = vec![0u8; self.buffer_bytes];
-                let there = self.after_write(self.set(kind).delete(&name, &mut marker))?;
+                let there = self.after_write(self.doc_delete(kind, &name, &mut marker))?;
                 if there {
                     deleted(&name)
                 } else {
@@ -346,18 +381,6 @@ fn refused_hash() -> Answer {
     }
 }
 
-/// What a failed store call answers.
-pub(super) fn failure(e: &MetaError) -> RestError {
-    match e {
-        MetaError::TooManyDocs => refuse(400, "too_many_documents", e.to_string()),
-        MetaError::InvalidDocName(_) | MetaError::InvalidArgument(_) => {
-            refuse(400, "illegal_argument_exception", e.to_string())
-        }
-        // ALLOC: error path; one message.
-        other => refuse(500, "security_config_failure", other.to_string()),
-    }
-}
-
 /// The management routes: `GET`, `PUT`, `PATCH` and `DELETE` of one document
 /// of each kind, and `GET` and `PATCH` of the kind.
 ///
@@ -374,12 +397,18 @@ pub fn routes(router: Router, service: &Arc<SecurityService>) -> Result<Router, 
         (Kind::ActionGroups, "/_plugins/_security/api/actiongroups"),
     ];
     for (kind, path) in LISTS {
+        // A moved set of users is listed by page ([ADR 0190](../../../docs/adr/0190-sharded-security-directory-sets.md)).
+        let params: &[&str] = if matches!(kind, Kind::InternalUsers | Kind::Tenants) {
+            PAGE_PARAMS
+        } else {
+            &[]
+        };
         for method in [Method::Get, Method::Patch] {
             let service = Arc::clone(service);
             router = router.route(
                 method,
                 path,
-                &[],
+                params,
                 move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                     if let Some(refused) = service.admin_only(req)? {
                         return resp.send(refused.status, JSON, refused.body.as_bytes());
@@ -429,6 +458,13 @@ pub fn routes(router: Router, service: &Arc<SecurityService>) -> Result<Router, 
     Ok(router)
 }
 
+/// The refusal of a stored user named as the anonymous user, which anonymous requests act
+/// as: a stored user of that name would share what is kept by user name with them.
+pub(crate) fn reserved_user(kind: Kind, name: &str) -> Option<Answer> {
+    (kind == Kind::InternalUsers && name == crate::security_guard::ANONYMOUS_USER)
+        .then(|| oss_coordinator::security::account_reserved(name))
+}
+
 /// Registers the security document, authinfo, configuration, and account routes.
 ///
 /// # Errors
@@ -438,15 +474,19 @@ pub fn all(
     router: Router,
     service: &Arc<SecurityService>,
     state: &Arc<SecurityState>,
+    certs: &Arc<crate::security_certs::Certificates>,
 ) -> Result<Router, RouteError> {
     router
         .mount_for("security", |router| {
             let router = routes(router, service)?;
-            let router = authinfo_route(router, state)?;
+            let router = authinfo_route(router, state, service.saml.as_ref())?;
+            let router = saml_routes(router, service)?;
             let router = config_routes(router, service, state)?;
             let router = dashboards_routes(router, service)?;
             let router = probe_routes(router, service)?;
             let router = compat_routes(router, service, Some(state))?;
+            let router = upgrade_routes(router, service)?;
+            let router = certs_routes(router, service, state, certs)?;
             account_routes(router, service, state)
         })?
         .with_legacy_prefix(
@@ -454,45 +494,4 @@ pub fn all(
             "/_plugins/_security",
             LEGACY_WARNING,
         )
-}
-
-/// `GET` and `POST /_plugins/_security/authinfo`: who the caller is, its
-/// roles and tenants, as the plugin answers.
-///
-/// # Errors
-///
-/// A route registered twice.
-pub fn authinfo_route(router: Router, state: &Arc<SecurityState>) -> Result<Router, RouteError> {
-    let get = authinfo_one(router, state, Method::Get)?;
-    authinfo_one(get, state, Method::Post)
-}
-
-fn authinfo_one(
-    router: Router,
-    state: &Arc<SecurityState>,
-    m: Method,
-) -> Result<Router, RouteError> {
-    let state = Arc::clone(state);
-    router.route(
-        m,
-        "/_plugins/_security/authinfo",
-        &[],
-        move |req: &mut Request<'_>, resp: &mut Response<'_>| {
-            let config = state.config().map_err(|_| {
-                refuse(
-                    503,
-                    "security_exception",
-                    "the security configuration is unavailable",
-                )
-            })?;
-            let body = authinfo_in(&config, who_of(req), req.header("securitytenant"));
-            resp.send(200, JSON, body.as_bytes())
-        },
-    )
-}
-
-/// Who `req` acts as; no one when no guard ran.
-pub(crate) fn who_of<'r>(req: &'r Request<'_>) -> Who<'r> {
-    req.identity()
-        .map_or(Who::stored(""), crate::security_who::who)
 }

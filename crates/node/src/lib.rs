@@ -321,6 +321,10 @@ pub mod security_authz;
 #[cfg(feature = "writer")]
 pub(crate) mod security_authz_all_access;
 #[cfg(feature = "writer")]
+pub mod security_certs;
+#[cfg(feature = "writer")]
+pub(crate) mod security_directory;
+#[cfg(feature = "writer")]
 pub mod security_fetch;
 #[cfg(feature = "writer")]
 pub mod security_guard;
@@ -329,12 +333,20 @@ pub mod security_jwks;
 #[cfg(feature = "writer")]
 pub mod security_jwt;
 #[cfg(feature = "writer")]
+pub mod security_kerberos;
+#[cfg(feature = "writer")]
 pub mod security_ldap;
+#[cfg(feature = "writer")]
+pub mod security_ldap_authz;
 #[cfg(feature = "writer")]
 pub mod security_oidc;
 #[cfg(feature = "writer")]
+pub mod security_proxy;
+#[cfg(feature = "writer")]
 pub mod security_route;
 pub mod security_runtime;
+#[cfg(feature = "writer")]
+pub mod security_saml;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod security_scope;
 pub mod security_setting;
@@ -342,6 +354,8 @@ pub mod security_setting;
 pub mod security_state;
 #[cfg(feature = "writer")]
 pub mod security_tenant;
+#[cfg(feature = "writer")]
+pub mod security_tokens;
 #[cfg(feature = "writer")]
 pub mod security_who;
 pub mod settings;

@@ -7,6 +7,8 @@ use super::admin_pair;
 pub enum Keys {
     /// The one configured key.
     Fixed(crate::security_jwt::Key),
+    /// Several configured keys (rotation), tried in order.
+    Several(Vec<crate::security_jwt::Key>),
     /// The keys an OpenID Connect provider publishes.
     Discovered(crate::security_oidc::Discovery),
 }
@@ -44,6 +46,12 @@ pub fn read(get: &impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
         if set("OSS_SECURITY_JWT_KEY").is_some() || set("OSS_SECURITY_JWT_PUBLIC_KEY").is_some() {
             return Err("OSS_SECURITY_OIDC_URL and OSS_SECURITY_JWT_KEY are exclusive".to_owned());
         }
+        if set("OSS_SECURITY_JWT_REQUIRE_EXP").is_some() {
+            return Err(
+                "OSS_SECURITY_JWT_REQUIRE_EXP applies to a configured key, not OSS_SECURITY_OIDC_URL"
+                    .to_owned(),
+            );
+        }
         if !crate::security_fetch::allowed(&url) {
             return Err(
                 "OSS_SECURITY_OIDC_URL is an https address, or http to a loopback host".to_owned(),
@@ -78,6 +86,7 @@ pub fn read(get: &impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
             audience,
             skew: number("OSS_SECURITY_OIDC_SKEW_SECONDS", 30)?.min(3600),
             max_lifetime: None,
+            require_exp: true,
         };
         let discovery = crate::security_oidc::Discovery {
             url,
@@ -87,19 +96,49 @@ pub fn read(get: &impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
         let keys = Keys::Discovered(discovery);
         return Ok((admin, Some(JwtSettings { keys, rules })));
     }
-    let key = match (
-        set("OSS_SECURITY_JWT_KEY"),
-        set("OSS_SECURITY_JWT_PUBLIC_KEY"),
-    ) {
-        (None, None) => return Ok((admin, None)),
-        (Some(_), Some(_)) => {
-            return Err(
-                "OSS_SECURITY_JWT_KEY and OSS_SECURITY_JWT_PUBLIC_KEY are exclusive".to_owned(),
-            );
+    // ALLOC: at most MAX_KEYS keys, once, at start.
+    let mut keys = Vec::new();
+    if let Some(secrets) = set("OSS_SECURITY_JWT_KEY") {
+        for secret in secrets.split(',').filter(|s| !s.trim().is_empty()) {
+            keys.push(crate::security_jwt::Key::secret(secret)?);
         }
-        (Some(secret), None) => crate::security_jwt::Key::secret(&secret)?,
-        (None, Some(pem)) => crate::security_jwt::Key::public(&pem)?,
+        if keys.is_empty() {
+            return Err("OSS_SECURITY_JWT_KEY is set but holds no secret".to_owned());
+        }
+    }
+    if let Some(pem) = set("OSS_SECURITY_JWT_PUBLIC_KEY") {
+        keys.extend(crate::security_jwt::Key::public_all(&pem)?);
+    }
+    if keys.len() > crate::security_jwt::MAX_KEYS {
+        return Err(format!(
+            "OSS_SECURITY_JWT_KEY and OSS_SECURITY_JWT_PUBLIC_KEY hold at most {} keys",
+            crate::security_jwt::MAX_KEYS
+        ));
+    }
+    let require_exp = match set("OSS_SECURITY_JWT_REQUIRE_EXP").as_deref() {
+        None | Some("true") => true,
+        Some("false") => false,
+        Some(other) => {
+            return Err(format!(
+                "OSS_SECURITY_JWT_REQUIRE_EXP is [{other}], not true or false"
+            ));
+        }
     };
+    if keys.is_empty() {
+        return Ok((admin, None));
+    }
+    if !require_exp && set("OSS_SECURITY_JWT_MAX_LIFETIME_SECONDS").is_some() {
+        return Err(
+            "OSS_SECURITY_JWT_MAX_LIFETIME_SECONDS needs OSS_SECURITY_JWT_REQUIRE_EXP".to_owned(),
+        );
+    }
+    if !require_exp && set("OSS_SECURITY_JWT_URL_PARAMETER").is_some() {
+        return Err(
+            "OSS_SECURITY_JWT_URL_PARAMETER needs OSS_SECURITY_JWT_REQUIRE_EXP: a token in a \
+             URL leaks, and one without exp never expires"
+                .to_owned(),
+        );
+    }
     let rules = oss_coordinator::security::Rules {
         subject_key: set("OSS_SECURITY_JWT_SUBJECT_KEY").unwrap_or_else(|| "sub".to_owned()),
         roles_key: set("OSS_SECURITY_JWT_ROLES_KEY"),
@@ -109,12 +148,12 @@ pub fn read(get: &impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
         max_lifetime: set("OSS_SECURITY_JWT_MAX_LIFETIME_SECONDS")
             .map(|_| number("OSS_SECURITY_JWT_MAX_LIFETIME_SECONDS", 0))
             .transpose()?,
+        require_exp,
     };
-    Ok((
-        admin,
-        Some(JwtSettings {
-            keys: Keys::Fixed(key),
-            rules,
-        }),
-    ))
+    let keys = if keys.len() == 1 {
+        Keys::Fixed(keys.remove(0))
+    } else {
+        Keys::Several(keys)
+    };
+    Ok((admin, Some(JwtSettings { keys, rules })))
 }

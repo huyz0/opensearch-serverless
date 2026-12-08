@@ -64,6 +64,10 @@ pub struct Config {
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
     /// The LDAP domain, when configured.
     pub security_ldap: Option<crate::security_ldap::LdapSettings>,
+    /// The SAML domain, when configured.
+    pub security_saml: crate::security_setting::saml::SamlBoot,
+    /// The trusted-proxy and anonymous domains.
+    pub security_front: crate::security_setting::FrontSettings,
     /// The secret a front presents with a verified client-certificate name; none without a front that verifies certificates.
     pub trusted_secret: Option<String>,
     /// The audit log.
@@ -72,6 +76,8 @@ pub struct Config {
     pub security_refresh_millis: u64,
     /// The bcrypt cost an internal user's password is hashed at.
     pub security_bcrypt_cost: u32,
+    /// The node's edge certificates, for the certificate APIs; none outside a booted node.
+    pub security_certs: Option<std::sync::Arc<crate::security_certs::Certificates>>,
     /// `serverless.geospatial.index_fields`: whether a create accepts `geo_point` fields.
     pub geo: bool,
     /// Whether the read-only snapshot routes are served: `serverless.snapshots.enabled`.
@@ -104,8 +110,6 @@ pub struct Config {
     pub stock_export_roots: (String, String),
     /// The endpoint a stock `s3` repository is read through; none when this node's store is a directory.
     pub stock_s3: Option<crate::stock_s3::SourceS3>,
-    /// `serverless.system_indices.patterns`: comma-separated `*` patterns of the names a take and a restore refuse.
-    pub system_index_patterns: String,
     /// `serverless.plugins.upstreams`: Java nodes serving unported plugins; none proxies nothing.
     pub plugin_upstreams: Vec<String>,
     /// `serverless.plugins.max_request_bytes`: the most a proxied body may be.
@@ -224,10 +228,13 @@ impl Config {
             security_admin: None,
             security_jwt: None,
             security_ldap: None,
+            security_saml: crate::security_setting::saml::SamlBoot::default(),
+            security_front: crate::security_setting::FrontSettings::default(),
             trusted_secret: None,
             security_audit: crate::security_setting::AuditSettings::default(),
             security_refresh_millis: 10_000,
             security_bcrypt_cost: crate::security_route::DEFAULT_COST,
+            security_certs: None,
             geo: false,
             snapshots: false,
             snapshots_take: false,
@@ -244,7 +251,6 @@ impl Config {
             snapshots_stock_export: false,
             stock_export_roots: (String::new(), String::new()),
             stock_s3: None,
-            system_index_patterns: String::new(),
             plugin_upstreams: Vec::new(),
             plugin_max_request_bytes: 10 << 20,
             plugin_timeout: Duration::from_secs(30),
