@@ -276,8 +276,10 @@ fn only_an_administrator_manages_tokens_and_a_token_cannot_carry_administrator_a
 fn what_stock_sends_that_this_server_would_ignore_is_refused() {
     let r = rig();
     for body in [
-        r#"{"name":"x","cluster_permissions":["*"]}"#,
-        r#"{"name":"x","index_permissions":[]}"#,
+        r#"{"name":"x","cluster_permissions":"cluster:monitor/health"}"#,
+        r#"{"name":"x","index_permissions":[{"index_pattern":["docs"]}]}"#,
+        r#"{"name":"x","index_permissions":[{"index_pattern":["d"],"allowed_actions":["read"],"dls":"{}"}]}"#,
+        r#"{"name":"x","expiration":1000,"duration_seconds":1}"#,
         r#"{}"#,
     ] {
         assert_eq!(create(&r, body).0, 400, "{body}");
