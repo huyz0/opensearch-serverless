@@ -306,6 +306,38 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_STOCK_EXPORT_S3_ROOTS",
             crate::settings::snapshots::STOCK_EXPORT_S3_ROOTS.setting(),
         ),
+        (
+            "OSS_AD_CHECKPOINT_INTERVAL_MS",
+            crate::ad_setting::AD_CHECKPOINT_INTERVAL_MS.setting(),
+        ),
+        (
+            "OSS_AD_MAX_SKEW_MS",
+            crate::ad_setting::AD_MAX_SKEW_MS.setting(),
+        ),
+        (
+            "OSS_AD_VISIBILITY_LAG_MS",
+            crate::ad_setting::AD_VISIBILITY_LAG_MS.setting(),
+        ),
+        (
+            "OSS_PLUGIN_MAX_REQUEST_BYTES",
+            crate::settings::plugin_bounds::PLUGIN_MAX_REQUEST_BYTES.setting(),
+        ),
+        (
+            "OSS_PLUGIN_TIMEOUT_MS",
+            crate::settings::plugin_bounds::PLUGIN_TIMEOUT_MILLIS.setting(),
+        ),
+        (
+            "OSS_ALERTING_BACKUP_GRACE_MS",
+            crate::settings::plugin_bounds::ALERTING_BACKUP_GRACE_MILLIS.setting(),
+        ),
+        (
+            "OSS_EXTENSIONS_REPLAY_FUEL_FACTOR",
+            crate::settings::plugin_bounds::EXTENSIONS_REPLAY_FUEL_FACTOR.setting(),
+        ),
+        (
+            "OSS_SCRIPT_CACHE_TTL",
+            crate::settings::plugin_bounds::SCRIPT_CACHE_TTL_SECONDS.setting(),
+        ),
         ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
         ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
         (
