@@ -71,6 +71,7 @@ impl Shard<'_> {
             && !self.partitions.contains(p)
         {
             if self.partitions.len() >= self.max_partitions {
+                // ALLOC: error path; one message.
                 return Err(Refused::Mapping(MappingError::of_kind(
                     "circuit_breaking_exception",
                     &format!(
