@@ -98,7 +98,7 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0089](0089-report-definitions-are-ported-natively.md) | Report definitions are ported natively over a document set; rendering stays out of the node | Accepted |
 | [0090](0090-single-document-errors-name-their-root-cause.md) | A refused single-document write names its root cause as stock does | Accepted |
 | [0091](0091-jwt-authentication-carries-an-identity-with-backend-roles.md) | A token-authenticated request carries an identity, with backend roles from the token | Accepted |
-| [0092](0092-background-work-calls-the-nodes-own-routes-in-process.md) | Background work calls the node's own routes in process | Proposed |
+| [0092](0092-background-work-calls-the-nodes-own-routes-in-process.md) | Background work calls the node's own routes in process | Accepted |
 | [0093](0093-oidc-keys-come-from-a-background-fetch-never-the-request-path.md) | OIDC signing keys come from a background fetch, never from the request path | Accepted |
 | [0094](0094-ldap-authentication-is-a-bounded-native-bind-and-search.md) | LDAP authentication is a bounded native bind and search | Accepted |
 | [0095](0095-document-level-security-filters-at-the-route-fail-closed.md) | Document-level security filters at the route and fails closed | Accepted |
@@ -140,7 +140,7 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0132](0132-new-ordinary-indexes-record-stock-routing-shards.md) | New ordinary indexes record stock routing shards | Accepted |
 | [0133](0133-zstd-stored-fields-follow-the-index-codec.md) | Zstd stored fields follow the index codec | Accepted |
 | [0134](0134-index-gc-deletes-controls-writer-version-retention.md) | Index gc_deletes controls writer version retention | Accepted |
-| [0135](0135-explicit-native-ann-formats.md) | Expose explicit native ANN methods | Proposed |
+| [0135](0135-explicit-native-ann-formats.md) | Expose explicit native ANN methods | Accepted |
 | [0150](0150-authorization-by-resolved-names-and-per-item-checks.md) | Authorization by resolved names, per-item checks and ids in use | Accepted |
 | [0180](0180-dashboards-tenants-are-isolated-by-a-request-namespace.md) | Dashboards tenants are isolated by a request namespace | Accepted |
 | [0140](0140-a-trusted-proxy-proves-itself-over-the-edge-channel-never-by-address.md) | A trusted proxy proves itself over the edge channel, never by its address | Accepted |
@@ -160,4 +160,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0194](0194-stock-faiss-hnsw-mappings-are-admitted-by-a-setting.md) | Stock faiss hnsw mappings are admitted, behind a persisted setting | Accepted |
 | [0195](0195-knn-mode-and-compression-level-are-accepted-at-full-precision.md) | k-NN mode and compression_level are accepted and served at full precision | Accepted |
 | [0196](0196-knn-quantization-is-not-built-until-a-measured-need.md) | k-NN quantization is not built until a measured need | Accepted |
-| [0197](0197-infrastructure-seams-are-in-process-providers-and-the-plugin-system-is-for-external-code.md) | Infrastructure seams are in-process providers chosen by name; the plugin system is for external code | Proposed |
+| [0197](0197-infrastructure-seams-are-in-process-providers-and-the-plugin-system-is-for-external-code.md) | Infrastructure seams are in-process providers chosen by name; the plugin system is for external code | Accepted |

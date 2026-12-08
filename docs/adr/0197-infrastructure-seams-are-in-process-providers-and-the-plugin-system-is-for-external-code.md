@@ -1,6 +1,6 @@
 # 0197: Infrastructure seams are in-process providers chosen by name; the plugin system is for external code
 
-**Status:** Proposed. Needs two independent reviews (and a tie-break if they disagree) before it is accepted.
+**Status:** Accepted, 2026-12-08, after two independent reviews. Both asked for changes and agreed on every one; no tie-break was needed. The text below includes them (see "Changes after review").
 
 ## Context
 
@@ -23,9 +23,11 @@ Seam<T: ?Sized> { id, setting_key, scope, default, providers: &[(name, construct
 ```
 
 - `id` is a stable name (`blob_store`, `membership`, `state_store`, ...). `setting_key` is the persisted or bootstrap key that names the provider.
-- `scope` is `Bootstrap` (read from node-local bootstrap configuration before the cluster state exists, as `OSS_STORE` is today) or `Cluster` (a persisted cluster setting read when the node starts). Neither scope switches a provider while the node runs: a provider swap is a rolling restart. `Dynamic` is not offered; a seam that later needs it adds it by its own ADR.
+- `scope` is `Bootstrap` only for now: the name comes from node-local bootstrap configuration read before the cluster state exists, as `OSS_STORE` and `OSS_MEMBERSHIP_PROVIDER` are today (ADR 0191's bootstrap exception). A `Cluster` scope (a persisted key read at start) is not offered: it would let nodes disagree between a setting change and their next restart, and no seam needs it. A seam that does adds it by its own ADR, saying what disagreeing nodes do. Neither scope switches a provider while the node runs: a swap is a rolling restart.
+- The constructor's context carries the bootstrap environment values the seam names (for the blob store, the `OSS_S3_*` values), a settings snapshot where the cluster state is already read, meters and pools.
+- The table is not only static: a provider may also be found by **prefix or by runtime registration**, because membership resolves `plugin:<id>` and `kubernetes` beside `by_name` (`boot/provider.rs`). A plugin adapter registers its name at assembly, after the plugins load, before the seam is resolved.
 - A constructor takes the seam's context (settings snapshot, meters, pools) and returns `Arc<T>` or a typed refusal naming the provider and the reason. An unknown name is refused at boot with the list of valid names, as `PROVIDER_NAMES` does today for membership. A provider that cannot be built never falls back silently, except where the seam's own ADR says so (membership falls back to lease reads, ADR 0105).
-- The registry type lives in `oss-types` (no I/O, no new dependency). Each crate declares its own seam beside its trait, so the dependency direction is unchanged; `oss-node` assembles them and publishes the table (seam, setting, scope, selected provider, valid names) on the plugin status route and in `_cat/plugins`-style output so a rollout where nodes differ is visible.
+- The registry type is built **with its first two consumers, membership and the blob store, in one slice**, not ahead of them (both reviews). Until the second real seam needs it, a seam keeps its own name list. It lives in `oss-types` (no I/O, no new dependency). Each crate declares its own seam beside its trait, so the dependency direction is unchanged; `oss-node` assembles them and publishes the table (seam, setting, scope, selected provider, valid names) on the plugin status route and in `_cat/plugins`-style output so a rollout where nodes differ is visible.
 - Providers are built in, behind Cargo features where they pull a dependency. An external provider is an adapter that registers under a name when a plugin of the right point is loaded (membership already does this, `boot/provider.rs`). The adapter is the only place that crosses the plugin boundary; the trait's callers cannot tell.
 - Settings: every new key is registered per [add a setting](../how-to/add-a-setting.md). Bootstrap-scope keys are env or node config by ADR 0191's bootstrap exception. No provider-specific operational knob is an env variable.
 
@@ -33,20 +35,20 @@ Cost: zero requests at runtime (selection is at start); no per-call indirection 
 
 ### 2. Which seams are providers, which are plugins
 
-Rule used for every row: **a seam inside the fencing, bill or acknowledgement argument is an in-process provider and never a plugin, whatever the call cost. A seam that is off those paths, or that needs a foreign language or a trust boundary, may be served by a plugin through an adapter.** The measurements in section 3 show the call cost of a trusted in-process plugin can be made close to a trait call, so cost is no longer the reason; the reasons are trust, frozen interfaces and the argument above. Nothing here moves a feature port.
+Rule used for every row: **a seam inside the fencing, bill or acknowledgement argument is an in-process provider and never a plugin, whatever the call cost. A seam off those paths may be served by a plugin through an adapter once a consumer asks.** The rule rests on trust and on frozen interfaces, not on call cost (section 3 is about cost, and its fixes are not built yet). Nothing here moves a feature port.
 
 | Seam | Today | Verdict | Why |
 |---|---|---|---|
 | Blob store (`BlobStore`: fs, s3 and S3-compatible) | enum in boot config | **Provider** (bootstrap) | Every byte and request of the system passes it, metered per attempt: it is the bill. Its trait already shapes calls as borrowed key, caller buffer and a sink, so a stable-vtable export is possible later (section 3a). Other object stores (GCS, Azure) arrive as built-in providers behind features |
 | State store (`StateStore`, ADR 0900) | EBS branch | **Provider** (bootstrap) | Linearizable registers under every fence. A plugin here puts foreign code inside the fencing argument, and freezes a trait that is still changing |
-| Shard copier (`ShardCopier`) | EBS branch | **Provider** (bootstrap or cluster) | Gigabytes per call; with a borrowed-buffer shape a vtable could carry it, but it is a bulk path on the node's disk and network, so it stays built in until a second implementation is wanted |
+| Shard copier (`ShardCopier`) | EBS branch | **Provider** (bootstrap) | Not on the fence, bill or ack path by the rule above, so a plugin is allowed in principle; it moves gigabytes through the node's disk and network, so it stays built in until a second implementation is wanted |
 | Log durability (`LogDurability`) | EBS branch | **Provider** (bootstrap) | The write acknowledgement path |
 | Membership / discovery | `MembershipProvider`, plugin point `membership` | **Provider, plus the existing plugin adapter** | Hint source polled every 2 s on its own thread, never the liveness truth. Kubernetes, EC2, static list and s3-lease are built in. A site-specific one (Consul, a CMDB) is a plugin through the point that already exists |
 | Snapshot repository type (fs, s3, url) | string match in the coordinator | **Provider** | Rides the blob store; stock names it `RepositoryPlugin`, we keep the names and add providers, not plugins |
-| Audit sink (internal index, webhook, file, log) | modules in `security_audit` | **Provider, plugin adapter later** | Already off the request path behind a bounded queue (ADR 0098), so a gRPC sink is safe. Needs a named consumer first |
-| Notification channel (slack, chime, webhook, email, sns, teams) | string match in `notifications_route` | **Provider; custom channels later as a plugin** | Low-rate, effectful, egress-only: the best plugin fit in the list. Stock-named channels stay built in for compatibility |
+| Audit sink (internal index, webhook, file, log) | modules in `security_audit` | **Deferred: no seam yet** | Off the request path behind a bounded queue (ADR 0098), so a gRPC sink would be safe. No second implementation is asked for; the seam is declared when one is |
+| Notification channel (slack, chime, webhook, email, sns, teams) | string match in `notifications_route` | **Deferred: no seam yet** | Low-rate, effectful, egress-only: the best plugin fit in the list. Stock-named channels stay built in for compatibility |
 | Authenticators (basic, JWT, SAML, OIDC, LDAP, Kerberos) | `security_auth*` | **Provider** | Per-request, fail-closed, in the security argument. A plugin authenticator needs the request-filter point (P11) and its own ADR |
-| ML remote-model connectors | `crates/ml/connector` | **Plugin candidate (gRPC)** | Credentials stay in the plugin's process; the ADR 0080 section 9 already names them. Not built until a consumer asks |
+| ML remote-model connectors | `crates/ml/connector` | **Plugin candidate (gRPC), no consumer** | Connectors live in `lucene-ml`, in tree, today (ml-commons spec). Credentials staying in a plugin process is the reason to revisit; not before a consumer asks |
 | Ingest processors needing a model or an external service | none | **Plugin (`ingest` point)** | See section 4 |
 | Analyzers | pinned `analyzer` point | **Plugin (unchanged)** | Pure, replayable, pinned per index |
 | Placement weights, hint relay, cost meters, edge TLS reload | built in | **Not a seam** | One implementation, no deployment difference; adding a seam adds a name to validate and nothing else |
@@ -76,10 +78,12 @@ Where D's 347 µs goes (same run): `LoadedLibrary::call_host` starts **a thread 
 Two steps, in this order, each measured before and after:
 
 1. **Do not zero a `max_out` buffer per call.** Take the response buffer from a pool sized to the route's ceiling, and let a plugin that knows its length ask for the exact buffer through an additive host function (`out_reserve_v1`, a minor ABI bump), as the host already offers `alloc`. The 4 MiB default for `rest` drops to the 64 KiB default planned in PLAN P2a. Expected: 173 µs to under 2 µs.
-2. **Run a call on the caller's thread when the plugin is trusted and declares `"calls": "inline"`**, and watch it instead of spawning for it. Host requests from the plugin already arrive through `OssHost.call`, a function pointer; the host answers it on the same thread through a per-thread current-host pointer, so the channel pair and the thread are not needed. The deadline moves to the one watchdog thread the ADR already specifies (section 1a: started by the first in-flight call, waits on a condition variable for the earliest deadline): a call registers `(deadline, plugin)` in a slot array and clears it on return, two atomic stores. A call past its deadline marks the plugin stuck, as now, and `stuck_action` quarantine or exit applies; **what changes is that the caller's own thread is lost with the stuck call instead of being given back with a 504.** The loss is bounded by the bulkhead (8 per plugin) and a stuck plugin is quarantined at once, so at most 8 workers per plugin, once. A plugin that declares a blocking call stays on the thread-per-call path. Expected: row D's 60 µs to about row F plus the guard.
+2. **Cut the thread, in two stages, only after step 1 is measured.**
+   - *2a, reused worker.* A plugin keeps a small pool of persistent worker threads (at most its bulkhead of 8). The caller hands the call over and waits for the answer with the deadline, exactly as now, so the 504 at the deadline, the `serial` gate release and the host-request channel are unchanged. Expected 5 to 10 µs a call instead of 47 µs plus spawn. This needs no new safety argument.
+   - *2b, true inline*, only if 2a's number is still too high for a named caller. It is **refused for `serial` libraries** (the gate would stay held by the stuck call and every waiter would pile up behind it, past the bulkhead), allowed only for `rest` and `analyzer` calls made on a disposable worker thread (never for `membership`, `job_run` or `lifecycle`, whose callers are node-owned threads), must keep the `catch_unwind` fence, and needs the watchdog. **That watchdog does not exist today**: ADR 0080 section 1a describes one, but the code's only deadline is the caller's `recv_timeout` in `run_bounded`. 2b therefore builds it (a thread started by the first in-flight call, waiting on a condition variable for the earliest deadline, a slot array written with two atomic stores per call), passes `plugin_hostile.rs` unchanged, and states how a host request from a thread the plugin started is answered (today it fails `Unavailable`; the answer stays that). The cost of 2b is the loss of the 504 at the deadline: the caller's thread is lost with the stuck call, bounded by the bulkhead and by quarantine.
 3. **Trim the `Guard`** (row C, 370 ns): no per-call `String` for the tenant counter (a fixed-size table keyed by the tenant hash, bounded as the breaker table already is), the breaker check on an atomic state word, the mutex only on state changes. Expected: under 100 ns. This applies to every tier.
 
-After these, a trusted native call costs a few tens of nanoseconds over a trait call plus the plugin's own copies, which is the order of a stock Java plugin call (a virtual call, no isolation). The price is what stock Java also pays and ADR 0080 section 1a already states: the plugin is in the node's address space and fault domain, now also **on the node's own threads**, and a plugin that loops forever costs workers until the watchdog quarantines it.
+After steps 1 and 3 and stage 2a the call is expected to cost single-digit microseconds, and after 2b a few tens of nanoseconds over a trait call plus the plugin's own copies, which is the order of a stock Java plugin call. These are targets, not results: rows F and G are scratch experiments, so each stage is measured in the tree with the benchmark before it is kept. 2b costs what stock Java also pays: the plugin runs on the node's own threads and a plugin that loops forever costs workers until the watchdog quarantines it.
 
 **Is `abi_stable` or `stabby` worth adding?** Not for speed (row G equals row F). They give typed, layout-checked trait objects (`RSlice`, `RString`, `RResult`, a checked root module) and a load-time check that two sides agree on every type's layout, instead of our hand-versioned `repr(C)` structs. They cost a dependency inside the frozen contract (every plugin pins one version of the crate; neither is maintained at the pace of the compiler), still need `unsafe` in the loader, still cannot unload, and are Rust-only, so the gRPC and WASM tiers get nothing from them. Decision: **not adopted for the point ABI.** Revisit for a **seam trait exported by a third party** (a `BlobStore` or `MembershipProvider` implemented outside this repository): there the typed vtable saves hand-writing a C struct per method. If that day comes, the seam trait is frozen as a versioned interface (`BlobStore_v1`), which is a larger commitment than the call cost, so it needs its own ADR and a second implementer asking for it. Until then seam traits stay ordinary Rust, shaped as borrowed key, caller buffer and sink (the `BlobStore` already is), so the door stays open.
 
@@ -87,26 +91,24 @@ Other mechanisms and why not: a raw `cdylib` exchanging Rust types is unsound (n
 
 ### 4. Cleanups to ADR 0080 and the plugin system
 
-1. **Amend ADR 0080 section 9:** the plugin system is for external plugins (and for the points listed live). Built-in ports stay wired directly; they are not required to implement `NativeInstance`. `builtin.rs` keeps its status and id-reservation role.
-2. **Refuse a manifest that names a `reserved` point** (no dispatcher) at load, naming the point, unless the policy entry sets `allow_reserved` for authors testing ahead of a point. Today such a plugin validates and never runs.
-3. **`ingest` point:** decided by this ADR's reviews, not by me. Question put to them: is text embedding for the hybrid query (a model call per block, `ingest`, gRPC) a named consumer, and does the bulk path's two-phase need justify the change now? If both say yes, the point is wired by its own spec; otherwise the earlier deferral stands and the trigger stays written down.
-4. **`rescore` and a manifest `mappings` key:** stay deferred with their triggers (a plugin that needs them). Recorded in `docs/plugin/contract.md`.
-5. **Extensions pool:** when `OSS_EXTENSIONS_PERCENT` is unset and the policy holds a WASM or gRPC plugin, the boot message names the percent the policy needs and says the plugin did not load (P2a). Auto-sizing needs an amendment of ADR 0004 and 0052 (pools come from the page-cache share at boot) and waits.
-6. **Host calls `identity`, `log`, `metrics`:** implemented in the production host for the tiers that may use them, or removed from the grant list until they are. One reviewed choice per call, in the slice.
-7. **Tooling and docs:** a `plugin check` command (manifest validation without loading), a WIT file describing the points for the WASM tier, and a how-to "port a stock plugin" that maps each stock interface to a point, a provider seam or "no equivalent, and why".
+1. **Amend ADR 0080 section 9:** the plugin system is for external plugins and for the points that are live. Built-in ports stay wired directly and are not required to implement `NativeInstance`. `builtin.rs` keeps its status and id-reservation role.
+2. **Refuse a manifest that names a `reserved` point** (no dispatcher) at load, naming the point. No escape hatch: a point is activated by its own spec and catalogue change.
+3. **`ingest`: stays deferred** (both reviews). `ingest` is `Reserved` with no caller, and the one candidate, text embedding for hybrid search, runs inside the ML plugin in tree. The trigger stays written in `docs/plugin/contract.md`: a named consumer and the two-phase bulk design.
+4. **`rescore` and a manifest `mappings` key:** deferred with their triggers, recorded in `docs/plugin/contract.md`.
+5. **Extensions pool:** when `OSS_EXTENSIONS_PERCENT` is unset or 0 and the policy holds a WASM or gRPC plugin, the boot message names the percent the policy needs and says the plugin did not load. Auto-sizing needs an amendment of ADR 0004 and 0052 and waits.
+6. **Host calls:** implement `log` and `identity` in the production host for the tiers that may use them. **Drop `metrics` from the grant list** until a plugin needs it; when it does, plugin-labelled counters are bounded per plugin so a plugin cannot create unbounded label cardinality.
+7. **How-to "port a stock plugin":** maps each stock interface to a point, a provider seam or "no equivalent, and why". The WIT file and the `plugin check` command are dropped from this ADR: nothing uses them yet.
 
 ### 5. Order of work
 
 Each slice has its own spec only where it changes behaviour.
 
-0. **Native call path** (section 3a steps 1 to 3): pooled response buffer, inline call with the watchdog slots, trimmed `Guard`. Own spec. Measured before and after with the benchmark in project files, and the hostile soak (`plugin_hostile.rs`) and the conformance suite run unchanged. No manifest key is needed for step 1 and 3; step 2 adds `calls`.
-1. `oss-types` provider module (`Seam`, selection, refusal text), a check that every declared seam has a setting key in the registry and a row in `docs/providers.md`, with a planted violation in `scripts/selftest-checks.py` and a row in `docs/mechanical-gates.md`.
-2. Move membership onto it (names, status line); the plugin adapter registers by name. Behaviour and request counts unchanged.
-3. Blob store and snapshot repository types on it. `OSS_STORE` stays the bootstrap key; the enum becomes a registry lookup.
-4. Notification channel and audit sink seams (built-in providers only).
-5. Cleanups 2, 5, 6, 7 of section 4; cleanup 1 is this ADR's amendment of 0080.
-6. Cleanup 3 only if the reviews say so.
-7. `StateStore`, `ShardCopier` and `LogDurability` declare their seams when `feature/ebs-mode` reaches `main`; the EBS thread owns those files and is told, not edited.
+1. Cleanups 2, 5, 6 and the ADR 0080 amendment (cleanup 1) with the deferral notes (3, 4). Cheap, and they remove a way to load a plugin that never runs.
+2. **Native call path** (section 3a steps 1 and 3, then 2a): pooled response buffer from the Extensions pool with an `// ALLOC:` bound and a pool size cap, trimmed breaker and tenant guard (the breaker guard in `ext/native.rs`, not the crash-loop file guard in `ext-native/guard.rs`), reused workers. Own spec. Measured before and after with the benchmark in project files; the hostile soak and the conformance suite run unchanged. 2b only on a named caller.
+3. **Provider registry with membership and the blob store** in one slice: `oss-types` module, the check that every declared seam has its bootstrap key documented in `docs/providers.md`, a planted violation in `scripts/selftest-checks.py` and a row in `docs/mechanical-gates.md`. Behaviour and request counts unchanged.
+4. Snapshot repository types onto the registry.
+5. `StateStore`, `ShardCopier` and `LogDurability` declare their seams when `feature/ebs-mode` reaches `main`; the EBS thread owns those files and is told, not edited.
+6. The how-to (cleanup 7).
 
 ## Consequences
 
@@ -115,6 +117,10 @@ Each slice has its own spec only where it changes behaviour.
 - **Harder:** a site-specific blob store or state store cannot be dropped in without a release. That is deliberate: it is how the S3-request and fencing rules stay checkable.
 - **Rules out:** providers swapped while the node runs; plugin-provided blob, state, copy and log providers.
 - **Requests and CPU:** none added. Selection runs once at start.
+
+## Changes after review (2026-12-08)
+
+Two independent reviewers, given the ADR and the code and not the author's conclusions, both found: the inline call as first written is unsound for `serial` libraries and for node-owned caller threads, the section 1a watchdog does not exist in the code, and the 504 at the deadline is lost with it; the registry should not be built ahead of its second consumer; `Cluster` scope has no definition; `ingest` should stay deferred; notification and audit seams have no consumer; `ShardCopier` contradicted the scope rule. Reviewer A also asked to refuse reserved points with no escape hatch, drop `metrics` from the grants and drop the WIT file. Reviewer B did not object to those three. All are in the text above. The reviewers agreed on the three required changes of each, so no tie-break ran. Both confirmed the cost finding (a thread and a zeroed `max_out` buffer per call) against the code and that the C ABI itself is not the cost. Neither could verify rows F and G, which are scratch experiments: the text calls them targets.
 
 ## Alternatives rejected
 
