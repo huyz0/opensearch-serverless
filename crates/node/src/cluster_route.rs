@@ -64,7 +64,7 @@ pub type AdminGate =
 /// The settings only the security administrator may write: the SAML domain's, which name the
 /// identity provider every node trusts (docs/adr/0146).
 fn admin_only_key(key: &str) -> bool {
-    key.starts_with(crate::security_runtime::SAML_PREFIX)
+    crate::security_runtime::admin_only_setting(key)
 }
 
 /// The keys the register holds that the Java shell reads and this node's
@@ -119,7 +119,11 @@ fn registry_check(
         if known.is_some() || key.starts_with(oss_types::settings::INDEX_PREFIX) {
             continue;
         }
-        if value.is_some() && !SHELL_KEYS.contains(&key.as_str()) && !is_remote_store(key) {
+        if value.is_some()
+            && !SHELL_KEYS.contains(&key.as_str())
+            && !is_remote_store(key)
+            && !admin_only_key(key)
+        {
             // ALLOC: one message a key nothing reads, bounded by the body.
             warnings.push(format!(
                 "[{key}] is stored and not read by this node: it is not a setting this node defines"

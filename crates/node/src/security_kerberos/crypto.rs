@@ -225,7 +225,8 @@ fn mac(ki: &[u8], data: &[u8]) -> [u8; MAC] {
 
 /// Whether two equal-length byte strings are equal, in time independent of where they differ.
 fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    a.len() == b.len()
+        && std::hint::black_box(a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y))) == 0
 }
 
 /// Decrypts `cipher` made with `key` (of `etype`) for `usage`: the plaintext without its

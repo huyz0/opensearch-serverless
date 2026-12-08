@@ -30,17 +30,29 @@ impl Authenticator {
         self
     }
 
-    /// Whether a stored, enabled Kerberos domain asks for credentials, with an acceptor and its
-    /// principals set: its challenge is then `Negotiate`.
+    /// Whether a stored, enabled Kerberos domain is the first challenging domain by `order`,
+    /// with an acceptor and its principals set: the challenge is then `Negotiate`, as stock
+    /// sends its first challenging domain's.
     pub(crate) fn negotiates(&self) -> bool {
         let Some((_, runtime)) = &self.kerberos else {
             return false;
         };
-        !runtime.current().kerberos_principals.is_empty()
-            && self
-                .state
-                .config()
-                .is_ok_and(|c| c.stored().kerberos().is_some_and(|d| d.challenge))
+        if runtime.current().kerberos_principals.is_empty() {
+            return false;
+        }
+        let Ok(config) = self.state.config() else {
+            return false;
+        };
+        let stored = config.stored();
+        let Some(kerberos) = stored.kerberos().filter(|d| d.challenge) else {
+            return false;
+        };
+        !stored.domains().iter().any(|d| {
+            d.kind != DomainKind::Kerberos
+                && d.http_enabled
+                && d.challenge
+                && d.order < kerberos.order
+        })
     }
 
     /// Admits the base64 `token` of a Negotiate header, or says why not. Checks share the
@@ -71,7 +83,12 @@ impl Authenticator {
         }
         // A name a stored user or the administrator holds is never claimed by Kerberos, as by
         // the directory.
-        if config.is_admin(user.as_str()) || !matches!(config.user_checked(&user), Ok(None)) {
+        if config.is_admin(user.as_str())
+            || config
+                .user_checked(&user)
+                .map_err(super::refusal_of)?
+                .is_some()
+        {
             return Err(Refusal::Unauthorized);
         }
         let role = backend_role(&user);

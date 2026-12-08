@@ -191,6 +191,7 @@ struct Build {
     end: i64,
     ticket_client: Vec<&'static str>,
     auth_client: Vec<&'static str>,
+    auth_realm: &'static str,
     ctime: i64,
     checksum: Option<(i64, Vec<u8>)>,
     spnego: bool,
@@ -216,6 +217,7 @@ fn base() -> Build {
         end: NOW + 3600,
         ticket_client: vec!["alice", "admin"],
         auth_client: vec!["alice", "admin"],
+        auth_realm: "EXAMPLE.COM",
         ctime: NOW,
         checksum: Some((0x8003, gss)),
         spnego: true,
@@ -266,7 +268,7 @@ fn token(b: &Build) -> String {
     );
     let mut auth_fields = vec![
         ctx(0, &int(5)),
-        ctx(1, &gstr(b.realm)),
+        ctx(1, &gstr(b.auth_realm)),
         ctx(2, &name(&b.auth_client)),
     ];
     if let Some((t, c)) = &b.checksum {
@@ -403,6 +405,20 @@ fn a_built_token_is_accepted_and_every_check_refuses_its_own_fault() {
         ),
         (
             Build {
+                auth_realm: "OTHER.COM",
+                ..base()
+            },
+            "the authenticator names another client than the ticket",
+        ),
+        (
+            Build {
+                ctime: NOW + DEFAULT_SKEW_SECS + 1,
+                ..base()
+            },
+            "the authenticator's time is outside the clock skew",
+        ),
+        (
+            Build {
                 checksum: None,
                 ..base()
             },
@@ -414,6 +430,18 @@ fn a_built_token_is_accepted_and_every_check_refuses_its_own_fault() {
     for (b, why) in cases {
         assert_eq!(run(&b), Err(why));
     }
+    // At the edge of the window an authenticator is taken once, and its replay refused.
+    let acceptor = Acceptor::new(vec![keytab_key(&base())]);
+    let edge = token(&Build {
+        ctime: NOW - DEFAULT_SKEW_SECS,
+        ..base()
+    });
+    let principals = [SVC.to_owned()];
+    assert!(acceptor.accept(&edge, check(&principals, NOW)).is_ok());
+    assert_eq!(
+        acceptor.accept(&edge, check(&principals, NOW)),
+        Err("the authenticator was used before")
+    );
     // A ticket without a key version takes the keytab's key.
     assert!(
         run(&Build {

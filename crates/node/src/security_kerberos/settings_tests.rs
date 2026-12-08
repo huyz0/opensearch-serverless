@@ -21,7 +21,12 @@ fn the_kerberos_settings_take_what_they_can_hold() {
     );
     let many = vec!["HTTP/x"; 17].join(",");
     let long = "a".repeat(256);
-    for bad in ["", "HTTP/a b", "a,,b", many.as_str(), long.as_str()] {
+    assert_eq!(
+        setting_refusal(KERBEROS_PRINCIPALS, ""),
+        None,
+        "an empty list turns it off"
+    );
+    for bad in ["HTTP/a b", "a,,b", many.as_str(), long.as_str()] {
         assert!(setting_refusal(KERBEROS_PRINCIPALS, bad).is_some(), "{bad}");
     }
     assert_eq!(

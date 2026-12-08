@@ -39,6 +39,10 @@ pub fn setting_refusal(key: &str, value: &str) -> Option<String> {
             )
         });
     }
+    if value.trim().is_empty() {
+        // No principal: Kerberos signs nobody in.
+        return None;
+    }
     // ALLOC: one entry per listed principal, on a settings write.
     let names: Vec<&str> = value.split(',').map(str::trim).collect();
     let bad = names.len() > MAX_KERBEROS_PRINCIPALS
@@ -213,7 +217,7 @@ impl Acceptor {
         self.replay
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .admit(seen, auth.time.saturating_add(check.skew), check.now)?;
+            .admit(seen, auth.time, check.skew, check.now)?;
         Ok(Accepted {
             name: ticket.client.join("/"),
             realm: ticket.realm,

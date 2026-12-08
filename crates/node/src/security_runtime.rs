@@ -61,6 +61,13 @@ pub const MAX_KERBEROS_SKEW_SECS: i64 = 3600;
 /// The most acceptor principals held.
 pub const MAX_KERBEROS_PRINCIPALS: usize = 16;
 
+/// Whether `key` is a setting only the security administrator writes and a snapshot restore
+/// never sets: the SAML domain's (ADR 0146) and the Kerberos acceptor's (ADR 0192).
+#[must_use]
+pub fn admin_only_setting(key: &str) -> bool {
+    key.starts_with(SAML_PREFIX) || key == KERBEROS_PRINCIPALS || key == KERBEROS_SKEW
+}
+
 /// Seconds of a Kerberos clock skew: a whole number of `s`, `m` or `h`, from 1 s to an hour.
 #[must_use]
 pub fn kerberos_skew(value: &str) -> Option<i64> {

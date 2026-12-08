@@ -110,4 +110,32 @@ fn a_stored_kerberos_domain_challenges_with_negotiate_and_keeps_the_realm_when_a
     assert_eq!(json(&who.1)["user_name"], "alice/admin@EXAMPLE.COM");
     // Basic still signs in beside it.
     assert_eq!(call(&r, ADMIN, "GET", "/account", None).0, 200);
+    // A challenging domain earlier in order sends its own challenge, as stock does.
+    let basic_first = domain.replace(r#""challenge":false"#, r#""challenge":true"#);
+    let put = call(
+        &r,
+        ADMIN,
+        "PUT",
+        "/securityconfig/config",
+        Some(&basic_first),
+    );
+    assert_eq!(put.0, 200, "{}", put.1);
+    r.now.fetch_add(
+        crate::security_stored_config::INTERVAL + 1,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    let bare = support::request_as(
+        r.server.local_addr(),
+        "GET",
+        "/_plugins/_security/api/account",
+        None,
+        None,
+    );
+    assert_eq!(bare.status, 401);
+    assert!(
+        bare.header("www-authenticate")
+            .is_some_and(|c| c.starts_with("Basic")),
+        "{:?}",
+        bare.headers
+    );
 }
