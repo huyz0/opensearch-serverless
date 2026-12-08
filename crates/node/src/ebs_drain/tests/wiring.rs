@@ -314,3 +314,80 @@ fn a_walk_reads_one_descriptor_an_index_until_it_forgets() {
     assert_eq!(gets() - before, 4);
     assert_eq!(drain.node_left_delayed("absent"), Ok(None));
 }
+
+// docs/specs/ebs-repair-walk AC-7, AC-8
+#[test]
+fn the_start_check_finds_shards_of_gone_indices_with_one_read_an_index() {
+    let s3 = store();
+    create(&s3, &IndexRecord::new("logs", "u1", 2));
+    create(&s3, &IndexRecord::new("old", "u4", 1));
+    descriptors(&s3).delete("old").expect("tombstoned");
+    let named = |shard: &str, index: Option<&str>| (shard.to_owned(), index.map(Arc::from));
+    let held = [
+        named("u1/0", Some("logs")),
+        named("u1/1", Some("logs")),
+        named("u1/7", Some("logs")),
+        named("u2/0", Some("logs")),
+        named("u3/0", Some("absent")),
+        named("u3/1", Some("absent")),
+        named("u4/0", Some("old")),
+        named("u5/0", None),
+    ];
+    let before = s3.meter().count(S3Op::Get);
+    let gone = commits(&s3).gone_of(&held);
+    assert_eq!(gone, ["u1/7", "u2/0", "u3/0", "u3/1", "u4/0"]);
+    assert_eq!(s3.meter().count(S3Op::Get) - before, 3, "one read an index");
+    assert_eq!(s3.meter().count(S3Op::List), 0);
+}
+
+// docs/specs/ebs-repair-walk AC-7
+#[test]
+fn the_start_check_keeps_what_it_cannot_decide_or_an_index_still_uses() {
+    let s3 = store();
+    let (layout, split) = pending_layout(2);
+    create(
+        &s3,
+        &IndexRecord {
+            unit_layout: Some(&layout),
+            ..IndexRecord::new("split", "u1", 2)
+        },
+    );
+    create(
+        &s3,
+        &IndexRecord {
+            unit_layout: Some(b"{}"),
+            ..IndexRecord::new("broken", "u2", 2)
+        },
+    );
+    create(
+        &s3,
+        &IndexRecord {
+            bucket: Some("b1".into()),
+            ..IndexRecord::new("bucketed", "u3", 1)
+        },
+    );
+    create(
+        &s3,
+        &IndexRecord {
+            settings: br#"{"index.restore.in_progress":"true"}"#,
+            ..IndexRecord::new("restoring", "u4", 1)
+        },
+    );
+    let named = |shard: String, index: &str| (shard, Some(Arc::from(index)));
+    let held = [
+        // Read first: its read fails.
+        named("u9/0".to_owned(), "flaky"),
+        named(format!("u1/{}", split.left.id), "split"),
+        named(format!("u1/{}", split.right.id), "split"),
+        named("u1/0".to_owned(), "split"),
+        named("u1/900".to_owned(), "split"),
+        named("u2/0".to_owned(), "broken"),
+        named("u3/0".to_owned(), "bucketed"),
+        named("u4/0".to_owned(), "restoring"),
+    ];
+    s3.fail_next(S3Op::Get, 1);
+    let gone = commits(&s3).gone_of(&held);
+    assert_eq!(gone, ["u1/900"], "a failed read keeps its index's shards");
+    let gone = commits(&s3).gone_of(&held);
+    assert_eq!(gone, ["u9/0", "u1/900"], "read at the next start");
+}

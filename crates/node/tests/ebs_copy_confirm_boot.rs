@@ -223,6 +223,20 @@ fn a_restarted_holder_records_exactly_what_its_disk_holds() {
         other.add("u1/0").unwrap();
     }
     assert_eq!(lines(&root), [("u1/0".to_owned(), None)]);
+    // The index the shard belongs to exists: a restart lets go of the
+    // shards of an index that does not (docs/specs/ebs-repair-walk AC-7).
+    oss_meta::DescriptorStore::new(
+        Arc::new(FsStore::new(&root).unwrap()),
+        "",
+        oss_meta::DeleteMode::Tombstone,
+    )
+    .unwrap()
+    .create(
+        &oss_format::IndexRecord::new("logs", "u1", 1),
+        1,
+        &mut vec![0u8; 1 << 16],
+    )
+    .unwrap();
     // The same disk: its pins hold the shard, so the record keeps it. The
     // holder answers only once reconciled.
     let same = node(&root, &copies, "true").expect("restarts");

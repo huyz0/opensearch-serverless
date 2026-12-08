@@ -206,6 +206,7 @@ fn holder(
     let activity: Arc<crate::copy_confirm::Activity> = Arc::default();
     let parts =
         ebs_drain::parts(config, store, membership, (client, auth)).map_err(BootError::Cluster)?;
+    let deleted = ebs_drain::deleted_check(config, store).map_err(BootError::Cluster)?;
     // A drain asked before the record is reconciled answers `starting`,
     // and starts once the evacuation is built.
     let drain = ebs_drain::NodeDrain::new();
@@ -242,6 +243,7 @@ fn holder(
             );
             slot.set(Arc::new(ConfirmHandler::new(Some(Arc::new(holder)))))
                 .ok();
+            ebs_drain::release_deleted(&deleted, &copies, &holdings);
             ebs_drain::install(&drain, parts, copies, activity, holdings, live);
         })
         .map_err(|e| BootError::Cluster(format!("the holdings reconcile thread: {e}")))?;

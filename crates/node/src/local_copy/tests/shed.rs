@@ -227,3 +227,27 @@ fn after_a_shed_an_increment_needs_the_whole_list_and_a_whole_copy_confirms() {
         .unwrap();
     assert!(holds(&copies, "i/0"));
 }
+
+// docs/specs/ebs-repair-walk AC-7
+#[test]
+fn a_deleted_indexs_shard_is_let_go_unless_it_was_answered_since_start() {
+    let dir = TempDir::new("release-unanswered");
+    let s3 = s3();
+    let copies = start(&dir, &s3, 1 << 20, 100);
+    hold(&copies, "b/0", &[file("pack/p", 0, 3_000)]);
+    hold(&copies, "c/0", &[file("pack/p", 10_000, 1_000)]);
+    copies.begin("b/0");
+    assert!(!copies.release_unanswered("b/0"), "being answered");
+    copies.end("b/0");
+    assert!(!copies.release_unanswered("b/0"), "answered since start");
+    assert!(holds(&copies, "b/0"));
+    assert!(on_disk(&dir, "pack/p", 0, 3_000));
+    assert!(copies.release_unanswered("c/0"));
+    assert!(!holds(&copies, "c/0"));
+    assert!(!on_disk(&dir, "pack/p", 10_000, 1_000), "its files go too");
+    assert!(holds(&copies, "b/0"), "others stay");
+    assert!(
+        copies.release_unanswered("x/0"),
+        "nothing held: nothing to do"
+    );
+}

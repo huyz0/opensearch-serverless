@@ -201,3 +201,41 @@ fn a_lost_holders_shard_is_copied_to_a_live_node_before_its_record_is_cleared() 
     assert!(stats.contains(r#""copied":1"#), "{stats}");
     drop((nodes, third));
 }
+
+// docs/specs/ebs-repair-walk AC-7
+#[test]
+fn a_holder_restarted_after_its_index_was_deleted_lets_its_copies_go() {
+    let dir = TempDir::new("ebs-deleted-boot");
+    let root = dir.path().join("store");
+    std::fs::create_dir_all(&root).unwrap();
+    seed(&root);
+    let copies: Vec<_> = (1..=2)
+        .map(|n| dir.path().join(format!("copies-{n}")))
+        .collect();
+    let mut nodes = vec![node("n1", &root, &copies[0]), node("n2", &root, &copies[1])];
+    let addr = nodes[0].addr();
+    assert_eq!(support::request(addr, "PUT", "/logs", None).status, 200);
+    let put = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
+    assert!((200..300).contains(&put.status), "{}", put.text());
+    let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;
+    assert!(until(30, || {
+        support::request(addr, "POST", "/logs/_refresh", None).text() == ok
+    }));
+    let holder = usize::from(pins(&copies[1]));
+    assert!(pins(&copies[holder]));
+    let id = ["n1", "n2"][holder];
+    let other = nodes[1 - holder].addr();
+    let deleted = support::request(other, "DELETE", "/logs", None);
+    assert_eq!(deleted.status, 200, "{}", deleted.text());
+    assert!(pins(&copies[holder]), "a running holder hears of no delete");
+    drop(nodes.remove(holder));
+    let again = node(id, &root, &copies[holder]);
+    assert!(
+        until(30, || !pins(&copies[holder])
+            && recorded(&root, id).is_empty()),
+        "let go at its start: pins {}, record {:?}",
+        pins(&copies[holder]),
+        recorded(&root, id)
+    );
+    drop((nodes, again));
+}

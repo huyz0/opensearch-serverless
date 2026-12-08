@@ -156,6 +156,43 @@ impl DrainCommits {
         Ok(self.descriptor(index, &mut buf)?.and_then(|d| d.node_left))
     }
 
+    /// Of `held` (shards with their index names), the ones whose index is
+    /// gone: no index by that name (absent, tombstoned, an alias), another
+    /// uuid, or the shard not in its layout (a split's halves count as in
+    /// it). One descriptor read an index; a shard without a name, an index
+    /// whose read fails, a bucket or a restore is kept
+    /// (docs/specs/ebs-repair-walk, W5).
+    #[must_use]
+    pub fn gone_of(&self, held: &[(String, Option<Arc<str>>)]) -> Vec<String> {
+        // ALLOC: one buffer, LOOK_BUFFER, once a holder's start.
+        let mut buf = vec![0u8; LOOK_BUFFER];
+        // ALLOC: one entry an index held, once a holder's start.
+        let mut read: HashMap<&str, Option<Cached>> = HashMap::new();
+        // ALLOC: one name a shard gone, at most the shards held.
+        let mut gone = Vec::new();
+        for (shard, index) in held {
+            let Some(index) = index.as_deref() else {
+                continue;
+            };
+            let Some((uuid, number)) = super::split_shard(shard) else {
+                continue;
+            };
+            let desc = read
+                .entry(index)
+                .or_insert_with(|| self.descriptor(index, &mut buf).ok());
+            let is_gone = match desc {
+                // The read failed: kept, asked again at the next start.
+                None => false,
+                Some(None) => true,
+                Some(Some(desc)) => standing(desc, uuid, number) == Some(Look::Gone),
+            };
+            if is_gone {
+                gone.push(shard.clone());
+            }
+        }
+        gone
+    }
+
     /// Index `index`'s descriptor, from the cache or read through `buf`.
     fn descriptor(&self, index: &str, buf: &mut [u8]) -> Result<Cached, String> {
         if let Some(cache) = &self.cache {

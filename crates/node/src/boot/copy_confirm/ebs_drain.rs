@@ -20,7 +20,7 @@ use crate::boot::config::copy_gate::DEADLINE_MILLIS;
 use crate::boot::support::Held;
 use crate::copy_confirm::Activity;
 use crate::copy_gate::{CopyGates, GateConfig, Mode, TransportConfirmLink};
-use crate::ebs_drain::{DrainCommits, DrainConfig, Evacuation, HoldingsRecord, Seams};
+use crate::ebs_drain::{DrainCommits, DrainConfig, Evacuation, HoldingsRecord, Record as _, Seams};
 use crate::lifecycle::Evacuate;
 use crate::local_copy::LocalCopies;
 
@@ -182,6 +182,61 @@ pub(in crate::boot) fn parts(
         budget,
         regional: config.object_store_keeps_commits(),
     })
+}
+
+/// Reads of the held shards' indices for the check of deleted indices at
+/// a holder's start (docs/specs/ebs-repair-walk, W5).
+///
+/// # Errors
+///
+/// The descriptor store cannot be built over `store`.
+pub(in crate::boot) fn deleted_check(
+    config: &NodeConfig,
+    store: &Arc<dyn BlobStore>,
+) -> Result<DrainCommits, String> {
+    let descriptors = DescriptorStore::new(
+        Arc::clone(store),
+        &config.base,
+        oss_meta::DeleteMode::Tombstone,
+    )
+    .map_err(|e| format!("the deleted-index check's descriptor store: {e}"))?;
+    Ok(DrainCommits::new(
+        descriptors,
+        Arc::clone(store),
+        &config.base,
+    ))
+}
+
+/// Lets go of the held shards whose index is gone, unless a confirmation
+/// of one is being answered, and takes their names off `holdings`: one
+/// descriptor read an index held. Returns how many were let go.
+pub(in crate::boot) fn release_deleted(
+    commits: &DrainCommits,
+    copies: &LocalCopies,
+    holdings: &Arc<Holdings>,
+) -> usize {
+    let released: Vec<String> = commits
+        .gone_of(&copies.held_shards())
+        .into_iter()
+        .filter(|shard| copies.release_unanswered(shard))
+        // ALLOC: one name a shard let go, once a holder's start.
+        .collect();
+    if released.is_empty() {
+        return 0;
+    }
+    let record = HoldingsRecord(Arc::clone(holdings));
+    // A name left in the record says only that this node may hold it.
+    for left in (0..3).rev() {
+        if record.reconcile(&released) || left == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    eprintln!(
+        "ebs: let go of {} held shard(s) of deleted indices",
+        released.len()
+    );
+    released.len()
 }
 
 /// Builds the evacuation over `copies`, the holder's `activity` and the

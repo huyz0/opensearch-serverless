@@ -11,9 +11,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use super::super::Owned;
-use super::super::named::held_name;
+use super::super::named::{Named, held_name};
 use super::super::{LocalCopies, evict};
-#[cfg(test)]
 use super::Pins;
 #[cfg(test)]
 use oss_cluster::pins::CommitKey;
@@ -86,27 +85,64 @@ impl LocalCopies {
             .min()
             // ALLOC: the shard's name, one a shed.
             .map(|(own, _, _, shard)| (own.0, shard.clone()))?;
-        // Removed and its directory fsynced before any delete: a crash
-        // must not find the sets on disk without their files.
-        if self.pin_files.remove(&shard).is_err() {
+        if !self.let_go_locked(&mut named, pins, &shard) {
             self.shared.disk.shed_failed.fetch_add(1, Ordering::Relaxed);
             return None;
         }
-        if let Some(gone) = pins.by_shard.remove(&shard) {
-            pins.stored = pins.stored.saturating_sub(gone.pins.stored());
-            pins.bytes = pins.bytes.saturating_sub(gone.bytes);
-        }
-        let unnamed = named
-            .pin(&held_name(&shard), &[], usize::MAX)
-            .unwrap_or_default();
-        let names = evict::let_go(&named, &unnamed, &self.extents);
-        evict::delete_all(&self.local, &names, &self.shared);
         self.shared.disk.shed.fetch_add(1, Ordering::Relaxed);
         self.shared
             .disk
             .shed_bytes
             .fetch_add(freed, Ordering::Relaxed);
         Some(freed)
+    }
+
+    /// Lets every pin of `shard` go unless a confirmation of it is being
+    /// answered or was answered since start: whether it was let go (or held
+    /// nothing). Its index is gone
+    /// (docs/specs/ebs-repair-walk, W5).
+    pub fn release_unanswered(&self, shard: &str) -> bool {
+        let mut named = self
+            .shared
+            .named
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if pins.answering.contains_key(shard) {
+            return false;
+        }
+        match pins.by_shard.get(shard) {
+            None => return true,
+            // Answered since start: a writer asked for it after the index
+            // was looked up.
+            Some(held) if held.touched.is_some() => return false,
+            Some(_) => {}
+        }
+        self.let_go_locked(&mut named, &mut pins, shard)
+    }
+
+    /// Lets `shard`'s pins and the files only they name go, under both
+    /// locks: its pin log is removed, and its directory fsynced, before any
+    /// delete, so a crash never finds sets on disk without their files.
+    /// False, changing nothing, when the log cannot be removed.
+    fn let_go_locked(&self, named: &mut Named, pins: &mut Pins, shard: &str) -> bool {
+        if self.pin_files.remove(shard).is_err() {
+            return false;
+        }
+        if let Some(gone) = pins.by_shard.remove(shard) {
+            pins.stored = pins.stored.saturating_sub(gone.pins.stored());
+            pins.bytes = pins.bytes.saturating_sub(gone.bytes);
+        }
+        let unnamed = named
+            .pin(&held_name(shard), &[], usize::MAX)
+            .unwrap_or_default();
+        let names = evict::let_go(named, &unnamed, &self.extents);
+        evict::delete_all(&self.local, &names, &self.shared);
+        true
     }
 
     /// The sheds' counters as a JSON object, once anything was shed or a
