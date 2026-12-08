@@ -152,3 +152,57 @@ fn a_cursor_keeps_the_parameters_of_its_statement() {
     assert_eq!(status, 200, "{next}");
     assert_eq!(next["datarows"], json!([["bob"]]));
 }
+
+// docs/specs/sql-filter AC-2, AC-3, AC-4
+#[test]
+fn a_filter_is_part_of_the_search_of_a_statement_that_reads_rows() {
+    let (server, searches) = serve();
+    let filter = json!({"range": {"age": {"gt": 28}}});
+    let (status, ok) = post(
+        &server,
+        "/_plugins/_sql",
+        &json!({"query": "SELECT name FROM people", "filter": filter}),
+    );
+    assert_eq!(status, 200, "{ok}");
+    assert_eq!(
+        searches.lock().expect("lock")[0]["query"],
+        json!({"bool": {"filter": [filter]}})
+    );
+    // an aggregate is left as stock leaves it
+    // (this backend answers hits only, so the answer is not read; the search is)
+    post(
+        &server,
+        "/_plugins/_sql",
+        &json!({"query": "SELECT count(*) FROM people", "filter": filter}),
+    );
+    assert!(searches.lock().expect("lock")[1].get("query").is_none());
+    // a join and PPL refuse it, and a cursor keeps it
+    for (path, query) in [
+        (
+            "/_plugins/_sql",
+            "SELECT a.name FROM people a JOIN people b ON a.name = b.name",
+        ),
+        ("/_plugins/_ppl", "source=people"),
+    ] {
+        let (status, err) = post(&server, path, &json!({"query": query, "filter": filter}));
+        assert_eq!(status, 400, "{path}: {err}");
+    }
+    assert_eq!(
+        searches.lock().expect("lock").len(),
+        2,
+        "a refusal runs no search"
+    );
+    let (_, first) = post(
+        &server,
+        "/_plugins/_sql",
+        &json!({"query": "SELECT name FROM people", "filter": filter, "fetch_size": 1}),
+    );
+    let cursor = first["cursor"].as_str().expect("a cursor").to_owned();
+    let (status, _) = post(&server, "/_plugins/_sql", &json!({"cursor": cursor}));
+    assert_eq!(status, 200);
+    let seen = searches.lock().expect("lock").clone();
+    assert_eq!(
+        seen[2]["query"], seen[3]["query"],
+        "the next page searches with the filter"
+    );
+}

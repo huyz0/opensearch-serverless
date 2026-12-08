@@ -20,6 +20,8 @@ pub(super) struct Request0 {
     pub(super) cursor: bool,
     /// The `parameters` entries the statement's `?` placeholders take, as sent.
     pub(super) params: Option<Vec<Value>>,
+    /// The request's `filter`: a query DSL ANDed to a statement that reads rows.
+    pub(super) filter: Option<Value>,
 }
 
 impl Request0 {
@@ -40,13 +42,11 @@ pub(super) fn request_of(body: &[u8]) -> Result<Request0, Error> {
     if let Some(cursor) = v.get("cursor") {
         return decode(cursor.as_str().unwrap_or_default());
     }
-    // Neither is applied to the statement here, so answering without it
-    // would return rows the caller excluded.
-    if v.get("filter").is_some_and(|f| !f.is_null()) {
-        return Err(Error::unsupported(
-            "the request body [filter] is not supported; put the condition in the WHERE clause",
-        ));
-    }
+    let filter = match v.get("filter") {
+        None | Some(Value::Null) => None,
+        Some(f) if f.is_object() => Some(f.clone()),
+        Some(_) => return Err(Error::bad_payload()),
+    };
     let params = match v.get("parameters") {
         None | Some(Value::Null) => None,
         Some(Value::Array(a)) => {
@@ -72,6 +72,7 @@ pub(super) fn request_of(body: &[u8]) -> Result<Request0, Error> {
             offset: 0,
             cursor: false,
             params,
+            filter,
         })
         .ok_or_else(|| Error::syntax("request body has no [query]", 0))
 }
@@ -96,6 +97,9 @@ fn encode(page: &Request0, offset: usize) -> String {
     let mut body = json!({"q": page.text, "f": page.fetch, "o": offset});
     if let Some(p) = &page.params {
         body["p"] = Value::Array(p.clone());
+    }
+    if let Some(f) = &page.filter {
+        body["F"] = f.clone();
     }
     let body = body.to_string();
     let mut out = String::from(PREFIX);
@@ -142,6 +146,7 @@ pub(super) fn decode(cursor: &str) -> Result<Request0, Error> {
         offset: number("o").ok_or_else(bad)?,
         cursor: true,
         params: v.get("p").and_then(Value::as_array).cloned(),
+        filter: v.get("F").filter(|f| f.is_object()).cloned(),
     })
 }
 

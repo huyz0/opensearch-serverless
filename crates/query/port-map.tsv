@@ -35,3 +35,5 @@ src/parser_join.rs	new		a SQL JOIN parsed to the PPL join plan
 tests/sql_multi.rs	new		SQL FROM with several tables: order, alias refusal, bound
 tests/sql_params.rs	new		SQL request parameters bound to ? placeholders
 src/bound.rs	new		the typed values a SQL request binds to its ? placeholders (docs/specs/sql-parameters)
+src/plan_filter.rs	new		the request filter ANDed to a statement that reads rows (docs/specs/sql-filter)
+tests/sql_filter.rs	new		SQL request filter on a planned statement
