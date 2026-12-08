@@ -57,7 +57,9 @@ impl Indexer {
             )));
         }
         let similarity = match model.similarity() {
-            lucene_ivf::Similarity::DotProduct => VectorSimilarityFunction::MaximumInnerProduct,
+            lucene_ivf::Similarity::DotProduct | lucene_ivf::Similarity::MaximumInnerProduct => {
+                VectorSimilarityFunction::MaximumInnerProduct
+            }
             _ => VectorSimilarityFunction::Euclidean,
         };
         let quantizer = if model.quantizer().name() == "pq" {

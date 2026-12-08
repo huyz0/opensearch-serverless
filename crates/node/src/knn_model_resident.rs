@@ -24,7 +24,7 @@ pub fn resident(id: &str, blob: &[u8]) -> Result<Arc<SharedModel>, String> {
     let nlist = usize::try_from(header.nlist).map_err(|e| e.to_string())?;
     let similarity = match header.space {
         ModelSpace::L2 => Similarity::Euclidean,
-        ModelSpace::InnerProduct => Similarity::DotProduct,
+        ModelSpace::InnerProduct => Similarity::MaximumInnerProduct,
     };
     // ALLOC: the centroids, nlist x dimension floats, charged to the model pool by the caller.
     let mut centroids = Vec::with_capacity(nlist.saturating_mul(dimension));

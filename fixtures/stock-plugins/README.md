@@ -15,6 +15,7 @@ Answers of the stock OpenSearch 3.10.0 plugins, recorded from a real node. Java 
 | `ml.json` | ML Commons: models, remote predict, deploy, agents, stats | `ml.py` |
 | `ad-results.json` | anomaly detection after historical and real time runs: result documents, `_topAnomalies` (orders, sizes, category fields, every refusal), profile of every type, tasks, category detector preview and validate | `ad_results.py` |
 | `knn-train.json` | k-NN `_train`, model routes and states | `knn_train.py` |
+| `knn-model-radial.json` | k-NN radial (`min_score`, `max_distance`), filtered and option searches over a model-mapped field, `l2` and `innerproduct` | `knn_model_radial.py` |
 | `ltr-xgboost.json` | LTR named store, ordered features, XGBoost uploads, reranking and feature logs | `ltr_xgboost.py` |
 | `ltr-workflow-parity.json` | Named `sltr` scores, model export, feature normalization and tied hits across three primaries | `ltr_workflow_parity.py` |
 
