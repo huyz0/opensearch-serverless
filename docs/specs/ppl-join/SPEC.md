@@ -9,7 +9,7 @@
 `join [type=inner|left] left=<a> right=<b> on <a.f> = <b.g> [and ...] <index>` and `lookup <index> <field> [as <source field>] [, ...]` read the other index with one search and join it to the left rows in memory. Both searches go in the same round, so a join adds no round trip, and a statement costs exactly its two searches and the two mapping reads. Each side reads one page of rows (the row cap): a side with more rows than the cap is a 400 that says to narrow it with `where` or `head`, never a cut answer. A `head` before the join sets the left search size and lifts the left check.
 
 - A key that is null or missing matches nothing. A left join keeps the left rows that match nothing, with nulls for the right side. Duplicate right keys expand into rows, in right order after left order.
-- `lookup` is a left join that takes the first matching row; a name in both indices takes the right value when a row matched.
+- `lookup` is a left join that answers a row for each match (recorded once the lookup index held a repeated key: `bob` twice); a name in both indices takes the right value when a row matched.
 - Only `fields` and `head` may follow, and a `fields` list is required, because the right columns are unknown without it. A name in both indices needs its alias in a `join`. At most 4 keys.
 - `type=right`, `full`, `semi` and `anti`, a join after a command that shapes the rows, an alias-less join and a `lookup` output list (`replace`, `append`) are a 400.
 

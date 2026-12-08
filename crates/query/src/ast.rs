@@ -191,6 +191,10 @@ pub(crate) struct Join {
     pub(crate) after: Option<(u64, u64)>,
     /// The column names as a SQL statement wrote them (`a.name`), one a kept column.
     pub(crate) labels: Option<Vec<String>>,
+    /// A SQL `WHERE` condition on the right side only, pushed into its search.
+    pub(crate) right_filter: Option<Pred>,
+    /// A SQL `ORDER BY` of one kept column: its position and whether descending.
+    pub(crate) sort: Option<(usize, bool)>,
 }
 
 /// What a window looks over.

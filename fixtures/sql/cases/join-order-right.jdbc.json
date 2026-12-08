@@ -1,0 +1,40 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "response": {
+    "schema": [
+      {
+        "name": "a.name",
+        "type": "keyword"
+      },
+      {
+        "name": "b.n",
+        "type": "integer"
+      }
+    ],
+    "total": 4,
+    "datarows": [
+      [
+        "bob",
+        21
+      ],
+      [
+        "bob",
+        20
+      ],
+      [
+        "cy",
+        5
+      ],
+      [
+        "ann",
+        1
+      ]
+    ],
+    "size": 4,
+    "status": 200
+  }
+}

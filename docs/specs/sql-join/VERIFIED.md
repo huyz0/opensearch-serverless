@@ -8,3 +8,5 @@
 - AC-6: `every_statement_gives_stock_rows_or_is_a_listed_refusal` in crates/query/tests/recorded.rs.
 - AC-7: `a_join_reads_one_block_a_side_and_builds_no_more_rows_than_it_keeps` in crates/query/tests/sql_join.rs.
 - AC-8: `tables_may_go_without_aliases_and_a_qualifier_matches_in_any_case` in crates/query/tests/sql_join.rs.
+- AC-9: `where_conditions_go_to_the_search_of_their_side` in crates/query/tests/sql_join.rs.
+- AC-10: `one_selected_column_orders_the_joined_rows` and `a_sort_needs_every_joined_row_within_one_block` in crates/query/tests/sql_join.rs.

@@ -22,7 +22,16 @@ fn read(p: PathBuf) -> Value {
 }
 
 /// Statements this slice refuses, with the slice that serves them.
-const LATER: &[&str] = &["subquery", "union", "window", "multi-index"];
+const LATER: &[&str] = &[
+    "subquery",
+    "union",
+    "window",
+    "multi-index",
+    // refused by name: two sort keys, an OR across tables, a sort on a column not selected
+    "join-order-two",
+    "join-where-or",
+    "join-order-unselected",
+];
 
 /// Statements the node checks: `wildcard-index` runs one search over several indices, a
 /// function in a `WHERE` is a Painless `script` query that only the reader's compiler runs, and
