@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use oss_blob::BlobStore;
-use oss_types::settings::{BoolSetting, Scope, Setting};
+use oss_types::settings::{ChoiceSetting, Scope, Setting};
 
 use crate::held_elsewhere::Elsewhere;
 use crate::push_sender::{HoldsReaders, Published, PushLink, PushSender, PushTargets};
@@ -17,12 +17,13 @@ use crate::search::SearchService;
 use crate::writer::CommitSink;
 
 /// `serverless.search.commit_push.enabled`: a writer tells the readers of a
-/// shard of each commit it publishes. Default `true` while the tail overlay is
-/// off (a node's own reader always takes its own writer's commit); off when the
-/// overlay is on, where it was measured to make readers reopen cold.
-pub const ENABLED: BoolSetting = BoolSetting::new(
+/// shard of each commit it publishes. `auto`, the default, is on while the tail
+/// overlay is off (a node's own reader always takes its own writer's commit) and
+/// off when the overlay is on, where it was measured to make readers reopen cold.
+pub const ENABLED: ChoiceSetting = ChoiceSetting::new(
     "serverless.search.commit_push.enabled",
-    true,
+    "auto",
+    &["auto", "true", "false"],
     Scope::Node,
     "Tell the nodes that search a shard of each commit its writer publishes, so an open \
      reader moves to it at once instead of keeping the commit it opened on.",

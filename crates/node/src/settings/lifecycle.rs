@@ -118,8 +118,41 @@ pub const TOMBSTONE_SWEEP_MILLIS: IntSetting = IntSetting::new(
     "How often deleted-index tombstones are swept, in milliseconds; 0 turns the sweep off. Read at node start.",
 );
 
+/// `serverless.lease.refresh_millis` (`OSS_LEASE_REFRESH_MS`).
+pub const LEASE_REFRESH_MILLIS: LongSetting = LongSetting::new(
+    "serverless.lease.refresh_millis",
+    0,
+    0,
+    3_600_000,
+    Scope::Node,
+    "How often a node reads the fleet's leases, in milliseconds; 0 reads them as often as its own lease is renewed. Read at node start.",
+);
+
+/// `serverless.lease.drain_settle_millis` (`OSS_DRAIN_SETTLE_MS`).
+pub const DRAIN_SETTLE_MILLIS: LongSetting = LongSetting::new(
+    "serverless.lease.drain_settle_millis",
+    0,
+    0,
+    60_000,
+    Scope::Node,
+    "How long a draining node waits for the fleet to see it, in milliseconds; 0 waits two thirds of the lease lifetime, at most 60 s. Read at node start.",
+);
+
+/// `serverless.plugins.hint_gap_millis` (`OSS_PLUGIN_HINT_GAP_MS`).
+pub const PLUGIN_HINT_GAP_MILLIS: IntSetting = IntSetting::new(
+    "serverless.plugins.hint_gap_millis",
+    10_000,
+    1_000,
+    3_600_000,
+    Scope::Node,
+    "The shortest time between two announcements of one plugin topic, in milliseconds. Read at node start.",
+);
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
+    LEASE_REFRESH_MILLIS.setting(),
+    DRAIN_SETTLE_MILLIS.setting(),
+    PLUGIN_HINT_GAP_MILLIS.setting(),
     SETTINGS_POLL_MILLIS.setting(),
     META_PROBE_MILLIS.setting(),
     RETIRE_TIMEOUT_MILLIS.setting(),

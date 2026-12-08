@@ -54,5 +54,18 @@ pub(super) fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_TOMBSTONE_SWEEP_MS",
             crate::settings::lifecycle::TOMBSTONE_SWEEP_MILLIS.setting(),
         ),
+        (
+            "OSS_LEASE_REFRESH_MS",
+            crate::settings::lifecycle::LEASE_REFRESH_MILLIS.setting(),
+        ),
+        (
+            "OSS_DRAIN_SETTLE_MS",
+            crate::settings::lifecycle::DRAIN_SETTLE_MILLIS.setting(),
+        ),
+        (
+            "OSS_PLUGIN_HINT_GAP_MS",
+            crate::settings::lifecycle::PLUGIN_HINT_GAP_MILLIS.setting(),
+        ),
+        ("OSS_COMMIT_PUSH", crate::commit_push::ENABLED.setting()),
     ]
 }
