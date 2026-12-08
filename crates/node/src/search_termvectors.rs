@@ -150,7 +150,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 )));
             }
         };
-        if view.is_some_and(|v| !v.hidden.is_empty() || !v.masked.is_empty()) {
+        if view
+            .is_some_and(|v| !v.include.is_empty() || !v.hidden.is_empty() || !v.masked.is_empty())
+        {
             return Err(Answer::Rest(RestError::exception(
                 403,
                 oss_rest::Exception::new(

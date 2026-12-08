@@ -574,6 +574,8 @@ src/ltr/xgboost/dump.rs	port	opensearch-learning-to-rank-base/src/main/java/com/
 src/search_cutoff_tests.rs	new		stock-shaped cutoff checks over numeric, scored and composite query leaves
 src/query_cache_setting.rs	new		applies the index's static query-cache opt-out to shard segment cores
 src/knn/exact.rs	new		KNNScoreScript and KNNScoringSpace over binary doc values for an exact-only index (opensearch-project/k-NN 3.10.0.0)
+src/field_guard.rs	new		the check an include-list field view puts on a request against each index mapping
+src/field_guard_tests.rs	new		tests of the include-list field guard
 src/search_slices.rs	new		hands a long search's remaining segments to idle cores
 src/search_slices_tests.rs	new		reduce and idle-core checks for the segment slices
 src/aggs/bucket/engine_slices.rs	new		splits a reducible aggregation pass across idle cores

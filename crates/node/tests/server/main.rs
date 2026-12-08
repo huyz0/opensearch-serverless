@@ -101,6 +101,7 @@ mod boot_security_certs_api;
 mod boot_security_compliance;
 mod boot_security_dls;
 mod boot_security_fls;
+mod boot_security_fls_include;
 mod boot_security_saml;
 mod boot_security_tenants;
 mod boot_security_token_lists;

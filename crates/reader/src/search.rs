@@ -169,6 +169,9 @@ pub fn search_at_effort<S: BlobStore + 'static>(
     index_effort: crate::knn::SearchEffort,
 ) -> Result<Hits, ShardError> {
     let _running = crate::search_slices::InFlight::enter();
+    if let Some(guard) = &source.source.guard {
+        guard.verify(&shard.meta.mapping)?;
+    }
     let source = crate::alias_resolve::resolve_source(source, &shard.meta.mapping)
         .map_err(ShardError::bad_request)?;
     crate::suggest_term::searched(shard, &source, analyzer, |s| {

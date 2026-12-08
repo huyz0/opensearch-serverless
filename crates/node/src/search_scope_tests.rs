@@ -5,6 +5,7 @@ use super::*;
 fn view(hidden: &[&str], masked: &[&str]) -> ReadView {
     ReadView {
         query: None,
+        include: Vec::new(),
         hidden: hidden.iter().map(|s| (*s).to_owned()).collect(),
         masked: masked.iter().map(|s| (*s).to_owned()).collect(),
         salt: std::sync::Arc::from(""),

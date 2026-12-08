@@ -23,6 +23,7 @@ pub mod error;
 pub mod explain_api;
 pub mod failure;
 pub mod fetch;
+pub mod field_guard;
 mod frozen;
 pub mod fusion;
 pub mod hits_total;
