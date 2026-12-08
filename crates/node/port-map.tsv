@@ -974,3 +974,4 @@ tests/server/security_compliance.rs	new		compliance events for the security API 
 src/security_audit/writes.rs	new		committed document writes on record, one event an item in a watched index
 src/security_audit/writes/tests.rs	new		tests of the write history
 tests/server/boot_security_compliance.rs	new		the compliance write history on a booted node
+tests/server/alerting_cluster_health.rs	new		a CLUSTER_HEALTH input read at run, other cluster metrics refused

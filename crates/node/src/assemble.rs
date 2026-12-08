@@ -45,6 +45,7 @@ pub struct Assembled {
     pub async_search: Option<Arc<crate::async_search::Service>>,
     /// The bulk service a background writer indexes documents through.
     pub(crate) bulk: Arc<BulkService>,
+    pub(crate) cluster_health: Arc<crate::alerting_route::ClusterHealth>,
     timer: PublishTimer,
     janitor: JanitorTimer,
     drain: Drain,
@@ -325,7 +326,7 @@ pub fn assemble(
         budget,
         Arc::clone(&search) as _,
     )?;
-    let router = crate::alerting_route::install(router, &store, config, Arc::clone(&search) as _)?;
+    let (router, slot) = crate::admin_assemble::alerting(router, config, &store, &search)?;
     let (router, notifier) = crate::notifications_assemble::mount(router, config, &store, budget)?;
     let router = crate::sql_route::mount(router, config, &search, &store, sec.as_ref())?;
     // A plugin's search is judged as its caller, on indexes granted whole.
@@ -469,6 +470,7 @@ pub fn assemble(
     let timer = PublishTimer::spawn(Arc::clone(&role), config.publish_every);
     let janitor = config.janitor(store, Arc::clone(&role), janitor_pits, budget);
     Ok(Assembled {
+        cluster_health: slot,
         get_hedge,
         async_search,
         search_queue: None,

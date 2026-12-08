@@ -230,4 +230,21 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
         plugins.lines().any(|l| l.starts_with("n1 opensearch-")),
         "the assembled node's built-ins: {plugins}"
     );
+    // docs/specs/alerting-cluster-health: a monitor's CLUSTER_HEALTH input
+    // reads the source the health routes were registered over.
+    let monitor = r#"{"name":"h","enabled":false,"schedule":{"period":{"interval":5,"unit":"MINUTES"}},
+        "inputs":[{"uri":{"api_type":"CLUSTER_HEALTH","path":"_cluster/health/","path_params":"","url":"x"}}],
+        "triggers":[]}"#;
+    let ran = call(
+        &healthy,
+        "POST",
+        "/_plugins/_alerting/monitors/_execute?dryrun=true",
+        Some(monitor),
+    );
+    assert_eq!(ran.status, 200, "{}", ran.text());
+    assert!(
+        ran.text().contains(r#""number_of_nodes":2"#),
+        "{}",
+        ran.text()
+    );
 }

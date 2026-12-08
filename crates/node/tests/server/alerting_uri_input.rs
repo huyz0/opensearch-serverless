@@ -15,8 +15,8 @@ fn a_cluster_metrics_input_is_refused_at_create_update_and_execute() {
     let id = named(&r, "uri", false);
     let mut body = monitor("uri-input", false);
     body["inputs"] = json!([{"uri": {
-        "api_type": "CLUSTER_HEALTH", "path": "_cluster/health",
-        "path_params": "", "url": "http://localhost:9200/_cluster/health"}}]);
+        "api_type": "CLUSTER_STATS", "path": "_cluster/stats",
+        "path_params": "", "url": "http://localhost:9200/_cluster/stats"}}]);
     let refused = |what: &str, status: u16, answer: &Value| {
         assert_eq!(status, 501, "{what}: {answer}");
         assert!(
