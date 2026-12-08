@@ -7,8 +7,8 @@
 //! addresses, version, roles and zone attribute, and the asking node's HTTP
 //! publish address, which a sniffing client connects to. The leases are the
 //! membership's last refresh, so an answer makes no store request. The
-//! sections a node does not measure (`os`, `jvm`, `thread_pool` and the
-//! rest) are left out rather than invented.
+//! sections `_nodes` info does not measure (`os`, `jvm`, `thread_pool` and
+//! the rest) are left out rather than invented; `_nodes/stats` draws them.
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -26,9 +26,14 @@ pub(crate) mod roles;
 use roles::{abbreviations, shown_roles};
 
 pub(crate) mod dangling;
+mod gate;
 mod path;
 #[path = "nodes_stats.rs"]
 mod stats;
+
+#[cfg(feature = "reader")]
+pub(crate) use gate::gate_counts;
+pub use gate::{GateCounts, SlotsReport};
 use path::split;
 
 fn membership_unavailable() -> RestError {
@@ -128,6 +133,9 @@ pub struct NodesService {
     /// The page cache the node's searches read through, whose counters
     /// `GET /_nodes/stats` reports under `page_cache`.
     page_cache: Option<Arc<lucene_store::page_cache::PageCache>>,
+    /// What the search gate has done, for `thread_pool.search`; none until
+    /// a gate is installed.
+    search_slots: Option<SlotsReport>,
 }
 
 impl NodesService {
@@ -147,6 +155,7 @@ impl NodesService {
             sampler: crate::proc_stats::Sampler::default(),
             started: std::time::Instant::now(),
             page_cache: None,
+            search_slots: None,
         }
     }
 
@@ -154,6 +163,13 @@ impl NodesService {
     #[must_use]
     pub fn with_page_cache(mut self, cache: Arc<lucene_store::page_cache::PageCache>) -> Self {
         self.page_cache = Some(cache);
+        self
+    }
+
+    /// Draws `thread_pool.search` from what `slots` reports.
+    #[must_use]
+    pub fn with_search_slots(mut self, slots: SlotsReport) -> Self {
+        self.search_slots = Some(slots);
         self
     }
 

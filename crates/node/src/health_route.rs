@@ -461,7 +461,15 @@ impl crate::assemble::Assembled {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
         let nodes = Arc::new(
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
-                .with_page_cache(Arc::clone(self.search.page_cache())),
+                .with_page_cache(Arc::clone(self.search.page_cache()))
+                .with_search_slots({
+                    let search = Arc::clone(&self.search);
+                    Arc::new(move || {
+                        search
+                            .search_slots_report()
+                            .map(|r| crate::nodes_route::gate_counts(&r))
+                    })
+                }),
         );
         let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
         let for_monitors = Arc::clone(&health);
