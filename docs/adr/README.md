@@ -157,3 +157,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0191](0191-operational-settings-are-persisted-not-env.md) | Operational settings are persisted settings, not environment variables | Accepted |
 | [0192](0192-kerberos-by-a-native-ticket-acceptor.md) | Kerberos (SPNEGO) by a native ticket acceptor, without GSSAPI | Accepted |
 | [0193](0193-compliance-history-per-document-at-the-node-render-seams.md) | Compliance read and write history, per document, raised at the node's render seams | Accepted |
+| [0194](0194-stock-faiss-hnsw-mappings-are-admitted-by-a-setting.md) | Stock faiss hnsw mappings are admitted, behind a persisted setting | Accepted |

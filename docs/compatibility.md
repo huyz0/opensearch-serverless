@@ -11,15 +11,7 @@ are checked when resolved for index creation, as before; dynamic binary
 templates are refused by new mapping parsing and when materializing a new
 field from an old template. [Contract and evidence](specs/knn-binary-encoder/SPEC.md).
 
-New fields selecting `method: {"name":"hnsw","engine":"faiss"}`, including
-a method whose engine is omitted, are refused because this writer cannot provide
-native Faiss graph storage. Explicit `engine: lucene` HNSW remains supported.
-Stock accepts these Faiss requests, so this is a deliberate compatibility
-difference: create returns400 through its existing validation wrapper and mapping
-addition returns501, without persisting a mixed update. Existing fields keep
-their labels and native Lucene files, and can be echoed in mapping updates.
-Old shared templates receive fresh validation when creating an index; existing
-index dynamic templates retain their historical behavior. [Admission and migration](specs/knn-faiss-hnsw-admission/SPEC.md).
+New fields selecting `method: {"name":"hnsw","engine":"faiss"}`, including a method whose engine is omitted, are admitted by default and stored as a Lucene HNSW graph under the engine name the client wrote ([ADR 0194](adr/0194-stock-faiss-hnsw-mappings-are-admitted-by-a-setting.md)). Recall and `ef_search` are Lucene's and files do not interchange with a Faiss reader. Setting `serverless.knn.faiss_hnsw.enabled` to `false` restores the refusal of [truthful admission](specs/knn-faiss-hnsw-admission/SPEC.md): create returns 400 through its existing validation wrapper and mapping addition returns 501, without persisting a mixed update. Existing fields keep their labels and files either way. Explicit `engine: lucene` HNSW is always supported.
 
 The goal is real compatibility with OpenSearch, scoped to the serverless capability: a client that works against an OpenSearch serverless deployment works against this one, for every endpoint and parameter in scope.
 

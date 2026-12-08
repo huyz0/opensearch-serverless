@@ -5,6 +5,7 @@ use oss_doc::document::{self, FieldValue};
 use oss_doc::mapping::{Mapping, ParseOptions};
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: None,
     knn_models: false,
     nested: false,

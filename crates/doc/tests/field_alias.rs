@@ -4,6 +4,7 @@ use oss_doc::document;
 use oss_doc::mapping::{Mapping, ParseOptions};
 
 const NESTED: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: None,
     knn_models: false,
     nested: true,

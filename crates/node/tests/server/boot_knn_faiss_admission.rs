@@ -204,6 +204,7 @@ fn a_shared_component_cannot_grant_a_new_index_the_legacy_faiss_exception() {
     let template = r#"{"index_patterns":["inherited-*"],"composed_of":["old-faiss"]}"#;
     let saved = call(&node, "PUT", "/_index_template/old-faiss", Some(template));
     assert_eq!(saved.status, 200, "{}", saved.text());
+    turn_faiss_hnsw_off(&node);
     let refused = call(&node, "PUT", "/inherited-1", None);
     assert_eq!(refused.status, 400, "{}", refused.text());
     assert!(refused.text().contains("native Faiss graph storage"));
@@ -216,5 +217,47 @@ fn a_shared_component_cannot_grant_a_new_index_the_legacy_faiss_exception() {
         kept["component_templates"][0]["component_template"]["template"]["mappings"]["properties"]
             ["v"]["method"]["engine"],
         "faiss"
+    );
+}
+
+/// Sets `serverless.knn.faiss_hnsw.enabled` false and waits until the node
+/// follows it: a probe create of a faiss field refuses.
+fn turn_faiss_hnsw_off(node: &Node) {
+    let reply = call(
+        node,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"serverless.knn.faiss_hnsw.enabled":false}}"#),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let probe = r#"{"settings":{"index.knn":true},"mappings":{"properties":{"v":{"type":"knn_vector","dimension":3,"method":{"name":"hnsw","engine":"faiss"}}}}}"#;
+    let started = std::time::Instant::now();
+    while call(node, "PUT", "/probe-off", Some(probe)).status != 400 {
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
+        call(node, "DELETE", "/probe-off", None);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_stock_faiss_hnsw_mapping_is_admitted_by_default_and_refused_with_the_setting_off() {
+    let dir = TempDir::new("faiss-default");
+    let node = boot(dir.path());
+    let body = r#"{"settings":{"index.knn":true},"mappings":{"properties":{"v":{"type":"knn_vector","dimension":3,"method":{"name":"hnsw","engine":"faiss","space_type":"l2","parameters":{"m":8,"ef_construction":64}}}}}}"#;
+    let made = call(&node, "PUT", "/stock-faiss", Some(body));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let got: Value =
+        serde_json::from_str(&call(&node, "GET", "/stock-faiss/_mapping", None).text()).unwrap();
+    assert_eq!(
+        got["stock-faiss"]["mappings"]["properties"]["v"]["method"]["engine"],
+        "faiss"
+    );
+    turn_faiss_hnsw_off(&node);
+    let refused = call(&node, "PUT", "/stock-faiss-2", Some(body));
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    // The index made while it was on still reads.
+    assert_eq!(
+        call(&node, "GET", "/stock-faiss/_mapping", None).status,
+        200
     );
 }
