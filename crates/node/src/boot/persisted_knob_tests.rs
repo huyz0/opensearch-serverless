@@ -163,3 +163,34 @@ fn the_lifecycle_knobs_come_from_the_register_and_their_variables_are_ignored_an
     let warned = warnings(&env(&pairs), &held);
     assert_eq!(warned.len(), 5, "{warned:?}");
 }
+
+#[test]
+fn the_cluster_timing_and_job_knobs_come_from_the_register_and_their_variables_are_ignored_and_named()
+ {
+    let pairs = [
+        ("OSS_CLUSTER_SETTINGS_POLL_MS", "777"),
+        ("OSS_JOBS_WORKERS", "3"),
+        ("OSS_TOMBSTONE_SWEEP_MS", "5"),
+        ("OSS_REGISTRY_ACTIVE_SHARDS", "false"),
+    ];
+    let held = held(&[
+        ("serverless.cluster.settings_poll_millis", "2000"),
+        ("serverless.jobs.workers", "16"),
+        ("serverless.jobs.queue", "10"),
+        ("serverless.tombstones.sweep_millis", "0"),
+        ("serverless.lifecycle.retire_timeout_millis", "1000"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.meta.poll_millis, 2000);
+    assert_eq!(c.plugins.job_workers, 16);
+    assert_eq!(c.plugins.job_queue, 10);
+    assert_eq!(c.tombstone_sweep_millis, 0);
+    assert_eq!(c.retire_timeout_millis, 1000);
+    assert!(c.plugins.registry_active_shards);
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert_eq!(none.meta.poll_millis, 10_000);
+    assert_eq!(none.plugins.job_workers, 8);
+    assert_eq!(none.tombstone_sweep_millis, 3_600_000);
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 4, "{warned:?}");
+}

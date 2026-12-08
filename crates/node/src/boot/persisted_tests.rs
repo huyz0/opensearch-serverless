@@ -77,10 +77,10 @@ fn a_value_the_setting_refuses_takes_the_default_and_is_named() {
 
 #[test]
 fn what_did_not_move_is_still_read_from_the_environment() {
-    let pairs = [("OSS_NODE_ID", "n7"), ("OSS_SCHEDULER_REFRESH_MS", "2000")];
+    let pairs = [("OSS_NODE_ID", "n7"), ("OSS_INDEX_CONFIRM_MS", "2000")];
     let c = NodeConfig::from_lookup(over(env(&pairs), &held(&[]))).expect("valid");
     assert_eq!(c.node_id, "n7");
-    assert_eq!(c.plugins.scheduler_refresh_millis, 2_000);
+    assert_eq!(c.index_confirm_millis, 2_000);
 }
 
 #[test]

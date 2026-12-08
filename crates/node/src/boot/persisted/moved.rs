@@ -474,6 +474,54 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_WRITE_MAX_IN_FLIGHT",
             oss_writer::admission::settings::MAX_IN_FLIGHT.setting(),
         ),
+        (
+            "OSS_CLUSTER_SETTINGS_POLL_MS",
+            crate::settings::lifecycle::SETTINGS_POLL_MILLIS.setting(),
+        ),
+        (
+            "OSS_META_PROBE_MS",
+            crate::settings::lifecycle::META_PROBE_MILLIS.setting(),
+        ),
+        (
+            "OSS_RETIRE_TIMEOUT_MS",
+            crate::settings::lifecycle::RETIRE_TIMEOUT_MILLIS.setting(),
+        ),
+        (
+            "OSS_DEAD_LEASE_BACKOFF",
+            crate::settings::lifecycle::DEAD_LEASE_BACKOFF.setting(),
+        ),
+        (
+            "OSS_JOBS_WORKERS",
+            crate::settings::lifecycle::JOBS_WORKERS.setting(),
+        ),
+        (
+            "OSS_JOBS_PER_TENANT",
+            crate::settings::lifecycle::JOBS_PER_TENANT.setting(),
+        ),
+        (
+            "OSS_JOBS_QUEUE",
+            crate::settings::lifecycle::JOBS_QUEUE.setting(),
+        ),
+        (
+            "OSS_SCHEDULER_REFRESH_MS",
+            crate::settings::lifecycle::SCHEDULER_REFRESH_MILLIS.setting(),
+        ),
+        (
+            "OSS_REGISTRY_REVS",
+            crate::settings::lifecycle::REGISTRY_REVISIONS.setting(),
+        ),
+        (
+            "OSS_REGISTRY_ACTIVE_SHARDS",
+            crate::settings::lifecycle::REGISTRY_ACTIVE_SHARDS.setting(),
+        ),
+        (
+            "OSS_RESIDENT_PAGE_BYTES",
+            crate::settings::lifecycle::RESIDENT_PAGE_BYTES.setting(),
+        ),
+        (
+            "OSS_TOMBSTONE_SWEEP_MS",
+            crate::settings::lifecycle::TOMBSTONE_SWEEP_MILLIS.setting(),
+        ),
     ]);
     all.push((
         "OSS_INDEX_CONFIRM_MS",
