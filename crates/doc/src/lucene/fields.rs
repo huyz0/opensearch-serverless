@@ -112,9 +112,10 @@ pub struct ModelSpec {
 /// The plugin's defaults for a `lucene` method: `KNNConstants`'
 /// `DEFAULT_METHOD_PARAMETER_M` and `DEFAULT_EF_CONSTRUCTION`.
 const DEFAULT_M: i32 = 16;
-/// Disk HNSW code quantizers (the IVF wire numbers): one bit, or four.
+/// Disk HNSW code quantizers (the IVF wire numbers): one, four or seven bits.
 const DISK_HNSW_BBQ: u8 = 0;
 const DISK_HNSW_NIBBLE: u8 = 2;
+const DISK_HNSW_INT7: u8 = 3;
 const DEFAULT_EF_CONSTRUCTION: i32 = 100;
 
 impl VectorSpec {
@@ -174,6 +175,7 @@ impl VectorSpec {
                     .and_then(|p| p.iter().find(|(k, _)| k == "quantizer"))
                 {
                     Some((_, Json::Str(q))) if q == "bbq" => DISK_HNSW_BBQ,
+                    Some((_, Json::Str(q))) if q == "int7" => DISK_HNSW_INT7,
                     _ => DISK_HNSW_NIBBLE,
                 },
                 _ => DISK_HNSW_NIBBLE,
