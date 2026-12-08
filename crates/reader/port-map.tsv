@@ -574,6 +574,7 @@ src/ltr/xgboost/dump.rs	port	opensearch-learning-to-rank-base/src/main/java/com/
 src/ltr/xgboost/raw.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/ranker/parser/XGBoostRawJsonParser.java@3.10.0.0	saved XGBoost model with named features and base weights
 src/ltr/derived.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/query/DerivedExpressionQuery.java@3.10.0.0	expression over feature scores and numeric params
 src/ltr/script_feature.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/feature/store/ScriptFeature.java@3.10.0.0	Painless score script feature without term stats
+src/ltr/validation.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/query/ValidatingLtrQueryBuilder.java@3.10.0.0	template check of a put's validation block, no search
 src/search_cutoff_tests.rs	new		stock-shaped cutoff checks over numeric, scored and composite query leaves
 src/query_cache_setting.rs	new		applies the index's static query-cache opt-out to shard segment cores
 src/knn/exact.rs	new		KNNScoreScript and KNNScoringSpace over binary doc values for an exact-only index (opensearch-project/k-NN 3.10.0.0)

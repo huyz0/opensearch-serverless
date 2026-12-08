@@ -11,6 +11,7 @@ mod linear;
 pub mod models;
 mod ranklib;
 pub mod script_feature;
+pub mod validation;
 mod xgboost;
 
 #[cfg(test)]

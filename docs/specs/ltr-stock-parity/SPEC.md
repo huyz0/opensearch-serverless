@@ -10,6 +10,8 @@ Audit of the native LTR port against the stock plugin's source (opensearch-learn
 - AC-3: `template_language: derived_expression` is a Lucene expression over the set's other features and the query's numeric params. A variable must be a feature of the set or a declared param, not both (400 at put otherwise); a param wins over a feature at search; a feature that did not match reads 0; derived features are computed after the query features, in set order, for `sltr` rescore and `ltr_log`. A feature-set `sltr` query (the filter form) with a derived feature is refused 400.
 - AC-4: `template_language: script_feature` is an inline Painless score script (`lang` painless, `source`) run on every document. The feature's declared params are copied from the query into the script params, renamed by `params.extra_script_params`. A stored script `id`, `term_stat`, `feature_vector` and `extra_logging` are refused 400 at put. It runs through the `script_score` path, so it needs the Painless switch.
 
+- AC-5: a feature or feature-set put that carries `validation: {params, index}` renders and parses each feature with `validation.params`; a missing declared param, a template that does not render or a query that does not parse is a 400 `Cannot store element, validation failed: ...` and nothing is stored. Stock then searches `validation.index`; this node does not (the store service is blob-only and the search would cost per PUT), so a field or mapping error surfaces at query time, and `validation.index` is not checked. Model puts ignore `validation`, as they already compile the definition against the set. Decided by three reviews (two for the static check, one for a real search; the tie-break chose the static check).
+
 ## Cost
 
 No store request changes. The raw form builds the dump's bounded node arrays and takes the same decode reservation as `model/xgboost+json`.
@@ -17,7 +19,7 @@ No store request changes. The raw form builds the dump's bounded node arrays and
 ## Still different from stock (not built here)
 
 - `script_feature` reading `feature_vector`, `term_stat` or `extra_logging`, and stored script ids.
-- The `validation` block on feature, feature set and model puts (stock runs the query once before saving).
+- The `validation` search against `validation.index`, and `validation` on model puts (AC-5 checks the templates only).
 - RankLib rankers other than MART, LambdaMART and Random Forests (stock loads whatever RankLib's factory loads).
 - `sltr` with a `model` outside a rescore `rescore_query` (refused 400; stock scores every hit).
 - The stock cache settings `ltr.caches.max_mem`, `ltr.caches.expire_after_write`, `ltr.caches.expire_after_read` (replaced by `serverless.ltr.*`).

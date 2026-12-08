@@ -190,3 +190,19 @@ fn a_standalone_derived_feature_joins_a_set_that_names_its_variables() {
     let bad = call(&r, "POST", "/_ltr/_featureset/dset3/_addfeatures/dd", None);
     assert_eq!(bad.status, 400, "{}", bad.text());
 }
+
+// docs/specs/ltr-stock-parity AC-5
+#[test]
+fn a_validation_block_is_checked_without_a_search() {
+    let r = rig(8 << 20);
+    seed(&r);
+    let put = |validation: &str| {
+        let body = format!(
+            r#"{{"validation":{validation},"featureset":{{"features":[{{"name":"t","params":["q"],"template":{{"match":{{"title":"{{{{q}}}}"}}}}}}]}}}}"#
+        );
+        call(&r, "PUT", "/_ltr/_featureset/vset", Some(&body)).status
+    };
+    assert!([200, 201].contains(&put(r#"{"params":{"q":"rambo"},"index":"imdb"}"#)));
+    assert_eq!(put(r#"{"params":{},"index":"imdb"}"#), 400);
+    assert_eq!(put(r#"{"index":"imdb"}"#), 400);
+}

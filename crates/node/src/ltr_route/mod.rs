@@ -288,6 +288,7 @@ impl LtrService {
         let (store, name) = (Self::store_of(req)?, Self::name_of(req)?);
         let body = Self::body_json(req, Object::FeatureSet)?;
         let set = FeatureSet::from_put(&name, &body).map_err(bad)?;
+        objects::validate(set.features.as_slice(), &body).map_err(bad)?;
         let mut marker = self.marker(req, 0)?;
         self.store_doc(
             Object::FeatureSet,
@@ -308,6 +309,7 @@ impl LtrService {
         let (store, name) = (Self::store_of(req)?, Self::name_of(req)?);
         let body = Self::body_json(req, Object::Feature)?;
         let doc = objects::feature_from_put(&name, &body).map_err(bad)?;
+        objects::validate(std::slice::from_ref(&doc["feature"]), &body).map_err(bad)?;
         let mut marker = self.marker(req, 0)?;
         self.require_store(&store, &mut marker)?;
         self.store_doc(Object::Feature, &store, &name, &doc, &mut marker, resp)

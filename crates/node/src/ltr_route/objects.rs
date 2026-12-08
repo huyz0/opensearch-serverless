@@ -179,6 +179,52 @@ fn check_scripts(features: &[Value]) -> Result<(), Reason> {
     Ok(())
 }
 
+/// The `validation` block of a put body, when it carries one: each feature
+/// renders and parses with `validation.params`, as stock's validation search
+/// would build it. The search against `validation.index` is not run.
+pub(super) fn validate(features: &[Value], body: &Value) -> Result<(), Reason> {
+    let Some(validation) = body.get("validation") else {
+        return Ok(());
+    };
+    let Some(params) = validation.get("params") else {
+        return bad("[validation] needs [params] and [index]");
+    };
+    let params = params.to_string();
+    for feature in features {
+        let language = match feature["template_language"].as_str() {
+            Some("derived_expression") => oss_reader::ltr::models::Language::Derived,
+            Some("script_feature") => oss_reader::ltr::models::Language::Script,
+            _ => oss_reader::ltr::models::Language::Mustache,
+        };
+        let template = match &feature["template"] {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        let wanted: Vec<String> = feature["params"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let checked = oss_reader::ltr::models::Feature {
+            name: feature["name"].as_str().unwrap_or_default().to_owned(),
+            params: wanted,
+            template,
+            language,
+        };
+        oss_reader::ltr::validation::check(&checked, &params).map_err(|reason| {
+            // ALLOC: error path; one message.
+            format!(
+                "Cannot store element, validation failed: feature [{}]: {reason}",
+                checked.name
+            )
+        })?;
+    }
+    Ok(())
+}
+
 /// Reads a standalone feature put, `{"feature":{"name"?,"params"?,"template"..}}`; the
 /// name is the path's. Returns the stored document.
 pub(super) fn feature_from_put(name: &str, body: &Value) -> Result<Value, Reason> {
