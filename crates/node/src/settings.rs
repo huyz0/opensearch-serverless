@@ -3,6 +3,8 @@
 
 use oss_types::settings::{Registry, RegistryError, Setting};
 
+pub(crate) mod index_cache;
+pub(crate) mod lifecycle;
 pub(crate) mod plugin_bounds;
 #[cfg(feature = "coordinator")]
 pub(crate) mod replicas;
@@ -69,10 +71,12 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::notifications_setting::SETTINGS,
         crate::jobs_setting::SETTINGS,
         search_admission::SETTINGS,
+        index_cache::SETTINGS,
         snapshots::SETTINGS,
         tenant::SETTINGS,
         warm::SETTINGS,
         write_pipeline::SETTINGS,
+        lifecycle::SETTINGS,
         crate::ltr_setting::SETTINGS,
         crate::sql_setting::SETTINGS,
         crate::observability_setting::SETTINGS,

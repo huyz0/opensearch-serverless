@@ -31,7 +31,7 @@
 | plan a search of a moded index whose unit 0 is open here | 0 on a cache hit; on a miss the descriptor's 1 GET, and at most one stripe GET per window per stripe (the writers' index cache). Was: 0, with the layout unit 0 opened with |
 | plan a search of a moded index not open here | unchanged: the descriptor's 1 GET the plan already makes |
 | open a unit (writer) of a moded index | +1 descriptor GET after the head claim; +1 conditional PUT when it drops a pending split. Opens scale with nodes and shards, not documents. An index without a mode: unchanged |
-| plan a search with the index cache off (`OSS_INDEX_CONFIRM_MS=0`), a restore under way, or the stripe unreadable | 1 descriptor GET per search of a moded index whose unit 0 is open here, as every writer's index lookup costs in that mode |
+| plan a search with the index cache off (`serverless.index_cache.confirm_millis` set to 0), a restore under way, or the stripe unreadable | 1 descriptor GET per search of a moded index whose unit 0 is open here, as every writer's index lookup costs in that mode |
 
 ## Switch
 

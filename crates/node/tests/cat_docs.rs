@@ -1,0 +1,118 @@
+//! docs/specs/cat-docs-count: `_cat/indices` draws `docs.count` and its kin
+//! from each live shard's commit manifest only when asked.
+
+#[path = "cluster_support/mod.rs"]
+mod cluster_support;
+
+use cluster_support::{get, index, rig, sent};
+use oss_blob::S3Op;
+use oss_format::{FileLocation, ManifestEntry, ShardRef, encode_manifest_with_docs};
+use oss_testkit::budget;
+
+fn put_register(r: &cluster_support::Rig, name: &str, shard: u32, value: &[u8]) {
+    let uuid = format!("{name}-uuid");
+    let at = ShardRef {
+        index: name,
+        uuid: &uuid,
+        shard,
+    };
+    r.store
+        .create_register(&at.manifest_key("").expect("key"), value)
+        .expect("published");
+}
+
+/// Publishes a commit of one file of 9 bytes with no document count.
+fn publish(r: &cluster_support::Rig, name: &str, shard: u32, lengths: &[u64]) {
+    let entries = [ManifestEntry {
+        name: "_0.si",
+        location: FileLocation::Whole { term_dir: "t=1" }.encode(),
+        length: lengths[0],
+    }];
+    let value =
+        encode_manifest_with_docs(3, Some("n1"), &entries, -1, -1, None, None).expect("manifest");
+    put_register(r, name, shard, &value);
+}
+
+/// Publishes shard `shard` of `name`'s commit with `docs` live documents.
+fn publish_docs(r: &cluster_support::Rig, name: &str, shard: u32, docs: Option<u64>) {
+    let entries = [ManifestEntry {
+        name: "_0.si",
+        location: FileLocation::Whole { term_dir: "t=1" }.encode(),
+        length: 10,
+    }];
+    let value =
+        encode_manifest_with_docs(3, Some("n1"), &entries, -1, -1, None, docs).expect("manifest");
+    put_register(r, name, shard, &value);
+}
+
+#[test]
+fn the_doc_columns_sum_each_live_commit_when_asked_and_cost_a_get_a_shard() {
+    let r = rig();
+    index(&r, "logs", 2);
+    publish_docs(&r, "logs", 0, Some(7));
+    publish_docs(&r, "logs", 1, Some(5));
+    // Nothing published: no documents.
+    index(&r, "empty", 1);
+    // A manifest that records no count: unknown, never a short sum.
+    index(&r, "old", 1);
+    publish(&r, "old", 0, &[9]);
+    // One shard counted and one not: still unknown, not the known one's.
+    index(&r, "half", 2);
+    publish_docs(&r, "half", 0, Some(3));
+    publish(&r, "half", 1, &[9]);
+    // A shard whose commit does not read.
+    index(&r, "torn", 1);
+    put_register(&r, "torn", 0, b"not a manifest");
+    let (reply, read) = sent(&r, || {
+        get(
+            &r,
+            "/_cat/indices/logs,empty,old,half,torn?h=index,docs.count,docs.deleted,pri.docs.count,pri.docs.deleted,dc,dd&format=json",
+        )
+    });
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let row = |i: &str, v: &str| {
+        format!(
+            r#"{{"index":"{i}","docs.count":"{v}","docs.deleted":"{}","pri.docs.count":"{v}","pri.docs.deleted":"{}","dc":"{v}","dd":"{}"}}"#,
+            if v == "null" { "null" } else { "0" },
+            if v == "null" { "null" } else { "0" },
+            if v == "null" { "null" } else { "0" },
+        )
+    };
+    let want = format!(
+        "[{}]",
+        [
+            row("logs", "12"),
+            row("empty", "0"),
+            row("old", "null"),
+            row("half", "null"),
+            row("torn", "null"),
+        ]
+        .join(",")
+    );
+    assert_eq!(reply.text(), want);
+    assert_eq!(
+        read,
+        [(S3Op::Get, 5 + 7)],
+        "a GET an index and a GET a shard"
+    );
+    let (_, three) = sent(&r, || get(&r, "/_cat/indices/logs,empty,old?h=dc"));
+    budget::check(
+        "cat.docs_count.requests",
+        three.iter().map(|(_, n)| n).sum(),
+        "three indices of four shards",
+    );
+    // Sorted by count, the order is the counts', not the names' or the request's.
+    index(&r, "big", 1);
+    publish_docs(&r, "big", 0, Some(100));
+    let desc = get(&r, "/_cat/indices/empty,logs,big?h=index&s=docs.count:desc");
+    assert_eq!(desc.text(), "big\nlogs\nempty\n");
+    let asc = get(&r, "/_cat/indices/big,logs,empty?h=index&s=dc");
+    assert_eq!(asc.text(), "empty\nlogs\nbig\n");
+    let (plain, read) = sent(&r, || get(&r, "/_cat/indices/logs,empty"));
+    assert!(!plain.text().contains("docs"), "{}", plain.text());
+    assert_eq!(
+        read,
+        [(S3Op::Get, 2)],
+        "no shard read unless docs are drawn"
+    );
+}

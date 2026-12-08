@@ -205,17 +205,61 @@ fn a_bad_core_value_is_refused_and_writes_nothing() {
 #[test]
 fn a_core_setting_that_would_change_behaviour_is_still_refused() {
     let r = rig();
-    let body = r#"{"settings":{"index.blocks.write":true,"index.codec":"lz4","index.max_result_window":50}}"#;
+    let body = r#"{"settings":{"index.blocks.write":true,"index.codec":"lz4"}}"#;
     let reply = call(&r, "PUT", "/x", Some(body));
     assert_eq!(reply.status, 501, "{}", reply.text());
     assert!(
-        reply
-            .text()
-            .contains("[index.blocks.write, index.max_result_window]"),
+        reply.text().contains("[index.blocks.write]"),
         "{}",
         reply.text()
     );
     assert!(record(&r, "x").is_none());
+}
+
+// docs/specs/index-max-result-window AC-7, AC-8
+#[test]
+fn max_result_window_is_checked_and_stored_at_create() {
+    let r = rig();
+    for (i, (value, ok)) in [
+        ("50", true),
+        ("10000", true),
+        ("10001", false),
+        ("0", false),
+        ("-1", false),
+        ("\"50.5\"", false),
+        ("\"x\"", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("w{i}");
+        let body = format!(r#"{{"settings":{{"index":{{"max_result_window":{value}}}}}}}"#);
+        let reply = call(&r, "PUT", &format!("/{name}"), Some(&body));
+        assert_eq!(
+            reply.status,
+            if ok { 200 } else { 400 },
+            "{body}: {}",
+            reply.text()
+        );
+        assert_eq!(record(&r, &name).is_some(), ok, "{body}");
+        if !ok {
+            assert!(
+                reply.text().contains("illegal_argument_exception"),
+                "{body}: {}",
+                reply.text()
+            );
+        }
+    }
+    assert!(
+        settings_text(&r, "w1").contains(r#""index.max_result_window":10000"#),
+        "{}",
+        settings_text(&r, "w1")
+    );
+    assert!(
+        settings_text(&r, "w0").contains(r#""index.max_result_window":50"#),
+        "{}",
+        settings_text(&r, "w0")
+    );
 }
 
 // docs/specs/core-index-settings AC-5

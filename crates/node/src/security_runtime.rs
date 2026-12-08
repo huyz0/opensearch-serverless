@@ -63,10 +63,12 @@ pub const MAX_KERBEROS_PRINCIPALS: usize = 16;
 
 /// Whether `key` is a setting only the security administrator writes and a snapshot restore
 /// never sets: the SAML domain's (ADR 0146), the Kerberos acceptor's (ADR 0192) and the authentication
-/// domains' and audit log's node settings (ADR 0191).
+/// domains' and audit log's node settings (ADR 0191), and the stock repository roots, which
+/// bound what a restore may read and an export may write.
 #[must_use]
 pub fn admin_only_setting(key: &str) -> bool {
     key.starts_with(SAML_PREFIX)
+        || crate::settings::snapshots::ROOT_KEYS.contains(&key)
         || key == KERBEROS_PRINCIPALS
         || key == KERBEROS_SKEW
         || crate::security_setting::knobs::is_knob(key)

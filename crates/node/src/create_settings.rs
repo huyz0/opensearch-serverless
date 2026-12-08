@@ -33,10 +33,19 @@ pub(crate) const SPLIT_MAX_UNIT_BYTES: &str = "index.serverless.split.max_unit_b
 /// shard opens.
 pub(crate) const PERCOLATOR_UNMAPPED_AS_TEXT: &str = "index.percolator.map_unmapped_fields_as_text";
 
+/// `index.max_result_window`: the most `from + size` a search may reach,
+/// read when a shard opens; dynamic.
+pub(crate) const MAX_RESULT_WINDOW: &str = "index.max_result_window";
+
+/// The most hits a search window may be set to: a search's hits are held in
+/// memory, so the node bounds the window (the reader's `MAX_RESULT_WINDOW`).
+pub(crate) const WINDOW_CEILING: u32 = 10_000;
+
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 10] = [
+const READ: [&str; 11] = [
+    MAX_RESULT_WINDOW,
     KNN,
     KNN_EF_SEARCH,
     PERCOLATOR_UNMAPPED_AS_TEXT,
@@ -196,6 +205,7 @@ pub(crate) fn checked(
                     )));
                 }
             }
+            MAX_RESULT_WINDOW => window_value(value).map_err(bad)?,
             DEFAULT_PIPELINE | FINAL_PIPELINE => {
                 if !pipelines {
                     return Err(refuse(
@@ -232,6 +242,24 @@ pub(crate) fn checked(
     }
     out.sort();
     Ok(out)
+}
+
+/// Whether `value` is a window the node holds: a whole number from 1 to
+/// [`WINDOW_CEILING`].
+pub(crate) fn window_value(value: &str) -> Result<(), String> {
+    let key = MAX_RESULT_WINDOW;
+    match value.trim().parse::<u32>() {
+        Ok(w) if (1..=WINDOW_CEILING).contains(&w) => Ok(()),
+        // ALLOC: error path; one message.
+        Ok(w) if w > WINDOW_CEILING => Err(format!(
+            "[{key}] of [{w}] is above the most this node holds, [{WINDOW_CEILING}]: a search's hits are kept in memory"
+        )),
+        // ALLOC: error path; one message.
+        _ => Err(format!(
+            "failed to parse value [{}] for setting [{key}], must be >= 1",
+            value.trim()
+        )),
+    }
 }
 
 /// The value of `index.knn`: `true` or `false`.

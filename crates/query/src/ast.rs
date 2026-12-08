@@ -189,6 +189,8 @@ pub(crate) struct Join {
     pub(crate) out: Option<Vec<(Option<Side>, String)>>,
     /// The `head` that follows: the rows kept, as `(offset, count)`.
     pub(crate) after: Option<(u64, u64)>,
+    /// The column names as a SQL statement wrote them (`a.name`), one a kept column.
+    pub(crate) labels: Option<Vec<String>>,
 }
 
 /// What a window looks over.

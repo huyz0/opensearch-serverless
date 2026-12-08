@@ -3,9 +3,11 @@
 //!
 //! `_list` answers a page at a time; `_cat` answers the whole of what its
 //! pattern resolves to under the pattern cap and is never paged. The row has
-//! no document count: it is a shard fact no record holds. The size of a
-//! live commit is drawn only when `h` names it, as reading it costs a GET a
-//! shard ([cat-store-size](../../../../docs/specs/cat-store-size/SPEC.md)).
+//! no document count: it is a shard fact no record holds. The size and the
+//! live document count of a commit are drawn only when `h` names them, as
+//! reading them costs a GET a shard
+//! ([cat-store-size](../../../../docs/specs/cat-store-size/SPEC.md),
+//! [cat-docs-count](../../../../docs/specs/cat-docs-count/SPEC.md)).
 
 use super::table::Table;
 use super::token;
@@ -46,6 +48,10 @@ const ALIASES: &[(&str, &str)] = &[
     ("shardsReplica", "rep"),
     ("ss", "store.size"),
     ("storeSize", "store.size"),
+    ("dc", "docs.count"),
+    ("docsCount", "docs.count"),
+    ("dd", "docs.deleted"),
+    ("docsDeleted", "docs.deleted"),
 ];
 
 /// The columns drawn when `h` names none: every one that reads no shard.
@@ -62,9 +68,17 @@ const DEFAULTS: &[&str] = &[
 /// The size columns, filled by a read of each shard's live commit.
 pub const SIZE_COLUMNS: [&str; 2] = ["store.size", "pri.store.size"];
 
+/// The document columns, filled by the same read of each shard's live commit.
+pub const DOC_COLUMNS: [&str; 4] = [
+    "docs.count",
+    "docs.deleted",
+    "pri.docs.count",
+    "pri.docs.deleted",
+];
+
 /// The empty index table, stock's leading columns first.
 #[must_use]
-pub fn table() -> Table<9> {
+pub fn table() -> Table<13> {
     Table::new([
         "health",
         "status",
@@ -75,6 +89,10 @@ pub fn table() -> Table<9> {
         "mapping_version",
         "store.size",
         "pri.store.size",
+        "docs.count",
+        "docs.deleted",
+        "pri.docs.count",
+        "pri.docs.deleted",
     ])
     .with_aliases(ALIASES)
     .with_defaults(DEFAULTS)
@@ -86,24 +104,40 @@ pub const SIZE_AT: usize = 7;
 /// Whether `sort` (the `s` parameter) orders by a size column.
 #[must_use]
 pub fn sorts_by_size(sort: Option<&str>) -> bool {
+    sorts_by(sort, &SIZE_COLUMNS)
+}
+
+/// Whether `sort` (the `s` parameter) orders by a document column.
+#[must_use]
+pub fn sorts_by_docs(sort: Option<&str>) -> bool {
+    sorts_by(sort, &DOC_COLUMNS)
+}
+
+fn sorts_by(sort: Option<&str>, columns: &[&str]) -> bool {
     sort.is_some_and(|sort| {
         sort.split(',').map(str::trim).any(|key| {
             let name = key
                 .strip_suffix(":desc")
                 .or_else(|| key.strip_suffix(":asc"))
                 .unwrap_or(key);
-            SIZE_COLUMNS.contains(&name)
+            columns.contains(&name)
                 || ALIASES
                     .iter()
-                    .any(|(alias, header)| *alias == name && SIZE_COLUMNS.contains(header))
+                    .any(|(alias, header)| *alias == name && columns.contains(header))
         })
     })
 }
 
 /// Whether `table` draws a size column, so its shards' commits must be read.
 #[must_use]
-pub fn draws_size(table: &Table<9>) -> bool {
+pub fn draws_size(table: &Table<13>) -> bool {
     SIZE_COLUMNS.iter().any(|c| table.draws(c))
+}
+
+/// Whether `table` draws a document column, so its shards' commits must be read.
+#[must_use]
+pub fn draws_docs(table: &Table<13>) -> bool {
+    DOC_COLUMNS.iter().any(|c| table.draws(c))
 }
 
 /// The unit `bytes` names (`ByteSizeUnit`), as its divisor; none draws a
@@ -172,8 +206,8 @@ pub fn size_cell(bytes: u64, unit: Option<u64>) -> String {
 /// Adds an index's row: always `green` and `open` with no replicas, as there
 /// is no closed state, no replica to report and nothing unassigned.
 /// The size cells are `null` until filled.
-pub fn row(table: &mut Table<9>, name: &str, uuid: &str, shards: u32, mapping_version: u64) {
-    // ALLOC: the nine cells of one row, bounded by the name and uuid.
+pub fn row(table: &mut Table<13>, name: &str, uuid: &str, shards: u32, mapping_version: u64) {
+    // ALLOC: the thirteen cells of one row, bounded by the name and uuid.
     table.row([
         // ALLOC: constant cells.
         "green".to_owned(),
@@ -187,6 +221,12 @@ pub fn row(table: &mut Table<9>, name: &str, uuid: &str, shards: u32, mapping_ve
         "0".to_owned(),
         // ALLOC: the version cell.
         mapping_version.to_string(),
+        // ALLOC: constant cells, until a read fills them.
+        "null".to_owned(),
+        "null".to_owned(),
+        // ALLOC: constant cells, until a read fills them.
+        "null".to_owned(),
+        "null".to_owned(),
         // ALLOC: constant cells, until a read fills them.
         "null".to_owned(),
         "null".to_owned(),

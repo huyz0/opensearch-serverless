@@ -93,3 +93,61 @@ fn a_snapshot_value_out_of_its_range_falls_back_to_its_default_and_is_named() {
 fn held_none() -> impl oss_types::settings::Source {
     held(&[])
 }
+
+#[test]
+fn the_stock_roots_are_written_by_the_security_administrator_only() {
+    use crate::settings::snapshots::{
+        ROOT_KEYS, STOCK_EXPORT_FS_ROOTS, STOCK_EXPORT_S3_ROOTS, STOCK_FS_ROOTS, STOCK_S3_ROOTS,
+    };
+    let keys = [
+        STOCK_FS_ROOTS.setting().key,
+        STOCK_S3_ROOTS.setting().key,
+        STOCK_EXPORT_FS_ROOTS.setting().key,
+        STOCK_EXPORT_S3_ROOTS.setting().key,
+    ];
+    assert_eq!(keys, ROOT_KEYS);
+    for key in keys {
+        assert!(
+            crate::security_runtime::admin_only_setting(key),
+            "{key} is open to any cluster settings writer"
+        );
+    }
+    // The switches stay open to any writer: only the roots bound what is read or written.
+    assert!(!crate::security_runtime::admin_only_setting(
+        "serverless.snapshots.stock.enabled"
+    ));
+}
+
+#[test]
+fn the_index_confirm_window_comes_from_the_register_and_its_variable_is_ignored_and_named() {
+    let pairs = [("OSS_INDEX_CONFIRM_MS", "9")];
+    let set = held(&[("serverless.index_cache.confirm_millis", "250")]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &set)).expect("valid");
+    assert_eq!(c.index_confirm_millis, 250);
+    let off = held(&[("serverless.index_cache.confirm_millis", "0")]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &off)).expect("valid");
+    assert_eq!(c.index_confirm_millis, 0, "0 turns the cache off");
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert_eq!(none.index_confirm_millis, 5_000, "not the environment's 9");
+    let warned = warnings(&env(&pairs), &set);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].contains("serverless.index_cache.confirm_millis"));
+}
+
+#[test]
+fn the_index_confirm_window_is_bounded_to_a_day() {
+    let top = held(&[("serverless.index_cache.confirm_millis", "86400000")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &top)).expect("valid");
+    assert_eq!(c.index_confirm_millis, 86_400_000);
+    let past = held(&[("serverless.index_cache.confirm_millis", "86400001")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &past)).expect("valid");
+    assert_eq!(
+        c.index_confirm_millis, 5_000,
+        "past the bound the default holds"
+    );
+    assert!(
+        warnings(&env(&[]), &past)
+            .iter()
+            .any(|w| w.contains("serverless.index_cache.confirm_millis"))
+    );
+}
