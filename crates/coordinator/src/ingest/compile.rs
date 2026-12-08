@@ -2,14 +2,14 @@ use oss_doc::mapping::json::Json;
 
 use super::{COMMON, MAX_DEPTH, PROCESSORS, Processor, Step, TextOp, Type};
 
-fn text<'a>(config: &'a Json, key: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(config: &'a Json, key: &str) -> Option<&'a str> {
     match config.get(key) {
         Some(Json::Str(s)) => Some(s),
         _ => None,
     }
 }
 
-fn flag(config: &Json, key: &str, default: bool) -> Result<bool, String> {
+pub(super) fn flag(config: &Json, key: &str, default: bool) -> Result<bool, String> {
     match config.get(key) {
         None => Ok(default),
         Some(Json::Bool(b)) => Ok(*b),
@@ -18,14 +18,14 @@ fn flag(config: &Json, key: &str, default: bool) -> Result<bool, String> {
     }
 }
 
-fn required<'a>(kind: &str, config: &'a Json, key: &str) -> Result<&'a str, String> {
+pub(super) fn required<'a>(kind: &str, config: &'a Json, key: &str) -> Result<&'a str, String> {
     text(config, key)
         .filter(|s| !s.is_empty())
         // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
         .ok_or_else(|| format!("[{key}] required property is missing for processor [{kind}]"))
 }
 
-fn allow(kind: &str, config: &Json, own: &[&str]) -> Result<(), String> {
+pub(super) fn allow(kind: &str, config: &Json, own: &[&str]) -> Result<(), String> {
     let Json::Obj(members) = config else {
         // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
         return Err(format!("processor [{kind}] must be an object"));
@@ -42,7 +42,7 @@ fn allow(kind: &str, config: &Json, own: &[&str]) -> Result<(), String> {
     }
 }
 
-fn plain(kind: &str, value: &Json) -> Result<(), String> {
+pub(super) fn plain(kind: &str, value: &Json) -> Result<(), String> {
     match value {
         // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
         Json::Str(s) if s.contains("{{") => Err(format!(
@@ -192,6 +192,7 @@ fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
                 to,
             }
         }
+        "split" | "join" | "json" | "fail" => Step::More(super::more::compile(kind, config)?),
         "ip2geo" => {
             allow(
                 kind,
