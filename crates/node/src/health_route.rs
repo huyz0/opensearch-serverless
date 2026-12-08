@@ -443,12 +443,11 @@ impl crate::assemble::Assembled {
         (node, cluster, http): (&str, &str, std::net::SocketAddr),
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
-        let nodes = Arc::new(crate::nodes_route::NodesService::new(
-            Arc::clone(&source),
-            node,
-            cluster,
-            Some(http),
-        ));
+        let role = Arc::clone(&self.role);
+        let nodes = Arc::new(
+            crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
+                .with_copies(Box::new(move || role.copy_gates().map(|g| g.stats_json()))),
+        );
         let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
         self.router = routes(self.router, health)
             .and_then(|r| crate::info_route::routes(r, info))

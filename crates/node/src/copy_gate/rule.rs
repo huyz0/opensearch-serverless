@@ -1,4 +1,4 @@
-//! The rule one shard's round takes (docs/specs/ebs-settings, S-b): the
+//! The rule one shard's round takes (docs/specs/ebs-settings): the
 //! index's own count (`index.serverless.copies.min`) or the cluster's, cut
 //! at `serverless.copies.max`, in the zones stock's forced awareness names,
 //! else `serverless.copies.min_zones`, never more than the copies.

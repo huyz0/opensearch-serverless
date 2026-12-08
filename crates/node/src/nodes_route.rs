@@ -125,7 +125,12 @@ pub struct NodesService {
     /// Reads this process's and host's figures, and when the node started.
     sampler: crate::proc_stats::Sampler,
     started: std::time::Instant,
+    /// The `serverless_copies` section, when this node gates its publishes.
+    copies: Option<CopiesSection>,
 }
+
+/// Draws a node's `serverless_copies` stats section: `None` without one.
+pub type CopiesSection = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 impl NodesService {
     /// The answer for node `local` of cluster `cluster`, serving HTTP on `http`.
@@ -143,7 +148,15 @@ impl NodesService {
             http,
             sampler: crate::proc_stats::Sampler::default(),
             started: std::time::Instant::now(),
+            copies: None,
         }
+    }
+
+    /// Draws the `serverless_copies` stats section with `copies`.
+    #[must_use]
+    pub fn with_copies(mut self, copies: CopiesSection) -> Self {
+        self.copies = Some(copies);
+        self
     }
 
     fn info(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {

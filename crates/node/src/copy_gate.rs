@@ -24,6 +24,7 @@ mod holder;
 mod link;
 pub(crate) mod plan;
 mod rule;
+mod short;
 mod slots;
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,7 @@ mod tests;
 pub use config::{GateConfig, GateStats, Mode};
 pub use link::TransportConfirmLink;
 pub use rule::{IndexCopies, Shape};
+pub use short::{MAX_SHORT, ShortNow, UNOPENED};
 
 use holder::Answer;
 use plan::Remembered;
@@ -82,6 +84,7 @@ pub struct CopyGates {
     slots: Slots,
     stats: GateStats,
     rules: rule::Rules,
+    shorts: short::Shorts,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -127,6 +130,7 @@ impl CopyGates {
             slots: Slots::default(),
             stats: GateStats::default(),
             rules: rule::Rules::default(),
+            shorts: short::Shorts::default(),
             clock,
         })
     }
@@ -163,6 +167,9 @@ impl CopyGates {
     /// round then counts under the new. The bound on remembered holders
     /// follows the settings in force.
     pub fn set_config(&self, config: GateConfig) {
+        if config.mode != Mode::Enforce {
+            self.clear_short();
+        }
         *self.config.lock().unwrap_or_else(PoisonError::into_inner) = config;
     }
 }
@@ -442,6 +449,7 @@ impl CopyGate for ShardGate {
         let feasible = enough_with(rule, writer, &would, &leases, at);
         if !feasible {
             g.stats.infeasible.fetch_add(1, Ordering::Relaxed);
+            self.note_unready();
         }
         feasible
     }
@@ -469,6 +477,7 @@ impl CopyGate for ShardGate {
             GateVerdict::Stale => &g.stats.stale,
         };
         counter.fetch_add(1, Ordering::Relaxed);
+        self.note_round(config.mode, verdict == GateVerdict::Short);
         if config.mode == Mode::Observe {
             if verdict != GateVerdict::Enough {
                 g.stats.observed_short.fetch_add(1, Ordering::Relaxed);

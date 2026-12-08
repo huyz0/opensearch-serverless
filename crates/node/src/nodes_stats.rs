@@ -60,6 +60,7 @@ const METRICS: &[&str] = &[
     "native_memory",
     "native_allocator",
     "concurrency_limiter",
+    "serverless_copies",
 ];
 
 /// The names that select the asking node, beside its own id and name: no
@@ -263,6 +264,11 @@ impl NodesService {
         }
         if wants.has("breaker") {
             out.write_all(b",\"breakers\":{}")?;
+        }
+        if wants.has("serverless_copies")
+            && let Some(section) = self.copies.as_ref().and_then(|draw| draw())
+        {
+            write!(out, ",\"serverless_copies\":{section}")?;
         }
         write!(
             out,

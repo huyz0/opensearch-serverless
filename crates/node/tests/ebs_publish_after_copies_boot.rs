@@ -107,6 +107,14 @@ fn a_running_writer_follows_the_copy_settings_of_the_cluster_register() {
     // Two copies and no holder: the shard is not taken.
     let put = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
     assert!(put.text().contains("too few holders"), "{}", put.text());
+    // docs/specs/ebs-settings AC-11: node stats name the short shard.
+    let stats =
+        || support::request(addr, "GET", "/_nodes/_local/stats/serverless_copies", None).text();
+    let short = stats();
+    assert!(
+        short.contains(r#""short_shards":1,"short_shards_capped":false,"short_names":["logs[0]"]"#),
+        "{short}"
+    );
     // One copy, set in the register, is followed without a restart; the
     // mode stays enforce.
     let set_min = |n: &str| {
@@ -130,6 +138,8 @@ fn a_running_writer_follows_the_copy_settings_of_the_cluster_register() {
         (200..300).contains(&put.status)
             && support::request(addr, "POST", "/logs/_refresh", None).text() == ok
     });
+    let none = stats();
+    assert!(none.contains(r#""short_shards":0,"#), "{none}");
     // Two again: still enforcing, a new write is not published.
     set_min("2");
     std::thread::sleep(std::time::Duration::from_millis(500));

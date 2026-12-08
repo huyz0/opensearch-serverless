@@ -325,6 +325,9 @@ impl Publishing {
             drop(lock(&dropped));
         }
         lock(&self.ages).remove(key);
+        if let Some(gates) = self.copy_gates.get() {
+            gates.forget_short(&key.0, key.1);
+        }
     }
 
     /// How long `key`'s index lets a write wait, from its settings.
