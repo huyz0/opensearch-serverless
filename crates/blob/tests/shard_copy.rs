@@ -388,8 +388,23 @@ fn ac5_writes_registers_deletes_and_listings_reach_only_the_remote() {
 struct FakeClock {
     now: Mutex<Duration>,
     slept: Mutex<Duration>,
-    // The time each chunk was charged, against the bytes sent before it.
+    // The time each chunk was charged, against the bytes sent before it:
+    // the first clock read of each charge (a charge sleeps in slices and
+    // reads the clock again after each).
     charges: Mutex<Vec<Duration>>,
+    charging: std::sync::atomic::AtomicBool,
+}
+
+/// Marks the start of each charge for the clock to record.
+struct Marked(RatePace<Clock>, Arc<FakeClock>);
+
+impl oss_blob::copy::Pace for Marked {
+    fn charge(&self, bytes: u64) {
+        self.1
+            .charging
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.0.charge(bytes);
+    }
 }
 
 struct Clock(Arc<FakeClock>);
@@ -397,7 +412,13 @@ struct Clock(Arc<FakeClock>);
 impl PaceClock for Clock {
     fn now(&self) -> Duration {
         let now = *self.0.now.lock().unwrap();
-        self.0.charges.lock().unwrap().push(now);
+        if self
+            .0
+            .charging
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.0.charges.lock().unwrap().push(now);
+        }
         now
     }
 
@@ -418,7 +439,8 @@ fn ac6_a_paced_copy_waits_for_its_bytes_and_never_sends_early() {
     let local = FsStore::new(dir.path()).unwrap();
     let clock = Arc::new(FakeClock::default());
     let rate = BUF as u64; // one chunk a second
-    let copier = RelayCopier::new(source, Arc::new(RatePace::new(rate, Clock(clock.clone()))));
+    let pace = Marked(RatePace::new(rate, Clock(clock.clone())), clock.clone());
+    let copier = RelayCopier::new(source, Arc::new(pace));
     copier.copy(&list(&blobs), &local, &mut [0u8; BUF]).unwrap();
 
     let slept = *clock.slept.lock().unwrap();
