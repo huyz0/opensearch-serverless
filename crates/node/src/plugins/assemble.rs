@@ -169,6 +169,11 @@ pub(crate) fn install_configured(
         Arc::clone(&hints) as Arc<dyn oss_ext::meta_topics::TopicSink>,
         behind,
     ));
+    let behind: Arc<dyn Backend> = Arc::new(oss_ext::caller::CallerBackend::new(
+        Arc::new(StderrLog),
+        behind,
+        crate::clock::now_millis,
+    ));
     let router = install(
         router,
         policy_text,
@@ -315,4 +320,13 @@ fn wasm_modules(
     _: &oss_mem::MemoryBudget,
 ) -> HashMap<String, Arc<dyn NativeInstance>> {
     HashMap::new()
+}
+
+/// Where a plugin's `log` lines go: the node's standard error, tagged with the plugin.
+struct StderrLog;
+
+impl oss_ext::caller::LogSink for StderrLog {
+    fn line(&self, plugin: &str, line: &str) {
+        eprintln!("opensearch-serverless node: plugin {plugin}: {line}");
+    }
 }
