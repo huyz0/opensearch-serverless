@@ -1,6 +1,6 @@
 //! Mapping parse policy for fresh requests, stored descriptors and updates.
 
-use super::{Mapping, MappingError, ParseOptions};
+use super::{Limits, Mapping, MappingError, ParseOptions};
 
 impl Mapping {
     pub(super) fn parse_inner(
@@ -9,10 +9,12 @@ impl Mapping {
         pinned: bool,
         stored: bool,
         previous: Option<super::knn_admission::Update<'_>>,
+        limits: Limits,
     ) -> Result<Self, MappingError> {
         let mut mapping = Self::parse_unwrapped(text)
             .and_then(|m| m.check_join().map(|()| m))
             .map_err(MappingError::failed_to_parse)?;
+        mapping.limits = limits;
         mapping.apply_knn_mode(options, stored, previous.as_ref().map(|p| p.mapping))?;
         if !stored {
             mapping.check_new_knn_encoders()?;
@@ -29,7 +31,10 @@ impl Mapping {
             mapping.check_ext_analyzers()?;
         }
         // `MapperService` checks the limits after the parse, unwrapped.
-        mapping.check_limits()?;
+        // A stored mapping was checked against its index's limits when it was accepted.
+        if !stored {
+            mapping.check_limits()?;
+        }
         Ok(mapping.preserve_stored_engine_omissions(stored))
     }
 }

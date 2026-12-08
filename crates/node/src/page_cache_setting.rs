@@ -38,6 +38,20 @@ pub const DEMAND_PAGING: BoolSetting = BoolSetting::new(
     "Whether the page cache fills files on demand through userfaultfd; false reads them through instead. Read at node start.",
 );
 
+/// `serverless.page_cache.max_inflight_bytes` (`OSS_PAGE_CACHE_MAX_INFLIGHT_BYTES`):
+/// the most bytes of ranged object-store requests the page cache holds in
+/// flight at once, the heap its fetching may use. 0, the default, leaves the
+/// engine's 512 MiB; otherwise at least one request (8 MiB) and at most the
+/// `page_cache` memory pool.
+pub const MAX_INFLIGHT_BYTES: LongSetting = LongSetting::new(
+    "serverless.page_cache.max_inflight_bytes",
+    0,
+    0,
+    1 << 50,
+    Scope::Node,
+    "The most bytes of ranged object-store requests the page cache holds in flight at once; 0 is the engine's 512 MiB, otherwise at least 8 MiB and at most the page_cache pool. Changes request latency and heap, not the number of requests. Read at node start.",
+);
+
 /// `serverless.page_cache.disk_hnsw_spill_bytes`
 /// (`OSS_DISK_HNSW_SPILL_BYTES`): the local-disk quota shared by the open
 /// shards of a node for the code and node files of Disk HNSW fields. 0, the
@@ -58,4 +72,5 @@ pub static SETTINGS: &[&Setting] = &[
     SPILL_BYTES.setting(),
     DEMAND_PAGING.setting(),
     DISK_HNSW_SPILL_BYTES.setting(),
+    MAX_INFLIGHT_BYTES.setting(),
 ];

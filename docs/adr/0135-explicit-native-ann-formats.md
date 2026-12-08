@@ -17,3 +17,10 @@ The writer reserves pending documents and their future flush scratch from the no
 ## Consequences
 
 Segment-trained IVF needs no extra model object. Its routing metadata repeats per segment. Disk HNSW duplicates vectors in its node records. On a reader with an empty cache, staging can transfer more bytes up front and uses space until the shard closes. Traversal then reads the graph locally. Qualify both formats with indices larger than the cache and measure peak reserved memory, transferred bytes and S3 request depth.
+
+## Amendment (2026-12-08): spaces, filters and `rescore`
+
+- `cosinesimil` and `innerproduct` are served beside `l2`, and a `knn` `filter` is served; both answer as a Lucene HNSW field does (tests in `boot_native_ann_cost/spaces_filters.rs`).
+- `rescore` is accepted and answers a plain top-k query. Both formats score returned hits from the full-precision vector (ivf's rerank, disk_hnsw's node records), so it changes nothing; `oversample_factor` is likewise inert. Accept-and-serve, as ADR 0195 does for `mode`. Two of three independent reviews accepted; the one that dissented had not traced the scoring path, which the tie-break did.
+- Radial queries are served. Two independent reviews found the engine's radial leaf never touched the native index (a raw-vector scan for ivf, the stock graph for disk_hnsw), so it was refused first; lucene-rust now grows a top-k search until a round finds no new hit under the threshold, and fails past 100,000 hits in a segment. Measured at 30,000 vectors: the same GETs as top-k, full recall on ivf and disk_hnsw at 1,000 hits.
+- Nested fields, `method_parameters` and `script_space` stay refused (both reviews): the native leaves run only without parent diversification, and `ef_search` or `nprobes` would be read and ignored unless wired through.

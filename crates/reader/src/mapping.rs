@@ -18,9 +18,9 @@ use crate::mapping_unescape::Unescape;
 /// descriptor's own limit (`MAX_REGISTER_BYTES`) twice over.
 pub const MAX_MAPPING_BYTES: usize = 8 << 20;
 
-/// The most fields a mapping may hold, `index.mapping.total_fields.limit`'s
-/// default.
-pub const MAX_FIELDS: usize = 1000;
+/// The most fields a mapping may hold: the most `index.mapping.total_fields.limit`
+/// lets an index set (its writer admitted the mapping under the index's own limit).
+pub const MAX_FIELDS: usize = oss_doc::mapping::limits::TOTAL_FIELDS_CEILING;
 
 /// One field: its type and whether it is indexed and has doc values.
 #[derive(Clone, Debug, PartialEq, Eq)]

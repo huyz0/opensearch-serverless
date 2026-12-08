@@ -145,3 +145,40 @@ fn a_body_of_one_mebibyte_is_read_and_one_byte_more_is_refused() {
     let at = call(&r, "PUT", "/logs/_mapping", Some(&body(1 << 20)));
     assert_eq!(at.status, 200, "{}", at.text());
 }
+
+// docs/specs/index-mapping-limits AC-4
+#[test]
+fn an_update_adds_fields_up_to_the_indexs_total_fields_limit() {
+    let r = rig();
+    let created = call(
+        &r,
+        "PUT",
+        "/capped",
+        Some(
+            r#"{"mappings":{"properties":{"a":{"type":"keyword"}}},"settings":{"index.mapping.total_fields.limit":3}}"#,
+        ),
+    );
+    assert_eq!(created.status, 200, "{}", created.text());
+    let two = r#"{"properties":{"b":{"type":"keyword"},"c":{"type":"keyword"}}}"#;
+    assert_eq!(call(&r, "PUT", "/capped/_mapping", Some(two)).status, 200);
+    let over = call(
+        &r,
+        "PUT",
+        "/capped/_mapping",
+        Some(r#"{"properties":{"d":{"type":"keyword"}}}"#),
+    );
+    assert_eq!(over.status, 400, "{}", over.text());
+    assert!(
+        over.text()
+            .contains("Limit of total fields [3] has been exceeded"),
+        "{}",
+        over.text()
+    );
+    // An index that sets none keeps the default.
+    create(
+        &r,
+        "plain",
+        Some(r#"{"properties":{"a":{"type":"keyword"}}}"#),
+    );
+    assert_eq!(call(&r, "PUT", "/plain/_mapping", Some(two)).status, 200);
+}

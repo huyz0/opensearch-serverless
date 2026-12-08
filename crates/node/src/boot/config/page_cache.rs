@@ -169,7 +169,9 @@ pub(in crate::boot) fn read_limits(
     let spill = bounded("OSS_PAGE_CACHE_SPILL_BYTES", "0", 0, MAX_BYTES)?;
     let spill_bytes = if tier { spill } else { 0 };
     let demand_paging = flag("OSS_PAGE_CACHE_DEMAND_PAGING", "true")?;
+    let max_inflight_bytes = bounded("OSS_PAGE_CACHE_MAX_INFLIGHT_BYTES", "0", 0, MAX_BYTES)?;
     Ok(FileLimits {
+        max_inflight_bytes,
         heap_bytes,
         spill_bytes,
         demand_paging,
