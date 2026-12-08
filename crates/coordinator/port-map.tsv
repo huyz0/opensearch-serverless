@@ -48,6 +48,7 @@ src/ingest/mod.rs	new		the ingest pipeline engine: compile a stored definition a
 src/ingest/compile.rs	new		the processors and options the engine runs, each refused at compile when not run
 src/ingest/run.rs	new		runs each processor over a document tree, as the ingest-common processors do
 src/ingest/more.rs	port	modules/ingest-common/src/main/java/org/opensearch/ingest/common/SplitProcessor.java@3.10.0	split, join, json and fail over the document tree; the separator runs on the regex crate; patterns it cannot run, and flags and boundaries that differ from Java, are refused, other divergences are listed in the spec
+src/ingest/date.rs	port	modules/ingest-common/src/main/java/org/opensearch/ingest/common/DateProcessor.java@3.10.0	the date processor over the document tree: UTC, English and the default output format only; other zones, locales, outputs and unserved patterns are refused
 src/ingest/script.rs	new		the script processor: Painless over a document by the Rust front end, behind the native-compile switch
 src/docs/update_script.rs	new		the update script: Painless over a ctx of the source and the operation, by the Rust runtime, behind the native-compile switch
 src/repository_admin.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/snapshot/RepositoryHandler.java@bf347adb	the repository write decisions: reserved names, the registration body, delete names, answers

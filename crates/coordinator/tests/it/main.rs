@@ -17,6 +17,7 @@ mod index_admin;
 mod index_create;
 mod index_create_inherit;
 mod ingest;
+mod ingest_date;
 mod ingest_geo;
 mod ingest_strings;
 mod keyword_terms_reduce;
