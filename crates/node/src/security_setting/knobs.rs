@@ -401,7 +401,7 @@ pub fn name_settings(message: &str) -> String {
 /// # Errors
 ///
 /// The reader's message, naming the settings.
-#[cfg(feature = "writer")]
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub fn check_merged(merged: &dyn oss_types::settings::Source) -> Result<(), String> {
     let env = |name: &str| std::env::var(name).ok();
     let get = crate::boot::persisted::over(env, merged);
