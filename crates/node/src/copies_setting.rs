@@ -123,6 +123,30 @@ pub const PEER_READS: ChoiceSetting = ChoiceSetting::new(
 )
 .dynamic();
 
+/// `serverless.copies.peer_reads.workers`: workers of the lane that serves
+/// other nodes' peer reads from this node's local copies; each holds up to
+/// two copies of a 1 MiB answer while it sends. Read at start.
+pub const PEER_READ_WORKERS: IntSetting = IntSetting::new(
+    "serverless.copies.peer_reads.workers",
+    2,
+    1,
+    8,
+    Scope::Node,
+    "Workers of the lane serving other nodes' reads of this node's local copies; read at start.",
+);
+
+/// `serverless.copies.peer_reads.queue`: reads that may wait for a worker of
+/// that lane; past it a read is refused busy and the asker goes to S3.
+/// Read at start.
+pub const PEER_READ_QUEUE: IntSetting = IntSetting::new(
+    "serverless.copies.peer_reads.queue",
+    32,
+    1,
+    1_024,
+    Scope::Node,
+    "Reads of this node's local copies queued before it answers busy; read at start.",
+);
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     HOLDER_ENABLED.setting(),
@@ -135,4 +159,6 @@ pub static SETTINGS: &[&Setting] = &[
     MIN_ZONES.setting(),
     CONFIRM_TIMEOUT_MILLIS.setting(),
     PEER_READS.setting(),
+    PEER_READ_WORKERS.setting(),
+    PEER_READ_QUEUE.setting(),
 ];

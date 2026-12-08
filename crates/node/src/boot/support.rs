@@ -324,6 +324,7 @@ pub(super) fn own_lease(
         env!("CARGO_PKG_VERSION")
     ));
     lease.set_roles(config.roles.iter().map(|r| (*r).to_owned()));
+    lease.set_zone(config.zone.clone());
     lease.node_log = inherited.to_vec();
     lease
 }

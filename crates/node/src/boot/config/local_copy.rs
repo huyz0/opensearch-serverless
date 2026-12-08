@@ -78,6 +78,34 @@ fn confirm(
     }
 }
 
+/// The lane that serves other nodes' reads of the local copies, when the
+/// node keeps any: `serverless.copies.peer_reads.workers` (2) workers and a
+/// queue of `serverless.copies.peer_reads.queue` (32), read from the
+/// register at start.
+pub(in crate::boot) fn serving(
+    or: &dyn Fn(&str, &str) -> String,
+    bounded: Bounded<'_>,
+) -> Result<Option<ConfirmLane>, String> {
+    if or("OSS_LOCAL_COPY_DIR", "").is_empty() {
+        return Ok(None);
+    }
+    // The lookup already answers these from the register, checked by their
+    // settings, or by their defaults; the bounds are the settings' own.
+    let read = |setting: &oss_types::settings::Setting| -> Result<usize, String> {
+        let oss_types::settings::Kind::Int { default, min, max } = setting.kind else {
+            return Err(format!("[{}] is not a number setting", setting.key));
+        };
+        let low = u64::try_from(min).unwrap_or(1);
+        let high = u64::try_from(max).unwrap_or(low);
+        let value = bounded(setting.key, &default.to_string(), low, high)?;
+        Ok(usize::try_from(value).unwrap_or(1))
+    };
+    Ok(Some(ConfirmLane {
+        workers: read(crate::copies_setting::PEER_READ_WORKERS.setting())?,
+        queue: read(crate::copies_setting::PEER_READ_QUEUE.setting())?,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

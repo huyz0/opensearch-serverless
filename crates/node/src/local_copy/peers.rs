@@ -350,6 +350,17 @@ impl super::LocalCopies {
         self.shared.peers.source.set(source).is_ok()
     }
 
+    /// The handler answering other nodes' reads of these copies, each
+    /// answer reserved from `budget`'s transport pool.
+    #[must_use]
+    pub fn serving(&self, budget: oss_mem::MemoryBudget) -> crate::peer_blob::BlobReadHandler {
+        crate::peer_blob::BlobReadHandler::new(
+            Arc::clone(&self.local),
+            Arc::clone(&self.extents),
+            budget,
+        )
+    }
+
     /// What peer copies have done; `None` until a batch found peer reads
     /// on.
     #[must_use]

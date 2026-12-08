@@ -138,20 +138,56 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
     all
 }
 
-/// The environment, with each moved variable answered from `held` or, when
-/// `held` does not set it or sets a value its setting refuses, by its default.
+/// The settings read once at start by their own key, that no environment
+/// variable ever set.
+#[must_use]
+pub fn at_start() -> [&'static Setting; 2] {
+    [
+        crate::copies_setting::PEER_READ_WORKERS.setting(),
+        crate::copies_setting::PEER_READ_QUEUE.setting(),
+    ]
+}
+
+/// Whether `name` is the awareness attribute list or one entry of its
+/// array form.
+fn is_awareness_list(name: &str) -> bool {
+    let list = oss_cluster::zones::AWARENESS_ATTRIBUTES;
+    name.strip_prefix(list).is_some_and(|rest| {
+        rest.is_empty()
+            || rest
+                .strip_prefix('.')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// The environment, with each moved variable, and each [`at_start`] key,
+/// answered from `held` or, when `held` does not set it or sets a value its
+/// setting refuses, by its default.
 pub fn over<'a>(
     env: impl Fn(&str) -> Option<String> + 'a,
     held: &'a dyn Source,
 ) -> impl Fn(&str) -> Option<String> + 'a {
     let moved = moved();
-    move |name| match moved.iter().find(|(var, _)| *var == name) {
-        Some((_, setting)) => Some(
-            held.value(setting.key)
-                .filter(|v| setting.check(v).is_ok())
-                .map_or_else(|| default_text(setting.kind), str::to_owned),
-        ),
-        None => env(name),
+    let keys = at_start();
+    move |name| {
+        let setting = moved
+            .iter()
+            .find(|(var, _)| *var == name)
+            .map(|(_, setting)| *setting)
+            .or_else(|| keys.iter().copied().find(|s| s.key == name));
+        if is_awareness_list(name) {
+            // Read from the register only: which node attribute is the zone.
+            // ALLOC: one short value, at start.
+            return held.value(name).map(str::to_owned);
+        }
+        match setting {
+            Some(setting) => Some(
+                held.value(setting.key)
+                    .filter(|v| setting.check(v).is_ok())
+                    .map_or_else(|| default_text(setting.kind), str::to_owned),
+            ),
+            None => env(name),
+        }
     }
 }
 
@@ -179,6 +215,16 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
                 setting.key
             ));
         }
+        if let Some(value) = held.value(setting.key)
+            && let Err(e) = setting.check(value)
+        {
+            out.push(format!(
+                "the cluster setting [{}] is ignored and its default used: {}",
+                setting.key, e.message
+            ));
+        }
+    }
+    for setting in at_start() {
         if let Some(value) = held.value(setting.key)
             && let Err(e) = setting.check(value)
         {

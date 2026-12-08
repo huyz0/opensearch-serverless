@@ -1,7 +1,8 @@
-//! Peer-first copies (docs/specs/ebs-peer-reads) on a node that keeps local
-//! copies: its copier asks the peers [`FleetPeers`] names before S3, each
-//! over the signed transport with a short deadline. Whether it asks at all
-//! is `serverless.copies.peer_reads`, read each batch.
+//! Peer reads (docs/specs/ebs-peer-reads) on a node that keeps local
+//! copies: it answers other nodes' reads of its held extents on a lane of
+//! its own, and its copier asks the peers [`FleetPeers`] names before S3,
+//! each over the signed transport with a short deadline. Whether it asks at
+//! all is `serverless.copies.peer_reads`, read each batch.
 
 use std::sync::Arc;
 
@@ -14,24 +15,36 @@ use oss_writer::bulk::Owner;
 
 use crate::boot::config::NodeConfig;
 use crate::boot::support::Held;
+use crate::boot::transport::Slot;
 use crate::peer_blob::{PeerBlobStore, TimedPeer};
 use crate::peer_source::{FleetPeers, PEER_DEADLINE, ShardFacts};
 use crate::warm_join::TransportPeer;
 
-/// Installs the peer source on the node's local copies, when it keeps any.
+/// Serves peer reads from the node's local copies through `serve`, and
+/// installs the peer source on them, when it keeps any.
 pub(super) fn install(
     assembled: &crate::assemble::Assembled,
-    config: &NodeConfig,
+    (config, serve): (&NodeConfig, Option<&Arc<Slot>>),
     (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
     (client, auth, live): (&Arc<Client>, &Arc<Authenticator>, Arc<Live>),
 ) {
     let Some(copies) = assembled.search.local_copies() else {
         return;
     };
+    if let Some(serve) = serve {
+        serve
+            .set(Arc::new(copies.serving(assembled.budget.clone())))
+            .ok();
+    }
     let role = Arc::clone(&assembled.role);
     let node_id = config.node_id.clone();
     let facts = move |index: &str, shard: u32| {
-        let (min_copies, owner) = role.shard_copies(index, shard)?;
+        // A node that only searches may not cache the index: then the
+        // cluster's count, and no writer excluded, which asks the gate's
+        // holders and the writer too.
+        let Some((min_copies, owner)) = role.shard_copies(index, shard) else {
+            return Some(ShardFacts::default());
+        };
         let writer = match owner {
             Owner::Local => node_id.clone(),
             Owner::Node(id) => id,

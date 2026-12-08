@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use oss_cluster::holdings::{Holdings, HoldingsError, Reconciled};
 use oss_cluster::lease::{LeaseClock, Membership};
+use oss_transport::actions::blob::BLOB_READ_ACTION;
 use oss_transport::actions::copy_confirm::COPY_CONFIRM_ACTION;
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
@@ -33,27 +34,60 @@ fn lane(config: &NodeConfig) -> Option<ConfirmLane> {
     config.local_copy.as_ref().and_then(|c| c.confirm)
 }
 
-/// Registers the action: answering `Off` with the switch off, else a slot
-/// [`wire`] fills.
+/// The slots [`wire`] fills: the holder's confirmations, when the switch
+/// is on, and the peer reads of the local copies, when the node keeps any.
+pub(super) struct Slots {
+    confirm: Option<Arc<Slot>>,
+    serve: Option<Arc<Slot>>,
+}
+
+/// Registers the actions: copy confirmations answering `Off` with the
+/// switch off, else a slot [`wire`] fills; and, on a node that keeps local
+/// copies, peer blob reads, a slot [`wire`] fills (a node without them does
+/// not know the action, and an asker goes to S3).
 pub(super) fn register(
     registry: &mut crate::handlers::Registry,
     config: &NodeConfig,
-) -> Result<Option<Arc<Slot>>, BootError> {
+) -> Result<Slots, BootError> {
     let cluster = |e: crate::handlers::Duplicate| BootError::Cluster(e.to_string());
+    let serve = match config.peer_reads {
+        Some(_) => {
+            let late = Late::default();
+            let slot = late.slot();
+            registry.add(BLOB_READ_ACTION, late).map_err(cluster)?;
+            Some(slot)
+        }
+        None => None,
+    };
     if lane(config).is_none() {
         registry
             .add(COPY_CONFIRM_ACTION, ConfirmHandler::new(None))
             .map_err(cluster)?;
-        return Ok(None);
+        return Ok(Slots {
+            confirm: None,
+            serve,
+        });
     }
     let late = Late::default();
     let slot = late.slot();
     registry.add(COPY_CONFIRM_ACTION, late).map_err(cluster)?;
-    Ok(Some(slot))
+    Ok(Slots {
+        confirm: Some(slot),
+        serve,
+    })
 }
 
-/// `transport` with the confirmations' lane, when the switch is on.
+/// `transport` with the confirmations' lane, when the switch is on, and the
+/// peer reads' lane, when the node keeps local copies.
 pub(super) fn with_lane(config: &NodeConfig, mut transport: ServerConfig) -> ServerConfig {
+    if let Some(lane) = config.peer_reads {
+        transport.lanes.push(Lane {
+            // ALLOC: one action name, once a node.
+            actions: vec![BLOB_READ_ACTION.to_owned()],
+            workers: lane.workers,
+            queue: lane.queue,
+        });
+    }
     if let Some(lane) = lane(config) {
         transport.lanes.push(Lane {
             // ALLOC: one action name, once a node.
@@ -99,27 +133,28 @@ type At<'a> = (
     ),
 );
 
-/// Fills `slot` with a holder over `search`'s local copies and this node's
-/// holdings record in `store`, claimed for `ephemeral`, and starts the
-/// repair of lost holders (docs/specs/ebs-repair); nothing with the switch
-/// off.
+/// Serves and asks peer reads of the local copies, when the node keeps
+/// any; with the holder switch on, fills the confirm slot with a holder
+/// over `search`'s local copies and this node's holdings record in
+/// `store`, claimed for `ephemeral`, and starts the repair of lost holders
+/// (docs/specs/ebs-repair).
 ///
 /// # Errors
 ///
 /// The record cannot be claimed, or a thread cannot start.
 pub(super) fn wire(
-    slot: Option<&Arc<Slot>>,
+    slots: &Slots,
     assembled: &crate::assemble::Assembled,
     (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
     (membership, readiness, clock, (client, auth, live)): At<'_>,
 ) -> Result<Option<super::renew::Renewal>, BootError> {
     peer_reads::install(
         assembled,
-        config,
+        (config, slots.serve.as_ref()),
         (membership, clock),
         (client, auth, Arc::clone(&live)),
     );
-    let Some(slot) = slot else {
+    let Some(slot) = slots.confirm.as_ref() else {
         return Ok(None);
     };
     let shared = (store, membership, clock);
@@ -267,17 +302,46 @@ mod tests {
         ServerConfig::new(crate::boot::transport::describe("n1", "e", at), "c", 4)
     }
 
-    // docs/specs/ebs-copy-confirm AC-23
+    fn blob_lane() -> Lane {
+        Lane {
+            actions: vec![BLOB_READ_ACTION.to_owned()],
+            workers: 2,
+            queue: 32,
+        }
+    }
+
+    // docs/specs/ebs-copy-confirm AC-23, docs/specs/ebs-peer-reads AC-8
     #[test]
     fn the_lane_is_added_only_with_the_switch_on() {
-        assert!(with_lane(&config("false"), transport()).lanes.is_empty());
+        assert_eq!(
+            with_lane(&config("false"), transport()).lanes,
+            vec![blob_lane()],
+            "a node keeping local copies serves peer reads on their own lane"
+        );
         assert_eq!(
             with_lane(&config("true"), transport()).lanes,
-            vec![Lane {
-                actions: vec![COPY_CONFIRM_ACTION.to_owned()],
-                workers: 3,
-                queue: 7,
-            }]
+            vec![
+                blob_lane(),
+                Lane {
+                    actions: vec![COPY_CONFIRM_ACTION.to_owned()],
+                    workers: 3,
+                    queue: 7,
+                }
+            ]
         );
+    }
+
+    // docs/specs/ebs-peer-reads AC-8
+    #[test]
+    fn a_node_without_local_copies_serves_no_peer_reads() {
+        let lookup = |key: &str| match key {
+            "OSS_NODE_ID" => Some("n1".to_owned()),
+            "OSS_STORE" => Some("fs".to_owned()),
+            "OSS_FS_ROOT" => Some("/unused".to_owned()),
+            _ => None,
+        };
+        let config = NodeConfig::from_lookup(lookup).expect("valid");
+        assert_eq!(config.peer_reads, None);
+        assert!(with_lane(&config, transport()).lanes.is_empty());
     }
 }

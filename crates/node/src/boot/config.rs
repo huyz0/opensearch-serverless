@@ -193,6 +193,10 @@ pub struct NodeConfig {
     pub page_cache: Option<page_cache::DiskCache>,
     /// `OSS_LOCAL_COPY_*`: local copies of the shards this node opens; none is off.
     pub local_copy: Option<crate::local_copy::Settings>,
+    /// The lane serving peers' reads of the local copies; none without them.
+    pub peer_reads: Option<crate::local_copy::ConfirmLane>,
+    /// `OSS_NODE_ATTR_ZONE` (stock's `node.attr.zone`): the zone the lease names.
+    pub zone: Option<String>,
     /// `OSS_EBS_PUBLISH_AFTER_COPIES` and its rule: the writer's copy gate; none is off.
     pub publish_after_copies: Option<copy_gate::PublishAfterCopies>,
     /// `OSS_RESIDENT_PAGE_BYTES`: most demand-filled page bytes kept resident; 0 is the default.
@@ -407,6 +411,8 @@ impl NodeConfig {
             edge: edge::read(&get, &bounded)?,
             page_cache,
             local_copy: local_copy::read(&or, &bounded)?,
+            peer_reads: local_copy::serving(&or, &bounded)?,
+            zone: roles::zone(&get),
             publish_after_copies: copy_gate::read(&or, &bounded)?,
             resident_page_bytes: page_cache::read_resident(&bounded)?,
             page_cache_eviction_chances: page_cache::read_chances(&bounded)?,

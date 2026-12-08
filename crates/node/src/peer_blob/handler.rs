@@ -14,6 +14,9 @@ use oss_transport::stream::{Input, Output};
 /// The buffer a local read streams through, at most.
 const READ_BUFFER: usize = 64 << 10;
 
+/// The most an answer's header takes: a tag, a length and a count.
+const ANSWER_HEADER: usize = 32;
+
 /// Answers `internal:serverless/copy/blob_read` from the extents this
 /// node holds locally. A read whose first byte no held extent holds answers
 /// not found and reads nothing; one that runs past its extent's end stops
@@ -75,9 +78,17 @@ impl Handler for BlobReadHandler {
         let scratch = len.min(READ_BUFFER);
         // The answer grows in the server's message while this runs; what
         // the server copies after it returns is bounded by its workers.
+        // The answer is held twice, in the message and then in the frame
+        // the server copies it to; the message is sized once below, so it
+        // never doubles while it grows.
         let _held = self
             .budget
-            .try_reserve(Pool::Transport, len.saturating_add(scratch))
+            .try_reserve(
+                Pool::Transport,
+                len.saturating_mul(2)
+                    .saturating_add(scratch)
+                    .saturating_add(ANSWER_HEADER),
+            )
             .map_err(|_| RemoteException::status("blob read over budget", "TOO_MANY_REQUESTS"))?;
         // ALLOC: the read buffer, at most READ_BUFFER, reserved above.
         let mut buf = vec![0u8; scratch];
@@ -86,6 +97,8 @@ impl Handler for BlobReadHandler {
             out.vlong(i64::try_from(object_len).unwrap_or(i64::MAX))?;
             out.count(len)
         };
+        out.reserve(len.saturating_add(ANSWER_HEADER))
+            .map_err(|_| Self::unavailable())?;
         header(out).map_err(|_| Self::unavailable())?;
         let local = local_key(&ask.key, offset, extent_len);
         let range = ByteRange::From {

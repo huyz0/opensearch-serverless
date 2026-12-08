@@ -71,12 +71,20 @@ Two design reviews, then a tie-break on the unknown-zone rule (Q3); the rest agr
 - AC-5: A peer that never answers delays one extent by at most the deadline, and the copy goes on from S3.
 - AC-6: With the switch `off`, no peer call and every request count unchanged (existing tests untouched).
 - AC-7: Node stats show peer calls, bytes, extents from a peer, and misses by reason.
+- AC-8: A node that keeps local copies serves peer reads on a transport lane of its own, `serverless.copies.peer_reads.workers` (2) workers and `serverless.copies.peer_reads.queue` (32), read from the register at start (a refused value takes the default; no environment variable sets them); a node without local copies registers nothing.
+- AC-9: A Rust node's lease names its zone: the node attribute (stock's `node.attr.<attribute>`, here `OSS_NODE_ATTR_<ATTRIBUTE>`) for the first attribute the register's `cluster.routing.allocation.awareness.attributes` names, else `zone`; blank is none.
+- AC-10: In a booted three-node fleet in one zone with the publish gate on, the two nodes that do not hold a shard copy its extents from the node that does, whether or not they cache the index.
 
 ## Deviations in the build (slice 1)
 
 - Reviews of the build (two, both ship; fixes applied): a peer slower than its allowance (300 ms plus the extent at 16 MiB/s, not counting time spent writing and pacing here) is cut and left alone 60 s, since the 300 ms deadline is per call and a slow peer could answer each 64 KiB call in time; peer copies stream through a 1 MiB buffer (one call per MiB); busy and failing peers are remembered by peer for every shard, NotFound by (peer, shard); with the setting off nothing is counted and `peer_reads` is not shown; an extent already on disk or refused for room is no ask.
 - The NotFound miss is keyed by (peer, shard), not (peer, shard, generation): a peer that missed a shard is not asked for it again within the cooldown even at a newer commit. Simpler, and never more calls than the AC allows; slice 2's hit rates say whether the generation is worth adding.
 - At most two peers are asked for one extent; a peer missed lately is skipped without counting, so a later extent of the same batch may ask the next candidate.
-- A pure reader whose index cache does not hold the index finds no peer (`no_candidate`), and S3 copies as before.
-- The serving side is not registered yet (slice 2): with `copies` on before then, every peer answers as unknown, is counted `failed` and left alone 5 minutes. Keep the setting `off` until slice 2.
+
+## Slice 2 as built
+
+- The serving lane: AC-8. A node starting registers `internal:serverless/copy/blob_read` behind a slot filled once its local copies exist; until then it answers busy. Reviews of the build (two, both ship after fixes; applied): the answer is held twice (message, then the frame the server copies it to), so a read reserves twice its length plus its buffer and sizes the message once; workers are capped at 8 (at most ~17 MiB of answers a node); the lane's bounds come from the settings; a refused value is named in a start warning; one rule picks the zone attribute (`zones::attribute`, both list forms).
+- Found while building: Rust nodes never put a zone in their lease, so `zones::same` never held and no peer could be picked (and the gate's zone counts saw one zoneless zone). AC-9 adds it. `node.attr.*` is node-local, so it is the environment, as `opensearch.yml` is in stock; which attribute is the zone stays the register's.
+- A node that does not cache the index (it only searches) takes the cluster's copy count and no writer exclusion: the gate's holders are among the first ranked anyway, and the writer may hold the extents too.
+- Holder load and hit rates, provisional (emulator store, one machine): in the booted three-node test both non-holders copied extents from the holder (the booted test counts peer extents, not store GETs; the unit tests pin a peer hit at 0 S3 GETs). A multi-zone measurement and the hybrid holder per zone wait for a fleet with zones (slice 2b, only if a third of readers lacking a same-zone holder shows in real traffic).
 

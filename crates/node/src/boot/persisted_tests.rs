@@ -405,3 +405,89 @@ fn the_holder_switch_leaves_a_node_that_holds_for_nobody_starting_and_warned() {
         "a holder is not warned"
     );
 }
+
+// docs/specs/ebs-peer-reads AC-8
+#[test]
+fn the_peer_read_lane_is_read_from_the_register_and_needs_local_copies() {
+    let copies = [
+        ("OSS_LOCAL_COPY_DIR", "/data/copies"),
+        ("OSS_LOCAL_COPY_BYTES", "1048576"),
+    ];
+    let none = held(&[]);
+    let off = NodeConfig::from_lookup(over(env(&[]), &none)).expect("valid");
+    assert_eq!(off.peer_reads, None, "no local copies, nothing to serve");
+    let lane = NodeConfig::from_lookup(over(env(&copies), &none)).expect("valid");
+    let lane = lane.peer_reads.expect("served");
+    assert_eq!((lane.workers, lane.queue), (2, 32));
+    let set = held(&[
+        ("serverless.copies.peer_reads.workers", "6"),
+        ("serverless.copies.peer_reads.queue", "200"),
+    ]);
+    let lane = NodeConfig::from_lookup(over(env(&copies), &set)).expect("valid");
+    let lane = lane.peer_reads.expect("served");
+    assert_eq!((lane.workers, lane.queue), (6, 200));
+    // A refused value takes the default; the environment never sets it.
+    let bad = held(&[("serverless.copies.peer_reads.workers", "0")]);
+    let mut pairs = copies.to_vec();
+    pairs.push(("serverless.copies.peer_reads.queue", "7"));
+    let lane = NodeConfig::from_lookup(over(env(&pairs), &bad)).expect("valid");
+    let lane = lane.peer_reads.expect("served");
+    assert_eq!((lane.workers, lane.queue), (2, 32));
+    let warned = warnings(&env(&copies), &bad);
+    assert!(
+        warned
+            .iter()
+            .any(|w| w.contains("serverless.copies.peer_reads.workers")),
+        "{warned:?}"
+    );
+    // Past the eight workers a lane may have.
+    let many = held(&[("serverless.copies.peer_reads.workers", "9")]);
+    let lane = NodeConfig::from_lookup(over(env(&copies), &many)).expect("valid");
+    assert_eq!(lane.peer_reads.expect("served").workers, 2);
+}
+
+// docs/specs/ebs-peer-reads AC-9
+#[test]
+fn the_zone_is_the_node_attribute_the_registers_awareness_names() {
+    let none = held(&[]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &none)).expect("valid");
+    assert_eq!(c.zone, None, "no attribute, no zone");
+    let pairs = [("OSS_NODE_ATTR_ZONE", " us-east-1a ")];
+    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
+    assert_eq!(c.zone.as_deref(), Some("us-east-1a"));
+    let blank = [("OSS_NODE_ATTR_ZONE", "  ")];
+    let c = NodeConfig::from_lookup(over(env(&blank), &none)).expect("valid");
+    assert_eq!(c.zone, None);
+    // The register names another attribute: that one is the zone.
+    let rack = held(&[(
+        "cluster.routing.allocation.awareness.attributes",
+        " , rack_id,zone",
+    )]);
+    let pairs = [
+        ("OSS_NODE_ATTR_ZONE", "us-east-1a"),
+        ("OSS_NODE_ATTR_RACK_ID", "r7"),
+    ];
+    let c = NodeConfig::from_lookup(over(env(&pairs), &rack)).expect("valid");
+    assert_eq!(c.zone.as_deref(), Some("r7"));
+    // The array form, as stock writes a list.
+    let array = held(&[
+        ("cluster.routing.allocation.awareness.attributes.0", " "),
+        (
+            "cluster.routing.allocation.awareness.attributes.1",
+            "rack_id",
+        ),
+    ]);
+    let pairs = [
+        ("OSS_NODE_ATTR_ZONE", "us-east-1a"),
+        ("OSS_NODE_ATTR_RACK_ID", "r9"),
+    ];
+    let c = NodeConfig::from_lookup(over(env(&pairs), &array)).expect("valid");
+    assert_eq!(c.zone.as_deref(), Some("r9"));
+    // The environment never names the awareness attribute.
+    let pairs = [
+        ("cluster.routing.allocation.awareness.attributes", "rack_id"),
+        ("OSS_NODE_ATTR_ZONE", "us-east-1a"),
+    ];
+    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
+    assert_eq!(c.zone.as_deref(), Some("us-east-1a"));
+}
