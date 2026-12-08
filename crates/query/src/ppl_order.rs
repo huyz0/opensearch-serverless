@@ -38,7 +38,7 @@ impl Parser {
         if sel.order.is_empty() {
             return Ok(());
         }
-        if sel.limit.is_some() || sel.offset > 0 {
+        if sel.limit.is_some() {
             return Err(Error::unsupported(
                 "reverse after a sort and a head is not supported",
             ));

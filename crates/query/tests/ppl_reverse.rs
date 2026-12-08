@@ -60,3 +60,15 @@ fn table_is_fields() {
         body("source=accounts | fields firstname, age").unwrap()
     );
 }
+
+#[test]
+fn sort_takes_an_explicit_plus_and_a_renamed_key() {
+    assert_eq!(
+        body("source=accounts | sort + age").unwrap()["sort"],
+        body("source=accounts | sort age").unwrap()["sort"]
+    );
+    assert_eq!(
+        body("source=accounts | rename age as years | sort years").unwrap()["sort"],
+        body("source=accounts | sort age").unwrap()["sort"]
+    );
+}
