@@ -3,7 +3,7 @@
 use oss_types::settings::Setting;
 
 mod cluster;
-mod membership;
+pub(in crate::boot) mod membership;
 use oss_writer::publish::staging;
 
 mod plugins;
