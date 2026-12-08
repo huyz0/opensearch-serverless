@@ -69,6 +69,14 @@ pub(super) fn moved() -> Vec<(&'static str, &'static Setting)> {
         ),
         ("OSS_COMMIT_PUSH", crate::commit_push::ENABLED.setting()),
         (
+            "OSS_INDEX_TEMPLATES",
+            crate::settings::lifecycle::INDEX_TEMPLATES_ENABLED.setting(),
+        ),
+        (
+            "OSS_INGEST_PIPELINES",
+            crate::settings::lifecycle::INGEST_PIPELINES_ENABLED.setting(),
+        ),
+        (
             "OSS_JANITOR_EVERY_MS",
             crate::settings::lifecycle::JANITOR_EVERY_MILLIS.setting(),
         ),
