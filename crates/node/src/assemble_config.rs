@@ -98,17 +98,17 @@ pub struct Config {
     pub restore_background: crate::restore_background::Settings,
     /// `serverless.snapshots.stock.enabled`: restore from a stock OpenSearch repository, beside `snapshots_restore`.
     pub snapshots_stock: bool,
-    /// `OSS_STOCK_REPO_ROOTS` and `OSS_STOCK_REPO_S3_ROOTS`: where a stock repository may sit.
+    /// `serverless.snapshots.stock.fs_roots` and `serverless.snapshots.stock.s3_roots`: where a stock repository may sit.
     pub stock_roots: (String, String),
     /// `OSS_REPLICATION_REMOTE_ROOTS`: the directories and `bucket[/prefix]` roots a replication remote may sit under, as (directories, s3 roots); none by default, so no remote is readable.
     pub replication_remote_roots: (String, String),
     /// `serverless.replication.enabled` (`OSS_REPLICATION`): the cluster default of cross-cluster replication. On by default; nothing is polled until a replication is started.
     pub replication: bool,
-    /// `OSS_STOCK_RESTORE_FANOUT`: how many metadata blobs a stock restore reads at once.
+    /// `serverless.snapshots.stock.restore_fanout`: how many metadata blobs a stock restore reads at once.
     pub stock_fanout: usize,
     /// `serverless.snapshots.stock.export.enabled`: export a snapshot into a stock repository.
     pub snapshots_stock_export: bool,
-    /// `OSS_STOCK_EXPORT_FS_ROOTS` and `OSS_STOCK_EXPORT_S3_ROOTS`: where an export may write.
+    /// `serverless.snapshots.stock.export.fs_roots` and `serverless.snapshots.stock.export.s3_roots`: where an export may write.
     pub stock_export_roots: (String, String),
     /// The endpoint a stock `s3` repository is read through; none when this node's store is a directory.
     pub stock_s3: Option<crate::stock_s3::SourceS3>,
