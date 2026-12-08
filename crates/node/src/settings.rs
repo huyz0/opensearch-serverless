@@ -6,9 +6,9 @@ use oss_types::settings::{Registry, RegistryError, Setting};
 #[cfg(feature = "coordinator")]
 pub(crate) mod replicas;
 pub(crate) mod search_admission;
+pub(crate) mod snapshots;
 pub(crate) mod warm;
 pub(crate) mod write_pipeline;
-pub(crate) mod snapshots;
 
 /// Whether this setting text can be emitted unchanged as a JSON integer.
 #[cfg(feature = "writer")]

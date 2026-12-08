@@ -225,6 +225,8 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
         (
             "OSS_WARM_SERVE_ADAPTIVE",
             crate::settings::warm::SERVE_ADAPTIVE.setting(),
+        ),
+        (
             "OSS_SNAPSHOTS_ENABLED",
             crate::settings::snapshots::ENABLED.setting(),
         ),
@@ -486,3 +488,11 @@ pub fn node_config(
 #[cfg(test)]
 #[path = "persisted_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "persisted_snapshot_tests.rs"]
+mod snapshot_tests;
+
+#[cfg(test)]
+#[path = "persisted_more_tests.rs"]
+mod more_tests;

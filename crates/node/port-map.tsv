@@ -984,3 +984,5 @@ src/settings/search_admission.rs	new		the search queue, slot gate and shard acti
 src/settings/warm.rs	new		the warm-copy knobs as cluster settings read at start
 src/settings/write_pipeline.rs	new		the write pipeline depth as a cluster setting read at start
 src/settings/snapshots.rs	new		the snapshot switches, bounds and stock roots as cluster settings read at start
+src/boot/persisted_snapshot_tests.rs	new		tests of the snapshot settings read from the register
+src/boot/persisted_more_tests.rs	new		the later tests of the register-fed settings, split from persisted_tests.rs for size
