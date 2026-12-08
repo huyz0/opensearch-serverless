@@ -97,7 +97,7 @@ pub struct LoadedLibrary {
     bufs: Arc<BufPool>,
 }
 
-/// Response buffers up to [`POOLED_BUF_BYTES`], at most [`POOLED_BUFS`] kept.
+/// Response buffers up to [`POOLED_BYTES`], at most [`POOLED_BUFS`] kept.
 type BufPool = Mutex<Vec<Vec<u8>>>;
 
 /// The most bytes of idle response buffers a library keeps (one default
