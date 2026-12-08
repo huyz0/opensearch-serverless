@@ -180,21 +180,74 @@ fn glob(pattern: &[u8], text: &[u8]) -> bool {
     pattern[p..].iter().all(|&c| c == b'*')
 }
 
+/// Whether some text longer than `prefix` and starting with it matches `pattern` (`*` any run,
+/// `?` one character): the pattern's states are followed over `prefix` and
+/// any state left can be finished by the rest of the text.
+// ARITH: positions in the pattern, bounded by its length; at most pattern x prefix steps.
+#[allow(clippy::arithmetic_side_effects)]
+fn extends(pattern: &[u8], prefix: &[u8]) -> bool {
+    // ALLOC: one flag a pattern position, at most the pattern's length.
+    let mut now = vec![false; pattern.len() + 1];
+    let close = |states: &mut Vec<bool>| {
+        for p in 0..pattern.len() {
+            if states[p] && pattern[p] == b'*' {
+                states[p + 1] = true;
+            }
+        }
+    };
+    now[0] = true;
+    close(&mut now);
+    for &c in prefix {
+        // ALLOC: as above.
+        let mut next = vec![false; pattern.len() + 1];
+        for p in 0..pattern.len() {
+            if !now[p] {
+                continue;
+            }
+            match pattern[p] {
+                b'*' => next[p] = true,
+                b'?' => next[p + 1] = true,
+                lit if lit == c => next[p + 1] = true,
+                _ => {}
+            }
+        }
+        close(&mut next);
+        now = next;
+    }
+    // A state before the pattern's end can take one more character, so a
+    // path really lies below the prefix.
+    now.iter().take(pattern.len()).any(|s| *s)
+}
+
 impl ReadView {
-    /// Whether `name` is a hidden field, a parent path of one or a child path
-    /// of one, or a wildcard that could stand for any of those.
+    /// Whether `name` is a hidden or masked field, a parent path of one or a
+    /// child path of one, or a wildcard that could stand for any of those. A
+    /// masked entry is read by its field part; its field may hold wildcards.
     fn names(&self, name: &str) -> bool {
         let wild = name.contains(['*', '?']);
-        self.hidden.iter().chain(&self.masked).any(|h| {
-            name == h
-                || name
-                    .strip_prefix(h.as_str())
-                    .is_some_and(|r| r.starts_with('.'))
-                || h.strip_prefix(name).is_some_and(|r| r.starts_with('.'))
-                || (wild
-                    && (glob(name.as_bytes(), h.as_bytes())
-                        || glob(name.as_bytes(), format!("{h}.x").as_bytes())))
-        })
+        self.hidden
+            .iter()
+            .map(String::as_str)
+            .chain(self.masked.iter().map(|m| oss_types::mask::field_of(m)))
+            .any(|h| {
+                if h.contains(['*', '?']) {
+                    // A field pattern: the name, a parent path of it or a
+                    // path below it may match; two patterns are refused.
+                    return wild
+                        || glob(h.as_bytes(), name.as_bytes())
+                        || extends(h.as_bytes(), format!("{name}.").as_bytes())
+                        || name.match_indices('.').any(|(i, _)| {
+                            name.get(..i)
+                                .is_some_and(|p| glob(h.as_bytes(), p.as_bytes()))
+                        });
+                }
+                name == h
+                    || name.strip_prefix(h).is_some_and(|r| r.starts_with('.'))
+                    || h.strip_prefix(name).is_some_and(|r| r.starts_with('.'))
+                    || (wild
+                        && (glob(name.as_bytes(), h.as_bytes())
+                            || glob(name.as_bytes(), format!("{h}.x").as_bytes())))
+            })
     }
 
     /// Refuses a request that names a hidden field, or asks for a value by a
@@ -433,3 +486,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "search_scope_tests.rs"]
+mod tests;

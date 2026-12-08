@@ -36,6 +36,18 @@ pub trait RequestHook: Send + Sync {
 pub trait ResponseHook: Send + Sync {
     /// Called with the handled request and the status sent (0 when none was).
     fn after(&self, req: &Request<'_>, status: u16);
+
+    /// A tap that sees every body byte the handler writes for `req`, before
+    /// any `filter_path` cuts it; none, and the body is not seen.
+    fn tap(&self, _req: &Request<'_>) -> Option<Box<dyn BodyTap>> {
+        None
+    }
+}
+
+/// Sees a response body as the handler writes it; dropped when the response is.
+pub trait BodyTap: Send {
+    /// The next bytes of the body.
+    fn feed(&mut self, data: &[u8]);
 }
 
 /// The hooks a router runs around its handlers.
@@ -61,6 +73,11 @@ impl crate::router::Router {
     pub fn with_response_hook(mut self, hook: Arc<dyn ResponseHook>) -> Self {
         self.hook.after = Some(hook);
         self
+    }
+
+    /// The response hook's tap for `req`, if it gives one.
+    pub(crate) fn tap_for(&self, req: &Request<'_>) -> Option<Box<dyn BodyTap>> {
+        self.hook.after.as_ref().and_then(|hook| hook.tap(req))
     }
 
     /// Runs the response hook, if one is set.
