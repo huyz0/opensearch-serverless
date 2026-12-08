@@ -8,6 +8,7 @@
 use oss_doc::mapping::json::{Json, parse, write_str};
 
 use super::Answer;
+use super::compliance::{Compliance, check_watched};
 
 /// The longest stored audit configuration.
 pub const MAX_AUDIT_BYTES: usize = 32 * 1024;
@@ -41,7 +42,7 @@ enum Shape {
     Flag,
     Strings,
     Categories,
-    Object,
+    Watched,
 }
 
 const AUDIT_KEYS: [(&str, Shape); 13] = [
@@ -66,7 +67,7 @@ const COMPLIANCE_KEYS: [(&str, Shape); 10] = [
     ("internal_config", Shape::Flag),
     ("read_ignore_users", Shape::Strings),
     ("read_metadata_only", Shape::Flag),
-    ("read_watched_fields", Shape::Object),
+    ("read_watched_fields", Shape::Watched),
     ("write_ignore_users", Shape::Strings),
     ("write_log_diffs", Shape::Flag),
     ("write_metadata_only", Shape::Flag),
@@ -86,7 +87,8 @@ fn bad(message: &str) -> Answer {
 
 fn check(shape: Shape, key: &str, value: &Json) -> Result<(), Answer> {
     let ok = match (shape, value) {
-        (Shape::Flag, Json::Bool(_)) | (Shape::Object, Json::Obj(_)) => true,
+        (Shape::Flag, Json::Bool(_)) => true,
+        (Shape::Watched, value) => return check_watched(value).map_err(bad),
         (Shape::Strings | Shape::Categories, Json::Arr(items)) => {
             items.len() <= MAX_LIST
                 && items.iter().all(|i| match i {
@@ -136,6 +138,7 @@ fn merge(base: &mut Json, over: &Json, keys: &[(&str, Shape)], at: &str) -> Resu
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredAudit {
     doc: Json,
+    compliance: Compliance,
 }
 
 impl Eq for StoredAudit {}
@@ -199,7 +202,8 @@ impl StoredAudit {
                 other => return Err(bad(&format!("Unrecognized field [{other}]"))),
             }
         }
-        Ok(Self { doc })
+        let compliance = Compliance::compile(&doc).map_err(bad)?;
+        Ok(Self { doc, compliance })
     }
 
     /// The configuration of a stored document; none when it does not check.
@@ -225,6 +229,15 @@ impl StoredAudit {
     #[must_use]
     pub fn wrapped(&self) -> Json {
         Json::Obj(vec![("config".to_owned(), self.doc.clone())]) // ALLOC: one answer body, bounded by MAX_AUDIT_BYTES
+    }
+
+    /// The compiled compliance configuration, when auditing and compliance
+    /// are both on.
+    #[must_use]
+    pub fn compliance(&self) -> Option<&Compliance> {
+        self.enabled()
+            .then_some(&self.compliance)
+            .filter(|c| c.raises_any())
     }
 
     /// Whether auditing is on at all.

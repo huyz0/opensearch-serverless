@@ -12,6 +12,7 @@ mod account;
 mod authn;
 mod authz;
 mod builtin;
+mod compliance;
 mod config;
 mod info;
 mod jwt;
@@ -39,6 +40,7 @@ pub use authz::{
 };
 use builtin::DATA as BUILTIN_DATA;
 pub use builtin::{Builtin, builtin, builtins, protection, read_builtin};
+pub use compliance::{AUDIT_INDEX_PREFIX, Compliance, Kind as ComplianceKind, glob};
 pub use config::{ALL_ACCESS, Config, Mapping, User, Who};
 pub use info::{
     LdapView, access_denied, cache_flushed, permissionsinfo, securityconfig, securityconfig_ldap,

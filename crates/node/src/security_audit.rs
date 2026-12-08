@@ -5,11 +5,13 @@
 //! ([ADR 0098](../../../docs/adr/0098-audit-events-go-to-a-bounded-queue-and-a-local-sink.md)).
 
 use std::io::Write;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 
+pub mod compliance;
 pub mod index_sink;
+pub mod internal;
 mod reload;
 
 pub use reload::Reload;
@@ -26,8 +28,8 @@ const FIELD_BYTES: usize = 256;
 /// The most bytes of token roles a line carries, past which the list is cut.
 const ROLES_BYTES: usize = 1024;
 
-/// What the queue holds.
-type Line = String;
+/// What the queue holds: whether the line is a compliance event, and the line.
+type Line = (bool, String);
 
 /// The audit log a node writes.
 pub struct Audit {
@@ -35,6 +37,10 @@ pub struct Audit {
     queue: Option<SyncSender<Line>>,
     dropped: Arc<AtomicU64>,
     written: Arc<AtomicU64>,
+    /// Compliance lines waiting in the log queue; they may fill half of it.
+    compliance_queued: Arc<AtomicUsize>,
+    /// Whether the external configuration event was raised in this process.
+    external_raised: std::sync::atomic::AtomicBool,
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
     /// The stored audit configuration and the settings that pick sinks, when
     /// the node keeps its configuration in the object store.
@@ -122,6 +128,7 @@ impl Audit {
     ) -> Result<Arc<Self>, String> {
         let written = Arc::new(AtomicU64::new(0));
         let dropped = Arc::new(AtomicU64::new(0));
+        let compliance_queued = Arc::new(AtomicUsize::new(0));
         let queue = if settings.any() || stored.is_some() {
             let mut out: Box<dyn Write + Send> = match (sink, &settings.file) {
                 (Some(sink), _) => sink,
@@ -137,10 +144,14 @@ impl Audit {
             // ALLOC: the queue holds at most `settings.queue` lines of at most about 2 KiB each (fields cut at 256 bytes, roles at 1 KiB).
             let (tx, rx) = sync_channel::<Line>(settings.queue);
             let (count, lost) = (Arc::clone(&written), Arc::clone(&dropped));
+            let queued = Arc::clone(&compliance_queued);
             std::thread::Builder::new()
                 .name("security-audit".to_owned())
                 .spawn(move || {
-                    while let Ok(line) = rx.recv() {
+                    while let Ok((compliance, line)) = rx.recv() {
+                        if compliance {
+                            queued.fetch_sub(1, Ordering::Relaxed);
+                        }
                         if out.write_all(line.as_bytes()).is_ok() && out.flush().is_ok() {
                             count.fetch_add(1, Ordering::Relaxed);
                         } else {
@@ -166,6 +177,8 @@ impl Audit {
             queue,
             dropped,
             written,
+            compliance_queued,
+            external_raised: std::sync::atomic::AtomicBool::new(false),
             clock,
             stored,
             index,
@@ -263,7 +276,7 @@ impl Audit {
         line.push_str(",\"audit_request_effective_user\":");
         quoted(&mut line, user);
         line.push_str("}\n");
-        if queue.try_send(line).is_err() {
+        if queue.try_send((false, line)).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -355,23 +368,46 @@ impl Audit {
             line.push_str(&status.to_string());
         }
         line.push_str("}\n");
+        self.send(queue, event.category.name(), line, false);
+    }
+
+    /// Sends `line` of `category` to the sinks that are on and to the log,
+    /// counting what a full queue drops. A compliance line goes to the log
+    /// only while compliance lines fill less than half of its queue.
+    fn send(
+        &self,
+        queue: &SyncSender<Line>,
+        category: &'static str,
+        line: String,
+        compliance: bool,
+    ) {
         if let Some((tx, _, _)) = &self.index
             && self.stored.as_ref().is_some_and(|(_, rt)| rt.current().audit_index)
             // ALLOC: one more copy of the line while an index sink is on.
-            && tx.try_send((event.category.name(), line.clone())).is_err()
+            && tx.try_send((category, line.clone())).is_err()
         {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
         if let Some((tx, _)) = &self.hook
             && self.stored.as_ref().is_some_and(|(_, rt)| rt.current().audit_webhook.is_some())
             // ALLOC: one more copy of the line while a webhook is on.
-            && tx.try_send((event.category.name(), line.clone())).is_err()
+            && tx.try_send((category, line.clone())).is_err()
         {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
-        match queue.try_send(line) {
+        if compliance
+            && self.compliance_queued.fetch_add(1, Ordering::Relaxed) >= self.settings.queue / 2
+        {
+            self.compliance_queued.fetch_sub(1, Ordering::Relaxed);
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        match queue.try_send((compliance, line)) {
             Ok(()) => {}
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
+                if compliance {
+                    self.compliance_queued.fetch_sub(1, Ordering::Relaxed);
+                }
                 self.dropped.fetch_add(1, Ordering::Relaxed);
             }
         }

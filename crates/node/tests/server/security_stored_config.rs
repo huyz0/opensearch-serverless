@@ -116,7 +116,10 @@ fn rig_full(
     let router = oss_node::security_route::token_routes(router, &service, obo).expect("tokens");
     let router = account_routes(router, &service, &state)
         .expect("account routes")
-        .with_guard(Arc::new(AuthGuard(auth, Some(Arc::clone(&audit)))));
+        .with_guard(Arc::new(AuthGuard(auth, Some(Arc::clone(&audit)))))
+        .with_response_hook(Arc::new(
+            oss_node::security_audit::internal::InternalConfig::new(Arc::clone(&audit), "rig-node"),
+        ));
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let server =
         Server::start(listener, support::server_config(), router, &budget).expect("starts");
