@@ -274,7 +274,12 @@ pub fn request_with(
     headers: &[(&str, &str)],
 ) -> Reply {
     let mut s = TcpStream::connect(addr).expect("connects");
-    s.set_read_timeout(Some(Duration::from_secs(30)))
+    // A measurement over a large corpus can answer a refresh slowly.
+    let wait = std::env::var("TEST_READ_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    s.set_read_timeout(Some(Duration::from_secs(wait)))
         .expect("timeout");
     let mut head = format!("{method} {target} HTTP/1.1\r\nhost: test\r\nconnection: close\r\n");
     if let Some(a) = auth {
