@@ -22,6 +22,7 @@ mod routes;
 mod search;
 mod search_query;
 mod workflow;
+mod workflow_chain;
 mod workflow_exec;
 mod workflow_expr;
 

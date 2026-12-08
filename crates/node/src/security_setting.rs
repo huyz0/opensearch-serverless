@@ -1,6 +1,6 @@
 //! Whether this node serves the security configuration API.
 
-use oss_types::settings::{BoolSetting, Scope, Setting};
+use oss_types::settings::{BoolSetting, Scope, Setting, StrSetting};
 
 /// `serverless.security.enabled`: serve `/_plugins/_security/api/...`.
 /// With it on, every request is authenticated and authorized against the
@@ -35,8 +35,20 @@ pub const PRIVATE_TENANT_ENABLED: BoolSetting = BoolSetting::new(
 )
 .dynamic();
 
+/// `serverless.system_indices.patterns`: the operator's system index patterns.
+pub const SYSTEM_INDICES: StrSetting = StrSetting::new(
+    "serverless.system_indices.patterns",
+    "",
+    Scope::Node,
+    "Comma-separated index name patterns, with `*`, added to the stock plugins' system indices: \
+     a caller that is not all_access may not name them, and a snapshot take or restore refuses \
+     them. Empty adds none.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
+    SYSTEM_INDICES.setting(),
     SECURITY_ENABLED.setting(),
     MULTITENANCY_ENABLED.setting(),
     PRIVATE_TENANT_ENABLED.setting(),

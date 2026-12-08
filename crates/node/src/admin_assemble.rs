@@ -266,13 +266,11 @@ pub(crate) fn ingest_pipelines(
     IngestPipelines::configured(config, store)
 }
 
-/// The names a take and a restore refuse, as the node is configured.
+/// The names a take and a restore refuse: the operator's system indices, followed live.
 pub(crate) fn system_indices(
     config: &crate::assemble::Config,
-) -> Arc<oss_coordinator::system_indices::SystemIndices> {
-    Arc::new(oss_coordinator::system_indices::SystemIndices::parse(
-        &config.system_index_patterns,
-    ))
+) -> Arc<oss_coordinator::system_indices::LiveSystemIndices> {
+    Arc::clone(&config.live.system_indices)
 }
 
 /// Registers the anomaly detection routes, served while the setting is on, their
@@ -323,14 +321,17 @@ mod tests {
     // docs/specs/snapshot-restore AC-2
     #[test]
     fn the_configured_patterns_are_the_system_indices() {
-        let config = Config {
-            system_index_patterns: ".kibana*, .tasks".to_owned(),
-            ..Config::new("", "n", [0; 6])
-        };
+        let config = Config::new("", "n", [0; 6]);
+        config.live.system_indices.set(".kibana*, .tasks");
         let system = system_indices(&config);
         assert!(system.contains(".kibana_1") && system.contains(".tasks"));
         assert!(!system.contains("logs"));
         assert!(!system_indices(&Config::new("", "n", [0; 6])).contains(".kibana_1"));
+        config.live.system_indices.set("");
+        assert!(
+            !system.contains(".tasks"),
+            "a change in the register is followed"
+        );
     }
 
     // docs/specs/extension-abi AC-8

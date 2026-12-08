@@ -924,6 +924,8 @@ src/security_route/certs.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd397
 src/security_certs/reload.rs	new		the node view of an edge certificate reload and its outcome
 src/security_route/reload.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/dlic/rest/api/SecuritySSLCertsApiAction.java	the reloadcerts route, its settings, answers and audit
 src/security_audit/reload.rs	new		the audit line of a certificate reload
+src/alerting_route/workflow_chain.rs	new		the chained findings of a workflow delegate: validation, type checks and the narrowing set
+tests/server/alerting_workflow_chain.rs	new		a chained delegate keeps what its source matched, per index
 src/boot/config/tenant.rs	new		the tenant-level variables, moved out of boot config to keep it under the size limit
 src/security_route/saml.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the authtoken exchange route and its answers
 src/security_saml.rs	new		the SAML domain's module root

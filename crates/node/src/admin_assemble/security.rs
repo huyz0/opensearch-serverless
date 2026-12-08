@@ -152,9 +152,9 @@ pub(super) fn security(
         .map_err(AssembleError::Route)?;
     let authorizer = RouteAuthorizer::new(Arc::clone(&state))
         .with_audit(Arc::clone(&audit))
-        .with_system(crate::security_authz::SystemGuard::new(
-            &config.system_index_patterns,
-        ));
+        .with_system(crate::security_authz::SystemGuard::live(Arc::clone(
+            &config.live.system_indices,
+        )));
     if config.security_jwt.is_none()
         && (config.security_front.jwt_header.is_some()
             || config.security_front.jwt_url_parameter.is_some())
