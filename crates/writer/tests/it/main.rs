@@ -75,6 +75,7 @@ mod segment_merge_knn;
 mod shard;
 mod shard_digest;
 mod shard_docs;
+mod shard_field_bounds;
 mod shard_get;
 mod shard_growth;
 mod shard_knn;
