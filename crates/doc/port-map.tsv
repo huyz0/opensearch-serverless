@@ -92,3 +92,4 @@ src/mapping/parsing.rs	new		mapping parse policy moved from mapping/mod.rs, with
 src/mapping/knn_template_compare.rs	new		indexed borrowed-member comparison preserving duplicate-key relative order and array priority
 tests/knn_faiss_admission.rs	new		fresh refusals, legacy eligibility, conditional reservation, template priority and duplicate-key semantics
 tests/knn_faiss_compare_memory.rs	new		production comparator heap measured against its callback reservation for empty, wide and deep objects
+src/mapping/knn_quantization.rs	new		k-NN mode and compression_level parsing, kept as written (opensearch-project/k-NN 3.10.0.0)
