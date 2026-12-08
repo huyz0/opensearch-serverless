@@ -7,3 +7,4 @@ src/settings/registry.rs	port	serverless/shell/src/main/java/org/opensearch/serv
 src/settings/live.rs	new		the node's current register settings, swapped whole when a newer generation is read
 src/stored_scripts.rs	new		the resolver trait a node installs for a script named by id, shared by reader and writer
 src/mask.rs	new		the grammar of one masked_fields entry, shared by the node and the reader
+src/fields.rs	new		field-name pattern matching shared by the node and the reader's security checks

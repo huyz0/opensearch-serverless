@@ -380,6 +380,7 @@ impl oss_node::search::scope::ReadScope for OneIndex {
         match req.path_param("index").as_deref() {
             Some(INDEX) => Ok(Some(oss_node::search::scope::ReadView {
                 query: Some(r#"{"term":{"title":"brown"}}"#.to_owned()),
+                include: Vec::new(),
                 hidden: Vec::new(),
                 masked: Vec::new(),
                 salt: Arc::from("salt"),

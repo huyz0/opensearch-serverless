@@ -202,6 +202,16 @@ impl Mapping {
         self.copy_targets.contains(name)
     }
 
+    /// Every field alias and the path it names.
+    pub fn alias_targets(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.aliases.iter().map(|(a, t)| (a.as_str(), t.as_str()))
+    }
+
+    /// Every field some `copy_to` names.
+    pub fn copy_target_names(&self) -> impl Iterator<Item = &str> {
+        self.copy_targets.iter().map(String::as_str)
+    }
+
     /// Whether `path` is a `nested` object.
     pub fn is_nested(&self, path: &str) -> bool {
         self.nested.contains(path)

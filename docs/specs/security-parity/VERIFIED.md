@@ -65,6 +65,15 @@
 - AC-6.3: `an_algorithm_a_regex_and_a_wildcard_mask_as_stock_entries_say`, `a_named_algorithm_hashes_the_salt_then_the_value`, `a_regex_entry_replaces_matches_in_the_text_and_leaves_the_rest`, `a_wildcard_field_name_masks_every_path_it_matches`, `an_entry_that_cannot_be_compiled_masks_by_the_default_digest_never_raw`, `the_first_entry_for_a_path_wins`
 - AC-6.4: `a_plain_name_is_the_default_digest`, `algorithms_ignore_case_and_dashes`, `a_regex_entry_splits_at_the_last_closing_marker`, `malformed_and_oversized_entries_are_refused`
 - AC-6.5: `a_regex_that_finds_nothing_never_exposes_a_value_a_later_digest_masks`, `more_masked_entries_than_the_bound_grant_nothing`, `a_wildcard_in_the_middle_of_a_masked_field_still_names_its_parents`
+- AC-5.1: `include_lists_patterns_and_mixed_lists_are_carried_whole`, `include_lists_mixed_lists_and_masked_fields_grant_nothing`
+- AC-5.2: `roles_that_hide_different_fields_show_what_any_of_them_shows`, `include_roles_union_and_unexpressible_mixes_grant_nothing`
+- AC-5.3: `a_request_naming_only_shown_fields_and_plain_words_passes`, `a_hidden_field_a_parent_a_child_or_a_subfield_is_refused`, `a_hidden_field_named_like_a_query_keyword_is_still_refused`, `an_unmapped_name_and_an_empty_include_pass_and_a_long_wildcard_does_not`, `a_role_include_list_narrows_beyond_the_requests_own_includes`
+- AC-5.4: `an_include_list_shows_only_its_fields_and_the_caller_cannot_widen_it`
+- AC-5.5: `a_request_naming_a_field_the_view_does_not_show_is_refused`
+- AC-5.6: `permissions_union_and_a_mixed_list_hides_what_it_excludes`, `a_pattern_hides_every_match_and_roles_that_hide_differently_show_the_overlap`
+- AC-5.7: `routes_that_cannot_carry_an_include_view_refuse_it`
+- AC-5.2 (dls): `roles_with_different_views_and_different_documents_grant_nothing`
+- AC-5.3 (alias, copy_to): `an_alias_of_a_hidden_field_and_a_copy_target_are_hidden_too`, `a_role_exclude_list_hides_by_pattern_and_the_request_cannot_bring_it_back`
 - AC-45: `an_on_behalf_of_token_acts_as_the_user_with_the_roles_it_was_minted_with`
 - AC-46: `a_token_signed_with_another_key_or_altered_is_refused_and_a_previous_key_still_works`
 - AC-47: `a_token_cannot_mint_a_token_and_the_static_administrator_has_nothing_to_delegate`

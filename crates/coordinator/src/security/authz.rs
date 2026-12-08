@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use oss_doc::mapping::json::{Json, parse};
 
+mod fields;
 mod held;
 mod permission;
 mod tenants;
@@ -35,7 +36,10 @@ pub struct IndexPermission {
     /// fields, or a `dls` of a shape this node does not read: it grants
     /// nothing at all.
     pub field_rules: bool,
-    /// The fields an exclude-list `fls` (every entry `~field`) hides, sorted.
+    /// The patterns an `fls` shows only (its entries without `~`), sorted;
+    /// empty when it shows every field.
+    pub include: Vec<String>,
+    /// The patterns an `fls` hides (its `~field` entries), sorted.
     pub hidden: Vec<String>,
     /// The fields `masked_fields` (plain names only) returns as a digest, sorted.
     pub masked: Vec<String>,
@@ -48,7 +52,10 @@ pub struct Scope {
     /// The document-level security query (a JSON object); none when the
     /// roles grant every document.
     pub query: Option<String>,
-    /// The fields field-level security hides, sorted; none when it hides none.
+    /// The patterns field-level security shows only, sorted; none when it
+    /// shows every field. A pattern covers its children.
+    pub include: Vec<String>,
+    /// The patterns field-level security hides, sorted; none when it hides none.
     pub hidden: Vec<String>,
     /// The fields a read returns as a digest, sorted; none when it masks none.
     pub masked: Vec<String>,
@@ -370,9 +377,10 @@ impl Authz {
     /// unfiltered, otherwise its query is the OR of its granting
     /// permissions' queries, each made by `substitute` (which refuses a
     /// query it cannot make safely). The granting permissions must agree on
-    /// the fields they hide, and every index on one query and one hidden
-    /// set, since the read carries one. Permissions with an include-list
-    /// `fls` or masked fields never count.
+    /// the masked fields; their field-level security is the union of what
+    /// each shows ([`fields::union`]), and every index must carry one query,
+    /// one field view and one mask list, since the read carries one.
+    /// Permissions with an invalid `fls` or masked entry never count.
     pub fn index_scope<'r>(
         &self,
         roles: impl Into<Held<'r>>,
@@ -385,7 +393,7 @@ impl Authz {
         let all = ["*"];
         let wanted: &[&str] = if indices.is_empty() { &all } else { indices };
         // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
-        let mut agreed: Option<(BTreeSet<String>, Vec<String>, Vec<String>)> = None;
+        let mut agreed: Option<Agreed> = None;
         // Each distinct query is made once, however many indices name it.
         // ALLOC: one request's queries, at most the roles' permissions.
         let mut made: BTreeMap<&str, Option<String>> = BTreeMap::new();
@@ -398,9 +406,17 @@ impl Authz {
                 // ALLOC: one request's permissions, at most the roles' permissions.
                 .collect();
             let first = granting.first()?;
+            if granting.iter().any(|p| p.masked != first.masked) {
+                return None;
+            }
+            let (include, hidden) = fields::union(&granting)?;
+            // Roles that show different fields must also show the same documents:
+            // the union of fields and of queries would show a document's fields
+            // the role that matched it does not.
             if granting
                 .iter()
-                .any(|p| p.hidden != first.hidden || p.masked != first.masked)
+                .any(|p| p.include != first.include || p.hidden != first.hidden)
+                && granting.iter().any(|p| p.dls != first.dls)
             {
                 return None;
             }
@@ -413,14 +429,14 @@ impl Authz {
                     queries.insert(made.clone()?);
                 }
             }
-            let here = (queries, first.hidden.clone(), first.masked.clone());
+            let here = (queries, include, hidden, first.masked.clone());
             match &agreed {
                 None => agreed = Some(here),
                 Some(prev) if *prev == here => {}
                 Some(_) => return None,
             }
         }
-        let (queries, hidden, masked) = agreed.unwrap_or_default();
+        let (queries, include, hidden, masked) = agreed.unwrap_or_default();
         let query = match queries.len() {
             0 => None,
             1 => queries.into_iter().next(),
@@ -438,6 +454,7 @@ impl Authz {
         }
         Some(Scope {
             query,
+            include,
             hidden,
             masked,
         })
@@ -457,15 +474,19 @@ impl Authz {
         match self.index_scope(roles, user, action, indices, substitute) {
             Some(Scope {
                 query,
+                include,
                 hidden,
                 masked,
-            }) if hidden.is_empty() && masked.is_empty() => {
+            }) if include.is_empty() && hidden.is_empty() && masked.is_empty() => {
                 query.map_or(Filter::None, Filter::Query)
             }
             _ => Filter::Refused,
         }
     }
 }
+
+/// One index's agreed view: queries, include list, hidden list, masked list.
+type Agreed = (BTreeSet<String>, Vec<String>, Vec<String>, Vec<String>);
 
 /// Whether `pattern` covers `index` for `user`: `${user.name}` becomes the
 /// name, and a name holding a wildcard voids the pattern.

@@ -84,6 +84,9 @@ fn whole_sources_and_none_are_not_filtered() {
             masked: Vec::new(),
             salt: String::new(),
             rules: Default::default(),
+            role_includes: Vec::new(),
+            role_excludes: Vec::new(),
+            guard: None,
         })
     );
 }
@@ -213,6 +216,9 @@ fn deeper_paths_and_nested_arrays_filter_as_opensearch_filters() {
             masked: Vec::new(),
             salt: String::new(),
             rules: Default::default(),
+            role_includes: Vec::new(),
+            role_excludes: Vec::new(),
+            guard: None,
         };
         let mut out = Vec::new();
         write_filtered(&mut out, &f, source.as_bytes()).expect("writes");
@@ -238,4 +244,59 @@ fn deeper_paths_and_nested_arrays_filter_as_opensearch_filters() {
         run(nested, &["a*"], &["a.c"]),
         r#"{"a":[[1,2],[{"b":1}],3]}"#
     );
+}
+
+// docs/specs/security-parity AC-5.3
+#[test]
+fn a_role_include_list_narrows_beyond_the_requests_own_includes() {
+    let run = |includes: &[&str], role: &[&str]| {
+        let f = SourceFilter {
+            includes: includes.iter().map(|s| (*s).to_owned()).collect(),
+            role_includes: role.iter().map(|s| (*s).to_owned()).collect(),
+            ..SourceFilter::default()
+        };
+        assert_eq!(f.is_whole(), includes.is_empty() && role.is_empty());
+        let mut out = Vec::new();
+        write_filtered(&mut out, &f, br#"{"a":1,"b":{"c":2,"d":3},"e":4}"#).expect("writes");
+        String::from_utf8(out).expect("utf8")
+    };
+    // The role's list alone, with a nested path and a pattern.
+    assert_eq!(run(&[], &["a", "b.c"]), r#"{"a":1,"b":{"c":2}}"#);
+    assert_eq!(run(&[], &["b"]), r#"{"b":{"c":2,"d":3}}"#);
+    assert_eq!(run(&[], &["?"]), r#"{"a":1,"b":{"c":2,"d":3},"e":4}"#);
+    // The request cannot widen it, and narrows within it.
+    assert_eq!(run(&["e", "a"], &["a"]), r#"{"a":1}"#);
+    assert_eq!(run(&["b.c"], &["b"]), r#"{"b":{"c":2}}"#);
+    assert_eq!(run(&["*"], &["a"]), r#"{"a":1}"#);
+}
+
+// docs/specs/security-parity AC-5.3
+#[test]
+fn a_role_exclude_list_hides_by_pattern_and_the_request_cannot_bring_it_back() {
+    let run = |includes: &[&str], excludes: &[&str]| {
+        let f = SourceFilter {
+            includes: includes.iter().map(|s| (*s).to_owned()).collect(),
+            role_excludes: excludes.iter().map(|s| (*s).to_owned()).collect(),
+            ..SourceFilter::default()
+        };
+        assert!(!f.is_whole());
+        let mut out = Vec::new();
+        write_filtered(
+            &mut out,
+            &f,
+            br#"{"sec":1,"s?c":2,"b":{"c":2,"sd":3},"e":4}"#,
+        )
+        .expect("writes");
+        String::from_utf8(out).expect("utf8")
+    };
+    // `*` and `?` in a hidden pattern; a literal `?` in a key is still one character.
+    let has = |out: &str, key: &str| out.contains(&format!("\"{key}\""));
+    let out = run(&[], &["s?c"]);
+    assert!(!has(&out, "sec") && !has(&out, "s?c") && has(&out, "sd") && has(&out, "e"));
+    let out = run(&[], &["b.s*"]);
+    assert!(has(&out, "sec") && has(&out, "c") && !has(&out, "sd"));
+    let out = run(&[], &["b"]);
+    assert!(has(&out, "sec") && !has(&out, "b") && !has(&out, "c"));
+    // The request's own `*` include cannot show what the view hides.
+    assert_eq!(run(&["*"], &["b", "s*"]), r#"{"e":4}"#);
 }
