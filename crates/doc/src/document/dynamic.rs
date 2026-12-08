@@ -12,9 +12,6 @@ use super::dynamic_object;
 use super::reader::Tok;
 use super::walk::{Parser, Scope};
 
-/// `index.mapping.total_fields.limit`'s default.
-const TOTAL_FIELDS_LIMIT: usize = 1000;
-
 /// The formats dynamic mapping tries on a string (`dynamic_date_formats`).
 const DYNAMIC_DATE_FORMATS: [&str; 2] = [
     crate::mapping::DEFAULT_DATE_FORMAT,
@@ -335,10 +332,11 @@ impl<'m> Parser<'m, '_> {
             }
         };
         obj.put(name, merged);
-        if self.existing.saturating_add(self.added) > TOTAL_FIELDS_LIMIT {
+        if self.existing.saturating_add(self.added) > self.limits.total_fields {
             // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
             self.conflict = Some(MappingError::illegal_argument(&format!(
-                "Limit of total fields [{TOTAL_FIELDS_LIMIT}] has been exceeded"
+                "Limit of total fields [{}] has been exceeded",
+                self.limits.total_fields
             )));
         }
     }

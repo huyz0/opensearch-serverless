@@ -296,3 +296,69 @@ fn auto_expand_replicas_is_checked_and_stored_as_dashboards_sets_it() {
     );
     assert!(record(&r, "ae-bad").is_none());
 }
+
+// docs/specs/index-mapping-limits AC-3, AC-4
+#[test]
+fn mapping_limits_are_checked_stored_and_applied_to_the_create_mapping() {
+    let r = rig();
+    for (i, (key, value, ok)) in [
+        ("total_fields", "2000", true),
+        ("total_fields", "0", true),
+        ("total_fields", "100000", true),
+        ("total_fields", "100001", false),
+        ("total_fields", "-1", false),
+        ("total_fields", "\"x\"", false),
+        ("depth", "1", true),
+        ("depth", "0", false),
+        ("depth", "100", true),
+        ("depth", "101", false),
+        ("nested_fields", "0", true),
+        ("nested_fields", "10000", true),
+        ("nested_fields", "10001", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("l{i}");
+        let body = format!(r#"{{"settings":{{"index.mapping.{key}.limit":{value}}}}}"#);
+        let reply = call(&r, "PUT", &format!("/{name}"), Some(&body));
+        assert_eq!(
+            reply.status,
+            if ok { 200 } else { 400 },
+            "{body}: {}",
+            reply.text()
+        );
+        assert_eq!(record(&r, &name).is_some(), ok, "{body}");
+    }
+    assert!(
+        settings_text(&r, "l0").contains(r#""index.mapping.total_fields.limit":2000"#),
+        "{}",
+        settings_text(&r, "l0")
+    );
+    let fields: Vec<String> = (0..1100)
+        .map(|i| format!(r#""f{i}":{{"type":"keyword"}}"#))
+        .collect();
+    let wide = format!(r#""mappings":{{"properties":{{{}}}}}"#, fields.join(","));
+    let refused = call(&r, "PUT", "/wide_default", Some(&format!("{{{wide}}}")));
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(
+        refused
+            .text()
+            .contains("Limit of total fields [1000] has been exceeded"),
+        "{}",
+        refused.text()
+    );
+    let raised = format!(r#"{{{wide},"settings":{{"index.mapping.total_fields.limit":1200}}}}"#);
+    let ok = call(&r, "PUT", "/wide_raised", Some(&raised));
+    assert_eq!(ok.status, 200, "{}", ok.text());
+    let tight = format!(r#"{{{wide},"settings":{{"index.mapping.total_fields.limit":1099}}}}"#);
+    let refused = call(&r, "PUT", "/wide_tight", Some(&tight));
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(
+        refused
+            .text()
+            .contains("Limit of total fields [1099] has been exceeded"),
+        "{}",
+        refused.text()
+    );
+}

@@ -312,6 +312,15 @@ impl HeadOpener {
             self.mappings.get(record.mapping.as_deref())
         }
         .map_err(|e| e.failed_to_parse().to_string())?;
+        // The interner shares a mapping by its text; an index with its own mapping limits
+        // gets a copy that keeps them.
+        let limits = oss_writer::mapping::Limits::of_settings(record.settings);
+        let mapping = if mapping.limits() == limits {
+            mapping
+        } else {
+            // ALLOC: one mapping copy a shard opened on an index that sets its own limits.
+            Arc::new(mapping.as_ref().clone().with_limits(limits))
+        };
         let age = publish_age_of(record.settings);
         let tenancy = super::tenancy::tenancy_of(record.settings);
         if !tenancy.is_empty() {
