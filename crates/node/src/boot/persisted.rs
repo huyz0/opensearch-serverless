@@ -168,3 +168,5 @@ mod snapshot_tests;
 #[cfg(test)]
 #[path = "persisted_plugin_tests.rs"]
 mod plugin_tests;
+#[path = "persisted_tenant_tests.rs"]
+mod tenant_tests;
