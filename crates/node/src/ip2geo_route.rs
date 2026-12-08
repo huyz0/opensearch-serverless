@@ -31,9 +31,6 @@ use crate::route_util::{read_body_or, refuse};
 /// The most bytes of a request's body.
 const MAX_BODY: usize = 16 * 1024;
 
-/// The most bytes of file a refresh downloads unless the node says otherwise.
-pub const DEFAULT_MAX_DOWNLOAD: u64 = 512 << 20;
-
 /// The query parameters these routes accept.
 const PARAMS: &[&str] = &["timeout", "master_timeout", "cluster_manager_timeout"];
 
@@ -359,7 +356,11 @@ fn acknowledged(resp: &mut Response<'_>) -> Result<(), RestError> {
     resp.send(200, JSON, br#"{"acknowledged":true}"#)
 }
 
-/// Mounts the datasource routes.
+/// Mounts the datasource routes and returns the service. The download bound
+/// (`serverless.geospatial.max_download_bytes`) and the refresh tick
+/// (`serverless.geospatial.refresh_tick_seconds`) come from `config`; the
+/// allowed hosts come from `OSS_GEOSPATIAL_HOSTS` and the outbound rules the
+/// connectors use from the node's environment.
 ///
 /// # Errors
 ///
