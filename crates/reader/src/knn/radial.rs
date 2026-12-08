@@ -7,15 +7,16 @@ use lucene_search::extended_query::{DocumentClause, ExtendedQuery};
 use lucene_search::knn_search::{KnnLeafKind, KnnLeafQuery};
 
 use super::{
-    Failure, Knn, Mode, QueryContext, byte, check, engine, exact, ignored, illegal, nested,
+    Engine, Failure, Knn, Mode, QueryContext, byte, check, engine, exact, ignored, illegal, nested,
     nothing, stats,
 };
 use crate::lucene_query::build;
 use crate::mapping::Space;
 
 /// The score a document must reach for `mode` in `space`, as the plugin
-/// translates a distance to the space's Lucene score.
-pub(super) fn threshold(mode: Mode, space: Space) -> Result<f32, Failure> {
+/// translates a distance to the space's Lucene score. The Faiss engine's
+/// inner-product distance is the negated product; the Lucene engine's is the product.
+pub(super) fn threshold(mode: Mode, space: Space, engine: Engine) -> Result<f32, Failure> {
     let name = space.name();
     match (mode, space) {
         // ALLOC: error path; one message with the fixed space name.
@@ -31,10 +32,24 @@ pub(super) fn threshold(mode: Mode, space: Space) -> Result<f32, Failure> {
         (Mode::MaxDistance(d), Space::CosineSimil) => Ok((2.0 - d) / 2.0),
         // The distance is the inner product itself, as the space scores it:
         // one plus a positive product, one over one minus a negative one.
+        (Mode::MaxDistance(d), Space::InnerProduct) if engine == Engine::Faiss => {
+            // Faiss's distance is the negated product: a document passes when its
+            // product is at least `-d` (recorded over `ivf` and `hnsw`).
+            Ok(if d >= 0.0 { 1.0 / (1.0 + d) } else { 1.0 - d })
+        }
         (Mode::MaxDistance(d), Space::InnerProduct) if d >= 0.0 => Ok(d + 1.0),
         (Mode::MaxDistance(d), Space::InnerProduct) => Ok(1.0 / (1.0 - d)),
         // ALLOC: error path; one fixed message.
         (Mode::TopK(_), _) => Err(illegal("[knn] a top-k query has no threshold".to_owned())),
+    }
+}
+
+/// The name the plugin gives a query's mode in its parameter-combination messages.
+pub(super) fn mode_name(mode: &Mode) -> &'static str {
+    match mode {
+        Mode::TopK(_) => "k",
+        Mode::MinScore(_) => "min_score",
+        Mode::MaxDistance(_) => "max_distance",
     }
 }
 
@@ -52,7 +67,7 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     if field.exact_only {
         return exact::query(knn, cx, scope);
     }
-    let min_score = threshold(knn.mode, field.space)?;
+    let min_score = threshold(knn.mode, field.space, field.engine)?;
     if knn.script_space.is_none() {
         stats::record(knn.mode, knn.filter.is_some());
     }

@@ -32,7 +32,7 @@ pub mod models;
 mod nested;
 mod radial;
 pub(crate) use radial::radial;
-use radial::threshold;
+use radial::{mode_name, threshold};
 pub mod sample;
 pub mod stats;
 mod traversal;
@@ -214,7 +214,10 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
     let (field, nlist) = match cx.mapping.model_of(field_name) {
         Some(id) => {
             let (field, nlist) = model_field(id)?;
-            check_model_query(knn)?;
+            check_model_query(
+                knn,
+                scope.is_some() && cx.mapping.nested_parent(field_name).is_some(),
+            )?;
             (field, Some(nlist))
         }
         None => (field, None),
@@ -253,7 +256,7 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
     }
     if let Some(method) = &knn.method_parameters {
         match nlist {
-            Some(nlist) => check_model_method(method, nlist)?,
+            Some(nlist) => check_model_method(method, nlist, mode_name(&knn.mode))?,
             None => check_method(knn, method, field.engine)?,
         }
     }
@@ -293,11 +296,7 @@ fn check_method(knn: &Knn, method: &MethodParameters, engine: Engine) -> Result<
             "several unknown [knn] method parameters are not supported by this node yet",
         ));
     };
-    let mode = match knn.mode {
-        Mode::TopK(_) => "k",
-        Mode::MinScore(_) => "min_score",
-        Mode::MaxDistance(_) => "max_distance",
-    };
+    let mode = mode_name(&knn.mode);
     // ALLOC: error path; one message.
     Err(illegal(format!(
         "Parameters not valid for [{}]:[hnsw]:[{mode}] combination: [Validation Failed: 1: \
