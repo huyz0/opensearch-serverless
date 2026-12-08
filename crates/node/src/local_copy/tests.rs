@@ -12,6 +12,7 @@ use oss_testkit::TempDir;
 use super::rebuild::parse;
 use super::{LocalCopies, Settings};
 
+mod checksums;
 mod evict;
 mod held;
 mod peers;
@@ -53,7 +54,30 @@ fn budget() -> MemoryBudget {
     )
 }
 
+/// Copies over plain test bytes, not Lucene files: their footers are not
+/// checked (the checked copies: tests/checksums.rs).
 fn start_with(dir: &TempDir, s3: Arc<dyn BlobStore>, bytes: u64, max: usize) -> Arc<LocalCopies> {
+    let copies = start_checked(dir, s3, bytes, max);
+    unchecked(&copies);
+    copies
+}
+
+/// Leaves `copies`' footers unchecked: the test's bytes are not Lucene
+/// files.
+fn unchecked(copies: &LocalCopies) {
+    copies
+        .shared
+        .unchecked
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Copies as a node makes them, each file checked against its footer.
+fn start_checked(
+    dir: &TempDir,
+    s3: Arc<dyn BlobStore>,
+    bytes: u64,
+    max: usize,
+) -> Arc<LocalCopies> {
     LocalCopies::start_paced(&settings(dir, bytes, max), s3, Arc::new(NoPace), &budget()).unwrap()
 }
 
@@ -189,6 +213,7 @@ fn ac6_a_full_queue_drops_the_batch_without_blocking() {
         &budget(),
     )
     .unwrap();
+    unchecked(&copies);
     // The first batch is taken and held at the gate; 64 fill the queue.
     assert_eq!(
         copies.opened("i/0", &mut [("seg/a", 0u64, 1u64)].into_iter()),
@@ -373,6 +398,7 @@ fn ac8_closing_stops_the_worker_at_its_next_extent() {
         &budget(),
     )
     .unwrap();
+    unchecked(&copies);
     let many: Vec<(&str, u64, u64)> = (0..50u64).map(|i| ("seg/a", i * 2, 1)).collect();
     assert_eq!(copies.opened("i/0", &mut many.into_iter()), 50);
     let deadline = std::time::Instant::now().checked_add(WAIT).unwrap();
@@ -408,6 +434,7 @@ fn ac6_the_rates_in_force_follow_what_the_register_says() {
         &budget(),
     )
     .unwrap();
+    unchecked(&copies);
     assert_eq!(
         copies.rates(),
         (Some(1 << 30), 1 << 30),

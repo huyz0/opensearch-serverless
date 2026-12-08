@@ -102,6 +102,7 @@ fn gated(dir: &TempDir, s3: &Arc<Emulator>, bytes: u64) -> (Arc<LocalCopies>, Ar
         &budget(),
     )
     .unwrap();
+    super::unchecked(&copies);
     (copies, gate)
 }
 

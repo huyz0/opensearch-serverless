@@ -50,6 +50,64 @@ pub fn plan<'a>(files: &mut dyn Iterator<Item = (&'a str, u64, u64)>) -> Vec<Blo
     extents
 }
 
+/// One extent to copy with the lengths of the files that make it up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run<'a> {
+    /// The blob's key.
+    pub key: &'a str,
+    /// Where the run starts in the blob.
+    pub offset: u64,
+    /// The run's length.
+    pub len: u64,
+    /// The lengths of its files, in order, adding up to `len`.
+    pub files: Vec<u64>,
+}
+
+impl Run<'_> {
+    /// The run as a blob to copy, each file checked against its footer.
+    #[must_use]
+    pub fn blob(&self) -> Blob<'_> {
+        Blob::files(self.key, self.offset, self.len, &self.files)
+    }
+}
+
+/// Like [`plan`], but keeping the files of each run, so each is checked
+/// against its own footer as it is copied: only ranges that touch join,
+/// a range listed twice counts once, and ranges that overlap otherwise
+/// (no two files of a commit do) stay apart. Empty ranges are dropped.
+#[must_use]
+pub fn plan_runs<'a>(files: &mut dyn Iterator<Item = (&'a str, u64, u64)>) -> Vec<Run<'a>> {
+    // ALLOC: one entry a file range of one commit, bounded by its manifest.
+    let mut ranges: Vec<(&'a str, u64, u64)> = files.filter(|r| r.2 > 0).collect();
+    ranges.sort_unstable();
+    ranges.dedup();
+    // ALLOC: at most one run a file range.
+    let mut runs: Vec<Run<'a>> = Vec::with_capacity(ranges.len());
+    for (key, offset, len) in ranges {
+        // The run of this key that ends where the range starts: the last
+        // one but for ranges that overlap, which no commit's files do.
+        let touching = runs
+            .iter_mut()
+            .rev()
+            .take_while(|run| run.key == key)
+            .find(|run| run.offset.saturating_add(run.len) == offset);
+        if let Some(last) = touching {
+            last.len = last.len.saturating_add(len);
+            // ALLOC: one length a file, bounded by the manifest.
+            last.files.push(len);
+            continue;
+        }
+        runs.push(Run {
+            key,
+            offset,
+            len,
+            // ALLOC: one length a file, bounded by the manifest.
+            files: vec![len],
+        });
+    }
+    runs
+}
+
 /// The extents held locally, by remote key: what a local read may be
 /// served from, and the only bytes a peer is served. Bounded in entries
 /// and, when asked, in the bytes they hold.
@@ -266,6 +324,37 @@ mod tests {
             got,
             [("p", 0, 60), ("p", 100, 60), ("q", 60, 1), ("s", 0, 9)]
         );
+    }
+
+    // docs/specs/ebs-extent-checksums AC-5
+    #[test]
+    fn runs_join_touching_files_only_and_keep_each_files_length() {
+        let files = [
+            ("p", 100, 50),
+            ("p", 0, 40),
+            ("p", 40, 20),  // touches the first: 0..60
+            ("p", 40, 20),  // listed twice: once
+            ("p", 150, 10), // touches 100..150: 100..160
+            ("p", 120, 5),  // inside 100..150 but no file: apart
+            ("s", 0, 0),    // empty: dropped
+            ("s", 0, 9),
+        ];
+        let runs = plan_runs(&mut files.into_iter());
+        let got: Vec<_> = runs
+            .iter()
+            .map(|r| (r.key, r.offset, r.len, r.files.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("p", 0, 60, vec![40, 20]),
+                ("p", 100, 60, vec![50, 10]),
+                ("p", 120, 5, vec![5]),
+                ("s", 0, 9, vec![9]),
+            ]
+        );
+        let blob = runs[0].blob();
+        assert_eq!((blob.offset, blob.len, blob.files), (0, 60, &[40, 20][..]));
     }
 
     #[test]

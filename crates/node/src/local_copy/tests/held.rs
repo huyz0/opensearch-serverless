@@ -257,6 +257,7 @@ fn ac19_a_holder_waits_for_the_workers_copy_of_the_same_extent() {
         &budget(),
     )
     .unwrap();
+    super::unchecked(&copies);
     // The worker starts copying seg/a for a reader and is held at its pace.
     copies.opened("i/1", &mut [("seg/a", 0u64, 10_000u64)].into_iter());
     while s3.meter().count(S3Op::GetRange) == 0 {

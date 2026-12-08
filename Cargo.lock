@@ -1962,6 +1962,7 @@ dependencies = [
 name = "oss-blob"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "getrandom 0.4.3",
  "hmac",
  "md-5",

@@ -19,7 +19,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use oss_blob::copy::{Extents, LocalFirst, Pace, RatePace, RelayCopier, SystemClock, plan};
+use oss_blob::copy::{Blob, Extents, LocalFirst, Pace, RatePace, RelayCopier};
+use oss_blob::copy::{SystemClock, plan_runs};
 use oss_blob::{BlobStore, FsStore};
 use oss_mem::{MemoryBudget, Pool, Reservation};
 
@@ -105,6 +106,9 @@ pub struct Stats {
     pub refused: u64,
     /// Extents whose copy failed.
     pub failed: u64,
+    /// Extents whose bytes failed a file's own checksum, counted apart
+    /// from `failed` (docs/specs/ebs-extent-checksums).
+    pub corrupt: u64,
     /// Extent files let go and deleted: named by no open shard any more, or
     /// given up to make room.
     pub evicted: u64,
@@ -122,8 +126,8 @@ pub struct Stats {
 /// One extent to copy, owning its key: `(key, offset, len)`.
 type Owned = (String, u64, u64);
 
-/// A queued batch: the shard (`index/shard`) and its extents to copy.
-type Batch = (String, Vec<Owned>);
+/// A queued batch: a shard (`index/shard`), its extents and their files.
+type Batch = (String, Vec<(Owned, Box<[u64]>)>);
 
 /// The counters the worker and the opens share, and the queued batches not
 /// yet done.
@@ -137,6 +141,7 @@ struct Shared {
     bytes: AtomicU64,
     refused: AtomicU64,
     failed: AtomicU64,
+    corrupt: AtomicU64,
     evicted: AtomicU64,
     delete_failed: AtomicU64,
     stale: AtomicU64,
@@ -162,6 +167,9 @@ struct Shared {
     copied_one: Condvar,
     /// Copies from peers first.
     peers: peers::PeerReads,
+    /// Unit tests over plain bytes only: footers not checked.
+    #[cfg(test)]
+    unchecked: AtomicBool,
 }
 
 impl Shared {
@@ -189,6 +197,15 @@ impl Shared {
         failures
             .get(&(key.to_owned(), offset, len))
             .is_some_and(|at| now.saturating_duration_since(*at) < RETRY_AFTER)
+    }
+
+    /// `extent` as a blob to copy, each of `files` checked by its footer.
+    fn blob<'a>(&self, (key, offset, len): &'a Owned, files: &'a [u64]) -> Blob<'a> {
+        #[cfg(test)]
+        if self.unchecked.load(Ordering::Relaxed) {
+            return Blob::extent(key, *offset, *len);
+        }
+        Blob::files(key, *offset, *len, files)
     }
 
     fn done(&self) {
@@ -355,9 +372,9 @@ impl LocalCopies {
     pub fn opened(&self, shard: &str, files: &mut dyn Iterator<Item = (&str, u64, u64)>) -> usize {
         let now = Instant::now();
         // ALLOC: one entry a file range of one commit, which its manifest bounds.
-        let planned: Vec<Owned> = plan(files)
+        let planned: Vec<(Owned, Box<[u64]>)> = plan_runs(files)
             .into_iter()
-            .map(|b| (b.key.to_owned(), b.offset, b.len))
+            .map(|r| ((r.key.to_owned(), r.offset, r.len), r.files.into()))
             .collect();
         {
             let mut named = self
@@ -368,7 +385,7 @@ impl LocalCopies {
             // ALLOC: one borrowed entry an extent of the commit.
             let borrowed: Vec<(&str, u64, u64)> = planned
                 .iter()
-                .map(|(k, o, l)| (k.as_str(), *o, *l))
+                .map(|((k, o, l), _)| (k.as_str(), *o, *l))
                 .collect();
             let unnamed = named.name(shard, &borrowed);
             let names = evict::let_go(&named, &unnamed, &self.extents);
@@ -376,10 +393,10 @@ impl LocalCopies {
             // find its file still there and hold it as copied.
             evict::delete_all(&self.local, &names, &self.shared);
         }
-        let batch: Vec<Owned> = planned
+        let batch: Vec<(Owned, Box<[u64]>)> = planned
             .into_iter()
-            .filter(|(k, o, l)| self.extents.covering(k, *o, *l).is_none())
-            .filter(|(k, o, l)| !self.shared.waiting(k, *o, *l, now))
+            .filter(|((k, o, l), _)| self.extents.covering(k, *o, *l).is_none())
+            .filter(|((k, o, l), _)| !self.shared.waiting(k, *o, *l, now))
             .collect();
         if batch.is_empty() {
             return 0;
@@ -450,6 +467,7 @@ impl LocalCopies {
             bytes: get(&s.bytes),
             refused: get(&s.refused),
             failed: get(&s.failed),
+            corrupt: get(&s.corrupt),
             evicted: get(&s.evicted),
             delete_failed: get(&s.delete_failed),
             stale: get(&s.stale),

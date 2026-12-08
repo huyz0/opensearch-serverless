@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
 use oss_blob::ShardCopier;
-use oss_blob::copy::{Blob, local_key};
+use oss_blob::copy::local_key;
 use oss_blob::{BlobError, BlobStore};
 use oss_cluster::pins::{CommitKey, Files, PinRefusal, ShardPins};
 use oss_transport::actions::copy_confirm::CopyFile;
@@ -329,7 +329,9 @@ impl LocalCopies {
         {
             return Ok(());
         }
-        let blob = [Blob::extent(key, *offset, *len)];
+        // One whole Lucene file, checked against its own footer.
+        let one = [*len];
+        let blob = [self.shared.blob(extent, &one)];
         let mut copied = self.holder.copy(&blob, &self.local, buf);
         if copied == Err(BlobError::CapacityExceeded)
             && evict::make_room(&name, *len, (&self.local, &self.extents), &self.shared)
@@ -350,6 +352,10 @@ impl LocalCopies {
             Err(BlobError::CapacityExceeded) => {
                 self.shared.refused.fetch_add(1, Ordering::Relaxed);
                 Err(CopyFailure::NoRoom)
+            }
+            Err(BlobError::Corrupt(_)) => {
+                self.shared.corrupt.fetch_add(1, Ordering::Relaxed);
+                Err(CopyFailure::Failed)
             }
             Err(_) => {
                 self.shared.failed.fetch_add(1, Ordering::Relaxed);

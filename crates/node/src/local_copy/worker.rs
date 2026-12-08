@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
-use oss_blob::copy::{Blob, Extents, local_key};
+use oss_blob::copy::{Extents, local_key};
 use oss_blob::{BlobError, FsStore, RelayCopier, ShardCopier};
 
 use super::{Batch, Owned, Shared, evict};
@@ -41,7 +41,7 @@ pub(super) fn run(
         if peers.any() && peer_buf.is_empty() {
             peer_buf = vec![0u8; PEER_BUFFER];
         }
-        for extent in &batch {
+        for (extent, files) in &batch {
             if shared.stop.load(Ordering::Relaxed) {
                 return;
             }
@@ -53,7 +53,8 @@ pub(super) fn run(
             }
             // One copy of an extent at a time, with a holder's too.
             let _claim = shared.claim(extent);
-            let blob = Blob::extent(key, *offset, *len);
+            // Each file of the run checked against its own footer.
+            let blob = shared.blob(extent, files);
             let mut attempt = || {
                 // A peer that holds it first, S3 after.
                 shared
@@ -80,7 +81,12 @@ pub(super) fn run(
                     shared.failed(extent, Instant::now());
                 }
                 Err(e) => {
-                    shared.failed.fetch_add(1, Ordering::Relaxed);
+                    let counter = if matches!(e, BlobError::Corrupt(_)) {
+                        &shared.corrupt
+                    } else {
+                        &shared.failed
+                    };
+                    counter.fetch_add(1, Ordering::Relaxed);
                     shared.failed(extent, Instant::now());
                     if !quiet {
                         eprintln!(

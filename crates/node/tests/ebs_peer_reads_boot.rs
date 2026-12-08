@@ -167,6 +167,19 @@ fn a_node_opening_a_shard_copies_it_from_the_holder() {
         "no extent from a peer: {:?}",
         nodes.iter().map(copies_stats).collect::<Vec<_>>()
     );
+    // docs/specs/ebs-extent-checksums AC-8: every run a reader copied, and
+    // every file a holder copied, passed its files' own footers.
+    for node in &nodes {
+        let copies = node.copy_stats().expect("copies");
+        assert_eq!((copies.corrupt, copies.failed), (0, 0), "{copies:?}");
+        let peers = copies_stats(node);
+        assert!(peers.contains(r#""corrupt":0"#), "{peers}");
+    }
+    let copied: u64 = nodes
+        .iter()
+        .map(|n| n.copy_stats().map_or(0, |c| c.copied))
+        .sum();
+    assert!(copied >= 3, "{copied} extents copied");
 }
 
 // docs/specs/ebs-peer-reads AC-6

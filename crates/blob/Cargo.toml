@@ -22,6 +22,9 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 # A register's first generation is random from the OS's secure source, as
 # the Java's SecureRandom (docs/specs/registers/SPEC.md).
 getrandom = "=0.4.3"
+# The CRC32 of a Lucene file's footer, checked as a copy streams
+# (docs/specs/ebs-extent-checksums/SPEC.md).
+crc32fast = { version = "=1.5.5", default-features = false, features = ["std"] }
 
 # The filesystem store's register lock is the POSIX record lock Java's
 # FileChannel.lock takes; std's File::lock is flock, which does not exclude it.

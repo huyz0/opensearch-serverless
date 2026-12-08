@@ -45,6 +45,9 @@ pub enum BlobError {
     /// header, an unparsable LIST document, an element longer than its
     /// bound.
     Protocol(&'static str),
+    /// Copied bytes failed their file's own checksum: the source served
+    /// bytes other than the file's (docs/specs/ebs-extent-checksums).
+    Corrupt(&'static str),
 }
 
 impl fmt::Display for BlobError {
@@ -62,6 +65,7 @@ impl fmt::Display for BlobError {
             BlobError::Denied => f.write_str("access denied by the store"),
             BlobError::Unexpected(status) => write!(f, "unexpected status {status} from the store"),
             BlobError::Protocol(why) => write!(f, "unreadable response: {why}"),
+            BlobError::Corrupt(why) => write!(f, "copied bytes are corrupt: {why}"),
         }
     }
 }
@@ -107,6 +111,10 @@ mod tests {
             (
                 BlobError::Protocol("no Content-Length"),
                 "unreadable response: no Content-Length",
+            ),
+            (
+                BlobError::Corrupt("checksum mismatch"),
+                "copied bytes are corrupt: checksum mismatch",
             ),
         ];
         for (err, text) in cases {

@@ -13,11 +13,14 @@
 //! [ADR 0900]: ../../../../docs/adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md
 
 mod extent;
+mod footer;
 mod local_first;
 mod pace;
 mod relay;
 
-pub use extent::{Extents, local_key, plan};
+pub use extent::{Extents, Run, local_key, plan, plan_runs};
+#[cfg(any(test, feature = "emulator"))]
+pub use footer::lucene_file;
 pub use local_first::LocalFirst;
 pub use pace::{NoPace, Pace, PaceClock, RatePace, SystemClock};
 pub use relay::RelayCopier;
@@ -38,6 +41,10 @@ pub struct Blob<'a> {
     pub offset: u64,
     /// The extent's length in bytes.
     pub len: u64,
+    /// The lengths of the Lucene files that make up the extent, in order,
+    /// each checked against its own footer as it is copied; empty copies
+    /// the bytes unchecked (docs/specs/ebs-extent-checksums).
+    pub files: &'a [u64],
 }
 
 impl<'a> Blob<'a> {
@@ -48,13 +55,31 @@ impl<'a> Blob<'a> {
             key,
             offset: 0,
             len,
+            files: &[],
         }
     }
 
     /// The `len` bytes from `offset` of the blob `key`.
     #[must_use]
     pub const fn extent(key: &'a str, offset: u64, len: u64) -> Self {
-        Self { key, offset, len }
+        Self {
+            key,
+            offset,
+            len,
+            files: &[],
+        }
+    }
+
+    /// The `len` bytes from `offset` of the blob `key`, made of Lucene
+    /// files of these lengths, each checked as it is copied.
+    #[must_use]
+    pub const fn files(key: &'a str, offset: u64, len: u64, files: &'a [u64]) -> Self {
+        Self {
+            key,
+            offset,
+            len,
+            files,
+        }
     }
 }
 

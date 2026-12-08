@@ -54,6 +54,14 @@ impl Node {
         running.search.local_copies().map(|c| c.rates())
     }
 
+    /// What the local copies did since start; `None` on a node keeping no
+    /// copies.
+    #[cfg(all(feature = "reader", feature = "coordinator"))]
+    pub fn copy_stats(&self) -> Option<crate::local_copy::Stats> {
+        let running = self.running.as_ref()?;
+        running.search.local_copies().map(|c| c.stats())
+    }
+
     /// Whether the node's searches prune cold shards, by the cluster
     /// register it follows; `None` on a node not running.
     #[cfg(all(feature = "reader", feature = "coordinator"))]

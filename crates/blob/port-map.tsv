@@ -59,5 +59,6 @@ src/copy/mod.rs	new		the ShardCopier seam (ADR 0900): make immutable blobs prese
 src/copy/relay.rs	new		RelayCopier: copy blobs from any BlobStore through the caller's buffer into FsStore::create_streamed
 src/copy/local_first.rs	new		LocalFirst: serve GETs of copied blobs from local disk, everything else from the remote store
 src/copy/pace.rs	new		Pace and RatePace: bound the bytes a copy moves per second, on an injected clock
+src/copy/footer.rs	new		the check of each copied Lucene file against its own footer CRC, file by file as a run streams; ports CodecUtil.checkFooter's rule
 src/fs/streamed.rs	new		FsStore::create_streamed: a conditional create whose body the caller pushes, for copies from another store
 src/copy/extent.rs	new		Extents: the unit of a local copy, one contiguous run of a shard's bytes in one blob, with the planner, the local key and the held index

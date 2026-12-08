@@ -85,6 +85,9 @@ pub struct PeerStats {
     pub slow: u64,
     /// Peers that failed otherwise (timeout, unreachable, unknown action).
     pub failed: u64,
+    /// Peers whose bytes failed a file's own checksum: blamed and left
+    /// alone as a failing peer, the extent then copied from S3.
+    pub corrupt: u64,
     /// Batches with no peer because this node names no zone.
     pub no_zone: u64,
     /// Batches whose candidates were all in other zones.
@@ -99,7 +102,7 @@ impl PeerStats {
     pub fn json(&self) -> String {
         // ALLOC: one short object a stats call.
         format!(
-            "{{\"asked\":{},\"extents\":{},\"bytes\":{},\"not_found\":{},\"busy\":{},\"slow\":{},\"failed\":{},\"no_zone\":{},\"other_zone\":{},\"no_candidate\":{}}}",
+            "{{\"asked\":{},\"extents\":{},\"bytes\":{},\"not_found\":{},\"busy\":{},\"slow\":{},\"failed\":{},\"corrupt\":{},\"no_zone\":{},\"other_zone\":{},\"no_candidate\":{}}}",
             self.asked,
             self.extents,
             self.bytes,
@@ -107,6 +110,7 @@ impl PeerStats {
             self.busy,
             self.slow,
             self.failed,
+            self.corrupt,
             self.no_zone,
             self.other_zone,
             self.no_candidate
@@ -185,6 +189,7 @@ pub(super) struct PeerReads {
     busy: AtomicU64,
     slow: AtomicU64,
     failed: AtomicU64,
+    corrupt: AtomicU64,
     no_zone: AtomicU64,
     other_zone: AtomicU64,
     no_candidate: AtomicU64,
@@ -279,6 +284,14 @@ impl PeerReads {
                     }
                     return Some(Ok(report));
                 }
+                // Bytes that failed their checksum are the peer's, whatever
+                // the watch saw: the check fails a chunk it accepted, or the
+                // run once the GET answered. Refused before any read (a
+                // file too short to have a footer), S3 would refuse it too.
+                (Err(BlobError::Corrupt(_)), blame) if blame != Blame::Untouched => {
+                    self.corrupt.fetch_add(1, Ordering::Relaxed);
+                    self.note(id, None, FAILED_FOR);
+                }
                 (Err(e), Blame::Untouched | Blame::Local | Blame::Answered) => {
                     return Some(Err(e));
                 }
@@ -336,6 +349,7 @@ impl PeerReads {
             busy: get(&self.busy),
             slow: get(&self.slow),
             failed: get(&self.failed),
+            corrupt: get(&self.corrupt),
             no_zone: get(&self.no_zone),
             other_zone: get(&self.other_zone),
             no_candidate: get(&self.no_candidate),

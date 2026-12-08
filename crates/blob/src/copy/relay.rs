@@ -3,8 +3,9 @@
 use std::io::Write;
 use std::sync::Arc;
 
+use super::footer::RunCheck;
 use super::{Blob, CopyReport, Extents, Pace, ShardCopier, local_key};
-use crate::error::BlobResult;
+use crate::error::{BlobError, BlobResult};
 use crate::fs::{FsStore, io_error};
 use crate::store::{BlobStore, ByteRange, CreateOutcome};
 
@@ -46,6 +47,9 @@ impl RelayCopier {
 
     /// Copies one extent not yet local: a ranged GET of the source
     /// streamed into a conditional create. An empty extent reads nothing.
+    /// An extent that names its files has each one checked against its own
+    /// footer as it streams: a mismatch fails the create, so no file is
+    /// left.
     fn copy_one(
         &self,
         blob: Blob<'_>,
@@ -59,17 +63,39 @@ impl RelayCopier {
             start: blob.offset,
             len: blob.len,
         };
-        into.create_streamed(local, blob.len, &mut |w: &mut dyn Write| {
+        let mut check = match blob.files {
+            [] => None,
+            files => Some(RunCheck::new(files, blob.len)?),
+        };
+        let mut corrupt = None;
+        let created = into.create_streamed(local, blob.len, &mut |w: &mut dyn Write| {
             if blob.len == 0 {
                 return Ok(());
             }
             source.get(blob.key, range, buf, &mut |chunk: &[u8]| {
+                if let Some(check) = check.as_mut()
+                    && let Err(e) = check.feed(chunk)
+                {
+                    corrupt = Some(e);
+                    return Err(BlobError::Stream("copied bytes are corrupt"));
+                }
                 w.write_all(chunk).map_err(|e| io_error(&e))?;
                 pace.charge(chunk.len() as u64);
                 Ok(())
             })?;
+            if let Some(check) = &check
+                && let Err(e) = check.finish()
+            {
+                corrupt = Some(e);
+                return Err(BlobError::Stream("copied bytes are corrupt"));
+            }
             Ok(())
-        })
+        });
+        // The check's own error, not the stream's that carried it out.
+        match corrupt {
+            Some(e) => Err(e),
+            None => created,
+        }
     }
 }
 

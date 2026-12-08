@@ -43,9 +43,10 @@ pub(super) fn status_of(err: &BlobError) -> Reply {
         BlobError::Unavailable => (500, "InternalError"),
         BlobError::CapacityExceeded => (507, "InsufficientStorage"),
         BlobError::Denied => (403, "AccessDenied"),
-        BlobError::Unexpected(_) | BlobError::InvalidArgument(_) | BlobError::Protocol(_) => {
-            (400, "InvalidArgument")
-        }
+        BlobError::Unexpected(_)
+        | BlobError::InvalidArgument(_)
+        | BlobError::Protocol(_)
+        | BlobError::Corrupt(_) => (400, "InvalidArgument"),
         BlobError::Stream(_) => return Reply::Close,
     };
     Reply::Error(status, code)

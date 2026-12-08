@@ -868,6 +868,7 @@ src/boot/config/orphans.rs	new		the OSS_ORPHAN_SLICE_* settings of the janitor's
 src/local_copy/named.rs	new		which extents the opened shards name, to find garbage and the shard to give up first
 src/local_copy/evict.rs	new		lets go of held extents no open shard names, and makes room from the shard opened longest ago
 src/local_copy/tests/evict.rs	new		the local copy tests of letting go of extents and making room
+src/local_copy/tests/checksums.rs	new		tests of copies checked against each file's own footer
 src/copy_confirm.rs	new		the holder side of copy confirmations: copy, record in holdings, then confirm
 src/copy_confirm/activity.rs	new		the holder's confirmations in flight and the last one given, for a drain's barrier
 src/copy_confirm/group.rs	new		group commit of holdings adds from concurrent confirmations

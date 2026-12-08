@@ -113,7 +113,7 @@ fn a_holder_sent_more_than_the_timeout_covers_is_waited_for() {
         ],
     );
     let writer = node("n1", &root, &dir.path().join("c1"));
-    let _holder = node("n2", &root, &dir.path().join("c2"));
+    let holder = node("n2", &root, &dir.path().join("c2"));
     std::thread::sleep(Duration::from_secs(2));
     let addr = writer.addr();
     let one = br#"{"settings":{"number_of_shards":1}}"#;
@@ -142,4 +142,9 @@ fn a_holder_sent_more_than_the_timeout_covers_is_waited_for() {
         assert_eq!(number(&stats, key), 0, "{key}: {stats}");
     }
     assert!(number(&stats, "enough") >= 1, "{stats}");
+    // docs/specs/ebs-extent-checksums AC-8: every file the holder copied
+    // passed its own footer's check.
+    let copies = holder.copy_stats().expect("copies");
+    assert!(copies.copied > 0, "{copies:?}");
+    assert_eq!((copies.corrupt, copies.failed), (0, 0), "{copies:?}");
 }
