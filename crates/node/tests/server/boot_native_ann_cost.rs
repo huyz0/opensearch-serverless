@@ -196,7 +196,7 @@ fn disk_hnsw_search_requires_a_local_quota_on_the_reader() {
     assert!(
         reply
             .text()
-            .contains("Disk HNSW search requires OSS_DISK_HNSW_SPILL_BYTES")
+            .contains("Disk HNSW search requires serverless.page_cache.disk_hnsw_spill_bytes")
     );
     #[cfg(unix)]
     {

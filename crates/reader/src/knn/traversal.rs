@@ -236,7 +236,7 @@ pub(super) fn require_disk_staging(
         })
     {
         return Err(crate::lucene_query::unsupported(
-            "Disk HNSW search requires OSS_DISK_HNSW_SPILL_BYTES on the reader",
+            "Disk HNSW search requires serverless.page_cache.disk_hnsw_spill_bytes on the reader",
         ));
     }
     Ok(())
