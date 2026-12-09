@@ -98,6 +98,7 @@ pub(super) fn start(
         .map_err(|e| BootError::Cluster(e.to_string()))?;
     let live = Arc::clone(feed.live());
     let node = node_mode(config.refresh_visibility);
+    let bloom_cap = assembled.role.bloom_cap_cell();
     let applied = Arc::clone(&live);
     let generation: Generation = Arc::new(move || applied.current().generation);
     let tick: Arc<dyn Fn() + Send + Sync> = {
@@ -106,6 +107,9 @@ pub(super) fn start(
             if let Ok(true) = feed.read() {
                 let held = feed.live().current();
                 gates.apply(&*held);
+                if let Some(cell) = &bloom_cap {
+                    apply_bloom_cap(&*held, cell);
+                }
                 apply(&*held, checkpoint.as_ref(), &get_hedge, &applying);
                 if let Some(handle) = &handle {
                     handle.set(visibility(&*held, node));
@@ -180,5 +184,40 @@ mod tests {
             !hedge.enabled(),
             "a snapshot without the key is the default: off"
         );
+    }
+}
+
+/// Sets the term-filter cap the next publish reads from the register's
+/// `serverless.search.prune.bloom_max_terms`, or its default when the register
+/// holds none or a value the setting refuses.
+fn apply_bloom_cap(held: &dyn Source, cell: &std::sync::atomic::AtomicUsize) {
+    let setting = &crate::settings::prune_blooms::BLOOM_MAX_TERMS;
+    let cap = held
+        .value(setting.setting().key)
+        .filter(|v| setting.setting().check(v).is_ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or_else(|| usize::try_from(setting.default()).unwrap_or(0));
+    cell.store(cap, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod bloom_cap_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn the_registers_value_is_followed_and_a_refused_one_falls_back_to_the_default() {
+        let cell = AtomicUsize::new(7);
+        let key = "serverless.search.prune.bloom_max_terms";
+        let held = |v: &str| BTreeMap::from([(key.to_owned(), v.to_owned())]);
+        apply_bloom_cap(&held("64"), &cell);
+        assert_eq!(cell.load(Ordering::Relaxed), 64);
+        apply_bloom_cap(&held("0"), &cell);
+        assert_eq!(cell.load(Ordering::Relaxed), 0);
+        apply_bloom_cap(&held("9999"), &cell);
+        assert_eq!(cell.load(Ordering::Relaxed), 256);
+        apply_bloom_cap(&BTreeMap::new(), &cell);
+        assert_eq!(cell.load(Ordering::Relaxed), 256);
     }
 }

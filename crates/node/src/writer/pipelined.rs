@@ -61,6 +61,15 @@ impl WriterRole {
         }
     }
 
+    /// The cell the next publish reads the term-filter cap from, for the
+    /// cluster settings follower to set when the register's value changes;
+    /// none for a role that does not publish.
+    pub fn bloom_cap_cell(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicUsize>> {
+        self.publishing
+            .as_ref()
+            .map(|p| std::sync::Arc::clone(&p.bloom_max_terms))
+    }
+
     /// The depth of the pipeline a shard's groups share: 1 holds the slot
     /// lock across the log wait, as before.
     pub fn set_pipeline_depth(&self, depth: usize) {

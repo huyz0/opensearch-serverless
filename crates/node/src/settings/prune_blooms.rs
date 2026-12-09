@@ -12,8 +12,9 @@ pub const BLOOM_MAX_TERMS: IntSetting = IntSetting::new(
     Scope::Node,
     "The most distinct terms a keyword or text field may have in a commit for \
      the pruning digest to carry a Bloom filter of them; 0 writes no filter. \
-     Read at node start.",
-);
+     Dynamic: applied at the next publish.",
+)
+.dynamic();
 
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[BLOOM_MAX_TERMS.setting()];

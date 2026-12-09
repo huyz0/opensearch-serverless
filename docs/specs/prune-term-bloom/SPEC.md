@@ -44,7 +44,7 @@ A false negative would hide hits: AC-2 plus the "only widens" rule. No new gate 
 ## Amendments made while building
 
 - The filter's hash is a crate-local FNV-1a with a splitmix finaliser, tagged `fnv1`, k = 8, 16 bits a term rounded up to a power of two (256 terms: 4,096 bits, 512 bytes raw, about 700 as JSON), not `FuzzySet`: `oss-format` has no Lucene dependency, and a golden test pins the exact bytes (checked against an independent Python implementation).
-- `bloom_max_terms` is read at node start (the writer's other knobs are), not at each publish; the writer applies it at each publish.
+- `bloom_max_terms` is dynamic: the cluster settings follower sets a cell the next publish reads (`apply_bloom_cap` in `boot/follow.rs`); the node-start value comes from the register.
 - The `should` list with `minimum_should_match >= should.len()` judgement is not built; the common `term`/`terms`/`match and` paths are.
 - A field with a `normalizer` is not special-cased: the mapping refuses `normalizer` today, so no such field can reach the writer.
 - The cap is 512 terms at most: a 512-term filter is 1 KiB raw (about 1.4 KB as JSON); more would never fit the 2 KiB budget. A field also stops enumerating past 64 KiB of term bytes.
