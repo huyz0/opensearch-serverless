@@ -113,6 +113,17 @@ impl QuorumLog {
         }
     }
 
+    /// Whether this process opened, or may have opened, the epoch whose
+    /// opener nonce is `nonce`: a takeover by this node of one of its own
+    /// shards never closes such an epoch (D4). Waits for an open in
+    /// progress (it holds the log's lock through the closes before it),
+    /// which is what makes a nonce seen in the register already known here.
+    #[must_use]
+    pub fn wrote(&self, nonce: &[u8; 16]) -> bool {
+        let live = self.live();
+        live.mine.contains(nonce) || live.unseen.contains(nonce)
+    }
+
     /// The epochs this process ended that are closed since, with their last
     /// entries: the committer stops tracking what it sent above them.
     #[must_use]

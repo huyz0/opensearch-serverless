@@ -49,6 +49,13 @@ fn a_restarted_process_closes_its_predecessors_epoch_and_the_old_one_is_deposed(
     assert_eq!(state_of(&r, 1), Some(EnsembleState::Closed(Some(1))));
     assert_eq!(again.stats().closed, 1);
     assert!(again.take_closed().is_empty(), "not its own epoch");
+    let read = Ensembles::new(r.state.as_ref(), "t/", "w")
+        .unwrap()
+        .read()
+        .unwrap();
+    let (old, new) = (read.epoch(1).unwrap().opener, read.epoch(2).unwrap().opener);
+    assert!(again.wrote(&new) && !again.wrote(&old));
+    assert!(r.log.wrote(&old) && !r.log.wrote(&new));
     // The old process, alive after all, is fenced, then finds epoch 2
     // above its own: deposed, it seals nothing and opens nothing.
     let Appended::Unknown { end: true, .. } = r.log.append(epoch, 2, 0, &frame(2)) else {

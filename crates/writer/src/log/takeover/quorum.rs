@@ -74,6 +74,9 @@ struct Kept {
     bytes: usize,
 }
 
+/// Whether an epoch's opener nonce is this process's.
+pub type OwnEpochs = Box<dyn Fn(&[u8; 16]) -> bool + Send + Sync>;
+
 /// A predecessor's quorum log.
 pub struct QuorumSource {
     node: String,
@@ -81,6 +84,9 @@ pub struct QuorumSource {
     base: String,
     link: Arc<dyn LogPeer>,
     close: CloseConfig,
+    /// For this node's own log: the epochs this process opened, never
+    /// closed (D4); open ones are left unread.
+    own: Option<OwnEpochs>,
     /// The register generation the epochs were found at.
     seen: Mutex<Option<u64>>,
     epochs: Mutex<BTreeMap<u64, Epoch>>,
@@ -120,6 +126,7 @@ impl QuorumSource {
             base: base.to_owned(),
             link,
             close,
+            own: None,
             seen: Mutex::new(None),
             // ALLOC: one entry a closed epoch with entries, at most 64.
             epochs: Mutex::new(BTreeMap::new()),
@@ -129,6 +136,15 @@ impl QuorumSource {
             bytes: AtomicU64::new(0),
             closed: AtomicU64::new(0),
         }
+    }
+
+    /// This reader, for this node's own log: epochs `own` answers true for
+    /// are this process's, never closed, and left unread while open. Only for a shard this
+    /// process holds nothing unpublished of, in any epoch it wrote.
+    #[must_use]
+    pub fn with_own(mut self, own: OwnEpochs) -> Self {
+        self.own = Some(own);
+        self
     }
 
     /// The node whose log this reads.
@@ -237,6 +253,7 @@ impl QuorumSource {
                 .epochs
                 .iter()
                 .filter(|e| e.state == EnsembleState::Open)
+                .filter(|e| !self.own.as_ref().is_some_and(|own| own(&e.opener)))
                 .map(|e| e.epoch)
                 // ALLOC: one number an open epoch, at most 64.
                 .collect();

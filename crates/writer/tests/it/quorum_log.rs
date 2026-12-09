@@ -4,6 +4,7 @@
 //! opens in `opens`, peer and own-copy faults within a window in
 //! `faults`.
 
+mod adopt;
 mod close;
 mod committer;
 mod faults;

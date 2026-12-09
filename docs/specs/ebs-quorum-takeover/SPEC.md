@@ -152,3 +152,11 @@ Two independent reviews (2026-12-09), both "accept with changes", agreeing on ev
 - Known: an own open attempt evicted from the 16 remembered unseen nonces that lands late above the first epoch deposes the process (before 3d it was a refusal); an epoch a newer process closed empty and that was pruned at the bound is invisible to an older process, which could then open above it and depose the newer one (needs the register at its bound).
 - Slice-2 tests that pinned "an ended epoch ends the log" now pin the close and the next open (writer AC-7 superseded by this spec's AC-7).
 
+## Sub-slice 3e-i as built (writer crate)
+
+3e is built in three parts: 3e-i the writer crate's take path, 3e-ii the node's wiring (the quorum factory over the transport and the register, the `seal_timeout_millis` setting, the opener taking `ebs` heads, the other readers refusing `ebs`, the warning at 48 epochs held), 3e-iii the booted kill and restart tests.
+
+- D8 as built: `Predecessors` keys what it made by (node, `LogClass`) and takes the quorum factory with `with_quorum`; `of` stays the S3 log, `of_class` picks either, a quorum ask with no quorum factory fails (`TakeoverError::Quorum`). The reader type stays `NodeLogTakeover` (its `Source` already chooses the log), so no trait object.
+- `adopt_from(.., class, ..)` replays the writers' `class` logs; `adopt` is `adopt_from(.., LogClass::S3, ..)`, unchanged. For a quorum log it calls `refresh()` before reading, so every take reads the predecessor's register again (D3: one register read per take).
+- D4, reader side: `QuorumSource::with_own(OwnEpochs)` leaves open, unread and unsealed every epoch whose opener the predicate claims; the node passes `QuorumLog::wrote` (nonces this process opened or may have opened). It is sound only for a shard this process tracks nothing unpublished of (the node's `quorum_log_clean`), so its records are in no epoch of this process; a shard it does track stays refused (reading the live epoch unsealed with `read_live` is not built).
+

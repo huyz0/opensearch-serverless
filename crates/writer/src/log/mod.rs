@@ -33,7 +33,8 @@ pub use hedge::{HedgeOutcome, Spawn, ThreadPerPut};
 pub use keeper::{LeaseKeeper, LeaseWrite, RenewError};
 pub use store::{HEADER_PROBE_BYTES, MAX_READ_BYTES, NodeLogStore};
 pub use takeover::{
-    BodyCache, LeaseReader, MAX_REFENCES, NodeLogTakeover, QuorumReads, QuorumSource, TakeoverError,
+    BodyCache, LeaseReader, MAX_REFENCES, NodeLogTakeover, OwnEpochs, QuorumReads, QuorumSource,
+    TakeoverError,
 };
 
 /// A lease's epoch, trim point or landed hint as a number of the log;

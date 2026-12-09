@@ -28,7 +28,7 @@ mod entries;
 mod quorum;
 mod read;
 
-pub use quorum::{QuorumReads, QuorumSource};
+pub use quorum::{OwnEpochs, QuorumReads, QuorumSource};
 pub use read::BodyCache;
 
 use entries::Entries;
@@ -276,6 +276,10 @@ impl NodeLogTakeover {
     ///
     /// When the register cannot be read.
     pub fn refresh(&self) -> Result<(), TakeoverError> {
+        // Nothing fenced yet: the next read reads the register anyway.
+        if self.lock().is_none() {
+            return Ok(());
+        }
         if let Source::Quorum(q) = &self.source
             && q.moved()?
         {

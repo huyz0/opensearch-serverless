@@ -5,7 +5,7 @@ use std::fmt;
 use oss_blob::BlobError;
 use oss_format::{FormatError, ShardHead, ShardKey, WalRecord};
 
-use super::{HeadWriters, Predecessors, Settled};
+use super::{HeadWriters, LogClass, Predecessors, Settled};
 use crate::log::TakeoverError;
 use crate::publish::{PublishError, Published};
 
@@ -123,6 +123,34 @@ pub fn adopt(
     heads: &HeadWriters,
     max_buffer_bytes: usize,
 ) -> Result<Adopted, AdoptError> {
+    adopt_from(
+        shard,
+        won,
+        predecessors,
+        LogClass::S3,
+        engine,
+        heads,
+        max_buffer_bytes,
+    )
+}
+
+/// As [`adopt`], replaying the writers' `class` logs. A quorum log is
+/// first read again from its register, as its writer may have opened an
+/// epoch since an earlier take of the batch read it
+/// (docs/specs/ebs-quorum-takeover D3).
+///
+/// # Errors
+///
+/// As [`adopt`].
+pub fn adopt_from(
+    shard: &ShardKey,
+    won: &ShardHead,
+    predecessors: &Predecessors,
+    class: LogClass,
+    engine: &mut dyn Engine,
+    heads: &HeadWriters,
+    max_buffer_bytes: usize,
+) -> Result<Adopted, AdoptError> {
     let through = engine.committed_through();
     let mut replayed = 0u64;
     let growth = max_buffer_bytes.max(1);
@@ -133,9 +161,12 @@ pub fn adopt(
     // ALLOC: the writers a head names, at most MAX_WRITERS.
     let mut read: Vec<String> = Vec::new();
     for writer in &won.writers {
-        let Some(log) = predecessors.of(writer)? else {
+        let Some(log) = predecessors.of_class(writer, class)? else {
             continue;
         };
+        if class == LogClass::Quorum {
+            log.refresh()?;
+        }
         log.for_each_record_above(shard, through, |record| {
             if record.has_sequence_identity() && record.seq_no() <= through {
                 return Ok(());
