@@ -23,6 +23,7 @@
 use std::borrow::Cow;
 
 use crate::error::{FormatError, corrupt, len64};
+use crate::field_blooms::FieldBlooms;
 use crate::field_bounds::FieldBounds;
 use crate::json::{Reader, Token};
 use crate::json_write::{push_string, push_u64};
@@ -180,6 +181,10 @@ pub fn encode_with_docs(
         out.extend_from_slice(b",\"field_bounds\":");
         bounds.write_json(&mut out);
     }
+    if let Some(blooms) = digest.map(PruningDigest::blooms).filter(|b| !b.is_empty()) {
+        out.extend_from_slice(b",\"field_blooms\":");
+        blooms.write_json(&mut out);
+    }
     if let Some(docs) = docs {
         out.extend_from_slice(b",\"docs\":");
         push_u64(&mut out, docs);
@@ -255,6 +260,7 @@ impl<'a> CommitManifest<'a> {
                     | "lengths"
                     | "digest"
                     | "field_bounds"
+                    | "field_blooms"
                     | "docs"
                     | "term"
                     | "wal_ordinal"
@@ -269,12 +275,11 @@ impl<'a> CommitManifest<'a> {
                     return Err(json.error("digest must be an object"));
                 }
                 let numeric = PruningDigest::read(&mut json)?;
+                let earlier: PruningDigest = digest.unwrap_or_default();
                 digest = Some(
-                    numeric.with_bounds(
-                        digest
-                            .map(|d: PruningDigest| d.bounds().clone())
-                            .unwrap_or_default(),
-                    ),
+                    numeric
+                        .with_bounds(earlier.bounds().clone())
+                        .with_blooms(earlier.blooms().clone()),
                 );
                 continue;
             }
@@ -284,6 +289,15 @@ impl<'a> CommitManifest<'a> {
                 }
                 let bounds = FieldBounds::read(&mut json)?;
                 digest = Some(digest.unwrap_or_default().with_bounds(bounds));
+                continue;
+            }
+            if field == "field_blooms" {
+                if !json.next_is_object() {
+                    json.skip_value()?;
+                    continue;
+                }
+                let blooms = FieldBlooms::read(&mut json)?;
+                digest = Some(digest.unwrap_or_default().with_blooms(blooms));
                 continue;
             }
             let token = json.expect_token()?;

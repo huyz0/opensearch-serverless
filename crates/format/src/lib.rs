@@ -46,6 +46,7 @@ mod descriptor;
 mod directory;
 mod doc_set;
 mod error;
+mod field_blooms;
 mod field_bounds;
 mod index_record;
 mod json;
@@ -122,6 +123,7 @@ pub use doc_set::{
     doc_set_marker_key,
 };
 pub use error::FormatError;
+pub use field_blooms::{FieldBloom, FieldBlooms, MAX_BLOOM_TERMS, MAX_BLOOMS_BYTES, TermBloom};
 pub use field_bounds::{
     FieldBounds, KeywordBound, MAX_ABSENT_FIELDS, MAX_BOUND_BYTES, MAX_FIELD_BOUNDS_BYTES,
 };

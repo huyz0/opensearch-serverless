@@ -174,7 +174,11 @@ impl WriterRole {
                 .committer
                 .last_position(held.key())
                 .map(|at| (held.key().clone(), at));
-            let (snapshot, term, digest, docs) = held.snapshot()?;
+            let (snapshot, term, digest, docs) = held.snapshot(
+                publishing
+                    .bloom_max_terms
+                    .load(std::sync::atomic::Ordering::Relaxed),
+            )?;
             (
                 snapshot,
                 term,

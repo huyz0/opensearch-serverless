@@ -70,6 +70,9 @@ pub(super) fn wire(
     // The acknowledged mark the overlay reads moves with the pipeline.
     let depth = usize::try_from(config.write_pipeline_depth).unwrap_or(1);
     assembled.role.set_pipeline_depth(depth);
+    assembled
+        .role
+        .set_bloom_max_terms(usize::try_from(config.prune_bloom_max_terms).unwrap_or(0));
     install_warm(assembled, config, slots, auth, membership)?;
     join_warm(assembled, config, (client, auth), membership, readiness);
     let heads = oss_cluster::heads::ShardHeadStore::new(

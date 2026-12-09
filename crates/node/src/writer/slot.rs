@@ -253,6 +253,7 @@ impl ShardSlot {
     /// can go on without this slot.
     pub(super) fn snapshot(
         &mut self,
+        bloom_max_terms: usize,
     ) -> Result<
         (
             Snapshot,
@@ -269,7 +270,7 @@ impl ShardSlot {
             Ok((
                 Snapshot::of(dir, &files)?,
                 term,
-                shard.pruning_digest(),
+                shard.pruning_digest_with_blooms(bloom_max_terms),
                 shard.live_docs(),
             ))
         })

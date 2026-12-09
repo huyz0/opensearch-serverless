@@ -380,6 +380,10 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             oss_writer::log::settings::MAX_PUTS_PER_SECOND.setting(),
         ),
         (
+            "OSS_PRUNE_BLOOM_MAX_TERMS",
+            crate::settings::prune_blooms::BLOOM_MAX_TERMS.setting(),
+        ),
+        (
             "OSS_WRITE_PIPELINE_DEPTH",
             crate::settings::write_pipeline::PIPELINE_DEPTH.setting(),
         ),

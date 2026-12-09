@@ -9,7 +9,10 @@
 //! every document of the commit, deleted ones too, so it is never narrower.
 
 use lucene_search::reader::LeafReader;
-use oss_format::{DigestBound, DigestField, DigestType, FieldBounds, KeywordBound, PruningDigest};
+use oss_format::{
+    DigestBound, DigestField, DigestType, FieldBloom, FieldBlooms, FieldBounds, KeywordBound,
+    PruningDigest, TermBloom,
+};
 
 use super::Shard;
 use crate::mapping::Mapping;
@@ -24,8 +27,16 @@ impl Shard<'_> {
     /// pruned.
     #[must_use]
     pub fn pruning_digest(&self) -> Option<PruningDigest> {
+        self.pruning_digest_with_blooms(0)
+    }
+
+    /// [`Shard::pruning_digest`] with a term filter for each keyword or text
+    /// field of at most `bloom_max_terms` distinct terms in the commit; 0
+    /// writes none.
+    #[must_use]
+    pub fn pruning_digest_with_blooms(&self, bloom_max_terms: usize) -> Option<PruningDigest> {
         let reader = self.reader.as_ref()?;
-        digest_of(&self.mapping, reader.segment_readers()).ok()
+        digest_of(&self.mapping, reader.segment_readers(), bloom_max_terms).ok()
     }
 }
 
@@ -64,6 +75,7 @@ fn wanted(mapping: &Mapping) -> Vec<(String, Wanted)> {
 pub(crate) fn digest_of(
     mapping: &Mapping,
     segments: &[lucene_search::directory_reader::SegmentReader],
+    bloom_max_terms: usize,
 ) -> Result<PruningDigest, String> {
     let wanted = wanted(mapping);
     // ALLOC: one entry a digested field with points, at most the mapping's field limit.
@@ -110,7 +122,84 @@ pub(crate) fn digest_of(
     // Bounds the metadata cannot give are left out, never guessed: a failed
     // read gives no `absent` claim either.
     let bounds = bounds_of(mapping, segments).unwrap_or_default();
-    Ok(PruningDigest::new(found).with_bounds(bounds))
+    // Filters are an extra: a read that fails writes none, never a guess.
+    let blooms = blooms_of(mapping, segments, bloom_max_terms).unwrap_or_default();
+    Ok(PruningDigest::new(found)
+        .with_bounds(bounds)
+        .with_blooms(blooms))
+}
+
+/// The most term bytes one field may hold in memory while its filter is built.
+const MAX_BLOOM_TERM_BYTES: usize = 64 << 10;
+
+/// A filter of each keyword or text field of `mapping` whose distinct terms
+/// over `segments` number at most `max_terms`. The sum of the segments' term
+/// counts, read from metadata, bounds the distinct count first, so a field
+/// over the cap is never enumerated; a count that is unknown skips the field.
+/// Terms of deleted documents stay in until a merge drops them, so a filter
+/// only ever widens.
+fn blooms_of(
+    mapping: &Mapping,
+    segments: &[lucene_search::directory_reader::SegmentReader],
+    max_terms: usize,
+) -> Result<FieldBlooms, String> {
+    if max_terms == 0 {
+        return Ok(FieldBlooms::default());
+    }
+    let max_terms = max_terms.min(oss_format::MAX_BLOOM_TERMS);
+    // ALLOC: one filter a capped keyword or text field, at most the mapping's field limit.
+    let mut out = Vec::new();
+    for (name, leaf) in mapping.leaves() {
+        if !matches!(leaf.ty().name(), "keyword" | "text") {
+            continue;
+        }
+        let mut total = 0usize;
+        let mut readable = true;
+        // ALLOC: one handle a segment holding the field.
+        let mut held = Vec::new();
+        for segment in segments {
+            // ALLOC: error path; one message.
+            let Some(terms) = segment.terms(&name).map_err(|e| e.to_string())? else {
+                continue;
+            };
+            match usize::try_from(terms.size()) {
+                Ok(n) => total = total.saturating_add(n),
+                Err(_) => readable = false,
+            }
+            held.push(terms);
+            if !readable || total > max_terms {
+                break;
+            }
+        }
+        if !readable || total == 0 || total > max_terms {
+            continue;
+        }
+        // ALLOC: at most max_terms distinct terms, at most MAX_BLOOM_TERMS.
+        let mut distinct: std::collections::BTreeSet<Vec<u8>> = std::collections::BTreeSet::new();
+        let mut spent = 0usize;
+        for terms in &held {
+            // ALLOC: error path; one message.
+            let mut it = terms.iterator().map_err(|e| e.to_string())?;
+            // ALLOC: error path; one message.
+            while let Some(term) = it.next().map_err(|e| e.to_string())? {
+                spent = spent.saturating_add(term.len());
+                if spent > MAX_BLOOM_TERM_BYTES {
+                    break;
+                }
+                // ALLOC: one term, bounded by MAX_BLOOM_TERM_BYTES in all.
+                distinct.insert(term.to_vec());
+            }
+        }
+        if spent > MAX_BLOOM_TERM_BYTES || distinct.is_empty() || distinct.len() > max_terms {
+            continue;
+        }
+        out.push(FieldBloom {
+            name,
+            terms: u32::try_from(distinct.len()).unwrap_or(u32::MAX),
+            bloom: TermBloom::build(distinct.len(), distinct.iter().map(Vec::as_slice)),
+        });
+    }
+    Ok(FieldBlooms::new(out))
 }
 
 fn widen(existing: &mut DigestField, more: &DigestField) {

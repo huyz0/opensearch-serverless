@@ -7,6 +7,7 @@ pub(crate) mod index_cache;
 pub(crate) mod lifecycle;
 pub(crate) mod membership;
 pub(crate) mod plugin_bounds;
+pub(crate) mod prune_blooms;
 #[cfg(feature = "coordinator")]
 pub(crate) mod replicas;
 pub(crate) mod search_admission;
@@ -78,6 +79,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         membership::SETTINGS,
         warm::SETTINGS,
         write_pipeline::SETTINGS,
+        prune_blooms::SETTINGS,
         lifecycle::SETTINGS,
         crate::ltr_setting::SETTINGS,
         crate::sql_setting::SETTINGS,

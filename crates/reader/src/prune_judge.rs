@@ -7,7 +7,8 @@
 //! score or boost around one, and a nested boolean of those. A point range
 //! on a digested field whose bounds lie wholly outside the field's bounds,
 //! a term, terms, prefix or term range outside a keyword's bounds, a field
-//! the commit holds nothing of, or a clause that matches nothing, rules the
+//! the commit holds nothing of, a term its field's filter lacks, or a clause
+//! that matches nothing, rules the
 //! query out. Anything else
 //! (a `SHOULD`, a `MUST_NOT`, a field the digest does not name, a query the
 //! lowering refuses) may match, and the shard is searched.
@@ -123,15 +124,25 @@ fn clause_excludes(clause: &Clause, digest: &PruningDigest) -> bool {
 }
 
 /// Whether a term of `field` lies outside what the commit holds of it: the
-/// field is absent, or the term is bytewise outside its keyword bounds.
+/// field is absent, the term is bytewise outside its keyword bounds, or the
+/// field's term filter says the commit has no such term. The lowered term is
+/// already analysed as the index analysed it, so the filter answers for any
+/// analyzer.
 fn term_excludes(digest: &PruningDigest, field: &str, term: &[u8]) -> bool {
     if digest.bounds().is_absent(field) {
         return true;
     }
-    digest
+    if digest
         .bounds()
         .keyword(field)
         .is_some_and(|k| term < k.min.as_bytes() || term > k.max.as_bytes())
+    {
+        return true;
+    }
+    digest
+        .blooms()
+        .field(field)
+        .is_some_and(|f| !f.bloom.may_contain(term))
 }
 
 /// Whether no string starting with `prefix` can lie in the field's bounds

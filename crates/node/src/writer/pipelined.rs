@@ -53,6 +53,14 @@ impl Drop for Abort<'_> {
 }
 
 impl WriterRole {
+    /// Sets the most distinct terms a field may have to get a filter in a
+    /// published commit's pruning digest; 0 writes none.
+    pub fn set_bloom_max_terms(&self, max: usize) {
+        if let Some(publishing) = &self.publishing {
+            publishing.bloom_max_terms.store(max, Ordering::Relaxed);
+        }
+    }
+
     /// The depth of the pipeline a shard's groups share: 1 holds the slot
     /// lock across the log wait, as before.
     pub fn set_pipeline_depth(&self, depth: usize) {

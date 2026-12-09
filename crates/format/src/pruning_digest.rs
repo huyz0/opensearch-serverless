@@ -16,6 +16,7 @@
 //! from it is a field no query is judged on.
 
 use crate::error::{FormatError, corrupt};
+use crate::field_blooms::FieldBlooms;
 use crate::field_bounds::FieldBounds;
 use crate::json::{Reader, Token};
 use crate::json_write::push_string;
@@ -150,6 +151,7 @@ pub struct DigestField {
 pub struct PruningDigest {
     fields: Vec<DigestField>,
     bounds: FieldBounds,
+    blooms: FieldBlooms,
 }
 
 impl PruningDigest {
@@ -165,6 +167,7 @@ impl PruningDigest {
         Self {
             fields,
             bounds: FieldBounds::default(),
+            blooms: FieldBlooms::default(),
         }
     }
 
@@ -173,6 +176,19 @@ impl PruningDigest {
     pub fn with_bounds(mut self, bounds: FieldBounds) -> Self {
         self.bounds = bounds;
         self
+    }
+
+    /// This digest with `blooms`: its low-cardinality fields' term filters.
+    #[must_use]
+    pub fn with_blooms(mut self, blooms: FieldBlooms) -> Self {
+        self.blooms = blooms;
+        self
+    }
+
+    /// The commit's term filters.
+    #[must_use]
+    pub fn blooms(&self) -> &FieldBlooms {
+        &self.blooms
     }
 
     /// The commit's keyword bounds and absent fields.
@@ -199,7 +215,7 @@ impl PruningDigest {
     /// Whether it digests no field and holds no bounds.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.fields.is_empty() && self.bounds.is_empty()
+        self.fields.is_empty() && self.bounds.is_empty() && self.blooms.is_empty()
     }
 
     /// Whether it digests no numeric or date field (the Java's `digest`).
@@ -253,6 +269,8 @@ impl PruningDigest {
         Self {
             fields,
             bounds: self.bounds.union(&other.bounds),
+            // A union of two commits' filters is not kept: no entry is "maybe".
+            blooms: FieldBlooms::default(),
         }
     }
 

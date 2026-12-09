@@ -6,6 +6,7 @@
 //! published when the lazy policy says so, not on every write.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -50,6 +51,9 @@ pub struct Publishing {
     /// published in the order they were taken.
     gates: Gates,
     ages: Mutex<HashMap<Key, PublishAge>>,
+    /// The most distinct terms a field may have to get a filter in a commit's
+    /// pruning digest; 0 writes none.
+    pub(super) bloom_max_terms: AtomicUsize,
     buckets: Option<Arc<BucketWiring>>,
     /// How many times longer a shard's writes may wait, by index uuid.
     stretch: OnceLock<Stretch>,
@@ -104,6 +108,7 @@ impl Publishing {
             gates: Gates::default(),
             // ALLOC: one entry a shard of an index that sets a refresh interval.
             ages: Mutex::new(HashMap::new()),
+            bloom_max_terms: AtomicUsize::new(0),
             buckets: None,
             stretch: OnceLock::new(),
             staging: None,

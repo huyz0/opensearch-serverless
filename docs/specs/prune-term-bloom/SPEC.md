@@ -19,7 +19,7 @@
 - AC-5: size: the register of an index with 6 capped fields is measured before and after; the growth is stated in VERIFIED and never exceeds the 4 KiB total with the bounds; no request is added (`search.prune.ruled_out.requests` and the other prune rows are unchanged, enforced).
 - AC-7: the filter covers the commit only; safety rests on the existing verified-digest and quiet-head rule: a shard whose head names an owner or writer is never skipped by a bloom, a term written after the commit is found, and a segment added between publishes (as by a Java node) puts its terms in the next filter. A term that exists only in a deleted document, a second segment, a multi-field (`f.keyword`) or a `copy_to` target is covered. The ADR 0109 amendment records that a brand-new term inside the keep window is skipped by a bloom as a new keyword outside the bounds is, within `keep_millis`.
 - AC-8: parse hardening: decoded bytes bounded by the budget, `k` in 1..=32, size `2^n-1` with a matching word count, a base64 length that does not match the size, an unknown hash tag: each gives no filter for that field, never an error; with `bloom_max_terms` 0 the manifest is byte-identical to today's; publish CPU of 20 fields over 10 segments is measured and written in VERIFIED.
-- AC-6: the cap is a persisted cluster setting (`serverless.search.prune.bloom_max_terms`, default 256, 0..=4096, 0 turns writing off; registry entry with doc string and bounds and a row in the registry test, dynamic, read by the writer at each publish and passed to `Shard::pruning_digest`), not env, both modes (0 and 256) tested; a cluster with 0 behaves exactly as before this change.
+- AC-6: the cap is a persisted cluster setting (`serverless.search.prune.bloom_max_terms`, default 256, 0..=512, 0 turns writing off; registry entry with doc string and bounds and a row in the registry test, dynamic, read by the writer at each publish and passed to `Shard::pruning_digest`), not env, both modes (0 and 256) tested; a cluster with 0 behaves exactly as before this change.
 
 ## Test plan
 
@@ -40,3 +40,12 @@ Writing is on by default only if AC-8's measured publish CPU and AC-5's register
 ## Risks
 
 A false negative would hide hits: AC-2 plus the "only widens" rule. No new gate is added, so no planted-violation selftest row; AC-2's property test is a test, not a gate.
+
+## Amendments made while building
+
+- The filter's hash is a crate-local FNV-1a with a splitmix finaliser, tagged `fnv1`, k = 8, 16 bits a term rounded up to a power of two (256 terms: 4,096 bits, 512 bytes raw, about 700 as JSON), not `FuzzySet`: `oss-format` has no Lucene dependency, and a golden test pins the exact bytes (checked against an independent Python implementation).
+- `bloom_max_terms` is read at node start (the writer's other knobs are), not at each publish; the writer applies it at each publish.
+- The `should` list with `minimum_should_match >= should.len()` judgement is not built; the common `term`/`terms`/`match and` paths are.
+- A field with a `normalizer` is not special-cased: the mapping refuses `normalizer` today, so no such field can reach the writer.
+- The cap is 512 terms at most: a 512-term filter is 1 KiB raw (about 1.4 KB as JSON); more would never fit the 2 KiB budget. A field also stops enumerating past 64 KiB of term bytes.
+- The knob is registered through `moved()` (the register is its only layer; the placeholder variable is warned about and ignored).

@@ -447,3 +447,51 @@ fn a_keyword_term_inside_the_bounds_costs_no_more_than_with_the_switch_off() {
     assert_eq!(answer(&body), answer(&expected));
     assert_eq!(on_requests, off_requests, "{}", on.store.store().detail());
 }
+
+/// The `field_blooms` fragment of a commit whose `tag` holds only `a`.
+fn blooms_fragment() -> String {
+    let blooms = oss_format::FieldBlooms::new(vec![oss_format::FieldBloom {
+        name: "tag".to_owned(),
+        terms: 1,
+        bloom: oss_format::TermBloom::build(1, [b"a".as_slice()]),
+    }]);
+    let mut json = Vec::new();
+    blooms.write_json(&mut json);
+    format!(
+        r#"{BOUNDS},"field_blooms":{}"#,
+        String::from_utf8(json).expect("utf8")
+    )
+}
+
+fn bloomed(on: bool) -> Node {
+    node_bounded(
+        3,
+        on,
+        |_| QUIET,
+        loaded(Rounds::new(Emulator::new(64 << 20, 1))),
+        Some(&blooms_fragment()),
+    )
+}
+
+/// docs/specs/prune-term-bloom AC-4 and AC-5: a term between a commit's
+/// bounds that its filter lacks skips the shards at the numeric digest's
+/// request cost, with the answer of the switch-off search.
+#[test]
+fn a_term_between_the_bounds_that_the_filter_lacks_skips_shards_at_the_numeric_cost() {
+    const BETWEEN: &str = r#"{"query":{"term":{"tag":"m"}}}"#;
+    let on = bloomed(true);
+    let off = bloomed(false);
+    let (pruned, requests) = on.search(BETWEEN);
+    assert_eq!(
+        shards(&pruned),
+        r#""_shards":{"total":3,"successful":3,"skipped":2,"failed":0}"#
+    );
+    assert_eq!(answer(&pruned), answer(&off.search(BETWEEN).0));
+    budget::check(
+        "search.prune.ruled_out.requests",
+        requests,
+        &on.store.store().detail(),
+    );
+    let (kept, _) = bloomed(true).search(TAG_IN);
+    assert!(shards(&kept).contains(r#""skipped":0"#), "{kept}");
+}

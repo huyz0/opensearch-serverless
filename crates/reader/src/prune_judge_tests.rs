@@ -328,3 +328,73 @@ fn no_bounds_judge_nothing_new() {
     assert!(!judged(&q(r#"{"term":{"tag":"apple"}}"#)));
     assert!(!judged(&q(r#"{"exists":{"field":"legacy"}}"#)));
 }
+
+fn blooming(field: &str, terms: &[&str]) -> oss_format::FieldBloom {
+    oss_format::FieldBloom {
+        name: field.to_owned(),
+        terms: u32::try_from(terms.len()).expect("small"),
+        bloom: oss_format::TermBloom::build(terms.len(), terms.iter().map(|t| t.as_bytes())),
+    }
+}
+
+fn judged_with_blooms(body: &str) -> bool {
+    let mapping = Mapping::from_json(MAPPING).expect("mapping");
+    let analyzer = Analyzer::standard(None);
+    let source = parse_chunks([body.as_bytes()]).expect("parses");
+    let digest = PruningDigest::default()
+        .with_bounds(oss_format::FieldBounds::new(
+            vec![oss_format::KeywordBound {
+                name: "tag".into(),
+                min: "a".into(),
+                max: "z".into(),
+            }],
+            Vec::new(),
+        ))
+        .with_blooms(oss_format::FieldBlooms::new(vec![
+            blooming("tag", &["east", "west"]),
+            blooming("title", &["red", "fox"]),
+        ]));
+    excludes(source.query.as_ref(), &mapping, &analyzer, None, &digest)
+}
+
+#[test]
+fn a_term_between_the_bounds_but_not_in_the_filter_excludes() {
+    assert!(judged_with_blooms(r#"{"query":{"term":{"tag":"north"}}}"#));
+    assert!(!judged_with_blooms(r#"{"query":{"term":{"tag":"east"}}}"#));
+    assert!(judged_with_blooms(
+        r#"{"query":{"terms":{"tag":["n","s"]}}}"#
+    ));
+    assert!(!judged_with_blooms(
+        r#"{"query":{"terms":{"tag":["n","west"]}}}"#
+    ));
+    // A field with no filter is never excluded by one.
+    assert!(!judged_with_blooms(r#"{"query":{"term":{"legacy":"m"}}}"#));
+}
+
+#[test]
+fn an_and_match_on_a_text_field_excludes_on_one_missing_analysed_term() {
+    let and = |text: &str| {
+        format!(r#"{{"query":{{"match":{{"title":{{"query":"{text}","operator":"and"}}}}}}}}"#)
+    };
+    assert!(judged_with_blooms(&and("Red Cat")));
+    assert!(!judged_with_blooms(&and("Red Fox")));
+    // An or match may match on its other term.
+    assert!(!judged_with_blooms(
+        r#"{"query":{"match":{"title":"Red Cat"}}}"#
+    ));
+}
+
+#[test]
+fn should_and_must_not_never_exclude_on_a_filter() {
+    let gone = r#"{"term":{"tag":"north"}}"#;
+    assert!(!judged_with_blooms(&format!(
+        r#"{{"query":{{"bool":{{"should":[{gone}]}}}}}}"#
+    )));
+    assert!(!judged_with_blooms(&format!(
+        r#"{{"query":{{"bool":{{"must_not":[{gone}]}}}}}}"#
+    )));
+    assert!(!judged_with_blooms(r#"{"query":{"prefix":{"tag":"nor"}}}"#));
+    assert!(!judged_with_blooms(
+        r#"{"query":{"wildcard":{"tag":"no*"}}}"#
+    ));
+}

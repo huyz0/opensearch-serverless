@@ -104,6 +104,7 @@ fn the_warm_write_and_merge_knobs_come_from_the_register_and_their_variables_are
         ("serverless.warm.on_join", "true"),
         ("serverless.warm.width", "3"),
         ("serverless.write.pipeline_depth", "5"),
+        ("serverless.search.prune.bloom_max_terms", "64"),
         ("serverless.write.backpressure.max_in_flight", "64"),
         ("serverless.writer.merge.enabled", "true"),
         ("serverless.writer.merge.segments_per_tier", "4"),
@@ -112,6 +113,7 @@ fn the_warm_write_and_merge_knobs_come_from_the_register_and_their_variables_are
     let warm = c.page_cache.expect("tier").warm.expect("warm on");
     assert_eq!(warm.width, 3, "the register's 3, not the environment's 9");
     assert_eq!(c.write_pipeline_depth, 5);
+    assert_eq!(c.prune_bloom_max_terms, 64);
     assert_eq!(c.write_limit.max_in_flight, 64);
     assert!(
         c.merge.enabled,
@@ -124,6 +126,7 @@ fn the_warm_write_and_merge_knobs_come_from_the_register_and_their_variables_are
         "warm defaults off"
     );
     assert_eq!(none.write_pipeline_depth, 8);
+    assert_eq!(none.prune_bloom_max_terms, 256);
     assert_eq!(none.write_limit.max_in_flight, 1024);
     assert!(none.merge.enabled, "merging defaults on");
     let warned = warnings(&env(&pairs), &held);
