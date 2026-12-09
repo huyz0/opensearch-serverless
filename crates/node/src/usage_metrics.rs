@@ -13,6 +13,8 @@ use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 
 use crate::usage_route::UsageService;
 
+#[path = "process_metrics.rs"]
+mod process_metrics;
 #[path = "request_stats.rs"]
 pub(crate) mod request_stats;
 
@@ -231,6 +233,8 @@ impl UsageService {
                 writeln!(out, "oss_search_queue_{name} {value}")?;
             }
         }
+        let uptime = u64::try_from((self.clock)().saturating_sub(self.started_millis)).unwrap_or(0);
+        process_metrics::render(out, &self.sampler.sample(), uptime)?;
         self.requests.render(out)
     }
 

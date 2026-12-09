@@ -32,12 +32,13 @@ const KINDS: [(S3Op, &str); 7] = [
 pub struct UsageService {
     pub(crate) ledger: Arc<Ledger>,
     node_id: String,
-    started_millis: i64,
-    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    pub(crate) started_millis: i64,
+    pub(crate) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     tenants: Option<Arc<TenantLevels>>,
     pub(crate) slots: Option<Arc<crate::search_slots::SearchSlots>>,
     pub(crate) queue: Option<Arc<crate::search_queue::QueueAdmission>>,
     pub(crate) budget: Option<oss_mem::MemoryBudget>,
+    pub(crate) sampler: crate::proc_stats::Sampler,
     pub(crate) requests: Arc<crate::usage_metrics::request_stats::RequestStats>,
     #[cfg(target_os = "linux")]
     resident_pages: bool,
@@ -60,6 +61,7 @@ impl UsageService {
             slots: None,
             queue: None,
             budget: None,
+            sampler: crate::proc_stats::Sampler::default(),
             requests: Arc::default(),
             #[cfg(target_os = "linux")]
             resident_pages: false,
