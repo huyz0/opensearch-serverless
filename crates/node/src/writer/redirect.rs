@@ -101,7 +101,19 @@ impl WriterRole {
         shard: u32,
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
-        let started = std::time::Instant::now();
+        self.forward_from(std::time::Instant::now(), node, index, shard, group)
+    }
+
+    /// [`Self::forward`] with the hold window counted from `started`, the
+    /// start of the bulk, so groups sent in later waves share its one window.
+    pub(crate) fn forward_from(
+        &self,
+        started: std::time::Instant,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+        group: &[Planned<'_>],
+    ) -> Vec<ItemResult> {
         let mut results = self.forward_once(node, index, shard, group);
         let window = self.hold.window();
         if window.is_zero() || !results.first().is_some_and(reached_no_one) {
@@ -124,7 +136,10 @@ impl WriterRole {
             if left.is_zero() {
                 break;
             }
-            std::thread::sleep(super::hold::pause(attempt).min(left));
+            self.hold.sleep(super::hold::pause(attempt).min(left));
+            if self.hold.stopped() {
+                break;
+            }
             attempt = attempt.saturating_add(1);
             results = match self.routes.owner(index, shard) {
                 Owner::Node(next) => {

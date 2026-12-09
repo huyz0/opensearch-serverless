@@ -87,6 +87,7 @@ impl Target for RoleTarget<'_> {
     /// the jobs.
     fn dispatch(&mut self, jobs: &[GroupJob<'_>]) -> Vec<Vec<ItemResult>> {
         let role = self.role;
+        let started = std::time::Instant::now();
         // Only a local group takes the limiter's room; a forwarded one is
         // admitted on the node that owns it.
         let forwarded = jobs
@@ -108,7 +109,9 @@ impl Target for RoleTarget<'_> {
                     let _pass = gate.enter();
                     role.apply_entered(job.index, job.shard, job.group)
                 }
-                Owner::Node(node) => role.forward(node, job.index, job.shard, job.group),
+                Owner::Node(node) => {
+                    role.forward_from(started, node, job.index, job.shard, job.group)
+                }
             },
         )
     }
