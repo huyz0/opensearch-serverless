@@ -8,6 +8,9 @@ use super::by_query_rig::{QUERY, call, gone, put, rig, source_of};
 use crate::support;
 use oss_coordinator::docs::by_query::Hit;
 
+#[path = "by_query_route/uri_query.rs"]
+mod uri_query;
+
 #[test]
 fn the_matching_documents_are_deleted_and_counted() {
     let r = rig();
