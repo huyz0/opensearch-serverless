@@ -35,7 +35,13 @@ None added. A pause reads no store. The one place a placement reads the store is
 
 - AC-11: healthy shards unaffected (`writes_to_healthy_shards_are_not_slowed_by_a_held_dead_owner`, `#[ignore]`, emulator, provisional): 4 clients writing to single-shard indices a survivor owns, beside a client whose shard owner was killed, hold 30 s. Healthy writes: 0 failures in both runs, p99 122 ms off and 126 ms on (744 and 732 writes). One run each.
 
+## Decision on the default (2026-12-09, two independent reviews, both agree)
+
+Keep 10 s. Do not move to 30 s: it sits on common client and proxy timeouts (30 s Java client, 30 s REST `request_timeout`), the hold does not stop when the client has gone (a client retry plus the abandoned group duplicates auto-id writes), a re-send begun at the window's edge may run `FORWARD_TIMEOUT` (30 s) past it so 30 s means about 60 s worst case, and the cap of 32 groups frees slots three times slower. Both reviewers see about 20 s as the likely right value once these land: (1) stop holding when the client is gone or its time budget is spent; (2) clamp each re-send to the rest of the window; (3) a fault run at the production lease timing with concurrent clients and bulks over many shards, at 10, 20 and 30 s; (4) the cap counts bulks, or a bulk is all-or-nothing, and the ratio of cap to REST workers is stated. A dead host (timeout) is never held, so the hold helps only the crash and revoked-lease cases.
+
 ## Open
+
+- The four items above, before the default moves.
 
 - The fault run: error window and recovery time after a killed node, before and after.
 - Whether `Busy` (no socket came free: nothing was sent) belongs in the set too.
