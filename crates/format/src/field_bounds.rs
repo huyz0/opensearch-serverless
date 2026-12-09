@@ -87,6 +87,7 @@ impl FieldBounds {
         Self {
             keywords,
             absent,
+            // ALLOC: empty until `with_geo`.
             geo: Vec::new(),
         }
     }

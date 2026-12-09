@@ -56,9 +56,7 @@ fn the_box_spans_every_segment_and_a_delete_inside_a_segment_never_narrows_it() 
             lon: (lon_lo, lon_hi)
         }
     );
-    for none in ["unused"] {
-        assert!(digest.bounds().geo_bound(none).is_none(), "{none}");
-    }
+    assert!(digest.bounds().geo_bound("unused").is_none());
     s.delete("2", &Expect::default()).unwrap();
     s.refresh().unwrap();
     let after = s.pruning_digest().expect("a digest");

@@ -108,3 +108,25 @@ fn eight_geo_fields_stay_inside_the_budget_and_more_are_dropped_whole() {
     let long = FieldBounds::default().with_geo(vec![geo(&"n".repeat(2000), (0, 1), (0, 1))]);
     assert!(long.geo().is_empty());
 }
+
+#[test]
+fn eight_geo_fields_with_twelve_byte_names_add_a_measured_number_of_bytes() {
+    let plain =
+        PruningDigest::default().with_bounds(FieldBounds::new(vec![], vec!["a".to_owned()]));
+    let geo: Vec<GeoBound> = (0..8)
+        .map(|i| {
+            geo(
+                &format!("location_{i:03}"),
+                (-1_000_000_000, 1_000_000_000),
+                (-2_000_000_000, 2_000_000_000),
+            )
+        })
+        .collect();
+    let with = PruningDigest::default()
+        .with_bounds(FieldBounds::new(vec![], vec!["a".to_owned()]).with_geo(geo));
+    let grown = encode(&with).len() - encode(&plain).len();
+    assert_eq!(grown, MEASURED, "grew by {grown} bytes");
+    assert!(grown <= MAX_GEO_BYTES);
+}
+
+const MEASURED: usize = 512;

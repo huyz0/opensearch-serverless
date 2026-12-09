@@ -47,8 +47,10 @@ pub(super) fn geo_bounds(
             range: None,
             spoiled: false,
         })
+        // ALLOC: one entry a geo_point leaf, at most the mapping's field limit.
         .collect();
     for segment in segments {
+        // ALLOC: error path; one message.
         let points = segment.points_reader().map_err(|e| e.to_string())?;
         for info in &segment.field_infos().fields {
             let Ok(at) = folding.binary_search_by(|f| f.name.as_str().cmp(&info.name)) else {

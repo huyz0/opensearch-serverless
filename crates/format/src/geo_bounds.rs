@@ -98,6 +98,7 @@ pub(crate) fn write(out: &mut Vec<u8>, bounds: &[GeoBound]) {
         }
         push_string(out, &b.name);
         let (lat, lon) = (b.range.lat, b.range.lon);
+        // ALLOC: one short text an entry, at publish.
         out.extend_from_slice(format!(":[{},{},{},{}]", lat.0, lat.1, lon.0, lon.1).as_bytes());
     }
     out.push(b'}');
