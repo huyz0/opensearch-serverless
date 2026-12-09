@@ -286,6 +286,7 @@ pub mod remote_roots;
 pub mod reports_route;
 pub mod reports_setting;
 #[cfg(all(feature = "reader", feature = "writer"))]
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod resolve_route;
 #[cfg(feature = "writer")]
 pub mod restore_background;
@@ -432,7 +433,6 @@ pub mod update_decide;
 pub mod update_route;
 #[cfg(all(feature = "extensions", feature = "reader", feature = "writer"))]
 mod usage_extensions;
-#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod usage_metrics;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod usage_route;

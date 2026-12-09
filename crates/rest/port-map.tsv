@@ -54,3 +54,4 @@ src/token_param.rs	new		the JWT URL parameter taken out of the query before rout
 src/preface_tests.rs	new		tests for preface.rs
 src/conn_reply.rs	new		the refusals, timeout and header-token helpers the connection loop shares
 tests/preface.rs	new		the preface through a running server: parking, a late or forged preface, the time bound
+tests/observer.rs	new		the request observer through a running server: route, status of an answer and of a refusal, handler time
