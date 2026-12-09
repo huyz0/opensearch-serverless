@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use super::{
     FENCE_MAGIC, MIN_INDEX_BYTES, MIN_NAME_BYTES, NodeLogEntry, NodeLogFence, NodeLogHeader,
-    OrdinalRange, PREFIX_BYTES, RECORDS_MAGIC, RUN_BYTES, SLICE_BYTES, ShardKey, Slice, VERSION,
-    WHAT,
+    OrdinalRange, PREFIX_BYTES, QUORUM_VERSION, RECORDS_MAGIC, RUN_BYTES, SLICE_BYTES, ShardKey,
+    Slice, VERSION, WHAT,
 };
 use crate::error::{FormatError, corrupt, len64};
 use crate::mutf8;
@@ -53,6 +53,26 @@ pub fn header_end(leading: &[u8]) -> Result<Option<usize>, FormatError> {
 /// modified UTF-8, a name position out of range, or a rule in the module
 /// documentation broken.
 pub fn decode(leading: &[u8]) -> Result<NodeLogEntry<'_>, FormatError> {
+    decode_as(leading, VERSION)
+}
+
+/// Decodes a quorum log entry: version [`QUORUM_VERSION`] records only,
+/// whose header has no running index (the returned index is empty). A
+/// fence or an S3 log blob is refused.
+///
+/// # Errors
+///
+/// As [`decode`]; [`FormatError::Unsupported`] for any other version
+/// (a fence is written at version 2 only, so it is refused there);
+/// [`FormatError::Corrupt`] for a version-3 fence, which no writer makes.
+pub fn decode_quorum(leading: &[u8]) -> Result<NodeLogHeader<'_>, FormatError> {
+    match decode_as(leading, QUORUM_VERSION)? {
+        NodeLogEntry::Records(header) => Ok(header),
+        NodeLogEntry::Fence(_) => Err(corrupt(WHAT, "a fence in a quorum log")),
+    }
+}
+
+fn decode_as(leading: &[u8], wanted: u8) -> Result<NodeLogEntry<'_>, FormatError> {
     let mut at = Cursor {
         bytes: leading,
         at: 0,
@@ -64,7 +84,7 @@ pub fn decode(leading: &[u8]) -> Result<NodeLogEntry<'_>, FormatError> {
             have: len64(leading.len()),
         });
     };
-    if version != VERSION {
+    if version != wanted {
         return Err(FormatError::Unsupported {
             what: WHAT,
             version: version.into(),
@@ -143,7 +163,11 @@ pub fn decode(leading: &[u8]) -> Result<NodeLogEntry<'_>, FormatError> {
             max_seq_no,
         });
     }
-    let index_count = at.count(MIN_INDEX_BYTES)?;
+    let index_count = if wanted == VERSION {
+        at.count(MIN_INDEX_BYTES)?
+    } else {
+        0
+    };
     // ALLOC: one entry a shard indexed, at most header length / MIN_INDEX_BYTES (checked by count).
     let mut index: Vec<(ShardKey, Vec<OrdinalRange>)> = Vec::with_capacity(index_count);
     // ALLOC: one entry a shard indexed, as above.

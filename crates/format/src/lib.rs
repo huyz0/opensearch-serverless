@@ -249,8 +249,9 @@ pub mod node_pack_format {
 /// encoders and decoder.
 pub mod node_log_format {
     pub use crate::node_log::{
-        FENCE_MAGIC, MAX_HEADER_BYTES, MAX_SLICE_BYTES, PREFIX_BYTES, RECORDS_MAGIC, VERSION,
-        decode, encode, encode_fence, header_end,
+        FENCE_MAGIC, MAX_HEADER_BYTES, MAX_SLICE_BYTES, PREFIX_BYTES, QUORUM_VERSION,
+        RECORDS_MAGIC, VERSION, decode, decode_quorum, encode, encode_fence, encode_quorum,
+        header_end,
     };
 }
 

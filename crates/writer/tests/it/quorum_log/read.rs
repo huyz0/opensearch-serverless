@@ -107,9 +107,8 @@ fn reads_go_to_the_next_replica_and_seal_one_not_yet_sealed() {
         r.rig.link.calls[1].load(Relaxed).saturating_sub(reads) >= 2,
         "refused, then read"
     );
-    // Every replica gone after a fresh reader fenced (keeping only entry
-    // 2, the last header): entry 1, which the index names for shard 2,
-    // fails, never skipped.
+    // Every replica gone after a fresh reader fenced: entry 1, which the
+    // index names for shard 2, fails, never skipped.
     r.rig.link.set("w", Mode::Down);
     r.rig.link.set(&b, Mode::Up);
     r.rig.link.set(&c, Mode::Up);
@@ -144,16 +143,18 @@ fn a_fixed_log_takes_a_pinned_number_of_reads() {
                 .map_or(0, |(_, b)| b.len() as u64)
         })
         .sum();
-    // Entry 2 twice: once alone as the last header, once with 0 and 1.
+    // Entry 2 alone as the last header; then 0 to 2 for the fence's scan,
+    // which keeps nothing once it ends, and again for the take.
     let last = held_from(&r.rig, &peers_of(&r.rig, 1)[1], 1, 2, 2)[0]
         .1
         .len() as u64;
-    assert_eq!(reads.bytes, bytes.saturating_add(last));
+    assert_eq!(reads.bytes, bytes.saturating_mul(2).saturating_add(last));
     let reads = reads.calls;
     // The last header: one read failing at the dead writer, one served by
     // a peer, which is asked first from then on; then entries 0 to 2 in
-    // one read, kept for the second shard.
-    assert_eq!(reads, 3);
+    // one read for the scan, and in one more for the first take, kept for
+    // the second.
+    assert_eq!(reads, 4);
 }
 
 #[test]
@@ -262,7 +263,9 @@ fn an_entry_naming_another_slot_fails_the_read() {
         }
     }));
     let fresh = successor(&r);
-    fresh.fence_all().unwrap();
+    // The fence reads every entry of the span to derive the index, so it
+    // fails first.
+    assert!(matches!(fresh.fence_all(), Err(TakeoverError::Quorum(_))));
     assert!(matches!(ids(&fresh, 2), Err(TakeoverError::Quorum(_))));
 }
 

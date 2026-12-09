@@ -9,6 +9,7 @@ mod close;
 mod committer;
 mod faults;
 mod forget;
+mod index;
 mod measure;
 mod opens;
 mod own;

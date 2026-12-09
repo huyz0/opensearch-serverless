@@ -5,7 +5,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
 use oss_format::ShardBatch;
-use oss_format::node_log_format::encode;
+use oss_format::node_log_format::{encode, encode_quorum};
 
 use super::backend::Backend;
 use super::outcome::{Outcome, settle, track};
@@ -85,18 +85,25 @@ impl NodeLogCommitter {
         if batches.is_empty() {
             return;
         }
+        let quorum = self.backend.is_quorum();
         let state = {
             let mut inner = self.lock();
             match inner.epochs.get(&epoch) {
                 Some(state) => Some((
                     state.next,
                     state.trim_point(),
-                    // ALLOC: the epoch's index, one entry a shard with unpublished records.
-                    state
-                        .unpublished
-                        .iter()
-                        .map(|(k, runs)| (k.clone(), runs.clone()))
-                        .collect::<Vec<_>>(),
+                    // A quorum entry carries no running index.
+                    if quorum {
+                        // ALLOC: none: an empty vector.
+                        Vec::new()
+                    } else {
+                        // ALLOC: the epoch's index, one entry a shard with unpublished records.
+                        state
+                            .unpublished
+                            .iter()
+                            .map(|(k, runs)| (k.clone(), runs.clone()))
+                            .collect::<Vec<_>>()
+                    },
                 )),
                 None => {
                     // The epoch's state is gone (nothing in the committer
@@ -112,14 +119,18 @@ impl NodeLogCommitter {
             window.fail_all(&CommitError::Lost);
             return;
         };
-        let encoded = match encode(
-            self.store.node_id(),
-            epoch,
-            ordinal,
-            trim_point,
-            &batches,
-            &prior,
-        ) {
+        let encoded = match if quorum {
+            encode_quorum(self.store.node_id(), epoch, ordinal, trim_point, &batches)
+        } else {
+            encode(
+                self.store.node_id(),
+                epoch,
+                ordinal,
+                trim_point,
+                &batches,
+                &prior,
+            )
+        } {
             Ok(encoded) => encoded,
             Err(e) => {
                 // Nothing was written, so the epoch is still good.

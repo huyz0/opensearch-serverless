@@ -9,7 +9,7 @@
 //! | bytes | field |
 //! |---|---|
 //! | 4 | magic `0x4E4C4752` (`NLGR`) for records, `0x4E4C4746` (`NLGF`) for a fence, big-endian |
-//! | 1 | version: 2 |
+//! | 1 | version: 2 (3 for a quorum log entry, which has no running index) |
 //! | 4 | header length, big-endian signed (records only) |
 //! | header | node id, epoch (i64), ordinal (i64), trim point (i64); index names (i32 count, then uuid and name each); slices (i32 count, then per slice: name position (i32), shard (i32), term (i64), offset (i64), length (i32), records (i32), max seq no (i64)); running index (i32 count, then per shard: name position, shard, run count (i32), then from and to (i64 each) per run) |
 //! | body | one slice per shard, its records one a line ([`WalRecord`]) |
@@ -43,8 +43,8 @@ use crate::wal_record::{EncodedWalRecord, WalRecord};
 mod decode;
 mod encode;
 
-pub use decode::{decode, header_end};
-pub use encode::{encode, encode_fence};
+pub use decode::{decode, decode_quorum, header_end};
+pub use encode::{encode, encode_fence, encode_quorum};
 
 pub(super) const WHAT: &str = "node-log blob";
 
@@ -52,8 +52,12 @@ pub(super) const WHAT: &str = "node-log blob";
 pub const RECORDS_MAGIC: u32 = 0x4E4C_4752;
 /// Starts every fence.
 pub const FENCE_MAGIC: u32 = 0x4E4C_4746;
-/// The format written, and the only one read.
+/// The format of the S3 log, written and read as the Java does.
 pub const VERSION: u8 = 2;
+/// The format of a quorum log entry: [`VERSION`]'s layout with no running
+/// index. Only the quorum log writes or reads it, and the S3 log's reader
+/// refuses it.
+pub const QUORUM_VERSION: u8 = 3;
 /// Magic, version and header length.
 pub const PREFIX_BYTES: usize = 4 + 1 + 4;
 /// The longest header: the Java's `int` length, the only bound it has.

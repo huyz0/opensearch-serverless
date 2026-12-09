@@ -113,6 +113,9 @@ pub(crate) struct Fenced {
     /// Per epoch, the last header below its end and at or above its trim
     /// point; `None` when it held no records there.
     pub(crate) last_headers: BTreeMap<u64, Option<Arc<NodeLogHeader<'static>>>>,
+    /// The most header bytes read for one epoch's index: its last header
+    /// for the S3 log, every header scanned for a quorum log.
+    pub(crate) scanned: u64,
 }
 
 /// The predecessor's S3 log and how it is fenced.
@@ -358,22 +361,20 @@ impl NodeLogTakeover {
         self.fenced_within(None)
     }
 
-    /// As `fenced`, refusing a last header over `cap` bytes; nothing is
-    /// kept then, so a reader without the cap starts over.
+    /// As `fenced`, refusing an epoch whose index took over `cap` header
+    /// bytes to read (`Fenced::scanned`); nothing is kept then, so a reader
+    /// without the cap starts over.
     pub(crate) fn fenced_within(&self, cap: Option<u64>) -> Result<Arc<Fenced>, TakeoverError> {
         let mut held = self.lock();
         if let Some(fenced) = held.as_ref() {
-            let over = cap.and_then(|cap| {
-                fenced
-                    .last_headers
-                    .values()
-                    .flatten()
-                    .map(|h| h.body_offset)
-                    .find(|len| *len > cap)
-                    .map(|bytes| (bytes, cap))
-            });
-            if let Some((bytes, cap)) = over {
-                return Err(LogError::HeaderTooLarge { bytes, cap }.into());
+            if let Some(cap) = cap
+                && fenced.scanned > cap
+            {
+                return Err(LogError::HeaderTooLarge {
+                    bytes: fenced.scanned,
+                    cap,
+                }
+                .into());
             }
             return Ok(Arc::clone(fenced));
         }
@@ -432,7 +433,17 @@ impl NodeLogTakeover {
             let last = s3.log.last_header_below_within(epoch, end, floor, cap)?;
             last_headers.insert(epoch, last.map(Arc::new));
         }
-        let fenced = Arc::new(Fenced { ends, last_headers });
+        let scanned = last_headers
+            .values()
+            .flatten()
+            .map(|h: &Arc<NodeLogHeader<'static>>| h.body_offset)
+            .max()
+            .unwrap_or(0);
+        let fenced = Arc::new(Fenced {
+            ends,
+            last_headers,
+            scanned,
+        });
         *held = Some(Arc::clone(&fenced));
         Ok(fenced)
     }

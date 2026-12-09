@@ -22,8 +22,14 @@
 //! cache's own bound (it copies bodies out of these entries) plus one
 //! read's buffer (`MAX_READ_BYTES` and one frame).
 //!
-//! The header cap is checked after entry `L` is read whole (at most one
-//! frame), unlike the S3 log, which reads a header-sized prefix first.
+//! A quorum entry carries no running index, so at fence the reader also
+//! reads every entry from `L`'s trim point to `L` and derives each shard's
+//! runs from their slices (`scan`); what that scan kept is released when
+//! the fence ends, so a reader kept between takes keeps no entries.
+//!
+//! The header cap counts every header the scan reads, `L`'s included, each
+//! read whole (at most one frame), unlike the S3 log, which reads a
+//! header-sized prefix of one header first.
 //! Fencing runs under the takeover's fence lock, closing epochs over the
 //! network, as the S3 log's fence writes do.
 
@@ -33,19 +39,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use oss_blob::StateStore;
 use oss_cluster::log_ensemble::{EnsembleRead, Ensembles};
-use oss_format::node_log_format::decode;
-use oss_format::{EnsembleState, NodeLogEntry, NodeLogHeader, Slice};
+use oss_format::EnsembleState;
 use oss_quorum_log::{MAX_READ_BYTES, ReadRange, Refusal};
 
 mod forget;
+mod scan;
 pub use forget::Forgot;
 pub(in crate::log) use forget::Judged;
 
-use super::entries::Entries;
 use super::{Fenced, TakeoverError};
 use crate::log::LogError;
 use crate::log::quorum::{CloseConfig, LogPeer, close_epoch};
-use crate::log::store::owned;
 
 /// The most bytes of whole entries kept at once.
 const MAX_KEPT: usize = 64 << 20;
@@ -63,6 +67,8 @@ pub struct QuorumReads {
     pub bytes: u64,
     /// Epochs this reader closed.
     pub closed: u64,
+    /// Bytes of whole entries kept now.
+    pub kept: u64,
 }
 
 /// One closed epoch holding entries: its last one and its replicas.
@@ -77,6 +83,16 @@ struct Epoch {
 struct Kept {
     entries: BTreeMap<(u64, u64), Arc<[u8]>>,
     bytes: usize,
+}
+
+/// What a replica answered for one entry.
+enum Found {
+    /// The whole entry.
+    Entry(Arc<[u8]>),
+    /// Every entry of the epoch below `below` is published (proven by a
+    /// replica's trim point, or by the epoch being forgotten), or the
+    /// entry is past the epoch's end.
+    Published { below: u64 },
 }
 
 /// Whether an epoch's opener nonce is this process's.
@@ -107,6 +123,8 @@ pub struct QuorumSource {
     calls: AtomicU64,
     bytes: AtomicU64,
     closed: AtomicU64,
+    /// The most runs a derived index may hold.
+    max_runs: usize,
 }
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -147,7 +165,16 @@ impl QuorumSource {
             calls: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
             closed: AtomicU64::new(0),
+            max_runs: scan::MAX_RUNS,
         }
+    }
+
+    /// This reader, its fence failing once an epoch's derived index would
+    /// hold more than `max_runs` runs (default about a million).
+    #[must_use]
+    pub fn with_max_runs(mut self, max_runs: usize) -> Self {
+        self.max_runs = max_runs;
+        self
     }
 
     /// This reader, for this node's own log: epochs `own` answers true for
@@ -180,6 +207,16 @@ impl QuorumSource {
         *locked(&self.kept) = Kept::default();
     }
 
+    /// Drops the entries kept below `ordinal` of `epoch`: a scan going up
+    /// is done with them, so it keeps no more than its read-ahead.
+    fn release_below(&self, epoch: u64, ordinal: u64) {
+        let mut kept = locked(&self.kept);
+        let rest = kept.entries.split_off(&(epoch, ordinal));
+        let gone = std::mem::replace(&mut kept.entries, rest);
+        let bytes = gone.values().fold(0usize, |n, e| n.saturating_add(e.len()));
+        kept.bytes = kept.bytes.saturating_sub(bytes);
+    }
+
     /// The node whose log this reads.
     #[must_use]
     pub fn node(&self) -> &str {
@@ -193,6 +230,7 @@ impl QuorumSource {
             calls: self.calls.load(Ordering::Relaxed),
             bytes: self.bytes.load(Ordering::Relaxed),
             closed: self.closed.load(Ordering::Relaxed),
+            kept: u64::try_from(locked(&self.kept).bytes).unwrap_or(u64::MAX),
         }
     }
 
@@ -209,8 +247,15 @@ impl QuorumSource {
     }
 
     /// Closes every open epoch, then finds each closed epoch's end and
-    /// last header.
+    /// last header, with the index derived from the entries up to it.
+    /// Keeps no entries after, whatever the outcome.
     pub(super) fn fenced(&self, cap: Option<u64>) -> Result<Fenced, TakeoverError> {
+        let fenced = self.fence(cap);
+        self.release();
+        fenced
+    }
+
+    fn fence(&self, cap: Option<u64>) -> Result<Fenced, TakeoverError> {
         let read = self.close_open()?;
         // ALLOC: one entry an epoch the register keeps, at most 64.
         let mut epochs = BTreeMap::new();
@@ -240,6 +285,7 @@ impl QuorumSource {
         let mut ends = BTreeMap::new();
         // ALLOC: as above.
         let mut last_headers = BTreeMap::new();
+        let mut scanned = 0;
         for e in &read.ensemble.epochs {
             let Some(epoch) = epochs.get(&e.epoch) else {
                 ends.insert(e.epoch, 0);
@@ -247,15 +293,9 @@ impl QuorumSource {
                 continue;
             };
             ends.insert(e.epoch, epoch.last.saturating_add(1));
-            let header = match self.read_entry(e.epoch, epoch.last)? {
-                Some(NodeLogEntry::Records(header)) => Some(header),
+            let header = match self.entry(e.epoch, epoch.last)? {
+                Some(bytes) => Some(scan::decoded(e.epoch, epoch.last, &bytes)?),
                 None => None,
-                Some(NodeLogEntry::Fence(_)) => {
-                    return Err(quorum(format_args!(
-                        "epoch {} holds a fence at its last entry",
-                        e.epoch
-                    )));
-                }
             };
             if let (Some(cap), Some(h)) = (cap, &header)
                 && h.body_offset > cap
@@ -266,10 +306,21 @@ impl QuorumSource {
                 }
                 .into());
             }
-            last_headers.insert(e.epoch, header.map(Arc::new));
+            let header = match header {
+                Some(mut h) => {
+                    scanned = scanned.max(scan::derive(self, e.epoch, &mut h, cap)?);
+                    Some(Arc::new(h))
+                }
+                None => None,
+            };
+            last_headers.insert(e.epoch, header);
         }
         *locked(&self.seen) = Some(read);
-        Ok(Fenced { ends, last_headers })
+        Ok(Fenced {
+            ends,
+            last_headers,
+            scanned,
+        })
     }
 
     /// Closes every epoch the register shows open, oldest first, until a
@@ -318,13 +369,21 @@ impl QuorumSource {
         }
     }
 
+    /// The whole entry at `ordinal` of `epoch`, as `found`; `None` for an
+    /// entry past the epoch's end or that a replica proves published.
+    fn entry(&self, epoch: u64, ordinal: u64) -> Result<Option<Arc<[u8]>>, TakeoverError> {
+        Ok(match self.found(epoch, ordinal)? {
+            Found::Entry(entry) => Some(entry),
+            Found::Published { .. } => None,
+        })
+    }
+
     /// The whole entry at `ordinal` of `epoch`: kept, or read from the
     /// first replica that serves it, with the entries after it in the same
-    /// answer kept too. `None` for an entry past the epoch's end or that a
-    /// replica proves published.
-    fn entry(&self, epoch: u64, ordinal: u64) -> Result<Option<Arc<[u8]>>, TakeoverError> {
+    /// answer kept too.
+    fn found(&self, epoch: u64, ordinal: u64) -> Result<Found, TakeoverError> {
         if let Some(kept) = locked(&self.kept).entries.get(&(epoch, ordinal)) {
-            return Ok(Some(Arc::clone(kept)));
+            return Ok(Found::Entry(Arc::clone(kept)));
         }
         let Some(info) = locked(&self.epochs).get(&epoch).cloned() else {
             return Err(quorum(format_args!(
@@ -332,7 +391,7 @@ impl QuorumSource {
             )));
         };
         if ordinal > info.last {
-            return Ok(None);
+            return Ok(Found::Published { below: u64::MAX });
         }
         let near_full = locked(&self.kept).bytes >= MAX_KEPT / 2;
         let range = ReadRange {
@@ -365,7 +424,7 @@ impl QuorumSource {
                                 *locked(&self.served) = Some(node.clone());
                             }
                             if let Some(entry) = self.keep(epoch, &answer.entries, &buf) {
-                                return Ok(Some(entry));
+                                return Ok(Found::Entry(entry));
                             }
                             // ALLOC: one message a failed replica, at most three a read.
                             why = Some(format!("{node} answered a range outside its bytes"));
@@ -380,7 +439,9 @@ impl QuorumSource {
                         continue;
                     }
                     // Below a trim point the writer sent: published.
-                    Ok(Err(Refusal::Trimmed { trim })) if ordinal < trim => return Ok(None),
+                    Ok(Err(Refusal::Trimmed { trim })) if ordinal < trim => {
+                        return Ok(Found::Published { below: trim });
+                    }
                     // ALLOC: as above.
                     Ok(Err(refusal)) => why = Some(format!("{node} refused: {refusal:?}")),
                     // ALLOC: as above.
@@ -391,110 +452,11 @@ impl QuorumSource {
         }
         // Forgotten since the fence: it held nothing unpublished.
         if self.forgotten(epoch)? {
-            return Ok(None);
+            return Ok(Found::Published { below: u64::MAX });
         }
         Err(quorum(format_args!(
             "no replica served entry {ordinal} of epoch {epoch} ({})",
             why.unwrap_or_default()
         )))
-    }
-
-    /// Keeps the entries one answer read, one by one from the first, and
-    /// answers the first; `None` when the first lies outside `buf`.
-    fn keep(
-        &self,
-        epoch: u64,
-        entries: &[(u64, std::ops::Range<usize>)],
-        buf: &[u8],
-    ) -> Option<Arc<[u8]>> {
-        let mut kept = locked(&self.kept);
-        let mut first = None;
-        let (mut want, first_range) = entries.first().map(|(o, r)| (*o, r))?;
-        buf.get(first_range.clone())?;
-        for (ordinal, range) in entries {
-            if *ordinal != want {
-                break;
-            }
-            want = want.saturating_add(1);
-            let Some(bytes) = buf.get(range.clone()) else {
-                break;
-            };
-            // ALLOC: one entry's bytes, within MAX_KEPT (or one entry past it, not kept).
-            let entry: Arc<[u8]> = Arc::from(bytes);
-            if kept.bytes.saturating_add(entry.len()) > MAX_KEPT {
-                // Past the bound: what is kept goes, oldest takes first.
-                *kept = Kept::default();
-            }
-            if entry.len() <= MAX_KEPT {
-                kept.bytes = kept.bytes.saturating_add(entry.len());
-                kept.entries.insert((epoch, *ordinal), Arc::clone(&entry));
-            }
-            first.get_or_insert(entry);
-        }
-        first
-    }
-
-    fn bytes_of(
-        &self,
-        epoch: u64,
-        header: &NodeLogHeader<'_>,
-        offset: u64,
-        length: u64,
-    ) -> Result<Vec<u8>, TakeoverError> {
-        let entry = self.entry(epoch, header.ordinal)?.ok_or_else(|| {
-            quorum(format_args!(
-                "entry {} of epoch {epoch} is gone",
-                header.ordinal
-            ))
-        })?;
-        let start = header
-            .body_offset
-            .checked_add(offset)
-            .and_then(|s| usize::try_from(s).ok());
-        let end = start.and_then(|s| usize::try_from(length).ok().and_then(|l| s.checked_add(l)));
-        let bytes = start
-            .zip(end)
-            .and_then(|(s, e)| entry.get(s..e))
-            .ok_or(LogError::OutOfRange("slice"))?;
-        // ALLOC: one body or slice, at most one entry's bytes (MAX_FRAME).
-        Ok(bytes.to_vec())
-    }
-}
-
-impl Entries for QuorumSource {
-    fn read_entry(
-        &self,
-        epoch: u64,
-        ordinal: u64,
-    ) -> Result<Option<NodeLogEntry<'static>>, TakeoverError> {
-        let Some(bytes) = self.entry(epoch, ordinal)? else {
-            return Ok(None);
-        };
-        let entry = owned(decode(&bytes).map_err(LogError::Format)?);
-        if let NodeLogEntry::Records(h) = &entry
-            && h.ordinal != ordinal
-        {
-            return Err(quorum(format_args!(
-                "entry {ordinal} of epoch {epoch} names slot {}",
-                h.ordinal
-            )));
-        }
-        Ok(Some(entry))
-    }
-
-    fn read_body(&self, epoch: u64, header: &NodeLogHeader<'_>) -> Result<Vec<u8>, TakeoverError> {
-        self.bytes_of(epoch, header, 0, header.body_length())
-    }
-
-    fn read_slice(
-        &self,
-        epoch: u64,
-        header: &NodeLogHeader<'_>,
-        slice: &Slice,
-    ) -> Result<Vec<u8>, TakeoverError> {
-        if !header.slices.contains(slice) {
-            return Err(LogError::OutOfRange("slice").into());
-        }
-        self.bytes_of(epoch, header, slice.offset, slice.length.into())
     }
 }

@@ -437,19 +437,25 @@ pub(super) fn create(store: &dyn BlobStore, key: &str, blob: &[u8]) -> Result<()
 
 pub(crate) fn owned(entry: NodeLogEntry<'_>) -> NodeLogEntry<'static> {
     match entry {
-        NodeLogEntry::Records(h) => NodeLogEntry::Records(NodeLogHeader {
-            node_id: Cow::Owned(h.node_id.into_owned()),
-            epoch: h.epoch,
-            ordinal: h.ordinal,
-            trim_point: h.trim_point,
-            body_offset: h.body_offset,
-            slices: h.slices,
-            index: h.index,
-        }),
+        NodeLogEntry::Records(h) => NodeLogEntry::Records(owned_header(h)),
         NodeLogEntry::Fence(f) => NodeLogEntry::Fence(NodeLogFence {
             fenced_by: Cow::Owned(f.fenced_by.into_owned()),
             term: f.term,
         }),
+    }
+}
+
+/// A header that borrows nothing.
+pub(crate) fn owned_header(h: NodeLogHeader<'_>) -> NodeLogHeader<'static> {
+    NodeLogHeader {
+        // ALLOC: the node id, one an entry read.
+        node_id: Cow::Owned(h.node_id.into_owned()),
+        epoch: h.epoch,
+        ordinal: h.ordinal,
+        trim_point: h.trim_point,
+        body_offset: h.body_offset,
+        slices: h.slices,
+        index: h.index,
     }
 }
 
