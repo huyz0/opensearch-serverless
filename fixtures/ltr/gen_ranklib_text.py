@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes the RankLib text-ranker fixtures: `ranklib-<ranker>-model.txt` in the
 format RankyMcRankFace 0.4.0's `model()` writes, and `ranklib-<ranker>-scores.txt`
-(`v1 v2 v3 v4 -> score`) computed by a transcription of each ranker's `eval`.
+(`v1 v2 v3 v4 -> score`) recorded by running RankyMcRankFace 0.4.0 (ranklib-score.java) over the model
+files; an earlier transcription of each `eval` agreed with it within 1e-4.
 
 These scores are NOT from a RankLib run (no RankLib was run here): the model
 texts are laid out as the Java `model()` methods write them and the scores follow

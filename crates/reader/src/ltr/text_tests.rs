@@ -6,8 +6,8 @@
 use super::tests::{close, parse};
 
 // The text rankers: model files laid out as RankLib's `model()` writes them,
-// scores from a transcription of its `eval` (fixtures/ltr/gen_ranklib_text.py);
-// no RankLib run, so these are provisional.
+// scores recorded from RankyMcRankFace 0.4.0 (fixtures/ltr/ranklib-score.java,
+// models from fixtures/ltr/gen_ranklib_text.py).
 fn check_fixture(slug: &str, model: &str, scores: &str) {
     let m = parse("model/ranklib", model, 4).expect("parses");
     let mut rows = 0;
