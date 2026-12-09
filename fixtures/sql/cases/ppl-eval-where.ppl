@@ -1,0 +1,1 @@
+source=compat-sql | eval x = age + 1 | where x > 30 | fields name, x

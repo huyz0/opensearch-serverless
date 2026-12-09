@@ -115,3 +115,26 @@ fn where_after_stats_is_one_comparison_of_an_aggregate() {
     let ok = body("source=t | stats count() as c by city | where c > 1 | sort c");
     assert!(ok.is_ok());
 }
+
+#[test]
+fn where_over_an_eval_column_compares_its_expression_as_a_script() {
+    let b = body("source=t | eval x = age + 1 | where x > 30 | fields age, x").unwrap();
+    let q = b["query"].to_string();
+    assert!(q.contains("script") && q.contains("params"), "{q}");
+    assert!(q.contains("30"), "{q}");
+    let both = body("source=t | eval x = age + 1 | where x > 30 and age < 50").unwrap();
+    assert!(
+        both["query"].to_string().contains("range"),
+        "{}",
+        both["query"]
+    );
+    let plain = body("source=t | where age > 30").unwrap();
+    assert!(!plain["query"].to_string().contains("script"));
+    for q in [
+        "source=t | eval x = age + 1 | where x in (1, 2)",
+        "source=t | eval x = age + 1 | where isnull(x)",
+        "source=t | eval x = age + 1 | where x between 1 and 3",
+    ] {
+        assert_eq!(body(q).unwrap_err().status(), 400, "{q}");
+    }
+}

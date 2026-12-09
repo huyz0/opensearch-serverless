@@ -1,7 +1,8 @@
 //! The PPL commands that order and cut the rows: `sort`, `reverse` and `head`.
 
 use crate::Error;
-use crate::ast::{Having, Lit, Order, Select};
+use crate::ast::{Having, Lit, Order, Pred, Select};
+use crate::expr::Expr;
 use crate::lexer::Kind;
 use crate::parser::Parser;
 
@@ -91,4 +92,38 @@ impl Parser {
         }
         Ok(Having { target, op, lit })
     }
+}
+
+/// A `where` over a column an earlier `eval` made: a comparison of it is the comparison of the
+/// expression, pushed as a script; any other test of it is refused.
+pub(crate) fn over_evals(p: Pred, evals: &[(String, Expr, String)]) -> Result<Pred, Error> {
+    if evals.is_empty() {
+        return Ok(p);
+    }
+    let made = |f: &str| evals.iter().rev().find(|(n, ..)| n == f);
+    Ok(match p {
+        Pred::And(v) => Pred::And(
+            v.into_iter()
+                .map(|q| over_evals(q, evals))
+                .collect::<Result<_, _>>()?,
+        ),
+        Pred::Or(v) => Pred::Or(
+            v.into_iter()
+                .map(|q| over_evals(q, evals))
+                .collect::<Result<_, _>>()?,
+        ),
+        Pred::Not(q) => Pred::Not(Box::new(over_evals(*q, evals)?)),
+        Pred::Cmp(f, op, lit) => match made(&f) {
+            Some((_, e, _)) => Pred::Script(e.clone(), op, Expr::Lit(lit)),
+            None => Pred::Cmp(f, op, lit),
+        },
+        Pred::Between(f, ..) | Pred::In(f, ..) | Pred::IsNull(f, _) | Pred::Like(f, ..)
+            if made(&f).is_some() =>
+        {
+            return Err(Error::unsupported(
+                "only a comparison can test a column made by eval",
+            ));
+        }
+        other => other,
+    })
 }
