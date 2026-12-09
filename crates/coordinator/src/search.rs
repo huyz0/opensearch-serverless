@@ -306,6 +306,15 @@ fn search_scoped<T: Shards>(
             .collect(),
     )
     .map_err(SearchFailure::Suggest)?;
+    let phrase = oss_reader::suggest_phrase_reduce::reduce(
+        queries
+            .iter()
+            .flatten()
+            // ALLOC: each shard's suggestions, bounded by the request's.
+            .map(|q| t.hits(q).phrase.clone())
+            .collect(),
+    )
+    .map_err(SearchFailure::Suggest)?;
     // ALLOC: the response, bounded by the page's rendered hits.
     let mut out = Vec::new();
     // Writing to a vector cannot fail.
@@ -317,7 +326,7 @@ fn search_scoped<T: Shards>(
         &failures,
         (shards, answered),
         t,
-        (&parts, &top_bodies, &suggest),
+        (&parts, &top_bodies, &suggest, &phrase),
     );
     Ok(out)
 }

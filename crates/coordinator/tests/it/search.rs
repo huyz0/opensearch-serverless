@@ -47,6 +47,7 @@ fn hits(total: u64, scored: &[f32], aggs: Vec<Partial>) -> Hits {
         inner: Vec::new(),
         terminated_early: None,
         suggest: Vec::new(),
+        phrase: Vec::new(),
     }
 }
 

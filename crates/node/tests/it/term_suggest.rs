@@ -85,11 +85,11 @@ fn an_unmapped_field_and_other_suggesters_are_refused() {
     let (status, body) = search(
         &node,
         "/compat-term/_search",
-        r#"{"suggest":{"s":{"text":"x","phrase":{"field":"title"}}}}"#,
+        r#"{"suggest":{"s":{"text":"x","completion":{"field":"title"}}}}"#,
     );
     assert_eq!(status, 400, "{body}");
     assert!(
-        body.contains("the [phrase] suggester is not supported by this node yet"),
+        body.contains("the [completion] suggester is not supported by this node yet"),
         "{body}"
     );
 }

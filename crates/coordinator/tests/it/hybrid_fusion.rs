@@ -40,6 +40,7 @@ fn shard(docs: &[i32], lists: Vec<Vec<(usize, f32)>>) -> Hits {
         inner: Vec::new(),
         terminated_early: None,
         suggest: Vec::new(),
+        phrase: Vec::new(),
     }
 }
 

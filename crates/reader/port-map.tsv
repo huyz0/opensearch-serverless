@@ -563,6 +563,16 @@ src/suggest_term.rs	port	server/src/main/java/org/opensearch/search/suggest/term
 src/suggest_term_tests.rs	new		tests of suggest_term.rs
 src/suggest_reduce.rs	port	server/src/main/java/org/opensearch/search/suggest/Suggest.java@3.10.0	the shards' term suggestions merged by term, ordered, cut to size and written
 src/suggest_reduce_tests.rs	new		tests of suggest_reduce.rs
+src/suggest_phrase.rs	port	server/src/main/java/org/opensearch/search/suggest/phrase/PhraseSuggester.java@3.10.0	the phrase suggester on one shard: the text analysed, generators, noisy channel corrections
+src/suggest_phrase_tests.rs	new		tests of suggest_phrase.rs
+src/suggest_phrase_channel.rs	port	server/src/main/java/org/opensearch/search/suggest/phrase/NoisyChannelSpellChecker.java@3.10.0	the direct candidate generator, the word scorers (stupid backoff, Laplace), the candidate scorer and Correction
+src/suggest_phrase_channel_tests.rs	new		tests of suggest_phrase_channel.rs
+src/suggest_phrase_score.rs	port	server/src/main/java/org/opensearch/search/suggest/phrase/WordScorer.java@3.10.0	the word scorers: WordScorer, StupidBackoffScorer and LaplaceScorer with a frequency memo
+src/suggest_phrase_score_tests.rs	new		tests of suggest_phrase_score.rs
+src/suggest_phrase_reduce.rs	port	server/src/main/java/org/opensearch/search/suggest/phrase/PhraseSuggestion.java@3.10.0	the shards' phrase suggestions merged by option text, cut-off, ordered and written
+src/suggest_phrase_reduce_tests.rs	new		tests of suggest_phrase_reduce.rs
+src/dsl/suggest_phrase.rs	port	server/src/main/java/org/opensearch/search/suggest/phrase/PhraseSuggestionBuilder.java@3.10.0	the phrase suggestion's body: PhraseSuggestionBuilder, DirectCandidateGeneratorBuilder and SmoothingModel fromXContent with the setters' checks
+src/dsl/suggest_phrase_tests.rs	new		tests of dsl/suggest_phrase.rs
 src/hybrid_explain.rs	new		the explanation of every sub-query for each kept hit of a hybrid search, under a combined score
 src/knn/byte.rs	new		the query vector check and target of a data_type byte field (docs/specs/knn-byte-vectors)
 src/mapping_unescape.rs	new		the decoder of a descriptor's escaped mapping text, split out of mapping.rs

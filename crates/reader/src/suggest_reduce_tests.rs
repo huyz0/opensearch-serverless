@@ -28,7 +28,7 @@ fn shard(sort: SortBy, size: usize, options: Vec<TermOption>) -> Vec<TermSuggest
 
 fn written(s: &[TermSuggestion], typed: bool) -> String {
     let mut out = Vec::new();
-    write(&mut out, s, typed).expect("writes");
+    write(&mut out, s, &[], typed).expect("writes");
     String::from_utf8(out).expect("utf-8")
 }
 

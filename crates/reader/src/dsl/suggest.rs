@@ -2,9 +2,10 @@
 //! `SuggestionBuilder.fromXContent` and `TermSuggestionBuilder.fromXContent`
 //! with its setters' checks
 //! (server/src/main/java/org/opensearch/search/suggest/) at OpenSearch
-//! 3.10.0. The `term` suggester is served; `phrase` and `completion` are
-//! refused as not served yet, and so are a `prefix` or `regex`, which only
-//! a completion reads.
+//! 3.10.0. The `term` and `phrase` suggesters are served (the phrase
+//! options are read by [`super::suggest_phrase`]); `completion` is refused
+//! as not served yet, and so are a `prefix` or `regex`, which only a
+//! completion reads.
 
 use crate::dsl::error::DslError;
 use crate::dsl::tokens::{Kind, Parser};
@@ -82,26 +83,37 @@ pub struct TermSpec {
     pub min_doc_freq: f32,
 }
 
-fn illegal(reason: &str) -> DslError {
+pub(super) fn illegal(reason: &str) -> DslError {
     DslError::illegal(reason)
 }
 
+/// One `suggest` object, checked: its `term` and `phrase` suggestions, each
+/// in request order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Suggest {
+    /// The `term` suggestions.
+    pub terms: Vec<TermSpec>,
+    /// The `phrase` suggestions.
+    pub phrases: Vec<super::suggest_phrase::PhraseSpec>,
+}
+
 /// The suggester's options as read, before the text and the shard size are settled.
-struct Options {
-    field: Option<String>,
-    analyzer: Option<String>,
-    size: Option<usize>,
-    shard_size: Option<usize>,
-    sort: SortBy,
-    mode: Mode,
-    accuracy: f32,
-    distance: Distance,
-    max_edits: i32,
-    max_inspections: i32,
-    max_term_freq: f32,
-    prefix_length: i32,
-    min_word_length: i32,
-    min_doc_freq: f32,
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Options {
+    pub(super) field: Option<String>,
+    pub(super) analyzer: Option<String>,
+    pub(super) size: Option<usize>,
+    pub(super) shard_size: Option<usize>,
+    pub(super) sort: SortBy,
+    pub(super) mode: Mode,
+    pub(super) accuracy: f32,
+    pub(super) distance: Distance,
+    pub(super) max_edits: i32,
+    pub(super) max_inspections: i32,
+    pub(super) max_term_freq: f32,
+    pub(super) prefix_length: i32,
+    pub(super) min_word_length: i32,
+    pub(super) min_doc_freq: f32,
 }
 
 impl Default for Options {
@@ -126,7 +138,7 @@ impl Default for Options {
 }
 
 /// `SuggestionBuilder.size` and `shardSize`: a count above 0.
-fn positive(p: &Parser<'_>, what: &str) -> Result<usize, DslError> {
+pub(super) fn positive(p: &Parser<'_>, what: &str) -> Result<usize, DslError> {
     let n = int_value(p)?;
     if n <= 0 {
         // ALLOC: error path; one message.
@@ -136,7 +148,7 @@ fn positive(p: &Parser<'_>, what: &str) -> Result<usize, DslError> {
 }
 
 /// `Enum.valueOf`'s refusal of a name that is no constant.
-fn no_constant(class: &str, text: &str) -> DslError {
+pub(super) fn no_constant(class: &str, text: &str) -> DslError {
     // ALLOC: error path; one message.
     illegal(&format!(
         "No enum constant org.opensearch.search.suggest.{class}.{}",
@@ -146,7 +158,7 @@ fn no_constant(class: &str, text: &str) -> DslError {
 
 /// A frequency, as `maxTermFreq` and `minDocFreq` check it: not negative,
 /// and whole above 1.
-fn frequency(value: f32, name: &str) -> Result<f32, DslError> {
+pub(super) fn frequency(value: f32, name: &str) -> Result<f32, DslError> {
     if value < 0.0 {
         // ALLOC: error path; one message.
         return Err(illegal(&format!("{name} must be positive")));
@@ -161,7 +173,7 @@ fn frequency(value: f32, name: &str) -> Result<f32, DslError> {
 }
 
 /// One value of the `term` object into `o`.
-fn option(p: &Parser<'_>, name: &str, o: &mut Options) -> Result<(), DslError> {
+pub(super) fn option(p: &Parser<'_>, name: &str, o: &mut Options) -> Result<(), DslError> {
     match name {
         // ALLOC: one name, bounded by the body's recording.
         "analyzer" => o.analyzer = Some(p.text().to_owned()),
@@ -284,9 +296,15 @@ fn term(p: &mut Parser<'_>) -> Result<Options, DslError> {
     }
 }
 
+/// What one suggestion's object holds.
+enum Parsed {
+    Term(Options),
+    Phrase(super::suggest_phrase::PhraseOptions),
+}
+
 /// One named suggestion's object, the parser on its start: its text, and
 /// the suggester's options.
-fn suggestion(p: &mut Parser<'_>) -> Result<(Option<String>, Options), DslError> {
+fn suggestion(p: &mut Parser<'_>) -> Result<(Option<String>, Parsed), DslError> {
     let mut text = None;
     let mut options = None;
     let mut current = "";
@@ -312,8 +330,9 @@ fn suggestion(p: &mut Parser<'_>) -> Result<(Option<String>, Options), DslError>
                 ));
             }
             Some(Kind::StartObject) => match current {
-                "term" => options = Some(term(p)?),
-                "phrase" | "completion" => {
+                "term" => options = Some(Parsed::Term(term(p)?)),
+                "phrase" => options = Some(Parsed::Phrase(super::suggest_phrase::phrase(p)?)),
+                "completion" => {
                     return Err(DslError::unsupported(
                         // ALLOC: error path; one message.
                         &format!("the [{current}] suggester"),
@@ -347,10 +366,10 @@ fn suggestion(p: &mut Parser<'_>) -> Result<(Option<String>, Options), DslError>
 /// # Errors
 ///
 /// A [`DslError`] for what stock refuses, and for what is not served.
-pub fn parse(p: &mut Parser<'_>) -> Result<Vec<TermSpec>, DslError> {
+pub fn parse(p: &mut Parser<'_>) -> Result<Suggest, DslError> {
     let mut global = None;
     // ALLOC: one entry a suggestion, bounded by the body's recording.
-    let mut read: Vec<(String, Option<String>, Options)> = Vec::new();
+    let mut read: Vec<(String, Option<String>, Parsed)> = Vec::new();
     let mut current: Option<&str> = None;
     loop {
         match p.next_token() {
@@ -395,31 +414,37 @@ pub fn parse(p: &mut Parser<'_>) -> Result<Vec<TermSpec>, DslError> {
             }
         }
     }
-    // ALLOC: one spec a suggestion, bounded by the body's recording.
-    let mut out = Vec::with_capacity(read.len());
-    for (name, text, o) in read {
+    let mut out = Suggest::default();
+    for (name, text, parsed) in read {
         let Some(text) = text.or_else(|| global.clone()) else {
             return Err(illegal("The required text option is missing"));
         };
-        let size = o.size.unwrap_or(5);
-        out.push(TermSpec {
-            name,
-            text,
-            field: o.field.unwrap_or_default(),
-            analyzer: o.analyzer,
-            size,
-            shard_size: o.shard_size.unwrap_or(size.max(5)),
-            sort: o.sort,
-            mode: o.mode,
-            accuracy: o.accuracy,
-            distance: o.distance,
-            max_edits: o.max_edits,
-            max_inspections: o.max_inspections,
-            max_term_freq: o.max_term_freq,
-            prefix_length: o.prefix_length,
-            min_word_length: o.min_word_length,
-            min_doc_freq: o.min_doc_freq,
-        });
+        match parsed {
+            Parsed::Term(o) => {
+                let size = o.size.unwrap_or(5);
+                // ALLOC: one spec a suggestion, bounded by the body's recording.
+                out.terms.push(TermSpec {
+                    name,
+                    text,
+                    field: o.field.unwrap_or_default(),
+                    analyzer: o.analyzer,
+                    size,
+                    shard_size: o.shard_size.unwrap_or(size.max(5)),
+                    sort: o.sort,
+                    mode: o.mode,
+                    accuracy: o.accuracy,
+                    distance: o.distance,
+                    max_edits: o.max_edits,
+                    max_inspections: o.max_inspections,
+                    max_term_freq: o.max_term_freq,
+                    prefix_length: o.prefix_length,
+                    min_word_length: o.min_word_length,
+                    min_doc_freq: o.min_doc_freq,
+                });
+            }
+            // ALLOC: one spec a suggestion, bounded by the body's recording.
+            Parsed::Phrase(o) => out.phrases.push(o.into_spec(name, text)),
+        }
     }
     Ok(out)
 }

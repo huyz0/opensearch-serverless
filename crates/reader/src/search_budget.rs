@@ -107,7 +107,13 @@ pub fn hits_bytes_at_effort<S: BlobStore + 'static>(
         ))
         .saturating_add(crate::search_collapse_inner::reserved(source, shard))
         .saturating_add(crate::suggest_term::reserved(
-            source.suggest.as_deref().unwrap_or_default(),
+            source.suggest.as_ref().map_or(&[], |s| s.terms.as_slice()),
+        ))
+        .saturating_add(crate::suggest_phrase::reserved(
+            source
+                .suggest
+                .as_ref()
+                .map_or(&[], |s| s.phrases.as_slice()),
         ))
 }
 

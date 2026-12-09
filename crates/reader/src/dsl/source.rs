@@ -134,8 +134,8 @@ pub struct SearchSource {
     pub rescore: Vec<crate::dsl::rescore::Rescorer>,
     /// `collapse`: the field whose values keep one hit each.
     pub collapse: Option<crate::dsl::collapse::Collapse>,
-    /// `suggest`: the `term` suggestions, in order; none when the key is absent.
-    pub suggest: Option<Vec<crate::dsl::suggest::TermSpec>>,
+    /// `suggest`: the suggestions; none when the key is absent.
+    pub suggest: Option<crate::dsl::suggest::Suggest>,
     /// `pit`: the point in time the search runs on.
     pub pit: Option<PitRef>,
     /// Set by a search pipeline's `truncate_hits`: the hits answered are
