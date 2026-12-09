@@ -12,6 +12,7 @@ fn limited(total_fields: usize, depth: usize, nested_fields: usize) -> Limits {
         total_fields,
         depth,
         nested_fields,
+        ..Limits::default()
     }
 }
 

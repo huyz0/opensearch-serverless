@@ -48,13 +48,13 @@ pub(crate) const WINDOW_CEILING: u32 = 10_000;
 /// mapping is created, updated or grown; final once the index exists.
 pub(crate) use oss_doc::mapping::limits::{
     DEPTH_KEY as DEPTH_LIMIT, NESTED_FIELDS_KEY as NESTED_FIELDS_LIMIT,
-    TOTAL_FIELDS_KEY as TOTAL_FIELDS_LIMIT,
+    TOTAL_FIELDS_KEY as TOTAL_FIELDS_LIMIT, WILDCARD_BLOCK_SHIFT_KEY as WILDCARD_BLOCK_SHIFT,
 };
 
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 16] = [
+const READ: [&str; 17] = [
     CONTEXT_AWARE,
     MAX_PARTITIONS,
     MAX_RESULT_WINDOW,
@@ -71,6 +71,7 @@ const READ: [&str; 16] = [
     FINAL_PIPELINE,
     SEARCH_DEFAULT_PIPELINE,
     SPLIT_MAX_UNIT_BYTES,
+    WILDCARD_BLOCK_SHIFT,
 ];
 
 /// Records stock's implicit routing count on an ordinary multi-shard create.
@@ -102,6 +103,7 @@ pub(crate) fn is_static(key: &str) -> bool {
             | TOTAL_FIELDS_LIMIT
             | DEPTH_LIMIT
             | NESTED_FIELDS_LIMIT
+            | WILDCARD_BLOCK_SHIFT
             | CONTEXT_AWARE
             | "index.codec"
             | "index.queries.cache.enabled"
@@ -230,7 +232,7 @@ pub(crate) fn checked(
                 }
             }
             MAX_RESULT_WINDOW => window_value(value).map_err(bad)?,
-            TOTAL_FIELDS_LIMIT | DEPTH_LIMIT | NESTED_FIELDS_LIMIT => {
+            TOTAL_FIELDS_LIMIT | DEPTH_LIMIT | NESTED_FIELDS_LIMIT | WILDCARD_BLOCK_SHIFT => {
                 mapping_limit(key, value).map_err(bad)?;
             }
             DEFAULT_PIPELINE | FINAL_PIPELINE => {
@@ -293,12 +295,7 @@ pub(crate) fn window_value(value: &str) -> Result<(), String> {
 /// the setting's least (0, or 1 for the depth) to its ceiling, which bounds
 /// what a mapping and a document's parse may take.
 fn mapping_limit(key: &str, value: &str) -> Result<(), String> {
-    use oss_doc::mapping::limits::{DEPTH_CEILING, NESTED_FIELDS_CEILING, TOTAL_FIELDS_CEILING};
-    let (min, max) = match key {
-        DEPTH_LIMIT => (1, DEPTH_CEILING),
-        NESTED_FIELDS_LIMIT => (0, NESTED_FIELDS_CEILING),
-        _ => (0, TOTAL_FIELDS_CEILING),
-    };
+    let (min, max) = oss_doc::mapping::limits::bounds(key);
     match value.parse::<i64>() {
         Ok(v) if usize::try_from(v).is_ok_and(|v| (min..=max).contains(&v)) => Ok(()),
         // ALLOC: error path; one message.
@@ -319,7 +316,7 @@ pub(crate) fn limits_of(read: &[(String, String)]) -> oss_doc::mapping::Limits {
     for (key, value) in read {
         if matches!(
             key.as_str(),
-            TOTAL_FIELDS_LIMIT | DEPTH_LIMIT | NESTED_FIELDS_LIMIT
+            TOTAL_FIELDS_LIMIT | DEPTH_LIMIT | NESTED_FIELDS_LIMIT | WILDCARD_BLOCK_SHIFT
         ) {
             if json.len() > 1 {
                 json.push(',');

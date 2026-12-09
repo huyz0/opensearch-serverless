@@ -393,7 +393,7 @@ impl Indexer {
             let mut spec = if leaf.uses_exact_knn_values(!self.exact_knn) {
                 Spec::exact_vector()
             } else {
-                Spec::of(leaf)
+                Spec::in_mapping(leaf, mapping)
             };
             let model = self.model_of(leaf, value, &mut spec)?;
             if !spec.adds_anything() {

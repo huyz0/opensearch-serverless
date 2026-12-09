@@ -1,6 +1,6 @@
 //! Whether this node's index admin accepts a new `wildcard` field in a mapping.
 
-use oss_types::settings::{BoolSetting, Scope, Setting};
+use oss_types::settings::{BoolSetting, IntSetting, Scope, Setting};
 
 /// `serverless.wildcard.enabled`: whether a create-index or put-mapping
 /// request may add a `wildcard` field. Default `false`: the field's values
@@ -16,5 +16,18 @@ pub(crate) const WILDCARD_ENABLED: BoolSetting = BoolSetting::new(
     "Accept a new wildcard field in a mapping and write its values in the trigram block format.",
 );
 
+/// `index.serverless.wildcard.block_shift`: the power of two of the documents a
+/// `wildcard` field's trigram block holds. Set at create and final: a larger
+/// block is a smaller index and a slower selective search. A field's merges
+/// keep the shift its segments were written with.
+pub(crate) const BLOCK_SHIFT: IntSetting = IntSetting::new(
+    "index.serverless.wildcard.block_shift",
+    5,
+    0,
+    10,
+    Scope::Index,
+    "Documents a wildcard field's trigram block holds, as a power of two; final once the index exists.",
+);
+
 /// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[WILDCARD_ENABLED.setting()];
+pub static SETTINGS: &[&Setting] = &[WILDCARD_ENABLED.setting(), BLOCK_SHIFT.setting()];
