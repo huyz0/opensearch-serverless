@@ -302,3 +302,35 @@ Two code reviews; neither found a way for a client to be told a write is durable
 - A write that panics on a quorum committer ends the quorum log's epoch, and with it the log, instead of reusing that epoch with a stale `next`. This is untested: the suite has no way to inject a panic mid-write.
 - `put_nanos` on the S3 path times only the PUT again. A quorum append counts as a PUT only when something was sent.
 - Windows are capped at half a replica frame (8 MiB, the default).
+
+### Sub-slice 2e, in three parts
+
+2e is split so that each part is reviewed and pushed on its own:
+
+- **2e-i, the transport peer.** `oss_node::quorum_peer::TransportLogPeer` implements `LogPeer` over the existing quorum log actions. Each call is signed, sent to the process the peer's live lease names (`PeerProcess`, looked up by node id through a seam), and bounded by a deadline (W6 needs `append_run` bounded). Wire failures map back to replica refusals one for one. `Off` and `Starting` map to `PeerError`. A missing lease, an unparsable answer or a transport error maps to `PeerError::Failed`. A run is copied into one message before it is signed. The message is at most 16 MiB plus its fields, and its exact size is reserved from the transport pool first; a full pool fails the call, so the run is sent again later. Whether that copy costs too much is measured in 2f.
+
+Other rules:
+
+- A run past the wire's bounds is answered `Invalid` without sending: the same run would be refused by every peer and by the own copy.
+- A node without the actions, an older or Java node, counts as `Off`.
+- Answers are decoded in place, never copied.
+- A call's timeout is capped at a minute.
+- **2e-ii, peers and settings.** The lease `quorum` flag, `Peers` over the leases, and the persisted settings `serverless.wal.node_log.quorum.*`.
+- **2e-iii, wiring.** Boot, `committer_for`, the split and takeover refusals, stats, and the booted AC-8 and AC-9 tests.
+
+### Code reviews of 2e-i
+
+Two code reviews. One said ship; the other said fix first, for tests and memory bounds. Both found the failure mapping exact and the signing sound. Fixed:
+
+- Answers are decoded in place, where before they were copied out with no bound of their own.
+- The run's message is reserved from the transport pool and allocated at its exact size.
+- An unknown-action refusal maps to `Off`, as the wire module's doc says.
+- A local encode failure answers `Invalid` instead of being retried.
+- Added tests:
+  - every wire failure, with its fields, maps to its refusal (unit);
+  - `Off` and `Starting` map to peer errors;
+  - `PeerProcess::of` handles a good address and a bad one;
+  - a peer that accepts the connection and never answers fails the run within the timeout (booted).
+- `LeaseOf` is documented as answering from memory, because the deadline starts after it.
+
+Not tested: the unknown-action mapping, since the suite has no node without the actions.

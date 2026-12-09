@@ -291,6 +291,8 @@ pub(crate) mod push_retry;
 #[cfg(feature = "writer")]
 pub mod push_sender;
 pub mod quorum_log_setting;
+#[cfg(feature = "writer")]
+pub mod quorum_peer;
 #[cfg(feature = "reader")]
 pub mod quorum_replica;
 #[cfg(feature = "writer")]

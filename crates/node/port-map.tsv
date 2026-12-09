@@ -953,6 +953,8 @@ src/local_copy/tests/read_through/long.rs	new		the read-through tests of reads l
 tests/ebs_peer_reads_boot.rs	new		booted three-node test: a node opening a shard copies it from the holder
 src/role.rs	new		the roles a node binary can serve; moved from lib.rs
 src/quorum_log_setting.rs	new		quorum write log replica settings; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_peer.rs	new		the quorum log writer's signed transport calls to a peer's replica; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_peer/tests.rs	new		unit tests of the quorum log transport peer's answer mapping
 src/quorum_replica.rs	new		the quorum log replica slot and its stats; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_replica/handler.rs	new		the quorum log replica actions answered from the replica, reads reserved from the transport pool
 src/quorum_replica/open.rs	new		opening the quorum log replica's journal on its own thread with retries
