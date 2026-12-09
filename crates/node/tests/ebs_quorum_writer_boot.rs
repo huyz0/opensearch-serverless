@@ -202,6 +202,12 @@ fn an_ebs_bulk_lands_on_the_writers_replica_and_a_peer_and_never_on_s3() {
         "every lease names its open replica: {}",
         lease_of(&root, "n1")
     );
+    // docs/specs/ebs-quorum-upkeep U3: a node writing the quorum log says
+    // so in its lease, so its dead lease stays findable.
+    for i in 1..=3 {
+        let lease = lease_of(&root, &format!("n{i}"));
+        assert!(lease.contains("\"quorum_log\":true"), "{lease}");
+    }
     assert!(
         until(60, || bulk(first, "durable", "1").0),
         "never acked: {} / {:?}",
@@ -294,6 +300,8 @@ fn with_the_quorum_log_off_a_node_reads_no_ensemble_and_names_no_replica() {
         !lease.contains("\"quorum\""),
         "no replica, no flag: {lease}"
     );
+    let lease = lease_of(&root, "n1");
+    assert!(!lease.contains("quorum_log"), "no quorum writer: {lease}");
 }
 
 /// Documents shard 0 of `index` holds, as `node` counts them after a

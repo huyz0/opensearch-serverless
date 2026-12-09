@@ -22,6 +22,7 @@ mod ledger;
 mod nudge;
 mod peer_view;
 mod provider;
+mod quorum_log;
 mod refresh;
 mod renew;
 mod revoke;

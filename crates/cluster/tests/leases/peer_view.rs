@@ -256,6 +256,22 @@ fn a_member_that_died_naming_epochs_is_dead_in_the_adopted_view_not_missing() {
 }
 
 #[test]
+fn a_member_that_died_marked_for_quorum_epochs_is_dead_in_the_adopted_view() {
+    let f = Fleet::new();
+    let (_, nodes) = fleet_of(3, &f);
+    let mut view = nodes[0].export_view().unwrap();
+    let mut dying = view.live[1].clone();
+    dying.expires_at_millis = 1;
+    dying.quorum_log = true;
+    let dying_id = dying.node_id.clone();
+    view.live[1] = dying;
+    let (refreshed, _) = nodes[2]
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+        .unwrap();
+    assert_eq!(ids(&refreshed.dead_with_epochs), [dying_id.as_str()]);
+}
+
+#[test]
 fn a_view_that_is_not_newer_than_the_one_held_is_refused() {
     let f = Fleet::new();
     let (_, nodes) = fleet_of(3, &f);

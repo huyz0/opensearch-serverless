@@ -2,9 +2,10 @@
 //!
 //! Ported from the shell's `ShardSettlement.collectNodeLog`.
 
+mod quorum;
 mod seams;
 
-pub use seams::{Commits, Committed, FencedLog, NodeLogs};
+pub use seams::{Commits, Committed, FencedLog, FencedQuorumLog, NodeLogs, QuorumLogs};
 
 use oss_cluster::Membership;
 use oss_cluster::heads::ShardHeadStore;
@@ -36,6 +37,7 @@ pub struct Collector<'a> {
     commits: &'a dyn Commits,
     clock: &'a dyn Fn() -> i64,
     dry_run: bool,
+    quorum: Option<&'a dyn QuorumLogs>,
 }
 
 impl<'a> Collector<'a> {
@@ -59,10 +61,21 @@ impl<'a> Collector<'a> {
             commits,
             clock,
             dry_run,
+            quorum: None,
         }
     }
 
-    /// Collects `node`'s log if it is dead and fully published.
+    /// This collector, also collecting the quorum logs of dead nodes whose
+    /// lease says they may hold some, read through `quorum`.
+    #[must_use]
+    pub fn with_quorum(mut self, quorum: &'a dyn QuorumLogs) -> Self {
+        self.quorum = Some(quorum);
+        self
+    }
+
+    /// Collects `node`'s logs if it is dead and they are fully published:
+    /// its S3 write log, then its quorum log when its lease says it may
+    /// hold one and this collector reads quorum logs.
     ///
     /// # Errors
     ///
@@ -73,10 +86,35 @@ impl<'a> Collector<'a> {
             return Ok(Collected::Nothing);
         };
         let live = !lease.revoked && !lease.is_expired_at((self.clock)());
-        if lease.node_log.is_empty() || live {
+        if live {
             return Ok(Collected::Nothing);
         }
-        let epochs = lease.node_log;
+        let s3 = if lease.node_log.is_empty() {
+            Collected::Nothing
+        } else {
+            self.collect_s3(node, lease.node_log.clone(), buf)?
+        };
+        if matches!(s3, Collected::StillNeeded | Collected::WouldCollect) {
+            return Ok(s3);
+        }
+        let quorum = match self.quorum {
+            Some(logs) if lease.quorum_log => {
+                self.collect_quorum(logs, node, &lease.ephemeral_id, buf)?
+            }
+            _ => Collected::Nothing,
+        };
+        Ok(match (s3, quorum) {
+            (_, Collected::Nothing) => s3,
+            (_, quorum) => quorum,
+        })
+    }
+
+    fn collect_s3(
+        &self,
+        node: &str,
+        epochs: Vec<oss_format::NodeLogEpoch>,
+        buf: &mut [u8],
+    ) -> Result<Collected, JanitorError> {
         // Every epoch is fenced first, so a node that is not as dead as it
         // looks adds nothing after what is read.
         let log = self.logs.fence(node, &epochs)?;

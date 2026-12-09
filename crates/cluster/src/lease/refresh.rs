@@ -321,9 +321,9 @@ impl Membership {
         }
         let dead_for = now.saturating_sub(lease.expires_at_millis);
         let long_dead = dead_for >= DEAD_LEASE_PRUNE_TTLS.saturating_mul(self.config.ttl_millis);
-        // Never one that names write-log epochs: it is the only place a
-        // successor finds them.
-        if !lease.node_log.is_empty() {
+        // Never one that names write-log epochs or may hold quorum log
+        // epochs: it is the only place a successor finds them.
+        if lease.names_epochs() {
             // ALLOC: one lease a dead member that names epochs.
             return Ok(Member::Dead(Box::new(lease)));
         }

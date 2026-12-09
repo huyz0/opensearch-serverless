@@ -13,6 +13,7 @@ mod measure;
 mod opens;
 mod own;
 mod read;
+mod reap;
 mod rig;
 
 use std::sync::atomic::Ordering;

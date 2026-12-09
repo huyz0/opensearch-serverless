@@ -10,18 +10,18 @@
 //! listed. Nothing here is needed for correctness: a take that does not
 //! happen is a lazy take later. ADR 0021.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oss_cluster::Refreshed;
 use oss_cluster::placement::reapers_for;
-use oss_format::{NodeLease, NodeLogEpoch};
+use oss_format::{NodeLease, NodeLogEpoch, ShardKey};
 use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting};
 use oss_writer::bulk::IndexInfo;
-use oss_writer::log::{LogError, TakeoverError};
-use oss_writer::takeover::Predecessors;
+use oss_writer::log::{LogError, NodeLogTakeover, TakeoverError};
+use oss_writer::takeover::{LogClass, Predecessors};
 
 use super::{OpenRefused, WriterRole, lock};
 
@@ -158,27 +158,48 @@ impl Taken {
 /// The longest wait is this many times the first.
 const BACKOFF_CAP: i64 = 64;
 
+/// Why a pass read no shards of a dead node's logs.
+enum Unread {
+    /// A last header was over the cap: its shards are left to writes.
+    HeaderRefused,
+    /// A log could not be read now.
+    Failed,
+}
+
+/// Which death of a node a pass was over: the S3 epochs its lease named
+/// and the process that died (a quorum log is named by no epochs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Seen {
+    epochs: Vec<NodeLogEpoch>,
+    process: String,
+}
+
+impl Seen {
+    fn of(dead: &NodeLease) -> Self {
+        Self {
+            // ALLOC: the epochs and process of one dead node, once a pass.
+            epochs: dead.node_log.clone(),
+            process: dead.ephemeral_id.clone(),
+        }
+    }
+}
+
 /// What became of a pass over one dead node's epochs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Attempt {
-    /// Every shard the log named was taken or skipped.
-    Finished(Vec<NodeLogEpoch>),
-    /// The log could not be read, or a shard was not taken: tried again no
+    /// Every shard the logs named was taken or skipped.
+    Finished(Seen),
+    /// A log could not be read, or a shard was not taken: tried again no
     /// sooner than `at`, after a wait that doubles at each failure.
-    Retry {
-        epochs: Vec<NodeLogEpoch>,
-        at: i64,
-        wait: i64,
-    },
+    Retry { seen: Seen, at: i64, wait: i64 },
 }
 
 impl Attempt {
-    fn blocks(&self, epochs: &[NodeLogEpoch], now_millis: i64) -> bool {
+    fn blocks(&self, dead: &NodeLease, now_millis: i64) -> bool {
+        let same = |seen: &Seen| seen.epochs == dead.node_log && seen.process == dead.ephemeral_id;
         match self {
-            Self::Finished(done) => done == epochs,
-            Self::Retry {
-                epochs: tried, at, ..
-            } => tried == epochs && now_millis < *at,
+            Self::Finished(done) => same(done),
+            Self::Retry { seen, at, .. } => same(seen) && now_millis < *at,
         }
     }
 }
@@ -259,8 +280,9 @@ impl ProactiveTakeover {
             .dead_with_epochs
             .iter()
             .filter(|dead| {
-                // A lease naming no epochs has nothing to take.
-                if dead.node_log.is_empty() {
+                // A lease naming no epochs, nor a quorum log, has nothing
+                // to take.
+                if !dead.names_epochs() {
                     return false;
                 }
                 let only = self.config.rust_reapers_only;
@@ -282,7 +304,7 @@ impl ProactiveTakeover {
                 now_millis >= turn
                     && !done
                         .get(&dead.node_id)
-                        .is_some_and(|attempt| attempt.blocks(&dead.node_log, now_millis))
+                        .is_some_and(|attempt| attempt.blocks(dead, now_millis))
             })
             .collect()
     }
@@ -334,24 +356,17 @@ impl ProactiveTakeover {
     /// number of requests an hour.
     pub fn pass_at(&self, dead: &NodeLease, now_millis: i64) -> Report {
         let mut report = Report::default();
-        let Ok(Some(log)) = self.predecessors.of_naming(&dead.node_id, &dead.node_log) else {
-            self.retry_later(dead, now_millis);
-            return report;
-        };
-        let named = match log.named_within(Some(self.max_header_bytes)) {
+        let named = match self.named(dead) {
             Ok(named) => named,
-            Err(TakeoverError::Log(LogError::HeaderTooLarge { .. })) => {
+            Err(Unread::HeaderRefused) => {
                 // Reading it again would be refused again: finished, and
                 // every shard it names is taken when a write asks.
                 report.header_refused = true;
                 // ALLOC: the epochs of one dead node, once.
-                lock(&self.done).insert(
-                    dead.node_id.clone(),
-                    Attempt::Finished(dead.node_log.clone()),
-                );
+                lock(&self.done).insert(dead.node_id.clone(), Attempt::Finished(Seen::of(dead)));
                 return report;
             }
-            Err(_) => {
+            Err(Unread::Failed) => {
                 self.retry_later(dead, now_millis);
                 return report;
             }
@@ -408,10 +423,7 @@ impl ProactiveTakeover {
         }
         if report.deferred == 0 {
             // ALLOC: the epochs of one dead node, once a finished pass.
-            lock(&self.done).insert(
-                dead.node_id.clone(),
-                Attempt::Finished(dead.node_log.clone()),
-            );
+            lock(&self.done).insert(dead.node_id.clone(), Attempt::Finished(Seen::of(dead)));
         } else {
             self.retry_later(dead, now_millis);
         }
@@ -422,20 +434,48 @@ impl ProactiveTakeover {
     fn retry_later(&self, dead: &NodeLease, now_millis: i64) {
         let base = self.config.stagger_millis.max(1);
         let mut done = lock(&self.done);
+        let seen = Seen::of(dead);
         let wait = match done.get(&dead.node_id) {
-            Some(Attempt::Retry { epochs, wait, .. }) if *epochs == dead.node_log => {
-                wait.saturating_mul(2).min(base.saturating_mul(BACKOFF_CAP))
-            }
+            Some(Attempt::Retry {
+                seen: tried, wait, ..
+            }) if *tried == seen => wait.saturating_mul(2).min(base.saturating_mul(BACKOFF_CAP)),
             _ => base,
         };
         // ALLOC: the epochs of one dead node, once a failed pass.
         done.insert(
             dead.node_id.clone(),
             Attempt::Retry {
-                epochs: dead.node_log.clone(),
+                seen,
                 at: now_millis.saturating_add(wait),
                 wait,
             },
         );
+    }
+
+    /// Every shard the logs of `dead` name: its S3 log when its lease names
+    /// epochs, its quorum log when the lease says it may hold one (its open
+    /// epochs closed, a reader kept from before refreshed first).
+    fn named(&self, dead: &NodeLease) -> Result<BTreeSet<ShardKey>, Unread> {
+        let cap = Some(self.max_header_bytes);
+        let of = |log: Arc<NodeLogTakeover>| match log.named_within(cap) {
+            Ok(named) => Ok(named),
+            Err(TakeoverError::Log(LogError::HeaderTooLarge { .. })) => Err(Unread::HeaderRefused),
+            Err(_) => Err(Unread::Failed),
+        };
+        let mut named = BTreeSet::new();
+        if !dead.node_log.is_empty() {
+            let Ok(Some(log)) = self.predecessors.of_naming(&dead.node_id, &dead.node_log) else {
+                return Err(Unread::Failed);
+            };
+            named.extend(of(log)?);
+        }
+        if dead.quorum_log {
+            let Ok(Some(log)) = self.predecessors.of_class(&dead.node_id, LogClass::Quorum) else {
+                return Err(Unread::Failed);
+            };
+            log.refresh().map_err(|_| Unread::Failed)?;
+            named.extend(of(log)?);
+        }
+        Ok(named)
     }
 }

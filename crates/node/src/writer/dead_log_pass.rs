@@ -204,7 +204,8 @@ impl DeadLogPass {
             &self.commits,
             &*self.clock,
             dry_run,
-        );
+        )
+        .with_quorum(&self.logs);
         for lease in due {
             let id = lease.node_id.as_str();
             match collector.collect(id, &mut buf) {

@@ -21,6 +21,9 @@ pub struct LoadReport {
     disk: AtomicI64,
     /// Whether the node serves an open quorum log replica.
     quorum: AtomicBool,
+    /// Whether the node runs a quorum log writer, so its log ensemble
+    /// register may hold epochs.
+    quorum_log: AtomicBool,
 }
 
 impl Default for LoadReport {
@@ -32,6 +35,7 @@ impl Default for LoadReport {
             copies: CopiesReport::default(),
             disk: AtomicI64::new(0),
             quorum: AtomicBool::new(false),
+            quorum_log: AtomicBool::new(false),
         }
     }
 }
@@ -61,10 +65,18 @@ impl LoadReport {
         self.quorum.store(open, Ordering::Relaxed);
     }
 
-    /// Puts the load, the disk class, the quorum replica flag and the
-    /// shards short of copies in `lease`.
+    /// Records whether the next lease says the node may hold quorum log
+    /// epochs (docs/specs/ebs-quorum-upkeep U3): set once at start when the
+    /// node runs a quorum log writer, before its lease is first written.
+    pub fn set_quorum_log(&self, writer: bool) {
+        self.quorum_log.store(writer, Ordering::Relaxed);
+    }
+
+    /// Puts the load, the disk class, the quorum flags and the shards short
+    /// of copies in `lease`.
     pub fn stamp(&self, lease: &mut NodeLease) {
         lease.quorum = self.quorum.load(Ordering::Relaxed);
+        lease.quorum_log = self.quorum_log.load(Ordering::Relaxed);
         lease.held = self.held.load(Ordering::Relaxed);
         lease.cap = self.cap.load(Ordering::Relaxed);
         lease.disk = DiskClass::from_wire(self.disk.load(Ordering::Relaxed));
@@ -250,5 +262,17 @@ mod tests {
         load.set_quorum(false);
         load.stamp(&mut lease);
         assert!(!lease.quorum);
+    }
+
+    // docs/specs/ebs-quorum-upkeep U3
+    #[test]
+    fn the_quorum_log_marker_a_lease_reports_is_what_was_set() {
+        let load = LoadReport::default();
+        let mut lease = NodeLease::new("n", "e", "a", 0);
+        load.stamp(&mut lease);
+        assert!(!lease.quorum_log);
+        load.set_quorum_log(true);
+        load.stamp(&mut lease);
+        assert!(lease.quorum_log && !lease.quorum);
     }
 }

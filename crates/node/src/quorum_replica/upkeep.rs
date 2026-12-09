@@ -65,7 +65,11 @@ impl Registers for StoreRegisters {
 
 /// When a writer's register is next read.
 struct Next {
-    at: Instant,
+    /// `None` once a read showed the replica holds only the register's
+    /// floor epoch: a register never drops its highest epoch, so nothing
+    /// here can go until a newer epoch is held (a collected dead writer
+    /// ends like this, and is never read again).
+    at: Option<Instant>,
     wait: Duration,
     /// The highest epoch held when last looked at: a new one resets the wait.
     top: u64,
@@ -118,7 +122,8 @@ impl Upkeep {
     /// and a forget. A read that drops nothing doubles the writer's wait up
     /// to [`MAX_WAIT`]; one that drops an epoch, or a new epoch held,
     /// brings it back to [`FIRST_WAIT`]. Writers with nothing stale are
-    /// never read.
+    /// never read, nor is one left holding only its register's floor epoch
+    /// until it holds a newer one.
     pub fn tick(&self, now: Instant) {
         if let Some(own) = &self.own {
             own();
@@ -136,25 +141,34 @@ impl Upkeep {
         for h in held {
             let top = h.epochs.last().copied().unwrap_or(0);
             let entry = next.entry(h.writer.clone()).or_insert(Next {
-                at: now,
+                at: Some(now),
                 wait: FIRST_WAIT,
                 top,
             });
             if top > entry.top {
                 *entry = Next {
-                    at: now,
+                    at: Some(now),
                     wait: FIRST_WAIT,
                     top,
                 };
             }
-            if now < entry.at {
+            if entry.at.is_none_or(|at| now < at) {
                 continue;
             }
             self.reads.fetch_add(1, Ordering::Relaxed);
+            let mut parked = false;
             let dropped = self
                 .registers
                 .listed(&h.writer)
-                .and_then(|(floor, listed)| replica.forget(&h.writer, floor, &listed).ok())
+                .and_then(|(floor, listed)| {
+                    let dropped = replica.forget(&h.writer, floor, &listed).ok()?;
+                    parked = replica
+                        .held_epochs()
+                        .iter()
+                        .find(|now| now.writer == h.writer)
+                        .is_none_or(|now| now.epochs == [floor]);
+                    Some(dropped)
+                })
                 .unwrap_or(0);
             self.dropped.fetch_add(
                 u64::try_from(dropped).unwrap_or(u64::MAX),
@@ -165,7 +179,11 @@ impl Upkeep {
             } else {
                 entry.wait.saturating_mul(2).min(MAX_WAIT)
             };
-            entry.at = now.checked_add(entry.wait).unwrap_or(now);
+            entry.at = if parked {
+                None
+            } else {
+                Some(now.checked_add(entry.wait).unwrap_or(now))
+            };
         }
     }
 }

@@ -214,6 +214,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         inherited,
     ));
     let parts = copy_confirm::WriterParts::of(config, &log, (&heads, &names, &ephemeral));
+    load.set_quorum_log(parts.is_some());
     let committer = Arc::new(NodeLogCommitter::new(
         log,
         first_epoch,

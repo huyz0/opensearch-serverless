@@ -205,3 +205,28 @@ fn the_store_registers_read_a_register_and_an_absent_one_is_none() {
     ensembles.open(&read, [2; 16], fragment).unwrap();
     assert_eq!(registers.listed("w"), Some((2, vec![1, 2])));
 }
+
+#[test]
+fn a_writer_left_holding_only_its_registers_floor_epoch_is_never_read_again() {
+    let r = rig();
+    append(&r.replica, "w", 1);
+    append(&r.replica, "w", 2);
+    r.replica.seal("w", 2).unwrap();
+    // Collected: the register keeps only its highest epoch.
+    r.fake.set("w", Some((2, vec![2])));
+    let t = Instant::now();
+    r.upkeep.tick(t);
+    assert_eq!(held(&r.replica, "w"), vec![2]);
+    let day = Duration::from_secs(86_400);
+    for k in 1..=48u32 {
+        r.upkeep.tick(t + day / 2 * k);
+    }
+    assert_eq!(reads(&r), 1, "a sealed floor epoch can never go");
+    // The writer comes back here: read again.
+    append(&r.replica, "w", 3);
+    r.replica.seal("w", 3).unwrap();
+    r.fake.set("w", Some((3, vec![3])));
+    r.upkeep.tick(t + day * 25);
+    assert_eq!(reads(&r), 2);
+    assert_eq!(held(&r.replica, "w"), vec![3]);
+}

@@ -38,8 +38,8 @@ const NODES: [(&str, &str); 4] = [("node-1", "a"), ("node-2", "b"), ("p-c", "c")
 
 /// The replicas of [`NODES`], called in process; a replica in `down` fails as a dead
 /// node's transport does.
-struct Replicas {
-    replicas: HashMap<String, Arc<QuorumReplica>>,
+pub(super) struct Replicas {
+    pub(super) replicas: HashMap<String, Arc<QuorumReplica>>,
     down: Mutex<HashSet<String>>,
 }
 
@@ -138,15 +138,15 @@ impl ShardAdmission for Admit {
 }
 
 /// The register and replicas every node of a test shares.
-struct Quorum {
-    state: Arc<dyn StateStore>,
-    replicas: Arc<Replicas>,
+pub(super) struct Quorum {
+    pub(super) state: Arc<dyn StateStore>,
+    pub(super) replicas: Arc<Replicas>,
     /// Quorum readers made by the factories [`give_quorum_log`] installs.
     made: Arc<AtomicUsize>,
     _dir: TempDir,
 }
 
-fn quorum() -> Quorum {
+pub(super) fn quorum() -> Quorum {
     let dir = TempDir::new("writer-ebs-takeover");
     let replicas = NODES
         .iter()
@@ -169,7 +169,7 @@ fn quorum() -> Quorum {
 
 /// Gives `node`'s role a quorum log committer over `q`, and its takeover's
 /// `predecessors`, if any, the node's quorum readers over the same.
-fn give_quorum_log(
+pub(super) fn give_quorum_log(
     c: &Cluster,
     q: &Quorum,
     node: &'static str,
@@ -224,7 +224,7 @@ fn give_quorum_log(
 
 /// A takeover whose predecessors read no S3 log and get their quorum
 /// readers from [`give_quorum_log`].
-fn takeover(c: &Cluster) -> (Takeover, Arc<Predecessors>) {
+pub(super) fn takeover(c: &Cluster) -> (Takeover, Arc<Predecessors>) {
     let predecessors = Arc::new(Predecessors::new(Box::new(|_| {
         panic!("an ebs shard reads no S3 log")
     })));
@@ -248,7 +248,7 @@ fn create_ebs(c: &Cluster, name: &str, uuid: &str) {
 }
 
 /// node-1 logs `a` and `b` to its quorum log, publishes neither, and dies.
-fn first_writer(c: &Cluster, q: &Quorum) -> Node {
+pub(super) fn first_writer(c: &Cluster, q: &Quorum) -> Node {
     create_ebs(c, "logs", "u1");
     let one = node_with(c, "node-1", 1, false, None, None);
     give_quorum_log(c, q, "node-1", &one, None);
@@ -259,7 +259,7 @@ fn first_writer(c: &Cluster, q: &Quorum) -> Node {
 }
 
 /// Shard 0 of `logs`'s head.
-fn head_of(c: &Cluster) -> ShardHead {
+pub(super) fn head_of(c: &Cluster) -> ShardHead {
     let membership = Membership::new(
         c.store.clone(),
         "",
@@ -290,7 +290,7 @@ fn node_one_epochs(q: &Quorum) -> Vec<String> {
 }
 
 /// The state of each epoch `node`'s register lists.
-fn epochs_of(q: &Quorum, node: &str) -> Vec<String> {
+pub(super) fn epochs_of(q: &Quorum, node: &str) -> Vec<String> {
     let ensembles = Ensembles::new(&*q.state, "", node).expect("names");
     let read = ensembles.read().expect("reads");
     read.ensemble

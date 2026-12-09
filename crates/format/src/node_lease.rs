@@ -22,10 +22,12 @@ use std::cmp::Ordering;
 use crate::error::FormatError;
 use crate::json::out::Out;
 use crate::json::{Reader, Token};
+use read::{int, lenient_true, roles, text};
 
 mod copies;
 mod disk;
 mod epochs;
+mod read;
 
 pub use copies::{CopiesShort, MAX_SHORT_UUIDS};
 pub use disk::DiskClass;
@@ -95,6 +97,10 @@ pub struct NodeLease {
     /// The node serves an open quorum log replica, for writers picking
     /// peers; false is not written.
     pub quorum: bool,
+    /// The node may hold quorum log epochs in its log ensemble register: a
+    /// dead lease that says so is listed dead and never pruned until a
+    /// reaper collected the register; false is not written.
+    pub quorum_log: bool,
 }
 
 /// The Java's `String.compareTo`: by UTF-16 code unit, which differs from
@@ -135,7 +141,16 @@ impl NodeLease {
             copies_short: None,
             disk: DiskClass::Ok,
             quorum: false,
+            quorum_log: false,
         }
+    }
+
+    /// Whether a successor may have to replay something of this node: its
+    /// lease names S3 write-log epochs or says it may hold quorum log
+    /// epochs. A dead lease that does is never pruned.
+    #[must_use]
+    pub fn names_epochs(&self) -> bool {
+        !self.node_log.is_empty() || self.quorum_log
     }
 
     /// The roles, sorted and without repeats.
@@ -265,6 +280,10 @@ impl NodeLease {
             out.end_array();
         }
         disk::write(&mut out, self.disk);
+        // Never cut: a dead node's quorum log is found by it alone.
+        if self.quorum_log {
+            out.bool_field("quorum_log", true);
+        }
         if quorum {
             out.bool_field("quorum", true);
         }
@@ -322,9 +341,10 @@ struct Fields {
     copies_short: Option<CopiesShort>,
     disk: DiskClass,
     quorum: bool,
+    quorum_log: bool,
 }
 
-const FIELDS: [&str; 19] = [
+const FIELDS: [&str; 20] = [
     "node_id",
     "ephemeral_id",
     "address",
@@ -344,6 +364,7 @@ const FIELDS: [&str; 19] = [
     "copies_short",
     "disk",
     "quorum",
+    "quorum_log",
 ];
 
 impl Fields {
@@ -369,6 +390,7 @@ impl Fields {
             copies_short: None,
             disk: DiskClass::Ok,
             quorum: false,
+            quorum_log: false,
         }
     }
 
@@ -409,11 +431,10 @@ impl Fields {
             16 => self.copies_short = copies::read(json)?,
             17 => self.disk = disk::read(json)?,
             // Lenient, as the other Rust-only fields: only `true` counts.
-            _ => {
-                let first = json.expect_token()?;
-                self.quorum = first == Token::Bool(true);
-                json.skip_after(&first)?;
-            }
+            18 => self.quorum = lenient_true(json)?,
+            19 => self.quorum_log = lenient_true(json)?,
+            // Every position of FIELDS has its arm above.
+            _ => return json.skip_value(),
         }
         Ok(())
     }
@@ -446,6 +467,7 @@ impl Fields {
             copies_short: self.copies_short,
             disk: self.disk,
             quorum: self.quorum,
+            quorum_log: self.quorum_log,
         };
         lease.set_ramp_permille(
             self.ramp
@@ -454,34 +476,5 @@ impl Fields {
         lease.set_roles(self.roles);
         lease.set_zone(self.zone);
         Ok(lease)
-    }
-}
-
-fn text(json: &mut Reader<'_>) -> Result<String, FormatError> {
-    match json.expect_token()? {
-        Token::Str(s) => Ok(s.into_owned()),
-        _ => Err(json.error("a lease's text field is a string")),
-    }
-}
-
-fn int(json: &mut Reader<'_>) -> Result<i64, FormatError> {
-    match json.expect_token()? {
-        Token::Int(n) => Ok(n),
-        _ => Err(json.error("a lease's number is an integer")),
-    }
-}
-
-fn roles(json: &mut Reader<'_>) -> Result<Vec<String>, FormatError> {
-    if json.expect_token()? != Token::StartArray {
-        return Err(json.error("roles is an array"));
-    }
-    // ALLOC: the lease's roles, bounded by MAX_LEASE_BYTES.
-    let mut roles = Vec::new();
-    loop {
-        match json.expect_token()? {
-            Token::EndArray => return Ok(roles),
-            Token::Str(s) => roles.push(s.into_owned()),
-            _ => return Err(json.error("a role is a string")),
-        }
     }
 }

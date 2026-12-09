@@ -420,7 +420,7 @@ impl Membership {
                 ids.retain(|id| id != node_id);
                 self.write_index(&ids, index_generation, &mut own.index)?;
             }
-            if self.config.conditional_deletes && stored.node_log.is_empty() {
+            if self.config.conditional_deletes && !stored.names_epochs() {
                 self.store.delete_register(&key, released_at)?;
             }
         }

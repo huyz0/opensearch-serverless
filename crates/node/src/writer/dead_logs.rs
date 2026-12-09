@@ -15,10 +15,10 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_format::{NodeLogEpoch, ShardKey, ShardRef};
 use oss_janitor::JanitorError;
-use oss_janitor::node_log::{Commits, Committed, FencedLog, NodeLogs};
+use oss_janitor::node_log::{Commits, Committed, FencedLog, FencedQuorumLog, NodeLogs, QuorumLogs};
 use oss_writer::bucket::{BucketStore, ManifestWrite};
 use oss_writer::log::{NodeLogStore, NodeLogTakeover};
-use oss_writer::takeover::{Predecessors, commit_checkpoint, member_checkpoint};
+use oss_writer::takeover::{LogClass, Predecessors, commit_checkpoint, member_checkpoint};
 
 use super::predecessors::lease_epochs;
 
@@ -73,8 +73,9 @@ impl StoreNodeLogs {
     }
 }
 
-/// A fenced log: what the takeover reader found.
-struct Fenced(Arc<NodeLogTakeover>);
+/// A fenced log: what the takeover reader found, and for a quorum log the
+/// generation of the register read its fence took (what is judged).
+struct Fenced(Arc<NodeLogTakeover>, Option<u64>);
 
 impl FencedLog for Fenced {
     fn named(&self) -> Result<Vec<ShardKey>, JanitorError> {
@@ -93,6 +94,37 @@ impl FencedLog for Fenced {
     }
 }
 
+impl FencedQuorumLog for Fenced {
+    fn forget(&self) -> Result<bool, JanitorError> {
+        let Some(judged) = self.1 else {
+            return Err(JanitorError::Log("a quorum log fenced at no register read".into()));
+        };
+        self.0.forget_fenced(judged).map_err(log_error)
+    }
+}
+
+impl QuorumLogs for StoreNodeLogs {
+    fn fence(&self, node: &str) -> Result<Box<dyn FencedQuorumLog + '_>, JanitorError> {
+        let reader = match &self.shared {
+            Some(shared) => shared.of_class(node, LogClass::Quorum).map_err(log_error)?,
+            None => None,
+        };
+        let Some(takeover) = reader else {
+            return Err(JanitorError::Log(
+                "this node reads no quorum write log".into(),
+            ));
+        };
+        // A reader kept from an earlier take or try: the register may have
+        // moved since its fence.
+        takeover.refresh().map_err(log_error)?;
+        takeover.fence_all().map_err(log_error)?;
+        // Taken once, here: a take sharing the reader may fence it afresh
+        // while this judgment runs, and the forget must be refused then.
+        let judged = takeover.fenced_generation();
+        Ok(Box::new(Fenced(takeover, judged)))
+    }
+}
+
 impl NodeLogs for StoreNodeLogs {
     fn fence(
         &self,
@@ -103,7 +135,7 @@ impl NodeLogs for StoreNodeLogs {
             && let Some(takeover) = shared.of_naming(node, epochs).map_err(log_error)?
         {
             takeover.fence_all().map_err(log_error)?;
-            return Ok(Box::new(Fenced(takeover)));
+            return Ok(Box::new(Fenced(takeover, None)));
         }
         let store = Arc::clone(&self.store);
         let base = self.base.clone();
@@ -117,7 +149,7 @@ impl NodeLogs for StoreNodeLogs {
             Box::new(move || Ok(lease_epochs(store.as_ref(), &base, &again)?.unwrap_or_default())),
         );
         takeover.fence_all().map_err(log_error)?;
-        Ok(Box::new(Fenced(Arc::new(takeover))))
+        Ok(Box::new(Fenced(Arc::new(takeover), None)))
     }
 
     fn delete_range(&self, node: &str, epoch: u64, from: u64, to: u64) -> Result<(), JanitorError> {

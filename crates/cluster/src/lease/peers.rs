@@ -119,4 +119,41 @@ impl Membership {
             SwapOutcome::Applied(_)
         ))
     }
+
+    /// Stops `node_id`'s lease saying it may hold quorum log epochs, once a
+    /// reaper collected its log ensemble register: by a swap, only while
+    /// the lease is still the dead process `ephemeral_id`'s, so a node that
+    /// came back (a new process, or a renewal) wins. True when the lease no
+    /// longer says so, or is gone.
+    ///
+    /// # Errors
+    ///
+    /// [`ClusterError`] when the read or the swap fails.
+    pub fn forget_quorum_log(
+        &self,
+        node_id: &str,
+        ephemeral_id: &str,
+    ) -> Result<bool, ClusterError> {
+        let key = self.lease_key(node_id)?;
+        // ALLOC: one lease buffer, MAX_LEASE_BYTES.
+        let mut buf = vec![0u8; MAX_LEASE_BYTES];
+        let Some((generation, mut lease)) = self.read_lease(&key, &mut buf)? else {
+            return Ok(true);
+        };
+        if !lease.quorum_log {
+            return Ok(true);
+        }
+        if lease.ephemeral_id != ephemeral_id
+            || (!lease.revoked && !lease.is_expired_at(self.clock.now_millis()))
+        {
+            return Ok(false);
+        }
+        lease.quorum_log = false;
+        let len = lease.write(&mut buf)?;
+        let value = buf.get(..len).unwrap_or_default();
+        Ok(matches!(
+            self.store.swap_register(&key, generation, value)?,
+            SwapOutcome::Applied(_)
+        ))
+    }
 }

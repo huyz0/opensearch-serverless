@@ -37,6 +37,9 @@ use oss_format::node_log_format::decode;
 use oss_format::{EnsembleState, NodeLogEntry, NodeLogHeader, Slice};
 use oss_quorum_log::{MAX_READ_BYTES, ReadRange, Refusal};
 
+mod forget;
+pub(in crate::log) use forget::Judged;
+
 use super::entries::Entries;
 use super::{Fenced, TakeoverError};
 use crate::log::LogError;
@@ -93,8 +96,9 @@ pub struct QuorumSource {
     /// For this node's own log: the epochs this process opened, never
     /// closed (D4); open ones are left unread.
     own: Option<OwnEpochs>,
-    /// The register generation the epochs were found at.
-    seen: Mutex<Option<u64>>,
+    /// The register as the epochs were found in it: its generation tells
+    /// whether it moved, and a forget swaps on it.
+    seen: Mutex<Option<EnsembleRead>>,
     epochs: Mutex<BTreeMap<u64, Epoch>>,
     kept: Mutex<Kept>,
     /// The replica that last served a read, asked first next time.
@@ -198,7 +202,9 @@ impl QuorumSource {
     /// Whether the register moved since the epochs were found.
     pub(super) fn moved(&self) -> Result<bool, TakeoverError> {
         let read = self.register()?.read().map_err(quorum)?;
-        Ok(*locked(&self.seen) != Some(read.generation))
+        Ok(locked(&self.seen)
+            .as_ref()
+            .is_none_or(|seen| seen.generation != read.generation))
     }
 
     /// Closes every open epoch, then finds each closed epoch's end and
@@ -261,7 +267,7 @@ impl QuorumSource {
             }
             last_headers.insert(e.epoch, header.map(Arc::new));
         }
-        *locked(&self.seen) = Some(read.generation);
+        *locked(&self.seen) = Some(read);
         Ok(Fenced { ends, last_headers })
     }
 
@@ -381,6 +387,10 @@ impl QuorumSource {
                 }
                 break;
             }
+        }
+        // Forgotten since the fence: it held nothing unpublished.
+        if self.forgotten(epoch)? {
+            return Ok(None);
         }
         Err(quorum(format_args!(
             "no replica served entry {ordinal} of epoch {epoch} ({})",

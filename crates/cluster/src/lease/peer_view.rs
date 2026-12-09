@@ -158,7 +158,7 @@ impl Membership {
             let gone = lease.revoked || lease.is_expired_at(now);
             let into = if !gone {
                 &mut live
-            } else if !lease.node_log.is_empty() {
+            } else if lease.names_epochs() {
                 &mut dead
             } else {
                 continue;

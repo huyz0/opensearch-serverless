@@ -288,6 +288,40 @@ impl NodeLogTakeover {
         Ok(())
     }
 
+    /// The generation of the register read a quorum log's fence took, if
+    /// one is held; `None` for an S3 log. A judgment that started from it
+    /// passes it to [`NodeLogTakeover::forget_fenced`].
+    pub fn fenced_generation(&self) -> Option<u64> {
+        match &self.source {
+            Source::Quorum(q) if self.lock().is_some() => q.fenced_generation(),
+            _ => None,
+        }
+    }
+
+    /// For a dead node's quorum log whose named shards were all judged
+    /// published on the fence at generation `judged`: drops every closed
+    /// epoch of the register as that fence found it, by one swap on that
+    /// read, never its highest (docs/specs/ebs-quorum-upkeep U3). Whether
+    /// it landed; false when the register moved since the fence, or when
+    /// the reader, shared with takes, was fenced afresh since (that fence
+    /// is left alone). A fence at `judged` is dropped either way.
+    ///
+    /// # Errors
+    ///
+    /// For an S3 log, a log not fenced, or a swap with no answer.
+    pub fn forget_fenced(&self, judged: u64) -> Result<bool, TakeoverError> {
+        let Source::Quorum(q) = &self.source else {
+            return Err(TakeoverError::Quorum("an S3 log forgets no epochs".into()));
+        };
+        match q.forget_judged(judged)? {
+            quorum::Judged::Refenced => Ok(false),
+            judged => {
+                *self.lock() = None;
+                Ok(matches!(judged, quorum::Judged::Forgotten))
+            }
+        }
+    }
+
     /// Drops the whole entries a quorum log's reader kept for the take
     /// that ends; nothing for an S3 log.
     pub fn release(&self) {
