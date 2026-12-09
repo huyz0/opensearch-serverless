@@ -12,3 +12,17 @@ All numbers are provisional (emulator, one machine, release build for CPU).
 - AC-8: malformed entries give no filter (`malformed_entries_give_no_filter_never_an_error`, `a_malformed_key_gives_no_filters_never_an_error`). Publish CPU, 20 keyword fields over 10 segments, 25 terms each: 63 µs per digest with 0, 493 µs with 256 (about 430 µs more per publish, release build).
 
 Honesty notes: the CPU and register-size numbers in AC-5 and AC-8 come from a one-off harness that is not kept in the tree, so they are not reproducible from it. The path from the register value through `Publishing` to a refresh's published manifest has no end-to-end test (NOT-RUN); the node test injects the filter into the register by hand. A Java republish dropping the key is not tested against the Java shell (NOT-RUN).
+
+## Follow-up measured, not built: a per-segment term filter in the manifest
+
+Question: would a filter per segment (not per commit) let a cold shard open only the segments that can match? One-off harness, not kept in the tree, provisional: the node's merge settings (8 segments a tier, 10 at once, 64 MiB), a shard fed by 100 to 1,000 documents a refresh, release build.
+
+| Workload | Segments after merging | A queried term sits in |
+|---|---|---|
+| 1,000 random tenants, 200 refreshes of 100 docs | 3 | 70% of segments on average |
+| 50 random tenants, same feed | 3 | 93% |
+| 1,000 random tenants, 24 refreshes of 1,000 docs | 8 | 68% |
+| context-aware, one tenant a shard | 8 | 100% (the shard filter already decides) |
+| a 20-value service field, any feed | 3 to 8 | 100% |
+
+Reading: merging leaves 3 to 8 segments, so a per-segment filter could skip at most about 30% of a shard's segment opens, and only for a rare random term; the commit-wide filter of this change already skips the whole shard when no segment has the term. The cost is real: 8 segments at about 700 bytes a 256-term field is 5.6 KB for one field, past the 4 KiB register budget, and a field with 1,000 distinct terms per segment gets none. Decision: not built. What would change it: a workload that keeps many (more than about 20) unmerged segments in a published commit with sparse tenants, which this measurement did not find; re-measure then.
