@@ -180,7 +180,7 @@ fn an_empty_pattern_is_refused_and_changes_nothing() {
 
 // AC-7
 #[test]
-fn a_secured_write_to_a_missing_index_stays_a_404() {
+fn a_secured_administrators_write_to_a_missing_index_makes_it() {
     let dir = TempDir::new("boot-auto-create-secured");
     let root = dir.path().display().to_string();
     let hash = bcrypt::hash("Adm1n!Password", 4).expect("hash");
@@ -205,6 +205,6 @@ fn a_secured_write_to_a_missing_index_stays_a_404() {
         )
     };
     let wrote = send("PUT", "/sec/_doc/1", Some("{}"));
-    assert_eq!(wrote.status, 404, "{}", wrote.text());
-    assert_eq!(send("HEAD", "/sec", None).status, 404);
+    assert_eq!(wrote.status, 201, "{}", wrote.text());
+    assert_eq!(send("HEAD", "/sec", None).status, 200);
 }

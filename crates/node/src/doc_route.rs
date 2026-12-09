@@ -3,6 +3,7 @@
 //! rules, the write log and shard routing are the `_bulk` path's.
 
 pub mod auto_create;
+pub mod auto_create_gate;
 pub mod scratch;
 pub(crate) mod write_params;
 

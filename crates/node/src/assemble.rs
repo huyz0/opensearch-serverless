@@ -308,6 +308,7 @@ pub fn assemble(
     }
     let sec = get_route::security::install(&gets, security)?;
     if let Some(state) = &sec {
+        crate::doc_route::auto_create_gate::bind(&config.live, state);
         search.set_read_scope(Arc::new(
             crate::security_scope::SecurityScope::new(Arc::clone(state)).with_system(
                 crate::security_authz::SystemGuard::live(Arc::clone(&config.live.system_indices)),
