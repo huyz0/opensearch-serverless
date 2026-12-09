@@ -92,6 +92,9 @@ pub struct NodeLease {
     pub copies_short: Option<CopiesShort>,
     /// How full the node's disk is, for holder picks; `Ok` is not written.
     pub disk: DiskClass,
+    /// The node serves an open quorum log replica, for writers picking
+    /// peers; false is not written.
+    pub quorum: bool,
 }
 
 /// The Java's `String.compareTo`: by UTF-16 code unit, which differs from
@@ -131,6 +134,7 @@ impl NodeLease {
             node_log: Vec::new(),
             copies_short: None,
             disk: DiskClass::Ok,
+            quorum: false,
         }
     }
 
@@ -190,17 +194,24 @@ impl NodeLease {
     /// [`FormatError::TooLarge`] when the lease is longer than `buf` or than
     /// [`MAX_LEASE_BYTES`] even without `copies_short`: `actual` is the
     /// length it needs. A `copies_short` that does not fit is cut: its
-    /// uuids, then the whole field.
+    /// uuids, then the whole field, then the `quorum` flag.
     pub fn write(&self, buf: &mut [u8]) -> Result<usize, FormatError> {
-        copies::fit(self.copies_short.as_ref(), |short| {
-            self.write_with(buf, short)
-        })
+        let written = copies::fit(self.copies_short.as_ref(), |short| {
+            self.write_with(buf, short, self.quorum)
+        });
+        match written {
+            // The quorum flag goes next: without it the node is only no
+            // writer's peer, where a lease past its bound is a dead node.
+            Err(FormatError::TooLarge { .. }) if self.quorum => self.write_with(buf, None, false),
+            other => other,
+        }
     }
 
     fn write_with(
         &self,
         buf: &mut [u8],
         short: Option<(u32, &[String])>,
+        quorum: bool,
     ) -> Result<usize, FormatError> {
         let cap = buf.len().min(MAX_LEASE_BYTES);
         let mut out = Out::new(buf.get_mut(..cap).unwrap_or_default());
@@ -254,6 +265,9 @@ impl NodeLease {
             out.end_array();
         }
         disk::write(&mut out, self.disk);
+        if quorum {
+            out.bool_field("quorum", true);
+        }
         if let Some((shards, uuids)) = short {
             copies::write(&mut out, shards, uuids);
         }
@@ -307,9 +321,10 @@ struct Fields {
     node_log: Vec<NodeLogEpoch>,
     copies_short: Option<CopiesShort>,
     disk: DiskClass,
+    quorum: bool,
 }
 
-const FIELDS: [&str; 18] = [
+const FIELDS: [&str; 19] = [
     "node_id",
     "ephemeral_id",
     "address",
@@ -328,6 +343,7 @@ const FIELDS: [&str; 18] = [
     "ramp_permille",
     "copies_short",
     "disk",
+    "quorum",
 ];
 
 impl Fields {
@@ -352,6 +368,7 @@ impl Fields {
             node_log: Vec::new(),
             copies_short: None,
             disk: DiskClass::Ok,
+            quorum: false,
         }
     }
 
@@ -390,7 +407,13 @@ impl Fields {
             14 => self.search_since = Some(int(json)?),
             15 => self.ramp = Some(int(json)?),
             16 => self.copies_short = copies::read(json)?,
-            _ => self.disk = disk::read(json)?,
+            17 => self.disk = disk::read(json)?,
+            // Lenient, as the other Rust-only fields: only `true` counts.
+            _ => {
+                let first = json.expect_token()?;
+                self.quorum = first == Token::Bool(true);
+                json.skip_after(&first)?;
+            }
         }
         Ok(())
     }
@@ -422,6 +445,7 @@ impl Fields {
             node_log: self.node_log,
             copies_short: self.copies_short,
             disk: self.disk,
+            quorum: self.quorum,
         };
         lease.set_ramp_permille(
             self.ramp

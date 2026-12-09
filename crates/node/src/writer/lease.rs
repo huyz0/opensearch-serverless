@@ -19,6 +19,8 @@ pub struct LoadReport {
     copies: CopiesReport,
     /// The disk class, as `DiskClass::wire` numbers it.
     disk: AtomicI64,
+    /// Whether the node serves an open quorum log replica.
+    quorum: AtomicBool,
 }
 
 impl Default for LoadReport {
@@ -29,6 +31,7 @@ impl Default for LoadReport {
             cap: AtomicI32::new(-1),
             copies: CopiesReport::default(),
             disk: AtomicI64::new(0),
+            quorum: AtomicBool::new(false),
         }
     }
 }
@@ -52,9 +55,16 @@ impl LoadReport {
         self.disk.store(class.wire(), Ordering::Relaxed);
     }
 
-    /// Puts the load, the disk class and the shards short of copies in
-    /// `lease`.
+    /// Records whether the next lease says the node serves an open quorum
+    /// log replica (docs/specs/ebs-quorum-writer W7).
+    pub fn set_quorum(&self, open: bool) {
+        self.quorum.store(open, Ordering::Relaxed);
+    }
+
+    /// Puts the load, the disk class, the quorum replica flag and the
+    /// shards short of copies in `lease`.
     pub fn stamp(&self, lease: &mut NodeLease) {
+        lease.quorum = self.quorum.load(Ordering::Relaxed);
         lease.held = self.held.load(Ordering::Relaxed);
         lease.cap = self.cap.load(Ordering::Relaxed);
         lease.disk = DiskClass::from_wire(self.disk.load(Ordering::Relaxed));
@@ -225,5 +235,20 @@ mod tests {
         lease.address = "x".repeat(oss_format::MAX_LEASE_BYTES - 100);
         assert!(copies.check_fits(&lease), "left out");
         assert!(copies.check_fits(&lease), "still left out");
+    }
+
+    // docs/specs/ebs-quorum-writer W7
+    #[test]
+    fn the_quorum_flag_a_lease_reports_is_what_was_last_set() {
+        let load = LoadReport::default();
+        let mut lease = NodeLease::new("n", "e", "a", 0);
+        load.stamp(&mut lease);
+        assert!(!lease.quorum);
+        load.set_quorum(true);
+        load.stamp(&mut lease);
+        assert!(lease.quorum);
+        load.set_quorum(false);
+        load.stamp(&mut lease);
+        assert!(!lease.quorum);
     }
 }

@@ -334,3 +334,18 @@ Two code reviews. One said ship; the other said fix first, for tests and memory 
 - `LeaseOf` is documented as answering from memory, because the deadline starts after it.
 
 Not tested: the unknown-action mapping, since the suite has no node without the actions.
+
+### Sub-slice 2e-ii as built
+
+- **Lease.** `NodeLease.quorum`: the node serves an open quorum log replica.
+  - Written as `"quorum":true` only when set, after `disk` and before `copies_short`. A lease without it is byte-identical to before.
+  - Read leniently, as the other Rust-only fields are: only `true` counts, and the Java skips the field as unknown.
+  - Near `MAX_LEASE_BYTES` it is cut after `copies_short`: a lease too large with both is written without `copies_short`, then without the flag. A node whose flag is cut is simply not picked.
+  - A lease written by the Java digest writer, or by an older node, carries no flag, so that node is never a peer. Opens then fail closed (`no peers`); they never pick a node that cannot answer.
+  - `LoadReport::set_quorum` sets it for the next renewal. Which node calls it, when its replica slot is `Open`, is wired in 2e-iii.
+- **Peers.** `oss_node::quorum_peer::LeasePeers` implements `Peers` from the leases in memory. Its own zone is this node's lease zone. Candidates are live, flagged, zoned leases other than this node's; an expired or revoked lease in the view counts as dead. `LeasePeers::process_of` gives the transport peer the live process of a node id.
+- **Settings.** `serverless.wal.node_log.quorum.enabled` is static, default false; 2e-iii must add it to `persisted::at_start` when it reads it. `ack_timeout_millis` (2000, 200..60000), `max_unknown` (8, 2..1000) and `lag_entries` (4096, 1..2^20) are marked dynamic, so the register takes updates: `quorum_log_setting::writer_config` reads them, and an out-of-bounds value keeps the default. The floors keep a slow fsync or one lost answer from ending the epoch, which leaves the committer terminal until slice 3. The W3 pipelining keys come with 2f.
+
+### Code reviews of 2e-ii
+
+Two independent reviews. Both found the three writer settings not marked dynamic, so `Registry::check_update` would refuse an update (fixed, with a test of the flags). One found the flag could push a lease with `copies_short` past the size bound (fixed: cut after `copies_short`, with a test). Both asked for floors that cannot end an epoch on one slow answer (raised), a revoked lease in the peers test (added), and the digest gap written down (above).

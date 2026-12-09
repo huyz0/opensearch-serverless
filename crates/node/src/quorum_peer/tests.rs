@@ -3,6 +3,7 @@
 //! process it names.
 
 use super::*;
+use oss_writer::log::quorum::Peers;
 
 #[test]
 fn every_wire_failure_is_the_refusal_the_replica_gave() {
@@ -93,4 +94,53 @@ fn a_lease_names_its_process_when_its_address_parses() {
     );
     lease.address = "nowhere".into();
     assert_eq!(PeerProcess::of(&lease), None);
+}
+
+struct Fixed(std::sync::Mutex<Vec<NodeLease>>);
+
+impl crate::push_link::Leases for Fixed {
+    fn current(&self) -> Arc<[NodeLease]> {
+        self.0.lock().unwrap().clone().into()
+    }
+}
+
+fn replica(id: &str, zone: Option<&str>, quorum: bool, expires: i64) -> NodeLease {
+    let mut lease = NodeLease::new(id, &format!("{id}-e"), "127.0.0.1:9300", expires);
+    lease.set_zone(zone.map(str::to_owned));
+    lease.quorum = quorum;
+    lease
+}
+
+#[test]
+fn peers_are_live_flagged_zoned_replicas_other_than_this_node() {
+    let leases = Arc::new(Fixed(std::sync::Mutex::new(vec![
+        replica("w", Some("a"), true, 100),
+        replica("b1", Some("b"), true, 100),
+        replica("b2", Some("b"), false, 100),
+        replica("c1", Some("c"), true, 10),
+        replica("c2", None, true, 100),
+        replica("d1", Some("d"), true, 100),
+        {
+            let mut revoked = replica("e1", Some("e"), true, 100);
+            revoked.revoked = true;
+            revoked
+        },
+    ])));
+    let clock: LeaseClock = Arc::new(|| 50);
+    let peers = LeasePeers::new("w", leases.clone(), Arc::clone(&clock));
+    assert_eq!(peers.own_zone().as_deref(), Some("a"));
+    let ids: Vec<String> = peers.candidates().into_iter().map(|c| c.node_id).collect();
+    assert_eq!(
+        ids,
+        ["b1", "d1"],
+        "unflagged, expired, revoked, zoneless and self left out"
+    );
+    let process_of = LeasePeers::process_of(leases, clock);
+    assert_eq!(
+        process_of("b1").map(|p| p.ephemeral_id),
+        Some("b1-e".into())
+    );
+    assert_eq!(process_of("c1"), None, "expired");
+    assert_eq!(process_of("e1"), None, "revoked");
+    assert_eq!(process_of("zz"), None);
 }

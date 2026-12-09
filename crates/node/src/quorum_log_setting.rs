@@ -1,8 +1,11 @@
-//! The quorum write log replica's settings (docs/specs/ebs-quorum-log,
+//! The quorum write log's settings. The replica's (docs/specs/ebs-quorum-log,
 //! part 1b): whether this node serves as a replica of other nodes' logs,
-//! its transport lane and its journal's size. All read once at start.
+//! its transport lane and its journal's size, all read once at start. The
+//! writer's (docs/specs/ebs-quorum-writer W7): whether this node writes
+//! `ebs` shards to a quorum log, read at start, and how it waits, read
+//! with every register poll.
 
-use oss_types::settings::{BoolSetting, IntSetting, LongSetting, Scope, Setting};
+use oss_types::settings::{BoolSetting, IntSetting, LongSetting, Scope, Setting, Source};
 
 /// `serverless.wal.node_log.quorum.replica.enabled`: whether this node keeps
 /// replicas of other nodes' quorum write logs, in `quorum-log/` of its local
@@ -48,6 +51,70 @@ pub const REPLICA_MAX_BYTES: LongSetting = LongSetting::new(
     "Bytes of quorum write log journal this node keeps before refusing appends; read at start.",
 );
 
+/// `serverless.wal.node_log.quorum.enabled`: whether this node writes the
+/// records of `ebs` shards to a quorum log on its own replica and two
+/// peers'. Off by default; read at start.
+pub const ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.wal.node_log.quorum.enabled",
+    false,
+    Scope::Node,
+    "Whether this node writes ebs shards' records to a quorum write log; read at start.",
+);
+
+/// `serverless.wal.node_log.quorum.ack_timeout_millis`: how long one
+/// append waits for its quorum before it is unknown (provisional default;
+/// at least 200 ms, so a slow fsync alone does not end the epoch).
+pub const ACK_TIMEOUT_MILLIS: IntSetting = IntSetting::new(
+    "serverless.wal.node_log.quorum.ack_timeout_millis",
+    2_000,
+    200,
+    60_000,
+    Scope::Node,
+    "Milliseconds one quorum write log append waits for a quorum before its outcome is unknown.",
+)
+.dynamic();
+
+/// `serverless.wal.node_log.quorum.max_unknown`: unknown appends in a row
+/// that end the epoch (at least 2, so one lost answer does not).
+pub const MAX_UNKNOWN: IntSetting = IntSetting::new(
+    "serverless.wal.node_log.quorum.max_unknown",
+    8,
+    2,
+    1_000,
+    Scope::Node,
+    "Quorum write log appends of unknown outcome in a row that end the epoch.",
+)
+.dynamic();
+
+/// `serverless.wal.node_log.quorum.lag_entries`: how far behind a peer may
+/// be and still get a new entry in its catch-up run.
+pub const LAG_ENTRIES: IntSetting = IntSetting::new(
+    "serverless.wal.node_log.quorum.lag_entries",
+    4_096,
+    1,
+    1 << 20,
+    Scope::Node,
+    "Entries a quorum write log peer may lag and still be sent new entries with its catch-up.",
+)
+.dynamic();
+
+/// How the quorum log writer waits, as `source` (the cluster register)
+/// sets it; a value out of bounds keeps the default.
+#[cfg(feature = "writer")]
+#[must_use]
+pub fn writer_config(source: &dyn Source) -> oss_writer::log::quorum::QuorumConfig {
+    let int = |setting: IntSetting| {
+        let value = setting.get(source).unwrap_or_else(|_| setting.default());
+        u64::try_from(value).unwrap_or(0)
+    };
+    oss_writer::log::quorum::QuorumConfig {
+        ack_timeout: std::time::Duration::from_millis(int(ACK_TIMEOUT_MILLIS)),
+        max_unknown: u32::try_from(int(MAX_UNKNOWN)).unwrap_or(u32::MAX),
+        lag_entries: int(LAG_ENTRIES),
+        ..oss_writer::log::quorum::QuorumConfig::default()
+    }
+}
+
 /// The quorum log replica a node runs (docs/specs/ebs-quorum-log, part 1b).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QuorumConfig {
@@ -65,4 +132,59 @@ pub static SETTINGS: &[&Setting] = &[
     REPLICA_WORKERS.setting(),
     REPLICA_QUEUE.setting(),
     REPLICA_MAX_BYTES.setting(),
+    ENABLED.setting(),
+    ACK_TIMEOUT_MILLIS.setting(),
+    MAX_UNKNOWN.setting(),
+    LAG_ENTRIES.setting(),
 ];
+
+#[cfg(all(test, feature = "writer"))]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+
+    use super::{ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, writer_config};
+
+    #[test]
+    fn the_writer_waits_follow_updates_and_the_switch_is_read_at_start() {
+        assert!(ACK_TIMEOUT_MILLIS.setting().dynamic);
+        assert!(MAX_UNKNOWN.setting().dynamic);
+        assert!(LAG_ENTRIES.setting().dynamic);
+        assert!(!ENABLED.setting().dynamic);
+    }
+
+    #[test]
+    fn the_writer_takes_its_defaults_and_follows_the_register() {
+        let none: BTreeMap<String, String> = BTreeMap::new();
+        let config = writer_config(&none);
+        assert_eq!(
+            (config.ack_timeout, config.max_unknown, config.lag_entries),
+            (Duration::from_secs(2), 8, 4_096)
+        );
+        let set: BTreeMap<String, String> = [
+            ("serverless.wal.node_log.quorum.ack_timeout_millis", "750"),
+            ("serverless.wal.node_log.quorum.max_unknown", "3"),
+            ("serverless.wal.node_log.quorum.lag_entries", "0"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let config = writer_config(&set);
+        assert_eq!(config.ack_timeout, Duration::from_millis(750));
+        assert_eq!(config.max_unknown, 3);
+        assert_eq!(config.lag_entries, 4_096, "out of bounds keeps the default");
+        let low: BTreeMap<String, String> = [
+            ("serverless.wal.node_log.quorum.ack_timeout_millis", "199"),
+            ("serverless.wal.node_log.quorum.max_unknown", "1"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let config = writer_config(&low);
+        assert_eq!(
+            (config.ack_timeout, config.max_unknown),
+            (Duration::from_secs(2), 8),
+            "below the floors keeps the defaults"
+        );
+    }
+}

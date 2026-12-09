@@ -18,6 +18,10 @@ use oss_transport::client::{Call, CallError, Client, PeerId};
 use oss_transport::stream::{Input, Output, TaskId};
 use oss_writer::log::quorum::{LogPeer, PeerError};
 
+mod fleet;
+
+pub use fleet::{LeaseClock, LeasePeers};
+
 /// Room for a run's fields beside its frames: the writer name, the
 /// numbers, and one length a frame.
 const RUN_OVERHEAD: usize = MAX_WRITER_NAME + 256 + MAX_RUN_ENTRIES * 10;
