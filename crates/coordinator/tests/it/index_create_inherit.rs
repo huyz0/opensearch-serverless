@@ -193,3 +193,21 @@ fn a_request_without_mappings_inherits_them_whole_and_aliases_pass_through() {
     .unwrap();
     assert_eq!(kept.mapping.as_deref(), Some(r#"{"properties":{}}"#));
 }
+
+#[test]
+fn template_aliases_come_first_and_a_request_alias_of_the_name_replaces_them() {
+    let inherited = from_template(
+        r#"{"index_patterns":["*"],"template":{"aliases":{"a":{},"b":{"is_write_index":true}}}}"#,
+    );
+    let merged = inherit(
+        request(1, Some(r#"{"aliases":{"b":{},"c":{}}}"#)),
+        &inherited,
+    )
+    .unwrap();
+    let names: Vec<&str> = merged.aliases.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["a", "b", "c"]);
+    assert!(merged.aliases[1].1.is_empty(), "the request's b wins");
+    let plain = inherit(request(1, None), &inherited).unwrap();
+    assert_eq!(plain.aliases.len(), 2);
+    assert_eq!(plain.aliases[1].1.len(), 1);
+}

@@ -21,6 +21,8 @@ mod knn_setting;
 mod mapping_get;
 mod mapping_put;
 mod model_refs;
+#[path = "index_route/template_aliases.rs"]
+mod template_aliases;
 const BUF: usize = 1 << 16;
 const NOW: u64 = 1_234_567;
 
@@ -182,7 +184,7 @@ fn what_cannot_be_created_writes_nothing() {
     for (name, body, status) in [
         ("a", r#"{"settings":{"blocks.write":true}}"#, 501),
         ("f", r#"{"settings":{"refresh_interval":"fast"}}"#, 400),
-        ("b", r#"{"aliases":{"x":{}}}"#, 501),
+        ("b", r#"{"aliases":{"x":{"routing":"1"}}}"#, 501),
         ("c", "[1]", 400),
         ("d", r#"{"settings":{"number_of_shards":0}}"#, 400),
         (
