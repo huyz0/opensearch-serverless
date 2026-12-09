@@ -14,6 +14,7 @@ use oss_meta::{DescriptorStore, MetaError, PitClock, Target, new_id};
 use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
 use oss_writer::bucket::policy;
 
+mod aliases;
 mod backing;
 mod created;
 mod ensure;
@@ -70,6 +71,7 @@ pub struct IndexService {
     descriptors: DescriptorStore,
     clock: PitClock,
     buffer_bytes: usize,
+    alias_lease_millis: i64,
     join: Option<BucketJoin>,
     leave: Option<BucketLeave>,
     templates: Option<Arc<TemplateSets>>,
@@ -92,6 +94,7 @@ impl IndexService {
             descriptors,
             clock,
             buffer_bytes,
+            alias_lease_millis: 60_000,
             join: None,
             leave: None,
             templates: None,
@@ -250,11 +253,8 @@ impl IndexService {
         crate::create_settings::refuse_others(&own, is_create_key)?;
         let pins = self.pinned(req, &asked.settings)?;
         asked.settings = own;
-        if !asked.aliases.is_empty() {
-            return Err(unsupported(
-                "aliases at create are not supported by this node yet: create the index, then add them",
-            ));
-        }
+        let aliases = aliases::plan(&mut asked)?;
+        let held_for_aliases = self.reserve_aliases(req, &aliases)?;
         let asked = match &self.templates {
             Some(templates) => {
                 let (mut marker, mut doc, held) = self.template_scratch(req)?;
@@ -270,8 +270,7 @@ impl IndexService {
             None => asked,
         };
         let shards = asked.shards;
-        let uuid = self.build(req, index, asked, &pins)?;
-        self.notify_created(req, index, &uuid);
+        let uuid = self.build_with_aliases(req, index, asked, &pins, &aliases, held_for_aliases)?;
         Ok((uuid, shards))
     }
 
@@ -433,11 +432,6 @@ fn cost_settings(
         }
     }
     Ok(out)
-}
-
-fn unsupported(reason: &str) -> RestError {
-    // ALLOC: error path; one message.
-    refuse(501, "unsupported_index_option", reason)
 }
 
 /// What a failed create answers.
