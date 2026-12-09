@@ -88,7 +88,7 @@ Storage and actions:
 
 A successor of a dead or presumed-dead node, for each epoch up to the one current at acquire:
 
-1. CASes the register floor past it, if not already. A writer still appending is refused by any replica that sees the seal, sees `Fenced`, bumps (one CAS) and is refused for the shard at its next admission.
+1. CASes the register floor past it, if not already. *Amended by slice 3 ([ebs-quorum-takeover](../specs/ebs-quorum-takeover/SPEC.md) D10):* while an epoch's fragments never change, the replicas' seals are the only fence and no register write precedes them; slice 4 (ensemble change) brings a register mark before the seal back. A writer still appending is refused by any replica that sees the seal, sees `Fenced`, bumps (one CAS) and is refused for the shard at its next admission.
 2. Seals on a seal quorum of matching incarnation ids and takes `L` = the highest last ordinal answered.
 3. **Recovers inside that epoch:** rewrites entries above the highest LAC seen up to `L` back into the epoch's own replicas with `recover` (identical bytes only), to a write quorum. Recovery is idempotent; two successors at once write the same bytes.
 4. CASes `closed(L)` into the register. The first to close wins; others read `L` from the register. A bumped but unclosed epoch is not proof of a seal (the bumper may have died): a successor that sees one redoes 2 and 3.
