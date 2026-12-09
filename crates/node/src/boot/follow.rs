@@ -91,6 +91,7 @@ pub(super) fn start(
     let applying = Arc::clone(&heartbeat);
     let (handle, gates) = (assembled.tail_visibility(), node.live.clone());
     let checkpoint = assembled.role.checkpoint_age();
+    let role = Arc::clone(&assembled.role);
     let get_hedge = Arc::clone(&assembled.get_hedge);
     let plugin_settings = Arc::clone(&assembled.plugin_settings);
     let events = assembled.events.clone();
@@ -107,6 +108,9 @@ pub(super) fn start(
                 let held = feed.live().current();
                 gates.apply(&*held);
                 apply(&*held, checkpoint.as_ref(), &get_hedge, &applying);
+                if let Err(why) = role.apply_hold(&*held) {
+                    eprintln!("cluster settings: {why}; the write hold in force is kept");
+                }
                 if let Some(handle) = &handle {
                     handle.set(visibility(&*held, node));
                 }

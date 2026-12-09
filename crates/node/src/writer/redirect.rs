@@ -90,9 +90,45 @@ impl WriterRole {
             .cloned()
     }
 
-    /// Sends a group to `node`, forgetting where a shard is held when the
-    /// node could not apply it.
+    /// Sends a group to `node`, and while `serverless.write.hold_millis`
+    /// allows, places it again, on whoever owns the shard now, as long as it
+    /// reached no one (the owner refused the connection or its lease is
+    /// gone). It then waits for the new owner instead of failing.
     pub(crate) fn forward(
+        &self,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+        group: &[Planned<'_>],
+    ) -> Vec<ItemResult> {
+        let mut results = self.forward_once(node, index, shard, group);
+        let window = self.hold.window();
+        if window.is_zero() || !results.first().is_some_and(reached_no_one) {
+            return results;
+        }
+        let until = std::time::Instant::now().checked_add(window);
+        let mut attempt = 0u32;
+        while results.first().is_some_and(reached_no_one) {
+            let pause = super::hold::pause(attempt);
+            let left = until.map_or(pause, |u| {
+                u.saturating_duration_since(std::time::Instant::now())
+            });
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(pause.min(left));
+            attempt = attempt.saturating_add(1);
+            results = match self.routes.owner(index, shard) {
+                Owner::Node(next) => self.forward_once(&next, index, shard, group),
+                Owner::Local => self.take_after_refusal(node, index, shard, group, results),
+            };
+        }
+        results
+    }
+
+    /// Sends a group to `node` once, forgetting where a shard is held when
+    /// the node could not apply it.
+    fn forward_once(
         &self,
         node: &str,
         index: &IndexInfo,
@@ -268,6 +304,14 @@ fn leaving_pause(read: u32) -> std::time::Duration {
 /// Whether a forward found its owner gone before sending anything.
 fn refused_as_gone(result: &ItemResult) -> bool {
     matches!(result, ItemResult::Failed { error, .. } if error.kind() == crate::cluster_owner::OWNER_GONE)
+}
+
+/// Whether a forward reached no one: the owner refused the connection, or
+/// its lease is gone. Nothing was applied, so the group may be placed again.
+fn reached_no_one(result: &ItemResult) -> bool {
+    refused_as_gone(result)
+        || matches!(result, ItemResult::Failed { status: 503, error }
+            if error.reason().ends_with(crate::cluster_owner::REFUSED_MARK))
 }
 
 /// Whether a forward was refused because the peer does not own the shard.
