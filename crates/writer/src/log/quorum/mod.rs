@@ -27,7 +27,7 @@ pub use pick::{Candidate, rank};
 pub use stats::QuorumStats;
 
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use oss_blob::StateStore;
@@ -238,7 +238,10 @@ pub enum Appended {
 /// The epoch being written.
 struct Epoch {
     epoch: u64,
-    own: Arc<QuorumReplica>,
+    /// The own copy the epoch was opened on; weak, so a closed replica's
+    /// journal is let go (an in-process restart reopens it) and the epoch
+    /// ends at its next append.
+    own: Weak<QuorumReplica>,
     /// The fragment's replicas, the own copy first, with incarnations.
     replicas: [(String, [u8; 16]); workers::SLOTS],
     /// The next ordinal expected.

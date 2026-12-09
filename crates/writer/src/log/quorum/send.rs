@@ -62,8 +62,11 @@ impl QuorumLog {
             };
         }
         let (own, replicas, next) = match live.epoch.as_ref() {
-            Some(e) if e.epoch == epoch => (Arc::clone(&e.own), e.replicas.clone(), e.next),
+            Some(e) if e.epoch == epoch => (e.own.upgrade(), e.replicas.clone(), e.next),
             _ => return self.end(&mut live, "append to an epoch not open".into()),
+        };
+        let Some(own) = own else {
+            return self.end(&mut live, "the own replica was closed".into());
         };
         if ordinal != next {
             // ALLOC: one reason string, when an epoch ends.

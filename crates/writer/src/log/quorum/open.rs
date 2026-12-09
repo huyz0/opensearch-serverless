@@ -127,7 +127,7 @@ impl QuorumLog {
         self.workers.reset();
         live.epoch = Some(Epoch {
             epoch,
-            own,
+            own: std::sync::Arc::downgrade(&own),
             replicas,
             next: 0,
             unknown: 0,

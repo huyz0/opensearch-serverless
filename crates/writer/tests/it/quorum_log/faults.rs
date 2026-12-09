@@ -207,3 +207,31 @@ fn a_peer_behind_the_own_trim_is_lost_to_the_fragment() {
     assert_eq!(r.log.stats().peers_lost, 1);
     assert!(!holds(&r, &peers[2], epoch, 0), "nothing was sent to it");
 }
+
+#[test]
+fn a_closed_own_replica_is_let_go_and_its_epoch_ends() {
+    let r = rig(config());
+    let epoch = r.log.open_epoch().unwrap();
+    assert_eq!(r.log.append(epoch, 0, 0, &frame(0)), Appended::Landed);
+    // Let the runs still out to the peers return.
+    std::thread::sleep(Duration::from_millis(100));
+    let old = std::sync::Arc::downgrade(r.own.lock().unwrap().as_ref().unwrap());
+    // The node closes its replica; the link's handle goes with a reopen.
+    *r.own.lock().unwrap() = None;
+    let _again = r.link.replace("w", r._dir.path());
+    // A worker drops its job's handle just after the run returns.
+    let until = std::time::Instant::now()
+        .checked_add(Duration::from_secs(5))
+        .unwrap();
+    while old.upgrade().is_some() {
+        assert!(
+            std::time::Instant::now() < until,
+            "the log keeps no handle on a closed own replica"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let Appended::Unknown { end: true, reason } = r.log.append(epoch, 1, 0, &frame(1)) else {
+        panic!("a closed own copy ends the epoch");
+    };
+    assert!(reason.contains("closed"), "{reason}");
+}

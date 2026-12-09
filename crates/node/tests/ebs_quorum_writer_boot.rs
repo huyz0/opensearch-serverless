@@ -3,6 +3,10 @@
 //! its peers' in two other zones, and none of it to the S3 log; with one
 //! peer stopped writes still ack, with both they fail. With the quorum log
 //! off a node reads no ensemble register and its lease names no replica.
+//! docs/specs/ebs-quorum-takeover AC-8: a writer killed with acked,
+//! unpublished `ebs` writes is taken over by a survivor, which replays
+//! them from the quorum log and serves them. AC-6: a writer restarted in
+//! place does the same with its previous process's log.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 #![allow(clippy::disallowed_methods)]
@@ -274,6 +278,167 @@ fn with_the_quorum_log_off_a_node_reads_no_ensemble_and_names_no_replica() {
     assert!(
         !lease.contains("\"quorum\""),
         "no replica, no flag: {lease}"
+    );
+}
+
+/// Documents shard 0 of `index` holds, as `node` counts them after a
+/// refresh; `None` while it cannot answer.
+fn count(node: &Node, index: &str) -> Option<u64> {
+    support::request(node.addr(), "POST", &format!("/{index}/_refresh"), None);
+    let reply = support::request(node.addr(), "GET", &format!("/{index}/_count"), None);
+    (reply.status == 200).then(|| number(&reply.text(), "{", "count"))
+}
+
+/// Whether shard 0 of `index` (uuid `uuid`) has a published commit.
+fn published(root: &Path, index: &str, uuid: &str) -> bool {
+    let store = FsStore::new(root).unwrap();
+    let at = oss_format::ShardRef {
+        index,
+        uuid,
+        shard: 0,
+    };
+    let key = at.manifest_key("").unwrap();
+    store
+        .read_register(&key, &mut vec![0u8; 1 << 16])
+        .unwrap()
+        .is_some()
+}
+
+// docs/specs/ebs-quorum-takeover AC-8
+#[test]
+fn a_killed_writers_acked_ebs_writes_are_replayed_by_its_successor() {
+    let dir = TempDir::new("ebs-quorum-takeover-boot");
+    let root = dir.path().join("store");
+    std::fs::create_dir_all(&root).unwrap();
+    seed(&root, "true");
+    seed_ebs(&root, "durable");
+    let start_node = |i: usize, zone: usize| {
+        let copies = dir.path().join(format!("copies-{i}"));
+        node(&format!("n{i}"), &format!("az{zone}"), &root, &copies)
+    };
+    let mut nodes: Vec<Option<Node>> = (1..=3).map(|i| Some(start_node(i, i))).collect();
+    assert!(
+        until(30, || (1..=3).all(
+            |i| lease_of(&root, &format!("n{i}")).contains("\"quorum\":true")
+        )),
+        "every lease names its open replica"
+    );
+    let first = nodes[0].as_ref().expect("running");
+    assert!(until(60, || bulk(first, "durable", "1").0), "never acked");
+    for id in ["2", "3"] {
+        let (acked, text) = bulk(first, "durable", id);
+        assert!(acked, "{text}");
+    }
+    let writer = nodes
+        .iter()
+        .position(|n| {
+            n.as_ref()
+                .is_some_and(|n| number(&quorum_stats(n), "\"writer\":{", "landed") > 0)
+        })
+        .expect("a writer landed a window");
+    nodes[writer].take().expect("running").crash();
+    let dead = format!("n{}", writer.saturating_add(1));
+    assert!(
+        !published(&root, "durable", "ebs-uuid-1") && !s3_log_blobs(&root, &dead),
+        "nothing published nor in an S3 log: the writes are in the quorum log only"
+    );
+    // A new node takes the dead writer's zone, so three zones hold replicas.
+    let zone = writer.saturating_add(1);
+    nodes.push(Some(start_node(4, zone)));
+    assert!(
+        until(30, || lease_of(&root, "n4").contains("\"quorum\":true")),
+        "the new node's replica is open"
+    );
+    let survivor = nodes.iter().flatten().next().expect("a survivor");
+    // Once the dead writer's lease lapsed, a write is taken over.
+    assert!(
+        until(60, || bulk(survivor, "durable", "4").0),
+        "never taken over: {} / {:?}",
+        bulk(survivor, "durable", "4").1,
+        nodes.iter().flatten().map(quorum_stats).collect::<Vec<_>>()
+    );
+    assert!(
+        published(&root, "durable", "ebs-uuid-1"),
+        "the replay was published"
+    );
+    assert!(
+        until(30, || count(survivor, "durable") == Some(4)),
+        "every acked write is served: {:?}",
+        count(survivor, "durable")
+    );
+}
+
+// docs/specs/ebs-quorum-takeover AC-6
+#[test]
+fn a_writer_restarted_in_place_serves_its_previous_processs_acked_writes() {
+    let dir = TempDir::new("ebs-quorum-restart-boot");
+    let root = dir.path().join("store");
+    std::fs::create_dir_all(&root).unwrap();
+    seed(&root, "true");
+    seed_ebs(&root, "durable");
+    let start_node = |i: usize| {
+        let copies = dir.path().join(format!("copies-{i}"));
+        node(&format!("n{i}"), &format!("az{i}"), &root, &copies)
+    };
+    let mut nodes: Vec<Option<Node>> = (1..=3).map(|i| Some(start_node(i))).collect();
+    assert!(
+        until(30, || (1..=3).all(
+            |i| lease_of(&root, &format!("n{i}")).contains("\"quorum\":true")
+        )),
+        "every lease names its open replica"
+    );
+    let first = nodes[0].as_ref().expect("running");
+    assert!(until(60, || bulk(first, "durable", "1").0), "never acked");
+    for id in ["2", "3"] {
+        let (acked, text) = bulk(first, "durable", id);
+        assert!(acked, "{text}");
+    }
+    let writer = nodes
+        .iter()
+        .position(|n| {
+            n.as_ref()
+                .is_some_and(|n| number(&quorum_stats(n), "\"writer\":{", "landed") > 0)
+        })
+        .expect("a writer landed a window");
+    nodes[writer].take().expect("running").crash();
+    let id = format!("n{}", writer.saturating_add(1));
+    assert!(!published(&root, "durable", "ebs-uuid-1") && !s3_log_blobs(&root, &id));
+    // The same node, its replica's journal and its zone, a new process.
+    let again = start_node(writer.saturating_add(1));
+    assert!(
+        until(60, || bulk(&again, "durable", "4").0),
+        "never reopened: {} / {}",
+        bulk(&again, "durable", "4").1,
+        quorum_stats(&again)
+    );
+    assert!(
+        published(&root, "durable", "ebs-uuid-1"),
+        "the replay was published"
+    );
+    // The restarted process wrote the shard itself: it closed its
+    // previous process's epoch and opened the next.
+    assert!(
+        number(&quorum_stats(&again), "\"writer\":{", "landed") > 0,
+        "{}",
+        quorum_stats(&again)
+    );
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&root).unwrap());
+    let state = oss_blob::state::BlobState::new(store);
+    let read = oss_cluster::log_ensemble::Ensembles::new(&state, "", &id)
+        .unwrap()
+        .read()
+        .unwrap();
+    let states: Vec<_> = read.ensemble.epochs.iter().map(|e| e.state).collect();
+    assert!(
+        states.len() >= 2
+            && matches!(states.first(), Some(oss_format::EnsembleState::Closed(_)))
+            && states.last() == Some(&oss_format::EnsembleState::Open),
+        "the previous process's epoch closed, the new one open: {states:?}"
+    );
+    assert!(
+        until(30, || count(&again, "durable") == Some(4)),
+        "every acked write is served: {:?}",
+        count(&again, "durable")
     );
 }
 

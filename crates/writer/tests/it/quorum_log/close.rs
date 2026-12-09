@@ -366,3 +366,38 @@ fn an_entry_above_the_confirmed_one_that_no_answer_holds_fails_the_close() {
     assert!(matches!(err, CloseError::Recovery(_)), "{err:?}");
     assert_eq!(state_of(&r, epoch), EnsembleState::Open);
 }
+
+#[test]
+fn a_close_losing_to_another_l_takes_the_registers() {
+    let r = rig(oss_writer::log::quorum::QuorumConfig {
+        ack_timeout: Duration::from_secs(1),
+        ..roomy()
+    });
+    let (epoch, b, c) = landed(&r, 4);
+    // Let the runs still out to the peers return.
+    std::thread::sleep(Duration::from_millis(100));
+    // Entry 5 reaches the writer's own copy only.
+    r.link.set(&b, Mode::Down);
+    r.link.set(&c, Mode::Down);
+    let Appended::Unknown { .. } = r.log.append(epoch, 5, 0, &frame(5)) else {
+        panic!("no peer took entry 5");
+    };
+    assert_eq!(last_of(&r, epoch), 5);
+    // This close seals the own copy and b, so its `L` is 5; meanwhile
+    // another successor, which sealed b and c, closes the epoch at 4 (its
+    // seals are simulated: the register is written from the seal hook).
+    r.link.set(&b, Mode::Up);
+    let state = Arc::clone(&r.state);
+    let once = std::sync::atomic::AtomicBool::new(false);
+    *r.link.on_seal.lock().unwrap() = Some(Box::new(move |_| {
+        if !once.swap(true, Ordering::SeqCst) {
+            let ensembles = Ensembles::new(state.as_ref(), "t/", "w").unwrap();
+            let read = ensembles.read().unwrap();
+            let opener = read.epoch(epoch).unwrap().opener;
+            ensembles.close(&read, epoch, &opener, Some(4)).unwrap();
+        }
+    }));
+    let closed = close(&r, epoch).unwrap();
+    assert_eq!(closed.last, Some(4), "the register's L, not its own");
+    assert_eq!(state_of(&r, epoch), EnsembleState::Closed(Some(4)));
+}
