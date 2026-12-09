@@ -109,6 +109,7 @@ pub struct NodesService {
     search_slots: Option<SlotsReport>,
     /// The routes the node serves, set once they are all mounted, for the
     /// `plugins` section of `GET /_nodes`.
+    #[cfg(feature = "reader")]
     routes: std::sync::OnceLock<Vec<oss_rest::RouteRegistration>>,
 }
 
@@ -130,6 +131,7 @@ impl NodesService {
             started: std::time::Instant::now(),
             page_cache: None,
             search_slots: None,
+            #[cfg(feature = "reader")]
             routes: std::sync::OnceLock::new(),
         }
     }
@@ -150,6 +152,7 @@ impl NodesService {
 
     /// Tells the node's routes, once they are all mounted, so `plugins` can
     /// name the built-in plugins it serves; a second call changes nothing.
+    #[cfg(feature = "reader")]
     pub(crate) fn set_routes(&self, routes: Vec<oss_rest::RouteRegistration>) {
         let _ = self.routes.set(routes);
     }
@@ -277,11 +280,14 @@ impl NodesService {
             out.write_all(b",\"max_content_length_in_bytes\":104857600}")?;
         }
         if lease.node_id == self.local {
+            #[cfg(feature = "reader")]
             let plugins = self
                 .routes
                 .get()
                 .map(|routes| crate::plugins::served_names(routes))
                 .unwrap_or_default();
+            #[cfg(not(feature = "reader"))]
+            let plugins: Vec<(&'static str, String)> = Vec::new();
             info_sections::write(&mut *out, sections, &plugins)?;
         }
         out.push(b'}');
