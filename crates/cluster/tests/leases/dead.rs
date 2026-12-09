@@ -101,3 +101,18 @@ fn a_failing_store_or_an_id_that_cannot_be_a_key_records_nothing() {
     fleet.store.fail_next(S3Op::Get, 0);
     assert!(!fleet.lease("n1").unwrap().revoked);
 }
+
+#[test]
+fn a_revoked_lease_whose_index_step_fails_says_so_and_the_next_call_finishes_it() {
+    let fleet = Fleet::new();
+    fleet.node().renew(&lease("n1")).unwrap();
+    let watcher = fleet.node();
+    fleet.clock.advance(TTL);
+    assert!(watcher.revoke("n1", Some("en1")));
+    fleet.store.fail_next(S3Op::Put, 100);
+    assert_eq!(watcher.revoke_dead("n1", "en1"), DeadOutcome::IndexPending);
+    assert_eq!(fleet.index(), vec!["n1".to_owned()], "still listed");
+    fleet.store.fail_next(S3Op::Put, 0);
+    assert_eq!(watcher.revoke_dead("n1", "en1"), DeadOutcome::Finished);
+    assert!(fleet.index().is_empty());
+}

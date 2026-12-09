@@ -95,7 +95,14 @@ pub struct Judge {
     membership: Arc<Membership>,
     spent: Mutex<Spent>,
     origin: Instant,
+    /// Verdicts whose lease is revoked but whose index step failed, with the
+    /// rounds each has been tried: finished first in the next round.
+    unfinished: Mutex<Vec<(String, String, u8)>>,
 }
+
+/// How many rounds an unfinished verdict is tried before it is left to the
+/// next verdict or the prune.
+const FINISH_ROUNDS: u8 = 6;
 
 impl Judge {
     /// A judge revoking through `membership`.
@@ -104,6 +111,8 @@ impl Judge {
             membership,
             spent: Mutex::new(Spent::default()),
             origin: Instant::now(),
+            // ALLOC: empty; holds at most the cap's verdicts a minute.
+            unfinished: Mutex::new(Vec::new()),
         }
     }
 
@@ -111,6 +120,7 @@ impl Judge {
     /// and records it with `revoke_dead`; gives the ids it recorded.
     pub fn act(&self, ping: &dyn Ping, me: &str, suspects: &[String]) -> Vec<String> {
         let mut recorded = Vec::new(); // ALLOC: the verdicts of one round, at most the cap.
+        self.finish_unfinished();
         if suspects.is_empty() {
             return recorded;
         }
@@ -150,13 +160,46 @@ impl Judge {
             let outcome = self
                 .membership
                 .revoke_dead(&suspect.node_id, &suspect.ephemeral_id);
-            if matches!(outcome, DeadOutcome::Revoked | DeadOutcome::Finished) {
+            if outcome == DeadOutcome::IndexPending {
+                self.unfinished
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    // ALLOC: one entry a verdict, dropped after FINISH_ROUNDS.
+                    .push((suspect.node_id.clone(), suspect.ephemeral_id.clone(), 0));
+            }
+            if matches!(
+                outcome,
+                DeadOutcome::Revoked | DeadOutcome::Finished | DeadOutcome::IndexPending
+            ) {
                 recorded.push(id.clone()); // ALLOC: one id a verdict.
                 // A node that is alive after all renews at once on this.
                 ping.notify_dead(suspect);
             }
         }
         recorded
+    }
+
+    /// Repeats the index step of each verdict whose lease is revoked but
+    /// whose index step failed. The lease is the decision already taken, so
+    /// no new evidence or verdict slot is needed.
+    fn finish_unfinished(&self) {
+        let pending = std::mem::take(
+            &mut *self
+                .unfinished
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let mut again = Vec::new(); // ALLOC: the verdicts still unfinished.
+        for (node, ephemeral, tried) in pending {
+            let outcome = self.membership.revoke_dead(&node, &ephemeral);
+            if outcome == DeadOutcome::IndexPending && tried.saturating_add(1) < FINISH_ROUNDS {
+                again.push((node, ephemeral, tried.saturating_add(1)));
+            }
+        }
+        self.unfinished
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(again);
     }
 }
 
@@ -272,7 +315,11 @@ mod tests {
     }
 
     fn membership(n: usize) -> Arc<Membership> {
-        let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+        membership_on(n, &Arc::new(Emulator::new(1 << 20, 1)))
+    }
+
+    fn membership_on(n: usize, emulator: &Arc<Emulator>) -> Arc<Membership> {
+        let store: Arc<dyn BlobStore> = emulator.clone();
         let mut first = None;
         for i in 0..n {
             let m = Arc::new(

@@ -30,8 +30,13 @@ pub enum DeadOutcome {
     Superseded,
     /// The node renewed while the verdict ran: nothing changed.
     Renewed,
-    /// The store failed or kept losing the swap: whatever was written
-    /// stays, and the verdict can be finished by anyone who reads it.
+    /// The lease is revoked but the node could not be taken off the index:
+    /// the verdict stands, and the call is repeated until the index is
+    /// finished (a revoked lease is no longer a suspect, so nothing else
+    /// would).
+    IndexPending,
+    /// The store failed or kept losing the swap before the lease was
+    /// decided: whatever was written stays.
     Failed,
 }
 
@@ -86,8 +91,11 @@ impl Membership {
                 Err(_) => return DeadOutcome::Failed,
             }
         }
-        if !decided || self.drop_from_index(node_id).is_err() {
+        if !decided {
             return DeadOutcome::Failed;
+        }
+        if self.drop_from_index(node_id).is_err() {
+            return DeadOutcome::IndexPending;
         }
         if was_absent {
             DeadOutcome::Absent
