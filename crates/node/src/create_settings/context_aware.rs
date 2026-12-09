@@ -6,7 +6,9 @@
 pub(crate) const CONTEXT_AWARE: &str = "index.context_aware.enabled";
 
 /// `index.context_aware.max_partitions`: the most distinct partitions a shard
-/// takes between refreshes (a document of one more is refused, 429).
+/// takes between refreshes (a document of one more is refused, 429). Dynamic
+/// as the other settings a shard reads from its descriptor are: an update is
+/// stored at once and a shard takes it when it opens.
 pub(crate) const MAX_PARTITIONS: &str = "index.context_aware.max_partitions";
 
 /// Whether a create's checked settings turn the setting on.
@@ -35,7 +37,8 @@ mod tests {
         }
         assert!(checked(&given(&[(CONTEXT_AWARE, "yes")]), 1, false, false).is_err());
         assert!(is_known(CONTEXT_AWARE) && is_static(CONTEXT_AWARE));
-        assert!(is_known(MAX_PARTITIONS) && is_static(MAX_PARTITIONS));
+        // Dynamic: an update is accepted and a shard reads it when it opens.
+        assert!(is_known(MAX_PARTITIONS) && !is_static(MAX_PARTITIONS));
         for ok in ["1", "128"] {
             assert!(checked(&given(&[(MAX_PARTITIONS, ok)]), 1, false, false).is_ok());
         }
