@@ -94,6 +94,7 @@ pub fn row(table: &mut Table<6>, index: &str, shard: u32) {
         "p".to_owned(),
         "STARTED".to_owned(),
         "null".to_owned(),
+        // ALLOC: the size's cell, as above.
         "null".to_owned(),
     ]);
 }
