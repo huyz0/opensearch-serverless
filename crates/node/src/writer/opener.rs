@@ -20,6 +20,7 @@ use oss_mem::MemoryBudget;
 
 mod adopt;
 mod contract;
+mod ebs;
 mod locks;
 mod restore;
 use super::takeover::Opening;
@@ -260,26 +261,7 @@ impl HeadOpener {
                 head,
                 taken_from: None,
             },
-            // An `ebs` shard is never taken where the take would name an
-            // earlier writer: nothing here replays a quorum log.
-            None if ebs => self
-                .heads
-                .acquire_unnamed(
-                    &index.name,
-                    shard,
-                    (&self.node_id, &self.ephemeral_id),
-                    Some(&index.uuid),
-                    role.quorum_log_clean(index, shard),
-                )
-                .map_err(|e| OpenRefused::from(e.to_string()))?
-                .ok_or_else(|| {
-                    // ALLOC: error path; one message.
-                    format!(
-                        "[{}][{shard}] {}",
-                        index.name,
-                        super::committers::NO_EBS_TAKEOVER
-                    )
-                })?,
+            None if ebs => self.acquire_ebs(role, index, shard)?,
             None => self
                 .heads
                 .acquire(
@@ -339,7 +321,7 @@ impl HeadOpener {
         let member = member.flatten();
         let committed = member.is_some() || register.is_some();
         let history = committed || !head.writers.is_empty();
-        if let Some(why) = role.refuse_open(ebs, !head.writers.is_empty()) {
+        if let Some(why) = role.refuse_open(ebs) {
             return Err(format!("[{}][{shard}] {why}", index.name).into());
         }
         if history && self.takeover.is_none() && handed.is_none() {
@@ -370,7 +352,7 @@ impl HeadOpener {
         let adopting = self
             .takeover
             .as_ref()
-            .filter(|_| self.open_from_logged && !bucketed && !head.writers.is_empty())
+            .filter(|_| self.open_from_logged && !ebs && !bucketed && !head.writers.is_empty())
             .and_then(|takeover| {
                 let shard_key =
                     ShardKey::new(index.uuid.as_str(), shard, Some(index.name.as_str()));

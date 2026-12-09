@@ -214,7 +214,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         inherited,
     ));
     let parts = copy_confirm::WriterParts::of(config, &log, (&heads, &names, &ephemeral));
-    let confirm = confirm.with_writer(parts);
     let committer = Arc::new(NodeLogCommitter::new(
         log,
         first_epoch,
@@ -236,6 +235,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     );
     // The take pass reads a dead node's log through the opener's predecessors.
     let predecessors = Arc::clone(&takeover.predecessors);
+    let confirm = confirm.with_writer(parts.map(|p| p.reading(Arc::clone(&predecessors))));
     let opener = HeadOpener::new(
         Arc::clone(&heads),
         Arc::clone(&descriptors),

@@ -3,7 +3,7 @@
 //! `ebs` shards (docs/specs/ebs-quorum-takeover D8).
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use oss_format::NodeLogEpoch;
 
@@ -30,7 +30,7 @@ pub enum LogClass {
 /// read, however many of the shards taken name it.
 pub struct Predecessors {
     make: PredecessorsFactory,
-    quorum: Option<PredecessorsFactory>,
+    quorum: OnceLock<PredecessorsFactory>,
     /// By class (S3 first), by node.
     made: Mutex<[BTreeMap<String, Made>; 2]>,
 }
@@ -53,7 +53,7 @@ impl Predecessors {
     pub fn new(make: PredecessorsFactory) -> Self {
         Self {
             make,
-            quorum: None,
+            quorum: OnceLock::new(),
             // ALLOC: one entry a node and class whose log the batch reads, a handful.
             made: Mutex::new([BTreeMap::new(), BTreeMap::new()]),
         }
@@ -61,9 +61,16 @@ impl Predecessors {
 
     /// These predecessors, reading quorum logs made by `make`.
     #[must_use]
-    pub fn with_quorum(mut self, make: PredecessorsFactory) -> Self {
-        self.quorum = Some(make);
+    pub fn with_quorum(self, make: PredecessorsFactory) -> Self {
+        self.install_quorum(make);
         self
+    }
+
+    /// Reads quorum logs with `make` from now on, on predecessors already
+    /// shared (a node builds its quorum log after its takeover). Whether it
+    /// was installed: only the first is.
+    pub fn install_quorum(&self, make: PredecessorsFactory) -> bool {
+        self.quorum.set(make).is_ok()
     }
 
     /// The S3 log of `writer`, made on the first ask.
@@ -88,7 +95,7 @@ impl Predecessors {
     ) -> Result<Option<Arc<NodeLogTakeover>>, TakeoverError> {
         let make = match class {
             LogClass::S3 => &self.make,
-            LogClass::Quorum => self.quorum.as_ref().ok_or_else(|| {
+            LogClass::Quorum => self.quorum.get().ok_or_else(|| {
                 TakeoverError::Quorum("this node reads no quorum write log".into())
             })?,
         };

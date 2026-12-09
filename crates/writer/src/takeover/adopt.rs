@@ -6,7 +6,7 @@ use oss_blob::BlobError;
 use oss_format::{FormatError, ShardHead, ShardKey, WalRecord};
 
 use super::{HeadWriters, LogClass, Predecessors, Settled};
-use crate::log::TakeoverError;
+use crate::log::{NodeLogTakeover, TakeoverError};
 use crate::publish::{PublishError, Published};
 
 /// What adopting needs of the shard: the commit it opened from, a way to
@@ -164,6 +164,9 @@ pub fn adopt_from(
         let Some(log) = predecessors.of_class(writer, class)? else {
             continue;
         };
+        // A quorum reader lives as long as its predecessor is remembered:
+        // the whole entries it kept for this take go once it is done.
+        let _release = (class == LogClass::Quorum).then(|| Release(&log));
         if class == LogClass::Quorum {
             log.refresh()?;
         }
@@ -201,4 +204,13 @@ pub fn adopt_from(
         published,
         settled,
     })
+}
+
+/// Drops what a quorum reader kept for a take, however the take ends.
+struct Release<'a>(&'a NodeLogTakeover);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        self.0.release();
+    }
 }

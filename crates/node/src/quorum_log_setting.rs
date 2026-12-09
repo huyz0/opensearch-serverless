@@ -112,6 +112,20 @@ pub const WINDOW_MICROS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.wal.node_log.quorum.seal_timeout_millis`: how long the
+/// seal calls of closing a quorum epoch may take before the answers in
+/// hand decide, in a takeover and in a writer's own next open
+/// (docs/specs/ebs-quorum-takeover D9).
+pub const SEAL_TIMEOUT_MILLIS: IntSetting = IntSetting::new(
+    "serverless.wal.node_log.quorum.seal_timeout_millis",
+    5_000,
+    100,
+    60_000,
+    Scope::Node,
+    "Milliseconds the seal calls of closing a quorum write log epoch may take before the answers in hand decide.",
+)
+.dynamic();
+
 /// How the quorum log writer waits, as `source` (the cluster register)
 /// sets it; a value out of bounds keeps the default.
 #[cfg(feature = "writer")]
@@ -126,6 +140,7 @@ pub fn writer_config(source: &dyn Source) -> oss_writer::log::quorum::QuorumConf
         max_unknown: u32::try_from(int(MAX_UNKNOWN)).unwrap_or(u32::MAX),
         lag_entries: int(LAG_ENTRIES),
         window: std::time::Duration::from_micros(int(WINDOW_MICROS)),
+        seal_timeout: std::time::Duration::from_millis(int(SEAL_TIMEOUT_MILLIS)),
         ..oss_writer::log::quorum::QuorumConfig::default()
     }
 }
@@ -144,6 +159,31 @@ pub struct QuorumConfig {
     pub writes: bool,
 }
 
+/// Epochs a quorum log register may keep before a warning
+/// (docs/specs/ebs-quorum-takeover D5): three quarters of
+/// [`oss_format::MAX_ENSEMBLE_EPOCHS`], past which opens are refused.
+#[cfg(feature = "writer")]
+pub const EPOCHS_HELD_WARNING: u64 = 48;
+
+/// The warning to print once the register keeps `held` epochs: once when it
+/// reaches [`EPOCHS_HELD_WARNING`], again only after it fell below it.
+#[cfg(feature = "writer")]
+#[must_use]
+pub fn epochs_held_warning(held: u64, warned: &std::sync::atomic::AtomicBool) -> Option<String> {
+    use std::sync::atomic::Ordering;
+    if held < EPOCHS_HELD_WARNING {
+        warned.store(false, Ordering::Relaxed);
+        return None;
+    }
+    // ALLOC: one message, once a crossing.
+    (!warned.swap(true, Ordering::Relaxed)).then(|| {
+        format!(
+            "quorum write log: its register keeps {held} epochs of {}; opens are refused at the bound until earlier epochs are trimmed",
+            oss_format::MAX_ENSEMBLE_EPOCHS
+        )
+    })
+}
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     REPLICA_ENABLED.setting(),
@@ -155,6 +195,7 @@ pub static SETTINGS: &[&Setting] = &[
     MAX_UNKNOWN.setting(),
     LAG_ENTRIES.setting(),
     WINDOW_MICROS.setting(),
+    SEAL_TIMEOUT_MILLIS.setting(),
 ];
 
 #[cfg(all(test, feature = "writer"))]
@@ -162,9 +203,25 @@ mod tests {
     use std::collections::BTreeMap;
     use std::time::Duration;
 
+    use std::sync::atomic::AtomicBool;
+
     use super::{
-        ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, WINDOW_MICROS, writer_config,
+        ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, SEAL_TIMEOUT_MILLIS, WINDOW_MICROS,
+        epochs_held_warning, writer_config,
     };
+
+    #[test]
+    fn epochs_held_warns_once_a_crossing() {
+        let warned = AtomicBool::new(false);
+        assert_eq!(epochs_held_warning(47, &warned), None);
+        assert!(epochs_held_warning(48, &warned).is_some_and(|w| w.contains("48 epochs of 64")));
+        assert_eq!(epochs_held_warning(50, &warned), None, "once");
+        assert_eq!(epochs_held_warning(10, &warned), None);
+        assert!(
+            epochs_held_warning(49, &warned).is_some(),
+            "again after it fell"
+        );
+    }
 
     #[test]
     fn the_writer_waits_follow_updates_and_the_switch_is_read_at_start() {
@@ -172,6 +229,7 @@ mod tests {
         assert!(MAX_UNKNOWN.setting().dynamic);
         assert!(LAG_ENTRIES.setting().dynamic);
         assert!(WINDOW_MICROS.setting().dynamic);
+        assert!(SEAL_TIMEOUT_MILLIS.setting().dynamic);
         assert!(!ENABLED.setting().dynamic);
     }
 
@@ -184,11 +242,13 @@ mod tests {
             (Duration::from_secs(2), 8, 4_096)
         );
         assert_eq!(config.window, Duration::ZERO);
+        assert_eq!(config.seal_timeout, Duration::from_secs(5));
         let set: BTreeMap<String, String> = [
             ("serverless.wal.node_log.quorum.ack_timeout_millis", "750"),
             ("serverless.wal.node_log.quorum.max_unknown", "3"),
             ("serverless.wal.node_log.quorum.lag_entries", "0"),
             ("serverless.wal.node_log.quorum.window_micros", "250"),
+            ("serverless.wal.node_log.quorum.seal_timeout_millis", "1500"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -198,10 +258,12 @@ mod tests {
         assert_eq!(config.max_unknown, 3);
         assert_eq!(config.lag_entries, 4_096, "out of bounds keeps the default");
         assert_eq!(config.window, Duration::from_micros(250));
+        assert_eq!(config.seal_timeout, Duration::from_millis(1500));
         let low: BTreeMap<String, String> = [
             ("serverless.wal.node_log.quorum.ack_timeout_millis", "199"),
             ("serverless.wal.node_log.quorum.max_unknown", "1"),
             ("serverless.wal.node_log.quorum.window_micros", "100001"),
+            ("serverless.wal.node_log.quorum.seal_timeout_millis", "99"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -213,5 +275,6 @@ mod tests {
             "below the floors keeps the defaults"
         );
         assert_eq!(config.window, Duration::ZERO, "past the bound keeps 0");
+        assert_eq!(config.seal_timeout, Duration::from_secs(5));
     }
 }

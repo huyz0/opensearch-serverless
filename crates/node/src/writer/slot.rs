@@ -11,7 +11,7 @@ use oss_writer::index::{Expect, Fetched, Refused, Shard, Written};
 
 use oss_writer::mapping::Mapping;
 use oss_writer::publish::ShardPublisher;
-use oss_writer::takeover::{Adopted, ShardEngine, adopt};
+use oss_writer::takeover::{Adopted, LogClass, ShardEngine, adopt_from};
 
 use super::Takeover;
 use super::pipeline::Pipeline;
@@ -304,12 +304,20 @@ impl ShardSlot {
         won: &ShardHead,
     ) -> Result<Adopted, String> {
         let key = self.key.clone();
+        // An `ebs` shard's writers logged to their quorum logs, any other's
+        // to their S3 logs (docs/specs/ebs-quorum-takeover D8).
+        let class = if self.ebs() {
+            LogClass::Quorum
+        } else {
+            LogClass::S3
+        };
         self.cell.with_dependent_mut(|dir, shard| {
             let mut engine = ShardEngine::new(shard, dir, publisher, writer, now_millis);
-            adopt(
+            adopt_from(
                 &key,
                 won,
                 &takeover.predecessors,
+                class,
                 &mut engine,
                 &takeover.heads,
                 takeover.max_buffer_bytes,

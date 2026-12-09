@@ -9,18 +9,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oss_blob::BlobStore;
+use oss_blob::StateStore;
 use oss_blob::state::BlobState;
 use oss_cluster::heads::ShardHeadStore;
 use oss_cluster::lease::{LeaseClock, Membership};
 use oss_quorum_log::QuorumReplica;
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
-use oss_writer::log::quorum::{OwnCopy, QuorumLog};
+use oss_writer::log::quorum::{LogPeer, OwnCopy, QuorumLog};
 use oss_writer::log::{CommitterConfig, NodeLogCommitter, NodeLogStore};
+use oss_writer::takeover::Predecessors;
 
 use crate::boot::BootError;
 use crate::boot::config::NodeConfig;
-use crate::quorum_peer::{LeaseClock as PeerClock, LeasePeers, TransportLogPeer};
+use crate::quorum_peer::{
+    LeaseClock as PeerClock, LeasePeers, QuorumReaders, SealTimeoutNow, TransportLogPeer,
+};
 use crate::quorum_replica::ReplicaSlot;
 use crate::writer::{HeadAdmission, ShardNames};
 
@@ -35,6 +39,8 @@ pub(in crate::boot) struct WriterParts {
     log: NodeLogStore,
     admission: HeadAdmission,
     config: CommitterConfig,
+    /// The takeover's predecessors, given the quorum reader.
+    predecessors: Option<Arc<Predecessors>>,
 }
 
 impl WriterParts {
@@ -56,7 +62,14 @@ impl WriterParts {
                 ephemeral,
             ),
             config: crate::boot::config::write_limit::log_window::committer(config),
+            predecessors: None,
         })
+    }
+
+    /// These parts, giving the takeover's `predecessors` a quorum reader.
+    pub(in crate::boot) fn reading(mut self, predecessors: Arc<Predecessors>) -> Self {
+        self.predecessors = Some(predecessors);
+        self
     }
 }
 
@@ -79,7 +92,7 @@ pub(super) fn install(
     (client, auth, live): (
         &Arc<Client>,
         &Arc<Authenticator>,
-        &oss_types::settings::Live,
+        &Arc<oss_types::settings::Live>,
     ),
 ) -> Result<(), BootError> {
     let millis: PeerClock = {
@@ -87,25 +100,48 @@ pub(super) fn install(
         Arc::new(move || clock.now_millis())
     };
     let leases: Arc<dyn crate::push_link::Leases> = Arc::clone(membership) as _;
-    let link = TransportLogPeer::new(
+    let link: Arc<dyn LogPeer> = Arc::new(TransportLogPeer::new(
         Arc::clone(client),
         Arc::clone(auth),
         LeasePeers::process_of(Arc::clone(&leases), Arc::clone(&millis)),
         PEER_CALL_TIMEOUT,
         budget.clone(),
-    );
+    ));
+    let state: Arc<dyn StateStore> = Arc::new(BlobState::new(Arc::clone(store)));
     let log = QuorumLog::new(
         &config.node_id,
         &config.base,
-        Arc::new(BlobState::new(Arc::clone(store))),
+        Arc::clone(&state),
         Box::new(LeasePeers::new(&config.node_id, leases, millis)),
-        Arc::new(link),
+        Arc::clone(&link),
         Box::new(Own(Arc::clone(slot))),
         crate::quorum_log_setting::writer_config(&*live.current()),
     );
-    let committer =
-        NodeLogCommitter::quorum(parts.log, log, Box::new(parts.admission), parts.config);
-    if role.with_quorum_log(Arc::new(committer)) {
+    let committer = Arc::new(NodeLogCommitter::quorum(
+        parts.log,
+        log,
+        Box::new(parts.admission),
+        parts.config,
+    ));
+    if let Some(predecessors) = &parts.predecessors {
+        let live = Arc::clone(live);
+        let timeout: SealTimeoutNow = Arc::new(move || {
+            crate::quorum_log_setting::writer_config(&*live.current()).seal_timeout
+        });
+        let readers = QuorumReaders::new(
+            (&config.node_id, &config.base),
+            state,
+            link,
+            Arc::clone(&committer),
+            timeout,
+        );
+        if !predecessors.install_quorum(readers.factory()) {
+            return Err(BootError::Cluster(
+                "the takeover reads quorum logs already".to_owned(),
+            ));
+        }
+    }
+    if role.with_quorum_log(committer) {
         Ok(())
     } else {
         Err(BootError::Cluster(

@@ -19,10 +19,12 @@ use oss_transport::stream::{Input, Output, TaskId};
 use oss_writer::log::quorum::{LogPeer, PeerError};
 
 mod fleet;
+mod readers;
 mod sealing;
 mod stats;
 
 pub use fleet::{LeaseClock, LeasePeers};
+pub use readers::{QuorumReaders, SealTimeoutNow};
 pub use stats::section;
 
 /// Room for a run's fields beside its frames: the writer name, the

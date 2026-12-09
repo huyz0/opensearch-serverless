@@ -240,3 +240,33 @@ fn roomy() -> oss_writer::log::quorum::QuorumConfig {
         ..config()
     }
 }
+
+#[test]
+fn a_kept_quorum_reader_drops_its_entries_once_a_take_ends() {
+    let r = crig(roomy(), window(0));
+    r.committer.commit(&shard(1), 1, &[rec("a", 1)]).unwrap();
+    let preds = predecessors(&r);
+    let take = |term| {
+        let mut engine = Noting::default();
+        adopt_from(
+            &shard(1),
+            &won(&r, 1, term),
+            &preds,
+            LogClass::Quorum,
+            &mut engine,
+            &heads(&r),
+            usize::MAX,
+        )
+        .unwrap();
+        assert_eq!(engine.0, ["a"]);
+    };
+    let calls = || {
+        let reader = preds.of_class("w", LogClass::Quorum).unwrap().unwrap();
+        reader.quorum_reads().unwrap().calls
+    };
+    take(2);
+    let first = calls();
+    assert!(first > 0);
+    take(3);
+    assert!(calls() > first, "the entry was read again, not kept");
+}

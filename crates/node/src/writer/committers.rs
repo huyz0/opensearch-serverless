@@ -17,8 +17,9 @@ use super::slot::ShardSlot;
 /// Why an `ebs` shard does not open on a node without the quorum log.
 pub(super) const NO_QUORUM_LOG: &str = "is in the ebs storage mode and this node writes no quorum write log (serverless.wal.node_log.quorum.enabled)";
 
-/// Why an `ebs` shard whose head names writers does not open.
-pub(super) const NO_EBS_TAKEOVER: &str = "is in the ebs storage mode and its head names earlier writers, or entries of this node not yet published: replaying a quorum write log is not built yet";
+/// Why an `ebs` shard of which this process logged entries it has not
+/// published does not open again here.
+pub(super) const NO_EBS_TAKEOVER: &str = "is in the ebs storage mode and this node's quorum write log holds entries of it not yet published: replaying this process's own live log is not built yet";
 
 /// Why an `ebs` unit does not split.
 pub(super) const NO_EBS_SPLIT: &str = "is in the ebs storage mode: its units do not split yet";
@@ -142,7 +143,7 @@ impl WriterRole {
         settings: &[u8],
     ) -> Result<Option<IndexInfo>, String> {
         let ebs = index.ebs || crate::descriptor_routes::storage_off_hybrid(settings);
-        if let Some(why) = self.refuse_open(ebs, false) {
+        if let Some(why) = self.refuse_open(ebs) {
             // ALLOC: error path; one message.
             return Err(format!("[{}][{shard}] {why}", index.name));
         }
@@ -153,17 +154,9 @@ impl WriterRole {
         }))
     }
 
-    /// Why a shard of an index `ebs` or not, opened over a head naming
-    /// `writers` earlier writers, must not open here; `None` when it may.
-    pub(super) fn refuse_open(&self, ebs: bool, writers: bool) -> Option<&'static str> {
-        if !ebs {
-            None
-        } else if !self.committer.has_quorum() {
-            Some(NO_QUORUM_LOG)
-        } else if writers {
-            Some(NO_EBS_TAKEOVER)
-        } else {
-            None
-        }
+    /// Why a shard of an index `ebs` or not must not open here; `None`
+    /// when it may.
+    pub(super) fn refuse_open(&self, ebs: bool) -> Option<&'static str> {
+        (ebs && !self.committer.has_quorum()).then_some(NO_QUORUM_LOG)
     }
 }

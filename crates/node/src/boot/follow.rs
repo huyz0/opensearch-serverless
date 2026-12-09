@@ -96,6 +96,7 @@ pub(super) fn start(
     let role = Arc::clone(&assembled.role);
     let copies = assembled.search.local_copies().map(Arc::clone);
     let quorum = Arc::clone(&assembled.quorum_log);
+    let held_warned = std::sync::atomic::AtomicBool::new(false);
     let poll = Duration::from_millis(config.meta.poll_millis);
     let (load, disk) = (Arc::clone(load), crate::disk_class::Watch::new(poll));
     let shedder = crate::disk_class::shed::Shedder::new(Instant::now(), poll);
@@ -131,6 +132,12 @@ pub(super) fn start(
                     .is_some_and(|r| !r.stats().broken),
             );
             role.set_quorum_log_config(crate::quorum_log_setting::writer_config(&*now));
+            if let Some(stats) = role.quorum_log_stats()
+                && let Some(warning) =
+                    crate::quorum_log_setting::epochs_held_warning(stats.epochs_held, &held_warned)
+            {
+                eprintln!("{warning}");
+            }
             if let Some(gates) = role.copy_gates() {
                 gates.set_config(gates.config().followed(&*now));
                 gates.set_shape(crate::copy_gate::Shape::read(&*now));

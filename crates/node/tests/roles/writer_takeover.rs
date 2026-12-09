@@ -161,7 +161,11 @@ pub(crate) fn node_built(
         .expect("membership"),
     );
     let dynstore: Arc<dyn BlobStore> = c.store.clone();
-    let eph = format!("e{}", &id[5..]);
+    // `node-2@x` is node-2 run as process `x`; else node-<n> is process e<n>.
+    let (id, eph) = match id.split_once('@') {
+        Some((id, eph)) => (id, eph.to_owned()),
+        None => (id, format!("e{}", &id[5..])),
+    };
     let heads = Arc::new(
         ShardHeadStore::new(
             Arc::clone(&dynstore),

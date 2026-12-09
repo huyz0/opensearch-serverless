@@ -144,7 +144,7 @@ impl WriterRole {
         fill: impl FnOnce(&ByteBuffersDirectory) -> Result<(), String>,
         settle: impl FnOnce(&mut ShardSlot) -> Result<Option<Published>, String>,
     ) -> Result<Option<Published>, String> {
-        if let Some(why) = self.refuse_open(index.ebs, false) {
+        if let Some(why) = self.refuse_open(index.ebs) {
             // ALLOC: error path; one message.
             return Err(format!("[{}][{shard}] {why}", index.name));
         }

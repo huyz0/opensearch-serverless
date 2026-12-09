@@ -1,7 +1,8 @@
 //! docs/specs/ebs-quorum-writer: a writer stages the shards of
 //! `ebs` indices in its quorum log committer and every other shard in its
 //! S3 log; an `ebs` shard does not open on a node writing no quorum log,
-//! nor over a head naming earlier writers, and does not split.
+//! nor taken back with entries of this process unpublished, and does not
+//! split (its takeover: writer_ebs_takeover.rs).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -324,31 +325,6 @@ fn an_ebs_shard_does_not_open_on_a_node_writing_no_quorum_log() {
     assert!(r.role.quorum_log_stats().is_none());
     create_with(&r, "plain", "u2", b"{}");
     assert!(written(&write_doc(&r.role, "plain", "1", r#"{"n":1}"#)));
-}
-
-#[test]
-fn an_ebs_shard_whose_head_names_earlier_writers_is_not_taken_over() {
-    let r = rig_with(true, None);
-    let dir = TempDir::new("writer-ebs-takeover");
-    assert!(r.role.with_quorum_log(quorum(&r, &dir)));
-    create_with(&r, "durable", "u1", EBS);
-    // node-3 held the head and has no lease; its claim lapsed at once.
-    lapsed_heads(&r)
-        .acquire("durable", 0, "node-3", "e3", Some("u1"))
-        .expect("acquires");
-    let before = r.heads.read("durable", 0).expect("reads").expect("a head");
-    for _ in 0..2 {
-        let (status, reason) = failed(&write_doc(&r.role, "durable", "1", r#"{"n":1}"#));
-        assert_eq!(status, 503, "{reason}");
-        assert!(reason.contains("earlier writers"), "{reason}");
-    }
-    let after = r.heads.read("durable", 0).expect("reads").expect("a head");
-    assert_eq!(
-        after, before,
-        "the head is left as it was: not taken, nobody named"
-    );
-    let stats = r.role.quorum_log_stats().expect("stats");
-    assert_eq!(stats.epochs_opened, 0, "nothing appended");
 }
 
 #[test]

@@ -140,7 +140,7 @@ impl WriterRole {
             .routes
             .cached(index_name)
             .is_some_and(|i| i.uuid == index_uuid && i.ebs);
-        if let Some(why) = self.refuse_open(ebs, false) {
+        if let Some(why) = self.refuse_open(ebs) {
             // ALLOC: error path; one message.
             return Err(format!("[{index_name}][{shard}] {why}"));
         }

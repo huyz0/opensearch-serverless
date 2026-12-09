@@ -28,7 +28,7 @@ mod entries;
 mod quorum;
 mod read;
 
-pub use quorum::{OwnEpochs, QuorumReads, QuorumSource};
+pub use quorum::{OwnEpochs, QuorumReads, QuorumSource, SealTimeout};
 pub use read::BodyCache;
 
 use entries::Entries;
@@ -286,6 +286,14 @@ impl NodeLogTakeover {
             *self.lock() = None;
         }
         Ok(())
+    }
+
+    /// Drops the whole entries a quorum log's reader kept for the take
+    /// that ends; nothing for an S3 log.
+    pub fn release(&self) {
+        if let Source::Quorum(q) = &self.source {
+            q.release();
+        }
     }
 
     fn is_quorum(&self) -> bool {

@@ -2,8 +2,8 @@
 //! (docs/specs/ebs-quorum-takeover T2, T3, D3, D6, D7): every epoch its
 //! ensemble register keeps open is closed first, then each closed epoch is
 //! read up to its `L`, whole entries from one replica of its fragment at
-//! a time, kept within a byte bound so the shards in one entry read it
-//! once.
+//! a time, kept within a byte bound for the take that reads them and
+//! dropped when it ends (`release`).
 //!
 //! A replica that lacks an entry, is broken, answers another incarnation
 //! or does not answer gives way to the next; one not yet sealed is sealed
@@ -13,11 +13,12 @@
 //! not land. So does a malformed answer, an entry naming another slot,
 //! and an epoch the register does not hold closed with entries.
 //!
-//! A read asks from the wanted entry to `L`, so the shards in later
-//! entries find them kept; once half the bound is kept, only the wanted
-//! entry is asked, so replaying many shards over a long unpublished span
-//! reads each entry about once per shard at worst, never the whole span
-//! again per shard. Memory: up to `MAX_KEPT` kept here plus the body
+//! A read asks from the wanted entry to `L`, so the take's later entries
+//! find them kept; once half the bound is kept, only the wanted entry is
+//! asked. Each take is of one shard and releases what it kept, so N shards
+//! taken over one unpublished span read it up to N times from the
+//! replicas (peer calls, no S3 request): memory between takes traded for
+//! re-reads. Memory: up to `MAX_KEPT` kept here plus the body
 //! cache's own bound (it copies bodies out of these entries) plus one
 //! read's buffer (`MAX_READ_BYTES` and one frame).
 //!
@@ -77,6 +78,9 @@ struct Kept {
 /// Whether an epoch's opener nonce is this process's.
 pub type OwnEpochs = Box<dyn Fn(&[u8; 16]) -> bool + Send + Sync>;
 
+/// The seal timeout in force now.
+pub type SealTimeout = Box<dyn Fn() -> std::time::Duration + Send + Sync>;
+
 /// A predecessor's quorum log.
 pub struct QuorumSource {
     node: String,
@@ -84,6 +88,8 @@ pub struct QuorumSource {
     base: String,
     link: Arc<dyn LogPeer>,
     close: CloseConfig,
+    /// The seal timeout read at each close, in place of `close`'s.
+    timeout: Option<SealTimeout>,
     /// For this node's own log: the epochs this process opened, never
     /// closed (D4); open ones are left unread.
     own: Option<OwnEpochs>,
@@ -126,6 +132,7 @@ impl QuorumSource {
             base: base.to_owned(),
             link,
             close,
+            timeout: None,
             own: None,
             seen: Mutex::new(None),
             // ALLOC: one entry a closed epoch with entries, at most 64.
@@ -145,6 +152,27 @@ impl QuorumSource {
     pub fn with_own(mut self, own: OwnEpochs) -> Self {
         self.own = Some(own);
         self
+    }
+
+    /// This reader, its seal timeout read from `timeout` at each close: a
+    /// reader kept for a predecessor follows a changed setting.
+    #[must_use]
+    pub fn with_seal_timeout(mut self, timeout: SealTimeout) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    fn close_config(&self) -> CloseConfig {
+        self.timeout
+            .as_ref()
+            .map_or(self.close, |timeout| CloseConfig {
+                seal_timeout: timeout(),
+            })
+    }
+
+    /// Drops the whole entries kept: a take is done with them.
+    pub(crate) fn release(&self) {
+        *locked(&self.kept) = Kept::default();
     }
 
     /// The node whose log this reads.
@@ -270,8 +298,14 @@ impl QuorumSource {
                 highest_seen = Some(top);
             }
             for epoch in open {
-                close_epoch(&register, &self.link, &self.node, epoch, self.close)
-                    .map_err(quorum)?;
+                close_epoch(
+                    &register,
+                    &self.link,
+                    &self.node,
+                    epoch,
+                    self.close_config(),
+                )
+                .map_err(quorum)?;
                 self.closed.fetch_add(1, Ordering::Relaxed);
             }
         }

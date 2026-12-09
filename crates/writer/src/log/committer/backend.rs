@@ -85,6 +85,16 @@ impl NodeLogCommitter {
         }
     }
 
+    /// Whether this process's quorum log opened, or may have opened, the
+    /// epoch whose opener nonce is `nonce`; false on an S3 committer.
+    #[must_use]
+    pub fn quorum_wrote(&self, nonce: &[u8; 16]) -> bool {
+        match &self.backend {
+            Backend::Quorum(log) => log.wrote(nonce),
+            Backend::S3 => false,
+        }
+    }
+
     /// Changes how the quorum log waits, on a quorum committer; the next
     /// append reads it.
     pub fn set_quorum_config(&self, config: crate::log::quorum::QuorumConfig) {
