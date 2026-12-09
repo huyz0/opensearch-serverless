@@ -337,12 +337,11 @@ fn build_half(
         let kept = |_source: usize, segment: usize, doc: i32| {
             keep.get(segment).is_some_and(|bits| bits.get(doc))
         };
-        writer
-            .add_indexes_filtered(&[source], &kept)
+        oss_doc::substring_reserve::writing(|| writer.add_indexes_filtered(&[source], &kept))
             .map_err(|e| engine(&e))?;
         // ALLOC: the unit's commit user data, a few entries, once a half.
         writer.set_live_commit_data(user_data.to_vec());
-        writer.commit().map_err(|e| engine(&e))?;
+        oss_doc::substring_reserve::writing(|| writer.commit()).map_err(|e| engine(&e))?;
         files_of_infos(&dir, writer.segment_infos(), true).map_err(|e| engine(&e))?
     };
     let shard = ShardRef {

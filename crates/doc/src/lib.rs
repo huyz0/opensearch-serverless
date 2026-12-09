@@ -11,3 +11,4 @@ pub mod geometry;
 pub mod ip;
 pub mod lucene;
 pub mod mapping;
+pub mod substring_reserve;

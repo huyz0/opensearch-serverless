@@ -47,7 +47,8 @@ impl Shard<'_> {
             || !same_entries(self.writer.live_commit_data(), &data)
         {
             self.writer.set_live_commit_data(data);
-            self.writer.commit().map_err(|e| message(&e))?;
+            oss_doc::substring_reserve::writing(|| self.writer.commit())
+                .map_err(|e| message(&e))?;
         }
         // Merging after the commit, under the node's guard, then a second
         // commit that names what the merge made.
@@ -55,7 +56,7 @@ impl Shard<'_> {
         // the next refresh's commit names whatever the writer holds then.
         match self.merge_small_segments() {
             Ok(true) => {
-                if self.writer.commit().is_err() {
+                if oss_doc::substring_reserve::writing(|| self.writer.commit()).is_err() {
                     self.merge_failures = self.merge_failures.saturating_add(1);
                 }
             }

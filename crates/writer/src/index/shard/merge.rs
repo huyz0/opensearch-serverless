@@ -123,19 +123,21 @@ impl<'d> Shard<'d> {
             ..MergePolicyConfig::default()
         };
         self.writer.set_merge_policy(Some(config));
-        let merged = if native == 0 {
-            self.writer.maybe_merge()
-        } else {
-            // The selected group's physical size includes inputs whose
-            // delete-adjusted size is small. A graph can also be built when
-            // the selected inputs were too small to have graphs of their own.
-            self.writer.maybe_merge_with_admission(|bytes, max_docs| {
-                let peak = bytes
-                    .saturating_mul(2)
-                    .saturating_add(max_docs.saturating_mul(native));
-                merging.gate.try_start(peak)
-            })
-        };
+        let merged = oss_doc::substring_reserve::writing(|| {
+            if native == 0 {
+                self.writer.maybe_merge()
+            } else {
+                // The selected group's physical size includes inputs whose
+                // delete-adjusted size is small. A graph can also be built when
+                // the selected inputs were too small to have graphs of their own.
+                self.writer.maybe_merge_with_admission(|bytes, max_docs| {
+                    let peak = bytes
+                        .saturating_mul(2)
+                        .saturating_add(max_docs.saturating_mul(native));
+                    merging.gate.try_start(peak)
+                })
+            }
+        });
         self.writer.set_merge_policy(None);
         drop(ordinary_guard);
         merged.map_err(|e| message(&e))?;

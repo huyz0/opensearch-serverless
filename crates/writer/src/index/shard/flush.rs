@@ -92,7 +92,7 @@ impl Shard<'_> {
         // ordinary documents already buffered. Finish their segment before
         // switching to native buffer admission.
         if self.writer.pending_doc_count() != 0 {
-            self.writer.flush().map_err(|e| message(&e))?;
+            oss_doc::substring_reserve::writing(|| self.writer.flush()).map_err(|e| message(&e))?;
         }
         // Capacity cannot fail after the engine assigns the block a sequence.
         self.writer
@@ -151,8 +151,7 @@ impl Shard<'_> {
             return Ok(());
         };
         if self.writer.pending_doc_count() != 0 {
-            self.writer
-                .flush()
+            oss_doc::substring_reserve::writing(|| self.writer.flush())
                 .map_err(|e| MappingError::illegal_state(&message(&e)))?;
         }
         flush.pending = None;
