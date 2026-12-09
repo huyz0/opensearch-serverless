@@ -330,7 +330,9 @@ fn the_scratch_bound_grows_with_the_source_and_the_tags() {
                 html: false,
                 require_field_match: true,
                 word_boundary: false,
+                query: None,
             },
+            query: None,
         }],
         percolate: None,
     };

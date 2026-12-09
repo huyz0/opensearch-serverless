@@ -67,6 +67,7 @@ mod boot_h2_cost;
 mod boot_h3_cost;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_heartbeat;
+mod boot_highlight_query;
 mod boot_ip_search;
 mod boot_knn_binary_encoder;
 mod boot_knn_byte_vectors;

@@ -424,6 +424,9 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     if let Some(spec) = source.highlight.as_ref().filter(|_| !hits.hits.is_empty()) {
         hits.highlight =
             crate::percolate_highlight::plan(spec, shard, (source, &cx), &query, &hits)?;
+        if let Some(plan) = hits.highlight.as_mut() {
+            crate::fetch::highlight_query::attach(plan, &cx, &meta.mapping, (index, &meta.uuid))?;
+        }
     }
     if source.explain && !hits.hits.is_empty() {
         let searcher = IndexSearcher::new(&segments, &norms).map_err(ShardError::engine)?;
