@@ -174,16 +174,24 @@ impl ShardHeadStore {
         };
         // A dead owner's lease is revoked before its shard is taken, so a
         // clock beyond the skew budget cannot leave it serving on. Not for
-        // another incarnation, nor for this node's own id.
+        // another incarnation, nor for this node's own id. The owner's claim
+        // is a floor only while its lease stands: a lease already revoked
+        // (a peers' verdict, an early revoke, a release) frees the shard
+        // now, and costs one lease read to find out. The owner is fenced by
+        // the head and the log, never by this claim.
         if !other_incarnation
             && let Some(owner) = current.owner_node_id.as_deref()
             && owner != node_id
-            && (current.is_held_at(now)
-                || !self
-                    .oracle
-                    .revoke(owner, current.owner_ephemeral_id.as_deref()))
         {
-            return Ok(Acquisition::HeldByAnother(current));
+            let ephemeral = current.owner_ephemeral_id.as_deref();
+            let gone = if current.is_held_at(now) {
+                self.oracle.is_revoked(owner, ephemeral)
+            } else {
+                self.oracle.revoke(owner, ephemeral)
+            };
+            if !gone {
+                return Ok(Acquisition::HeldByAnother(current));
+            }
         }
         let taken_from = if other_incarnation {
             None

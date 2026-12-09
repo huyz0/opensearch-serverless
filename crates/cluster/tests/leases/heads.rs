@@ -87,6 +87,32 @@ fn a_live_owner_keeps_the_shard_and_nothing_is_written() {
 }
 
 #[test]
+fn a_shard_whose_owner_claim_stands_is_taken_once_its_lease_is_revoked() {
+    let fleet = Fleet::new();
+    let owner = lease("n1");
+    fleet.node().renew(&owner).unwrap();
+    let heads = heads(&fleet);
+    heads.acquire("logs", 0, "n1", "en1", None).unwrap();
+    // The claim stands and the lease is live: refused, with one lease read
+    // past the head's.
+    let gets = fleet.count(S3Op::Get);
+    let Acquisition::HeldByAnother(_) = heads.acquire("logs", 0, "n2", "en2", None).unwrap()
+    else {
+        panic!("refused while the lease stands");
+    };
+    assert_eq!(fleet.count(S3Op::Get) - gets, 2, "the head and the lease");
+    // A verdict revokes the lease; the claim has not run out.
+    fleet.node().revoke_dead("n1", &owner.ephemeral_id);
+    let Acquisition::Won { head, taken_from } =
+        heads.acquire("logs", 0, "n2", "en2", None).unwrap()
+    else {
+        panic!("taken at once");
+    };
+    assert_eq!(head.term, 2);
+    assert_eq!(taken_from.as_deref(), Some("n1"));
+}
+
+#[test]
 fn a_gone_owners_shard_is_taken_at_the_next_term_naming_it_a_writer() {
     let fleet = Fleet::new();
     fleet.node().renew(&lease("n1")).unwrap();

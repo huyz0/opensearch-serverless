@@ -49,31 +49,26 @@ fn takes(heads: &ShardHeadStore) -> bool {
 }
 
 #[test]
-fn with_a_verdict_a_lost_hosts_shard_is_taken_when_its_claim_lapses_inside_90_s() {
+fn with_a_verdict_a_lost_hosts_shard_is_taken_at_once_though_its_claim_stands() {
     let fleet = Fleet::new();
     let heads = lost_host(&fleet);
     let lost_at = fleet.clock.now();
     // The watchers hear nothing for 15 s, the probes take 2 s, then a verdict.
     fleet.clock.advance(SUSPECT_AFTER + PROBE);
+    assert!(
+        !takes(&heads),
+        "no verdict yet and the claim stands: nothing is taken"
+    );
     let watcher = fleet.node();
     assert_eq!(watcher.revoke_dead("n1", "en1"), DeadOutcome::Revoked);
     assert!(
-        !takes(&heads),
-        "the claim has not lapsed: the verdict alone takes nothing"
-    );
-    fleet.clock.advance(TTL - SUSPECT_AFTER - PROBE - 1);
-    assert!(!takes(&heads), "one millisecond before the claim lapses");
-    fleet.clock.advance(1);
-    assert!(
         takes(&heads),
-        "the claim lapsed and the lease is revoked: taken"
+        "the lease is revoked: taken with the claim still standing"
     );
-    assert_eq!(
-        fleet.clock.now() - lost_at,
-        TTL,
-        "the claim is what is waited for, inside claim + suspect + probe"
+    assert!(
+        fleet.clock.now() - lost_at < TTL,
+        "inside suspect + probe, before the claim would have lapsed"
     );
-    assert!(fleet.clock.now() - lost_at <= TTL + SUSPECT_AFTER + PROBE);
 }
 
 #[test]

@@ -88,6 +88,20 @@ impl LivenessOracle {
         }
     }
 
+    /// Whether `node_id`'s lease is already marked revoked, or belongs to a
+    /// later process than `ephemeral_id`: one read, no write. Unlike
+    /// [`Self::revoke`] it never judges a lease dead by its clock or by its
+    /// absence, so it answers yes only to a revocation somebody else made. A
+    /// lease that is absent or cannot be read is not revoked.
+    pub fn is_revoked(&self, node_id: &str, ephemeral_id: Option<&str>) -> bool {
+        match self.membership.read(node_id) {
+            Ok(Some(lease)) => {
+                lease.revoked || ephemeral_id.is_some_and(|e| e != lease.ephemeral_id)
+            }
+            Ok(None) | Err(_) => false,
+        }
+    }
+
     /// [`Membership::revoke`], shared among the revocations of one process
     /// running at the same moment: the first reads and swaps, the rest wait
     /// for its answer. Only calls in flight share one, so a node that
