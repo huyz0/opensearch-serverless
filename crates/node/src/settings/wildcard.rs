@@ -17,4 +17,4 @@ pub(crate) const WILDCARD_ENABLED: BoolSetting = BoolSetting::new(
 );
 
 /// Every setting this module defines, for the node's registry.
-pub(crate) static SETTINGS: &[&Setting] = &[WILDCARD_ENABLED.setting()];
+pub static SETTINGS: &[&Setting] = &[WILDCARD_ENABLED.setting()];
