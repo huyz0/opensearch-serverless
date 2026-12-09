@@ -15,7 +15,7 @@ fn what_a_template_alias_cannot_be_is_refused_and_stored_nothing() {
     let ok = r#""template":{"aliases":{"x":{},"w":{"is_write_index":true}}}"#;
     assert_eq!(put(&r, "ok", ok).0, 200);
     for (name, template, status) in [
-        ("p", r#""template":{"aliases":{"{index}-x":{}}}"#, 501),
+        ("p", r#""template":{"aliases":{"{other}-x":{}}}"#, 501),
         (
             "f",
             r#""template":{"aliases":{"x":{"filter":{"term":{"a":1}}}}}"#,

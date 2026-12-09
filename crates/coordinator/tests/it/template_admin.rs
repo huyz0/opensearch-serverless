@@ -50,7 +50,7 @@ fn aliases_replicas_and_bad_shapes_are_refused_not_stored() {
     );
     for bad in [
         r#""template":{"aliases":{"x":{"filter":{"term":{"a":1}}}}}"#,
-        r#""template":{"aliases":{"{index}-x":{}}}"#,
+        r#""template":{"aliases":{"{other}-x":{}}}"#,
         r#""template":{"aliases":{"x*":{}}}"#,
     ] {
         assert_eq!(
@@ -59,6 +59,14 @@ fn aliases_replicas_and_bad_shapes_are_refused_not_stored() {
             "{bad}"
         );
     }
+    // `{index}` is the index's name at a create, so it is a literal name here.
+    assert!(
+        validate(
+            Kind::Index,
+            index(r#""template":{"aliases":{"{index}-x":{}}}"#).as_bytes()
+        )
+        .is_ok()
+    );
     assert_eq!(
         refused(Kind::Index, &index(r#""template":{"aliases":{"x":1}}"#)),
         (400, "illegal_argument_exception")

@@ -85,7 +85,9 @@ fn check_aliases(aliases: &Json) -> Result<(), Refusal> {
         ));
     }
     for (name, value) in members {
-        if name.is_empty() || name.contains(['{', '}', '*', ',', ' ']) {
+        // `{index}` is the index's name, whatever the name is made of at a create.
+        let literal = name.replace("{index}", "i");
+        if literal.is_empty() || literal.contains(['{', '}', '*', ',', ' ']) {
             return Err(Refusal::new(
                 501,
                 "unsupported_template",
@@ -95,10 +97,10 @@ fn check_aliases(aliases: &Json) -> Result<(), Refusal> {
                 ),
             ));
         }
-        crate::indices::admin::check_name(name, true)?;
-        if name.to_lowercase() != *name
-            || name.starts_with(['-', '+'])
-            || name.contains(['\\', '/', '?', '"', '<', '>', '|', '#', ':'])
+        crate::indices::admin::check_name(&literal, true)?;
+        if literal.to_lowercase() != literal
+            || literal.starts_with(['-', '+'])
+            || literal.contains(['\\', '/', '?', '"', '<', '>', '|', '#', ':'])
         {
             return Err(bad(
                 "invalid_alias_name_exception",
