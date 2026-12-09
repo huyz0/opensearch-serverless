@@ -100,3 +100,4 @@ mod term_suggest;
 mod uri_query;
 mod validate_query;
 mod wildcard_budget;
+mod wildcard_write_cost;
