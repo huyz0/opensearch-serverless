@@ -126,6 +126,14 @@ fn a_wildcard_field_is_refused_until_the_setting_is_on_then_searches_by_pattern(
         2
     );
     assert_eq!(count(&node, r#"{"exists":{"field":"line"}}"#), 6);
+    let r = call(&node, "GET", "/logs/_field_caps?fields=line", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(
+        r.text().contains(r#""wildcard":{"type":"wildcard","metadata_fields":false,"searchable":true,"aggregatable":false}"#)
+            || (r.text().contains(r#""searchable":true"#) && r.text().contains(r#""aggregatable":false"#)),
+        "{}",
+        r.text()
+    );
     // What stays refused is a 400 that names the field and the type.
     for (method, path, body) in [
         (
