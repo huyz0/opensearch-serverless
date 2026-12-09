@@ -29,6 +29,8 @@ use roles::shown_roles;
 mod cat_table;
 pub(crate) mod dangling;
 mod gate;
+#[path = "nodes_info.rs"]
+mod info_sections;
 mod path;
 #[path = "nodes_stats.rs"]
 mod stats;
@@ -105,6 +107,9 @@ pub struct NodesService {
     /// What the search gate has done, for `thread_pool.search`; none until
     /// a gate is installed.
     search_slots: Option<SlotsReport>,
+    /// The routes the node serves, set once they are all mounted, for the
+    /// `plugins` section of `GET /_nodes`.
+    routes: std::sync::OnceLock<Vec<oss_rest::RouteRegistration>>,
 }
 
 impl NodesService {
@@ -125,6 +130,7 @@ impl NodesService {
             started: std::time::Instant::now(),
             page_cache: None,
             search_slots: None,
+            routes: std::sync::OnceLock::new(),
         }
     }
 
@@ -140,6 +146,12 @@ impl NodesService {
     pub fn with_search_slots(mut self, slots: SlotsReport) -> Self {
         self.search_slots = Some(slots);
         self
+    }
+
+    /// Tells the node's routes, once they are all mounted, so `plugins` can
+    /// name the built-in plugins it serves; a second call changes nothing.
+    pub(crate) fn set_routes(&self, routes: Vec<oss_rest::RouteRegistration>) {
+        let _ = self.routes.set(routes);
     }
 
     fn info(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
@@ -202,7 +214,12 @@ impl NodesService {
             if i > 0 {
                 out.push(b',');
             }
-            self.node(&mut out, lease, wants("transport"), wants("http"))?;
+            let sections = info_sections::Wanted {
+                os: wants("os"),
+                process: wants("process"),
+                plugins: wants("plugins"),
+            };
+            self.node(&mut out, lease, wants("transport"), wants("http"), sections)?;
         }
         out.write_all(b"}}")?;
         resp.send(200, JSON, &out)
@@ -214,6 +231,7 @@ impl NodesService {
         lease: &NodeLease,
         transport: bool,
         http: bool,
+        sections: info_sections::Wanted,
     ) -> Result<(), RestError> {
         let host = host_of(&lease.address);
         write_json_str(&mut *out, &lease.node_id)?;
@@ -257,6 +275,14 @@ impl NodesService {
             out.write_all(b"],\"publish_address\":")?;
             write_json_str(&mut *out, &publish)?;
             out.write_all(b",\"max_content_length_in_bytes\":104857600}")?;
+        }
+        if lease.node_id == self.local {
+            let plugins = self
+                .routes
+                .get()
+                .map(|routes| crate::plugins::served_names(routes))
+                .unwrap_or_default();
+            info_sections::write(&mut *out, sections, &plugins)?;
         }
         out.push(b'}');
         Ok(())
