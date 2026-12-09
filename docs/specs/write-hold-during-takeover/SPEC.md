@@ -33,8 +33,9 @@ None added. A pause reads no store. The one place a placement reads the store is
 - AC-9: shutdown. `WriteHold::stop` (called first in `Node::drop`) ends every sleep within 50 ms and refuses new places; a held group gives its last answer at once. Unit tests `a_stopped_hold_takes_no_place_and_ends_a_sleep_at_once`.
 - AC-10: one window per bulk. `Target::dispatch` counts the window from the start of the bulk (`forward_from`), so groups sent in a later fan-out wave share it instead of each starting a new one. Not tested end to end with more groups than threads; the unit tests cover the sleep only.
 
+- AC-11: healthy shards unaffected (`writes_to_healthy_shards_are_not_slowed_by_a_held_dead_owner`, `#[ignore]`, emulator, provisional): 4 clients writing to single-shard indices a survivor owns, beside a client whose shard owner was killed, hold 30 s. Healthy writes: 0 failures in both runs, p99 122 ms off and 126 ms on (744 and 732 writes). One run each.
+
 ## Open
 
 - The fault run: error window and recovery time after a killed node, before and after.
-- A concurrent-clients fault run showing traffic to healthy shards is unaffected while a dead owner's writes are held.
 - Whether `Busy` (no socket came free: nothing was sent) belongs in the set too.
