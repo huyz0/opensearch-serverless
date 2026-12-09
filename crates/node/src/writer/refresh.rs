@@ -271,7 +271,7 @@ impl WriterRole {
     pub(super) fn checkpoint_staged(&self, publishing: &Publishing) -> Vec<String> {
         let keys = publishing.staged_keys();
         super::bounded::run_bounded(&keys, publishing.flush_threads(), |key| {
-            self.checkpoint_one(publishing, key)
+            self.checkpoint_one(publishing, key, false).err()
         })
         .into_iter()
         .flatten()
@@ -279,22 +279,36 @@ impl WriterRole {
         .collect()
     }
 
-    /// [`Self::checkpoint_staged`] for one shard: its failure, if any.
-    fn checkpoint_one(&self, publishing: &Publishing, key: &Key) -> Option<String> {
+    /// [`Self::checkpoint_staged`] for one shard: how its register was
+    /// written, or its failure. With `force` the staged commit is written
+    /// whatever its age, and a shard still counted as staged whose
+    /// publisher no longer holds a staged commit is published in full.
+    pub(super) fn checkpoint_one(
+        &self,
+        publishing: &Publishing,
+        key: &Key,
+        force: bool,
+    ) -> Result<Wrote, String> {
         let Some(index) = self.names.name_of(&key.0) else {
             // The index is gone: nothing to write. The log stays untrimmed.
             publishing.take_pending(key, None);
-            return None;
+            return Ok(Wrote::Nothing);
         };
         // What was staged is taken under the gate that flushed it: a
         // publish staging a newer commit afterwards keeps its own entry.
-        let (written, taken) = {
+        let (written, taken, still_counted) = {
             let _gate = publishing.gate(key, &index);
-            let written =
-                publishing.with_publisher(key, &index, |publisher, _, _| Ok(publisher.flush_due()));
+            let written = publishing.with_publisher(key, &index, |publisher, _, _| {
+                Ok(if force {
+                    publisher.flush_staged()
+                } else {
+                    publisher.flush_due()
+                })
+            });
             let taken =
                 matches!(written, Ok(Ok(Some(_)))).then(|| publishing.take_pending(key, None));
-            (written, taken)
+            let still_counted = publishing.staged_through(key).is_some();
+            (written, taken, still_counted)
         };
         if let Some((logged, through)) = taken {
             let committer = self.committer_of_key(key);
@@ -307,15 +321,19 @@ impl WriterRole {
             if let Some(t) = self.tail.get() {
                 t.published(&key.0, key.1, through);
             }
-            return None;
+            return Ok(Wrote::Flushed);
         }
         match written {
-            Ok(Ok(_)) => return None,
+            // Asked to write it now, and the publisher dropped what was
+            // staged (an expired pack) while the shard still counts it: only
+            // a full publish holds those writes.
+            Ok(Ok(None)) if force && still_counted => {}
+            Ok(Ok(_)) => return Ok(Wrote::Nothing),
             // The staged commit waits for its copies: a full publish now
             // would ask the same holders again.
             Ok(Err(PublishError::CopiesShort)) => {
                 // ALLOC: error path; one message a short shard.
-                return Some(format!(
+                return Err(format!(
                     "[{}][{}] {}",
                     key.0,
                     key.1,
@@ -326,20 +344,54 @@ impl WriterRole {
         }
         let Some(slot) = self.slot(&key.0, key.1) else {
             publishing.take_pending(key, None);
-            return None;
+            return Ok(Wrote::Nothing);
         };
-        match self.publish_shard(publishing, key, &index, &slot, false) {
+        // Copies short or backing off: the publish would be refused after
+        // quiescing the shard and taking a snapshot.
+        if !publishing.copies_ready(key, &index) {
+            // ALLOC: error path; one message a short shard.
+            return Err(format!(
+                "[{}][{}] {}",
+                key.0,
+                key.1,
+                PublishError::CopiesShort
+            ));
+        }
+        self.publish_in_full(publishing, key, &index, &slot)
+    }
+
+    /// Publishes `slot` in full, now: an upload and a register write. The
+    /// tail lets go of what the commit holds.
+    pub(super) fn publish_in_full(
+        &self,
+        publishing: &Publishing,
+        key: &Key,
+        index: &str,
+        slot: &Arc<Mutex<ShardSlot>>,
+    ) -> Result<Wrote, String> {
+        match self.publish_shard(publishing, key, index, slot, false) {
             Ok(Some((done, max_seq_no))) => {
                 self.staged(&key.0, key.1, &done.manifest);
-                self.offer_split(&index, &key.0, key.1, &done.manifest);
+                self.offer_split(index, &key.0, key.1, &done.manifest);
                 if let Some(t) = self.tail.get() {
                     t.published(&key.0, key.1, max_seq_no);
                 }
-                None
+                Ok(Wrote::Published)
             }
-            Ok(None) => None,
+            Ok(None) => Ok(Wrote::Nothing),
             // ALLOC: error path; one message a failed shard.
-            Err(reason) => Some(format!("[{}][{}] {reason}", key.0, key.1)),
+            Err(reason) => Err(format!("[{}][{}] {reason}", key.0, key.1)),
         }
     }
+}
+
+/// How a pass wrote a shard's register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Wrote {
+    /// Not at all: nothing was due, or the shard is gone.
+    Nothing,
+    /// Its staged commit, with no upload.
+    Flushed,
+    /// A full publish: an upload and a register write.
+    Published,
 }

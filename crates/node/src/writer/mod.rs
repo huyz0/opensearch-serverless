@@ -45,6 +45,7 @@ mod packs;
 mod pipeline;
 mod pipelined;
 mod predecessors;
+mod pressure;
 mod proactive;
 mod publish_age;
 mod publish_pass;
@@ -292,19 +293,6 @@ impl WriterRole {
     pub fn with_publishing(mut self, publishing: Publishing) -> Self {
         self.publishing = Some(publishing);
         self
-    }
-
-    /// Publishes each held shard the lazy policy finds due, remembering the
-    /// manifest as its newest commit. A shard that fails stays due and the
-    /// pass goes on.
-    pub fn publish_due(&self) -> PublishPass {
-        let Some(publishing) = &self.publishing else {
-            return PublishPass::default();
-        };
-        let mut pass = self.publish_held(publishing);
-        pass.failed.extend(self.checkpoint_staged(publishing));
-        self.log_tick();
-        pass
     }
 
     /// The shards this node holds that have a name, each with the commit it

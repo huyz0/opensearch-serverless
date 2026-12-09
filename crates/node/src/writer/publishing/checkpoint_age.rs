@@ -3,11 +3,11 @@
 //! (`serverless.wal.node_log.commits.checkpoint_millis`).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use oss_types::settings::Source;
-use oss_writer::publish::staging::{self, CHECKPOINT_MILLIS};
+use oss_writer::publish::staging::{self, CHECKPOINT_MILLIS, PRESSURE_FLUSH};
 
 /// How old a staged commit gets before its register is written: shared by
 /// the publish pass, which reads it on every publish, and the thread that
@@ -16,6 +16,9 @@ use oss_writer::publish::staging::{self, CHECKPOINT_MILLIS};
 pub struct CheckpointAge {
     millis: Arc<AtomicU64>,
     commit_period_millis: u64,
+    /// Whether a shard whose kept tail nears its bound is written early
+    /// (`serverless.wal.node_log.commits.pressure_flush`).
+    pressure: Arc<AtomicBool>,
 }
 
 impl CheckpointAge {
@@ -27,7 +30,19 @@ impl CheckpointAge {
                 u64::try_from(age.as_millis()).unwrap_or(u64::MAX),
             )),
             commit_period_millis,
+            pressure: Arc::new(AtomicBool::new(PRESSURE_FLUSH.default())),
         }
+    }
+
+    /// Whether pressed shards are written before their checkpoint age.
+    #[must_use]
+    pub fn pressure_flush(&self) -> bool {
+        self.pressure.load(Ordering::Relaxed)
+    }
+
+    /// Writes pressed shards early (`true`) or only at their age.
+    pub fn set_pressure_flush(&self, on: bool) {
+        self.pressure.store(on, Ordering::Relaxed);
     }
 
     /// The age in force.
@@ -38,17 +53,24 @@ impl CheckpointAge {
 
     /// Puts the age `source` names in force: its value when it is in bounds
     /// for this node's commit period, the default (60,000 ms) when it names
-    /// none. A value out of bounds keeps the age in force.
+    /// none. A value out of bounds keeps the age in force. The pressure
+    /// switch is put in force first, whatever the age: its value, or its
+    /// default when `source` names none; a value that is not a boolean
+    /// keeps the switch in force.
     ///
     /// # Errors
     ///
     /// Why a value was not taken.
     pub fn apply(&self, source: &dyn Source) -> Result<(), String> {
+        let pressure = PRESSURE_FLUSH.get(source).map_err(|e| e.message);
+        if let Ok(on) = pressure {
+            self.set_pressure_flush(on);
+        }
         let millis = CHECKPOINT_MILLIS.get(source).map_err(|e| e.message)?;
         let millis = u64::try_from(millis).map_err(|e| e.to_string())?;
         staging::check(millis, self.commit_period_millis)?;
         self.millis.store(millis, Ordering::Relaxed);
-        Ok(())
+        pressure.map(|_| ())
     }
 }
 
@@ -59,6 +81,7 @@ mod tests {
     use super::*;
 
     const KEY: &str = "serverless.wal.node_log.commits.checkpoint_millis";
+    const PRESSURE: &str = "serverless.wal.node_log.commits.pressure_flush";
 
     fn named(value: &str) -> BTreeMap<String, String> {
         BTreeMap::from([(KEY.to_owned(), value.to_owned())])
@@ -82,6 +105,29 @@ mod tests {
         }
         assert_eq!(age.apply(&named("1000")), Ok(()));
         assert_eq!(age.apply(&named("150000")), Ok(()));
+    }
+
+    // docs/specs/tail-keep-pressure AC-6
+    #[test]
+    fn the_registers_pressure_switch_is_put_in_force_beside_any_age() {
+        let age = CheckpointAge::new(Duration::from_secs(20), 250);
+        assert_eq!(age.pressure_flush(), PRESSURE_FLUSH.default());
+        let mut on = named("20000");
+        on.insert(PRESSURE.to_owned(), "true".to_owned());
+        assert_eq!(age.apply(&on), Ok(()));
+        assert!(age.pressure_flush());
+        let mut bad_age = named("999");
+        bad_age.insert(PRESSURE.to_owned(), "false".to_owned());
+        assert!(age.apply(&bad_age).is_err());
+        assert!(!age.pressure_flush());
+        assert_eq!(age.get(), Duration::from_secs(20));
+        age.set_pressure_flush(true);
+        let not_bool = BTreeMap::from([(PRESSURE.to_owned(), "soon".to_owned())]);
+        assert!(age.apply(&not_bool).is_err());
+        assert!(age.pressure_flush());
+        age.set_pressure_flush(!PRESSURE_FLUSH.default());
+        assert_eq!(age.apply(&BTreeMap::new()), Ok(()));
+        assert_eq!(age.pressure_flush(), PRESSURE_FLUSH.default());
     }
 
     #[test]

@@ -12,6 +12,21 @@ use super::{PublishPass, Publishing, WriterRole, lock};
 type Done = Option<Result<(), String>>;
 
 impl WriterRole {
+    /// Publishes each held shard the lazy policy finds due, remembering the
+    /// manifest as its newest commit, then writes the registers of staged
+    /// commits at their checkpoint age and of shards the tail reports
+    /// pressed. A shard that fails stays due and the pass goes on.
+    pub fn publish_due(&self) -> PublishPass {
+        let Some(publishing) = &self.publishing else {
+            return PublishPass::default();
+        };
+        let mut pass = self.publish_held(publishing);
+        pass.failed.extend(self.checkpoint_staged(publishing));
+        pass.failed.extend(self.relieve_pressed(publishing));
+        self.log_tick();
+        pass
+    }
+
     /// Publishes the held shards the lazy policy finds due, at most
     /// `pass_threads` at once, and counts them.
     pub(super) fn publish_held(&self, publishing: &Publishing) -> PublishPass {

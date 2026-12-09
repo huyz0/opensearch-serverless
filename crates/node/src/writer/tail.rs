@@ -30,6 +30,20 @@ pub trait TailSink: Send + Sync {
     /// tail (`from_tail`), or fell back to a publish: counted before the
     /// publish, whether it then applies, stages or fails.
     fn refreshed(&self, _from_tail: bool) {}
+    /// The shards the sink keeps so much of that it would soon drop
+    /// records, each with what a commit must hold to bring it back under:
+    /// none for a sink that keeps nothing.
+    fn pressed(&self) -> Vec<crate::tail_keep::Pressed> {
+        Vec::new()
+    }
+    /// Whether the sink still keeps a record of the shard at or below
+    /// `through`: false for a sink that keeps nothing.
+    fn holds_through(&self, _uuid: &str, _shard: u32, _through: i64) -> bool {
+        false
+    }
+    /// A pressed shard had its register written: by its staged commit
+    /// (`flushed`) or by a full publish.
+    fn relieved(&self, _flushed: bool) {}
     /// The node's `serverless_tail` stats section, as JSON: `None` for a
     /// sink that keeps nothing.
     fn stats_json(&self) -> Option<String> {

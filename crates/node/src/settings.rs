@@ -184,6 +184,7 @@ mod tests {
                 "serverless.writer.merge.max_merged_segment_mb",
                 "serverless.wal.node_log.commits.staging",
                 "serverless.wal.node_log.commits.checkpoint_millis",
+                "serverless.wal.node_log.commits.pressure_flush",
                 "serverless.wal.node_log.commits.logged",
                 "serverless.wal.node_log.commits.open_from_logged",
             ] {

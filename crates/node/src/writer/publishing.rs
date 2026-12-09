@@ -227,6 +227,12 @@ impl Publishing {
         (logged, through)
     }
 
+    /// The highest sequence number `key`'s staged commits hold; `None` when
+    /// nothing is staged.
+    pub(super) fn staged_through(&self, key: &Key) -> Option<i64> {
+        lock(&self.pending).get(key).map(|held| held.through)
+    }
+
     /// The shards with a staged commit.
     pub(super) fn staged_keys(&self) -> Vec<Key> {
         // ALLOC: one key a shard with a staged commit, once a pass.

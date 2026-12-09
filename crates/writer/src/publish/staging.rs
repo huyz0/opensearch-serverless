@@ -66,10 +66,26 @@ pub const OPEN_FROM_LOGGED: BoolSetting = BoolSetting::new(
      less of the log.",
 );
 
+/// `serverless.wal.node_log.commits.pressure_flush`: with staging on, a
+/// shard whose kept tail nears its bound has its staged commit written (or
+/// is published in full) at the next publish pass, whatever the checkpoint
+/// age. A cluster setting a running node follows.
+pub const PRESSURE_FLUSH: BoolSetting = BoolSetting::new(
+    "serverless.wal.node_log.commits.pressure_flush",
+    false,
+    Scope::Node,
+    "With commit staging on, a shard whose records kept for readers pass three quarters of the \
+     keep's bound has its register written at the next publish pass instead of at its \
+     checkpoint age, so the keep lets them go before it drops any. One register write a fill, \
+     for such shards only. Read from the cluster register while the node runs.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     STAGING.setting(),
     CHECKPOINT_MILLIS.setting(),
+    PRESSURE_FLUSH.setting(),
     LOGGED.setting(),
     OPEN_FROM_LOGGED.setting(),
 ];

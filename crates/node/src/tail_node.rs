@@ -178,6 +178,10 @@ struct Sink {
     /// publish, whatever it then did.
     from_tail: AtomicU64,
     fell_back: AtomicU64,
+    /// Pressed shards whose staged commit was written, and pressed shards
+    /// published in full.
+    pressure_flushes: AtomicU64,
+    pressure_publishes: AtomicU64,
 }
 
 impl TailSink for Sink {
@@ -211,11 +215,28 @@ impl TailSink for Sink {
         counter.fetch_add(1, Ordering::Relaxed);
     }
 
+    fn pressed(&self) -> Vec<crate::tail_keep::Pressed> {
+        self.keep.pressed()
+    }
+
+    fn holds_through(&self, uuid: &str, shard: u32, through: i64) -> bool {
+        self.keep.holds_through(uuid, shard, through)
+    }
+
+    fn relieved(&self, flushed: bool) {
+        let counter = if flushed {
+            &self.pressure_flushes
+        } else {
+            &self.pressure_publishes
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn stats_json(&self) -> Option<String> {
         let k = self.keep.stats();
         // ALLOC: one short JSON object, per stats call.
         Some(format!(
-            "{{\"kept\":{{\"records\":{},\"bytes\":{},\"high_records\":{},\"high_bytes\":{}}},\"unheld_shards\":{},\"dropped\":{},\"refreshes\":{{\"from_tail\":{},\"fell_back\":{}}}}}",
+            "{{\"kept\":{{\"records\":{},\"bytes\":{},\"high_records\":{},\"high_bytes\":{}}},\"unheld_shards\":{},\"dropped\":{},\"refreshes\":{{\"from_tail\":{},\"fell_back\":{}}},\"pressure_flushes\":{},\"pressure_publishes\":{}}}",
             k.records,
             k.bytes,
             k.high_records,
@@ -224,6 +245,8 @@ impl TailSink for Sink {
             k.dropped,
             self.from_tail.load(Ordering::Relaxed),
             self.fell_back.load(Ordering::Relaxed),
+            self.pressure_flushes.load(Ordering::Relaxed),
+            self.pressure_publishes.load(Ordering::Relaxed),
         ))
     }
 }
@@ -396,6 +419,8 @@ pub fn wire<S: oss_blob::BlobStore + 'static>(
         push: Arc::clone(&push),
         from_tail: AtomicU64::new(0),
         fell_back: AtomicU64::new(0),
+        pressure_flushes: AtomicU64::new(0),
+        pressure_publishes: AtomicU64::new(0),
     }));
     let timer = FlushTimer::spawn(move || push.flush(), parts.flush_every);
     let visibility = VisibilityHandle {

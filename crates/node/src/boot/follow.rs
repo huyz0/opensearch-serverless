@@ -71,7 +71,7 @@ fn apply(
     if let Some(age) = checkpoint
         && let Err(why) = age.apply(snapshot)
     {
-        eprintln!("cluster settings: {why}; the checkpoint age in force is kept");
+        eprintln!("cluster settings: {why}; the staging setting in force is kept");
     }
     crate::painless_setting::apply_limits(snapshot);
 }

@@ -136,11 +136,34 @@ pub(crate) fn node_built(
     later: bool,
     takeover: Option<Takeover>,
     staging: Option<Duration>,
+    modes: (bool, bool, Option<Duration>),
+    extras: (
+        Option<oss_node::writer::PackConfig>,
+        Option<Arc<dyn oss_node::writer::ModuleLoader>>,
+    ),
+) -> Node {
+    let lazy = (Policy::new(0, 0, 250), Box::new(|| 1_000_u64) as Clock);
+    node_lazy(c, id, term, later, takeover, staging, modes, extras, lazy)
+}
+
+/// The publish clock a node reads, in milliseconds.
+pub(crate) type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
+
+/// [`node_built`] publishing by the lazy `policy` read against `clock`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn node_lazy(
+    c: &Cluster,
+    id: &str,
+    term: u64,
+    later: bool,
+    takeover: Option<Takeover>,
+    staging: Option<Duration>,
     (logging, opening, deadline): (bool, bool, Option<Duration>),
     (packs, loader): (
         Option<oss_node::writer::PackConfig>,
         Option<Arc<dyn oss_node::writer::ModuleLoader>>,
     ),
+    (policy, publish_clock): (Policy, Clock),
 ) -> Node {
     let clock: Arc<dyn LeaseClock> = if later {
         Arc::new(Later)
@@ -221,8 +244,7 @@ pub(crate) fn node_built(
     if let Some(loader) = loader {
         opener = opener.with_modules(loader);
     }
-    let mut publishing =
-        Publishing::new(dynstore, "", id, Policy::new(0, 0, 250), Box::new(|| 1_000));
+    let mut publishing = Publishing::new(dynstore, "", id, policy, publish_clock);
     if let Some(age) = staging {
         publishing = publishing.with_staging(age);
     }

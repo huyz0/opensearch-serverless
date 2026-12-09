@@ -37,6 +37,7 @@ mod writer_opener_pins;
 mod writer_opener_rig;
 mod writer_packs;
 mod writer_pinned_takeover;
+mod writer_pressure;
 mod writer_publish;
 mod writer_publish_timer;
 mod writer_role;

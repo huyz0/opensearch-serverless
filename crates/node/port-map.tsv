@@ -31,6 +31,7 @@ src/forward.rs	new		the signed send of a forwarded bulk to the owner named by it
 src/newest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/NewestCommits.java@429b4cbc	handle and local: the writer answers a reader with the manifest its last publish produced; the newerThan side is the reader's
 src/newest_ask.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/NewestCommits.java@429b4cbc	newerThan's ask: a writer not live in the lease snapshot is asked nothing, a call times out at 500 ms; the answer side is src/newest.rs
 src/tail_keep.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TailPush.java@429b4cbc	the keeping side: acked, published, released, keptAfter, keeps and the three bounds; a commit at the dropped number holds it, so only below it is a gap; pushing is a later piece
+src/tail_keep/pressure.rs	new		which shards near three quarters of the keep's bounds and what a commit must hold to bring them under; the shell drops past its bounds with no early write
 src/tail_serve.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TailPush.java@429b4cbc	answerFetch, claimedThrough, gapAfter and the subscription table; a grant is 600 ms on the writer clock; the handler, the push and waiting are later pieces
 src/tail_push.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TailPush.java@429b4cbc	acked, flush, send and confirm; the caller flushes after the linger; a shard past 20,000 queued records drops its subscribers; waiting for readers is a later piece
 src/tail_link.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TailPush.java@429b4cbc	the send of a tail push to the reader a lease names, signed, and the fetch action's handler over TailServe
@@ -323,6 +324,7 @@ src/snapshot_restore_aliases.rs	new		the alias step of a restore (ADR 0065); the
 src/writer/gate.rs	new		the publish gate: node-wide, or one a shard when packs are on; the shell holds one lock for the pass
 src/writer/bounded.rs	new		the pass's bounded scoped threads; the shell publishes from its reconciler thread
 src/writer/publish_pass.rs	new		the publish pass split out of the writer role: due shards published at once when packs are on
+src/writer/pressure.rs	new		the pass writes pressed shards' staged commits early or publishes them in full; the shell has no staging
 src/usage_metrics.rs	new		the Prometheus text route over the usage ledger, the memory pools and the search gate; the Java shell has no metrics route
 src/snapshot_global_capture.rs	new		reads the global state a take records (ADR 0068); the Java shell makes the matching change on its own branch
 src/snapshot_restore_global.rs	new		the global-state step of a restore (ADR 0068); the Java shell makes the matching change on its own branch
