@@ -1,0 +1,308 @@
+//! docs/specs/ebs-quorum-writer: a writer stages the shards of
+//! `ebs` indices in its quorum log committer and every other shard in its
+//! S3 log; an `ebs` shard does not open on a node writing no quorum log,
+//! nor over a head naming earlier writers, and does not split.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use oss_blob::{BlobStore, MemState, StateStore};
+use oss_cluster::heads::ShardHeadStore;
+use oss_cluster::{LeaseConfig, LivenessOracle, Membership, SystemClock};
+use oss_format::ShardKey;
+use oss_meta::DeleteMode;
+use oss_node::writer::SplitContext;
+use oss_quorum_log::{FsDisk, QuorumReplica, Run, RunAnswer};
+use oss_testkit::TempDir;
+use oss_writer::bulk::{IndexInfo, ItemResult};
+use oss_writer::log::quorum::{
+    Candidate, LogPeer, OwnCopy, PeerError, Peers, QuorumConfig, QuorumLog,
+};
+use oss_writer::log::{CommitterConfig, NodeLogCommitter, NodeLogStore, Refusal, ShardAdmission};
+
+use super::writer_opener::{Rig, create_with, failed, rig_with, write_doc};
+
+const EBS: &[u8] = br#"{"index.serverless.storage.mode":"ebs"}"#;
+
+/// Three replicas in three zones, called in process; the peers answer
+/// appends after `delay`.
+struct Replicas(HashMap<String, Arc<QuorumReplica>>, Duration);
+
+impl LogPeer for Replicas {
+    fn incarnation(&self, node: &str) -> Result<[u8; 16], PeerError> {
+        self.0
+            .get(node)
+            .map(|r| r.incarnation())
+            .ok_or(PeerError::Off)
+    }
+
+    fn append_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
+        if node != "node-1" {
+            std::thread::sleep(self.1);
+        }
+        self.0
+            .get(node)
+            .map(|r| r.append_run(run))
+            .ok_or(PeerError::Off)
+    }
+}
+
+struct Zones;
+
+impl Peers for Zones {
+    fn own_zone(&self) -> Option<String> {
+        Some("a".into())
+    }
+
+    fn candidates(&self) -> Vec<Candidate> {
+        [("p-b", "b"), ("p-c", "c")]
+            .into_iter()
+            .map(|(node_id, zone)| Candidate {
+                node_id: node_id.into(),
+                zone: zone.into(),
+            })
+            .collect()
+    }
+}
+
+struct Own(Arc<QuorumReplica>);
+
+impl OwnCopy for Own {
+    fn replica(&self) -> Option<Arc<QuorumReplica>> {
+        Some(Arc::clone(&self.0))
+    }
+}
+
+struct Admit;
+
+impl ShardAdmission for Admit {
+    fn admit(&self, _: &ShardKey, _: i64, _: u64) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+/// A quorum log committer for `node-1`, its replicas in `dir`.
+fn quorum(r: &Rig, dir: &TempDir) -> Arc<NodeLogCommitter> {
+    quorum_slow(r, dir, Duration::ZERO)
+}
+
+/// [`quorum`], its peers answering after `delay`.
+fn quorum_slow(r: &Rig, dir: &TempDir, delay: Duration) -> Arc<NodeLogCommitter> {
+    let replicas: HashMap<String, Arc<QuorumReplica>> = ["node-1", "p-b", "p-c"]
+        .into_iter()
+        .map(|node| {
+            let disk = FsDisk::new(dir.path().join(node)).expect("disk");
+            let replica = QuorumReplica::open(Box::new(disk)).expect("opens");
+            (node.to_owned(), Arc::new(replica))
+        })
+        .collect();
+    let own = Own(Arc::clone(&replicas["node-1"]));
+    let log = QuorumLog::new(
+        "node-1",
+        "",
+        Arc::new(MemState::new(1 << 20)) as Arc<dyn StateStore>,
+        Box::new(Zones),
+        Arc::new(Replicas(replicas, delay)),
+        Box::new(own),
+        QuorumConfig {
+            ack_timeout: Duration::from_secs(5),
+            ..QuorumConfig::default()
+        },
+    );
+    let store: Arc<dyn BlobStore> = r.store.clone();
+    let names = NodeLogStore::new(store, "", "node-1").expect("names");
+    Arc::new(NodeLogCommitter::quorum(
+        names,
+        log,
+        Box::new(Admit),
+        CommitterConfig {
+            window: Duration::ZERO,
+            ..CommitterConfig::default()
+        },
+    ))
+}
+
+/// The S3 log entry `node-1` wrote at `ordinal` of its first epoch.
+fn s3_entry(r: &Rig, ordinal: u64) -> bool {
+    let store: Arc<dyn BlobStore> = r.store.clone();
+    let log = NodeLogStore::new(store, "", "node-1").expect("names");
+    log.read_entry(1, ordinal).expect("reads").is_some()
+}
+
+fn written(result: &ItemResult) -> bool {
+    matches!(result, ItemResult::Written { .. })
+}
+
+#[test]
+fn ebs_writes_land_on_the_quorum_log_and_hybrid_ones_on_the_s3_log() {
+    let r = rig_with(true, None);
+    let dir = TempDir::new("writer-ebs");
+    assert!(r.role.with_quorum_log(quorum(&r, &dir)));
+    create_with(&r, "durable", "u1", EBS);
+    create_with(&r, "plain", "u2", b"{}");
+    assert!(written(&write_doc(&r.role, "durable", "1", r#"{"n":1}"#)));
+    let stats = r.role.quorum_log_stats().expect("a quorum log");
+    assert_eq!((stats.epochs_opened, stats.landed), (1, 1));
+    assert!(!s3_entry(&r, 0), "nothing in the S3 log");
+    assert!(written(&write_doc(&r.role, "plain", "1", r#"{"n":1}"#)));
+    assert!(s3_entry(&r, 0), "the hybrid write is in the S3 log");
+    assert_eq!(r.role.quorum_log_stats().expect("stats").landed, 1);
+}
+
+#[test]
+fn an_ebs_shard_does_not_open_on_a_node_writing_no_quorum_log() {
+    let r = rig_with(true, None);
+    create_with(&r, "durable", "u1", EBS);
+    // An unknown mode is not hybrid either: it fails closed.
+    create_with(
+        &r,
+        "odd",
+        "u3",
+        br#"{"index.serverless.storage.mode":"tape"}"#,
+    );
+    for index in ["durable", "odd"] {
+        let (status, reason) = failed(&write_doc(&r.role, index, "1", r#"{"n":1}"#));
+        assert_eq!(status, 503, "{reason}");
+        assert!(reason.contains("ebs storage mode"), "{reason}");
+        assert!(reason.contains("quorum write log"), "{reason}");
+        assert_eq!(
+            r.heads.read(index, 0).expect("reads"),
+            None,
+            "no head taken"
+        );
+    }
+    assert!(r.role.quorum_log_stats().is_none());
+    create_with(&r, "plain", "u2", b"{}");
+    assert!(written(&write_doc(&r.role, "plain", "1", r#"{"n":1}"#)));
+}
+
+#[test]
+fn an_ebs_shard_whose_head_names_earlier_writers_is_not_taken_over() {
+    let r = rig_with(true, None);
+    let dir = TempDir::new("writer-ebs-takeover");
+    assert!(r.role.with_quorum_log(quorum(&r, &dir)));
+    create_with(&r, "durable", "u1", EBS);
+    // node-3 held the head and has no lease; its claim lapsed at once.
+    lapsed_heads(&r)
+        .acquire("durable", 0, "node-3", "e3", Some("u1"))
+        .expect("acquires");
+    let before = r.heads.read("durable", 0).expect("reads").expect("a head");
+    for _ in 0..2 {
+        let (status, reason) = failed(&write_doc(&r.role, "durable", "1", r#"{"n":1}"#));
+        assert_eq!(status, 503, "{reason}");
+        assert!(reason.contains("earlier writers"), "{reason}");
+    }
+    let after = r.heads.read("durable", 0).expect("reads").expect("a head");
+    assert_eq!(
+        after, before,
+        "the head is left as it was: not taken, nobody named"
+    );
+    let stats = r.role.quorum_log_stats().expect("stats");
+    assert_eq!(stats.epochs_opened, 0, "nothing appended");
+}
+
+#[test]
+fn an_ebs_write_goes_to_a_live_holder_whose_head_claim_lapsed() {
+    let r = rig_with(true, None);
+    let dir = TempDir::new("writer-ebs-live");
+    assert!(r.role.with_quorum_log(quorum(&r, &dir)));
+    create_with(&r, "durable", "u1", EBS);
+    // node-2 is live (the rig enrolled it); its claim in the head lapsed at once.
+    lapsed_heads(&r)
+        .acquire("durable", 0, "node-2", "e2", Some("u1"))
+        .expect("acquires");
+    let before = r.heads.read("durable", 0).expect("reads").expect("a head");
+    assert!(written(&write_doc(&r.role, "durable", "1", r#"{"n":1}"#)));
+    assert_eq!(*r.forwards.sent.lock().expect("lock"), ["node-2"]);
+    let after = r.heads.read("durable", 0).expect("reads").expect("a head");
+    assert_eq!(after, before, "not taken");
+}
+
+/// The rig's heads, with claims that lapse the moment they are made.
+fn lapsed_heads(r: &Rig) -> ShardHeadStore {
+    let membership = Membership::new(
+        r.store.clone(),
+        "",
+        Arc::new(SystemClock),
+        LeaseConfig {
+            ttl_millis: 30_000,
+            max_members: 16,
+            conditional_deletes: false,
+        },
+    )
+    .expect("membership");
+    ShardHeadStore::new(
+        r.store.clone(),
+        "",
+        Arc::new(SystemClock),
+        0,
+        Arc::new(LivenessOracle::new(Arc::new(membership))),
+    )
+    .expect("heads")
+}
+
+#[test]
+fn the_quorum_logs_waits_follow_what_the_role_is_given() {
+    let r = rig_with(true, None);
+    let dir = TempDir::new("writer-ebs-waits");
+    // Peers answer after a second: within the five-second wait it starts with.
+    assert!(
+        r.role
+            .with_quorum_log(quorum_slow(&r, &dir, Duration::from_secs(1)))
+    );
+    create_with(&r, "durable", "u1", EBS);
+    assert!(written(&write_doc(&r.role, "durable", "1", r#"{"n":1}"#)));
+    r.role.set_quorum_log_config(QuorumConfig {
+        ack_timeout: Duration::from_millis(200),
+        ..QuorumConfig::default()
+    });
+    let began = std::time::Instant::now();
+    let (status, reason) = failed(&write_doc(&r.role, "durable", "2", r#"{"n":1}"#));
+    assert!(began.elapsed() < Duration::from_millis(900), "{reason}");
+    assert_eq!(status, 503, "{reason}");
+    assert_eq!(r.role.quorum_log_stats().expect("stats").unknown, 1);
+}
+
+#[test]
+fn an_ebs_unit_does_not_split() {
+    let r = rig_with(true, None);
+    let ctx = SplitContext::new(r.store.clone(), "", DeleteMode::Tombstone, "node-1", 0)
+        .expect("context");
+    let index = IndexInfo {
+        ebs: true,
+        ..super::writer_role::info("durable", 1)
+    };
+    let refused = r
+        .role
+        .split_unit(&ctx, &index, 0)
+        .map(|_| ())
+        .expect_err("refused");
+    assert!(refused.contains("do not split"), "{refused}");
+}
+
+#[test]
+fn the_role_takes_one_quorum_log_committer_and_never_an_s3_one() {
+    let r = rig_with(true, None);
+    let dir = TempDir::new("writer-ebs-once");
+    let store: Arc<dyn BlobStore> = r.store.clone();
+    let s3 = Arc::new(NodeLogCommitter::new(
+        NodeLogStore::new(store, "", "node-1").expect("names"),
+        1,
+        Box::new(NoLease),
+        Box::new(Admit),
+        CommitterConfig::default(),
+    ));
+    assert!(!r.role.with_quorum_log(s3), "an S3 committer");
+    assert!(r.role.with_quorum_log(quorum(&r, &dir)));
+    let other = TempDir::new("writer-ebs-twice");
+    assert!(!r.role.with_quorum_log(quorum(&r, &other)), "a second one");
+}
+
+struct NoLease;
+
+impl oss_writer::log::EpochLease for NoLease {
+    fn record(&self, _: &[oss_format::NodeLogEpoch]) -> Result<(), Refusal> {
+        Ok(())
+    }
+}

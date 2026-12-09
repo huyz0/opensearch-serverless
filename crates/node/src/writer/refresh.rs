@@ -159,7 +159,7 @@ impl WriterRole {
             }
         }
         let _gate = publishing.gate(key, index);
-        let (snapshot, term, digest, docs, max_seq_no, logged, shard_key) = {
+        let (snapshot, term, digest, docs, max_seq_no, logged, shard_key, committer) = {
             // No group of the shard is in flight and none stages until the
             // snapshot is taken, so every write in the commit is in the log.
             let (mut held, _quiet) = super::pipelined::quiet_slot(slot);
@@ -170,8 +170,8 @@ impl WriterRole {
             }
             // What the log holds of this shard now is in the commit the
             // snapshot takes.
-            let logged = self
-                .committer
+            let committer = Arc::clone(self.committer_for(&held)?);
+            let logged = committer
                 .last_position(held.key())
                 .map(|at| (held.key().clone(), at));
             let (snapshot, term, digest, docs) = held.snapshot()?;
@@ -183,6 +183,7 @@ impl WriterRole {
                 max_seq_no,
                 logged,
                 held.key().clone(),
+                committer,
             )
         };
         let mut lost = false;
@@ -213,16 +214,21 @@ impl WriterRole {
             // would be due at every pass.
             let covered = logged.as_ref().map(|(_, at)| *at);
             publishing.stage_pending(key, logged, max_seq_no);
-            self.log_staged(&shard_key, term, age, covered, &done.manifest, max_seq_no);
+            if !committer.is_quorum() {
+                // Commit records are S3 log hints; the quorum log carries none.
+                self.log_staged(&shard_key, term, age, covered, &done.manifest, max_seq_no);
+            }
             publishing.published(key, max_seq_no);
             return Ok(Some((done, max_seq_no)));
         }
         publishing.published(key, max_seq_no);
-        self.log_checkpointed(key, max_seq_no);
+        if !committer.is_quorum() {
+            self.log_checkpointed(key, max_seq_no);
+        }
         if let Some((shard, at)) = publishing.take_pending(key, logged).0 {
             // The log no longer needs these records: its lease stops naming
             // epochs that hold nothing else, and a successor has less to take.
-            self.committer.on_published(&shard, at);
+            committer.on_published(&shard, at);
         }
         Ok(Some((done, max_seq_no)))
     }
@@ -279,9 +285,12 @@ impl WriterRole {
             (written, taken)
         };
         if let Some((logged, through)) = taken {
-            self.log_checkpointed(key, through);
-            if let Some((shard, at)) = logged {
-                self.committer.on_published(&shard, at);
+            let committer = self.committer_of_key(key);
+            if committer.as_ref().is_some_and(|c| !c.is_quorum()) {
+                self.log_checkpointed(key, through);
+            }
+            if let Some(((shard, at), committer)) = logged.zip(committer) {
+                committer.on_published(&shard, at);
             }
             if let Some(t) = self.tail.get() {
                 t.published(&key.0, key.1, through);

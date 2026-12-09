@@ -44,6 +44,9 @@ pub(super) struct ShardSlot {
     pipeline: Arc<Pipeline>,
     /// The first sequence number of each such group, oldest first.
     unacked: VecDeque<i64>,
+    /// Whether its index is in the `ebs` storage mode: its writes go to the
+    /// quorum log. Final, as the mode is.
+    ebs: bool,
 }
 
 impl ShardSlot {
@@ -126,12 +129,24 @@ impl ShardSlot {
             used_at: super::now_millis(),
             pipeline: Arc::default(),
             unacked: VecDeque::new(),
+            ebs: false,
         })
     }
 
     /// The shard's identity in the node log.
     pub(super) fn key(&self) -> &ShardKey {
         &self.key
+    }
+
+    /// Marks the shard's index as in the `ebs` storage mode, before any
+    /// write reaches it.
+    pub(super) fn set_ebs(&mut self) {
+        self.ebs = true;
+    }
+
+    /// Whether its index is in the `ebs` storage mode.
+    pub(super) fn ebs(&self) -> bool {
+        self.ebs
     }
 
     /// The primary term the shard was opened under.

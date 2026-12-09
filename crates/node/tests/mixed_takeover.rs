@@ -184,6 +184,7 @@ fn info() -> oss_writer::bulk::IndexInfo {
         split_max_bytes: None,
         min_copies: None,
         copy_gate: None,
+        ebs: false,
         default_pipeline: None,
         final_pipeline: None,
     }

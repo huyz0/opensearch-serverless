@@ -10,6 +10,7 @@ mod apply_group;
 mod bounded;
 mod buckets;
 mod capacity;
+mod committers;
 #[cfg(feature = "reader")]
 mod configure;
 mod dead_log_pass;
@@ -74,7 +75,6 @@ use oss_format::WalRecord;
 use oss_writer::admission::WriteLimiter;
 use oss_writer::bulk::{IndexInfo, Planned};
 use oss_writer::index::{Refused, Written};
-use oss_writer::log::NodeLogCommitter;
 
 use incarnation::Fenced;
 use publishing::Key;
@@ -158,7 +158,7 @@ pub const MAX_NEWEST_BYTES: usize = 4 << 20;
 
 /// The shards this node writes, and the log their writes are staged in.
 pub struct WriterRole {
-    committer: Arc<NodeLogCommitter>,
+    committer: committers::Committers,
     /// What limits the writes waiting on the log; none, and every write is
     /// admitted.
     limiter: OnceLock<WriteLimiter>,
@@ -221,9 +221,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl WriterRole {
     /// A role staging into `committer`, asking `routes` about everything it
     /// does not hold.
-    pub fn new(committer: Arc<NodeLogCommitter>, routes: Arc<dyn Routes>) -> Self {
+    pub fn new(committer: Arc<oss_writer::log::NodeLogCommitter>, routes: Arc<dyn Routes>) -> Self {
         Self {
-            committer,
+            committer: committers::Committers::new(committer),
             limiter: OnceLock::new(),
             epoch: Instant::now(),
             routes,

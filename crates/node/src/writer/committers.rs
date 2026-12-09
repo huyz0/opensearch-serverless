@@ -1,0 +1,155 @@
+//! The logs a writer stages in (docs/specs/ebs-quorum-writer): the
+//! node's S3 log for every `hybrid` shard, and, on a node with the quorum
+//! write log on, a second committer for the shards of `ebs` indices. A
+//! shard's storage mode is final, so each held shard goes to one committer
+//! for its whole life, and nothing hands a quorum position to the S3 one.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use oss_writer::bulk::IndexInfo;
+use oss_writer::log::NodeLogCommitter;
+use oss_writer::log::quorum::QuorumStats;
+
+use super::WriterRole;
+use super::slot::ShardSlot;
+
+/// Why an `ebs` shard does not open on a node without the quorum log.
+pub(super) const NO_QUORUM_LOG: &str = "is in the ebs storage mode and this node writes no quorum write log (serverless.wal.node_log.quorum.enabled)";
+
+/// Why an `ebs` shard whose head names writers does not open.
+pub(super) const NO_EBS_TAKEOVER: &str = "is in the ebs storage mode and its head names earlier writers: replaying a quorum write log is not built yet";
+
+/// Why an `ebs` unit does not split.
+pub(super) const NO_EBS_SPLIT: &str = "is in the ebs storage mode: its units do not split yet";
+
+/// The node's committers.
+pub(super) struct Committers {
+    s3: Arc<NodeLogCommitter>,
+    quorum: OnceLock<Arc<NodeLogCommitter>>,
+    /// The uuids of `ebs` indices a shard of opened here: a mode is final,
+    /// so a trim finds its committer with the slot gone. As many as the
+    /// role's index names, which it keeps the same way.
+    ebs: Mutex<HashSet<String>>,
+}
+
+impl Committers {
+    pub(super) fn new(s3: Arc<NodeLogCommitter>) -> Self {
+        Self {
+            s3,
+            quorum: OnceLock::new(),
+            // ALLOC: one uuid an ebs index opened here.
+            ebs: Mutex::new(HashSet::new()),
+        }
+    }
+
+    /// The S3 log's committer: every `hybrid` shard's, and what the log's
+    /// window settings and commit records come from.
+    pub(super) fn s3(&self) -> &Arc<NodeLogCommitter> {
+        &self.s3
+    }
+
+    /// The committer of a shard, `ebs` or not.
+    ///
+    /// # Errors
+    ///
+    /// An `ebs` shard on a node without the quorum log; a shard is never
+    /// opened so, this is the last fence.
+    pub(super) fn of(&self, ebs: bool) -> Result<&Arc<NodeLogCommitter>, String> {
+        if !ebs {
+            return Ok(&self.s3);
+        }
+        self.quorum
+            .get()
+            // ALLOC: error path; one message.
+            .ok_or_else(|| format!("the shard {NO_QUORUM_LOG}"))
+    }
+
+    fn has_quorum(&self) -> bool {
+        self.quorum.get().is_some()
+    }
+}
+
+impl WriterRole {
+    /// Stages the writes of `ebs` shards in `quorum`, a quorum log
+    /// committer. False when the role has one already or `quorum` writes
+    /// the S3 log.
+    #[must_use]
+    pub fn with_quorum_log(&self, quorum: Arc<NodeLogCommitter>) -> bool {
+        quorum.is_quorum() && self.committer.quorum.set(quorum).is_ok()
+    }
+
+    /// The quorum log's writer counters, on a node writing one.
+    pub fn quorum_log_stats(&self) -> Option<QuorumStats> {
+        self.committer.quorum.get()?.quorum_stats()
+    }
+
+    /// Changes how the quorum log waits, on a node writing one; the next
+    /// append reads it.
+    pub fn set_quorum_log_config(&self, config: oss_writer::log::quorum::QuorumConfig) {
+        if let Some(quorum) = self.committer.quorum.get() {
+            quorum.set_quorum_config(config);
+        }
+    }
+
+    /// The committer `slot` stages in.
+    pub(super) fn committer_for(&self, slot: &ShardSlot) -> Result<&Arc<NodeLogCommitter>, String> {
+        self.committer.of(slot.ebs())
+    }
+
+    /// The committer whose position a commit of shard `key` covers: the
+    /// S3 one, unless the shard's index is `ebs`. Read with no slot lock,
+    /// whether or not the shard is still held.
+    pub(super) fn committer_of_key(&self, key: &super::Key) -> Option<Arc<NodeLogCommitter>> {
+        let ebs = self.committer.has_quorum() && super::lock(&self.committer.ebs).contains(&key.0);
+        self.committer.of(ebs).ok().map(Arc::clone)
+    }
+
+    /// Notes that index `uuid` is `ebs`, as a shard of it opens.
+    pub(super) fn note_ebs(&self, uuid: &str) {
+        let mut ebs = super::lock(&self.committer.ebs);
+        if !ebs.contains(uuid) {
+            // ALLOC: one uuid an ebs index opened here.
+            ebs.insert(uuid.to_owned());
+        }
+    }
+
+    /// Whether shard `shard` of `index`, its descriptor's settings
+    /// `settings`, is `ebs`: the stored mode decides as well as the cached.
+    /// The index to open it as when the cache lagged the descriptor.
+    ///
+    /// # Errors
+    ///
+    /// An `ebs` shard on a node without the quorum log.
+    pub(super) fn decide_ebs(
+        &self,
+        index: &IndexInfo,
+        shard: u32,
+        settings: &[u8],
+    ) -> Result<Option<IndexInfo>, String> {
+        let ebs = index.ebs || crate::descriptor_routes::storage_off_hybrid(settings);
+        if let Some(why) = self.refuse_open(ebs, false) {
+            // ALLOC: error path; one message.
+            return Err(format!("[{}][{shard}] {why}", index.name));
+        }
+        // ALLOC: one index's info, only where the cache lagged the descriptor.
+        Ok((ebs && !index.ebs).then(|| IndexInfo {
+            ebs,
+            ..index.clone()
+        }))
+    }
+
+    /// Why a shard of an index `ebs` or not, opened over a head naming
+    /// `writers` earlier writers, must not open here; `None` when it may.
+    pub(super) fn refuse_open(&self, ebs: bool, writers: bool) -> Option<&'static str> {
+        if !ebs {
+            None
+        } else if !self.committer.has_quorum() {
+            Some(NO_QUORUM_LOG)
+        } else if writers {
+            Some(NO_EBS_TAKEOVER)
+        } else {
+            None
+        }
+    }
+}

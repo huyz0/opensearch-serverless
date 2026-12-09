@@ -356,6 +356,8 @@ fn descriptor_info(
         split_max_bytes: split_max_bytes(&settings),
         min_copies: min_copies(&settings),
         copy_gate: copy_gate(&settings),
+        // Unparseable settings count as off hybrid too, as the opener reads them.
+        ebs: storage_off_hybrid(record.settings),
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
     };

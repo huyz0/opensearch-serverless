@@ -109,6 +109,7 @@ pub(super) fn info(name: &str, shards: u32) -> IndexInfo {
         split_max_bytes: None,
         min_copies: None,
         copy_gate: None,
+        ebs: false,
         default_pipeline: None,
         final_pipeline: None,
     }
@@ -252,7 +253,6 @@ fn a_group_of_fifty_is_one_blob_and_two_shards_are_one_blob() {
     let items = bulk(&r, "one", &docs((0..50).map(|i| i.to_string())));
     assert_eq!(written(&items), 50);
     assert_eq!(puts(&r), 1, "fifty items, one record group, one blob");
-
     open(&r, "wide", 4);
     let before = puts(&r);
     let items = bulk(&r, "wide", &docs((0..64).map(|i| i.to_string())));

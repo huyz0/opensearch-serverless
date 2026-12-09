@@ -117,16 +117,53 @@ impl ShardHeadStore {
         ephemeral_id: &str,
         index_uuid: Option<&str>,
     ) -> Result<Acquisition, ClusterError> {
+        // Without `clean` every take answers: none is declined.
+        self.acquire_with(index, shard, (node_id, ephemeral_id), index_uuid, false)?
+            .ok_or(ClusterError::Contended)
+    }
+
+    /// As [`Self::acquire`], but `None`, with nothing revoked or written,
+    /// where the take would leave the head naming a writer: the head names
+    /// writers already, or an owner whose node lease is not live, or this
+    /// node. For
+    /// a shard whose earlier writers' logs this node cannot replay. A live
+    /// other owner still answers [`Acquisition::HeldByAnother`]. A bucket
+    /// member's head is taken as [`Self::acquire`] takes it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::acquire`].
+    pub fn acquire_unnamed(
+        &self,
+        index: &str,
+        shard: u32,
+        node_id: &str,
+        ephemeral_id: &str,
+        index_uuid: Option<&str>,
+    ) -> Result<Option<Acquisition>, ClusterError> {
+        self.acquire_with(index, shard, (node_id, ephemeral_id), index_uuid, true)
+    }
+
+    fn acquire_with(
+        &self,
+        index: &str,
+        shard: u32,
+        (node_id, ephemeral_id): (&str, &str),
+        index_uuid: Option<&str>,
+        clean: bool,
+    ) -> Result<Option<Acquisition>, ClusterError> {
         if let Some(member) = self.member_of(index, shard, index_uuid)? {
-            return self.acquire_member(&member, index, shard, node_id, ephemeral_id);
+            return self
+                .acquire_member(&member, index, shard, node_id, ephemeral_id)
+                .map(Some);
         }
-        let first = self.acquire_once(index, shard, node_id, ephemeral_id, index_uuid)?;
+        let first = self.acquire_once(index, shard, node_id, ephemeral_id, index_uuid, clean)?;
         // A race lost to a release leaves the head unowned, and a take that
         // finds an unowned head wins it: once more is enough, since a release
         // is made once a sleep.
         match first {
-            Acquisition::HeldByAnother(ref head) if head.owner_node_id.is_none() => {
-                self.acquire_once(index, shard, node_id, ephemeral_id, index_uuid)
+            Some(Acquisition::HeldByAnother(ref head)) if head.owner_node_id.is_none() => {
+                self.acquire_once(index, shard, node_id, ephemeral_id, index_uuid, clean)
             }
             other => Ok(other),
         }
@@ -139,7 +176,8 @@ impl ShardHeadStore {
         node_id: &str,
         ephemeral_id: &str,
         index_uuid: Option<&str>,
-    ) -> Result<Acquisition, ClusterError> {
+        clean: bool,
+    ) -> Result<Option<Acquisition>, ClusterError> {
         let key = shard_head_key(&self.base, index, shard);
         let now = self.clock.now_millis();
         let claim = now.saturating_add(self.lease_ttl_millis);
@@ -161,17 +199,34 @@ impl ShardHeadStore {
         let Some((generation, current)) = self.read_raw(&key)? else {
             let head = owned(1);
             return match self.store.create_register(&key, &head.to_bytes()?)? {
-                SwapOutcome::Applied(_) => Ok(Acquisition::Won {
+                SwapOutcome::Applied(_) => Ok(Some(Acquisition::Won {
                     head,
                     taken_from: None,
-                }),
-                SwapOutcome::Conflict(_) => self.winner(&key),
+                })),
+                SwapOutcome::Conflict(_) => self.winner(&key).map(Some),
             };
         };
         let other_incarnation = match (index_uuid, current.index_uuid.as_deref()) {
             (Some(ours), Some(theirs)) => ours != theirs,
             _ => false,
         };
+        if clean && !other_incarnation {
+            // A live other owner keeps the shard, whether or not its claim
+            // in the head lapsed: liveness is its node lease, read once and
+            // never revoked here.
+            if let Some(owner) = current.owner_node_id.as_deref()
+                && owner != node_id
+                && (current.is_held_at(now)
+                    || self
+                        .oracle
+                        .is_live(owner, current.owner_ephemeral_id.as_deref()))
+            {
+                return Ok(Some(Acquisition::HeldByAnother(current)));
+            }
+            if !current.writers.is_empty() || current.owner_node_id.is_some() {
+                return Ok(None);
+            }
+        }
         // A dead owner's lease is revoked before its shard is taken, so a
         // clock beyond the skew budget cannot leave it serving on. Not for
         // another incarnation, nor for this node's own id.
@@ -183,7 +238,7 @@ impl ShardHeadStore {
                     .oracle
                     .revoke(owner, current.owner_ephemeral_id.as_deref()))
         {
-            return Ok(Acquisition::HeldByAnother(current));
+            return Ok(Some(Acquisition::HeldByAnother(current)));
         }
         let taken_from = if other_incarnation {
             None
@@ -199,11 +254,11 @@ impl ShardHeadStore {
             .store
             .swap_register(&key, generation, &next.to_bytes()?)?
         {
-            SwapOutcome::Applied(_) => Ok(Acquisition::Won {
+            SwapOutcome::Applied(_) => Ok(Some(Acquisition::Won {
                 head: next,
                 taken_from,
-            }),
-            SwapOutcome::Conflict(_) => self.winner(&key),
+            })),
+            SwapOutcome::Conflict(_) => self.winner(&key).map(Some),
         }
     }
 

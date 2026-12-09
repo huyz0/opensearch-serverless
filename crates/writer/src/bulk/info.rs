@@ -40,6 +40,10 @@ pub struct IndexInfo {
     /// index in the `ebs` storage mode always enforces): how its writer's
     /// copy gate treats its commits in place of the cluster's mode.
     pub copy_gate: Option<IndexGate>,
+    /// Whether `index.serverless.storage.mode` names anything but `hybrid`
+    /// (an unreadable value counts): its writes go to the node's quorum
+    /// write log, never to S3 (docs/specs/ebs-quorum-writer).
+    pub ebs: bool,
 }
 
 /// How one index's commits are gated on copies, in place of the cluster's
@@ -114,6 +118,7 @@ mod routing_tests {
             split_max_bytes: None,
             min_copies: None,
             copy_gate: None,
+            ebs: false,
         }
     }
 

@@ -30,6 +30,7 @@ impl Target for Records {
             split_max_bytes: None,
             min_copies: None,
             copy_gate: None,
+            ebs: false,
             default_pipeline: self.default.map(str::to_owned),
             final_pipeline: self.last.map(str::to_owned),
         })

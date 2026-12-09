@@ -19,7 +19,7 @@ Coordinator-local search resolves the fresh/overlay reader before estimating
 query scratch, so admission uses the document count actually searched. Freshness
 and overlay construction keep their own budgets. See `docs/specs/search-view-admission`.
 
-With `writer`, `writer::WriterRole` holds the shards this node writes and applies a write to the engine, stages its record in the node's one log through the committer, and acknowledges only once the blob landed; a failed stage releases the shard. `writer::RoleTarget` is its `bulk::Target`; a shard held elsewhere goes through `writer::Routes::forward`. Contract: [docs/specs/node-writer/SPEC.md](../../docs/specs/node-writer/SPEC.md).
+With `writer`, `writer::WriterRole` holds the shards this node writes and applies a write to the engine, stages its record in the node's one log through the committer, and acknowledges only once the blob landed; a failed stage releases the shard. A node writing the quorum write log (`WriterRole::with_quorum_log`) stages the shards of `ebs` indices there instead, and refuses to open, take over or split an `ebs` shard it cannot serve ([ebs-quorum-writer](../../docs/specs/ebs-quorum-writer/SPEC.md)). `writer::RoleTarget` is its `bulk::Target`; a shard held elsewhere goes through `writer::Routes::forward`. Contract: [docs/specs/node-writer/SPEC.md](../../docs/specs/node-writer/SPEC.md).
 
 With `writer`, `forward::BulkForwarder` sends a shard's bulk to its owner, signed, and is the one call site of `EarlyRevoke::on_refused` for a refused connect (`serverless.lease.early_revoke`, on by default). Contract: [docs/specs/forward/SPEC.md](../../docs/specs/forward/SPEC.md).
 

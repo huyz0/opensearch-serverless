@@ -158,19 +158,8 @@ pub(super) fn rig_with(opener: bool, modules: Option<Arc<dyn ModuleLoader>>) -> 
 
 fn info(name: &str, uuid: &str) -> IndexInfo {
     IndexInfo {
-        name: name.into(),
         uuid: uuid.into(),
-        shards: 1,
-        layout: None,
-        partition_size: 1,
-        routing_shards: 1,
-        routing_required: false,
-        write_block: Default::default(),
-        split_max_bytes: None,
-        min_copies: None,
-        copy_gate: None,
-        default_pipeline: None,
-        final_pipeline: None,
+        ..super::writer_role::info(name, 1)
     }
 }
 
@@ -178,7 +167,7 @@ fn create(r: &Rig, name: &str, uuid: &str) {
     create_with(r, name, uuid, b"{}");
 }
 
-fn create_with(r: &Rig, name: &str, uuid: &str, settings: &[u8]) {
+pub(super) fn create_with(r: &Rig, name: &str, uuid: &str, settings: &[u8]) {
     create_mapped(r, name, uuid, settings, MAPPING);
 }
 

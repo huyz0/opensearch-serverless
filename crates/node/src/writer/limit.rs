@@ -68,7 +68,7 @@ impl WriterRole {
 
     /// How the log committer under this role forms its windows.
     pub fn log_config(&self) -> oss_writer::log::CommitterConfig {
-        self.committer.config()
+        self.committer.s3().config()
     }
 
     /// Tells the limiter a log append begun at `began` landed or failed.

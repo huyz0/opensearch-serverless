@@ -21,6 +21,7 @@ src/push_retry/tests.rs	new		the push retry's unit tests
 src/push_link.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/CommitPush.java	readerTargets and the send: the ranked search nodes but this one, and the signed call with the 500 ms timeout; the shell resolves peers through its router
 examples/write_commit.rs	new		writes a shard through the Rust writer for a Java reader to open; the Java has no counterpart
 src/writer/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/NodeWritePath.java	indexUnderFence and appendOrRelease: apply, stage, release the shard on a failed stage; the fence, back-pressure, pools and reconciler guards are not ported yet
+src/writer/committers.rs	new		the S3 and quorum log committers and which one a shard stages in; no Java counterpart (the Java shell logs to S3 only)
 src/writer/slot.rs	new		a shard's directory and engine owned together (self_cell); the Java's IndexShard owns its store
 src/writer/target.rs	new		the role as a bulk Target; the Java's BulkDispatch calls NodeWritePath directly
 src/writer/heads.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	the ShardAdmission over the shard head: the head names this process at the term; the Java wires its own at node assembly

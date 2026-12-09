@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use oss_writer::bulk::{IndexInfo, Planned};
 use oss_writer::index::Written;
-use oss_writer::log::Staged;
+use oss_writer::log::{NodeLogCommitter, Staged};
 
 use super::apply_group::{Applied, apply_group};
 use super::pipeline::{Pipeline, Quiet};
@@ -22,6 +22,8 @@ use super::{Failure, WriterRole, lock, unavailable};
 /// unwinds or returns before it finished.
 struct Abort<'a> {
     role: &'a WriterRole,
+    /// The committer the window was staged in.
+    committer: &'a NodeLogCommitter,
     window: &'a Staged,
     pipe: &'a Arc<Pipeline>,
     held: &'a Arc<Mutex<ShardSlot>>,
@@ -38,7 +40,7 @@ impl Drop for Abort<'_> {
         }
         // Its windows are driven to the end first, so none can land after a
         // reopen; this never unwinds.
-        self.window.finish(&self.role.committer);
+        self.window.finish(self.committer);
         self.pipe.fail();
         // Earlier groups finish under the slot lock, so this waits for them
         // without it.
@@ -119,12 +121,14 @@ impl WriterRole {
         // are staged, so a reader never finds a document whose field it
         // cannot map.
         let staged_window = self.hold_growth(&mut slot, index).and_then(|()| {
-            self.committer
+            let committer = self.committer_for(&slot)?;
+            committer
                 .stage(slot.key(), slot.term(), &records)
+                .map(|staged| staged.map(|window| (window, committer)))
                 .map_err(|e| e.to_string())
         });
-        let window = match staged_window {
-            Ok(Some(window)) => window,
+        let (window, committer) = match staged_window {
+            Ok(Some(staged)) => staged,
             Ok(None) => return outcomes,
             Err(e) => {
                 // The engine holds writes the log does not.
@@ -144,6 +148,7 @@ impl WriterRole {
         drop(slot);
         let mut abort = Abort {
             role: self,
+            committer,
             window: &window,
             pipe: &pipe,
             held,
@@ -152,7 +157,7 @@ impl WriterRole {
             ticket,
             armed: true,
         };
-        let committed = window.wait(&self.committer);
+        let committed = window.wait(committer);
         pipe.wait_turn(ticket);
         let mut slot = lock(held);
         let earlier_failed = pipe.failed();

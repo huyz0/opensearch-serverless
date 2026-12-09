@@ -129,6 +129,7 @@ fn a_writer_reads_the_incarnation_once_a_window_and_refuses_a_replaced_index() {
             split_max_bytes: None,
             min_copies: None,
             copy_gate: None,
+            ebs: false,
             default_pipeline: None,
             final_pipeline: None,
         }

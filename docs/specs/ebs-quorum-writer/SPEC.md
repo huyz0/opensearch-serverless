@@ -349,3 +349,34 @@ Not tested: the unknown-action mapping, since the suite has no node without the 
 ### Code reviews of 2e-ii
 
 Two independent reviews. Both found the three writer settings not marked dynamic, so `Registry::check_update` would refuse an update (fixed, with a test of the flags). One found the flag could push a lease with `copies_short` past the size bound (fixed: cut after `copies_short`, with a test). Both asked for floors that cannot end an epoch on one slow answer (raised), a revoked lease in the peers test (added), and the digest gap written down (above).
+
+### Sub-slice 2e-iii-a as built
+
+2e-iii is built in two parts: 2e-iii-a routes and refuses inside the writer role; 2e-iii-b wires boot, the lease flag, stats and the booted tests.
+
+- **The index's mode.** `IndexInfo.ebs` is true when `index.serverless.storage.mode` names anything but `hybrid`. Unreadable settings and unknown values count, so they fail closed. The opener decides again from the stored descriptor and opens the shard with that decision, so the cache and the store cannot disagree on a slot.
+- **Two committers.** `WriterRole` holds `Committers`: the S3 one, and a quorum one set once by `WriterRole::with_quorum_log`, which refuses an S3 committer. Nothing reaches the S3 one implicitly: every call names `s3()` or goes through `committer_for(slot)`.
+- **Routing.** A slot is marked `ebs` at open, before any write, and the mark is final. Staging, committing, `last_position` and `on_published` at a publish go to `committer_for(slot)`. A checkpoint of a staged commit finds its committer by index uuid (`committer_of_key`), from a set of `ebs` uuids noted at open: no slot lock, and the same answer after the slot is gone. On a node with no quorum committer it is always the S3 one, as before.
+- **Commit records** (the S3 log's open-from-logged hints and checkpoints) are not written for `ebs` shards.
+- **Refusals:**
+  - An `ebs` shard on a node without a quorum committer (`... writes no quorum write log`), before any head is taken. A prepare for a hand-over is refused too when the index cache knows the index.
+  - An `ebs` shard whose take would name an earlier writer (`... its head names earlier writers`). `ShardHeadStore::acquire_unnamed` answers `None` from the head read it already makes, with no lease revoked and no head written, when the head names writers, or an owner that is this node or whose node lease is not live. A live other owner is still `HeldByAnother`, even after its claim in the head lapsed: a lapsed claim costs one lease read, never a revoke. A head this node holds, or one handed over, that names writers is refused at open. So no takeover of an `ebs` shard runs, and a refused shard costs one head read a write.
+  - A split of an `ebs` unit (`... its units do not split yet`), from the index and again from the slot. The split trigger starts nothing for an `ebs` index.
+- **Waits.** `WriterRole::set_quorum_log_config` passes the dynamic settings to the quorum log (`NodeLogCommitter::set_quorum_config`). 2e-iii-b calls it at each register read.
+- **Known:**
+  - A node that lost its own head is named in it when it takes it back, so its `ebs` shard does not reopen until slice 3.
+  - A prepare on an index-cache miss is not refused, and the open after the hand-over then is. Placement must not hand an `ebs` shard to a node without the quorum log (2e-iii-b).
+  - Not observed by a test, checked by review: which committer a publish's trim reaches, the wake of a hibernated `ebs` shard (every open goes through the one place that marks the slot), and the split trigger's early return.
+  - A bucket member's head is taken as before; buckets and `ebs` are not combined.
+
+### Code reviews of 2e-iii-a
+
+Two independent reviews. Both found the takeover refusal came after `acquire` had revoked the dead owner's lease and swapped the head. That stranded its records and cost a head swap on every refused write. Fixed with `acquire_unnamed`, and the test now asserts the head is left unchanged. Both found that the slot's mark and the opener's refusal read the mode from different places, which fails open on unparseable settings. Fixed: one rule (`storage_off_hybrid`), and the opener's decision is passed into the open. Both asked for the following, all done:
+- trims found without the slot (the uuid set);
+- the split trigger skipped for `ebs`, with the slot checked in the mover;
+- the prepare refusal;
+- a test of the waits setter;
+- skipping commit-record checkpoints for `ebs`;
+- README and comment fixes.
+
+Wake and publish routing tests were not added (see Known). A third review, of the fixes, found that `acquire_unnamed` refused a live owner whose claim in the head had lapsed, so writes were refused instead of forwarded. Fixed with a lease read, and tested.

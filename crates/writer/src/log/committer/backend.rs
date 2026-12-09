@@ -72,6 +72,14 @@ impl NodeLogCommitter {
         }
     }
 
+    /// Changes how the quorum log waits, on a quorum committer; the next
+    /// append reads it.
+    pub fn set_quorum_config(&self, config: crate::log::quorum::QuorumConfig) {
+        if let Backend::Quorum(log) = &self.backend {
+            log.set_config(config);
+        }
+    }
+
     /// The quorum epoch being written, opening it on the register if there
     /// is none. Once the log has ended, every window fails here.
     pub(super) fn open_quorum_epoch(&self, log: &QuorumLog) -> Result<u64, Refusal> {

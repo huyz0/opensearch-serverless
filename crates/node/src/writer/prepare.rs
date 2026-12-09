@@ -134,6 +134,16 @@ impl WriterRole {
         if self.held(index_uuid, shard) {
             return Err("the shard is held here already".to_owned());
         }
+        // An `ebs` shard handed here could not open: refused before the old
+        // holder hands it over, from the index cache (no request).
+        let ebs = self
+            .routes
+            .cached(index_name)
+            .is_some_and(|i| i.uuid == index_uuid && i.ebs);
+        if let Some(why) = self.refuse_open(ebs, false) {
+            // ALLOC: error path; one message.
+            return Err(format!("[{index_name}][{shard}] {why}"));
+        }
         // ALLOC: one key a prepare, of at most PREPARED_NAME_BYTES.
         let key: Key = (index_uuid.to_owned(), shard);
         let room = self.room_for(&key, term, now_millis())?;
