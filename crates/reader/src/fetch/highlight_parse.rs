@@ -351,10 +351,12 @@ fn scalar(
         // `HighlightBuilder.tagsSchema` sets the tags where the key is read, so a
         // later `pre_tags` wins and an earlier one does not.
         "tags_schema" => match p.text() {
+            // ALLOC: two short constant tags, once a parsed highlight.
             "default" => {
                 set.pre = Some("<em>".to_owned());
                 set.post = Some("</em>".to_owned());
             }
+            // ALLOC: as above.
             "styled" => {
                 set.pre = Some("<em class=\"hlt1\">".to_owned());
                 set.post = Some("</em>".to_owned());
