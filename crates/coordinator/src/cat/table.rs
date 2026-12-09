@@ -323,16 +323,12 @@ fn blank(cell: &str) -> &str {
     if cell == NULL { "" } else { cell }
 }
 
-/// How two cells sort: `null` first, numbers as numbers, else as text.
+/// How two cells sort: numbers as numbers, else as text, where a null (a NUL, below every
+/// other character) comes first.
 fn compare(a: &str, b: &str) -> Ordering {
-    match (a, b) {
-        (NULL, NULL) => Ordering::Equal,
-        (NULL, _) => Ordering::Less,
-        (_, NULL) => Ordering::Greater,
-        _ => match (a.parse::<f64>(), b.parse::<f64>()) {
-            (Ok(x), Ok(y)) => x.total_cmp(&y),
-            _ => a.cmp(b),
-        },
+    match (a.parse::<f64>(), b.parse::<f64>()) {
+        (Ok(x), Ok(y)) => x.total_cmp(&y),
+        _ => a.cmp(b),
     }
 }
 
