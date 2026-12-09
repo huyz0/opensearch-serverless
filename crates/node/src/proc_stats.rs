@@ -102,7 +102,7 @@ pub(crate) const SAMPLE_SCRATCH_BYTES: usize = 24 * MAX_FILE_BYTES + (4 << 10);
 
 /// A `/proc` file's text, at most [`MAX_FILE_BYTES`], empty when it cannot
 /// be read.
-fn read_small(path: &str) -> String {
+pub(crate) fn read_small(path: &str) -> String {
     use std::io::Read;
     let Ok(mut file) = std::fs::File::open(path) else {
         return String::new();

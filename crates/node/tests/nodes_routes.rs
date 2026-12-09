@@ -9,6 +9,9 @@ mod index_metrics;
 #[path = "nodes_routes/cluster_stats_selectors.rs"]
 mod cluster_stats_selectors;
 
+#[path = "nodes_routes/info_sections.rs"]
+mod info_sections;
+
 use std::sync::atomic::Ordering;
 
 use cluster_support::{Rig, call, get, rig, sent};
