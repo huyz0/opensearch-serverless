@@ -90,7 +90,7 @@ impl Parser {
             filter: None,
             distinct: false,
             group: Vec::new(),
-            having: None,
+            having: Vec::new(),
             order: Vec::new(),
             limit: None,
             offset: 0,
@@ -141,10 +141,7 @@ impl Parser {
             }
             "where" if sel.items.iter().any(|i| matches!(i, Item::Agg(..))) => {
                 self.bump();
-                if sel.having.is_some() {
-                    return Err(Error::unsupported("one where after stats is supported"));
-                }
-                sel.having = Some(self.ppl_having()?);
+                self.ppl_where_after_stats(sel)?;
             }
             "where" => {
                 self.bump();

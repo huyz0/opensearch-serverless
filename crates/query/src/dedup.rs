@@ -20,7 +20,7 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
     if !sel.order.is_empty() {
         return Err(Error::unsupported("a sort with dedup is not supported yet"));
     }
-    if sel.distinct || !sel.group.is_empty() || sel.having.is_some() {
+    if sel.distinct || !sel.group.is_empty() || !sel.having.is_empty() {
         return Err(Error::unsupported("stats and dedup cannot be combined yet"));
     }
     let f = lookup(mapping, key)?;
@@ -91,7 +91,7 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
         columns,
         shape: Shape::Aggs {
             grouped: true,
-            having: None,
+            having: Vec::new(),
             sort: Vec::new(),
             offset: usize::try_from(sel.offset).unwrap_or(usize::MAX),
             limit: sel

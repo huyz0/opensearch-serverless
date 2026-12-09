@@ -96,24 +96,53 @@ fn where_after_stats_keeps_the_buckets_that_pass() {
 }
 
 #[test]
-fn where_after_stats_is_one_comparison_of_an_aggregate() {
-    for q in [
-        "source=t | stats count() as c by city | where c > 1 and c < 5",
-        "source=t | stats count() as c by city | where city = 'x'",
-        "source=t | stats count() as c by city | where c > 1 | where c < 5",
-        "source=t | stats count() as c by city | where c > null",
+fn where_after_stats_refuses_what_it_cannot_compare() {
+    for (q, said) in [
+        (
+            "source=t | stats count() as c by city | where c > null",
+            "comparisons of an aggregate or a group field",
+        ),
+        (
+            "source=t | stats count() as c by city | where c > 1 or c < 5",
+            "comparisons of an aggregate or a group field",
+        ),
     ] {
         let err = body(q).map(|_| ()).unwrap_err();
         assert_eq!(err.status(), 400, "{q}");
+        assert!(err.details().contains(said), "{q}: {}", err.details());
     }
-    let and = body("source=t | stats count() as c by city | where c > 1 and c < 5").unwrap_err();
-    assert!(
-        and.details().contains("one comparison"),
-        "{}",
-        and.details()
-    );
     let ok = body("source=t | stats count() as c by city | where c > 1 | sort c");
     assert!(ok.is_ok());
+}
+
+#[test]
+fn where_after_stats_joins_aggregate_and_group_conditions_with_and() {
+    let answer = serde_json::json!({"aggregations": {"composite_buckets": {"buckets": [
+        {"key": {"city": "x"}, "doc_count": 3, "count(*)": {"value": 3}},
+        {"key": {"city": "y"}, "doc_count": 2, "count(*)": {"value": 2}},
+        {"key": {"city": "z"}, "doc_count": 1, "count(*)": {"value": 1}}]}}});
+    let rows = |q: &str| {
+        let sel = parse_ppl(q, &Limits::default()).unwrap();
+        let p = plan(&sel, &common::mapping(), 200).unwrap();
+        oss_query::rows(&p, &answer).unwrap()
+    };
+    let row = |c: u64, city: &str| vec![serde_json::json!(c), serde_json::json!(city)];
+    // Two comparisons of aggregates must both hold, in one where or in two.
+    for q in [
+        "source=t | stats count() as c by city | where c > 1 and c < 3",
+        "source=t | stats count() as c by city | where c > 1 | where c < 3",
+    ] {
+        assert_eq!(rows(q), vec![row(2, "y")], "{q}");
+    }
+    // A group field filters the rows before they are grouped.
+    let q = "source=t | stats count() as c by city | where city = 'x' and c > 1";
+    let b = body(q).unwrap();
+    assert!(b["query"].to_string().contains("\"x\""), "{}", b["query"]);
+    // The fake answer is not narrowed by the query, so only the aggregate test shows.
+    assert_eq!(rows(q), vec![row(3, "x"), row(2, "y")]);
+    // The group test comes after the aggregate one, and may be a negation.
+    let q = "source=t | stats count() as c by city | where c >= 1 and city != 'x'";
+    assert!(body(q).unwrap()["query"].to_string().contains("must_not"));
 }
 
 #[test]

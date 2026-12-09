@@ -73,8 +73,37 @@ impl Parser {
         Ok(())
     }
 
-    /// `where <aggregate or its alias> <op> <number>` after `stats`: the HAVING of the aggregation.
-    pub(crate) fn ppl_having(&mut self) -> Result<Having, Error> {
+    /// `where` after `stats`: conditions joined by `and`. A comparison of an aggregate (by call
+    /// or alias) with a number is a HAVING; a test of a field the rows are grouped by filters
+    /// the rows before they are grouped, which keeps the same groups whole.
+    pub(crate) fn ppl_where_after_stats(&mut self, sel: &mut Select) -> Result<(), Error> {
+        loop {
+            let start = self.at;
+            let on_group =
+                self.agg_call_ppl()?.is_none() && self.path().is_ok_and(|n| sel.group.contains(&n));
+            self.at = start;
+            if on_group {
+                let p = self.atom(None)?;
+                sel.filter = Some(match sel.filter.take() {
+                    None => p,
+                    Some(Pred::And(mut v)) => {
+                        v.push(p);
+                        Pred::And(v)
+                    }
+                    Some(old) => Pred::And(vec![old, p]),
+                });
+            } else {
+                let h = self.ppl_having()?;
+                sel.having.push(h);
+            }
+            if !self.eat_word("and") {
+                return Ok(());
+            }
+        }
+    }
+
+    /// `<aggregate or its alias> <op> <number>`: one HAVING comparison.
+    fn ppl_having(&mut self) -> Result<Having, Error> {
         let target = match self.agg_call_ppl()? {
             Some(a) => a.name(),
             // The plugin names a bare count `count()`; the plan's own name is `count(*)`.
@@ -85,9 +114,11 @@ impl Parser {
         };
         let op = self.cmp_op()?;
         let lit = self.literal()?;
-        if matches!(lit, Lit::Null) || self.peek().is_some() && !self.is_sym("|") {
+        if matches!(lit, Lit::Null)
+            || self.peek().is_some() && !self.is_sym("|") && !self.is_word("and")
+        {
             return Err(Error::unsupported(
-                "a where after stats takes one comparison of an aggregate with a value",
+                "a where after stats takes comparisons of an aggregate or a group field joined by and",
             ));
         }
         Ok(Having { target, op, lit })

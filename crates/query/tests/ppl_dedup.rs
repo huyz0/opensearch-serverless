@@ -70,3 +70,17 @@ fn a_dedup_may_end_the_pipeline_or_be_followed_by_fields() {
         assert!(parse_ppl(q, &Limits::default()).is_ok(), "{q}");
     }
 }
+
+#[test]
+fn a_dedup_after_stats_is_refused_by_name() {
+    for q in [
+        "source=t | stats count() by city | dedup city",
+        "source=t | stats count() as c | where c > 1 | dedup c",
+    ] {
+        let err = planned(q).expect_err(q);
+        assert!(
+            err.to_json().to_string().contains("stats and dedup"),
+            "{q}: {err:?}"
+        );
+    }
+}

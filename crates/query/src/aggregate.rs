@@ -242,22 +242,20 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
         };
         sort.push((i, o.desc));
     }
-    let having = match &sel.having {
-        None => None,
-        Some(h) => {
-            let hit = columns.iter().position(|c| {
-                matches!(c.source, Source::Agg(_))
-                    && (c.name == h.target || c.alias.as_deref() == Some(&h.target))
-            });
-            let Some(c) = hit else {
-                return Err(Error::semantic(format!(
-                    "HAVING [{}] must name an aggregate of the select list",
-                    h.target
-                )));
-            };
-            Some((c, h.op, h.lit.clone()))
-        }
-    };
+    let mut having = Vec::new();
+    for h in &sel.having {
+        let hit = columns.iter().position(|c| {
+            matches!(c.source, Source::Agg(_))
+                && (c.name == h.target || c.alias.as_deref() == Some(&h.target))
+        });
+        let Some(c) = hit else {
+            return Err(Error::semantic(format!(
+                "HAVING [{}] must name an aggregate of the select list",
+                h.target
+            )));
+        };
+        having.push((c, h.op, h.lit.clone()));
+    }
     Ok(Plan {
         body: Value::Object(body),
         columns,
@@ -392,8 +390,9 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
                 _ => Value::Null,
             })
             .collect();
-        if let Some((at, op, lit)) = having
-            && !row.get(*at).is_some_and(|v| passes(v, *op, lit))
+        if having
+            .iter()
+            .any(|(at, op, lit)| !row.get(*at).is_some_and(|v| passes(v, *op, lit)))
         {
             continue;
         }
