@@ -107,9 +107,14 @@ pub(crate) fn node_bounded(
     bounds: Option<&str>,
 ) -> Node {
     put_variant(&store, "compat-range", "range3", |j| {
+        // `gone` is mapped and held by no document of the fixture.
         j.replace(
             r#""number_of_shards":1"#,
             &format!(r#""number_of_shards":{count}"#),
+        )
+        .replace(
+            r#"\"published\":{\"type\":\"date\"}"#,
+            r#"\"published\":{\"type\":\"date\"},\"gone\":{\"type\":\"long\"}"#,
         )
     });
     for shard in 1..count {
@@ -403,7 +408,8 @@ fn pruned_and_open_shards_do_not_count_against_the_cold_cap() {
 }
 
 /// Keyword `tag` terms of the fixture lie between `0` and `z`.
-const BOUNDS: &str = r#""field_bounds":{"keywords":{"tag":{"min":"0","max":"z"}},"absent":[]}"#;
+const BOUNDS: &str =
+    r#""field_bounds":{"keywords":{"tag":{"min":"0","max":"z"}},"absent":["gone"]}"#;
 const TAG_OUT: &str = r#"{"query":{"term":{"tag":"~~"}}}"#;
 const TAG_IN: &str = r#"{"query":{"term":{"tag":"a"}}}"#;
 
@@ -446,4 +452,32 @@ fn a_keyword_term_inside_the_bounds_costs_no_more_than_with_the_switch_off() {
     assert!(shards(&body).contains(r#""skipped":0"#), "{body}");
     assert_eq!(answer(&body), answer(&expected));
     assert_eq!(on_requests, off_requests, "{}", on.store.store().detail());
+}
+
+/// docs/specs/prune-field-bounds AC-4: `exists`, a term and a range on a mapped
+/// field no segment holds skip shards through a node, with the answers of
+/// the switch-off search.
+#[test]
+fn a_query_on_a_field_no_commit_holds_skips_shards_through_a_node() {
+    let on = bounded(true);
+    let off = bounded(false);
+    for body in [
+        r#"{"query":{"exists":{"field":"gone"}}}"#,
+        r#"{"query":{"term":{"gone":5}}}"#,
+        r#"{"query":{"range":{"gone":{"gte":1}}}}"#,
+    ] {
+        let (pruned, _) = on.search(body);
+        assert!(
+            shards(&pruned).contains(r#""skipped":"#),
+            "{body}: {pruned}"
+        );
+        assert!(
+            !shards(&pruned).contains(r#""skipped":0"#),
+            "{body}: {pruned}"
+        );
+        assert_eq!(answer(&pruned), answer(&off.search(body).0), "{body}");
+    }
+    // A field the commit does hold is still searched.
+    let (body, _) = on.search(r#"{"query":{"exists":{"field":"year"}}}"#);
+    assert!(shards(&body).contains(r#""skipped":0"#), "{body}");
 }

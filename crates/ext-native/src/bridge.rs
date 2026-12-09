@@ -205,16 +205,13 @@ mod worker_tests {
 
     #[test]
     fn a_finished_call_leaves_its_thread_for_the_next() {
-        let first = thread_of_call();
-        let mut reused = false;
-        // Other tests share the idle list, so allow a few tries.
-        for _ in 0..50 {
-            if thread_of_call() == first {
-                reused = true;
-                break;
-            }
-        }
-        assert!(reused, "no later call ran on the first call's thread");
+        // A worker lists itself idle just after it reports its result, and
+        // other tests take idle workers from the same list, so the call after
+        // the first need not land on the first's thread. Calls that never
+        // reused a thread would never repeat one; a repeat is the reuse.
+        let mut seen = std::collections::HashSet::new();
+        let reused = (0..200).any(|_| !seen.insert(thread_of_call()));
+        assert!(reused, "no call ran on a thread an earlier call used");
     }
 
     #[test]
