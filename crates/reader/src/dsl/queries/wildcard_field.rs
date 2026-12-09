@@ -65,6 +65,10 @@ pub(crate) fn build(
         // ALLOC: error path; one message.
         Failure::plain("illegal_argument_exception", e.to_string())
     })?;
+    let q = match oss_doc::substring_reserve::query() {
+        Some(reserve) => q.with_reserve(reserve),
+        None => q,
+    };
     // ALLOC: one box a substring query.
     Ok(constant(Clause::Extended(Box::new(
         ExtendedQuery::Substring(q),

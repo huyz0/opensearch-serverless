@@ -29,6 +29,7 @@ mod renew;
 mod retire;
 pub mod seams;
 mod search_shard;
+mod substring_reserve;
 mod support;
 mod tail;
 mod tasks;
@@ -42,7 +43,6 @@ use oss_cluster::transport_secret::{CachedTransportSecrets, TransportSecretStore
 use oss_cluster::{
     EarlyRevoke, LeaseClock, LeaseConfig, LivenessOracle, Membership, SystemClock, TcpProbe,
 };
-use oss_mem::MemoryBudget;
 use oss_meta::{ChangeStripes, DeleteMode, DescriptorStore};
 use oss_transport::actions::{read::GET_ACTION, write::BULK_ACTION};
 use oss_transport::auth::{AuthConfig, Authenticator};
@@ -112,11 +112,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     config.plugins.apply_registry_defaults();
     let (store, usage) = usage_of(store_of(&config.store)?, config);
     let ramp_ledger = usage.clone();
-    let budget = MemoryBudget::new(
-        &config
-            .budget()
-            .map_err(|e| BootError::Config(e.to_string()))?,
-    );
+    let budget = substring_reserve::node_budget(config)?;
     let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
     let membership = Arc::new(
         Membership::new(
