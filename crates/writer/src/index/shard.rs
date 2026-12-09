@@ -18,6 +18,7 @@ mod builders;
 mod commit;
 mod count;
 mod digest;
+mod digest_geo;
 mod flush;
 mod get;
 mod growth;
