@@ -333,6 +333,7 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
                 });
             }
             Item::Expr(expr, alias, text) => {
+                crate::ppl_bin::check(expr, mapping)?;
                 let mut read = Vec::new();
                 expr.fields(&mut read);
                 for f in read {

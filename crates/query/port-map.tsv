@@ -44,3 +44,5 @@ src/span.rs	new		the span of a number in a PPL by clause
 tests/expr_round.rs	new		round in the select list
 tests/ppl_percentile.rs	new		PPL percentile
 tests/support/eval_stats.rs	new		the statistics a test aggregation answers
+src/ppl_bin.rs	new		PPL bin
+tests/ppl_bin.rs	new		PPL bin
