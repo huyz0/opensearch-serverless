@@ -45,6 +45,10 @@ pub(crate) const COPIES_SPARE: &str = "index.serverless.copies.spare";
 /// (docs/specs/ebs-opt-in).
 pub(crate) const STORAGE_MODE: &str = "index.serverless.storage.mode";
 
+/// `index.serverless.write_log`: s3 or quorum, final
+/// (docs/specs/hybrid-quorum-log).
+pub(crate) const WRITE_LOG: &str = "index.serverless.write_log";
+
 /// `index.serverless.copies.publish_gate`: the index's own gate mode.
 pub(crate) const COPIES_PUBLISH_GATE: &str = "index.serverless.copies.publish_gate";
 
@@ -65,6 +69,7 @@ const READ: [&str; 14] = [
     COPIES_MIN,
     COPIES_SPARE,
     STORAGE_MODE,
+    WRITE_LOG,
     COPIES_PUBLISH_GATE,
 ];
 
@@ -95,6 +100,7 @@ pub(crate) fn is_static(key: &str) -> bool {
             | ROUTING_SHARDS
             | PERCOLATOR_UNMAPPED_AS_TEXT
             | STORAGE_MODE
+            | WRITE_LOG
             | "index.codec"
             | "index.queries.cache.enabled"
             | "index.shard.check_on_startup"
@@ -240,6 +246,11 @@ pub(crate) fn checked(
                 }
                 Err(e) => return Err(bad(e.message)),
             },
+            WRITE_LOG => {
+                if let Err(e) = crate::copies_setting::WRITE_LOG.parse(value) {
+                    return Err(bad(e.message));
+                }
+            }
             COPIES_PUBLISH_GATE => {
                 if let Err(e) = crate::copies_setting::INDEX_PUBLISH_GATE.parse(value) {
                     return Err(bad(e.message));
@@ -464,6 +475,14 @@ mod tests {
         let bad = checked(&given(&[(STORAGE_MODE, "tape")]), 1, false, false).expect_err("tape");
         assert_eq!(bad.status(), 400);
         assert!(is_static(STORAGE_MODE), "set at create only");
+        // docs/specs/hybrid-quorum-log AC-1
+        for log in ["s3", "quorum"] {
+            let kept = checked(&given(&[(WRITE_LOG, log)]), 1, false, false).expect(log);
+            assert_eq!(kept, vec![(WRITE_LOG.to_owned(), log.to_owned())]);
+        }
+        let tape = checked(&given(&[(WRITE_LOG, "tape")]), 1, false, false).expect_err("tape");
+        assert_eq!(tape.status(), 400);
+        assert!(is_static(WRITE_LOG), "set at create only");
         for mode in ["off", "observe", "enforce"] {
             assert!(
                 checked(&given(&[(COPIES_PUBLISH_GATE, mode)]), 1, false, false).is_ok(),

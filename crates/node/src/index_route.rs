@@ -78,6 +78,7 @@ pub struct IndexService {
     geo: bool,
     pins: Option<Arc<dyn PinPolicy>>,
     pipelines: bool,
+    quorum_writes: bool,
     search_pipelines: Arc<std::sync::atomic::AtomicBool>,
     created: Option<Created>,
     events: Option<Bus>,
@@ -100,6 +101,7 @@ impl IndexService {
             geo: false,
             pins: None,
             pipelines: false,
+            quorum_writes: false,
             search_pipelines: Arc::default(),
             created: None,
             events: None,
@@ -294,6 +296,7 @@ impl IndexService {
             self.search_pipelines
                 .load(std::sync::atomic::Ordering::Relaxed),
         )?;
+        crate::write_log::refuse_quorum_log(&read, self.quorum_writes)?;
         if mode.is_none() {
             crate::create_settings::record_routing_default(&mut read, asked.shards);
         }

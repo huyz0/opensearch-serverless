@@ -281,6 +281,20 @@ pub const STORAGE_MODE: ChoiceSetting = ChoiceSetting::new(
     "Where this index's acknowledged writes are kept: hybrid (the object store) or ebs (node disks, not yet accepted). Set at create only.",
 );
 
+/// `index.serverless.write_log`: the log a `hybrid` index's writes are
+/// acknowledged on: `s3` (the node's S3 write log) or `quorum` (the node's
+/// quorum write log, on its replica and peers in two other zones; the
+/// object store still keeps every published write). Final: set at create
+/// only, so all of a shard's writers log alike (docs/specs/hybrid-quorum-log).
+pub const WRITE_LOG: ChoiceSetting = ChoiceSetting::new(
+    "index.serverless.write_log",
+    "s3",
+    &["s3", "quorum"],
+    Scope::Index,
+    "The log this index's writes are acknowledged on: s3 (the node's S3 write log) or quorum \
+     (the node's quorum write log across zones). Set at create only.",
+);
+
 /// `index.serverless.copies.publish_gate`: this index's gate mode in place
 /// of [`PUBLISH_GATE`]; unset follows the cluster.
 pub const INDEX_PUBLISH_GATE: ChoiceSetting = ChoiceSetting::new(
@@ -317,5 +331,6 @@ pub static SETTINGS: &[&Setting] = &[
     PEER_READ_WORKERS.setting(),
     PEER_READ_QUEUE.setting(),
     STORAGE_MODE.setting(),
+    WRITE_LOG.setting(),
     INDEX_PUBLISH_GATE.setting(),
 ];
