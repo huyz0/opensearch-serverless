@@ -167,3 +167,18 @@ Four fresh processes on Linux indexed 16,384 clustered, 32-dimensional float L2 
 | Disk HNSW | File-backed | 3,252,200 B | 20,979 B |
 
 The experiment accounts for allocator heap. File space and kernel page cache are separate. The active writer still uses the in-memory directory, and converting it requires bounded local storage and publisher and takeover tests.
+
+## IVF spill (SOAR), step 0: nprobe at equal recall (provisional)
+
+Spec: [ivf-spill](specs/ivf-spill/SPEC.md). In-process `ivf_bench` (lucene-rust 99ec1559, release, 4 cores, emulator-free: no page cache, no object store), 100,000 synthetic vectors of 32, 128 and 768 dimensions, clustered and low-rank (generator `ivf-gen.py`, seeds 1 to 3 at 128 dimensions), L2, cluster size 128 (the node's), BBQ codes, f32 rerank vectors, rerank 200, 500 queries, `--no-calibrate`, spill off and lambda 0.5, 1.0, 2.0. Smallest `nprobe` reaching recall@10 of .90 and .95:
+
+| Set | Entries | nprobe .90 / .95, no spill | nprobe .90 / .95, spill (any lambda) | Latency at .95 (in process) |
+| --- | ---: | ---: | ---: | ---: |
+| clustered 32 | 2x | 4 / 6 | 3 / 3 | 42 us to 65-98 us |
+| clustered 128 (3 seeds) | 2x | 4-6 / 6 | 3 / 4 | 44-62 us to 81-115 us |
+| clustered 768 | 2x | 6 / 6 | 3 / 3-4 | 202 us to 180-206 us |
+| low-rank 32 | 2x | 12 / 16 | 6 / 8 | 49 us to 89 us |
+| low-rank 128 (3 seeds) | 2x | 12 / 16 | 6 / 8-12 | 58-72 us to 101-162 us |
+| low-rank 768 | 2x | 12 / 16 | 6 / 8 | 165 us to 237-282 us |
+
+Reading, not a decision: spill halves the clusters probed (and so the posting-list ranges a cold search fetches) at equal recall, but doubles the entries, so the codes scanned per query are equal on low-rank data and about 1.5x on clustered data, and in-process latency is 1.1x to 2.4x worse (higher at 32 and 128 dimensions, equal at 768 on clustered). The lambdas are within noise of each other. Segment bytes grow by the codes only (the f32 vectors are stored once): about 3 MB on 55 MB at 128 dimensions (about 6%) and 1.8 MB on 14 MB at 32 (about 14%), estimated from the code size, not measured. Whether the halved probe count pays for itself in requests, bytes per query and cache hit rate is step 1 of the spec and is NOT RUN: it needs a counting directory over the page cache, which `ivf_bench` does not have. No default or format change follows from this table.
