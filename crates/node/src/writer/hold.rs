@@ -12,22 +12,37 @@ use std::time::Duration;
 use oss_types::settings::{LongSetting, Scope, Setting, Source};
 
 /// `serverless.write.hold_millis`: how long a write forwarded to an owner
-/// that is gone waits for the shard's new owner before it fails. Default 0
-/// (fail at once) until a fault run shows the wait ends the errors with no
-/// extra requests. Dynamic.
+/// that is gone waits for the shard's new owner before it fails. Default 10 s:
+/// the fault run saw the errors end within 2 s with no extra requests, and a
+/// client timeout is usually longer. 0 fails at once. Dynamic.
 pub const HOLD_MILLIS: LongSetting = LongSetting::new(
     "serverless.write.hold_millis",
-    0,
+    10_000,
     0,
     60_000,
     Scope::Node,
     "How long, in milliseconds, a write forwarded to a shard owner that is gone waits for the \
-     shard's new owner before it fails with a 503. 0 fails at once.",
+     shard's new owner before it fails with a 503. Default 10000; 0 fails at once.",
+)
+.dynamic();
+
+/// `serverless.write.hold_max_groups`: the most groups one node holds at
+/// once. A held group pins a request thread, so the count is bounded well
+/// below the REST workers; a group past it fails at once as it did without
+/// the hold. Default 32. Dynamic.
+pub const HOLD_MAX_GROUPS: LongSetting = LongSetting::new(
+    "serverless.write.hold_max_groups",
+    32,
+    0,
+    1_024,
+    Scope::Node,
+    "The most write groups this node holds at once while their shard's owner is gone; a group \
+     past it fails at once with a 503. 0 holds none.",
 )
 .dynamic();
 
 /// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[HOLD_MILLIS.setting()];
+pub static SETTINGS: &[&Setting] = &[HOLD_MILLIS.setting(), HOLD_MAX_GROUPS.setting()];
 
 /// The first wait between two placements of a held group.
 const FIRST_PAUSE: Duration = Duration::from_millis(250);
@@ -40,6 +55,18 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(2);
 #[derive(Debug, Default)]
 pub struct WriteHold {
     millis: AtomicU64,
+    max_groups: AtomicU64,
+    held: AtomicU64,
+}
+
+/// A place among the groups being held; the group leaves it on drop.
+#[derive(Debug)]
+pub struct Held<'a>(&'a AtomicU64);
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl WriteHold {
@@ -49,7 +76,20 @@ impl WriteHold {
         Duration::from_millis(self.millis.load(Ordering::Relaxed))
     }
 
-    /// Puts the window `source` names in force, the default (0) when it
+    /// Takes a place among the groups being held, or none when the node
+    /// holds as many as it may.
+    #[must_use]
+    pub fn enter(&self) -> Option<Held<'_>> {
+        let max = self.max_groups.load(Ordering::Relaxed);
+        self.held
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < max).then(|| n.saturating_add(1))
+            })
+            .ok()
+            .map(|_| Held(&self.held))
+    }
+
+    /// Puts the window `source` names in force, the default (10 s) when it
     /// names none. A value out of bounds keeps the window in force.
     ///
     /// # Errors
@@ -58,7 +98,10 @@ impl WriteHold {
     pub fn apply(&self, source: &dyn Source) -> Result<(), String> {
         let millis = HOLD_MILLIS.get(source).map_err(|e| e.message)?;
         let millis = u64::try_from(millis).map_err(|e| e.to_string())?;
+        let groups = HOLD_MAX_GROUPS.get(source).map_err(|e| e.message)?;
+        let groups = u64::try_from(groups).map_err(|e| e.to_string())?;
         self.millis.store(millis, Ordering::Relaxed);
+        self.max_groups.store(groups, Ordering::Relaxed);
         Ok(())
     }
 
@@ -69,6 +112,7 @@ impl WriteHold {
             u64::try_from(window.as_millis()).unwrap_or(u64::MAX),
             Ordering::Relaxed,
         );
+        self.max_groups.store(32, Ordering::Relaxed);
     }
 }
 
@@ -114,12 +158,14 @@ mod tests {
     }
 
     #[test]
-    fn the_registers_window_is_put_in_force_and_its_removal_returns_zero() {
+    fn the_registers_window_is_put_in_force_and_its_removal_returns_the_default() {
         let hold = WriteHold::default();
-        assert_eq!(hold.apply(&named("30000")), Ok(()));
-        assert_eq!(hold.window(), Duration::from_secs(30));
-        assert_eq!(hold.apply(&BTreeMap::new()), Ok(()));
+        assert_eq!(hold.apply(&named("5000")), Ok(()));
+        assert_eq!(hold.window(), Duration::from_secs(5));
+        assert_eq!(hold.apply(&named("0")), Ok(()));
         assert_eq!(hold.window(), Duration::ZERO);
+        assert_eq!(hold.apply(&BTreeMap::new()), Ok(()));
+        assert_eq!(hold.window(), Duration::from_secs(10));
     }
 
     #[test]
@@ -129,6 +175,26 @@ mod tests {
         assert!(hold.apply(&named("999999999")).is_err());
         assert!(hold.apply(&named("-1")).is_err());
         assert_eq!(hold.window(), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_node_holds_no_more_groups_than_it_may_and_a_place_is_given_back() {
+        let hold = WriteHold::default();
+        let settings = BTreeMap::from([(
+            "serverless.write.hold_max_groups".to_owned(),
+            "2".to_owned(),
+        )]);
+        assert_eq!(hold.apply(&settings), Ok(()));
+        let (a, b) = (hold.enter(), hold.enter());
+        assert!(a.is_some() && b.is_some());
+        assert!(hold.enter().is_none(), "a third is refused");
+        drop(a);
+        assert!(hold.enter().is_some(), "the place came back");
+    }
+
+    #[test]
+    fn a_node_that_has_read_nothing_holds_no_group() {
+        assert!(WriteHold::default().enter().is_none());
     }
 
     #[test]
