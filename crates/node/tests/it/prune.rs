@@ -114,7 +114,7 @@ pub(crate) fn node_bounded(
         )
         .replace(
             r#"\"published\":{\"type\":\"date\"}"#,
-            r#"\"published\":{\"type\":\"date\"},\"gone\":{\"type\":\"long\"}"#,
+            r#"\"published\":{\"type\":\"date\"},\"gone\":{\"type\":\"long\"},\"loc\":{\"type\":\"geo_point\"}"#,
         )
     });
     for shard in 1..count {
@@ -214,7 +214,7 @@ pub(crate) fn shards(body: &str) -> &str {
 }
 
 /// The response with its `took` and `_shards` cut, to compare answers.
-fn answer(body: &str) -> String {
+pub(crate) fn answer(body: &str) -> String {
     let hits = body.find(r#""hits":"#).expect("hits");
     body[hits..].to_owned()
 }

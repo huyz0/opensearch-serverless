@@ -84,3 +84,4 @@ src/verdicts.rs	new		the register counting death verdicts a minute across the cl
 src/snapshot_record/detail.rs	new		file totals from a shell snapshot record, using its captured files and lengths
 src/directory.rs	new		the root register of a sharded directory set and the shard function (ADR 0190)
 src/field_bounds.rs	new		keyword term bounds and absent fields beside the numeric digest; the Java skips the key
+src/geo_bounds.rs	new		geo_point boxes of a commit as encoded ints, the geo key of field_bounds

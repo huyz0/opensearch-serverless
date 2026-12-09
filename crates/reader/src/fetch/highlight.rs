@@ -49,6 +49,8 @@ pub struct FieldPlan {
     pub keyword: bool,
     /// Its options.
     pub options: Options,
+    /// Its `highlight_query` as the engine's query, set once the search's context builds it.
+    pub query: Option<Clause>,
 }
 
 /// What a search highlights: the query and the fields.
@@ -124,6 +126,7 @@ pub fn plan(
                 keyword,
                 // ALLOC: one set of tags a distinct field, as above.
                 options: options.clone(),
+                query: None,
             };
             match fields.iter_mut().find(|f| f.name == name) {
                 Some(f) => *f = planned,
@@ -218,8 +221,12 @@ impl<'p> Highlighters<'p> {
             } else {
                 Analyzer::standard(None)
             };
-            let h = CustomUnifiedHighlighter::new(engine, query, Some(Arc::new(analyzer)))
-                .map_err(io::Error::other)?;
+            let h = CustomUnifiedHighlighter::new(
+                engine,
+                f.query.as_ref().unwrap_or(query),
+                Some(Arc::new(analyzer)),
+            )
+            .map_err(io::Error::other)?;
             fields.push((f, h));
         }
         Ok(Self { fields })

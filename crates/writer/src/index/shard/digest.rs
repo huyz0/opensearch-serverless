@@ -109,7 +109,9 @@ pub(crate) fn digest_of(
     }
     // Bounds the metadata cannot give are left out, never guessed: a failed
     // read gives no `absent` claim either.
-    let bounds = bounds_of(mapping, segments).unwrap_or_default();
+    let bounds = bounds_of(mapping, segments)
+        .unwrap_or_default()
+        .with_geo(super::digest_geo::geo_bounds(mapping, segments).unwrap_or_default());
     Ok(PruningDigest::new(found).with_bounds(bounds))
 }
 

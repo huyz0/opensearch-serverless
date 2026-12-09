@@ -176,3 +176,20 @@ fn a_context_aware_grouping_is_refused_unless_the_create_enables_the_setting() {
         .expect("accepted with the setting on");
     assert!(canonical.contains(r#""context_aware_grouping":{"fields":["t"]}"#));
 }
+
+// docs/specs/context-aware-segments AC-5: a PUT mapping adding a grouping is
+// refused on an index created without the setting, and nothing is stored.
+#[test]
+fn a_put_mapping_grouping_is_refused_on_an_index_without_the_setting() {
+    let store = store();
+    create(&store);
+    let svc = service(&store);
+    let before = stored(&store).1;
+    let body =
+        r#"{"properties":{"t":{"type":"keyword"}},"context_aware_grouping":{"fields":["t"]}}"#;
+    let refused = svc
+        .update_mapping("logs", body.as_bytes(), &budget(), &|_| {})
+        .expect_err("refused");
+    assert!(format!("{refused:?}").contains("index.context_aware.enabled"));
+    assert_eq!(stored(&store).1, before, "nothing was stored");
+}
