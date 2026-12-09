@@ -20,9 +20,15 @@ use super::run::{find, kind, missing, put};
 const MAX_LISTED: usize = 256;
 /// The most bytes one pattern or one definition may take.
 const TEXT_BYTES: usize = 8 << 10;
-/// The engine's cap on backtracking steps and on its stack, one match.
-const RETRY_LIMIT: u32 = 1_000_000;
-const STACK_LIMIT: u32 = 8 << 20;
+/// The engine counts backtracking steps from each start offset, so the cap one
+/// offset gets is this budget over the text length, never under the floor:
+/// a match costs at most about `RETRY_BUDGET` steps on text up to `MAX_TEXT_BYTES`.
+const RETRY_BUDGET: usize = 50_000_000;
+const RETRY_FLOOR: usize = 200;
+/// The longest text a match runs over.
+const MAX_TEXT_BYTES: usize = 256 << 10;
+/// The engine's cap on its stack, in entries of about 32 bytes: 8 MiB.
+const STACK_LIMIT: u32 = 256 << 10;
 
 /// A compiled `grok` processor.
 #[derive(Clone)]
@@ -219,9 +225,20 @@ pub(super) fn run(grok: &Grok, doc: &mut Json) -> Result<(), String> {
             ));
         }
     };
+    if text.len() > MAX_TEXT_BYTES {
+        // ALLOC: error path; one message.
+        return Err(format!(
+            "field [{}] is over {MAX_TEXT_BYTES} bytes, cannot grok it.",
+            grok.field
+        ));
+    }
     let mut region = Region::new();
     let mut param = MatchParam::default();
-    param.set_retry_limit_in_match(RETRY_LIMIT);
+    let retries = RETRY_BUDGET
+        .checked_div(text.len())
+        .unwrap_or(RETRY_BUDGET)
+        .max(RETRY_FLOOR);
+    param.set_retry_limit_in_match(u32::try_from(retries).unwrap_or(u32::MAX));
     param.set_match_stack_limit(STACK_LIMIT);
     let found = grok
         .regex
@@ -241,6 +258,8 @@ pub(super) fn run(grok: &Grok, doc: &mut Json) -> Result<(), String> {
             "Provided Grok expressions do not match field value: [{text}]"
         ));
     }
+    // ALLOC: one name a capture of the expression; bounded by MAX_REFERENCES.
+    let mut written: Vec<String> = Vec::new();
     for capture in grok.captures.iter() {
         let Some((from, to)) = capture
             .groups
@@ -249,8 +268,29 @@ pub(super) fn run(grok: &Grok, doc: &mut Json) -> Result<(), String> {
         else {
             continue;
         };
-        let piece = text.get(from..to).unwrap_or_default();
-        put(doc, &capture.label.name, typed(piece, &capture.label.kind)?)?;
+        let Some(piece) = text.get(from..to) else {
+            // ALLOC: error path; one message.
+            return Err("grok matched text that is not on a character boundary".to_owned());
+        };
+        let value = typed(piece, &capture.label.kind)?;
+        let name = &capture.label.name;
+        // A field a second capture of this run also names holds a list, as the library's map extracter makes it.
+        let value = if written.contains(name) {
+            match find(doc, name) {
+                Some(Json::Arr(items)) => {
+                    let mut items = items.clone();
+                    items.push(value);
+                    Json::Arr(items)
+                }
+                // ALLOC: one document's work; bounded by the source (at most the body limit).
+                Some(old) => Json::Arr(vec![old.clone(), value]),
+                None => value,
+            }
+        } else {
+            value
+        };
+        put(doc, name, value)?;
+        written.push(name.clone());
     }
     Ok(())
 }

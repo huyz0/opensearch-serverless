@@ -210,3 +210,45 @@ fn an_expansion_over_its_size_is_refused() {
     );
     assert!(refused(&p).contains("expanded pattern is over"));
 }
+
+// AC-13
+#[test]
+fn a_field_named_by_two_captures_holds_a_list() {
+    let p = grok(r#"["%{WORD:a} %{NUMBER:a} %{INT:a}"]"#, "");
+    assert_eq!(
+        one(&p, r#"{"m":"x 5 7"}"#).unwrap(),
+        r#"{"m":"x 5 7","a":["x","5","7"]}"#
+    );
+}
+
+// AC-14
+#[test]
+fn matching_work_is_bounded_unanchored_and_by_text_size() {
+    let p = grok(r#"["(x+x+)+y"]"#, "");
+    let text = format!(r#"{{"m":"{}"}}"#, "xxxxxxxxxxxxxxxx ".repeat(10_000));
+    let start = std::time::Instant::now();
+    let why = one(&p, &text).unwrap_err();
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    assert!(why.starts_with("grok pattern matching failed"), "{why}");
+    let huge = format!(r#"{{"m":"{}"}}"#, "a".repeat(300_000));
+    assert!(
+        one(&grok(r#"["a"]"#, ""), &huge)
+            .unwrap_err()
+            .contains("is over 262144 bytes")
+    );
+}
+
+// AC-15
+#[test]
+fn text_with_multibyte_characters_is_captured_whole_and_leftmost_alternative_wins() {
+    let p = grok(r#"["%{DATA:a}é%{GREEDYDATA:b}"]"#, "");
+    assert_eq!(
+        one(&p, r#"{"m":"日本é語"}"#).unwrap_or_else(|e| panic!("{e}")),
+        r#"{"m":"日本é語","a":"日本","b":"語"}"#
+    );
+    let two = grok(r#"["z%{INT:y}","a%{INT:x}"]"#, "");
+    assert_eq!(
+        one(&two, r#"{"m":"a1 z2"}"#).unwrap(),
+        r#"{"m":"a1 z2","x":"1"}"#
+    );
+}

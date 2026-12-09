@@ -201,12 +201,19 @@ impl<'a> Walk<'a> {
             // ALLOC: compile error path; one message.
             return Err(format!("circular reference in pattern back [{name}]"));
         }
-        if self.stack.iter().any(|s| s == name) {
+        if let Some(from) = self.stack.iter().position(|s| s == name) {
+            let current = self.stack.last().map_or(name, String::as_str);
+            let body = (self.bank)(current).unwrap_or_default();
+            let path = self.stack.get(from..).unwrap_or_default();
             // ALLOC: compile error path; one message.
-            return Err(format!(
-                "circular reference in pattern [{name}][{pattern}] via patterns [{}]",
-                self.stack.join("=>")
-            ));
+            let mut why = format!(
+                "circular reference in pattern [{current}][{body}] back to pattern [{name}]"
+            );
+            if path.len() > 1 {
+                // ALLOC: compile error path; one message.
+                why.push_str(&format!(" via patterns [{}]", path.join("=>")));
+            }
+            return Err(why);
         }
         if self.stack.len() >= MAX_DEPTH {
             // ALLOC: compile error path; one message.
