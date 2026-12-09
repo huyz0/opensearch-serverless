@@ -126,7 +126,7 @@ impl Parser {
             filter,
             distinct: false,
             group: Vec::new(),
-            having: None,
+            having: Vec::new(),
             order: Vec::new(),
             limit: None,
             offset: 0,

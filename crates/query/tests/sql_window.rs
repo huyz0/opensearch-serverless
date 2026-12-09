@@ -163,6 +163,14 @@ fn what_a_window_does_not_serve_is_refused_by_name() {
             "select rank() over (order by age), rank() over (order by name) from t",
             "same PARTITION",
         ),
+        (
+            "select city, rank() over (order by age) from t group by city",
+            "GROUP BY with a window",
+        ),
+        (
+            "select name, rank() over (order by age) from t having age > 1",
+            "with a window function",
+        ),
         ("select sum(name) over () from t", "numeric"),
         ("select rank() over (order by bio) from t", "bio"),
         ("select rank() over (order by nope) from t", "nope"),

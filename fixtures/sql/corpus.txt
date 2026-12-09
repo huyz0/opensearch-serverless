@@ -234,3 +234,6 @@ ppl-bin-text|ppl|source=compat-sql | bin name span=10 | fields name
 ppl-bin-date|ppl|source=compat-sql | bin joined span=10 | fields joined
 ppl-bin-bins|ppl|source=compat-sql | bin age bins=3 | fields name, age
 ppl-bin-dec|ppl|source=compat-sql | bin score span=2.5 | fields score
+ppl-stats-where-two|ppl|source=compat-sql | stats count() as c by city | where c > 1 | where c < 100
+ppl-stats-where-gand|ppl|source=compat-sql | stats count() as c by city | where city = 'x' and c > 1
+ppl-stats-where-gnot|ppl|source=compat-sql | stats count() as c by city | where city != 'x' and c >= 1

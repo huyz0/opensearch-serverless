@@ -77,7 +77,7 @@ impl Parser {
         for (what, present) in [
             ("ORDER BY", !sel.order.is_empty()),
             ("LIMIT", sel.limit.is_some()),
-            ("GROUP BY", !sel.group.is_empty() || sel.having.is_some()),
+            ("GROUP BY", !sel.group.is_empty() || !sel.having.is_empty()),
             ("DISTINCT", sel.distinct),
         ] {
             if present {

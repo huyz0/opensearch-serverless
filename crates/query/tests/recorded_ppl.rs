@@ -23,8 +23,6 @@ const LATER: &[&str] = &[
     "ppl-expand",
     "ppl-patterns",
     "ppl-reverse-after-head",
-    "ppl-stats-where-group",
-    "ppl-stats-where-and",
     "ppl-span-alias",
     "ppl-span-float",
     "ppl-span-text",

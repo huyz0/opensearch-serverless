@@ -163,7 +163,7 @@ pub struct Select {
     pub(crate) filter: Option<Pred>,
     pub(crate) distinct: bool,
     pub(crate) group: Vec<String>,
-    pub(crate) having: Option<Having>,
+    pub(crate) having: Vec<Having>,
     pub(crate) order: Vec<Order>,
     pub(crate) limit: Option<u64>,
     pub(crate) offset: u64,

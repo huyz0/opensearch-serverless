@@ -229,7 +229,7 @@ impl Parser {
                 filter: None,
                 distinct,
                 group: Vec::new(),
-                having: None,
+                having: Vec::new(),
                 order: Vec::new(),
                 limit: None,
                 offset: 0,
@@ -270,7 +270,7 @@ impl Parser {
             filter: None,
             distinct,
             group: Vec::new(),
-            having: None,
+            having: Vec::new(),
             order: Vec::new(),
             limit: None,
             offset: 0,
@@ -285,7 +285,7 @@ impl Parser {
             sel.filter = Some(self.or(alias.as_deref())?);
         }
         sel.group = self.group_by(alias.as_deref())?;
-        sel.having = self.having(alias.as_deref())?;
+        sel.having = self.having(alias.as_deref())?.into_iter().collect();
         if self.eat_word("order") {
             self.expect_word("by")?;
             loop {
