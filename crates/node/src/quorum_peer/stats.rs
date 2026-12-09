@@ -16,7 +16,7 @@ pub fn section(replica: Option<String>, writer: Option<QuorumStats>) -> Option<S
     let mut out = String::with_capacity(512);
     let _ = write!(
         out,
-        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"forgotten\":{},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
+        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"forgotten\":{},\"rolled\":{},\"roll_skipped\":{{\"no_set\":{},\"bound\":{}}},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
         w.epochs_opened,
         w.refused_not_ready,
         w.refused_previous,
@@ -29,6 +29,9 @@ pub fn section(replica: Option<String>, writer: Option<QuorumStats>) -> Option<S
         w.closed,
         w.epochs_held,
         w.forgotten,
+        w.rolled,
+        w.roll_skipped_no_set,
+        w.roll_skipped_bound,
         w.resent,
         w.peers_lost,
         w.peers_skipped,
@@ -62,6 +65,8 @@ mod tests {
             epochs_opened: 1,
             landed: 4,
             forgotten: 2,
+            rolled: 5,
+            roll_skipped_bound: 6,
             acks_two: 3,
             ..QuorumStats::default()
         };
@@ -73,6 +78,7 @@ mod tests {
         assert!(
             joined.contains("\"landed\":4,")
                 && joined.contains("\"forgotten\":2,")
+                && joined.contains("\"rolled\":5,\"roll_skipped\":{\"no_set\":0,\"bound\":6},")
                 && joined.contains("\"two\":3}"),
             "{joined}"
         );

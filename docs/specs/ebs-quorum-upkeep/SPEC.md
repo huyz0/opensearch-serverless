@@ -48,7 +48,7 @@ Built as the quorum implementation of the existing janitor seams (`NodeLogs`, `F
 
 ### U4. Ensemble change: out of this slice
 
-Moved to a later spec. With U1 to U3 collecting epochs, ending an epoch is the ensemble change. Built later (its own spec, after the ADR's model check covers "ensemble CAS racing a close"): either a degraded roll (a peer failing N appends in a row, or dead in the lease view, ends the epoch on purpose and the next open's pick skips it for a cool-down) or in-epoch replacement with a closing mark. `Fragments(n)` stays refused. Known: an epoch closed at one copy (`closed_one_copy`) is not re-replicated.
+Moved to a later spec. With U1 to U3 collecting epochs, ending an epoch is the ensemble change. Built later (its own spec, after the ADR's model check covers "ensemble CAS racing a close"): either a degraded roll (a peer failing N appends in a row, or dead in the lease view, ends the epoch on purpose and the next open's pick skips it for a cool-down) or in-epoch replacement with a closing mark. `Fragments(n)` stays refused. Known: an epoch closed at one copy (`closed_one_copy`) is not re-replicated. Built as the degraded roll in [ebs-quorum-roll](../ebs-quorum-roll/SPEC.md); this section's premise that a failing peer ends the epoch on its own holds only when no peer acks.
 
 ### U5. `index.translog.durability: async`: deferred
 

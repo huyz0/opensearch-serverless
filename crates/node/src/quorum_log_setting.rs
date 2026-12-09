@@ -126,6 +126,21 @@ pub const SEAL_TIMEOUT_MILLIS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.wal.node_log.quorum.roll_after_seconds`: how long a peer
+/// may stay behind the landed entries before the writer rolls its epoch
+/// to a set without it; 0 never rolls. 30 by default: a roll costs nothing
+/// while every peer keeps up, and one stall of about 100 ms when one fails
+/// (measured, docs/specs/ebs-quorum-roll).
+pub const ROLL_AFTER_SECONDS: IntSetting = IntSetting::new(
+    "serverless.wal.node_log.quorum.roll_after_seconds",
+    30,
+    0,
+    600,
+    Scope::Node,
+    "Seconds a quorum write log peer may stay behind before the writer rolls to a new epoch without it; 0 never rolls.",
+)
+.dynamic();
+
 /// How the quorum log writer waits, as `source` (the cluster register)
 /// sets it; a value out of bounds keeps the default.
 #[cfg(feature = "writer")]
@@ -141,6 +156,7 @@ pub fn writer_config(source: &dyn Source) -> oss_writer::log::quorum::QuorumConf
         lag_entries: int(LAG_ENTRIES),
         window: std::time::Duration::from_micros(int(WINDOW_MICROS)),
         seal_timeout: std::time::Duration::from_millis(int(SEAL_TIMEOUT_MILLIS)),
+        roll_after: std::time::Duration::from_secs(int(ROLL_AFTER_SECONDS)),
         ..oss_writer::log::quorum::QuorumConfig::default()
     }
 }
@@ -196,6 +212,7 @@ pub static SETTINGS: &[&Setting] = &[
     LAG_ENTRIES.setting(),
     WINDOW_MICROS.setting(),
     SEAL_TIMEOUT_MILLIS.setting(),
+    ROLL_AFTER_SECONDS.setting(),
 ];
 
 #[cfg(all(test, feature = "writer"))]
@@ -206,8 +223,8 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::{
-        ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, SEAL_TIMEOUT_MILLIS, WINDOW_MICROS,
-        epochs_held_warning, writer_config,
+        ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, ROLL_AFTER_SECONDS,
+        SEAL_TIMEOUT_MILLIS, WINDOW_MICROS, epochs_held_warning, writer_config,
     };
 
     #[test]
@@ -230,6 +247,7 @@ mod tests {
         assert!(LAG_ENTRIES.setting().dynamic);
         assert!(WINDOW_MICROS.setting().dynamic);
         assert!(SEAL_TIMEOUT_MILLIS.setting().dynamic);
+        assert!(ROLL_AFTER_SECONDS.setting().dynamic);
         assert!(!ENABLED.setting().dynamic);
     }
 
@@ -243,12 +261,14 @@ mod tests {
         );
         assert_eq!(config.window, Duration::ZERO);
         assert_eq!(config.seal_timeout, Duration::from_secs(5));
+        assert_eq!(config.roll_after, Duration::from_secs(30));
         let set: BTreeMap<String, String> = [
             ("serverless.wal.node_log.quorum.ack_timeout_millis", "750"),
             ("serverless.wal.node_log.quorum.max_unknown", "3"),
             ("serverless.wal.node_log.quorum.lag_entries", "0"),
             ("serverless.wal.node_log.quorum.window_micros", "250"),
             ("serverless.wal.node_log.quorum.seal_timeout_millis", "1500"),
+            ("serverless.wal.node_log.quorum.roll_after_seconds", "0"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -259,11 +279,13 @@ mod tests {
         assert_eq!(config.lag_entries, 4_096, "out of bounds keeps the default");
         assert_eq!(config.window, Duration::from_micros(250));
         assert_eq!(config.seal_timeout, Duration::from_millis(1500));
+        assert_eq!(config.roll_after, Duration::ZERO, "0 never rolls");
         let low: BTreeMap<String, String> = [
             ("serverless.wal.node_log.quorum.ack_timeout_millis", "199"),
             ("serverless.wal.node_log.quorum.max_unknown", "1"),
             ("serverless.wal.node_log.quorum.window_micros", "100001"),
             ("serverless.wal.node_log.quorum.seal_timeout_millis", "99"),
+            ("serverless.wal.node_log.quorum.roll_after_seconds", "601"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -276,5 +298,10 @@ mod tests {
         );
         assert_eq!(config.window, Duration::ZERO, "past the bound keeps 0");
         assert_eq!(config.seal_timeout, Duration::from_secs(5));
+        assert_eq!(
+            config.roll_after,
+            Duration::from_secs(30),
+            "past the bound keeps the default"
+        );
     }
 }

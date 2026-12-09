@@ -150,6 +150,7 @@ mod bytes;
 mod fsync;
 mod latent;
 mod recovery;
+mod roll;
 mod takeover;
 mod write;
 

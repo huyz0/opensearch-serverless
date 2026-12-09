@@ -22,7 +22,7 @@ So a node can run for hours with new entries on two copies. If the writer's zone
 
 ### R1. Trigger: a peer behind for `roll_after`
 
-Each peer slot gains `behind_since: Option<Instant>`: set when an append lands (own + the other peer) while this slot's `through` is below the landed ordinal, cleared when the slot reaches it. One rule covers a down peer, a hung one, repeated `Full`/`Broken` refusals, a lost slot and a peer that is merely too slow. A slot behind for `roll_after` is failing. `roll_after` is a new dynamic persisted setting `serverless.wal.node_log.quorum.roll_after_millis` (0 or 1000..600000; 0 never rolls). Its default is decided by the stall measurement in R-b (the switches rule): 30000 if the measured stall shows no downside worth a switch, else 0.
+Each peer slot gains `behind_since: Option<Instant>`: set when an append lands (own + the other peer) while this slot's `through` is below the landed ordinal, cleared when the slot reaches it. One rule covers a down peer, a hung one, repeated `Full`/`Broken` refusals, a lost slot and a peer that is merely too slow. A slot behind for `roll_after` is failing. `roll_after` is a new dynamic persisted setting, built as `serverless.wal.node_log.quorum.roll_after_seconds` (0..600; 0 never rolls; see As built (R-b)). Its default is decided by the stall measurement in R-b (the switches rule): 30 s if the measured stall shows no downside worth a switch, else 0. Built: 30 s.
 
 ### R2. Prepare the new set before ending anything
 
@@ -59,7 +59,7 @@ A roll makes, on the register's store (S3 under `BlobState`): 2 GETs (the close'
 - AC-3: no candidate outside the writer's and the remaining peer's zones: no roll, `roll_skipped_no_set` counts, writes go on.
 - AC-4: the replacement refuses its incarnation call: no roll, nothing ended, writes go on.
 - AC-5: a node rolled away from is not picked again within `roll_cooldown` while another full set exists; after it, it can be; the current failing peer is never re-admitted.
-- AC-6: `roll_after_millis` 0 never rolls; the setting is dynamic, persisted and validated (0 or 1000..600000).
+- AC-6: `roll_after_seconds` 0 never rolls; the setting is dynamic, persisted and validated (0..600; amended from `roll_after_millis`, see As built (R-b)).
 - AC-7: no roll within `roll_after` of the last open; no roll at 48 or more register epochs; a deposed or terminal log never rolls.
 - AC-8: a roll makes exactly 2 register GETs and 2 conditional PUTs on a counting `StateStore`, and no request on the node log's store.
 - AC-9: the rolled epoch becomes complete and is forgotten after a publish (U1); after many rolls with publishing, no `Full` and no false depose.
@@ -80,6 +80,22 @@ A roll makes, on the register's store (S3 under `BlobState`): 2 GETs (the close'
 - R1: a slot whose thread still holds a call from an earlier epoch (busy, nothing sent in this one) is not watched. The replacement takes the failing peer's slot index, and a hung peer's call can stay out until the transport times out; without this a healthy replacement would be rolled away after `roll_after`.
 - R2 step 4: the prepared set is kept until an open succeeds (a failed open retries it) and used only while younger than `roll_after` with every peer still a live candidate; otherwise the open chooses again and asks fresh incarnations. Within `roll_after` a fresh set's incarnations are reused: a peer whose replica was rebuilt while keeping its lease answers `WrongIncarnation`, counts as lost, and is rolled away again later (one extra roll).
 - R2 step 2: the incarnation calls run under the log's lock, so they stop at `MAX_ASKS` or once `ack_timeout` has passed since the check began; one call in flight can still run to its transport timeout, as in an open. R-b's stall measurement includes this.
+
+## As built (R-b)
+
+- R1: the setting is `serverless.wal.node_log.quorum.roll_after_seconds` (dynamic, 0..600, 0 never rolls), in seconds rather than milliseconds so its range has no hole (the settings registry bounds a value by min and max only). The writer crate's `QuorumConfig::default` keeps `roll_after` zero; the node reads the setting at each settings read. Node stats show `rolled` and `roll_skipped` (`no_set`, `bound`) under the `writer` member of `serverless_quorum_log`.
+- Default 30: two independent reviews of the measurement below both chose 30 s (no cost while every peer keeps up; one short stall per roll; leaving it off keeps a two-copy epoch open for as long as a peer stays down, where a zone loss leaves the node's `ebs` shards unwritable; 30 s rides out GC pauses and brief blips that 1 s would roll on; rolls are bounded per writer by the floor, the cooldown and the 48-epoch stop).
+
+### Measurement (AC-11)
+
+`roll_stall` in crates/writer/tests/it/quorum_log/measure/roll.rs, run in release on 2026-12-09, provisional (sandbox disk, emulated peers and register): 8 closed-loop writers, peers a jittered 2 ms away, register GET 10 ms plus up to 5, PUT 20 ms plus up to 20, `roll_after` 1 s, `ack_timeout` 2 s; a second in, the epoch's zone-b peer goes down or hangs (answers after 10 s). Five runs of each:
+
+| Failure | Rolled after the failure | Ack p99 before | Ack p99 on two copies | Acks around the roll | Their p99 (max) | Failed commits | Register calls |
+|---|---|---|---|---|---|---|---|
+| down | 1004 to 1013 ms | 8.7 to 10.0 ms | 10.6 to 16.1 ms | 84 to 101 | 86 to 108 ms (86 to 108) | 0 | 2 GETs, 2 PUTs |
+| hung | 1007 to 1018 ms | 8.2 to 9.3 ms | 12.3 to 14.1 ms | 89 to 136 | 78 to 103 ms (78 to 103) | 0 | 2 GETs, 2 PUTs |
+
+An earlier run of the same ten gave around-the-roll p99 of 81 to 109 ms, also with no failed commit. A roll is one stall of about 80 to 110 ms on the appends queued across it, under the log lock: almost all of it the two register GETs and two conditional PUTs at the emulated latencies (the close's seal and recovery take a few round trips at 2 ms), so with real S3 it scales with those requests' latency. With about 100 acks around a roll, p99 is close to the maximum. Not measured: a candidate that hangs on its incarnation call (bounded by `MAX_ASKS` and `ack_timeout`, plus one call's transport timeout), a flapping peer, real S3 register latency, many writers rolling at once.
 
 ## Design reviews
 
