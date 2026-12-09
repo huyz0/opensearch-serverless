@@ -18,6 +18,7 @@ use crate::route_util::{read_body, refuse, refused};
 
 pub mod legacy;
 mod legacy_store;
+mod settings_check;
 mod simulation;
 
 /// The query parameters a template request accepts and has nothing to do
@@ -101,6 +102,7 @@ impl TemplateService {
                     return Err(refuse(400, "missing_body", "a template body is required"));
                 }
                 validate(kind, &body).map_err(refused)?;
+                settings_check::check(&body)?;
                 let create = req.param("create").is_some_and(|v| &*v == "true");
                 req.body().reserve(self.buffer_bytes)?;
                 // ALLOC: one marker buffer a request, buffer_bytes, reserved above.

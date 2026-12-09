@@ -62,6 +62,42 @@ pub fn concrete_name(name: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Checks the `template.aliases` of a definition: objects the create path
+/// can add, under names that are literal (a `{index}` placeholder is not run).
+fn check_aliases(aliases: &Json) -> Result<(), Refusal> {
+    let Json::Obj(members) = aliases else {
+        if matches!(aliases, Json::Null) {
+            return Ok(());
+        }
+        return Err(bad(
+            "illegal_argument_exception",
+            "template.aliases must be an object",
+        ));
+    };
+    for (name, value) in members {
+        if name.is_empty() || name.contains(['{', '}', '*', ',', ' ']) {
+            return Err(Refusal::new(
+                501,
+                "unsupported_template",
+                // ALLOC: one message, once, on a refusal.
+                format!(
+                    "template alias [{name}] must be a literal name: a placeholder, pattern or list is not supported"
+                ),
+            ));
+        }
+        let Json::Obj(options) = value else {
+            return Err(bad(
+                "illegal_argument_exception",
+                "an alias of a template must be an object",
+            ));
+        };
+        if let Some(reason) = crate::indices::create::unsupported_alias_option(options) {
+            return Err(unsupported("unsupported_template", reason));
+        }
+    }
+    Ok(())
+}
+
 /// Checks a definition before it is stored.
 ///
 /// # Errors
@@ -70,8 +106,9 @@ pub fn concrete_name(name: &str) -> Result<(), Refusal> {
 /// that are not an object; 400 `illegal_argument_exception` for an index
 /// template without `index_patterns`, a component template with them, or a
 /// `data_stream` that is not an object; 501 `unsupported_template` for
-/// `template.aliases`, and 501 `unsupported_setting` for replicas above
-/// zero.
+/// an alias of a template that names a placeholder or pattern or carries
+/// `filter`, `routing` or `is_hidden`, and 501 `unsupported_setting` for
+/// replicas above zero.
 pub fn validate(kind: Kind, body: &[u8]) -> Result<(), Refusal> {
     let Ok(parsed @ Json::Obj(_)) = parse(body) else {
         return Err(bad(
@@ -97,14 +134,8 @@ pub fn validate(kind: Kind, body: &[u8]) -> Result<(), Refusal> {
         _ => {}
     }
     let template = parsed.get("template");
-    if let Some(Json::Obj(aliases)) = template.and_then(|t| t.get("aliases"))
-        && !aliases.is_empty()
-    {
-        return Err(unsupported(
-            "unsupported_template",
-            "template.aliases is not supported: aliases are not created with an index here. \
-             Create the index, then PUT /{index}/_alias/{name}",
-        ));
+    if let Some(aliases) = template.and_then(|t| t.get("aliases")) {
+        check_aliases(aliases)?;
     }
     if parsed
         .get("data_stream")

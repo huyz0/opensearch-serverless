@@ -285,6 +285,7 @@ src/extension_host.rs	new		the node's one WASM host, shared by every user of mod
 src/search_modules.rs	new		what loads the modules an index pins for a search node
 src/writer/growth.rs	new		the writer role holds a group's new fields in the descriptor before the group is logged (MappingGrowthPath is the library), split out of the writer module to keep it under the size limit
 src/index_route/mapping.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/MappingUpdateHandler.java	the _mapping read of IndexAdminHandler and the update: one concrete index, the descriptor swap tried ATTEMPTS times over coordinator plan; the action gate and the reconciler refresh are not ported here
+tests/server/index_route/template_aliases.rs	new		the aliases a matching template and its components give a create
 tests/server/index_route/knn_engine_origin.rs	new		stored omitted-engine metadata round-trip and atomic refusal through public mapping routes; exact register operations and tagged-wire bytes
 src/search_queue.rs	new		the node side of the bounded search queue (ADR 0056); the shell has no queue off the workers
 src/boot/config/search_queue.rs	new		the search queue and connection settings
@@ -851,6 +852,8 @@ src/boot/heartbeat/wire.rs	new		the signed ping and probe a watcher sends over t
 src/boot/heartbeat/anchor.rs	new		stamps the lease for the anchor while every live node answers heartbeats (ADR 0113 stage 2); the Java stamps the lease time only
 src/nodes_route/roles.rs	new		the roles a node is shown with, without the one that is for its peers (ADR 0113 stage 2); moved out of nodes_route.rs
 src/template_route/legacy_store.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestPutIndexTemplateAction.java@3.10.0	legacy _template put, get and delete, kept as composable index templates under a reserved name
+src/template_route/settings_check.rs	new		template.settings keys checked at PUT by the keys a create reads
+tests/server/template_route/stored_checks.rs	new		template aliases and settings refused when stored
 src/plugin_gates/settings.rs	new		the settings the loaded plugins declare, checked on PUT and delivered to them as settings.changed
 tests/server/plugin_settings.rs	new		a node with a plugin that declares settings: defaults, refusal, delivery
 src/cluster_owner/owner_cache.rs	new		the owner of each shard under one placement view, computed once (docs/specs/owner-cache)

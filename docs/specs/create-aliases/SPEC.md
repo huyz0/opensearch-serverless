@@ -12,7 +12,7 @@ Stock-compat report I-14: clients and Dashboards create an index and its alias i
 - **Refused before any index is made** (400 `invalid_alias_name_exception`): an alias named as the new index, as an existing index or as a data stream; (400): a second write index on an alias that has one, and an alias body that is not an object. Cost: one read an alias.
 - **Refused before any index is made** (501): `filter`, `routing`, `index_routing`, `search_routing` and `is_hidden: true` on an alias, as for the alias routes.
 - **Security:** a request with a security identity that names aliases is refused (501) before any index is made: `indices:admin/create` does not cover adding aliases, and the alias permission check is not wired into the create path; create the index, then add the aliases.
-- **Differs:** the create and the aliases are not one atomic change. Only a contended alias (another writer keeps changing it) can fail after the index exists; it answers its own status with `index [x] was created but adding it to alias [a] failed: …`; the index stays and the rest of the aliases are not tried. Aliases in an index template (`template.aliases`) are still refused when the template is stored.
+- **Differs:** the create and the aliases are not one atomic change. Only a contended alias (another writer keeps changing it) can fail after the index exists; it answers its own status with `index [x] was created but adding it to alias [a] failed: …`; the index stays and the rest of the aliases are not tried. Aliases of a template are in [template-aliases](../template-aliases/SPEC.md).
 
 No switch: the old behaviour was a refusal.
 

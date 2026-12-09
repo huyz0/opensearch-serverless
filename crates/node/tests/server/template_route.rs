@@ -11,6 +11,9 @@ use oss_mem::MemoryBudget;
 use oss_node::template_route::{TemplateService, wired};
 use oss_rest::{Router, Server};
 
+#[path = "template_route/stored_checks.rs"]
+mod stored_checks;
+
 const BUF: usize = 1 << 16;
 const LOGS: &str = r#"{"index_patterns":["logs-*"],"priority":5}"#;
 
@@ -122,7 +125,8 @@ fn what_cannot_be_honoured_is_refused_and_stores_nothing() {
         call(&r, "PUT", "/_index_template/a*", Some(LOGS)).status,
         501
     );
-    let aliased = r#"{"index_patterns":["a"],"template":{"aliases":{"x":{}}}}"#;
+    let aliased =
+        r#"{"index_patterns":["a"],"template":{"aliases":{"x":{"filter":{"term":{"a":1}}}}}}"#;
     assert_eq!(
         call(&r, "PUT", "/_index_template/x", Some(aliased)).status,
         501
@@ -290,12 +294,11 @@ fn stored_template_preview_checks_timeouts_and_refuses_unsupported_input() {
 
     let settings =
         r#"{"index_patterns":["docs-*"],"template":{"settings":{"index.blocks.write":"invalid"}}}"#;
+    // A key a create cannot take fails when the template is stored.
     assert_eq!(
         call(&r, "PUT", "/_index_template/settings", Some(settings)).status,
-        200
+        501
     );
-    let preview = call(&r, "POST", "/_index_template/_simulate/settings", None);
-    assert_eq!(preview.status, 501, "{}", text(&preview));
 }
 
 #[test]

@@ -37,7 +37,6 @@ impl IndexService {
         crate::create_settings::refuse_others(&own, is_create_key)?;
         let pins = self.pinned(caller.identity, &asked.settings)?;
         asked.settings = own;
-        let aliases = super::aliases::plan(&mut asked)?;
         let asked = match &self.templates {
             Some(templates) => {
                 let (mut marker, mut doc, held) = self.template_scratch(&mut *caller.scratch)?;
@@ -52,6 +51,8 @@ impl IndexService {
             }
             None => asked,
         };
+        let mut asked = asked;
+        let aliases = super::aliases::plan(&mut asked)?;
         let shards = asked.shards;
         let held = self.reserve_aliases(caller, &aliases)?;
         if let Err(e) = self.check_aliases(index, &aliases) {
