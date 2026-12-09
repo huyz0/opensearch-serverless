@@ -301,7 +301,7 @@ where
     Ok(Inherited {
         settings: Json::Obj(settings),
         mappings: Json::Obj(mappings),
-        aliases: Json::Obj(aliases),
+        aliases: Json::Obj(named_for(aliases, index)),
         from: Some(winner.name.clone()),
         data_stream: match winner.body.get("data_stream") {
             Some(block @ Json::Obj(_)) => Some(block.clone()),
@@ -466,4 +466,15 @@ fn merge_properties(into: &mut Vec<(String, Json)>, from: &[(String, Json)]) {
             _ => put(into, field, value.clone()),
         }
     }
+}
+
+/// The aliases of a template as the index `index` gets them: `{index}` in a name
+/// is the index's name, and of two that come to one name the later stands.
+fn named_for(aliases: Vec<(String, Json)>, index: &str) -> Vec<(String, Json)> {
+    // ALLOC: one entry an alias of the template, at most the template's.
+    let mut named: Vec<(String, Json)> = Vec::with_capacity(aliases.len());
+    for (name, value) in aliases {
+        put(&mut named, &name.replace("{index}", index), value);
+    }
+    named
 }

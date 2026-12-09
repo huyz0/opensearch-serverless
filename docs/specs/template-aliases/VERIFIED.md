@@ -6,3 +6,4 @@ Run on 2026-12-09 in a Linux sandbox: `cargo test -p oss-node --features writer,
 - AC-2: `an_alias_of_the_request_replaces_the_template_one_of_its_name` in crates/node/tests/server/index_route/template_aliases.rs
 - AC-3: `what_a_template_alias_cannot_be_is_refused_and_stored_nothing` in crates/node/tests/server/template_route/stored_checks.rs
 - AC-4: `template_aliases_come_first_and_a_request_alias_of_the_name_replaces_them` in crates/coordinator/tests/it/index_create_inherit.rs
+- AC-6: `an_index_placeholder_in_a_template_alias_is_the_index_name` in crates/node/tests/server/index_route/template_aliases.rs (run 2026-12-09)

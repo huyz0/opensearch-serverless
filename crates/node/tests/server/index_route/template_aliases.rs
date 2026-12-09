@@ -43,3 +43,18 @@ fn an_alias_of_the_request_replaces_the_template_one_of_its_name() {
         assert_eq!(members(&r, alias), ["logs-2"], "{alias}");
     }
 }
+
+// AC-6
+#[test]
+fn an_index_placeholder_in_a_template_alias_is_the_index_name() {
+    let r = templated_rig(&[(
+        DocKind::IndexTemplate,
+        "logs",
+        r#"{"index_patterns":["logs-*"],"template":{"aliases":{"{index}-read":{},"all-logs":{}}}}"#,
+    )]);
+    assert_eq!(call(&r, "PUT", "/logs-1", None).status, 200);
+    assert_eq!(call(&r, "PUT", "/logs-2", None).status, 200);
+    assert_eq!(members(&r, "logs-1-read"), ["logs-1"]);
+    assert_eq!(members(&r, "logs-2-read"), ["logs-2"]);
+    assert_eq!(members(&r, "all-logs").len(), 2);
+}
