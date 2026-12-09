@@ -22,6 +22,7 @@ const MODELS: ParseOptions = ParseOptions {
     nested: false,
     geo: false,
     percolator: false,
+    wildcard: false,
 };
 
 fn model(id: &str, similarity: Similarity) -> Arc<SharedModel> {

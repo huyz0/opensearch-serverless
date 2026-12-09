@@ -56,6 +56,7 @@ fn kind_of(mapping: &Mapping, field: &str) -> FieldKind {
         | FieldType::GeoPoint
         | FieldType::Ip
         | FieldType::Boolean
+        | FieldType::Wildcard
         | FieldType::Unsupported(_) => FieldKind::Unsupported,
     }
 }

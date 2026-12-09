@@ -179,7 +179,8 @@ fn entry(name: &str, leaf: &Leaf, spec: Spec, number: i32) -> Option<Entry> {
         | Shape::Triangles
         | Shape::Feature
         | Shape::Join
-        | Shape::Numeric => {
+        | Shape::Numeric
+        | Shape::Wildcard { .. } => {
             return None;
         }
     }

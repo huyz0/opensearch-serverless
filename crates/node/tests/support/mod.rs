@@ -46,6 +46,9 @@ pub fn store() -> Arc<PooledStore<Emulator>> {
     loaded(Emulator::new(64 << 20, 1))
 }
 
+#[cfg(feature = "writer")]
+pub mod wildcard;
+
 /// `inner` holding every compat blob at its key, behind a buffer pool.
 pub fn loaded<S: BlobStore>(inner: S) -> Arc<PooledStore<S>> {
     loaded_sized(inner, 16, std::time::Duration::ZERO)

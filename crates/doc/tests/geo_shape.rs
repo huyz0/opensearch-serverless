@@ -30,6 +30,7 @@ const ON: ParseOptions = ParseOptions {
     nested: false,
     geo: true,
     percolator: false,
+    wildcard: false,
 };
 
 fn mapping(params: &str) -> Result<Mapping, MappingError> {

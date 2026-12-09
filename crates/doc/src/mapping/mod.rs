@@ -47,6 +47,7 @@ mod render;
 mod root_options;
 mod templates;
 mod types;
+mod wildcard;
 
 pub use date_pattern::Pattern;
 pub use dates::{Format, Formats};

@@ -11,6 +11,7 @@ const ON: ParseOptions = ParseOptions {
     nested: false,
     geo: false,
     percolator: false,
+    wildcard: false,
 };
 
 fn parse(extra: &str, dimension: u32) -> Result<Mapping, oss_doc::mapping::MappingError> {

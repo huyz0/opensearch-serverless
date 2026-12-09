@@ -35,6 +35,18 @@ impl IndexService {
         self
     }
 
+    /// Accepts a new `wildcard` field while `gate` reads true.
+    #[must_use]
+    pub fn with_wildcard_gate(mut self, gate: Arc<AtomicBool>) -> Self {
+        self.wildcard = gate;
+        self
+    }
+
+    /// Whether a mapping may add a `wildcard` field now.
+    pub(super) fn wildcard_on(&self) -> bool {
+        self.wildcard.load(Ordering::Relaxed)
+    }
+
     /// Whether a create accepts `knn_vector` now.
     pub(super) fn knn_on(&self) -> bool {
         self.knn.load(Ordering::Relaxed)

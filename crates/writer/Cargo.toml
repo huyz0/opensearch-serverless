@@ -20,6 +20,7 @@ oss-meta = { workspace = true }
 chunkjson = { workspace = true }
 lucene-analysis = { workspace = true }
 lucene-codecs = { workspace = true }
+lucene-engine = { workspace = true }
 lucene-index = { workspace = true }
 lucene-search = { workspace = true }
 lucene-store = { workspace = true }

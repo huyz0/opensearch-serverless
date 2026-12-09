@@ -95,6 +95,16 @@ pub fn build(
     field: &str,
     value: &str,
 ) -> Result<Clause, Failure> {
+    if super::wildcard_field::is_wildcard(cx, field)? {
+        use super::wildcard_field::{Op, build as wildcard};
+        let op = match kind {
+            Kind::Term => Op::Term,
+            Kind::Prefix => Op::Prefix,
+            Kind::Wildcard => Op::Wildcard,
+            Kind::Regexp => Op::Regexp,
+        };
+        return wildcard(field, op, value, true);
+    }
     match kind {
         Kind::Term => {
             let Some(ty) = field_type(cx, field)? else {

@@ -368,6 +368,7 @@ fn numeric_sort(
         | FieldType::GeoPoint
         | FieldType::Ip
         | FieldType::Text
+        | FieldType::Wildcard
         | FieldType::Unsupported(_) => Err(unsupported("this field")),
     }
 }

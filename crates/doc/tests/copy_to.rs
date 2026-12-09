@@ -11,6 +11,7 @@ const ON: ParseOptions = ParseOptions {
     nested: false,
     geo: true,
     percolator: false,
+    wildcard: false,
 };
 
 fn fields(mapping: &str, source: &str) -> Result<Vec<String>, String> {

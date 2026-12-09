@@ -5,9 +5,8 @@
 //!
 //! Ported from the field mappers' `parseCreateField`, `IdFieldMapper`,
 //! `SeqNoFieldMapper`, `VersionFieldMapper`, `SourceFieldMapper`,
-//! `FieldNamesFieldMapper` and `IgnoredFieldMapper` (server, OpenSearch
-//! 3.10), `RankFeatureFieldMapper`, `ParentJoinFieldMapper`, and
-//! `IndexingChain.invert`'s postings.
+//! `FieldNamesFieldMapper` and `IgnoredFieldMapper` (server, OpenSearch 3.10),
+//! `RankFeatureFieldMapper`, `ParentJoinFieldMapper`, and `IndexingChain.invert`'s postings.
 
 mod block;
 mod builder;
@@ -454,6 +453,7 @@ impl Indexer {
                 }
             }
             (Shape::Keyword, FieldValue::Keyword(term)) => out.keyword(number, spec, term),
+            (Shape::Wildcard { .. }, FieldValue::Keyword(v)) => out.wildcard(number, name, v)?,
             (Shape::Ip, FieldValue::Ip(bytes)) => out.ip(number, spec, bytes),
             (Shape::Bool, FieldValue::Bool(b)) => {
                 let text = if *b { "T" } else { "F" };

@@ -261,8 +261,7 @@ pub fn resolve(fields: &[DocValueField], mapping: &Mapping) -> Result<Vec<HitFie
     Ok(order.iter().filter_map(|&i| out.get(i).cloned()).collect())
 }
 
-/// `_seq_no` and `_primary_term`: the metadata fields whose doc values a hit
-/// may carry, as long fields.
+/// `_seq_no` and `_primary_term`: metadata fields whose doc values a hit may carry, as longs.
 fn is_sequence_field(name: &str) -> bool {
     matches!(name, "_seq_no" | "_primary_term")
 }
@@ -295,6 +294,7 @@ fn kind_of(name: &str, mapping: &Mapping) -> Result<ValueKind, ShardError> {
                 other.refusal_name()
             )));
         }
+        FieldType::Wildcard => (ValueKind::Term, "wildcard"),
         FieldType::Keyword => (ValueKind::Term, "keyword"),
         FieldType::Ip => (ValueKind::Ip, "ip"),
         FieldType::Boolean => (ValueKind::Boolean, "boolean"),
@@ -306,7 +306,7 @@ fn kind_of(name: &str, mapping: &Mapping) -> Result<ValueKind, ShardError> {
         FieldType::Scaled(bits) => (ValueKind::Scaled(*bits), "scaled_float"),
         FieldType::Date => (ValueKind::Date, "date"),
     };
-    if !field.doc_values {
+    if !field.doc_values || field.ty == FieldType::Wildcard {
         // ALLOC: error path; one message.
         return Err(bad_request(format!(
             "Can't load fielddata on [{name}] because fielddata is unsupported on fields of type \

@@ -176,6 +176,14 @@ pub fn open_writer_with_format<'d>(
         // ALLOC: error path; one message.
         writer.set_codec(Some(codec)).map_err(|e| e.to_string())?;
     }
+    // A reopened writer routes a `wildcard` field's merges to the trigram format its
+    // segments record, so a merge before any new document does not rewrite it as
+    // plain binary doc values and drop the index.
+    if mapping.has_wildcard() {
+        // ALLOC: one field list, once a shard open; its message on a failed read.
+        let fields = writer.segment_fields().map_err(|e| e.to_string())?;
+        lucene_engine::writer_blob::restore_substring_formats(&mut writer, &fields);
+    }
     // ALLOC: error path; one message.
     writer
         .enable_explicit_documents()

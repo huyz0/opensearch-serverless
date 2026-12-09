@@ -158,6 +158,7 @@ impl IndexService {
                 knn_models: self.knn_on() && self.model_refs.is_some(),
                 faiss_hnsw: self.knn_faiss_hnsw.load(Ordering::Relaxed),
                 geo: self.geo,
+                wildcard: self.wildcard_on(),
                 percolator: cfg!(feature = "reader"),
                 ..ParseOptions::default()
             };
@@ -301,6 +302,7 @@ impl IndexService {
             nested: self.nested_on(),
             geo: self.geo,
             percolator: cfg!(feature = "reader"),
+            wildcard: self.wildcard_on(),
         };
         let parsed = Mapping::parse_limited(text.as_bytes(), options, !pins.is_empty(), limits)
             .map_err(|e| {
