@@ -56,6 +56,11 @@ impl Node {
 
 impl Drop for Node {
     fn drop(&mut self) {
+        // Groups held for a takeover give up before the listeners go.
+        #[cfg(all(feature = "reader", feature = "writer"))]
+        if let Some(r) = self.running.as_ref() {
+            r.role.stop_hold();
+        }
         self.edge.stop();
         // The renewal stops first, so it cannot write the lease back.
         drop(self.renewal.take());

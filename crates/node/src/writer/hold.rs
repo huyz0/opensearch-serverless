@@ -6,7 +6,7 @@
 //! again. Waiting costs no store request; each attempt reads the lease view
 //! the node already holds.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use oss_types::settings::{LongSetting, Scope, Setting, Source};
@@ -47,6 +47,8 @@ pub static SETTINGS: &[&Setting] = &[HOLD_MILLIS.setting(), HOLD_MAX_GROUPS.sett
 /// The first wait between two placements of a held group.
 const FIRST_PAUSE: Duration = Duration::from_millis(250);
 
+/// The longest a sleeping group goes without looking at the stop flag.
+const SLICE: Duration = Duration::from_millis(50);
 /// The longest wait between two placements.
 const LONGEST_PAUSE: Duration = Duration::from_secs(2);
 
@@ -57,6 +59,7 @@ pub struct WriteHold {
     millis: AtomicU64,
     max_groups: AtomicU64,
     held: AtomicU64,
+    stopped: AtomicBool,
 }
 
 /// A place among the groups being held; the group leaves it on drop.
@@ -80,6 +83,9 @@ impl WriteHold {
     /// holds as many as it may.
     #[must_use]
     pub fn enter(&self) -> Option<Held<'_>> {
+        if self.stopped() {
+            return None;
+        }
         let max = self.max_groups.load(Ordering::Relaxed);
         self.held
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
@@ -105,6 +111,29 @@ impl WriteHold {
         Ok(())
     }
 
+    /// Ends every wait and refuses new ones: the node is shutting down.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    /// Whether the node is shutting down.
+    #[must_use]
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    /// Sleeps `wait` in short slices, returning early when the node stops.
+    pub fn sleep(&self, wait: Duration) {
+        let end = std::time::Instant::now().checked_add(wait);
+        loop {
+            let left = end.map_or(wait, |e| e.saturating_duration_since(std::time::Instant::now()));
+            if left.is_zero() || self.stopped() {
+                return;
+            }
+            std::thread::sleep(left.min(SLICE));
+        }
+    }
+
     /// Sets the window directly.
     #[cfg(test)]
     pub fn set(&self, window: Duration) {
@@ -124,6 +153,11 @@ impl super::WriterRole {
     /// Why a value was not taken.
     pub fn apply_hold(&self, source: &dyn Source) -> Result<(), String> {
         self.hold.apply(source)
+    }
+
+    /// Ends the waits of held groups; called when the node stops.
+    pub fn stop_hold(&self) {
+        self.hold.stop();
     }
 
     /// The window a write waits for the new owner of a shard whose owner is gone.
@@ -202,5 +236,26 @@ mod tests {
         let secs: Vec<u128> = (0..5).map(|a| pause(a).as_millis()).collect();
         assert_eq!(secs, [250, 500, 1_000, 2_000, 2_000]);
         assert_eq!(pause(200), LONGEST_PAUSE);
+    }
+
+    #[test]
+    fn a_stopped_hold_takes_no_place_and_ends_a_sleep_at_once() {
+        let hold = WriteHold::default();
+        hold.set(Duration::from_secs(10));
+        let place = hold.enter();
+        assert!(place.is_some());
+        hold.stop();
+        assert!(hold.enter().is_none());
+        let begun = std::time::Instant::now();
+        hold.sleep(Duration::from_secs(30));
+        assert!(begun.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_sleep_lasts_its_time_while_the_node_runs() {
+        let hold = WriteHold::default();
+        let begun = std::time::Instant::now();
+        hold.sleep(Duration::from_millis(120));
+        assert!(begun.elapsed() >= Duration::from_millis(120));
     }
 }
