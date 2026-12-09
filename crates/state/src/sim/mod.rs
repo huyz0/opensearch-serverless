@@ -1,0 +1,18 @@
+//! Deterministic simulation of a Raft group: a virtual clock, a seeded
+//! generator, a faulty network, disks that lose what was not synced, and
+//! clients whose histories a checker holds to linearizability.
+//!
+//! One seed makes one run, bit for bit. Everything the group can feel from
+//! outside is here: lost, duplicated, delayed and reordered messages,
+//! partitions (whole and one-way), crashes that keep a random prefix of
+//! unsynced writes, restarts, and replicas ticking at different rates.
+
+mod cluster;
+pub mod lin;
+pub mod rng;
+mod store;
+mod workload;
+
+pub use cluster::{Req, Sim, SimConfig};
+pub use store::SimStore;
+pub use workload::Chaos;

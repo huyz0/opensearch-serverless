@@ -2325,6 +2325,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-state"
+version = "0.1.0"
+dependencies = [
+ "oss-blob",
+]
+
+[[package]]
 name = "oss-testkit"
 version = "0.1.0"
 dependencies = [

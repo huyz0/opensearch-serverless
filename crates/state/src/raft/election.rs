@@ -1,0 +1,251 @@
+//! Timers, pre-vote, votes and leadership.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{Raft, Role, inc};
+use crate::command::{NodeId, Op};
+use crate::raft::types::Msg;
+
+impl Raft {
+    pub(super) fn tick(&mut self) {
+        self.elapsed = self.elapsed.saturating_add(1);
+        if self.role == Role::Leader {
+            self.heartbeat = self.heartbeat.saturating_add(1);
+            if self.elapsed >= self.cfg.election_ticks {
+                self.elapsed = 0;
+                if self.active.len() < self.quorum() {
+                    self.become_follower(self.term, None);
+                    return;
+                }
+                self.active = BTreeSet::from([self.id]);
+            }
+            if self.heartbeat >= self.cfg.heartbeat_ticks {
+                self.heartbeat = 0;
+                self.broadcast_append();
+            }
+        } else if self.elapsed >= self.timeout {
+            self.campaign_pre();
+        }
+    }
+
+    /// Whether a leader was heard from recently enough that a campaign
+    /// from elsewhere is ignored (leader stickiness, with CheckQuorum).
+    fn in_lease(&self) -> bool {
+        self.leader.is_some() && self.elapsed < self.cfg.election_ticks
+    }
+
+    fn campaign_pre(&mut self) {
+        if self.voters.len() == 1 {
+            self.campaign();
+            return;
+        }
+        self.role = Role::PreCandidate;
+        self.leader = None;
+        self.votes = BTreeMap::new();
+        self.reset_timer();
+        let (last_index, last_term) = (self.last_index(), self.last_term());
+        let term = inc(self.term);
+        for peer in self.peers() {
+            self.send(
+                peer,
+                Msg::PreVote {
+                    term,
+                    last_index,
+                    last_term,
+                },
+            );
+        }
+    }
+
+    fn campaign(&mut self) {
+        self.term = inc(self.term);
+        self.vote = Some(self.id);
+        self.role = Role::Candidate;
+        self.leader = None;
+        self.votes = BTreeMap::new();
+        self.persist_hard();
+        self.vote_seq = self.issued;
+        self.reset_timer();
+        let (last_index, last_term, term) = (self.last_index(), self.last_term(), self.term);
+        for peer in self.peers() {
+            self.send_gated(
+                peer,
+                Msg::Vote {
+                    term,
+                    last_index,
+                    last_term,
+                },
+            );
+        }
+        self.maybe_win();
+    }
+
+    fn granted(&self) -> usize {
+        self.votes.values().filter(|g| **g).count()
+    }
+
+    /// Wins when the votes in hand, with its own once synced, are a quorum.
+    pub(super) fn maybe_win(&mut self) {
+        if self.role != Role::Candidate {
+            return;
+        }
+        let own = usize::from(self.synced >= self.vote_seq);
+        if self.granted().saturating_add(own) >= self.quorum() {
+            self.become_leader();
+        }
+    }
+
+    fn become_leader(&mut self) {
+        self.role = Role::Leader;
+        self.leader = Some(self.id);
+        self.heartbeat = 0;
+        self.elapsed = 0;
+        let next = inc(self.last_index());
+        self.next = self.peers().into_iter().map(|p| (p, next)).collect();
+        self.matched = self.peers().into_iter().map(|p| (p, 0)).collect();
+        self.acked = self.peers().into_iter().map(|p| (p, 0)).collect();
+        self.active = BTreeSet::from([self.id]);
+        self.reads.clear();
+        self.parked.clear();
+        self.waiting.clear();
+        self.uncommitted = 0;
+        self.start = self.append_op(Op::Noop);
+        self.broadcast_append();
+        self.maybe_commit();
+    }
+
+    fn up_to_date(&self, last_index: u64, last_term: u64) -> bool {
+        (last_term, last_index) >= (self.last_term(), self.last_index())
+    }
+
+    pub(super) fn recv(&mut self, from: NodeId, msg: Msg) {
+        if !self.voters.contains(&from) {
+            return;
+        }
+        let term = msg.term();
+        if term > self.term {
+            match &msg {
+                Msg::PreVote { .. } => {}
+                Msg::PreVoteReply { granted: true, .. } => {}
+                Msg::Vote { .. } => {
+                    if self.in_lease() {
+                        return;
+                    }
+                    self.become_follower(term, None);
+                }
+                Msg::Append { .. } => self.become_follower(term, Some(from)),
+                _ => self.become_follower(term, None),
+            }
+        } else if term < self.term {
+            match msg {
+                Msg::Append { ctx, .. } => {
+                    let term = self.term;
+                    self.send_gated(
+                        from,
+                        Msg::AppendReply {
+                            term,
+                            success: false,
+                            index: 0,
+                            ctx,
+                        },
+                    );
+                }
+                Msg::PreVote { .. } => {
+                    let term = self.term;
+                    self.send(
+                        from,
+                        Msg::PreVoteReply {
+                            term,
+                            granted: false,
+                        },
+                    );
+                }
+                _ => {}
+            }
+            return;
+        }
+        match msg {
+            Msg::PreVote {
+                term,
+                last_index,
+                last_term,
+            } => self.on_prevote(from, term, last_index, last_term),
+            Msg::PreVoteReply { term, granted } => self.on_prevote_reply(from, term, granted),
+            Msg::Vote {
+                last_index,
+                last_term,
+                ..
+            } => self.on_vote(from, last_index, last_term),
+            Msg::VoteReply { granted, .. } => self.on_vote_reply(from, granted),
+            Msg::Append {
+                prev_index,
+                prev_term,
+                entries,
+                commit,
+                ctx,
+                ..
+            } => self.on_append(from, prev_index, prev_term, entries, commit, ctx),
+            Msg::AppendReply {
+                success,
+                index,
+                ctx,
+                ..
+            } => self.on_append_reply(from, success, index, ctx),
+        }
+    }
+
+    fn on_prevote(&mut self, from: NodeId, term: u64, last_index: u64, last_term: u64) {
+        if self.in_lease() {
+            return;
+        }
+        let grant = term > self.term && self.up_to_date(last_index, last_term);
+        let own = self.term;
+        self.send(
+            from,
+            Msg::PreVoteReply {
+                term: if grant { term } else { own },
+                granted: grant,
+            },
+        );
+    }
+
+    fn on_prevote_reply(&mut self, from: NodeId, term: u64, granted: bool) {
+        if self.role != Role::PreCandidate || (granted && term != inc(self.term)) {
+            return;
+        }
+        self.votes.insert(from, granted);
+        if self.granted().saturating_add(1) >= self.quorum() {
+            self.campaign();
+        }
+    }
+
+    fn on_vote(&mut self, from: NodeId, last_index: u64, last_term: u64) {
+        let free = self.vote.is_none() || self.vote == Some(from);
+        let grant = free && self.up_to_date(last_index, last_term);
+        if grant {
+            self.vote = Some(from);
+            self.persist_hard();
+            self.elapsed = 0;
+        }
+        let term = self.term;
+        self.send_gated(
+            from,
+            Msg::VoteReply {
+                term,
+                granted: grant,
+            },
+        );
+    }
+
+    fn on_vote_reply(&mut self, from: NodeId, granted: bool) {
+        if self.role != Role::Candidate {
+            return;
+        }
+        self.votes.insert(from, granted);
+        self.maybe_win();
+        let refused = self.votes.values().filter(|g| !**g).count();
+        if self.role == Role::Candidate && refused >= self.quorum() {
+            self.become_follower(self.term, None);
+        }
+    }
+}

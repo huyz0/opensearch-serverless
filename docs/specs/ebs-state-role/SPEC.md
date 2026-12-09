@@ -1,0 +1,40 @@
+# EBS state role: the replicated register group
+
+## Serves
+
+[ADR 0902](../../adr/0902-the-state-role-is-a-raft-group-of-registers.md), slice 1 of the state role (ADR 0900 slice 4): one Raft group of per-key linearizable registers, as a sans-IO core with a deterministic simulation and a linearizability checker. Later slices (persistence, transport and client, change feed, membership change, ranges) are listed in the ADR and get their own specs.
+
+## Change
+
+- New crate `oss-state`: `Raft` (`step(Input) -> Vec<Action>`), `Kv` (the registers), `Op`, `Query`, `Reply`.
+- `oss_blob::register::bump_generation(generation, random)`: the generation after one, with the random draw supplied, so a replicated state machine applies the leader's draw on every replica.
+- `oss_state::sim` (feature `sim`): `Sim`, `SimConfig`, `Chaos`, the checker (`lin`), and `SimStore`, a `StateStore` over a simulated group.
+
+What does not change: no caller moves, no blob format, no request pattern; the crate makes no object-store request and the group is not wired into a node yet.
+
+## Acceptance criteria
+
+- AC-1: Under message loss, duplication, delay and reorder, whole, one-way and leader-targeted partitions, crashes that keep a random prefix of unsynced writes, restarts and replicas ticking at different rates, over many seeds, no two replicas lead one term, replicas that applied the same index applied the same entries, and logs match.
+- AC-2: In the same runs, with clients that time out, the recorded history of every key is linearizable; an outcome that is unknown is allowed to take effect at any later time or never.
+- AC-3: A read is answered only after the leader has committed an entry of its own term and a quorum has answered a round sent after the read arrived: a leader cut off from the others, while another has been elected and has overwritten the key, never answers with the old value; with the quorum round removed it does.
+- AC-4: No vote, append reply or vote request leaves before the persist that records it is synced, and a vote is written to disk: with either removed, the simulation finds a violation.
+- AC-5: A follower replaces an entry that conflicts with the leader's: with that removed, the simulation finds a violation.
+- AC-6: The group behind `SimStore` passes the `StateStore` conformance kit (`check`, `check_shared`, `check_size_bound`).
+- AC-7: A request that did nothing (`NotLeader`, `Busy`, `Refused`) is told apart from one that may take effect (`Ambiguous`): a leader that loses leadership answers every waiting write `Ambiguous` and every waiting read `NotLeader`.
+- AC-8: An append message holds at most `max_batch_entries` entries, a leader answers `Busy` past `max_uncommitted_bytes`, and the registers refuse a write past `max_bytes` without changing anything.
+- AC-9: One seed makes one run: two runs with the same seed end in the same terms, digests and counts, and a different seed does not.
+- AC-10: A first generation is the same on every replica for the same entry (the leader draws it), and a swap from an absent register uses the entry's draw.
+- AC-11: The crate names no object-store type, so it makes no object-store request.
+
+## Test plan
+
+- AC-1, AC-2: `crates/state/tests/sim.rs`: a calm group, one and five replicas, 40 rough 3-replica seeds and 20 rough 5-replica seeds, progress after the chaos stops.
+- AC-3: `a_deposed_leader_never_answers_a_stale_read`, `the_stale_read_is_served_without_the_quorum_round`.
+- AC-4, AC-5: `answering_before_the_persist_is_synced_is_caught`, `a_vote_that_is_never_written_down_is_caught`, `a_follower_keeping_an_entry_that_conflicts_is_caught`: each planted fault was put in, seen to fail, and is a test that it is found.
+- AC-6: `crates/state/tests/conformance.rs`.
+- AC-7, AC-8, AC-10: unit tests in `crates/state/src/raft/tests.rs` and `crates/state/src/kv/tests.rs`.
+- AC-9, AC-11: `one_seed_makes_one_run`, `the_crate_makes_no_object_store_request`.
+
+## Not in this slice
+
+Disk (log, hard state, registers, snapshots; log compaction), transport, client, change feed, membership change, ranges, lease reads, follower reads. The log and the registers are in memory, so a restarted replica re-applies from its log as the leader tells it the commit index.

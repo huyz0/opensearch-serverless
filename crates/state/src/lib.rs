@@ -1,0 +1,16 @@
+//! The state role's replicated register store ([ADR 0902]): one Raft
+//! group as a sans-IO state machine over per-key linearizable registers,
+//! with the deterministic simulation and linearizability checker that
+//! hold it to account (feature `sim`).
+//!
+//! [ADR 0902]: ../../../docs/adr/0902-the-state-role-is-a-raft-group-of-registers.md
+
+pub mod command;
+pub mod kv;
+pub mod raft;
+#[cfg(any(test, feature = "sim"))]
+pub mod sim;
+
+pub use command::{NodeId, Op, Query, Reply};
+pub use kv::Kv;
+pub use raft::{Action, Bug, Config, Entry, HardState, Input, Msg, Persist, Raft, Role};

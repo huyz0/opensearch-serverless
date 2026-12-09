@@ -1,0 +1,252 @@
+//! The vocabulary between a [`super::Raft`] and its host.
+
+use crate::command::{NodeId, Op, Query, Reply};
+
+/// Where a replica stands in its term.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Follows a leader, or waits to hear of one.
+    Follower,
+    /// Asking whether it could win, without changing its term.
+    PreCandidate,
+    /// Asking for votes in a new term.
+    Candidate,
+    /// Replicates the log and answers clients.
+    Leader,
+}
+
+/// A deliberately planted fault, so a simulation can show it catches each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Bug {
+    /// The real behaviour.
+    #[default]
+    None,
+    /// A leader answers reads without a quorum round.
+    ReadWithoutQuorum,
+    /// A follower keeps an entry that conflicts with the leader's instead
+    /// of replacing it.
+    KeepConflicting,
+    /// Replies and votes leave before their persist is synced.
+    UngatedReplies,
+    /// A granted vote is never written to disk.
+    ForgetVote,
+}
+
+/// Timers, bounds and the seed of one replica.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Ticks without hearing a leader before a replica asks to campaign;
+    /// each replica waits a further random 0 to this many.
+    pub election_ticks: u32,
+    /// Ticks between a leader's heartbeats.
+    pub heartbeat_ticks: u32,
+    /// Most entries in one append message.
+    pub max_batch_entries: usize,
+    /// Most operation bytes in one append message (one entry may exceed it).
+    pub max_batch_bytes: usize,
+    /// Most uncommitted operation bytes a leader accepts before `Busy`.
+    pub max_uncommitted_bytes: usize,
+    /// Most reads a leader holds at once (waiting for a quorum round or
+    /// for its term's first commit) before answering `Busy`.
+    pub max_pending_reads: usize,
+    /// Most bytes of registers the state machine holds.
+    pub max_bytes: usize,
+    /// Seeds the election jitter; the host gives each group its own.
+    pub seed: u64,
+    /// A fault to plant, for tests.
+    #[cfg(any(test, feature = "sim"))]
+    pub bug: Bug,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            election_ticks: 10,
+            heartbeat_ticks: 2,
+            max_batch_entries: 64,
+            max_batch_bytes: 1 << 20,
+            max_uncommitted_bytes: 64 << 20,
+            max_pending_reads: 4096,
+            max_bytes: 1 << 30,
+            seed: 1,
+            #[cfg(any(test, feature = "sim"))]
+            bug: Bug::None,
+        }
+    }
+}
+
+impl Config {
+    #[cfg(any(test, feature = "sim"))]
+    pub(super) fn bug(&self, bug: Bug) -> bool {
+        self.bug == bug
+    }
+
+    #[cfg(not(any(test, feature = "sim")))]
+    pub(super) fn bug(&self, _bug: Bug) -> bool {
+        false
+    }
+}
+
+/// What a replica persists apart from its log.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HardState {
+    /// The highest term seen.
+    pub term: u64,
+    /// Who it voted for in that term.
+    pub vote: Option<NodeId>,
+}
+
+/// One log entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The term of the leader that created it.
+    pub term: u64,
+    /// Its position, from 1.
+    pub index: u64,
+    /// What it does when applied.
+    pub op: Op,
+}
+
+/// A message between replicas.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Msg {
+    /// Would you vote for me in `term`? Changes nothing at the receiver.
+    PreVote {
+        /// The term the sender would campaign in.
+        term: u64,
+        /// The sender's last log index.
+        last_index: u64,
+        /// The term of the sender's last entry.
+        last_term: u64,
+    },
+    /// The answer to a [`Msg::PreVote`].
+    PreVoteReply {
+        /// The asked term when granted, else the replier's own.
+        term: u64,
+        /// Whether the vote would be given.
+        granted: bool,
+    },
+    /// A vote request in `term`.
+    Vote {
+        /// The campaign's term.
+        term: u64,
+        /// The candidate's last log index.
+        last_index: u64,
+        /// The term of the candidate's last entry.
+        last_term: u64,
+    },
+    /// The answer to a [`Msg::Vote`].
+    VoteReply {
+        /// The replier's term.
+        term: u64,
+        /// Whether the vote was given.
+        granted: bool,
+    },
+    /// Entries from the leader, or a heartbeat with none.
+    Append {
+        /// The leader's term.
+        term: u64,
+        /// The index before the first entry.
+        prev_index: u64,
+        /// The term of that entry.
+        prev_term: u64,
+        /// The entries.
+        entries: Vec<Entry>,
+        /// The leader's commit index.
+        commit: u64,
+        /// Echoed back, to prove leadership to a read.
+        ctx: u64,
+    },
+    /// The answer to a [`Msg::Append`].
+    AppendReply {
+        /// The replier's term.
+        term: u64,
+        /// Whether the entries matched.
+        success: bool,
+        /// With success, the highest index now matching; else a hint at
+        /// where the logs may agree.
+        index: u64,
+        /// The request's `ctx`.
+        ctx: u64,
+    },
+}
+
+impl Msg {
+    pub(super) fn term(&self) -> u64 {
+        match self {
+            Self::PreVote { term, .. }
+            | Self::PreVoteReply { term, .. }
+            | Self::Vote { term, .. }
+            | Self::VoteReply { term, .. }
+            | Self::Append { term, .. }
+            | Self::AppendReply { term, .. } => *term,
+        }
+    }
+}
+
+/// What the host feeds a replica.
+#[derive(Debug)]
+pub enum Input {
+    /// One unit of time passed.
+    Tick,
+    /// A message arrived.
+    Recv {
+        /// Its sender.
+        from: NodeId,
+        /// The message.
+        msg: Msg,
+    },
+    /// A client asks for a change.
+    Propose {
+        /// The host's id for the request, echoed in [`Action::Respond`].
+        req: u64,
+        /// The change.
+        op: Op,
+    },
+    /// A client asks a question.
+    Read {
+        /// The host's id for the request.
+        req: u64,
+        /// The question.
+        query: Query,
+    },
+    /// Every persist up to and including `seq` is on stable storage.
+    Synced {
+        /// The latest synced persist.
+        seq: u64,
+    },
+}
+
+/// One write the host makes to stable storage, in order with the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Persist {
+    /// Its number, answered by [`Input::Synced`].
+    pub seq: u64,
+    /// The hard state, when it changed.
+    pub hard: Option<HardState>,
+    /// Discard every entry at or after this index first.
+    pub truncate_from: Option<u64>,
+    /// Then append these.
+    pub append: Vec<Entry>,
+}
+
+/// What the host must do.
+#[derive(Debug)]
+pub enum Action {
+    /// Send a message.
+    Send {
+        /// The receiver.
+        to: NodeId,
+        /// The message.
+        msg: Msg,
+    },
+    /// Write to stable storage, then answer with [`Input::Synced`].
+    Persist(Persist),
+    /// Answer a client request.
+    Respond {
+        /// The request's id.
+        req: u64,
+        /// The answer.
+        reply: Reply,
+    },
+}

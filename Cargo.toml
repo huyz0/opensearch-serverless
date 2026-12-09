@@ -18,6 +18,7 @@ members = [
     "crates/reader",
     "crates/writer",
     "crates/quorum-log",
+    "crates/state",
     "crates/janitor",
     "crates/replication",
     "crates/meta",
@@ -68,6 +69,7 @@ oss-query = { path = "crates/query" }
 oss-edge = { path = "crates/edge" }
 oss-testkit = { path = "crates/testkit" }
 oss-blob = { path = "crates/blob" }
+oss-state = { path = "crates/state" }
 oss-format = { path = "crates/format" }
 oss-replication = { path = "crates/replication" }
 oss-meta = { path = "crates/meta" }

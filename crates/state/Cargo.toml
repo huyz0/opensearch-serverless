@@ -1,0 +1,35 @@
+[package]
+name = "oss-state"
+description = "opensearch-serverless: the state role's replicated register store (a sans-IO Raft group, its simulation and checker)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# `sim`: the deterministic simulation and the linearizability checker,
+# for tests here and for the crates that host a group.
+sim = []
+
+[dependencies]
+oss-blob = { workspace = true }
+
+[dev-dependencies]
+oss-blob = { workspace = true, features = ["conformance"] }
+
+[[test]]
+name = "sim"
+required-features = ["sim"]
+
+[[test]]
+name = "lin"
+required-features = ["sim"]
+
+[[test]]
+name = "conformance"
+required-features = ["sim"]
+
+[lints]
+workspace = true

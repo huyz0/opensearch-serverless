@@ -70,6 +70,23 @@ fn from_random(random: u64) -> u64 {
     (1 << 32) | (random & ((1 << 62) - 1))
 }
 
+/// The next generation with the random draw supplied, so a replicated state
+/// machine can have its leader draw once and every replica apply the same
+/// value: `random` is used only when `generation` is
+/// [`ABSENT_GENERATION`], as the first generation of a new register.
+///
+/// # Errors
+///
+/// [`BlobError::Protocol`] for a generation that would leave the Java's
+/// signed 64-bit range.
+pub fn bump_generation(generation: u64, random: u64) -> BlobResult<u64> {
+    match generation {
+        ABSENT_GENERATION => Ok(from_random(random)),
+        g if g < i64::MAX as u64 => Ok(g.saturating_add(1)),
+        _ => Err(BlobError::Protocol("register generation out of range")),
+    }
+}
+
 /// The generation after `generation`, refusing one that would leave the
 /// Java's signed 64-bit range.
 pub(crate) fn next_generation(generation: u64) -> BlobResult<u64> {

@@ -34,6 +34,7 @@ LAYERS = {
     "oss-meta": 2,
     "oss-cluster": 2,
     "oss-quorum-log": 2,
+    "oss-state": 2,
     "oss-doc": 2,
     "oss-reader": 3,
     "oss-writer": 3,

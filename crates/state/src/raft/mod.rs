@@ -1,0 +1,367 @@
+//! One Raft group as a sans-IO state machine ([ADR 0902]).
+//!
+//! [`Raft::step`] takes one [`Input`] and returns the [`Action`]s the host
+//! must perform. The machine reads no clock, draws no random number the
+//! host did not seed, touches no disk and no socket: time is [`Input::Tick`],
+//! the network is [`Input::Recv`] and [`Action::Send`], and the disk is
+//! [`Action::Persist`] answered, in order, by [`Input::Synced`]. That is
+//! what lets the simulation own all of them.
+//!
+//! **Durability rule:** nothing that reveals state a restart could forget
+//! leaves before the persist that records it is synced: a vote, a reply to
+//! an append, a vote request. A leader counts its own log toward a commit
+//! only up to what is synced.
+//!
+//! [ADR 0902]: ../../../../docs/adr/0902-the-state-role-is-a-raft-group-of-registers.md
+
+mod append;
+mod election;
+mod reads;
+mod types;
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+pub use types::{Action, Bug, Config, Entry, HardState, Input, Msg, Persist, Role};
+
+use crate::command::{NodeId, Op, Query, Reply};
+use crate::kv::Kv;
+
+/// A read waiting for the leader to prove it still leads.
+#[derive(Debug)]
+struct Read {
+    ctx: u64,
+    index: u64,
+    req: u64,
+    query: Query,
+}
+
+/// One replica of a Raft group.
+#[derive(Debug)]
+pub struct Raft {
+    id: NodeId,
+    voters: Vec<NodeId>,
+    cfg: Config,
+    term: u64,
+    vote: Option<NodeId>,
+    role: Role,
+    leader: Option<NodeId>,
+    log: Vec<Entry>,
+    commit: u64,
+    applied: u64,
+    kv: Kv,
+    digest: u64,
+    // Durability: `stable` is the last index known synced; persists are
+    // numbered, `issued` is the latest and `synced` the latest answered.
+    stable: u64,
+    issued: u64,
+    synced: u64,
+    marks: VecDeque<(u64, u64)>,
+    gated: VecDeque<(u64, NodeId, Msg)>,
+    // Timers, in ticks.
+    elapsed: u32,
+    heartbeat: u32,
+    timeout: u32,
+    rng: u64,
+    // Campaign.
+    votes: BTreeMap<NodeId, bool>,
+    vote_seq: u64,
+    // Leader state.
+    next: BTreeMap<NodeId, u64>,
+    matched: BTreeMap<NodeId, u64>,
+    acked: BTreeMap<NodeId, u64>,
+    active: BTreeSet<NodeId>,
+    ctx: u64,
+    start: u64,
+    reads: Vec<Read>,
+    parked: Vec<(u64, Query)>,
+    waiting: BTreeMap<u64, (u64, usize)>,
+    uncommitted: usize,
+    out: Vec<Action>,
+}
+
+fn inc(x: u64) -> u64 {
+    x.saturating_add(1)
+}
+
+impl Raft {
+    /// A replica `id` among `voters` (which includes it), restarted from
+    /// what its disk held: `hard` and `log`. A first start passes defaults
+    /// and an empty log.
+    pub fn new(
+        id: NodeId,
+        mut voters: Vec<NodeId>,
+        cfg: Config,
+        hard: HardState,
+        log: Vec<Entry>,
+    ) -> Self {
+        voters.sort_unstable();
+        voters.dedup();
+        let stable = u64::try_from(log.len()).unwrap_or(u64::MAX);
+        let mut raft = Self {
+            id,
+            voters,
+            kv: Kv::new(cfg.max_bytes),
+            rng: cfg.seed ^ id.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x2545_f491_4f6c_dd1d,
+            cfg,
+            term: hard.term,
+            vote: hard.vote,
+            role: Role::Follower,
+            leader: None,
+            log,
+            commit: 0,
+            applied: 0,
+            digest: 0,
+            stable,
+            issued: 0,
+            synced: 0,
+            marks: VecDeque::new(),
+            gated: VecDeque::new(),
+            elapsed: 0,
+            heartbeat: 0,
+            timeout: 0,
+            votes: BTreeMap::new(),
+            vote_seq: 0,
+            next: BTreeMap::new(),
+            matched: BTreeMap::new(),
+            acked: BTreeMap::new(),
+            active: BTreeSet::new(),
+            ctx: 0,
+            start: 0,
+            reads: Vec::new(),
+            parked: Vec::new(),
+            waiting: BTreeMap::new(),
+            uncommitted: 0,
+            out: Vec::new(),
+        };
+        raft.reset_timer();
+        raft
+    }
+
+    /// Performs one input and returns what the host must do.
+    pub fn step(&mut self, input: Input) -> Vec<Action> {
+        match input {
+            Input::Tick => self.tick(),
+            Input::Recv { from, msg } => self.recv(from, msg),
+            Input::Propose { req, op } => self.propose(req, op),
+            Input::Read { req, query } => self.read(req, query),
+            Input::Synced { seq } => self.on_synced(seq),
+        }
+        std::mem::take(&mut self.out)
+    }
+
+    /// This replica's id.
+    pub fn id(&self) -> NodeId {
+        self.id
+    }
+
+    /// The current role.
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    /// The current term.
+    pub fn term(&self) -> u64 {
+        self.term
+    }
+
+    /// The leader this replica knows of in its term.
+    pub fn leader(&self) -> Option<NodeId> {
+        self.leader
+    }
+
+    /// The highest log index.
+    pub fn last_index(&self) -> u64 {
+        u64::try_from(self.log.len()).unwrap_or(u64::MAX)
+    }
+
+    /// The highest committed index known here.
+    pub fn commit_index(&self) -> u64 {
+        self.commit
+    }
+
+    /// The highest applied index.
+    pub fn applied_index(&self) -> u64 {
+        self.applied
+    }
+
+    /// A hash of every entry applied so far, in order: replicas at the
+    /// same applied index must agree on it.
+    pub fn digest(&self) -> u64 {
+        self.digest
+    }
+
+    /// The registers, as applied so far.
+    pub fn kv(&self) -> &Kv {
+        &self.kv
+    }
+
+    /// Bytes of operations the leader has proposed and not yet committed.
+    pub fn uncommitted_bytes(&self) -> usize {
+        self.uncommitted
+    }
+
+    /// The entry at `index`, if held.
+    pub fn entry(&self, index: u64) -> Option<&Entry> {
+        let at = usize::try_from(index.checked_sub(1)?).ok()?;
+        self.log.get(at)
+    }
+
+    fn quorum(&self) -> usize {
+        (self.voters.len() / 2).saturating_add(1)
+    }
+
+    fn peers(&self) -> Vec<NodeId> {
+        self.voters
+            .iter()
+            .copied()
+            .filter(|v| *v != self.id)
+            .collect()
+    }
+
+    fn term_at(&self, index: u64) -> Option<u64> {
+        if index == 0 {
+            return Some(0);
+        }
+        self.entry(index).map(|e| e.term)
+    }
+
+    fn last_term(&self) -> u64 {
+        self.log.last().map_or(0, |e| e.term)
+    }
+
+    fn rand(&mut self) -> u64 {
+        // xorshift64*, seeded per replica: deterministic for the host's seed.
+        let mut x = self.rng | 1;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn reset_timer(&mut self) {
+        let span = u64::from(self.cfg.election_ticks.max(1));
+        let jitter = self.rand().checked_rem(span).unwrap_or(0);
+        self.timeout = self
+            .cfg
+            .election_ticks
+            .saturating_add(u32::try_from(jitter).unwrap_or(0));
+        self.elapsed = 0;
+    }
+
+    fn respond(&mut self, req: u64, reply: Reply) {
+        self.out.push(Action::Respond { req, reply });
+    }
+
+    fn send(&mut self, to: NodeId, msg: Msg) {
+        self.out.push(Action::Send { to, msg });
+    }
+
+    /// Sends after everything persisted so far is synced.
+    fn send_gated(&mut self, to: NodeId, msg: Msg) {
+        if self.synced >= self.issued || self.cfg.bug(Bug::UngatedReplies) {
+            self.send(to, msg);
+        } else {
+            self.gated.push_back((self.issued, to, msg));
+        }
+    }
+
+    fn persist(&mut self, hard: bool, truncate_from: Option<u64>, append: Vec<Entry>) {
+        if let Some(from) = truncate_from {
+            let keep = from.saturating_sub(1);
+            self.stable = self.stable.min(keep);
+            for mark in &mut self.marks {
+                mark.1 = mark.1.min(keep);
+            }
+        }
+        self.issued = inc(self.issued);
+        self.marks.push_back((self.issued, self.last_index()));
+        let hard = hard.then_some(HardState {
+            term: self.term,
+            vote: self.vote,
+        });
+        self.out.push(Action::Persist(Persist {
+            seq: self.issued,
+            hard,
+            truncate_from,
+            append,
+        }));
+    }
+
+    fn persist_hard(&mut self) {
+        if self.cfg.bug(Bug::ForgetVote) && self.vote.is_some() {
+            return;
+        }
+        self.persist(true, None, Vec::new());
+    }
+
+    fn on_synced(&mut self, seq: u64) {
+        self.synced = self.synced.max(seq);
+        while let Some(&(s, last)) = self.marks.front() {
+            if s > self.synced {
+                break;
+            }
+            self.stable = self.stable.max(last.min(self.last_index()));
+            self.marks.pop_front();
+        }
+        while let Some(&(s, _, _)) = self.gated.front() {
+            if s > self.synced {
+                break;
+            }
+            if let Some((_, to, msg)) = self.gated.pop_front() {
+                self.send(to, msg);
+            }
+        }
+        match self.role {
+            Role::Leader => self.maybe_commit(),
+            Role::Candidate => self.maybe_win(),
+            _ => {}
+        }
+    }
+
+    /// Answers every request that waits on this node leading.
+    fn fail_waiting(&mut self) {
+        let waiting = std::mem::take(&mut self.waiting);
+        for (_, (req, _)) in waiting {
+            self.respond(req, Reply::Ambiguous);
+        }
+        self.uncommitted = 0;
+        let reads = std::mem::take(&mut self.reads);
+        for r in reads {
+            self.respond(r.req, Reply::NotLeader(None));
+        }
+        for (req, _) in std::mem::take(&mut self.parked) {
+            self.respond(req, Reply::NotLeader(None));
+        }
+    }
+
+    fn become_follower(&mut self, term: u64, leader: Option<NodeId>) {
+        if term > self.term {
+            self.term = term;
+            self.vote = None;
+            self.persist_hard();
+        }
+        if self.role == Role::Leader {
+            self.fail_waiting();
+        }
+        self.role = Role::Follower;
+        self.leader = leader;
+        self.votes.clear();
+        self.reset_timer();
+    }
+
+    fn append_op(&mut self, op: Op) -> u64 {
+        let index = inc(self.last_index());
+        let entry = Entry {
+            term: self.term,
+            index,
+            op,
+        };
+        self.log.push(entry.clone());
+        self.persist(false, None, vec![entry]);
+        index
+    }
+}
+
+#[cfg(test)]
+mod tests;

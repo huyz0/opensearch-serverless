@@ -83,6 +83,7 @@ graph TD
     oss-replication --> oss-format
     oss-rest --> chunkjson
     oss-rest --> oss-mem
+    oss-state --> oss-blob
     oss-testkit
     oss-transport --> oss-mem
     oss-types
