@@ -7,9 +7,7 @@ mod cluster_support;
 
 use cluster_support::{get, index, rig, sent};
 use oss_blob::S3Op;
-use oss_format::{
-    FileLocation, ManifestEntry, ShardRef, encode_manifest, encode_manifest_with_docs,
-};
+use oss_format::{FileLocation, ManifestEntry, ShardRef, encode_manifest};
 use oss_testkit::budget;
 
 fn publish(r: &cluster_support::Rig, name: &str, shard: u32, lengths: &[u64]) {
