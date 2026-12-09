@@ -38,3 +38,11 @@ The digest judged only one-dimensional numeric and date point ranges. The commit
 - **Cost:** no request. The register grows by up to 2 KiB (1,222 bytes for 20 keyword fields of 12-byte names and values, measured). Written always, as the numeric digest is; judging stays behind `serverless.search.prune.enabled`.
 - **Decision process:** two independent subagent reviews of the spec, briefed with the code and not the conclusion, both approved with changes (a keyword range lowers to `MultiTerm`, `exists` has two lowered forms, the prefix rule, no separate setting); all applied.
 - **Not here:** geo and text bounds. Text terms are analysed and a min and max say little; geo needs the two-dimensional BKD root bounds, a later slice.
+
+## Amendment (2026-12-09): geo_point boxes
+
+`field_bounds` also carries each `geo_point` field's box: the smallest and largest encoded latitude and longitude over every segment's BKD root bounds ([spec](../specs/prune-geo-bounds/SPEC.md)). A `geo_bounding_box` (a two-dimension point range, or two across the dateline) and a `geo_distance` (the engine's own filter box, `Rectangle::from_point_distance` encoded as its weight encodes it, in two longitude ranges) are excluded when they miss the box; polygon, shape, sorts and aggregations are not judged.
+
+- **Format:** a `geo` member of `field_bounds`, `"name":[lat_min,lat_max,lon_min,lon_max]`; the Java skips the whole key. At most 8 fields and 1,024 bytes, apart from the 2 KiB keyword and absent budget, which does not change.
+- **Cost:** no request. 512 bytes in the manifest for 8 fields of 12-byte names (measured); the boxes are read from segment metadata the open already parsed.
+- **Decision process:** two independent reviews of the spec, briefed with the code, both said proceed with changes (spoil the field across segments, the dateline longitude ranges of a distance, dereference before the downcast, a separate byte budget, a compact wire form); all applied.

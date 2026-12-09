@@ -56,6 +56,7 @@ pub mod pin_settings;
 pub mod pinned;
 pub mod prefetch;
 pub mod prune_judge;
+mod prune_judge_geo;
 mod query_cache_setting;
 pub mod rank_eval;
 pub mod response;
