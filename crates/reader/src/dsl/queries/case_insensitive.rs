@@ -103,6 +103,10 @@ pub fn build(
             Kind::Wildcard => Op::Wildcard,
             Kind::Regexp => Op::Regexp,
         };
+        if op == Op::Regexp {
+            // The length bound a plain regexp has.
+            crate::dsl::queries::build::regexp_clause(cx, field, value)?;
+        }
         return wildcard(field, op, value, true);
     }
     match kind {
