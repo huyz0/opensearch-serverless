@@ -1,5 +1,5 @@
 //! Tests of the replica (`#[cfg(test)]`): requests, crash durability,
-//! opening, group commit and segments, over the modelled `MemDisk`.
+//! opening, group commit, segments and forgetting, over the modelled `MemDisk`.
 
 use crate::decide::{ReadEnd, ReadRange};
 use crate::error::Refusal;
@@ -7,6 +7,7 @@ use crate::mem_disk::MemDisk;
 use crate::replica::{Append, QuorumReplica, Recover};
 
 mod crash;
+mod forget;
 mod group;
 mod open;
 mod requests;

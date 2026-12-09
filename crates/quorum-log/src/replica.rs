@@ -15,11 +15,13 @@ use crate::journal::{Journal, MAX_JOURNAL_BYTES, MAX_STAGED, SEGMENT_BYTES};
 use crate::replay;
 use crate::state::{Loc, State};
 
+mod forget;
 mod group;
 mod read;
 mod run;
 mod stats;
 
+pub use forget::HeldEpochs;
 pub use run::{MAX_RUN_BYTES, MAX_RUN_ENTRIES, Run, RunAnswer};
 pub use stats::Stats;
 

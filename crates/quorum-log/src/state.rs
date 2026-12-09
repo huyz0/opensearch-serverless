@@ -71,7 +71,27 @@ impl Epoch {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Writer {
     pub meta: WriterMeta,
+    /// What the writer's register no longer lists, as of the last forget.
+    pub forgot: Option<Forgot>,
     pub epochs: BTreeMap<u64, Epoch>,
+}
+
+/// Epochs a writer's register no longer lists: every epoch at or below
+/// `through` but those in `kept`. Such an epoch is never held again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Forgot {
+    /// The register floor the forget was decided at.
+    pub through: u64,
+    /// The epochs at or below `through` the register listed, ascending
+    /// (at most `MAX_LISTED`).
+    pub kept: Vec<u64>,
+}
+
+impl Forgot {
+    /// Whether `epoch` is one the register dropped.
+    pub(crate) fn dropped(&self, epoch: u64) -> bool {
+        epoch <= self.through && self.kept.binary_search(&epoch).is_err()
+    }
 }
 
 /// Live entries and bytes in one segment.
@@ -114,18 +134,45 @@ impl State {
     }
 
     /// Applies a snapshot's state for one writer: metadata replaces what
-    /// replay had; entries already placed are kept.
-    pub(crate) fn snapshot_writer(
-        &mut self,
-        name: &str,
-        meta: WriterMeta,
-        epochs: &[(u64, EpochMeta)],
-    ) {
-        self.writer_mut(name).meta = meta;
-        for &(epoch, m) in epochs {
+    /// replay had, and so does the epoch set (an epoch it does not list
+    /// was forgotten, and goes with the entries replay placed for it);
+    /// entries already placed for a listed epoch are kept.
+    pub(crate) fn snapshot_writer(&mut self, w: &crate::codec::WriterSnapshot<'_>) {
+        let name = w.name;
+        self.writer_mut(name).meta = w.meta;
+        // ALLOC: at most the writer's live epochs (MAX_EPOCHS when decided).
+        let gone: Vec<u64> = self.writers.get(name).map_or_else(Vec::new, |held| {
+            held.epochs
+                .keys()
+                .copied()
+                .filter(|e| !w.epochs.iter().any(|(listed, _)| listed == e))
+                .collect()
+        });
+        self.forget(name, w.forgot.clone(), &gone);
+        for &(epoch, m) in &w.epochs {
             let created = self.epoch_mut(name, epoch, m);
             created.meta = m;
             self.drop_below(name, epoch);
+        }
+    }
+
+    /// Drops `epochs` of a writer with every entry held in them, and sets
+    /// what its register no longer lists; the writer itself is kept, even
+    /// with no epoch left (its fencing state outlives its epochs).
+    pub(crate) fn forget(&mut self, name: &str, forgot: Option<Forgot>, epochs: &[u64]) {
+        let w = self.writer_mut(name);
+        if forgot.is_some() {
+            w.forgot = forgot;
+        }
+        for epoch in epochs {
+            let removed = self
+                .writers
+                .get_mut(name)
+                .and_then(|w| w.epochs.remove(epoch));
+            for loc in removed.into_iter().flat_map(|e| e.slots).flatten() {
+                self.unlive(loc);
+                self.entries = self.entries.saturating_sub(1);
+            }
         }
     }
 
@@ -220,15 +267,14 @@ impl State {
         let mut out: Vec<_> = self
             .writers
             .iter()
-            .map(|(name, w)| {
-                (
-                    &**name,
-                    w.meta,
-                    w.epochs.iter().map(|(&n, e)| (n, e.meta)).collect(),
-                )
+            .map(|(name, w)| crate::codec::WriterSnapshot {
+                name,
+                meta: w.meta,
+                forgot: w.forgot.clone(),
+                epochs: w.epochs.iter().map(|(&n, e)| (n, e.meta)).collect(),
             })
             .collect();
-        out.sort_by(|a, b| a.0.cmp(b.0));
+        out.sort_by(|a, b| a.name.cmp(b.name));
         out
     }
 
@@ -354,10 +400,11 @@ mod tests {
     #[test]
     fn replay_out_of_order_fills_slots_and_a_move_frees_the_old_segment() {
         let mut s = State::default();
-        s.snapshot_writer(
-            "w",
-            WriterMeta::default(),
-            &[(
+        s.snapshot_writer(&crate::codec::WriterSnapshot {
+            name: "w",
+            meta: WriterMeta::default(),
+            forgot: None,
+            epochs: vec![(
                 1,
                 EpochMeta {
                     start: 0,
@@ -366,7 +413,7 @@ mod tests {
                     trim: 0,
                 },
             )],
-        );
+        });
         s.hold("w", 1, 2, 0, None, 0, loc(8, 0));
         assert_eq!(s.first_hole(), Some(("w".into(), 1, 0)));
         s.hold("w", 1, 0, 0, None, 0, loc(7, 0));

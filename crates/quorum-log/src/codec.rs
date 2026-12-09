@@ -5,10 +5,20 @@
 //! Optional numbers (`lac`, floor, highest epoch) are stored plus one, so
 //! zero stands for none. Strings are a `u16` length and UTF-8 bytes.
 
-use crate::state::{EpochMeta, WriterMeta};
+use crate::state::{EpochMeta, Forgot, WriterMeta};
 
-/// One writer's state in a snapshot: name, fencing state, live epochs.
-pub(crate) type WriterSnapshot<'a> = (&'a str, WriterMeta, Vec<(u64, EpochMeta)>);
+/// One writer's state in a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WriterSnapshot<'a> {
+    /// The writer node.
+    pub name: &'a str,
+    /// Its fencing state.
+    pub meta: WriterMeta,
+    /// What its register no longer lists, as of the last forget.
+    pub forgot: Option<Forgot>,
+    /// Its live epochs.
+    pub epochs: Vec<(u64, EpochMeta)>,
+}
 
 /// Bytes before a frame's payload.
 pub(crate) const FRAME_HEAD: usize = 8;
@@ -31,6 +41,10 @@ const TAG_SNAPSHOT: u8 = 2;
 const TAG_EPOCH: u8 = 3;
 const TAG_ENTRY: u8 = 4;
 const TAG_RAISE: u8 = 5;
+const TAG_FORGET: u8 = 6;
+/// A snapshot whose writers carry what they forgot; tag 2 (written before
+/// forgetting existed) decodes with nothing forgotten.
+const TAG_SNAPSHOT_FORGOT: u8 = 7;
 
 /// One journal record, borrowed from a payload when decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +72,13 @@ pub(crate) enum Record<'a> {
         lac: Option<u64>,
         trim: u64,
     },
+    /// Epochs of a writer dropped (their entries with them) and its
+    /// fencing state set, so the dropped epochs are never re-created.
+    Forget {
+        writer: &'a str,
+        forgot: Forgot,
+        epochs: Vec<u64>,
+    },
 }
 
 /// Appends one frame holding `record`.
@@ -72,13 +93,26 @@ pub(crate) fn encode(out: &mut Vec<u8>, record: &Record<'_>) {
             put_u64(out, *seq);
         }
         Record::Snapshot(writers) => {
-            out.push(TAG_SNAPSHOT);
+            // Tag 2 while nothing is forgotten: a journal that never forgot
+            // still opens under a build from before forgetting.
+            let forgot = writers.iter().any(|w| w.forgot.is_some());
+            out.push(if forgot {
+                TAG_SNAPSHOT_FORGOT
+            } else {
+                TAG_SNAPSHOT
+            });
             put_u32(out, writers.len());
-            for (name, meta, epochs) in writers {
-                put_str(out, name);
-                put_writer(out, *meta);
-                put_u32(out, epochs.len());
-                for (epoch, e) in epochs {
+            for w in writers {
+                put_str(out, w.name);
+                put_writer(out, w.meta);
+                if forgot {
+                    put_opt(out, w.forgot.as_ref().map(|f| f.through));
+                    if let Some(f) = &w.forgot {
+                        put_epochs(out, &f.kept);
+                    }
+                }
+                put_u32(out, w.epochs.len());
+                for (epoch, e) in &w.epochs {
                     put_u64(out, *epoch);
                     put_u64(out, e.start);
                     put_u64(out, e.last);
@@ -121,6 +155,17 @@ pub(crate) fn encode(out: &mut Vec<u8>, record: &Record<'_>) {
             put_u64(out, *epoch);
             put_opt(out, *lac);
             put_u64(out, *trim);
+        }
+        Record::Forget {
+            writer,
+            forgot,
+            epochs,
+        } => {
+            out.push(TAG_FORGET);
+            put_str(out, writer);
+            put_u64(out, forgot.through);
+            put_epochs(out, &forgot.kept);
+            put_epochs(out, epochs);
         }
     }
     let payload = out
@@ -167,12 +212,24 @@ pub(crate) fn decode(payload: &[u8]) -> Option<Record<'_>> {
                 seq: r.u64()?,
             }
         }
-        TAG_SNAPSHOT => {
+        tag @ (TAG_SNAPSHOT | TAG_SNAPSHOT_FORGOT) => {
             let n = r.u32()?;
             let mut writers = Vec::new();
             for _ in 0..n {
                 let name = r.str()?;
                 let meta = r.writer()?;
+                let through = if tag == TAG_SNAPSHOT_FORGOT {
+                    r.opt()?
+                } else {
+                    None
+                };
+                let forgot = match through {
+                    Some(through) => Some(Forgot {
+                        through,
+                        kept: r.epochs()?,
+                    }),
+                    None => None,
+                };
                 let count = r.u32()?;
                 let mut epochs = Vec::new();
                 for _ in 0..count {
@@ -191,7 +248,12 @@ pub(crate) fn decode(payload: &[u8]) -> Option<Record<'_>> {
                         },
                     ));
                 }
-                writers.push((name, meta, epochs));
+                writers.push(WriterSnapshot {
+                    name,
+                    meta,
+                    forgot,
+                    epochs,
+                });
             }
             Record::Snapshot(writers)
         }
@@ -223,6 +285,16 @@ pub(crate) fn decode(payload: &[u8]) -> Option<Record<'_>> {
             lac: r.opt()?,
             trim: r.u64()?,
         },
+        TAG_FORGET => {
+            let writer = r.str()?;
+            let through = r.u64()?;
+            let kept = r.epochs()?;
+            Record::Forget {
+                writer,
+                forgot: Forgot { through, kept },
+                epochs: r.epochs()?,
+            }
+        }
         _ => return None,
     };
     r.0.is_empty().then_some(record)
@@ -244,6 +316,13 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
     let len = u16::try_from(s.len()).unwrap_or(u16::MAX);
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(s.as_bytes().get(..usize::from(len)).unwrap_or_default());
+}
+
+fn put_epochs(out: &mut Vec<u8>, epochs: &[u64]) {
+    put_u32(out, epochs.len());
+    for epoch in epochs {
+        put_u64(out, *epoch);
+    }
 }
 
 fn put_writer(out: &mut Vec<u8>, meta: WriterMeta) {
@@ -286,6 +365,16 @@ impl<'a> Reader<'a> {
         std::str::from_utf8(self.take(len)?).ok()
     }
 
+    /// A count and that many epochs; bounded by the frame's own length.
+    fn epochs(&mut self) -> Option<Vec<u64>> {
+        let n = self.u32()?;
+        let mut out = Vec::new();
+        for _ in 0..n {
+            out.push(self.u64()?);
+        }
+        Some(out)
+    }
+
     fn writer(&mut self) -> Option<WriterMeta> {
         Some(WriterMeta {
             highest: self.opt()?,
@@ -295,98 +384,4 @@ impl<'a> Reader<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn round_trip(record: &Record<'_>) {
-        let mut out = Vec::new();
-        encode(&mut out, record);
-        let head_bytes: [u8; FRAME_HEAD] = out[..FRAME_HEAD].try_into().unwrap();
-        let (len, crc) = head(&head_bytes);
-        let payload = &out[FRAME_HEAD..];
-        assert_eq!(len, payload.len());
-        assert_eq!(crc, crc32fast::hash(payload));
-        assert_eq!(decode(payload).as_ref(), Some(record));
-    }
-
-    #[test]
-    fn every_record_round_trips() {
-        let meta = WriterMeta {
-            highest: Some(3),
-            floor: None,
-        };
-        let epoch = EpochMeta {
-            start: 2,
-            last: 9,
-            lac: Some(7),
-            trim: 4,
-        };
-        round_trip(&Record::Header {
-            incarnation: [7; 16],
-            seq: 12,
-        });
-        round_trip(&Record::Snapshot(vec![
-            ("n1", meta, vec![(3, epoch)]),
-            ("n2", meta, vec![]),
-        ]));
-        round_trip(&Record::Epoch { writer: "n1", meta });
-        round_trip(&Record::Entry {
-            writer: "n1",
-            epoch: 3,
-            ordinal: 9,
-            start: 2,
-            lac: None,
-            trim: 0,
-            bytes: b"frame",
-        });
-        round_trip(&Record::Raise {
-            writer: "n1",
-            epoch: 3,
-            lac: Some(0),
-            trim: 1,
-        });
-    }
-
-    #[test]
-    fn the_entry_prefix_is_where_its_bytes_start() {
-        let mut out = Vec::new();
-        let entry = Record::Entry {
-            writer: "node-7",
-            epoch: 1,
-            ordinal: 2,
-            start: 0,
-            lac: Some(1),
-            trim: 1,
-            bytes: b"xyz",
-        };
-        encode(&mut out, &entry);
-        assert_eq!(&out[entry_prefix("node-7")..], b"xyz");
-    }
-
-    #[test]
-    fn a_payload_with_bytes_left_over_or_unknown_is_refused() {
-        let mut out = Vec::new();
-        encode(
-            &mut out,
-            &Record::Epoch {
-                writer: "n",
-                meta: WriterMeta::default(),
-            },
-        );
-        let mut payload = out[FRAME_HEAD..].to_vec();
-        payload.push(0);
-        assert_eq!(decode(&payload), None);
-        assert_eq!(decode(&[99]), None);
-        assert_eq!(decode(&[]), None);
-        let mut bad_magic = Vec::new();
-        encode(
-            &mut bad_magic,
-            &Record::Header {
-                incarnation: [0; 16],
-                seq: 0,
-            },
-        );
-        bad_magic[FRAME_HEAD + 1] ^= 1;
-        assert_eq!(decode(&bad_magic[FRAME_HEAD..]), None);
-    }
-}
+mod tests;

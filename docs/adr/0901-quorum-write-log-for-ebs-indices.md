@@ -107,6 +107,7 @@ Timeouts (membership, ack, seal) affect liveness only; no clock decides safety.
 - A CAS conflict, or an `Err` followed by a re-read, that shows a moved floor means `Fenced`: every caller in the window gets `Fenced`, and the change is never re-applied on top of the new value.
 - Windows wait while the CAS is in flight, bounded by the ack timeout, then fail as an unknown outcome (retried at the same entry, Q4).
 - Copying the tail first means an old fragment never stays at one copy; a sealed epoch with a replica lost later is re-replicated by the epoch's recovery (Q6) or, for a closed one, by the repair walk reading `[trim, L]` from a survivor.
+- As built (slice 4, [ebs-quorum-upkeep](../specs/ebs-quorum-upkeep/SPEC.md) U4): in-epoch replacement is not built. A failed peer ends the epoch at the next append it misses past the unknown cap, and the next open picks a new set; with old epochs collected (U1 to U3), ending an epoch is the ensemble change. A deliberate roll or in-epoch replacement with a closing mark comes with its own spec, after the model check covers an ensemble CAS racing a close. An epoch closed at one copy is not re-replicated yet.
 
 ### Q8. Durability per index: stock `index.translog.durability`, faithful to stock
 
@@ -114,10 +115,13 @@ Timeouts (membership, ack, seal) affect liveness only; no clock decides safety.
 - Here, on an `ebs` index: `request` (default) = acked after quorum and fsync. `async` = the record rides the **same** quorum log, and the caller returns after the local append without waiting for quorum or fsync; replication and fsync continue in the background, the loss bounded by `index.translog.sync_interval` (stock, default 5 s). A later `request` entry reaching quorum also makes earlier `async` entries durable (contiguous prefix).
 - No third log; the key is dynamic in stock and switching it live is safe, because one shard's records stay in one log.
 - Hybrid indices keep today's behaviour whatever the value. The difference from stock (no replica shards; the loss window spans the writer's volume and AZ) goes in docs/compatibility.md. Templates copied from stock clusters may set `async` on new `ebs` indices; the docs say so.
+- As built (slice 4, U5): deferred. An `ebs` write with `async` is acked after quorum and fsync, as `request` is (the key is validated and stored, not acted on): never less durable than stock, only slower. A faithful `async` (ack after the own journal write and one peer's receipt, neither fsync awaited) needs a replica "received" answer, a contract change taken with Q5's multi-run contract after the `async` measurement. Acking after the own copy alone is rejected: a process crash or AZ loss would lose writes stock keeps.
 
 ### Garbage collection of sealed logs
 
 The register decides: once every shard that named a dead node's epoch is replayed and published past `L`, the successor that sees it CASes the epoch out of the register, and each replica deletes that (writer, epoch) from its journal at its next compaction, by reading the register's live epochs for writers it holds (one GET a writer at compaction, not per write). A replica's local directory listing is free.
+
+As built (slice 4, U1 to U3): the register still decides, but a replica never reads it at compaction (compaction runs in the group-commit leader under the replica lock, and dropping only at compaction would wait on itself). A node upkeep thread reads the register of each writer whose epochs at the replica may be stale (more than one held, or the one held sealed), at most once a minute a writer, backing off to an hour, and tells the replica to forget every held epoch at or below the register's floor that it no longer lists: one journal record, the entries dropped, and an epoch at or below the forgotten one that is not held refused `Fenced` from then on. Segment snapshots are authoritative for each writer's epoch set, so a forget whose segment was compacted away is not undone by older segments. A live writer forgets its own published closed epochs in its next open; dead nodes' epochs, and a live node's epochs it cannot settle itself, are forgotten by a coverage pass built on the dead-log janitor's seams.
 
 ## Measurements required before any default
 
@@ -139,7 +143,7 @@ The register decides: once every shard that named a dead node's epoch is replaye
 
 - An `ebs` index's write pays one cross-AZ round trip and 2x its bytes in cross-AZ transfer; it saves its S3 PUTs.
 - Hybrid-only nodes are unchanged: no second log, no lane, no register.
-- Seal and recovery are consensus-adjacent and need a model check or deterministic simulation before `ebs` is accepted. It covers at least: a zombie writer, including one restarting in place; two successors at once; a successor crashing mid-recovery; an ensemble CAS racing a bump; a wiped replica answering a seal; a deposed writer appending during a seal; a torn tail; trim racing recovery.
+- Seal and recovery are consensus-adjacent and need a model check or deterministic simulation before `ebs` is accepted. It covers at least: a zombie writer, including one restarting in place; two successors at once; a successor crashing mid-recovery; an ensemble CAS racing a bump; a wiped replica answering a seal; a deposed writer appending during a seal; a torn tail; trim racing recovery; a forget racing a close and a take (slice 4).
 
 ## Review
 

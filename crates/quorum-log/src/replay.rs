@@ -217,8 +217,8 @@ fn replay_segment(
             }
             _ if !headed => break,
             Record::Snapshot(writers) => {
-                for (name, meta, epochs) in writers {
-                    state.snapshot_writer(name, meta, &epochs);
+                for w in &writers {
+                    state.snapshot_writer(w);
                 }
             }
             Record::Epoch { writer, meta } => state.set_writer(writer, meta),
@@ -246,6 +246,11 @@ fn replay_segment(
                 lac,
                 trim,
             } => state.raise(writer, epoch, lac, trim),
+            Record::Forget {
+                writer,
+                forgot,
+                epochs,
+            } => state.forget(writer, Some(forgot), &epochs),
         }
         records = records.saturating_add(1);
         at = next;

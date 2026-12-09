@@ -7,7 +7,8 @@ use std::io;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     /// The epoch is below the writer's highest epoch seen, or at or below
-    /// its seal floor.
+    /// its seal floor, or one the writer's register dropped (forgotten:
+    /// then `floor` and `highest` need not explain it).
     Fenced {
         /// The writer's seal floor.
         floor: Option<u64>,

@@ -4,7 +4,7 @@
 
 use crate::codec::{MAX_FRAME, MAX_WRITER_NAME};
 use crate::error::Refusal;
-use crate::state::{Loc, State, WriterMeta};
+use crate::state::{Forgot, Loc, State, WriterMeta};
 
 /// Writers a replica takes appends from.
 pub const MAX_WRITERS: usize = 1024;
@@ -13,6 +13,8 @@ pub const MAX_WRITERS: usize = 1024;
 pub const SEAL_ROOM: usize = 1024;
 /// Live epochs a writer may have at this replica.
 pub const MAX_EPOCHS: usize = 64;
+/// Epochs a forget may name as still listed: the register's own bound.
+pub const MAX_LISTED: usize = 64;
 /// Live entries a replica indexes, across every writer.
 pub const MAX_ENTRIES: usize = 1 << 20;
 /// The most bytes one read returns, each entry counted with
@@ -30,7 +32,9 @@ pub const MAX_NUMBER: u64 = i64::MAX as u64;
 
 // A snapshot of every writer fits one journal record.
 const _: () = assert!(
-    (MAX_WRITERS + SEAL_ROOM) * (2 + MAX_WRITER_NAME + 16 + 4 + MAX_EPOCHS * 40) + 5
+    (MAX_WRITERS + SEAL_ROOM)
+        * (2 + MAX_WRITER_NAME + 24 + 4 + MAX_LISTED * 8 + 4 + MAX_EPOCHS * 40)
+        + 5
         <= crate::codec::MAX_RECORD
 );
 
@@ -99,12 +103,14 @@ fn entry_bound(state: &State) -> usize {
     }
 }
 
-/// Writers that have appended (seal-only writers do not count).
+/// Writers that have appended (seal-only writers do not count): those
+/// holding epochs, and those whose epochs were forgotten, whose fencing
+/// state is kept for good.
 fn appenders(state: &State) -> usize {
     state
         .writers
         .values()
-        .filter(|w| !w.epochs.is_empty())
+        .filter(|w| !w.epochs.is_empty() || w.forgot.is_some())
         .count()
 }
 
@@ -140,6 +146,15 @@ pub(crate) fn put(state: &State, r: &PutReq<'_>) -> Result<PutPlan, Refusal> {
     }
     let w = state.writer(r.writer);
     let meta = w.map(|w| w.meta).unwrap_or_default();
+    // An epoch the writer's register dropped is never held again.
+    if w.is_some_and(|w| {
+        !w.epochs.contains_key(&r.epoch) && w.forgot.as_ref().is_some_and(|f| f.dropped(r.epoch))
+    }) {
+        return Err(Refusal::Fenced {
+            floor: meta.floor,
+            highest: meta.highest,
+        });
+    }
     if r.recover {
         if !sealed(meta, r.epoch) {
             return Err(Refusal::NotSealed);
@@ -151,7 +166,9 @@ pub(crate) fn put(state: &State, r: &PutReq<'_>) -> Result<PutPlan, Refusal> {
                 highest: meta.highest,
             });
         }
-        if w.is_none_or(|w| w.epochs.is_empty()) && appenders(state) >= MAX_WRITERS {
+        if w.is_none_or(|w| w.epochs.is_empty() && w.forgot.is_none())
+            && appenders(state) >= MAX_WRITERS
+        {
             return Err(Refusal::Full);
         }
     }
@@ -231,6 +248,68 @@ pub(crate) fn seal(state: &State, writer: &str, epoch: u64) -> Result<SealPlan, 
         start: e.map(|e| e.meta.start),
         trim: e.map_or(0, |e| e.meta.trim),
     })
+}
+
+/// A forget, as decided: the epochs to drop and what the writer's
+/// register no longer lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ForgetPlan {
+    pub epochs: Vec<u64>,
+    pub forgot: Forgot,
+}
+
+/// Decides a forget from a register read: `floor` is the register's
+/// floor (the highest epoch number ever opened) and `listed` the epochs
+/// it lists. Every held epoch at or below the floor that is not listed is
+/// dropped, and every other one at or below it is refused from then on.
+/// `None` for a writer unknown here, when nothing would change, or when
+/// the read is older than the last forget's (its floor is lower).
+pub(crate) fn forget(
+    state: &State,
+    writer: &str,
+    floor: u64,
+    listed: &[u64],
+) -> Result<Option<ForgetPlan>, Refusal> {
+    if !valid_name(writer) || floor > MAX_NUMBER || listed.len() > MAX_LISTED {
+        return Err(Refusal::Invalid);
+    }
+    let Some(w) = state.writer(writer) else {
+        return Ok(None);
+    };
+    let old = w.forgot.as_ref();
+    if old.is_some_and(|f| floor < f.through) {
+        return Ok(None);
+    }
+    // A seal-only writer becomes one whose fencing state is kept for
+    // good: only within the appenders' bound.
+    if old.is_none() && w.epochs.is_empty() && appenders(state) >= MAX_WRITERS {
+        return Ok(None);
+    }
+    // ALLOC: at most MAX_LISTED epochs. An epoch dropped stays dropped:
+    // a stale read at the same floor never lists it back.
+    let mut kept: Vec<u64> = listed
+        .iter()
+        .copied()
+        .filter(|&e| e <= floor)
+        .filter(|e| old.is_none_or(|o| *e > o.through || o.kept.binary_search(e).is_ok()))
+        .collect();
+    kept.sort_unstable();
+    kept.dedup();
+    let forgot = Forgot {
+        through: floor,
+        kept,
+    };
+    // ALLOC: at most the writer's live epochs, MAX_EPOCHS.
+    let epochs: Vec<u64> = w
+        .epochs
+        .keys()
+        .copied()
+        .filter(|&e| forgot.dropped(e))
+        .collect();
+    if epochs.is_empty() && old == Some(&forgot) {
+        return Ok(None);
+    }
+    Ok(Some(ForgetPlan { epochs, forgot }))
 }
 
 /// A read's range.
