@@ -60,6 +60,43 @@ CURATED = sorted(p.relative_to(DOCS).as_posix() for p in (DOCS / "site").rglob("
 for _c in CURATED:
     PAGES[f"docs/{_c}"] = _c
 
+# One flat light theme and one neutral dark theme replace mdBook's tinted defaults (navy, ayu,
+# rust, coal all share a blue or brown wash). The dark one also answers navy, ayu and coal, so
+# a reader whose browser or earlier choice picked one of them gets it.
+THEME_CSS = """\
+:root { --content-max-width: 820px; }
+html { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+code, pre, .hljs { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.light, .rust {
+  --bg: #ffffff; --fg: #1f2328; --sidebar-bg: #f6f8fa; --sidebar-fg: #1f2328;
+  --sidebar-non-existant: #8c959f; --sidebar-active: #0969da; --sidebar-spacer: #d0d7de;
+  --scrollbar: #d0d7de; --icons: #656d76; --icons-hover: #1f2328; --links: #0969da;
+  --inline-code-color: #1f2328; --theme-popup-bg: #ffffff; --theme-popup-border: #d0d7de;
+  --theme-hover: #f6f8fa; --quote-bg: #f6f8fa; --quote-border: #d0d7de;
+  --table-border-color: #d0d7de; --table-header-bg: #f6f8fa; --table-alternate-bg: #ffffff;
+  --searchbar-border-color: #d0d7de; --searchbar-bg: #ffffff; --searchbar-fg: #1f2328;
+  --searchbar-shadow-color: #d0d7de; --searchresults-header-fg: #656d76;
+  --searchresults-border-color: #d0d7de; --searchresults-li-bg: #f6f8fa; --search-mark-bg: #fff8c5;
+}
+.coal, .navy, .ayu {
+  --bg: #0d1117; --fg: #e6edf3; --sidebar-bg: #010409; --sidebar-fg: #c9d1d9;
+  --sidebar-non-existant: #6e7681; --sidebar-active: #58a6ff; --sidebar-spacer: #21262d;
+  --scrollbar: #30363d; --icons: #8b949e; --icons-hover: #e6edf3; --links: #58a6ff;
+  --inline-code-color: #e6edf3; --theme-popup-bg: #161b22; --theme-popup-border: #30363d;
+  --theme-hover: #21262d; --quote-bg: #161b22; --quote-border: #30363d;
+  --table-border-color: #30363d; --table-header-bg: #161b22; --table-alternate-bg: #0d1117;
+  --searchbar-border-color: #30363d; --searchbar-bg: #0d1117; --searchbar-fg: #e6edf3;
+  --searchbar-shadow-color: #010409; --searchresults-header-fg: #8b949e;
+  --searchresults-border-color: #30363d; --searchresults-li-bg: #161b22; --search-mark-bg: #9e6a03;
+}
+.content a { text-decoration: none; }
+.content a:hover { text-decoration: underline; }
+.content :not(pre) > code { background: rgba(110, 118, 129, .15); border-radius: 4px; padding: .1em .35em; }
+.content pre { border: 1px solid var(--table-border-color); border-radius: 6px; }
+.content table td, .content table th { border-color: var(--table-border-color); }
+h1, h2, h3 { font-weight: 600; }
+"""
+
 
 def read(p):
     return Path(p).read_text(encoding="utf-8")
@@ -448,6 +485,8 @@ def plugin_page(specs, found):
 
 def summary():
     s = ["# Summary", "", "[Overview](site/overview.md)", "",
+         "# Get started", "",
+         "- [Quickstart](site/quickstart.md)", "- [Writes, visibility and durability](site/concepts.md)", "- [FAQ](site/faq.md)", "",
          "# Design", "",
          "- [From requirements to design](site/design/requirements.md)",
          "- [Cost and durability](site/design/cost-and-durability.md)",
@@ -535,11 +574,12 @@ def build(out):
         raise SystemExit("gen-docs-site: pages the sidebar does not list (a link to one would break): " + ", ".join(unlisted))
     check_links(out_src)
     check_java(out_src)
+    write(out / "theme-custom.css", THEME_CSS)
     write(out / "book.toml",
           '[book]\ntitle = "opensearch-serverless"\n'
           'description = "A Rust serverless OpenSearch over object storage"\n'
           'language = "en"\nsrc = "src"\n\n'
-          f'[output.html]\ngit-repository-url = "{REPO}"\ndefault-theme = "light"\n'
+          f'[output.html]\ngit-repository-url = "{REPO}"\ndefault-theme = "light"\npreferred-dark-theme = "coal"\nadditional-css = ["theme-custom.css"]\n'
           'additional-js = ["mermaid.min.js", "mermaid-init.js"]\n\n'
           "[output.html.fold]\nenable = true\nlevel = 1\n\n"
           "[output.html.search]\nlimit-results = 20\nheading-split-level = 1\n\n"

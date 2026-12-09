@@ -2,7 +2,7 @@
 
 ## Serves
 
-[search-shard-pruning](../search-shard-pruning/SPEC.md) (ADR 0109). That digest rules a cold shard out only for a range on a one-dimensional numeric or date point field. A time-range alias search is covered; the same search filtered by a keyword (`term` on `region`, `status`, a tenant id), or by `exists` on a field only some schemas have, is not, so every such shard still costs its cold open (up to 3 GETs, one descriptor shared per index). This adds two facts to the commit manifest that a judged query can use. WarpSearch-style min/max skipping, brought to the shard level where it saves requests.
+[search-shard-pruning](../search-shard-pruning/SPEC.md) (ADR 0109). That digest rules a cold shard out only for a range on a one-dimensional numeric or date point field. A time-range alias search is covered; the same search filtered by a keyword (`term` on `region`, `status`, a tenant id), or by `exists` on a field only some schemas have, is not, so every such shard still costs its cold open (up to 3 GETs, one descriptor shared per index). This adds two facts to the commit manifest that a judged query can use. Min/max skipping, brought to the shard level where it saves requests.
 
 ## Change
 
