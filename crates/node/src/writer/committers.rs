@@ -15,14 +15,14 @@ use super::WriterRole;
 use super::slot::ShardSlot;
 
 /// Why an `ebs` shard does not open on a node without the quorum log.
-pub(super) const NO_QUORUM_LOG: &str = "is in the ebs storage mode and this node writes no quorum write log (serverless.wal.node_log.quorum.enabled)";
+pub(super) const NO_QUORUM_LOG: &str = "logs to the quorum write log (the ebs storage mode or index.serverless.write_log quorum) and this node writes none (serverless.wal.node_log.quorum.enabled)";
 
 /// Why an `ebs` shard of which this process logged entries it has not
 /// published does not open again here.
-pub(super) const NO_EBS_TAKEOVER: &str = "is in the ebs storage mode and this node's quorum write log holds entries of it not yet published: replaying this process's own live log is not built yet";
+pub(super) const NO_EBS_TAKEOVER: &str = "logs to the quorum write log and this node's quorum write log holds entries of it not yet published: replaying this process's own live log is not built yet";
 
 /// Why an `ebs` unit does not split.
-pub(super) const NO_EBS_SPLIT: &str = "is in the ebs storage mode: its units do not split yet";
+pub(super) const NO_EBS_SPLIT: &str = "logs to the quorum write log: its units do not split yet";
 
 /// The node's committers.
 pub(super) struct Committers {
@@ -166,7 +166,7 @@ impl WriterRole {
         shard: u32,
         settings: &[u8],
     ) -> Result<Option<IndexInfo>, String> {
-        let ebs = index.ebs || crate::descriptor_routes::storage_off_hybrid(settings);
+        let ebs = index.ebs || crate::write_log::storage_quorum_logged(settings);
         if let Some(why) = self.refuse_open(ebs) {
             // ALLOC: error path; one message.
             return Err(format!("[{}][{shard}] {why}", index.name));

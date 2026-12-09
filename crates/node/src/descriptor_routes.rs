@@ -97,7 +97,7 @@ fn min_copies(settings: &[(String, Json)]) -> Option<usize> {
 }
 
 /// The value of `key`, flat or nested, when present.
-fn value_of<'a>(settings: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
+pub(crate) fn value_of<'a>(settings: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
     settings
         .iter()
         .find(|(k, _)| k == key)
@@ -108,7 +108,7 @@ fn value_of<'a>(settings: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
 /// Whether the settings name a storage mode other than `hybrid`: any value
 /// present that is not the text `hybrid` counts, so an unreadable mode
 /// never relaxes what the index needs (docs/specs/ebs-opt-in).
-fn off_hybrid(settings: &[(String, Json)]) -> bool {
+pub(crate) fn off_hybrid(settings: &[(String, Json)]) -> bool {
     value_of(settings, crate::copies_setting::STORAGE_MODE.key())
         .is_some_and(|v| !matches!(v, Json::Str(text) if text.trim() == "hybrid"))
 }
@@ -356,8 +356,9 @@ fn descriptor_info(
         split_max_bytes: split_max_bytes(&settings),
         min_copies: min_copies(&settings),
         copy_gate: copy_gate(&settings),
-        // Unparseable settings count as off hybrid too, as the opener reads them.
-        ebs: storage_off_hybrid(record.settings),
+        // Unparseable settings count as quorum-logged too, as the opener
+        // reads them.
+        ebs: crate::write_log::storage_quorum_logged(record.settings),
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
     };
@@ -440,6 +441,10 @@ impl crate::search::LayoutSource for DescriptorRoutes {
         Routes::index(self, index).map(|info| info.layout)
     }
 }
+
+#[cfg(test)]
+#[path = "descriptor_routes_write_log_tests.rs"]
+mod write_log_tests;
 
 #[cfg(test)]
 mod tests {

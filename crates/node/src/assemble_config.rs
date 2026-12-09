@@ -30,6 +30,10 @@ pub struct Config {
     pub index_templates: bool,
     /// Whether ingest pipelines are served and run by the writes that name them.
     pub ingest_pipelines: bool,
+    /// Whether the fleet writes the quorum write log
+    /// (`serverless.wal.node_log.quorum.enabled`): a create may then name
+    /// `index.serverless.write_log: quorum`.
+    pub quorum_writes: bool,
     /// The most distinct ip2geo buckets one write request reads; the rest of its addresses are skipped.
     pub geo_max_buckets: usize,
     /// The plugin switches a running node follows.
@@ -205,6 +209,7 @@ impl Config {
             pit_buffer_bytes: MAX_POINT_IN_TIME_BYTES,
             index_templates: false,
             ingest_pipelines: false,
+            quorum_writes: false,
             geo_max_buckets: 64,
             live: {
                 let live = crate::plugin_gates::PluginGates::default();

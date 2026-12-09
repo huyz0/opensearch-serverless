@@ -973,3 +973,5 @@ src/boot/copy_confirm/quorum_log.rs	new		boot wiring of the quorum log replica: 
 tests/ebs_quorum_log_boot.rs	new		booted quorum log replica over signed transport calls
 src/quorum_replica/upkeep.rs	new		the replica's upkeep thread: stale writers' registers read and their dropped epochs forgotten; no Java counterpart
 src/quorum_replica/upkeep/tests.rs	new		quorum log replica upkeep tests
+src/write_log.rs	new		which log an index acknowledges writes on (s3 or quorum), read from its descriptor settings
+src/descriptor_routes_write_log_tests.rs	new		tests of the write-log routing of descriptor_routes

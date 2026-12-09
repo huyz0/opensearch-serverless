@@ -317,6 +317,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         address_bytes(&config.node_id),
     );
     config::apply::apply(config, &mut node_config);
+    node_config.quorum_writes = config.quorum_log.is_some_and(|q| q.writes);
     // The secret the front and the server share when client certificates are verified.
     let edge_secret = config
         .edge
