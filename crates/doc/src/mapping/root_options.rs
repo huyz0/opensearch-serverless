@@ -64,22 +64,22 @@ pub(super) fn routing(value: &Json) -> Result<bool, MappingError> {
 /// `context_aware_grouping`: `{"fields": [<one mapped field>]}`, the field
 /// segments are grouped by (`ContextAwareGroupingFieldMapper`). `root` is
 /// the root mapping's members, whose `properties` the field must come from.
-/// A `script` is not served yet.
-pub(super) fn grouping(node: &Json, root: &[(String, Json)]) -> Result<String, MappingError> {
+/// A `script` is read as its Painless source; the node checks it compiles.
+pub(super) fn grouping(
+    node: &Json,
+    root: &[(String, Json)],
+) -> Result<(String, Option<String>), MappingError> {
     let Json::Obj(members) = node else {
         return Err(MappingError::mapper_parsing(
             "[context_aware_grouping] must be an object",
         ));
     };
     let mut fields: Option<&Json> = None;
+    let mut script: Option<String> = None;
     for (k, v) in members {
         match k.as_str() {
             "fields" => fields = Some(v),
-            "script" => {
-                return Err(MappingError::unsupported(
-                    "[script] on [context_aware_grouping]",
-                ));
-            }
+            "script" => script = Some(script_source(v)?),
             other => {
                 // ALLOC: error path only.
                 return Err(MappingError::mapper_parsing(&format!(
@@ -131,20 +131,60 @@ pub(super) fn grouping(node: &Json, root: &[(String, Json)]) -> Result<String, M
         )));
     }
     // ALLOC: one name, for the mapping's lifetime.
-    Ok((*name).to_owned())
+    Ok(((*name).to_owned(), script))
+}
+
+/// The Painless source of a grouping `script`: an inline script object with
+/// `source` (and `lang` painless, or none); a bare string is the source.
+fn script_source(node: &Json) -> Result<String, MappingError> {
+    // ALLOC: one script source, for the mapping's lifetime.
+    let Json::Obj(members) = node else {
+        return match node {
+            Json::Str(s) => Ok(s.clone()),
+            _ => Err(MappingError::mapper_parsing(
+                "[script] on [context_aware_grouping] must be an object",
+            )),
+        };
+    };
+    let mut source = None;
+    for (k, v) in members {
+        match (k.as_str(), v) {
+            ("source" | "inline", Json::Str(s)) => source = Some(s.clone()),
+            ("lang", Json::Str(l)) if l == "painless" => {}
+            ("lang", _) => {
+                return Err(MappingError::illegal_argument(
+                    "context_aware_grouping only supports painless script",
+                ));
+            }
+            ("params", Json::Obj(p)) if p.is_empty() => {}
+            // ALLOC: error path only.
+            (other, _) => {
+                return Err(MappingError::mapper_parsing(&format!(
+                    "unknown parameter [{other}] on [script] of [context_aware_grouping]"
+                )));
+            }
+        }
+    }
+    source.ok_or_else(|| {
+        MappingError::mapper_parsing("[source] in the script of context_aware_grouping is required")
+    })
 }
 
 /// The grouping a merge of `update` into `current` keeps: an update may
 /// set it once and may not change it.
 pub(super) fn merge_grouping(
-    current: &Option<String>,
-    update: &Option<String>,
-) -> Result<Option<String>, MappingError> {
+    current: &Option<Grouping>,
+    update: &Option<Grouping>,
+) -> Result<Option<Grouping>, MappingError> {
     match (current, update) {
         (current, None) => Ok(current.clone()),
         (None, next) => Ok(next.clone()),
         (Some(a), Some(b)) if a == b => Ok(Some(a.clone())),
+        (Some(a), Some(b)) if a.field == b.field => Err(MappingError::illegal_argument(
+            "Mapper for [context_aware_grouping] conflicts with existing mapper:\n\tCannot update parameter [script]",
+        )),
         (Some(a), Some(b)) => {
+            let (a, b) = (&a.field, &b.field);
             // ALLOC: error path only.
             Err(MappingError::illegal_argument(&format!(
                 "Mapper for [context_aware_grouping] conflicts with existing mapper:\n\tCannot update parameter [fields] from [[{a}]] to [[{b}]]"
@@ -154,7 +194,7 @@ pub(super) fn merge_grouping(
 }
 
 /// Writes `"context_aware_grouping":{"fields":[...]}` as a root member.
-pub(super) fn write_grouping(grouping: Option<&str>, out: &mut String, first: &mut bool) {
+pub(super) fn write_grouping(grouping: Option<&Grouping>, out: &mut String, first: &mut bool) {
     let Some(g) = grouping else {
         return;
     };
@@ -163,14 +203,20 @@ pub(super) fn write_grouping(grouping: Option<&str>, out: &mut String, first: &m
     }
     *first = false;
     out.push_str("\"context_aware_grouping\":{\"fields\":[");
-    out.push_str(&Json::Str(g.to_owned()).to_json());
-    out.push_str("]}");
+    out.push_str(&Json::Str(g.field.clone()).to_json());
+    out.push(']');
+    if let Some(script) = &g.script {
+        out.push_str(",\"script\":{\"source\":");
+        out.push_str(&Json::Str(script.clone()).to_json());
+        out.push_str(",\"lang\":\"painless\"}");
+    }
+    out.push('}');
 }
 
 /// Removes the root's `context_aware_grouping` from `members` and reads it.
 pub(super) fn take_grouping(
     members: &mut Vec<(String, Json)>,
-) -> Result<Option<String>, MappingError> {
+) -> Result<Option<Grouping>, MappingError> {
     let Some(at) = members
         .iter()
         .position(|(k, _)| k == "context_aware_grouping")
@@ -178,12 +224,25 @@ pub(super) fn take_grouping(
         return Ok(None);
     };
     let (_, node) = members.remove(at);
-    grouping(&node, members).map(Some)
+    grouping(&node, members).map(|(field, script)| Some(Grouping { field, script }))
 }
 
 impl Mapping {
     /// The field `context_aware_grouping` groups segments by, when set.
     pub fn context_aware_grouping(&self) -> Option<&str> {
-        self.grouping.as_deref()
+        self.grouping.as_ref().map(|g| g.field.as_str())
     }
+
+    /// The Painless source `context_aware_grouping` names the bucket with,
+    /// when it has a script.
+    pub fn context_aware_grouping_script(&self) -> Option<&str> {
+        self.grouping.as_ref()?.script.as_deref()
+    }
+}
+
+/// A root `context_aware_grouping`: its field and optional script source.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Grouping {
+    field: String,
+    script: Option<String>,
 }

@@ -58,13 +58,52 @@ fn a_grouping_is_refused_as_stock_refuses_it() {
     );
 }
 
+fn scripted(script: &str) -> String {
+    format!(r#"{{{FIELDS},"context_aware_grouping":{{"fields":["tenant"],"script":{script}}}}}"#)
+}
+
 #[test]
-fn a_grouping_script_is_not_served_yet() {
-    let err = parse(&format!(
-        r#"{{{FIELDS},"context_aware_grouping":{{"fields":["tenant"],"script":{{"source":"1","lang":"painless"}}}}}}"#
+fn a_grouping_script_is_kept_and_written_back() {
+    let m = parse(&scripted(
+        r#"{"source":"ctx.tenant + \"-x\"","lang":"painless"}"#,
     ))
-    .unwrap_err();
-    assert!(err.contains("context_aware_grouping"), "{err}");
+    .expect("accepted");
+    assert_eq!(
+        m.context_aware_grouping_script(),
+        Some("ctx.tenant + \"-x\"")
+    );
+    let again = parse(&m.to_json()).expect("round trip");
+    assert_eq!(
+        again.context_aware_grouping_script(),
+        m.context_aware_grouping_script()
+    );
+    assert_eq!(
+        parse(&scripted(r#"{"source":"1"}"#))
+            .unwrap()
+            .context_aware_grouping_script(),
+        Some("1")
+    );
+}
+
+#[test]
+fn a_grouping_script_in_another_language_or_without_source_is_refused() {
+    let err = parse(&scripted(r#"{"source":"1","lang":"mustache"}"#)).unwrap_err();
+    assert!(
+        err.contains("context_aware_grouping only supports painless script"),
+        "{err}"
+    );
+    assert!(parse(&scripted(r#"{"lang":"painless"}"#)).is_err());
+    assert!(parse(&scripted(r#"{"source":"1","bogus":1}"#)).is_err());
+    assert!(parse(&scripted("7")).is_err());
+}
+
+#[test]
+fn a_grouping_script_cannot_change_on_a_mapping_update() {
+    let a = parse(&scripted(r#"{"source":"ctx.tenant"}"#)).unwrap();
+    let b = parse(&scripted(r#"{"source":"ctx.tenant + 1"}"#)).unwrap();
+    let err = a.merge(&b).unwrap_err().to_string();
+    assert!(err.contains("Cannot update parameter [script]"), "{err}");
+    assert!(a.merge(&a).is_ok());
 }
 
 #[test]

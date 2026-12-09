@@ -89,10 +89,16 @@ impl ShardSlot {
             let (w, derived) =
                 oss_writer::index::knn::open_writer_with_format(dir, &mapping, format)?;
             let grouping = mapping.context_aware_grouping().map(str::to_owned);
+            let script = mapping.context_aware_grouping_script().map(str::to_owned);
             Shard::new(dir, w, mapping, term, Box::new(clock)).map(|s| {
                 let mut s = s.with_derived_source(derived).with_gc_deletes(gc_deletes);
                 if let Some(max) = context_aware {
                     s = s.with_context_aware(grouping.as_deref(), max);
+                    if let Some(script) = &script {
+                        s = s.with_grouping_script(Arc::new(
+                            super::opener::grouping_script::PainlessGrouping::new(script),
+                        ));
+                    }
                 }
                 if !format.index_knn {
                     s = s.with_exact_knn();

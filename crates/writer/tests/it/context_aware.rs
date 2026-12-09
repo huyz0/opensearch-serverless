@@ -8,7 +8,9 @@ use lucene_index::segment_info::{self, LuceneVersion};
 use lucene_index::segment_infos;
 use lucene_store::{ByteBuffersDirectory, Directory};
 use oss_format::WalRecord;
-use oss_writer::index::{Expect, Shard};
+use std::sync::Arc;
+
+use oss_writer::index::{Expect, GroupingScript, GroupingValue, Shard};
 use oss_writer::mapping::Mapping;
 
 const VERSION: LuceneVersion = LuceneVersion {
@@ -226,4 +228,77 @@ fn an_update_and_a_delete_reach_a_segment_flushed_in_another_partition() {
     let mut seen = buckets(&dir);
     seen.sort();
     assert!(seen.contains(&Some("a".into())) && seen.contains(&Some("b".into())));
+}
+
+/// A script that names the partition `<value>-s` and refuses the value `bad`.
+struct Suffix;
+
+impl GroupingScript for Suffix {
+    fn bucket(&self, _field: &str, value: &GroupingValue) -> Result<String, String> {
+        match value {
+            GroupingValue::Str(s) if s == "bad" => Err("bad value".into()),
+            GroupingValue::Str(s) if s == "long" => Ok("x".repeat(300)),
+            GroupingValue::Str(s) => Ok(format!("{s}-s")),
+            _ => Err("not a string".into()),
+        }
+    }
+}
+
+fn scripted<'d>(dir: &'d ByteBuffersDirectory) -> Shard<'d> {
+    shard(dir, Some("tenant")).with_grouping_script(Arc::new(Suffix))
+}
+
+// AC-13: the script names the partition, not the field's text.
+#[test]
+fn a_grouping_script_names_the_partition() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = scripted(&dir);
+    for (i, t) in ["a", "a", "b"].into_iter().enumerate() {
+        write(&mut s, &format!("d{i}"), t);
+    }
+    s.refresh().expect("refresh");
+    let mut seen = buckets(&dir);
+    seen.sort();
+    assert_eq!(seen, [Some("a-s".into()), Some("b-s".into())]);
+}
+
+// AC-13: a script that fails or names too long a partition refuses a live
+// write as a 400 script_exception, and the document is not indexed.
+#[test]
+fn a_script_failure_refuses_the_write() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = scripted(&dir);
+    for tenant in ["bad", "long"] {
+        let source = format!(r#"{{"tenant":"{tenant}","n":1}}"#);
+        let err = s
+            .index("d0", source.as_bytes(), false, &Expect::default())
+            .expect_err("refused");
+        assert!(format!("{err:?}").contains("script_exception"), "{err:?}");
+    }
+    s.refresh().expect("refresh");
+    assert_eq!(live(&dir), 0);
+}
+
+// AC-13: replay names the partition again with the script, and a failure
+// there takes the default partition rather than stop a takeover.
+#[test]
+fn replay_names_partitions_with_the_script_and_never_fails() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = scripted(&dir);
+    for (seq, t) in ["a", "bad"].into_iter().enumerate() {
+        let seq = i64::try_from(seq).expect("small");
+        let record = WalRecord::index(
+            format!("d{seq}"),
+            format!(r#"{{"tenant":"{t}","n":1}}"#),
+            seq,
+            1,
+            1,
+        );
+        s.replay(&record).expect("replays");
+    }
+    s.refresh().expect("refresh");
+    let mut seen = buckets(&dir);
+    seen.sort();
+    assert_eq!(seen, [Some("-2".into()), Some("a-s".into())]);
+    assert_eq!(live(&dir), 2);
 }

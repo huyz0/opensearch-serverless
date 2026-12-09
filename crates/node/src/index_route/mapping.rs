@@ -212,6 +212,15 @@ impl IndexService {
                     "[context_aware_grouping] requires the setting [index.context_aware.enabled] to be true",
                 ));
             }
+            if let Some(source) = parsed.context_aware_grouping_script() {
+                crate::writer::opener::grouping_script::check(source).map_err(|m| {
+                    refuse(
+                        400,
+                        "mapper_parsing_exception",
+                        format!("[context_aware_grouping] script does not compile: {m}"),
+                    )
+                })?;
+            }
             let models = parsed.model_ids();
             self.name_models(index, &models)?;
             let mut updated = record.clone();
@@ -319,6 +328,15 @@ impl IndexService {
                 "mapper_parsing_exception",
                 "[context_aware_grouping] requires the setting [index.context_aware.enabled] to be true",
             ));
+        }
+        if let Some(source) = parsed.context_aware_grouping_script() {
+            crate::writer::opener::grouping_script::check(source).map_err(|m| {
+                refuse(
+                    400,
+                    "mapper_parsing_exception",
+                    format!("[context_aware_grouping] script does not compile: {m}"),
+                )
+            })?;
         }
         Ok((parsed.to_json(), parsed.model_ids()))
     }

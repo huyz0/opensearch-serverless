@@ -33,6 +33,7 @@ mod soft;
 pub use flush::{FlushCredit, FlushGate};
 pub use get::Fetched;
 pub use merge::{MergeGate, MergeGuard, MergeSettings};
+pub use partition::{GroupingScript, GroupingValue};
 use soft::soft_delete;
 
 use super::lookup;
@@ -122,6 +123,8 @@ pub struct Shard<'d> {
     merge_failures: u64,
     context_aware: bool,
     grouping: Option<String>,
+    /// The mapping's grouping script, when it has one.
+    grouping_script: Option<std::sync::Arc<dyn partition::GroupingScript>>,
     max_partitions: usize,
     partitions: std::collections::HashSet<String>,
     primary_term: i64,
@@ -176,6 +179,7 @@ impl<'d> Shard<'d> {
             max_partitions: usize::MAX,
             partitions: std::collections::HashSet::new(),
             grouping: None,
+            grouping_script: None,
             primary_term,
             max_seq_no,
             last_write_millis: opened,
