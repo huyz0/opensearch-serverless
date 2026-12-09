@@ -147,11 +147,14 @@ impl NodeLogCommitter {
         // ALLOC: the shards the blob carried, for the index below.
         let shards: Vec<_> = batches.iter().map(|b| b.shard.clone()).collect();
         drop(batches);
+        let mut rolled = false;
         let (outcome, failure) = match &self.backend {
             Backend::S3 => self.append_s3(epoch, ordinal, encoded.bytes),
             Backend::Quorum(log) => {
-                match self.append_quorum(log, epoch, ordinal, trim_point, &encoded.bytes) {
-                    Appended::Landed => (Some(Outcome::Landed), None),
+                let appended = self.append_quorum(log, epoch, ordinal, trim_point, &encoded.bytes);
+                rolled = matches!(appended, Appended::Rolled);
+                match appended {
+                    Appended::Landed | Appended::Rolled => (Some(Outcome::Landed), None),
                     Appended::Unknown { end, reason } => (
                         Some(Outcome::Unknown { end }),
                         Some(CommitError::Quorum(reason)),
@@ -171,7 +174,18 @@ impl NodeLogCommitter {
         // The window's fate follows the outcome alone: only a landed one is
         // reported landed.
         if let Some(outcome) = outcome {
-            settle(&mut self.lock(), epoch, ordinal, shards, outcome);
+            let mut inner = self.lock();
+            settle(&mut inner, epoch, ordinal, shards, outcome);
+            if rolled {
+                // Landed, and the log rolled the epoch after it: the next
+                // window opens the new one.
+                if let Some(state) = inner.epochs.get_mut(&epoch) {
+                    state.writing = false;
+                }
+                if inner.current == Some(epoch) {
+                    inner.current = None;
+                }
+            }
         }
         match failure {
             None if outcome == Some(Outcome::Landed) => {

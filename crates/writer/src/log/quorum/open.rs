@@ -13,9 +13,9 @@ use super::{Epoch, Live, OpenRefusal, QuorumLog, pick, workers};
 /// The longest wait between refused opens.
 pub(super) const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// The most incarnation calls one open makes.
-const MAX_ASKS: usize = 8;
+pub(super) const MAX_ASKS: usize = 8;
 /// How long a peer that refused an incarnation call is passed over.
-const REFUSED_FOR: Duration = Duration::from_secs(60);
+pub(super) const REFUSED_FOR: Duration = Duration::from_secs(60);
 /// The most unseen open nonces remembered.
 const MAX_UNSEEN: usize = 16;
 
@@ -87,12 +87,20 @@ impl QuorumLog {
             live.register = Some(read);
             return Err(OpenRefusal::NoZone);
         };
-        let peers = self.choose(live, &zone);
-        let [Some(p1), Some(p2)] = peers else {
-            live.register = Some(read);
-            return Err(OpenRefusal::TooFewZones);
+        // A roll chose the peers already, with their incarnations; the set
+        // is kept until an open succeeds, and used while it is fresh and
+        // its peers are still live candidates.
+        let replicas = match self.prepared(live) {
+            Some([_, p1, p2]) => [(self.node.clone(), own.incarnation()), p1, p2],
+            None => {
+                let peers = self.choose(live, &zone);
+                let [Some(p1), Some(p2)] = peers else {
+                    live.register = Some(read);
+                    return Err(OpenRefusal::TooFewZones);
+                };
+                [(self.node.clone(), own.incarnation()), p1, p2]
+            }
         };
-        let replicas = [(self.node.clone(), own.incarnation()), p1, p2];
         let mut nonce = [0u8; 16];
         if getrandom::fill(&mut nonce).is_err() {
             live.register = Some(read);
@@ -131,6 +139,7 @@ impl QuorumLog {
         live.mine.push(nonce);
         super::forget::settle(live, opened);
         live.first_opened.get_or_insert(epoch);
+        live.prepared = None;
         self.workers.reset();
         live.epoch = Some(Epoch {
             epoch,
@@ -138,6 +147,8 @@ impl QuorumLog {
             replicas,
             next: 0,
             unknown: 0,
+            opened_at: Instant::now(),
+            behind: [None; workers::SLOTS],
         });
         bump(&self.counters.epochs_opened);
         Ok(epoch)

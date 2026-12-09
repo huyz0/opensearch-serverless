@@ -19,6 +19,7 @@ mod open;
 mod own;
 mod pick;
 mod plan;
+mod roll;
 mod send;
 mod stats;
 mod workers;
@@ -59,6 +60,9 @@ pub struct QuorumConfig {
     /// How long after an open's register write complete epochs get a
     /// register write of their own ([`FORGET_IDLE`]).
     pub forget_idle: Duration,
+    /// How long a peer may stay behind the landed entries before the
+    /// epoch is rolled to a new set without it; zero never rolls.
+    pub roll_after: Duration,
 }
 
 impl Default for QuorumConfig {
@@ -71,6 +75,7 @@ impl Default for QuorumConfig {
             window: Duration::ZERO,
             seal_timeout: Duration::from_millis(5000),
             forget_idle: FORGET_IDLE,
+            roll_after: Duration::ZERO,
         }
     }
 }
@@ -233,6 +238,10 @@ pub enum Appended {
         /// Why.
         reason: String,
     },
+    /// The own copy and a peer hold the frame synced, and the epoch was
+    /// then rolled past a failing peer: the next frame goes to a new epoch
+    /// (opened by the next [`QuorumLog::open_epoch`]).
+    Rolled,
     /// Nothing was sent: the own copy was still writing an earlier entry
     /// at the deadline. The ordinal is not used and the epoch stays open.
     NotSent {
@@ -254,6 +263,11 @@ struct Epoch {
     next: u64,
     /// Unknown appends in a row.
     unknown: u32,
+    /// When the epoch opened.
+    opened_at: Instant,
+    /// For each peer slot, since when it has been behind the landed
+    /// entries, and the ordinal it must reach to count as caught up.
+    behind: [Option<(Instant, u64)>; workers::SLOTS],
 }
 
 /// What the flusher changes, under one lock.
@@ -286,7 +300,17 @@ struct Live {
     backoff: Duration,
     /// Peers that refused an incarnation call, and when.
     refused: Vec<(String, Instant)>,
+    /// Peers this process rolled away from, and when (dropped after the
+    /// cooldown).
+    rolled_from: Vec<(String, Instant)>,
+    /// When a roll was last considered past its first checks.
+    roll_checked: Option<Instant>,
+    /// The replicas a roll chose, and when, for the next open.
+    prepared: Option<(Instant, ReplicaSet)>,
 }
+
+/// An epoch's replicas: node id and incarnation, own copy first.
+type ReplicaSet = [(String, [u8; 16]); workers::SLOTS];
 
 /// The writer side of one node's quorum log.
 pub struct QuorumLog {

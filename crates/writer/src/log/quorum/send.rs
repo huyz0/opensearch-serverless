@@ -131,6 +131,10 @@ impl QuorumLog {
                 .filter(|s| !s.lost && s.through.is_some_and(|t| t >= ordinal))
                 .count();
             if own_ok && peers_ok > 0 {
+                let now = Instant::now();
+                if let Some(e) = live.epoch.as_mut() {
+                    super::roll::note_behind(e, &slots, ordinal, now);
+                }
                 drop(slots);
                 bump(&self.counters.landed);
                 bump(if peers_ok > 1 {
@@ -143,6 +147,9 @@ impl QuorumLog {
                     e.unknown = 0;
                 }
                 live.backoff = Duration::ZERO;
+                if self.maybe_roll(&mut live, &config, now) {
+                    return Appended::Rolled;
+                }
                 return Appended::Landed;
             }
             if let Some(s) = slots.iter().find(|s| s.fenced) {

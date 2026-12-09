@@ -41,6 +41,12 @@ pub struct QuorumStats {
     pub acks_one: u64,
     /// See [`QuorumStats::acks_one`].
     pub acks_two: u64,
+    /// Epochs rolled past a failing peer.
+    pub rolled: u64,
+    /// Rolls not made: no new full set answered.
+    pub roll_skipped_no_set: u64,
+    /// Rolls not made: the register held too many epochs.
+    pub roll_skipped_bound: u64,
     /// The log ended and opens no epoch.
     pub terminal: bool,
 }
@@ -62,6 +68,9 @@ pub(super) struct Counters {
     pub(super) peers_skipped: AtomicU64,
     pub(super) acks_one: AtomicU64,
     pub(super) acks_two: AtomicU64,
+    pub(super) rolled: AtomicU64,
+    pub(super) roll_skipped_no_set: AtomicU64,
+    pub(super) roll_skipped_bound: AtomicU64,
     /// Mirrors `Live::terminal`, so stats never wait on an append.
     pub(super) terminal: AtomicBool,
 }
@@ -92,6 +101,9 @@ impl Counters {
             peers_skipped: g(&self.peers_skipped),
             acks_one: g(&self.acks_one),
             acks_two: g(&self.acks_two),
+            rolled: g(&self.rolled),
+            roll_skipped_no_set: g(&self.roll_skipped_no_set),
+            roll_skipped_bound: g(&self.roll_skipped_bound),
             terminal: self.terminal.load(Ordering::Relaxed),
         }
     }

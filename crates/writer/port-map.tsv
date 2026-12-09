@@ -132,12 +132,15 @@ src/log/quorum/close/recover.rs	new		recovery inside a sealed quorum log epoch: 
 src/log/quorum/open.rs	new		opening a quorum log epoch: register rules, peers, incarnations, one register write
 src/log/quorum/send.rs	new		one quorum append: the own copy, peer runs from where each is, the wait for a write quorum
 src/log/quorum/pick.rs	new		the quorum log's peers by rendezvous, one in each of two other zones
+src/log/quorum/roll.rs	new		rolling a quorum log epoch past a peer behind for roll_after, onto a set that answered first
 src/log/quorum/plan.rs	new		a peer's run read back from the own journal on the peer's thread, then the new frame
 src/log/quorum/workers.rs	new		one thread a replica of the fragment, one run out at a time each
 src/log/quorum/stats.rs	new		the quorum log writer's counters
 tests/it/quorum_log.rs	new		the quorum log's writer side over three real replicas, with faults at peers and register
 tests/it/quorum_log/rig.rs	new		the quorum log tests' rig: replicas in temporary directories, a faulty peer link, a fleet, a register
 tests/it/quorum_log/opens.rs	new		opening quorum log epochs: zones, the own replica, the register's rules
+tests/it/quorum_log/roll.rs	new		rolling past a failing peer: when it rolls, onto which set, and when it does not
+tests/it/quorum_log/roll_take.rs	new		takeovers after and racing a roll, a roll's register calls, many rolls with forgets
 tests/it/quorum_log/faults.rs	new		faults inside one quorum log append: slow and failing peers, replaced replicas, catch-up runs
 tests/it/quorum_log/committer.rs	new		the committer on the quorum log: landing, pending slots, an ended epoch, nothing to the lease or S3
 src/log/quorum/forget.rs	new		this process's complete quorum epochs dropped from its register; no Java counterpart (the Java shell logs to S3 only)

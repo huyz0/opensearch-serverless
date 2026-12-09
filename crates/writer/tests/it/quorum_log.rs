@@ -17,6 +17,8 @@ mod own;
 mod read;
 mod reap;
 mod rig;
+mod roll;
+mod roll_take;
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
