@@ -2,7 +2,7 @@
 
 use oss_rest::{Request, RestError};
 
-use super::{IndexService, is_create_key, is_pin_key, refusal, unsupported};
+use super::{IndexService, is_create_key, is_pin_key, refusal};
 use crate::doc_route::scratch::Caller;
 
 impl IndexService {
@@ -37,11 +37,6 @@ impl IndexService {
         crate::create_settings::refuse_others(&own, is_create_key)?;
         let pins = self.pinned(caller.identity, &asked.settings)?;
         asked.settings = own;
-        if !asked.aliases.is_empty() {
-            return Err(unsupported(
-                "aliases at create are not supported by this node yet: create the index, then add them",
-            ));
-        }
         let asked = match &self.templates {
             Some(templates) => {
                 let (mut marker, mut doc, held) = self.template_scratch(&mut *caller.scratch)?;
@@ -56,9 +51,15 @@ impl IndexService {
             }
             None => asked,
         };
+        let mut asked = asked;
+        let aliases = super::aliases::plan(&mut asked)?;
         let shards = asked.shards;
-        let uuid = self.build(caller, index, asked, &pins)?;
-        self.notify_created(caller, index, &uuid);
+        let held = self.reserve_aliases(caller, &aliases)?;
+        if let Err(e) = self.check_aliases(index, &aliases) {
+            caller.scratch.release(held);
+            return Err(e);
+        }
+        let uuid = self.build_with_aliases(caller, index, asked, &pins, &aliases, held)?;
         Ok((uuid, shards))
     }
 }

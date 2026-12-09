@@ -8,7 +8,7 @@ The REST handlers part of the snapshots, templates, ingest and auth milestone: w
 
 Ported from huyz0/OpenSearch (`feature/serverlessshell`): `rest/TemplateHandler.java` (`put`, `get`, `concreteName`, the response shapes of core's get actions). `oss_coordinator::template_admin`:
 
-- `validate(kind, body)`: the body is one JSON object; an index template names `index_patterns`, a component template does not; `template.aliases` that is not empty is refused 501 `unsupported_template`; `data_stream` must be an object; `template.settings` must be an object and must not ask for replicas above zero (501 `unsupported_setting`).
+- `validate(kind, body)`: the body is one JSON object; an index template names `index_patterns`, a component template does not; `template.aliases` are checked (literal names, no `filter`, `routing` or `is_hidden`: 501 `unsupported_template`; a non-object alias 400) ([template-aliases](../template-aliases/SPEC.md)); `data_stream` must be an object; `template.settings` must be an object and must not ask for replicas above zero (501 `unsupported_setting`).
 - `concrete_name(name)`: a mutation names one concrete template; an underscore prefix is 501 `not_implemented` (so `_simulate` is never stored), and a blank or wildcard name is 501.
 - `select(docs, name)`: all, a trailing-`*` prefix, or exactly one (404 `template_missing`).
 - `render(kind, found)`: the `index_templates` or `component_templates` answer.

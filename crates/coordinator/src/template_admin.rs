@@ -62,6 +62,73 @@ pub fn concrete_name(name: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The most aliases one template names.
+const MAX_TEMPLATE_ALIASES: usize = 100;
+
+/// Checks the `template.aliases` of a definition: objects the create path
+/// can add, under names that are literal (a `{index}` placeholder is not run).
+fn check_aliases(aliases: &Json) -> Result<(), Refusal> {
+    let Json::Obj(members) = aliases else {
+        if matches!(aliases, Json::Null) {
+            return Ok(());
+        }
+        return Err(bad(
+            "illegal_argument_exception",
+            "template.aliases must be an object",
+        ));
+    };
+    if members.len() > MAX_TEMPLATE_ALIASES {
+        return Err(bad(
+            "illegal_argument_exception",
+            // ALLOC: one message, once, on a refusal.
+            format!("a template names at most {MAX_TEMPLATE_ALIASES} aliases"),
+        ));
+    }
+    for (name, value) in members {
+        if name.is_empty() || name.contains(['{', '}', '*', ',', ' ']) {
+            return Err(Refusal::new(
+                501,
+                "unsupported_template",
+                // ALLOC: one message, once, on a refusal.
+                format!(
+                    "template alias [{name}] must be a literal name: a placeholder, pattern or list is not supported"
+                ),
+            ));
+        }
+        crate::indices::admin::check_name(name, true)?;
+        if name.to_lowercase() != *name
+            || name.starts_with(['-', '+'])
+            || name.contains(['\\', '/', '?', '"', '<', '>', '|', '#', ':'])
+        {
+            return Err(bad(
+                "invalid_alias_name_exception",
+                // ALLOC: one message, once, on a refusal.
+                format!(
+                    "Invalid alias name [{name}]: must be lowercase and not hold special characters"
+                ),
+            ));
+        }
+        let Json::Obj(options) = value else {
+            return Err(bad(
+                "illegal_argument_exception",
+                "an alias of a template must be an object",
+            ));
+        };
+        if let Some(Json::Str(_) | Json::Num(_) | Json::Arr(_) | Json::Obj(_)) =
+            value.get("is_write_index")
+        {
+            return Err(bad(
+                "illegal_argument_exception",
+                "[is_write_index] must be a boolean",
+            ));
+        }
+        if let Some(reason) = crate::indices::create::unsupported_alias_option(options) {
+            return Err(unsupported("unsupported_template", reason));
+        }
+    }
+    Ok(())
+}
+
 /// Checks a definition before it is stored.
 ///
 /// # Errors
@@ -70,8 +137,9 @@ pub fn concrete_name(name: &str) -> Result<(), Refusal> {
 /// that are not an object; 400 `illegal_argument_exception` for an index
 /// template without `index_patterns`, a component template with them, or a
 /// `data_stream` that is not an object; 501 `unsupported_template` for
-/// `template.aliases`, and 501 `unsupported_setting` for replicas above
-/// zero.
+/// an alias of a template that names a placeholder or pattern or carries
+/// `filter`, `routing` or `is_hidden`, and 501 `unsupported_setting` for
+/// replicas above zero.
 pub fn validate(kind: Kind, body: &[u8]) -> Result<(), Refusal> {
     let Ok(parsed @ Json::Obj(_)) = parse(body) else {
         return Err(bad(
@@ -97,14 +165,15 @@ pub fn validate(kind: Kind, body: &[u8]) -> Result<(), Refusal> {
         _ => {}
     }
     let template = parsed.get("template");
-    if let Some(Json::Obj(aliases)) = template.and_then(|t| t.get("aliases"))
-        && !aliases.is_empty()
-    {
-        return Err(unsupported(
-            "unsupported_template",
-            "template.aliases is not supported: aliases are not created with an index here. \
-             Create the index, then PUT /{index}/_alias/{name}",
-        ));
+    if let Some(aliases) = template.and_then(|t| t.get("aliases")) {
+        check_aliases(aliases)?;
+        let has = matches!(aliases, Json::Obj(m) if !m.is_empty());
+        if has && matches!(parsed.get("data_stream"), Some(Json::Obj(_))) {
+            return Err(bad(
+                "illegal_argument_exception",
+                "template [aliases] cannot be set together with a [data_stream] definition",
+            ));
+        }
     }
     if parsed
         .get("data_stream")
