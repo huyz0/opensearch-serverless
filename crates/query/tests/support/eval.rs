@@ -36,6 +36,31 @@ fn days(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
 
+/// A date's bucket start for a `date_histogram` source: a fixed interval floors the epoch
+/// milliseconds, a calendar one the year or month of the text.
+fn date_floor(spec: &Value, text: &str, ms: i64) -> i64 {
+    if let Some(c) = spec["calendar_interval"].as_str() {
+        let cut = if c == "1y" { 4 } else { 7 };
+        let mut head = text[..cut].to_owned();
+        head.push_str(if c == "1y" {
+            "-01-01T00:00:00Z"
+        } else {
+            "-01T00:00:00Z"
+        });
+        return date_millis(&head).unwrap();
+    }
+    let f = spec["fixed_interval"].as_str().unwrap();
+    let (n, unit) = f.split_at(f.len() - 1);
+    let unit_ms = match unit {
+        "s" => 1000,
+        "m" => 60_000,
+        "h" => 3_600_000,
+        _ => 86_400_000,
+    };
+    let w = n.parse::<i64>().unwrap() * unit_ms;
+    ms.div_euclid(w) * w
+}
+
 /// `2024-01-05T10:00:00Z` as epoch milliseconds.
 fn date_millis(s: &str) -> Option<i64> {
     let (d, t) = s.trim_end_matches('Z').split_once('T')?;
@@ -332,45 +357,9 @@ pub fn aggregate(docs: &[Value], aggs: &Value) -> Value {
 
 /// The variances and deviations of an `extended_stats`, by the engine's sums of squares;
 /// the sampling ones are null for fewer than two values, all of them for none.
-/// The percentiles of a small sample as the t-digest answers it while every value is its own
-/// centroid: the value whose centre the rank falls on, and a straight line between centres.
-fn percentiles(n: &[f64], percents: &Value) -> Value {
-    let mut v = n.to_vec();
-    v.sort_by(f64::total_cmp);
-    let mut values = serde_json::Map::new();
-    for p in percents.as_array().unwrap() {
-        let p = p.as_f64().unwrap();
-        let rank = p / 100.0 * v.len() as f64;
-        let at = if v.is_empty() {
-            Value::Null
-        } else if rank <= 0.5 {
-            json!(v[0])
-        } else if rank >= v.len() as f64 - 0.5 {
-            json!(v[v.len() - 1])
-        } else {
-            let x = rank - 0.5;
-            let i = x.floor() as usize;
-            json!(v[i] + (v[i + 1] - v[i]) * (x - i as f64))
-        };
-        values.insert(format!("{p:?}"), at);
-    }
-    json!({"values": values})
-}
-
-fn extended_stats(n: &[f64]) -> Value {
-    if n.is_empty() {
-        return json!({"variance_population": null, "variance_sampling": null,
-            "std_deviation_population": null, "std_deviation_sampling": null});
-    }
-    let count = n.len() as f64;
-    let sum: f64 = n.iter().sum();
-    let squares: f64 = n.iter().map(|x| x * x).sum();
-    let top = squares - (sum * sum) / count;
-    let pop = top / count;
-    let samp = (n.len() > 1).then(|| top / (count - 1.0));
-    json!({"variance_population": pop, "variance_sampling": samp,
-        "std_deviation_population": pop.sqrt(), "std_deviation_sampling": samp.map(f64::sqrt)})
-}
+#[path = "eval_stats.rs"]
+mod stats;
+use stats::{extended_stats, percentiles};
 
 fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
     let sources: Vec<(String, String, bool, Option<f64>)> = body["sources"]
@@ -379,11 +368,10 @@ fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
         .iter()
         .map(|s| {
             let (k, t) = s.as_object().unwrap().iter().next().unwrap();
-            let src = if t.get("histogram").is_some() {
-                &t["histogram"]
-            } else {
-                &t["terms"]
-            };
+            let src = ["histogram", "date_histogram"]
+                .iter()
+                .find_map(|k| t.get(*k))
+                .unwrap_or(&t["terms"]);
             (
                 k.clone(),
                 src["field"].as_str().unwrap().to_owned(),
@@ -395,8 +383,16 @@ fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
     let key_of = |d: &Value| -> Vec<Value> {
         sources
             .iter()
-            .map(|(_, f, _, width)| {
+            .enumerate()
+            .map(|(i, (_, f, _, width))| {
                 let v = values(d, f).first().map_or(Value::Null, |v| (*v).clone());
+                let date = body["sources"][i]
+                    .as_object()
+                    .and_then(|o| o.values().next())
+                    .and_then(|t| t.get("date_histogram"));
+                if let (Some(spec), Some(ms)) = (date, v.as_str().and_then(date_millis)) {
+                    return json!(date_floor(spec, v.as_str().unwrap(), ms));
+                }
                 match (width, v.as_f64()) {
                     (Some(w), Some(x)) => json!((x / w).floor() * w),
                     _ => v,
@@ -412,6 +408,7 @@ fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
             t["terms"]["missing_bucket"]
                 .as_bool()
                 .or_else(|| t["histogram"]["missing_bucket"].as_bool())
+                .or_else(|| t["date_histogram"]["missing_bucket"].as_bool())
         })
         .unwrap_or(false);
     for d in docs {
