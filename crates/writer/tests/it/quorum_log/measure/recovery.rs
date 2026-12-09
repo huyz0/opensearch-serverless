@@ -126,8 +126,9 @@ fn commit_until(
 
 /// One close: `base` entries on both peers, then `lag` more while the
 /// second is down, then the writer's zone is lost and the second comes
-/// back for the close.
-fn run(lag: u64, base: u64, rtt: Duration) {
+/// back for the close. With `wire`, the close's peer calls are also
+/// encoded as the transport would send them and their bytes printed.
+pub(super) fn run(lag: u64, base: u64, rtt: Duration, wire: bool) {
     let r = crig(
         QuorumConfig {
             window: Duration::ZERO,
@@ -211,6 +212,11 @@ fn run(lag: u64, base: u64, rtt: Duration) {
     ));
     let ensembles = Ensembles::new(register.as_ref(), "t/", "w").unwrap();
     let link = Arc::clone(&r.rig.link) as Arc<dyn LogPeer>;
+    let counted = wire.then(|| {
+        let counted = Arc::new(Wire::default());
+        *r.rig.link.wire.lock().unwrap() = Some(Arc::clone(&counted));
+        counted
+    });
     let at = Instant::now();
     let closed = close_epoch(
         &ensembles,
@@ -223,6 +229,10 @@ fn run(lag: u64, base: u64, rtt: Duration) {
     )
     .unwrap();
     let took = at.elapsed();
+    *r.rig.link.wire.lock().unwrap() = None;
+    if let Some(counted) = counted {
+        super::bytes::print_take(&format!("recovery lag {lag}"), &counted, 0);
+    }
     let (reads, writes) = register.counts();
     assert_eq!(closed.last, Some(last));
     assert_eq!(closed.recovered, lag, "recovered entries equal the lag");
@@ -272,6 +282,6 @@ fn recovery_bytes_by_lag() {
     let base = list("QUORUM_MEASURE_BASE", &[1_000u64])[0];
     let rtt = Duration::from_micros(list("QUORUM_MEASURE_RTT_US", &[2000u64])[0]);
     for &lag in &lags {
-        run(lag, base, rtt);
+        run(lag, base, rtt, false);
     }
 }

@@ -418,9 +418,174 @@ recovery  lag   100  rtt 2.0ms  L   1103 LAC   1102 trim   0  as built   100 ent
 recovery  lag  1000  rtt 2.0ms  L   2004 LAC   2003 trim   0  as built  1000 entries     351.0 KB  (LAC,L]     1 entries     0.4 KB  trim..L   2005 entries     700.4 KB  close   57.5 ms (register 1 reads 1 writes 43.1 ms)
 ```
 
-## Measurements 4 and 5
+## Measurement 4: cross-AZ bytes and the break-even
 
-Not yet run: cross-AZ bytes and replica fsync (sub-slice 5c).
+Run on 2026-12-09, commit b96dae4 plus this slice's harness, rustc 1.97.1, release build, `cargo test --release -p oss-writer --test it quorum_log::measure::bytes -- --ignored --nocapture` (3 s a load, peers at a 2 ms jittered round trip). Provisional sandbox numbers.
+
+Each peer call the rig's link answers is also encoded as the node's transport client sends it: the transport's fixed and variable header with the signed MAC header (`x-serverless-transport-mac`, from the transport's own `Authenticator`), the action name and the message from `oss_transport::actions::quorum_log`; its answer as a response frame. Node ids and process ids are set as long as a deployment's (`writer-node-001/18f9c2a4b7e-1f3a`); the rig's own names are shorter. Not counted: TCP, IP and TLS overhead (assumption: TLS records add about 30 B for each 16 KiB, and TCP and IP headers about 52 B a packet); incarnation calls (one a peer an epoch), handshakes and pings; calls to a peer that is down or that refuse before reaching the replica (none in these runs' steady state). The encoding runs in the ack path; acks a second are within a few percent of measurement 1's rerun at most loads, lower with closed-loop 16 KiB records: 2,095 against 2,437 at 8 writers and 7,146 against 8,853 at 64.
+
+**What one append carries besides its entries:** a 279 B request header and a 30 B answer, a peer.
+
+| Writers | Record | Think | acks/s | Appends/s, both peers | Out B/ack | Back B/ack | Wire B a record B | Cross-AZ MB/s | Break-even, MB/s of records |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 200 B | 0 | 541 | 851 | 1,133 | 46 | 5.89 | 0.64 | 0.42 |
+| 1 | 200 B | 20 ms | 46 | 91 | 1,239 | 56 | 6.47 | 0.06 | 0.39 |
+| 1 | 16 KiB | 0 | 509 | 815 | 33,500 | 46 | 2.05 | 17.1 | 1.22 |
+| 1 | 16 KiB | 20 ms | 39 | 78 | 33,603 | 55 | 2.05 | 1.32 | 1.22 |
+| 8 | 200 B | 0 | 2,580 | 844 | 708 | 10 | 3.59 | 1.85 | 0.70 |
+| 8 | 200 B | 20 ms | 355 | 523 | 1,084 | 42 | 5.63 | 0.40 | 0.44 |
+| 8 | 16 KiB | 0 | 2,095 | 690 | 33,056 | 10 | 2.02 | 69.3 | 1.24 |
+| 8 | 16 KiB | 20 ms | 357 | 529 | 33,458 | 43 | 2.04 | 11.9 | 1.22 |
+| 64 | 200 B | 0 | 15,069 | 686 | 614 | 1 | 3.08 | 9.27 | 0.81 |
+| 64 | 200 B | 20 ms | 2,561 | 762 | 695 | 9 | 3.52 | 1.80 | 0.71 |
+| 64 | 16 KiB | 0 | 7,146 | 281 | 32,979 | 1 | 2.01 | 236 | 1.24 |
+| 64 | 16 KiB | 20 ms | 2,463 | 644 | 33,050 | 8 | 2.02 | 81.4 | 1.24 |
+
+- **Two peers make every record cross zones at least twice:** 2.0 wire bytes a record byte for 16 KiB records. Small records cost more: 3.1 to 6.5 bytes a record byte for 200 B records. Most of that is the node-log encoding of a record (its id, source and sequence numbers: about 300 B for a 200 B source, as the 64-writer rows show where appends carry many records). The rest is the 279 B header an append, shared by fewer records when appends are frequent and small.
+- **The break-even is a byte rate per node**, because the S3 log's PUTs scale with windows and the quorum log's bytes with data: `PUTs/s saved x PUT price / (wire bytes a record byte x cross-AZ price a byte moved)` (the measured ratio counts both peers and both directions). Prices assumed (AWS us-east-1 list prices, read 2026-12-09): an S3 Standard PUT at $0.005 a thousand; data between zones at $0.01 a GB on each side, so $0.02 a GB moved. A busy node's S3 log makes 10 PUTs a second at its 100 ms window, $0.00005 a second. Below **0.4 to 0.8 MB/s of 200 B records, or about 1.2 MB/s of 16 KiB records, a node**, the quorum log's cross-AZ bytes cost less than the PUTs it saves. Above that it costs more, in proportion: at 64 closed-loop writers of 16 KiB records (236 MB/s cross-AZ) the transfer costs about 94 times the PUTs saved.
+- That compares only these two line items. It leaves out the rest of an `ebs` index's cost (EBS volumes and their copies, AZ re-copy) and the S3 log's other requests. It decides nothing: `ebs` is an opt-in mode, chosen for latency rather than cost.
+- **Takeover reads** (8 writers, 20,007 records, crash and zone lost): 24.1 to 24.2 MB back for 6.1 MB of journal, about 4 times, because the shards interleave (as in measurement 2). A seal is 248 B out and 51 B back; a read request 272 B. The read bytes cross zones once, from the replica to the successor, when the successor is in another zone.
+- **Recovery** (lag 1,000, about 350 B entries): 0.355 MB read from the holder and 0.354 MB written to the lagging replica (4 runs). At most 0.71 MB crosses zones for the 351 KB recovered, twice the entry bytes; the read crosses only when the successor and the holder are in different zones.
+
+```text
+wire per append, besides its entries: request 279 B, answer 30 B
+wire write w1 200B think 0us       541 acks/s      851 appends/s (1.57 a ack, both peers)  out   1132.6 B/ack back  45.5 B/ack     5.89 wire B a record B     0.64 MB/s cross-AZ  $/s quorum 1.27e-5 vs S3 PUTs saved 5.00e-5  break-even 0.42 MB/s of records  failed 0
+wire write w1 200B think 20000us        46 acks/s       91 appends/s (1.99 a ack, both peers)  out   1238.9 B/ack back  56.0 B/ack     6.47 wire B a record B     0.06 MB/s cross-AZ  $/s quorum 1.18e-6 vs S3 PUTs saved 5.00e-5  break-even 0.39 MB/s of records  failed 0
+wire write w1 16384B think 0us       509 acks/s      815 appends/s (1.60 a ack, both peers)  out  33499.8 B/ack back  46.3 B/ack     2.05 wire B a record B    17.07 MB/s cross-AZ  $/s quorum 3.41e-4 vs S3 PUTs saved 5.00e-5  break-even 1.22 MB/s of records  failed 0
+wire write w1 16384B think 20000us        39 acks/s       78 appends/s (1.97 a ack, both peers)  out  33603.1 B/ack back  55.3 B/ack     2.05 wire B a record B     1.32 MB/s cross-AZ  $/s quorum 2.65e-5 vs S3 PUTs saved 5.00e-5  break-even 1.22 MB/s of records  failed 0
+wire write w8 200B think 0us      2580 acks/s      844 appends/s (0.33 a ack, both peers)  out    707.8 B/ack back   9.5 B/ack     3.59 wire B a record B     1.85 MB/s cross-AZ  $/s quorum 3.70e-5 vs S3 PUTs saved 5.00e-5  break-even 0.70 MB/s of records  failed 0
+wire write w8 200B think 20000us       355 acks/s      523 appends/s (1.47 a ack, both peers)  out   1083.8 B/ack back  42.5 B/ack     5.63 wire B a record B     0.40 MB/s cross-AZ  $/s quorum 8.00e-6 vs S3 PUTs saved 5.00e-5  break-even 0.44 MB/s of records  failed 0
+wire write w8 16384B think 0us      2095 acks/s      690 appends/s (0.33 a ack, both peers)  out  33055.6 B/ack back   9.5 B/ack     2.02 wire B a record B    69.26 MB/s cross-AZ  $/s quorum 1.39e-3 vs S3 PUTs saved 5.00e-5  break-even 1.24 MB/s of records  failed 0
+wire write w8 16384B think 20000us       357 acks/s      529 appends/s (1.48 a ack, both peers)  out  33457.5 B/ack back  42.8 B/ack     2.04 wire B a record B    11.95 MB/s cross-AZ  $/s quorum 2.39e-4 vs S3 PUTs saved 5.00e-5  break-even 1.22 MB/s of records  failed 0
+wire write w64 200B think 0us     15069 acks/s      686 appends/s (0.05 a ack, both peers)  out    614.1 B/ack back   1.3 B/ack     3.08 wire B a record B     9.27 MB/s cross-AZ  $/s quorum 1.85e-4 vs S3 PUTs saved 5.00e-5  break-even 0.81 MB/s of records  failed 0
+wire write w64 200B think 20000us      2561 acks/s      762 appends/s (0.30 a ack, both peers)  out    694.8 B/ack back   8.6 B/ack     3.52 wire B a record B     1.80 MB/s cross-AZ  $/s quorum 3.60e-5 vs S3 PUTs saved 5.00e-5  break-even 0.71 MB/s of records  failed 0
+wire write w64 16384B think 0us      7146 acks/s      281 appends/s (0.04 a ack, both peers)  out  32978.9 B/ack back   1.1 B/ack     2.01 wire B a record B   235.68 MB/s cross-AZ  $/s quorum 4.71e-3 vs S3 PUTs saved 5.00e-5  break-even 1.24 MB/s of records  failed 0
+wire write w64 16384B think 20000us      2463 acks/s      644 appends/s (0.26 a ack, both peers)  out  33050.3 B/ack back   7.5 B/ack     2.02 wire B a record B    81.43 MB/s cross-AZ  $/s quorum 1.63e-3 vs S3 PUTs saved 5.00e-5  break-even 1.24 MB/s of records  failed 0
+quorum crash             rtt 2.0ms              records    20007 entries    4053 (fill   7.9 s) close     75.4 ms replay     93.2 ms total    168.6 ms replayed    20007  register 3 reads 1 writes 62.5 ms, peer 6 reads 24.1 MB, writer journal 6.1 MB
+wire quorum crash             seal 3 calls 0.001 MB out 0.000 MB back (248 B out 51 B back a call), read 6 calls 0.002 MB out 24.141 MB back (272 B out 4023440 B back a call), recover 0 calls 0.000 MB out 0.000 MB back (0 B out 0 B back a call); total 24.143 MB, 3.99x the writer journal (6.1 MB)
+quorum zone lost         rtt 2.0ms              records    20007 entries    4054 (fill   8.0 s) close     88.7 ms replay     95.1 ms total    183.7 ms replayed    20007  register 3 reads 1 writes 68.6 ms, peer 7 reads 24.1 MB, writer journal 6.1 MB
+wire quorum zone lost         seal 2 calls 0.000 MB out 0.000 MB back (248 B out 51 B back a call), read 6 calls 0.002 MB out 24.180 MB back (272 B out 4030074 B back a call), recover 0 calls 0.000 MB out 0.000 MB back (0 B out 0 B back a call); total 24.183 MB, 3.99x the writer journal (6.1 MB)
+wire recovery lag 1000        seal 2 calls 0.000 MB out 0.000 MB back (248 B out 51 B back a call), read 1 calls 0.000 MB out 0.355 MB back (273 B out 355045 B back a call), recover 4 calls 0.354 MB out 0.000 MB back (88524 B out 29 B back a call); total 0.710 MB
+recovery  lag  1000  rtt 2.0ms  L   2001 LAC   2000 trim   0  as built  1000 entries     351.0 KB  (LAC,L]     1 entries     0.4 KB  trim..L   2002 entries     699.4 KB  close   62.4 ms (register 1 reads 1 writes 45.5 ms)
+test quorum_log::measure::bytes::cross_az_bytes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 646 filtered out; finished in 58.38s
+```
+
+## Measurement 5: replica fsyncs and IOPS
+
+Run on 2026-12-09, same build, `cargo test --release -p oss-writer --test it quorum_log::measure::fsync -- --ignored --nocapture` (3 s a load). Three nodes in three zones each run a quorum committer at the load named, each a peer of the other two (peers at a 2 ms jittered round trip), each with one journal on the sandbox disk, all in one process. A group is one journal write and its fsync (the replica's group commit; a few more fsyncs come from other journal work, such as a new segment); a disk wrapper counts appended bytes, EBS operations and fsyncs. Each row is the mean of the three nodes: their groups a second agree within 4%; acks a second vary more at light loads (up to 17%, at about 45 acks/s). Each node's every group is checked fsynced, and no run made an S3 request (both asserted). Provisional: sandbox disk latency says nothing about EBS, so counts are reported, not latencies.
+
+EBS I/O rule assumed: on an SSD volume (gp3, io2) an I/O of up to 256 KiB counts as one operation; each journal write is sequential and merged, so it counts as its bytes over 256 KiB, rounded up (counted write by write); its fsync counts as none. That is optimistic: the replica's fsync (`fdatasync`) after a write that grows the file also commits the file's size in the file system's journal, likely one more write a group, which would about double the IOPS of the small-record rows.
+
+| Window | Writers | Record | Think | acks/s a node | Groups/s a node | Entries a group | Journal MB/s a node | EBS IOPS a node |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| 0 | 1 | 200 B | 0 | 547 | 1,396 | 1.17 | 0.66 | 1,396 |
+| 0 | 1 | 200 B | 20 ms | 47 | 139 | 1.01 | 0.06 | 139 |
+| 0 | 1 | 16 KiB | 0 | 514 | 1,311 | 1.17 | 25.5 | 1,312 |
+| 0 | 1 | 16 KiB | 20 ms | 46 | 136 | 1.01 | 2.28 | 136 |
+| 0 | 8 | 200 B | 0 | 2,513 | 1,320 | 1.17 | 2.41 | 1,320 |
+| 0 | 8 | 200 B | 20 ms | 347 | 825 | 1.11 | 0.40 | 825 |
+| 0 | 8 | 16 KiB | 0 | 2,197 | 1,157 | 1.18 | 109 | 1,187 |
+| 0 | 8 | 16 KiB | 20 ms | 341 | 794 | 1.11 | 17.0 | 794 |
+| 0 | 64 | 200 B | 0 | 13,849 | 936 | 1.11 | 12.5 | 936 |
+| 0 | 64 | 200 B | 20 ms | 2,606 | 1,215 | 1.17 | 2.47 | 1,215 |
+| 0 | 64 | 16 KiB | 0 | 5,600 | 346 | 1.17 | 277 | 1,229 |
+| 0 | 64 | 16 KiB | 20 ms | 2,491 | 1,013 | 1.17 | 123 | 1,095 |
+| 250 us | 1 | 200 B | 0 | 473 | 1,243 | 1.14 | 0.57 | 1,243 |
+| 250 us | 1 | 200 B | 20 ms | 45 | 135 | 1.00 | 0.05 | 135 |
+| 250 us | 1 | 16 KiB | 0 | 437 | 1,147 | 1.14 | 21.8 | 1,147 |
+| 250 us | 1 | 16 KiB | 20 ms | 48 | 141 | 1.01 | 2.37 | 141 |
+| 250 us | 8 | 200 B | 0 | 3,555 | 1,176 | 1.14 | 3.33 | 1,176 |
+| 250 us | 8 | 200 B | 20 ms | 342 | 755 | 1.10 | 0.39 | 755 |
+| 250 us | 8 | 16 KiB | 0 | 2,565 | 879 | 1.14 | 127 | 969 |
+| 250 us | 8 | 16 KiB | 20 ms | 339 | 760 | 1.10 | 16.8 | 760 |
+| 250 us | 64 | 200 B | 0 | 14,602 | 947 | 1.12 | 13.2 | 947 |
+| 250 us | 64 | 200 B | 20 ms | 2,642 | 1,245 | 1.16 | 2.50 | 1,245 |
+| 250 us | 64 | 16 KiB | 0 | 5,048 | 303 | 1.15 | 250 | 1,090 |
+| 250 us | 64 | 16 KiB | 20 ms | 2,170 | 913 | 1.17 | 107 | 986 |
+
+- **Each replica takes three streams**, its own node's and two peers'. At light load each entry is its own group: one writer with 20 ms think time makes about 3 fsyncs a node for each ack (139 groups/s for 47 acks/s).
+- **Groups hardly merge** (1.0 to 1.2 entries a group at every load and both windows). Each stream has at most one append in flight to a replica, so a group holds at most about three entries (one a stream), and here rarely more than one.
+- **Under closed-loop load the round trip sets the group rate**, not the disk: up to about 1,400 groups a second a node (one closed-loop writer at window 0) is three streams of one append about every 2 ms (one round trip plus the fsync), and other closed-loop rows sit below it at 880 to 1,320. More writers put more records in each entry, not more groups. The 64-writer 16 KiB rows (about 300 to 350 groups a second, 250 to 280 MB/s of journal) are bound by bytes on the sandbox disk, which holds all three journals (about 800 MB/s together). How a slower fsync would change grouping was not measured.
+- **IOPS** by the stated rule stay under 1,400 a node at every load here, within gp3's 3,000 baseline; with one more file-system write a group, the small-record closed-loop rows would come to about 2,800. Throughput is the bound for large records: 64 closed-loop writers of 16 KiB records write 250 to 280 MB/s of journal a node, past gp3's 125 MB/s baseline. Such a node would need provisioned throughput, or would run at the volume's rate.
+
+```text
+fsync n1 window 0us w1 200B think 0us      548 acks/s  groups    1391/s  entries  1.18 a group  journal    0.66 MB/s  fsyncs    1391/s  EBS IOPS    1391  failed 0
+fsync n2 window 0us w1 200B think 0us      541 acks/s  groups    1397/s  entries  1.17 a group  journal    0.66 MB/s  fsyncs    1397/s  EBS IOPS    1397  failed 0
+fsync n3 window 0us w1 200B think 0us      551 acks/s  groups    1399/s  entries  1.17 a group  journal    0.66 MB/s  fsyncs    1399/s  EBS IOPS    1399  failed 0
+fsync n1 window 0us w1 200B think 20000us       46 acks/s  groups     137/s  entries  1.01 a group  journal    0.06 MB/s  fsyncs     137/s  EBS IOPS     137  failed 0
+fsync n2 window 0us w1 200B think 20000us       46 acks/s  groups     139/s  entries  1.01 a group  journal    0.06 MB/s  fsyncs     139/s  EBS IOPS     139  failed 0
+fsync n3 window 0us w1 200B think 20000us       48 acks/s  groups     140/s  entries  1.01 a group  journal    0.06 MB/s  fsyncs     140/s  EBS IOPS     140  failed 0
+fsync n1 window 0us w1 16384B think 0us      516 acks/s  groups    1318/s  entries  1.17 a group  journal   25.55 MB/s  fsyncs    1318/s  EBS IOPS    1318  failed 0
+fsync n2 window 0us w1 16384B think 0us      510 acks/s  groups    1313/s  entries  1.17 a group  journal   25.56 MB/s  fsyncs    1314/s  EBS IOPS    1314  failed 0
+fsync n3 window 0us w1 16384B think 0us      515 acks/s  groups    1303/s  entries  1.18 a group  journal   25.53 MB/s  fsyncs    1304/s  EBS IOPS    1304  failed 0
+fsync n1 window 0us w1 16384B think 20000us       46 acks/s  groups     136/s  entries  1.01 a group  journal    2.27 MB/s  fsyncs     136/s  EBS IOPS     136  failed 0
+fsync n2 window 0us w1 16384B think 20000us       47 acks/s  groups     135/s  entries  1.01 a group  journal    2.27 MB/s  fsyncs     135/s  EBS IOPS     135  failed 0
+fsync n3 window 0us w1 16384B think 20000us       44 acks/s  groups     136/s  entries  1.01 a group  journal    2.29 MB/s  fsyncs     136/s  EBS IOPS     136  failed 0
+fsync n1 window 0us w8 200B think 0us     2618 acks/s  groups    1322/s  entries  1.17 a group  journal    2.41 MB/s  fsyncs    1322/s  EBS IOPS    1322  failed 0
+fsync n2 window 0us w8 200B think 0us     2491 acks/s  groups    1322/s  entries  1.17 a group  journal    2.41 MB/s  fsyncs    1322/s  EBS IOPS    1322  failed 0
+fsync n3 window 0us w8 200B think 0us     2430 acks/s  groups    1315/s  entries  1.17 a group  journal    2.41 MB/s  fsyncs    1315/s  EBS IOPS    1315  failed 0
+fsync n1 window 0us w8 200B think 20000us      359 acks/s  groups     821/s  entries  1.12 a group  journal    0.40 MB/s  fsyncs     821/s  EBS IOPS     821  failed 0
+fsync n2 window 0us w8 200B think 20000us      345 acks/s  groups     833/s  entries  1.09 a group  journal    0.40 MB/s  fsyncs     833/s  EBS IOPS     833  failed 0
+fsync n3 window 0us w8 200B think 20000us      338 acks/s  groups     821/s  entries  1.11 a group  journal    0.40 MB/s  fsyncs     821/s  EBS IOPS     821  failed 0
+fsync n1 window 0us w8 16384B think 0us     2204 acks/s  groups    1157/s  entries  1.18 a group  journal  108.65 MB/s  fsyncs    1158/s  EBS IOPS    1186  failed 0
+fsync n2 window 0us w8 16384B think 0us     2230 acks/s  groups    1149/s  entries  1.18 a group  journal  108.78 MB/s  fsyncs    1151/s  EBS IOPS    1180  failed 0
+fsync n3 window 0us w8 16384B think 0us     2158 acks/s  groups    1166/s  entries  1.17 a group  journal  108.75 MB/s  fsyncs    1167/s  EBS IOPS    1196  failed 0
+fsync n1 window 0us w8 16384B think 20000us      337 acks/s  groups     790/s  entries  1.11 a group  journal   16.87 MB/s  fsyncs     790/s  EBS IOPS     790  failed 0
+fsync n2 window 0us w8 16384B think 20000us      337 acks/s  groups     801/s  entries  1.11 a group  journal   17.06 MB/s  fsyncs     801/s  EBS IOPS     801  failed 0
+fsync n3 window 0us w8 16384B think 20000us      349 acks/s  groups     792/s  entries  1.11 a group  journal   16.95 MB/s  fsyncs     792/s  EBS IOPS     792  failed 0
+fsync n1 window 0us w64 200B think 0us    13673 acks/s  groups     935/s  entries  1.11 a group  journal   12.54 MB/s  fsyncs     935/s  EBS IOPS     935  failed 0
+fsync n2 window 0us w64 200B think 0us    14060 acks/s  groups     933/s  entries  1.11 a group  journal   12.54 MB/s  fsyncs     933/s  EBS IOPS     933  failed 0
+fsync n3 window 0us w64 200B think 0us    13814 acks/s  groups     939/s  entries  1.11 a group  journal   12.56 MB/s  fsyncs     939/s  EBS IOPS     939  failed 0
+fsync n1 window 0us w64 200B think 20000us     2611 acks/s  groups    1225/s  entries  1.16 a group  journal    2.48 MB/s  fsyncs    1225/s  EBS IOPS    1225  failed 0
+fsync n2 window 0us w64 200B think 20000us     2599 acks/s  groups    1189/s  entries  1.19 a group  journal    2.46 MB/s  fsyncs    1189/s  EBS IOPS    1189  failed 0
+fsync n3 window 0us w64 200B think 20000us     2609 acks/s  groups    1232/s  entries  1.15 a group  journal    2.47 MB/s  fsyncs    1232/s  EBS IOPS    1232  failed 0
+fsync n1 window 0us w64 16384B think 0us     5599 acks/s  groups     343/s  entries  1.18 a group  journal  276.82 MB/s  fsyncs     347/s  EBS IOPS    1229  failed 0
+fsync n2 window 0us w64 16384B think 0us     5647 acks/s  groups     349/s  entries  1.16 a group  journal  276.99 MB/s  fsyncs     353/s  EBS IOPS    1231  failed 0
+fsync n3 window 0us w64 16384B think 0us     5553 acks/s  groups     347/s  entries  1.16 a group  journal  276.63 MB/s  fsyncs     351/s  EBS IOPS    1228  failed 0
+fsync n1 window 0us w64 16384B think 20000us     2481 acks/s  groups    1015/s  entries  1.18 a group  journal  124.01 MB/s  fsyncs    1016/s  EBS IOPS    1100  failed 0
+fsync n2 window 0us w64 16384B think 20000us     2492 acks/s  groups    1020/s  entries  1.16 a group  journal  123.02 MB/s  fsyncs    1022/s  EBS IOPS    1100  failed 0
+fsync n3 window 0us w64 16384B think 20000us     2499 acks/s  groups    1005/s  entries  1.18 a group  journal  122.78 MB/s  fsyncs    1006/s  EBS IOPS    1085  failed 0
+fsync n1 window 250us w1 200B think 0us      473 acks/s  groups    1243/s  entries  1.14 a group  journal    0.57 MB/s  fsyncs    1243/s  EBS IOPS    1243  failed 0
+fsync n2 window 250us w1 200B think 0us      479 acks/s  groups    1239/s  entries  1.15 a group  journal    0.57 MB/s  fsyncs    1238/s  EBS IOPS    1238  failed 0
+fsync n3 window 250us w1 200B think 0us      468 acks/s  groups    1247/s  entries  1.14 a group  journal    0.57 MB/s  fsyncs    1247/s  EBS IOPS    1247  failed 0
+fsync n1 window 250us w1 200B think 20000us       47 acks/s  groups     135/s  entries  1.00 a group  journal    0.05 MB/s  fsyncs     135/s  EBS IOPS     135  failed 0
+fsync n2 window 250us w1 200B think 20000us       43 acks/s  groups     134/s  entries  1.01 a group  journal    0.05 MB/s  fsyncs     134/s  EBS IOPS     134  failed 0
+fsync n3 window 250us w1 200B think 20000us       46 acks/s  groups     135/s  entries  1.00 a group  journal    0.05 MB/s  fsyncs     135/s  EBS IOPS     135  failed 0
+fsync n1 window 250us w1 16384B think 0us      434 acks/s  groups    1142/s  entries  1.15 a group  journal   21.74 MB/s  fsyncs    1142/s  EBS IOPS    1142  failed 0
+fsync n2 window 250us w1 16384B think 0us      437 acks/s  groups    1136/s  entries  1.15 a group  journal   21.76 MB/s  fsyncs    1136/s  EBS IOPS    1136  failed 0
+fsync n3 window 250us w1 16384B think 0us      441 acks/s  groups    1162/s  entries  1.13 a group  journal   21.75 MB/s  fsyncs    1162/s  EBS IOPS    1162  failed 0
+fsync n1 window 250us w1 16384B think 20000us       43 acks/s  groups     142/s  entries  1.01 a group  journal    2.37 MB/s  fsyncs     142/s  EBS IOPS     142  failed 0
+fsync n2 window 250us w1 16384B think 20000us       51 acks/s  groups     142/s  entries  1.01 a group  journal    2.38 MB/s  fsyncs     142/s  EBS IOPS     142  failed 0
+fsync n3 window 250us w1 16384B think 20000us       49 acks/s  groups     140/s  entries  1.02 a group  journal    2.36 MB/s  fsyncs     140/s  EBS IOPS     140  failed 0
+fsync n1 window 250us w8 200B think 0us     3641 acks/s  groups    1179/s  entries  1.14 a group  journal    3.33 MB/s  fsyncs    1179/s  EBS IOPS    1179  failed 0
+fsync n2 window 250us w8 200B think 0us     3595 acks/s  groups    1177/s  entries  1.14 a group  journal    3.33 MB/s  fsyncs    1177/s  EBS IOPS    1177  failed 0
+fsync n3 window 250us w8 200B think 0us     3430 acks/s  groups    1172/s  entries  1.15 a group  journal    3.33 MB/s  fsyncs    1172/s  EBS IOPS    1172  failed 0
+fsync n1 window 250us w8 200B think 20000us      342 acks/s  groups     767/s  entries  1.09 a group  journal    0.39 MB/s  fsyncs     767/s  EBS IOPS     767  failed 0
+fsync n2 window 250us w8 200B think 20000us      338 acks/s  groups     750/s  entries  1.10 a group  journal    0.39 MB/s  fsyncs     750/s  EBS IOPS     750  failed 0
+fsync n3 window 250us w8 200B think 20000us      347 acks/s  groups     747/s  entries  1.11 a group  journal    0.39 MB/s  fsyncs     747/s  EBS IOPS     747  failed 0
+test quorum_log::measure::fsync::symmetric_three_node_fsyncs has been running for over 60 seconds
+fsync n1 window 250us w8 16384B think 0us     2579 acks/s  groups     881/s  entries  1.14 a group  journal  126.97 MB/s  fsyncs     883/s  EBS IOPS     968  failed 0
+fsync n2 window 250us w8 16384B think 0us     2569 acks/s  groups     862/s  entries  1.16 a group  journal  126.91 MB/s  fsyncs     864/s  EBS IOPS     962  failed 0
+fsync n3 window 250us w8 16384B think 0us     2548 acks/s  groups     894/s  entries  1.12 a group  journal  126.97 MB/s  fsyncs     896/s  EBS IOPS     977  failed 0
+fsync n1 window 250us w8 16384B think 20000us      339 acks/s  groups     770/s  entries  1.08 a group  journal   16.82 MB/s  fsyncs     770/s  EBS IOPS     770  failed 0
+fsync n2 window 250us w8 16384B think 20000us      338 acks/s  groups     756/s  entries  1.11 a group  journal   16.88 MB/s  fsyncs     756/s  EBS IOPS     756  failed 0
+fsync n3 window 250us w8 16384B think 20000us      340 acks/s  groups     753/s  entries  1.11 a group  journal   16.84 MB/s  fsyncs     753/s  EBS IOPS     753  failed 0
+fsync n1 window 250us w64 200B think 0us    14582 acks/s  groups     937/s  entries  1.13 a group  journal   13.22 MB/s  fsyncs     937/s  EBS IOPS     937  failed 0
+fsync n2 window 250us w64 200B think 0us    14582 acks/s  groups     959/s  entries  1.10 a group  journal   13.23 MB/s  fsyncs     959/s  EBS IOPS     959  failed 0
+fsync n3 window 250us w64 200B think 0us    14643 acks/s  groups     946/s  entries  1.12 a group  journal   13.22 MB/s  fsyncs     946/s  EBS IOPS     946  failed 0
+fsync n1 window 250us w64 200B think 20000us     2590 acks/s  groups    1249/s  entries  1.16 a group  journal    2.50 MB/s  fsyncs    1249/s  EBS IOPS    1249  failed 0
+fsync n2 window 250us w64 200B think 20000us     2674 acks/s  groups    1241/s  entries  1.16 a group  journal    2.50 MB/s  fsyncs    1241/s  EBS IOPS    1241  failed 0
+fsync n3 window 250us w64 200B think 20000us     2663 acks/s  groups    1245/s  entries  1.17 a group  journal    2.51 MB/s  fsyncs    1245/s  EBS IOPS    1245  failed 0
+fsync n1 window 250us w64 16384B think 0us     4945 acks/s  groups     298/s  entries  1.18 a group  journal  249.59 MB/s  fsyncs     301/s  EBS IOPS    1088  failed 0
+fsync n2 window 250us w64 16384B think 0us     5035 acks/s  groups     308/s  entries  1.13 a group  journal  249.56 MB/s  fsyncs     312/s  EBS IOPS    1093  failed 0
+fsync n3 window 250us w64 16384B think 0us     5165 acks/s  groups     303/s  entries  1.15 a group  journal  249.70 MB/s  fsyncs     307/s  EBS IOPS    1090  failed 0
+fsync n1 window 250us w64 16384B think 20000us     2170 acks/s  groups     914/s  entries  1.17 a group  journal  107.42 MB/s  fsyncs     916/s  EBS IOPS     986  failed 0
+fsync n2 window 250us w64 16384B think 20000us     2163 acks/s  groups     913/s  entries  1.17 a group  journal  107.35 MB/s  fsyncs     914/s  EBS IOPS     987  failed 0
+fsync n3 window 250us w64 16384B think 20000us     2176 acks/s  groups     911/s  entries  1.17 a group  journal  107.37 MB/s  fsyncs     912/s  EBS IOPS     985  failed 0
+test quorum_log::measure::fsync::symmetric_three_node_fsyncs ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 646 filtered out; finished in 79.59s
+```
 
 ## Not covered by this slice
 

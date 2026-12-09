@@ -146,7 +146,7 @@ fn take(takeover: &NodeLogTakeover, logged: &Logged) -> Took {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Case {
+pub(super) enum Case {
     Crash,
     ZoneLost,
     ZoneLostSlow,
@@ -163,8 +163,10 @@ impl Case {
 }
 
 /// The quorum log: fill at a jittered `rtt`, stop the writer, then take as
-/// `case` says, over a register with S3 latency.
-fn quorum(case: Case, rtt: Duration, records: u64, writers: u32) {
+/// `case` says, over a register with S3 latency. With `wire`, the take's
+/// peer calls are also encoded as the transport would send them (slower)
+/// and their bytes printed.
+pub(super) fn quorum(case: Case, rtt: Duration, records: u64, writers: u32, wire: bool) {
     let r = crig(
         QuorumConfig {
             window: Duration::ZERO,
@@ -223,6 +225,11 @@ fn quorum(case: Case, rtt: Duration, records: u64, writers: u32) {
         },
     ));
     let journal = r.rig.link.replica("w").stats().journal_bytes;
+    let counted = wire.then(|| {
+        let counted = Arc::new(Wire::default());
+        *r.rig.link.wire.lock().unwrap() = Some(Arc::clone(&counted));
+        counted
+    });
     let took = take(&takeover, &logged);
     let (reads, writes) = register.counts();
     let waited = register.waited();
@@ -243,6 +250,9 @@ fn quorum(case: Case, rtt: Duration, records: u64, writers: u32) {
             journal as f64 / 1e6
         ),
     );
+    if let Some(counted) = counted {
+        super::bytes::print_take(case.name(), &counted, journal);
+    }
     assert_eq!(r.store.meter().total(), 0, "a quorum run made S3 requests");
 }
 
@@ -323,7 +333,7 @@ fn takeover_against_the_s3_fence() {
         for &rtt in &rtts {
             let rtt = Duration::from_micros(rtt);
             for case in [Case::Crash, Case::ZoneLost, Case::ZoneLostSlow] {
-                quorum(case, rtt, records, writers);
+                quorum(case, rtt, records, writers, false);
             }
         }
         s3(records);

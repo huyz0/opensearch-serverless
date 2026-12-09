@@ -19,9 +19,11 @@ use oss_writer::log::quorum::{
 
 mod jitter;
 mod stalling;
+mod wire;
 
 pub(super) use jitter::{exponential as jitter_exponential, uniform as jitter_uniform};
 use stalling::Stalling;
+pub(super) use wire::{Kind, Wire};
 
 /// How a peer answers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,6 +64,9 @@ pub(super) struct Link {
     pub(super) read_froms: Mutex<Vec<u64>>,
     /// Entry bytes of recovered runs that reached a replica.
     pub(super) recovered_bytes: AtomicU64,
+    /// When set, each answered call is also encoded as the transport
+    /// would send it and its bytes counted.
+    pub(super) wire: Mutex<Option<Arc<Wire>>>,
 }
 pub(super) type ReadEdit = Box<dyn Fn(&str, &mut ReadAnswer) + Send + Sync>;
 
@@ -117,15 +122,12 @@ impl LogPeer for Link {
             let count = runs.entry(node.to_owned()).or_default();
             *count = count.saturating_add(1);
         }
-        match self.mode(node) {
-            Mode::Up => Ok(self.replica(node).append_run(run)),
-            mode @ (Mode::Slow(_) | Mode::Jittered(_)) => {
-                jitter::pause(mode);
-                Ok(self.replica(node).append_run(run))
-            }
-            Mode::Down => Err(PeerError::Failed("down".into())),
-            Mode::Off => Err(PeerError::Off),
+        self.reach(node)?;
+        let answer = self.replica(node).append_run(run);
+        if let Some(wire) = self.wire() {
+            wire.run(Kind::Append, run, &answer);
         }
+        Ok(answer)
     }
 
     fn seal(
@@ -142,6 +144,9 @@ impl LogPeer for Link {
         let mut answer = self.replica(node).seal(writer, epoch);
         if let (Some(edit), Ok(sealed)) = (self.edit_seal.lock().unwrap().as_ref(), &mut answer) {
             edit(node, sealed);
+        }
+        if let Some(wire) = self.wire() {
+            wire.seal(epoch, &answer);
         }
         Ok(answer)
     }
@@ -171,6 +176,9 @@ impl LogPeer for Link {
         if let (Some(edit), Ok(read)) = (self.edit_read.lock().unwrap().as_ref(), &mut answer) {
             edit(node, read);
         }
+        if let Some(wire) = self.wire() {
+            wire.read(range, incarnation, &answer, replica.incarnation(), out);
+        }
         Ok(answer)
     }
 
@@ -182,11 +190,20 @@ impl LogPeer for Link {
         }
         let bytes = run.frames.iter().map(|f| f.len() as u64).sum::<u64>();
         self.recovered_bytes.fetch_add(bytes, Ordering::Relaxed);
-        Ok(self.replica(node).recover_run(run))
+        let answer = self.replica(node).recover_run(run);
+        if let Some(wire) = self.wire() {
+            wire.run(Kind::Recover, run, &answer);
+        }
+        Ok(answer)
     }
 }
 
 impl Link {
+    /// The wire counter, when one is set.
+    fn wire(&self) -> Option<Arc<Wire>> {
+        self.wire.lock().unwrap().clone()
+    }
+
     /// Waits or fails as `node`'s mode says, before a call reaches it.
     fn reach(&self, node: &str) -> Result<(), PeerError> {
         match self.mode(node) {

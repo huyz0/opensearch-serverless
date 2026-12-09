@@ -2371,6 +2371,7 @@ dependencies = [
  "oss-quorum-log",
  "oss-rest",
  "oss-testkit",
+ "oss-transport",
  "oss-types",
  "rustix",
  "serde_json",

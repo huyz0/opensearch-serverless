@@ -131,6 +131,8 @@ As built (slice 4, U1 to U3): the register still decides, but a replica never re
 - Cross-AZ bytes a write, including the per-shard index, and the cost against the S3 PUTs saved. (⚠️ Corrected 2026-12-09: version 3 entries carry no per-shard index; a write's cross-AZ bytes are its own entry's, see the correction under Per-shard index.)
 - Replica fsync rate and IOPS per node at the chosen window floor.
 
+Results (provisional, emulated round trips and S3, sandbox disk): [ebs-quorum-measure RESULTS](../specs/ebs-quorum-measure/RESULTS.md). They change no default and no setting. Briefly: acks at 0.6 to 5.5 ms p50 with both peers up 0.5 to 2 ms away (the rerun after the format fix), against 105 to 152 ms for the S3 log at its 100 ms window; a minute of writes taken over in under 0.8 s against 15.4 s; recovery as built re-copies the lagging replica's whole lag, not only the entries above LAC; two peers move at least twice each record's bytes across zones, so at the assumed prices the quorum log costs more in transfer than the S3 PUTs it saves above about 0.4 to 1.2 MB/s of records a node; replica groups hardly merge (about one entry a group, so about three fsyncs a node for each ack at light load).
+
 ## Build slices
 
 1. Replica side: journal, durable floor and highest epoch, incarnation id, append/seal/read/recover/trim on a lane, refusals; a pure state machine with crash tests (torn frame, fsync lies modelled by truncation, restart forgetting nothing).

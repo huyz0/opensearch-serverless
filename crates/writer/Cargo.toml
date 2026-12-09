@@ -35,6 +35,9 @@ workspace = true
 [dev-dependencies]
 oss-blob = { workspace = true, features = ["emulator"] }
 oss-testkit = { workspace = true }
+# Test-only: the quorum log measurements encode peer calls as the transport
+# sends them, to count their bytes.
+oss-transport = { workspace = true }
 # Test-only: the recorded segment fixtures are JSON. Exact pin, as oss-compat's.
 serde_json = "=1.0.145"
 
