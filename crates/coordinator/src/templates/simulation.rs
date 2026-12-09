@@ -313,20 +313,40 @@ fn for_index<'a, 'source>(
     Ok(winner)
 }
 
-fn overlay(settings: &mut Vec<(String, Json)>, body: &Json) -> Result<(), Refusal> {
+/// Members of a preview's `template` object, in the order they are merged.
+type Members = Vec<(String, Json)>;
+
+fn overlay(
+    (settings, aliases): (&mut Members, &mut Members),
+    body: &Json,
+    index: &str,
+) -> Result<(), Refusal> {
     let Some(template) = body.get("template") else {
         return Ok(());
     };
     if !matches!(template, Json::Obj(_)) {
         return Err(unsupported("previewing this stored template shape"));
     }
-    for key in ["mappings", "aliases"] {
-        if template
-            .get(key)
-            .is_some_and(|value| !matches!(value, Json::Obj(fields) if fields.is_empty()))
-        {
-            return Err(unsupported("previewing stored mappings or aliases"));
+    if template
+        .get("mappings")
+        .is_some_and(|value| !matches!(value, Json::Obj(fields) if fields.is_empty()))
+    {
+        return Err(unsupported("previewing stored mappings"));
+    }
+    match template.get("aliases") {
+        Some(Json::Obj(given)) => {
+            for (name, value) in given {
+                // A later template's alias of a name replaces an earlier one, `{index}` the index's name.
+                let name = name.replace("{index}", index);
+                match aliases.iter_mut().find(|(n, _)| *n == name) {
+                    Some(slot) => slot.1 = value.clone(),
+                    // ALLOC: one entry an alias of the composed templates, at most 100 each.
+                    None => aliases.push((name, value.clone())),
+                }
+            }
         }
+        None => {}
+        _ => return Err(unsupported("previewing this stored template alias shape")),
     }
     match template.get("settings") {
         Some(Json::Obj(values)) => settings::overlay(settings, values),
@@ -344,6 +364,8 @@ fn compose<'a>(
 ) -> Result<Json, Refusal> {
     // ALLOC: merged settings bounded by the charged overlay work.
     let mut settings = Vec::new();
+    // ALLOC: merged aliases bounded by the charged overlay work.
+    let mut aliases = Vec::new();
     let components = list(winner.body.get("composed_of"));
     if components.len() > MAX_COMPONENT_REFERENCES {
         return Err(composition_limit());
@@ -361,15 +383,15 @@ fn compose<'a>(
         reserve(source.len())?;
         let parsed = read_preview(&name, source, key_check_bytes_left)?;
         budget.overlay(&parsed)?;
-        overlay(&mut settings, &parsed)?;
+        overlay((&mut settings, &mut aliases), &parsed, index)?;
     }
     budget.overlay(&winner.body)?;
-    overlay(&mut settings, &winner.body)?;
+    overlay((&mut settings, &mut aliases), &winner.body, index)?;
     settings::validate(&settings, winner.name, index)?;
     // ALLOC: two response fields.
     Ok(Json::Obj(vec![
         ("settings".into(), Json::Obj(settings)),
-        ("aliases".into(), Json::Obj(Vec::new())),
+        ("aliases".into(), Json::Obj(aliases)),
     ]))
 }
 

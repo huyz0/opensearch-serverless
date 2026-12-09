@@ -48,6 +48,7 @@ mod security_patch;
 mod security_tenants;
 mod settings_update;
 mod template_admin;
+mod template_simulation;
 mod templates;
 mod terms_reduce;
 mod time_value;
