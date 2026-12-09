@@ -17,3 +17,7 @@ Stock `action.auto_create_index` defaults to `true`: `POST /logs-1/_doc` or a `_
 ## Alternatives rejected
 
 Default `false` (safer at scale, but every stock client that indexes into a new name breaks until an operator changes a cluster setting; an operator who wants it off sets one value). Creating from a detached background task (a write must see its index at once).
+
+## Addendum: callers with a security identity
+
+A write by a caller with an identity makes a missing index only when `SecurityGate` (`crates/node/src/doc_route/auto_create_gate.rs`) finds `indices:admin/auto_create` granted on that exact name by the caller's roles, and the system-index guard lets the caller name it. The gate runs before the creator, so a refused name is never made; an unreadable security configuration refuses (503); a node with security on and no gate bound makes nothing. This is stock's check (a separate `AutoCreateAction` after the write permission) and no looser than `PUT /{index}`, which needs `indices:admin/create`. The tenant read-only check is not repeated: the write route's own rule already refused a read-only tenant before the handler ran. Not done: the denial is not audited; aliases in a create body stay 501 for an identity, because every alias route is `all_access`-only here (two of three reviews, the third said build with `indices:admin/aliases`, which would be looser than `POST /_aliases`).

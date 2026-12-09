@@ -101,6 +101,7 @@ mod boot_rollover_count;
 mod boot_search_queue;
 mod boot_search_slots;
 mod boot_security_audit;
+mod boot_security_auto_create;
 mod boot_security_cert;
 mod boot_security_certs_api;
 mod boot_security_compliance;
