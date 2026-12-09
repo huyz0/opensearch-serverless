@@ -151,14 +151,15 @@ fn native_formats_recall_on_the_emulator() {
             Some(&mapping.to_string()),
         );
         let started = Instant::now();
-        for batch in (0..docs).step_by(1000) {
+        for (chunk, batch) in vectors.chunks(1000).enumerate() {
             let mut body = String::new();
-            for id in batch..(batch + 1000).min(docs) {
+            for (offset, vector) in batch.iter().enumerate() {
+                let id = chunk * 1000 + offset;
                 body.push_str(
                     &json!({"index": {"_index": name, "_id": id.to_string()}}).to_string(),
                 );
                 body.push('\n');
-                body.push_str(&json!({"v": vectors[id]}).to_string());
+                body.push_str(&json!({"v": vector}).to_string());
                 body.push('\n');
             }
             let reply = support::request(node.addr(), "POST", "/_bulk", Some(body.as_bytes()));
