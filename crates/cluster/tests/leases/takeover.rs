@@ -1,9 +1,9 @@
 //! docs/specs/lease-heartbeat AC-1: how long a lost host's shard waits for a
 //! successor, with the anchor stamping its lease for five lease times, on a
 //! simulated clock (the lease time is `TTL`, 60 s in a node and 30 s here, so
-//! the bounds are written in it). With a verdict it is the head's claim plus
-//! the verdict (suspect 15 s plus probe 2 s, inside the claim) and one acquire,
-//! no more than claim + 17 s (77 s of the spec's 90 s); without one it is the
+//! the bounds are written in it). With a verdict it is the verdict (suspect
+//! 15 s plus probe 2 s) and one acquire: the head's claim is no floor once
+//! the lease is revoked. Without one it is the
 //! anchor, and the successor takes the shard the moment the lease has run
 //! out, no more than anchor plus claim (360 s).
 
@@ -61,6 +61,8 @@ fn with_a_verdict_a_lost_hosts_shard_is_taken_at_once_though_its_claim_stands() 
     );
     let watcher = fleet.node();
     assert_eq!(watcher.revoke_dead("n1", "en1"), DeadOutcome::Revoked);
+    // The refusal above is remembered for a second.
+    fleet.clock.advance(1_001);
     assert!(
         takes(&heads),
         "the lease is revoked: taken with the claim still standing"

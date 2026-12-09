@@ -132,6 +132,19 @@ impl ShardHeadStore {
         }
     }
 
+    /// Whether the head's owner may be taken from at `now`: its lease is
+    /// revoked or superseded (a verdict, an early revoke, a restart), or the
+    /// claim has run out and its lease is dead by the clock, which is revoked
+    /// first. A claim that stands is a floor only while the lease stands.
+    pub(super) fn owner_gone(&self, owner: &str, head: &ShardHead, now: i64) -> bool {
+        let ephemeral = head.owner_ephemeral_id.as_deref();
+        if head.is_held_at(now) {
+            self.oracle.is_revoked(owner, ephemeral)
+        } else {
+            self.oracle.revoke(owner, ephemeral)
+        }
+    }
+
     fn acquire_once(
         &self,
         index: &str,
@@ -182,16 +195,9 @@ impl ShardHeadStore {
         if !other_incarnation
             && let Some(owner) = current.owner_node_id.as_deref()
             && owner != node_id
+            && !self.owner_gone(owner, &current, now)
         {
-            let ephemeral = current.owner_ephemeral_id.as_deref();
-            let gone = if current.is_held_at(now) {
-                self.oracle.is_revoked(owner, ephemeral)
-            } else {
-                self.oracle.revoke(owner, ephemeral)
-            };
-            if !gone {
-                return Ok(Acquisition::HeldByAnother(current));
-            }
+            return Ok(Acquisition::HeldByAnother(current));
         }
         let taken_from = if other_incarnation {
             None

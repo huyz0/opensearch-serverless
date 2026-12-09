@@ -81,7 +81,6 @@ fn spawn(cluster: &Cluster, id: &str) -> Proc {
     Proc { child, http }
 }
 
-
 fn one_doc(id: u32) -> String {
     format!("{{\"index\":{{\"_index\":\"logs\",\"_id\":\"{id}\"}}}}\n{{\"n\":{id}}}\n")
 }
@@ -118,7 +117,9 @@ fn stall(mode: &str, signal: &str, give_up: Duration) -> (Option<Duration>, u32)
     }
     let total = WATCHERS + 1;
     wait_for("every survivor sees the process", 60, || {
-        slots.iter().all(|s| cluster.nodes_seen(*s) as usize == total)
+        slots
+            .iter()
+            .all(|s| cluster.nodes_seen(*s) as usize == total)
     });
     // Pings run, and the heartbeat role is on every lease, before the stop.
     std::thread::sleep(Duration::from_secs(20));
@@ -144,7 +145,9 @@ fn the_write_stall_after_a_crash_and_after_a_freeze() {
     let give_up = Duration::from_secs(130);
     for (mode, signal) in [("off", "KILL"), ("off", "STOP"), ("verdict", "STOP")] {
         let (first, refused) = stall(mode, signal, give_up);
-        eprintln!("stall heartbeat={mode} signal={signal}: first ack after {first:?}, {refused} refused before it");
+        eprintln!(
+            "stall heartbeat={mode} signal={signal}: first ack after {first:?}, {refused} refused before it"
+        );
         assert!(first.is_some(), "no write was acknowledged in {give_up:?}");
     }
 }

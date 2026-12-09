@@ -245,6 +245,23 @@ fn sixteen_members_at_once_are_one_create() {
 }
 
 #[test]
+fn a_buckets_member_whose_owner_lease_is_revoked_is_taken_while_the_claim_stands() {
+    let fleet = Fleet::new();
+    let owner = lease("n1");
+    fleet.node().renew(&owner).unwrap();
+    let heads = bucketed(&fleet, &[("a", "s02-37"), ("b", "s02-37")]);
+    won(heads.acquire("a", 0, "n1", "en1", None).unwrap());
+    let Acquisition::HeldByAnother(_) = heads.acquire("b", 2, "n2", "en2", None).unwrap() else {
+        panic!("refused while the lease stands");
+    };
+    fleet.node().revoke_dead("n1", &owner.ephemeral_id);
+    fleet.clock.advance(1_001);
+    let (head, taken_from) = won(heads.acquire("b", 2, "n2", "en2", None).unwrap());
+    assert_eq!(head.term, 2);
+    assert_eq!(taken_from.as_deref(), Some("n1"));
+}
+
+#[test]
 fn one_of_two_racing_nodes_wins_an_absent_bucket_head() {
     let fleet = Fleet::new();
     // two nodes, each its own store over the one bucket
