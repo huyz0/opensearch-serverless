@@ -21,6 +21,8 @@ mod disk_quantizer;
 mod ivf_quantizer;
 #[path = "boot_native_ann_cost/nested.rs"]
 mod nested;
+#[path = "boot_native_ann_cost/rustfs_recall.rs"]
+mod rustfs_recall;
 #[path = "boot_native_ann_cost/spaces_filters.rs"]
 mod spaces_filters;
 #[path = "boot_native_ann_cost/wal_mapping.rs"]
