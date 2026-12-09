@@ -70,12 +70,20 @@ fn samples(body: &str) -> HashMap<String, f64> {
         } else if let Some(rest) = line.strip_prefix("# TYPE ") {
             let mut parts = rest.split(' ');
             let name = parts.next().expect("name").to_owned();
-            assert!(matches!(parts.next(), Some("counter" | "gauge")), "{line}");
+            assert!(
+                matches!(parts.next(), Some("counter" | "gauge" | "histogram")),
+                "{line}"
+            );
             assert!(helped.contains(&name), "TYPE before HELP: {line}");
             typed.push(name);
         } else if !line.is_empty() {
             let (series, value) = line.rsplit_once(' ').expect("name and value");
             let family = series.split('{').next().expect("family");
+            let family = ["_bucket", "_sum", "_count"]
+                .iter()
+                .find_map(|suffix| family.strip_suffix(suffix))
+                .filter(|base| typed.iter().any(|t| t == base))
+                .unwrap_or(family);
             assert!(typed.iter().any(|t| t == family), "no TYPE for {line}");
             let value: f64 = value.parse().expect("a number");
             assert!(value.is_finite(), "{line}");

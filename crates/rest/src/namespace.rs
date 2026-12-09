@@ -5,9 +5,12 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::error::RestError;
+use crate::method::Method;
 use crate::request::Request;
+use crate::response::Response;
 
 /// Maps the index names one request carries.
 pub trait IndexMap: Send + Sync + std::fmt::Debug {
@@ -44,6 +47,15 @@ pub trait ResponseHook: Send + Sync {
     }
 }
 
+/// Sees how every routed request was answered and how long it took, for a
+/// node's own counters. It runs on the worker after the answer is built, so it
+/// must take no lock and do no I/O.
+pub trait RequestObserver: Send + Sync {
+    /// The request's method, the pattern of the route that served it, the
+    /// status it was answered with and the time the handler took.
+    fn observed(&self, method: Method, pattern: &'static str, status: u16, elapsed: Duration);
+}
+
 /// Sees a response body as the handler writes it; dropped when the response is.
 pub trait BodyTap: Send {
     /// The next bytes of the body.
@@ -55,6 +67,7 @@ pub trait BodyTap: Send {
 pub(crate) struct Hooks {
     before: Option<Arc<dyn RequestHook>>,
     after: Option<Arc<dyn ResponseHook>>,
+    observer: Option<Arc<dyn RequestObserver>>,
 }
 
 /// A shared index map, as a request holds it.
@@ -73,6 +86,35 @@ impl crate::router::Router {
     pub fn with_response_hook(mut self, hook: Arc<dyn ResponseHook>) -> Self {
         self.hook.after = Some(hook);
         self
+    }
+
+    /// Reports every routed request to `observer`.
+    #[must_use]
+    pub fn with_request_observer(mut self, observer: Arc<dyn RequestObserver>) -> Self {
+        self.hook.observer = Some(observer);
+        self
+    }
+
+    /// The clock reading a request starts at, when an observer is set.
+    pub(crate) fn observe_start(&self) -> Option<Instant> {
+        self.hook.observer.as_ref().map(|_| Instant::now())
+    }
+
+    /// Tells the observer how `req` ended: the error's status, or the one sent.
+    pub(crate) fn observe_end(
+        &self,
+        req: &Request<'_>,
+        began: Option<Instant>,
+        result: &Result<(), RestError>,
+        resp: &Response<'_>,
+    ) {
+        if let (Some(observer), Some(began)) = (&self.hook.observer, began) {
+            let status = result
+                .as_ref()
+                .err()
+                .map_or_else(|| resp.status(), RestError::status);
+            observer.observed(req.method, req.route.pattern(), status, began.elapsed());
+        }
     }
 
     /// The response hook's tap for `req`, if it gives one.
