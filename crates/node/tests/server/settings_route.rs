@@ -123,6 +123,8 @@ fn a_refused_update_changes_nothing() {
         (r#"{"index.mapping.total_fields.limit":5}"#, 501),
         (r#"{"index.mapping.depth.limit":5}"#, 501),
         (r#"{"index.mapping.nested_fields.limit":5}"#, 501),
+        // docs/specs/wildcard-field AC-9: final once the index exists.
+        (r#"{"index.serverless.wildcard.block_shift":3}"#, 501),
         ("", 400),
     ] {
         let reply = call(&r, "PUT", "/a/_settings", Some(body));

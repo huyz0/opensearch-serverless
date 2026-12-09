@@ -1034,3 +1034,4 @@ src/nodes_info.rs	new		the os, process and plugins sections of GET /_nodes for t
 tests/cluster_routes/waits.rs	new		cluster health wait parameters
 src/boot/substring_reserve.rs	new		the node budget behind the wildcard field's trigram index: block reads from the query pool, gram maps from the write pool
 src/get_version.rs	new		the version and version_type of a document get: validation as GetRequest does and the 409 on a found document of another version
+src/by_query/uri_query.rs	new		the q family and size of a delete or update by query, and the scroll parameters it accepts without effect

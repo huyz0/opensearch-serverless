@@ -11,6 +11,12 @@ pub const DEPTH_KEY: &str = "index.mapping.depth.limit";
 /// `index.mapping.nested_fields.limit`.
 pub const NESTED_FIELDS_KEY: &str = "index.mapping.nested_fields.limit";
 
+/// `index.serverless.wildcard.block_shift`: the power of two of the documents in a
+/// `wildcard` field's trigram block; final once the index exists.
+pub const WILDCARD_BLOCK_SHIFT_KEY: &str = "index.serverless.wildcard.block_shift";
+/// The largest `index.serverless.wildcard.block_shift`: lucene-rust's longest block.
+pub const WILDCARD_BLOCK_SHIFT_CEILING: u8 = lucene_codecs::substring::MAX_BLOCK_SHIFT;
+
 /// The largest `index.mapping.total_fields.limit` an index may set.
 pub const TOTAL_FIELDS_CEILING: usize = 50_000;
 /// The largest `index.mapping.depth.limit` an index may set: a mapping's JSON
@@ -20,7 +26,19 @@ pub const DEPTH_CEILING: usize = 30;
 /// The largest `index.mapping.nested_fields.limit` an index may set.
 pub const NESTED_FIELDS_CEILING: usize = 10_000;
 
-/// The three mapping limits an index may set.
+/// The least and most an index may set the limit `key` to.
+#[must_use]
+pub fn bounds(key: &str) -> (usize, usize) {
+    match key {
+        DEPTH_KEY => (1, DEPTH_CEILING),
+        NESTED_FIELDS_KEY => (0, NESTED_FIELDS_CEILING),
+        WILDCARD_BLOCK_SHIFT_KEY => (0, usize::from(WILDCARD_BLOCK_SHIFT_CEILING)),
+        _ => (0, TOTAL_FIELDS_CEILING),
+    }
+}
+
+/// The mapping limits an index may set, and the block size of its `wildcard`
+/// fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// The most fields, objects and multi-fields a mapping holds.
@@ -29,6 +47,8 @@ pub struct Limits {
     pub depth: usize,
     /// The most `nested` objects a mapping holds.
     pub nested_fields: usize,
+    /// The power of two of the documents in a `wildcard` field's block.
+    pub wildcard_block_shift: u8,
 }
 
 impl Default for Limits {
@@ -37,6 +57,7 @@ impl Default for Limits {
             total_fields: TOTAL_FIELDS_LIMIT,
             depth: DEPTH_LIMIT,
             nested_fields: NESTED_FIELDS_LIMIT,
+            wildcard_block_shift: lucene_codecs::substring::DEFAULT_BLOCK_SHIFT,
         }
     }
 }
@@ -48,6 +69,7 @@ impl Limits {
         total_fields: usize::MAX,
         depth: usize::MAX,
         nested_fields: usize::MAX,
+        wildcard_block_shift: lucene_codecs::substring::DEFAULT_BLOCK_SHIFT,
     };
 
     /// The limits of an index with these descriptor settings (JSON, flat or
@@ -77,6 +99,13 @@ impl Limits {
         }
         if let Some(v) = read(NESTED_FIELDS_KEY, 0, NESTED_FIELDS_CEILING) {
             limits.nested_fields = v;
+        }
+        if let Some(v) = read(
+            WILDCARD_BLOCK_SHIFT_KEY,
+            0,
+            usize::from(WILDCARD_BLOCK_SHIFT_CEILING),
+        ) {
+            limits.wildcard_block_shift = u8::try_from(v).unwrap_or(limits.wildcard_block_shift);
         }
         limits
     }
@@ -188,7 +217,8 @@ mod tests {
             Limits {
                 total_fields: 2000,
                 depth: 3,
-                nested_fields: 7
+                nested_fields: 7,
+                ..Limits::default()
             }
         );
         let nested =
@@ -223,8 +253,30 @@ mod tests {
             Limits {
                 total_fields: 50_000,
                 depth: 30,
-                nested_fields: 10_000
+                nested_fields: 10_000,
+                ..Limits::default()
             }
+        );
+    }
+
+    #[test]
+    fn the_wildcard_block_shift_is_read_bounded_and_defaults_to_the_codec_size() {
+        assert_eq!(Limits::default().wildcard_block_shift, 5);
+        let read = |text: &[u8]| Limits::of_settings(text).wildcard_block_shift;
+        assert_eq!(read(br#"{"index.serverless.wildcard.block_shift":"2"}"#), 2);
+        assert_eq!(
+            read(br#"{"index":{"serverless":{"wildcard":{"block_shift":0}}}}"#),
+            0
+        );
+        // Above the longest block is held at it; a value that is no number keeps the default.
+        assert_eq!(
+            read(br#"{"index.serverless.wildcard.block_shift":"99"}"#),
+            10
+        );
+        assert_eq!(read(br#"{"index.serverless.wildcard.block_shift":"x"}"#), 5);
+        assert_eq!(
+            read(br#"{"index.serverless.wildcard.block_shift":"-1"}"#),
+            5
         );
     }
 }

@@ -193,3 +193,56 @@ fn a_wildcard_field_is_refused_until_the_setting_is_on_then_searches_by_pattern(
     });
     assert_eq!(count(&node, &q("wildcard", "*/api/*")), 2);
 }
+
+// docs/specs/wildcard-field AC-9
+#[test]
+fn the_block_shift_is_validated_at_create_and_the_index_searches_at_a_small_block() {
+    let dir = TempDir::new("wildcard-shift");
+    let node = start(&config(dir.path())).expect("starts");
+    let r = call(
+        &node,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"serverless.wildcard.enabled":true}}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let create = |shift: &str| {
+        let body = format!(
+            r#"{{"settings":{{"index.number_of_shards":1,"index.serverless.wildcard.block_shift":{shift}}},"mappings":{{"properties":{{"line":{{"type":"wildcard"}}}}}}}}"#
+        );
+        call(&node, "PUT", "/logs", Some(&body)).status
+    };
+    wait_for("the type is accepted", || create("2") != 400);
+    assert_eq!(create("2"), 400, "the index exists now");
+    let dir2 = TempDir::new("wildcard-shift-bad");
+    let other = start(&config(dir2.path())).expect("starts");
+    let r = call(
+        &other,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"serverless.wildcard.enabled":true}}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    for bad in ["11", "-1", "\"x\""] {
+        let body = format!(
+            r#"{{"settings":{{"index.serverless.wildcard.block_shift":{bad}}},"mappings":{{"properties":{{"line":{{"type":"wildcard"}}}}}}}}"#
+        );
+        wait_for("the setting is read", || {
+            call(&other, "PUT", "/logs", Some(&body)).status != 200
+        });
+        assert_eq!(
+            call(&other, "PUT", "/logs", Some(&body)).status,
+            400,
+            "{bad}"
+        );
+    }
+    let mut bulk = String::new();
+    for i in 0..40 {
+        bulk.push_str(&format!("{{\"index\":{{\"_id\":\"{i}\"}}}}\n"));
+        bulk.push_str(&format!("{{\"line\":\"GET /api/item/{i} 200\"}}\n"));
+    }
+    let r = call(&node, "POST", "/logs/_bulk?refresh=true", Some(&bulk));
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(count(&node, r#"{"wildcard":{"line":"*item/3*"}}"#), 11);
+    assert_eq!(count(&node, r#"{"wildcard":{"line":"*/item/7 *"}}"#), 1);
+}
