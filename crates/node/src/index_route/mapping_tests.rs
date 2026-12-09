@@ -177,6 +177,31 @@ fn a_context_aware_grouping_is_refused_unless_the_create_enables_the_setting() {
     assert!(canonical.contains(r#""context_aware_grouping":{"fields":["t"]}"#));
 }
 
+// docs/specs/context-aware-segments AC-13: a grouping script Painless cannot
+// compile is turned away with the mapping, and a good one is kept.
+#[test]
+fn a_grouping_script_that_does_not_compile_is_refused_with_the_mapping() {
+    let svc = service(&store());
+    let on = [("index.context_aware.enabled".to_owned(), "true".to_owned())];
+    let with = |source: &str| {
+        format!(
+            r#"{{"properties":{{"t":{{"type":"keyword"}}}},"context_aware_grouping":{{"fields":["t"],"script":{{"source":"{source}","lang":"painless"}}}}}}"#
+        )
+    };
+    let refused = svc
+        .create_mapping(&with("ctx.t +"), &[], None, &on)
+        .expect_err("refused");
+    let text = format!("{refused:?}");
+    assert!(text.contains("script does not compile"), "{text}");
+    let (canonical, _) = svc
+        .create_mapping(&with("ctx.t + 1"), &[], None, &on)
+        .expect("accepted");
+    assert!(
+        canonical.contains(r#""script":{"source":"ctx.t + 1""#),
+        "{canonical}"
+    );
+}
+
 // docs/specs/context-aware-segments AC-5: a PUT mapping adding a grouping is
 // refused on an index created without the setting, and nothing is stored.
 #[test]

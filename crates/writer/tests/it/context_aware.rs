@@ -8,9 +8,12 @@ use lucene_index::segment_info::{self, LuceneVersion};
 use lucene_index::segment_infos;
 use lucene_store::{ByteBuffersDirectory, Directory};
 use oss_format::WalRecord;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use oss_writer::index::{Expect, GroupingScript, GroupingValue, Shard};
+use oss_writer::index::{
+    Expect, GroupingScript, GroupingValue, MergeGate, MergeGuard, MergeSettings, Shard,
+};
 use oss_writer::mapping::Mapping;
 
 const VERSION: LuceneVersion = LuceneVersion {
@@ -301,4 +304,160 @@ fn replay_names_partitions_with_the_script_and_never_fails() {
     seen.sort();
     assert_eq!(seen, [Some("-2".into()), Some("a-s".into())]);
     assert_eq!(live(&dir), 2);
+}
+
+/// A gate that lets every merge start.
+struct Open;
+
+impl MergeGate for Open {
+    fn try_start(&self, _: u64) -> Option<Box<dyn MergeGuard>> {
+        Some(Box::new(()))
+    }
+}
+
+fn merging(s: Shard<'_>) -> Shard<'_> {
+    s.with_merging(
+        MergeSettings {
+            segments_per_tier: 2,
+            max_merge_at_once: 4,
+            max_merged_segment_bytes: 64 << 20,
+        },
+        Arc::new(Open),
+    )
+}
+
+/// Writes `rounds` refreshes, each with one document of tenant `a` and one of `b`.
+fn rounds(s: &mut Shard<'_>, from: usize, rounds: usize) {
+    for r in from..from + rounds {
+        write(s, &format!("a{r}"), "a");
+        write(s, &format!("b{r}"), "b");
+        s.refresh().expect("refresh");
+    }
+}
+
+// AC-3: the natural merge policy only ever merges segments of one partition,
+// and still merges them.
+#[test]
+fn a_merge_never_joins_two_partitions() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = merging(shard(&dir, Some("tenant")));
+    rounds(&mut s, 0, 8);
+    let seen = buckets(&dir);
+    assert!(
+        seen.iter().all(Option::is_some),
+        "every segment names one partition: {seen:?}"
+    );
+    assert!(
+        seen.len() < 16,
+        "the policy merged: {} segments",
+        seen.len()
+    );
+    assert_eq!(live(&dir), 16);
+    let by: BTreeMap<_, usize> = seen.iter().fold(BTreeMap::new(), |mut m, b| {
+        *m.entry(b.clone()).or_default() += 1;
+        m
+    });
+    assert_eq!(by.len(), 2, "two partitions only: {by:?}");
+}
+
+// AC-10: a shard reopened over the published segments keeps merging per
+// partition, reading each segment's partition from its `.si`.
+#[test]
+fn a_reopened_shard_keeps_merging_per_partition() {
+    let dir = ByteBuffersDirectory::new();
+    {
+        let mut s = shard(&dir, Some("tenant"));
+        rounds(&mut s, 0, 3);
+    }
+    let before = buckets(&dir);
+    assert_eq!(before.len(), 6);
+    let mut s = merging(shard(&dir, Some("tenant")));
+    rounds(&mut s, 3, 6);
+    let seen = buckets(&dir);
+    assert!(seen.iter().all(Option::is_some), "{seen:?}");
+    assert!(seen.len() < 18, "the reopened shard merged: {}", seen.len());
+    assert_eq!(live(&dir), 18);
+}
+
+// AC-12: alternating small bulks (no refresh between) still give one segment
+// per partition at the refresh, and a refresh after each round gives at most
+// one segment per partition per refresh.
+#[test]
+fn alternating_small_bulks_give_one_segment_a_partition_a_refresh() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir, Some("tenant"));
+    for r in 0..4 {
+        write(&mut s, &format!("a{r}"), "a");
+        write(&mut s, &format!("b{r}"), "b");
+    }
+    s.refresh().expect("refresh");
+    assert_eq!(buckets(&dir).len(), 2);
+    let before = buckets(&dir).len();
+    for r in 4..7 {
+        write(&mut s, &format!("a{r}"), "a");
+        write(&mut s, &format!("b{r}"), "b");
+        s.refresh().expect("refresh");
+        assert!(buckets(&dir).len() <= before + 2 * (r - 3));
+    }
+    assert_eq!(buckets(&dir).len(), before + 6);
+}
+
+// AC-6: a shard with the setting off writes the same files, of the same
+// sizes, as a context-aware shard whose documents all take the default
+// partition: the setting changes the segment's attributes and nothing else.
+// (Segment ids differ run to run, so file bytes are compared by extension
+// and length, not content.)
+#[test]
+fn the_setting_changes_attributes_and_not_the_data_files() {
+    fn sizes(dir: &ByteBuffersDirectory) -> BTreeMap<String, u64> {
+        let infos = segment_infos::read_latest(dir).expect("commit");
+        let mut out = BTreeMap::new();
+        for sci in &infos.segments {
+            for name in dir.list_all().expect("list") {
+                if name.starts_with(&sci.segment_name)
+                    && !name.ends_with(".si")
+                    && !name.ends_with(".fnm")
+                {
+                    let ext = name.rsplit('.').next().unwrap_or_default().to_owned();
+                    *out.entry(ext).or_default() += dir.file_length(&name).expect("length");
+                }
+            }
+        }
+        out
+    }
+    let off_dir = ByteBuffersDirectory::new();
+    let on_dir = ByteBuffersDirectory::new();
+    let mut off = shard(&off_dir, None);
+    let mut on = shard(&on_dir, None).with_context_aware(None, 128);
+    for s in [&mut off, &mut on] {
+        for i in 0..20 {
+            write(s, &format!("d{i}"), "a");
+        }
+        s.refresh().expect("refresh");
+    }
+    assert_eq!(buckets(&off_dir), [None]);
+    assert_eq!(buckets(&on_dir), [Some("-2".into())]);
+    assert_eq!(sizes(&off_dir), sizes(&on_dir));
+}
+
+// The native ANN flush admission reads `indexing_buffer_bytes`: a partition
+// parked behind another is still counted, so the admission never sees the
+// buffer shrink while documents wait.
+#[test]
+fn a_parked_partitions_documents_count_toward_the_indexing_buffer() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir, Some("tenant"));
+    for i in 0..200 {
+        write(&mut s, &format!("a{i}"), "a");
+    }
+    let one = s.indexing_buffer_bytes();
+    write(&mut s, "b0", "b");
+    assert!(
+        s.indexing_buffer_bytes() >= one,
+        "parking must not drop the count"
+    );
+    for i in 0..200 {
+        write(&mut s, &format!("b{i}"), "b");
+    }
+    assert!(s.indexing_buffer_bytes() > one);
 }
