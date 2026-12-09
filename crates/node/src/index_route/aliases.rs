@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use oss_coordinator::indices::create::CreateRequest;
 use oss_ext::pin::{Pin, ResolvedLimits};
-use oss_meta::{AliasClock, AliasMutations};
+use oss_meta::{AliasClock, AliasMutations, Target};
 use oss_rest::{Request, RestError};
 
 use super::IndexService;
@@ -66,6 +66,52 @@ impl IndexService {
         let held = self.buffer_bytes.saturating_mul(3);
         req.body().reserve(held)?;
         Ok(held)
+    }
+
+    /// Refuses, before the index is made, an alias that stock refuses: one
+    /// named as the index, as an existing index or data stream, or marked the
+    /// write index while another member is. One read an alias.
+    pub(super) fn check_aliases(&self, index: &str, plan: &Plan) -> Result<(), RestError> {
+        if plan.is_empty() {
+            return Ok(());
+        }
+        // ALLOC: one buffer a create, buffer_bytes, reserved with the alias steps'.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        for (alias, write) in plan {
+            let same = || {
+                refuse(
+                    400,
+                    "invalid_alias_name_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "Invalid alias name [{alias}]: an index or data stream exists with the same name as the alias"
+                    ),
+                )
+            };
+            if alias == index {
+                return Err(same());
+            }
+            let found = self.descriptors.resolve(alias, &mut buf).map_err(|e| {
+                // ALLOC: error path; one message.
+                refuse(500, "index_create_failure", format!("alias [{alias}]: {e}"))
+            })?;
+            match found.target {
+                Target::Index(_) => return Err(same()),
+                Target::Alias(a) if a.data_stream => return Err(same()),
+                Target::Alias(a) if *write == Some(true) && a.write_member.is_some() => {
+                    return Err(refuse(
+                        400,
+                        "illegal_state_exception",
+                        // ALLOC: error path; one message.
+                        format!(
+                            "alias [{alias}] already has a write index; make this one the write index with POST /_aliases"
+                        ),
+                    ));
+                }
+                Target::Alias(_) | Target::Absent => {}
+            }
+        }
+        Ok(())
     }
 
     /// Builds the index, tells the hooks, adds the aliases, and gives back

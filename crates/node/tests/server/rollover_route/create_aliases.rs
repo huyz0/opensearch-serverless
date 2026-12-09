@@ -49,18 +49,15 @@ fn a_second_index_joins_an_alias_the_first_made() {
 #[test]
 fn what_an_alias_cannot_do_here_is_refused_before_the_index_exists() {
     let r = rig();
-    for (name, body) in [
-        ("f", r#"{"aliases":{"x":{"filter":{"term":{"a":1}}}}}"#),
-        ("g", r#"{"aliases":{"x":{"routing":"1"}}}"#),
-        ("h", r#"{"aliases":{"*":{}}}"#),
-        ("i", r#"{"aliases":{"x":{"is_write_index":"yes"}}}"#),
+    for (name, body, status) in [
+        ("f", r#"{"aliases":{"x":{"filter":{"term":{"a":1}}}}}"#, 501),
+        ("g", r#"{"aliases":{"x":{"routing":"1"}}}"#, 501),
+        ("h", r#"{"aliases":{"*":{}}}"#, 501),
+        ("i", r#"{"aliases":{"x":{"is_write_index":"yes"}}}"#, 400),
+        ("j", r#"{"aliases":{"x":"y"}}"#, 400),
     ] {
         let reply = call(&r, "PUT", &format!("/{name}"), Some(body));
-        assert!(
-            reply.status == 400 || reply.status == 501,
-            "{name}: {}",
-            reply.text()
-        );
+        assert_eq!(reply.status, status, "{name}: {}", reply.text());
         assert_eq!(
             call(&r, "HEAD", &format!("/{name}"), None).status,
             404,
@@ -71,15 +68,38 @@ fn what_an_alias_cannot_do_here_is_refused_before_the_index_exists() {
 
 // AC-4
 #[test]
-fn an_alias_that_cannot_be_added_is_told_with_the_index_named_as_made() {
+fn an_alias_named_as_an_index_or_a_second_write_index_is_refused_and_makes_nothing() {
     let r = rig();
     assert_eq!(call(&r, "PUT", "/taken", None).status, 200);
-    let reply = call(&r, "PUT", "/b-1", Some(r#"{"aliases":{"taken":{}}}"#));
-    assert!(reply.status >= 400, "{}", reply.text());
+    let same = call(&r, "PUT", "/k", Some(r#"{"aliases":{"k":{}}}"#));
+    assert_eq!(same.status, 400, "{}", same.text());
     assert!(
-        reply.text().contains("index [b-1] was created but"),
+        same.text().contains("invalid_alias_name_exception"),
         "{}",
-        reply.text()
+        same.text()
     );
-    assert_eq!(call(&r, "HEAD", "/b-1", None).status, 200);
+    let taken = call(
+        &r,
+        "PUT",
+        "/b-1",
+        Some(r#"{"aliases":{"ok":{},"taken":{}}}"#),
+    );
+    assert_eq!(taken.status, 400, "{}", taken.text());
+    assert!(
+        taken.text().contains("invalid_alias_name_exception"),
+        "{}",
+        taken.text()
+    );
+    assert_eq!(call(&r, "HEAD", "/b-1", None).status, 404);
+    assert_eq!(call(&r, "GET", "/_alias/ok", None).status, 404);
+    let first = r#"{"aliases":{"w":{"is_write_index":true}}}"#;
+    assert_eq!(call(&r, "PUT", "/w-1", Some(first)).status, 200);
+    let second = call(&r, "PUT", "/w-2", Some(first));
+    assert_eq!(second.status, 400, "{}", second.text());
+    assert!(
+        second.text().contains("already has a write index"),
+        "{}",
+        second.text()
+    );
+    assert_eq!(call(&r, "HEAD", "/w-2", None).status, 404);
 }

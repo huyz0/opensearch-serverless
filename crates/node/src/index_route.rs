@@ -254,7 +254,6 @@ impl IndexService {
         let pins = self.pinned(req, &asked.settings)?;
         asked.settings = own;
         let aliases = aliases::plan(&mut asked)?;
-        let held_for_aliases = self.reserve_aliases(req, &aliases)?;
         let asked = match &self.templates {
             Some(templates) => {
                 let (mut marker, mut doc, held) = self.template_scratch(req)?;
@@ -270,6 +269,11 @@ impl IndexService {
             None => asked,
         };
         let shards = asked.shards;
+        let held_for_aliases = self.reserve_aliases(req, &aliases)?;
+        if let Err(e) = self.check_aliases(index, &aliases) {
+            req.body().release(held_for_aliases);
+            return Err(e);
+        }
         let uuid = self.build_with_aliases(req, index, asked, &pins, &aliases, held_for_aliases)?;
         Ok((uuid, shards))
     }
