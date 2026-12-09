@@ -57,6 +57,19 @@ Results go to RESULTS.md, provisional, with the settings of each cell. The defau
 - G-a: F1 stats and F2 tests.
 - G-b: F3 rig extension, measurement and RESULTS.
 
+## As built
+
+- **G-a:** commit 7523cff.
+  - The `serverless_tail` node stats section names the fallback counter `fell_back`. It counts a refresh that falls back to a publish, whatever the publish then does.
+  - The booted tests run with commit staging checkpointed every 2 s, because the default is 60 s.
+- **G-b:** the measurement deviates from F3 in four ways:
+  - **Cell length:** 90 s, not 30 s, so that one staging checkpoint (60 s by default) lands inside each cell.
+  - **Fleet:** a fresh three-node fleet a cell, with the modes written to the register before start, rather than one fleet with modes set while it runs. Otherwise the keep's high marks, CPU and earlier indices would carry over between cells.
+  - **Warm-up:** under enforce, a cell waits until one commit passes the gate.
+  - **Rate:** the 1,000-a-second cells reached about 525 acked a second.
+
+  See [RESULTS.md](RESULTS.md). The finding that matters: the keep reaches its 20,000-record bound before the 60 s staging checkpoint, gate on or off, at about 333 records of 200 bytes a second (derived). Past the bound, the publish that makes readers whole again goes through the copy gate. Not recorded above: the kept maxima are sampled every 500 ms rather than read from the high marks; "commits" counts register writes; the 256 KB/s pace applies to every holder; and the run sets `REFRESH_GATE_MEASURE_SECS=90` (the code's default is 30).
+
 ## Design reviews
 
 Two independent reviews of the draft (2026-12-09), each briefed with the draft and the code: both "accept with changes", no conflicts. Folded in: the draft assumed back-pressure at the tail's bound, but the keep drops the oldest records and never refuses or slows writes, after which refreshes fall back to a gated publish (`CopiesShort` under enforce with a holder gone), so AC-4 pins what happens and write refusal is left to its own decision; `serving` also answers from the tail (only `owner` publishes synchronously); no tail stats exist, so they come first; "publish lag from a refresh" is undefined under `everywhere`, so keep age is reported instead; the suite rig needs zones, copy directories and holders; a stressed cell with a slow holder is what can inform an enforce default; fallback counts, gate short/busy counts, GETs and PUTs per commit and CPU added; modes set by persisted settings. One review would have dropped `observe` and the `everywhere` refresh-time cells (gate-independent by construction); they are kept because the cells are cheap and show that the client does not wait, while the report says so.

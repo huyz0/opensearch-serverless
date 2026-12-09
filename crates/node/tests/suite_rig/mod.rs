@@ -353,6 +353,20 @@ impl Cluster {
         self.ids.iter().position(|id| *id == owner)
     }
 
+    /// The generation of the register at `key` in the emulated store: at
+    /// random on its first write, one more for each swap. The read goes
+    /// through the metered emulator: it counts as a GET and waits its
+    /// latency.
+    pub fn register_generation(&self, key: &str) -> Option<u64> {
+        use oss_blob::BlobStore;
+        let Backing::Emulated(server) = &self._backing else {
+            panic!("the register is read from the emulator");
+        };
+        let mut buf = vec![0u8; 1 << 16];
+        let read = server.store().read_register(key, &mut buf).ok()??;
+        Some(read.generation)
+    }
+
     /// The node id the head of `index` shard `shard` names as its owner,
     /// whether or not that node is one of this cluster's slots.
     pub fn owner_id(&self, index: &str, shard: u32) -> Option<String> {
