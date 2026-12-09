@@ -26,6 +26,15 @@ pub trait TailSink: Send + Sync {
     fn await_visible(&self, _uuid: &str, _shard: u32, _grants: bool) -> bool {
         false
     }
+    /// A refresh that had something to make visible was answered from the
+    /// tail (`from_tail`), or fell back to a publish: counted before the
+    /// publish, whether it then applies, stages or fails.
+    fn refreshed(&self, _from_tail: bool) {}
+    /// The node's `serverless_tail` stats section, as JSON: `None` for a
+    /// sink that keeps nothing.
+    fn stats_json(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Takes the commits publishes stage, to tell the readers of the shard.

@@ -257,3 +257,47 @@ fn a_snapshot_reads_the_records_and_whether_they_are_whole_together() {
     let (records, whole) = keep.snapshot_after(U, 0, 6);
     assert_eq!((seqs(&records), whole), (vec![7], true));
 }
+
+// docs/specs/ebs-refresh-gate AC-1
+#[test]
+fn stats_count_what_is_kept_its_high_mark_drops_and_unheld_shards() {
+    use oss_node::tail_keep::KeepStats;
+    // Two records a shard; bytes unbounded.
+    let keep = small(2, 1 << 20, 1 << 20);
+    assert_eq!(keep.stats(), KeepStats::default());
+    // "d1" + "x" = 3 bytes each.
+    keep.acked(U, 0, &[rec(1, "x"), rec(2, "x"), rec(3, "x")], true);
+    assert_eq!(
+        seqs(&keep.kept_after(U, 0, -1)),
+        [2, 3],
+        "the oldest went for the record bound"
+    );
+    let s = keep.stats();
+    assert_eq!((s.records, s.bytes), (2, 6));
+    assert_eq!((s.high_records, s.high_bytes), (2, 6));
+    assert_eq!((s.dropped, s.unheld_shards), (1, 1));
+    // A publish through 3 holds shard 0's records: none kept, none unheld.
+    keep.published(U, 0, 3);
+    let s = keep.stats();
+    assert_eq!((s.records, s.bytes, s.unheld_shards), (0, 0, 0));
+    assert_eq!(
+        (s.high_records, s.high_bytes),
+        (2, 6),
+        "the high marks stay"
+    );
+    keep.acked(U, 0, &[rec(4, "x")], true);
+    keep.released(U, 0);
+    assert_eq!(keep.stats().records, 0, "a release frees its records");
+    // Past the node bound (3 bytes) the newest record is not kept at all.
+    let keep = small(10, 1 << 20, 3);
+    keep.acked(U, 0, &[rec(1, "x"), rec(2, "x"), rec(3, "x")], true);
+    assert_eq!(seqs(&keep.kept_after(U, 0, -1)), [1, 2]);
+    let s = keep.stats();
+    assert_eq!(
+        (s.records, s.bytes, s.dropped, s.unheld_shards),
+        (2, 6, 1, 1)
+    );
+    keep.acked(U, 1, &[rec(1, "x")], true);
+    let s = keep.stats();
+    assert_eq!((s.records, s.dropped, s.unheld_shards), (2, 2, 2));
+}

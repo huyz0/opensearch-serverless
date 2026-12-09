@@ -62,6 +62,31 @@ struct State {
     shards: HashMap<(String, u32), Kept>,
     /// The sum of every shard's bytes.
     bytes: u64,
+    /// The sum of every shard's records.
+    records: usize,
+    /// The most records and bytes kept at once across the node.
+    high_records: usize,
+    high_bytes: u64,
+    /// Records acknowledged and not kept for want of room, or let go for it.
+    dropped: u64,
+}
+
+/// What a keep holds now, and the most it held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeepStats {
+    /// Records kept across the node.
+    pub records: u64,
+    /// Bytes kept across the node.
+    pub bytes: u64,
+    /// The most records kept at once.
+    pub high_records: u64,
+    /// The most bytes kept at once.
+    pub high_bytes: u64,
+    /// Shards with an acknowledged write no commit holds and the keep
+    /// dropped: only a publish makes it visible.
+    pub unheld_shards: u64,
+    /// Records acknowledged and not kept, or let go, for want of room.
+    pub dropped: u64,
 }
 
 /// The unpublished writes a node acknowledged, per shard.
@@ -128,6 +153,7 @@ impl TailKeep {
             }
             if state.bytes > self.limits.node_bytes {
                 kept.dropped_through = kept.dropped_through.max(record.seq_no());
+                state.dropped = state.dropped.saturating_add(1);
                 continue;
             }
             let bytes = size(record);
@@ -135,6 +161,7 @@ impl TailKeep {
             kept.records.push_back(record.clone());
             kept.bytes = kept.bytes.saturating_add(bytes);
             state.bytes = state.bytes.saturating_add(bytes);
+            state.records = state.records.saturating_add(1);
         }
         while kept.records.len() > self.limits.shard_records || kept.bytes > self.limits.shard_bytes
         {
@@ -145,7 +172,13 @@ impl TailKeep {
             let bytes = size(&dropped);
             kept.bytes = kept.bytes.saturating_sub(bytes);
             state.bytes = state.bytes.saturating_sub(bytes);
+            state.records = state.records.saturating_sub(1);
+            state.dropped = state.dropped.saturating_add(1);
         }
+        // The high marks count what stayed: a record pushed and dropped in
+        // the same call never sat in the keep.
+        state.high_records = state.high_records.max(state.records);
+        state.high_bytes = state.high_bytes.max(state.bytes);
         kept.position = kept.position.saturating_add(records.len() as u64);
         Some(kept.position)
     }
@@ -168,6 +201,7 @@ impl TailKeep {
         };
         kept.published_through = kept.published_through.max(checkpoint);
         let mut freed = 0_u64;
+        let before = kept.records.len();
         kept.records.retain(|record| {
             let held = record.seq_no() <= checkpoint;
             if held {
@@ -177,6 +211,9 @@ impl TailKeep {
         });
         kept.bytes = kept.bytes.saturating_sub(freed);
         state.bytes = state.bytes.saturating_sub(freed);
+        state.records = state
+            .records
+            .saturating_sub(before.saturating_sub(kept.records.len()));
     }
 
     /// Forgets a shard this node no longer writes.
@@ -184,6 +221,7 @@ impl TailKeep {
         let mut guard = self.lock();
         if let Some(kept) = guard.shards.remove(&(uuid.to_owned(), shard)) {
             guard.bytes = guard.bytes.saturating_sub(kept.bytes);
+            guard.records = guard.records.saturating_sub(kept.records.len());
         }
     }
 
@@ -276,5 +314,24 @@ impl TailKeep {
     /// The bytes kept across the node.
     pub fn kept_bytes(&self) -> u64 {
         self.lock().bytes
+    }
+
+    /// What the keep holds now and the most it held, across the node.
+    pub fn stats(&self) -> KeepStats {
+        let guard = self.lock();
+        let unheld = guard
+            .shards
+            .values()
+            .filter(|kept| kept.dropped_through > kept.published_through)
+            .count();
+        let n = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
+        KeepStats {
+            records: n(guard.records),
+            bytes: guard.bytes,
+            high_records: n(guard.high_records),
+            high_bytes: guard.high_bytes,
+            unheld_shards: n(unheld),
+            dropped: guard.dropped,
+        }
     }
 }

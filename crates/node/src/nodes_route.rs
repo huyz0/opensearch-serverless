@@ -126,13 +126,16 @@ pub struct NodesService {
     sampler: crate::proc_stats::Sampler,
     started: std::time::Instant,
     /// The `serverless_copies` section, when this node gates its publishes.
-    copies: Option<CopiesSection>,
+    copies: Option<StatsSection>,
     /// The `serverless_quorum_log` section, when this node runs a replica.
-    quorum_log: Option<CopiesSection>,
+    quorum_log: Option<StatsSection>,
+    /// The `serverless_tail` section, when this node keeps a tail.
+    tail: Option<StatsSection>,
 }
 
-/// Draws a node's `serverless_copies` stats section: `None` without one.
-pub type CopiesSection = Box<dyn Fn() -> Option<String> + Send + Sync>;
+/// Draws one of a node's own stats sections (`serverless_copies`,
+/// `serverless_quorum_log`, `serverless_tail`): `None` without one.
+pub type StatsSection = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 impl NodesService {
     /// The answer for node `local` of cluster `cluster`, serving HTTP on `http`.
@@ -152,21 +155,8 @@ impl NodesService {
             started: std::time::Instant::now(),
             copies: None,
             quorum_log: None,
+            tail: None,
         }
-    }
-
-    /// Draws the `serverless_quorum_log` stats section with `section`.
-    #[must_use]
-    pub fn with_quorum_log(mut self, section: CopiesSection) -> Self {
-        self.quorum_log = Some(section);
-        self
-    }
-
-    /// Draws the `serverless_copies` stats section with `copies`.
-    #[must_use]
-    pub fn with_copies(mut self, copies: CopiesSection) -> Self {
-        self.copies = Some(copies);
-        self
     }
 
     fn info(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {

@@ -6,6 +6,7 @@
 //! here exists and the write path and searches are as they were.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -173,6 +174,10 @@ struct Sink {
     serve: Arc<TailServe>,
     keep: Arc<TailKeep>,
     push: Arc<TailPush>,
+    /// Refreshes answered from the tail, and refreshes that fell back to a
+    /// publish, whatever it then did.
+    from_tail: AtomicU64,
+    fell_back: AtomicU64,
 }
 
 impl TailSink for Sink {
@@ -195,6 +200,31 @@ impl TailSink for Sink {
         self.push
             .await_search_nodes(uuid, shard, crate::tail_await::WAIT, grants)
             && !self.keep.unheld(uuid, shard)
+    }
+
+    fn refreshed(&self, from_tail: bool) {
+        let counter = if from_tail {
+            &self.from_tail
+        } else {
+            &self.fell_back
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn stats_json(&self) -> Option<String> {
+        let k = self.keep.stats();
+        // ALLOC: one short JSON object, per stats call.
+        Some(format!(
+            "{{\"kept\":{{\"records\":{},\"bytes\":{},\"high_records\":{},\"high_bytes\":{}}},\"unheld_shards\":{},\"dropped\":{},\"refreshes\":{{\"from_tail\":{},\"fell_back\":{}}}}}",
+            k.records,
+            k.bytes,
+            k.high_records,
+            k.high_bytes,
+            k.unheld_shards,
+            k.dropped,
+            self.from_tail.load(Ordering::Relaxed),
+            self.fell_back.load(Ordering::Relaxed),
+        ))
     }
 }
 
@@ -364,6 +394,8 @@ pub fn wire<S: oss_blob::BlobStore + 'static>(
         serve,
         keep: Arc::clone(&keep),
         push: Arc::clone(&push),
+        from_tail: AtomicU64::new(0),
+        fell_back: AtomicU64::new(0),
     }));
     let timer = FlushTimer::spawn(move || push.flush(), parts.flush_every);
     let visibility = VisibilityHandle {

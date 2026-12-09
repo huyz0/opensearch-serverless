@@ -114,8 +114,14 @@ impl WriterRole {
                 .get()
                 .is_some_and(|sink| sink.await_visible(&index.uuid, shard, visibility.grants()));
             if confirmed && tail_searchable {
+                if let Some(t) = self.tail.get() {
+                    t.refreshed(true);
+                }
                 return Ok(());
             }
+        }
+        if let Some(t) = self.tail.get() {
+            t.refreshed(false);
         }
         let done = self
             .publish_shard(publishing, &key, &index.name, &slot, false)
@@ -132,6 +138,12 @@ impl WriterRole {
             }
         }
         Ok(())
+    }
+
+    /// The node's `serverless_tail` stats section: `None` without a tail.
+    #[must_use]
+    pub fn tail_stats_json(&self) -> Option<String> {
+        self.tail.get().and_then(|t| t.stats_json())
     }
 
     /// Publishes the commit of `slot`, when `only_if_due` only if the lazy

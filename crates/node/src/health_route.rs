@@ -352,12 +352,14 @@ impl crate::assemble::Assembled {
         let (role, repair) = (Arc::clone(&self.role), Arc::clone(&self.repair));
         let search = Arc::clone(&self.search);
         let (quorum, writer) = (Arc::clone(&self.quorum_log), Arc::clone(&self.role));
+        let tail_writer = Arc::clone(&self.role);
         let nodes = Arc::new(
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
                 .with_quorum_log(Box::new(move || {
                     let replica = quorum.get().and_then(|s| s.stats_json());
                     crate::quorum_peer::section(replica, writer.quorum_log_stats())
                 }))
+                .with_tail(Box::new(move || tail_writer.tail_stats_json()))
                 .with_copies(Box::new(move || {
                     copies_section(
                         role.gating_copy_gates().map(|g| g.stats_json()),

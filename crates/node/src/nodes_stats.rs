@@ -62,6 +62,7 @@ const METRICS: &[&str] = &[
     "concurrency_limiter",
     "serverless_copies",
     "serverless_quorum_log",
+    "serverless_tail",
 ];
 
 /// The names that select the asking node, beside its own id and name: no
@@ -276,6 +277,11 @@ impl NodesService {
         {
             write!(out, ",\"serverless_quorum_log\":{section}")?;
         }
+        if wants.has("serverless_tail")
+            && let Some(section) = self.tail.as_ref().and_then(|draw| draw())
+        {
+            write!(out, ",\"serverless_tail\":{section}")?;
+        }
         write!(
             out,
             ",\"native_memory\":{{\"total_estimated_bytes\":{native_bytes}}}"
@@ -384,4 +390,27 @@ pub(super) fn routes(router: Router, service: &Arc<NodesService>) -> Result<Rout
         )?;
     }
     Ok(router)
+}
+
+impl super::NodesService {
+    /// Draws the `serverless_tail` stats section with `section`.
+    #[must_use]
+    pub fn with_tail(mut self, section: super::StatsSection) -> Self {
+        self.tail = Some(section);
+        self
+    }
+
+    /// Draws the `serverless_quorum_log` stats section with `section`.
+    #[must_use]
+    pub fn with_quorum_log(mut self, section: super::StatsSection) -> Self {
+        self.quorum_log = Some(section);
+        self
+    }
+
+    /// Draws the `serverless_copies` stats section with `copies`.
+    #[must_use]
+    pub fn with_copies(mut self, copies: super::StatsSection) -> Self {
+        self.copies = Some(copies);
+        self
+    }
 }
