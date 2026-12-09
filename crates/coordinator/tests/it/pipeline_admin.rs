@@ -13,6 +13,7 @@ fn a_pipeline_of_supported_processors_is_accepted() {
         ("append", r#"{"field":"a","value":1}"#),
         ("convert", r#"{"field":"a","type":"integer"}"#),
         ("fail", r#"{"message":"m"}"#),
+        ("grok", r#"{"field":"a","patterns":["%{WORD:w}"]}"#),
         ("ip2geo", r#"{"field":"a","datasource":"geo"}"#),
         ("join", r#"{"field":"a","separator":","}"#),
         ("json", r#"{"field":"a"}"#),
@@ -41,9 +42,10 @@ fn an_unsupported_processor_is_refused_with_the_available_list() {
         reason.contains("[script]") && reason.contains("Available processors: append,"),
         "{reason}"
     );
-    let (_, _, nested) =
-        refused(r#"{"processors":[{"set":{"field":"a","value":1,"on_failure":[{"grok":{}}]}}]}"#);
-    assert!(nested.contains("[grok]"), "{nested}");
+    let (_, _, nested) = refused(
+        r#"{"processors":[{"set":{"field":"a","value":1,"on_failure":[{"dissect":{}}]}}]}"#,
+    );
+    assert!(nested.contains("[dissect]"), "{nested}");
     let (_, _, top) = refused(r#"{"processors":[],"on_failure":[{"geoip":{}}]}"#);
     assert!(top.contains("[geoip]"), "{top}");
 }

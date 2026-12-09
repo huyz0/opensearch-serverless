@@ -2018,6 +2018,7 @@ name = "oss-coordinator"
 version = "0.1.0"
 dependencies = [
  "lucene-painless",
+ "onig",
  "oss-blob",
  "oss-cluster",
  "oss-doc",

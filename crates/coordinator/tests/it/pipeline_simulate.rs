@@ -91,7 +91,7 @@ fn the_body_is_read_and_its_faults_named() {
 // AC-1
 #[test]
 fn an_inline_pipeline_the_node_cannot_run_is_refused() {
-    let body = r#"{"pipeline":{"processors":[{"grok":{"field":"a","patterns":["x"]}}]},"docs":[{"_source":{}}]}"#;
+    let body = r#"{"pipeline":{"processors":[{"dissect":{"field":"a","pattern":"x"}}]},"docs":[{"_source":{}}]}"#;
     let refusal = read(body.as_bytes(), false).expect_err("refused");
     assert_eq!((refusal.status, refusal.kind), (400, "invalid_pipeline"));
 }
