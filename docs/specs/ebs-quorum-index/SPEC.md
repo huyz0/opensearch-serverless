@@ -1,6 +1,6 @@
 # Quorum write log: entries without the running index
 
-Status: decided 2026-12-09 after two design reviews (see Design reviews). Q1, Q2 and Q3 built (AC-2 partial: the property test is not run, see VERIFIED). Fixes two findings of [ebs-quorum-measure](../ebs-quorum-measure/RESULTS.md) ("Finding: entry headers grow with the unpublished span"). Creating an `ebs` index still answers 501; nothing has shipped, so no quorum log written by an older build exists outside tests.
+Status: decided 2026-12-09 after two design reviews (see Design reviews). Q1 to Q4 done (AC-2 partial: the property test is not run, see VERIFIED). Fixes two findings of [ebs-quorum-measure](../ebs-quorum-measure/RESULTS.md) ("Finding: entry headers grow with the unpublished span"). Creating an `ebs` index still answers 501; nothing has shipped, so no quorum log written by an older build exists outside tests.
 
 ## Problem
 

@@ -24,7 +24,7 @@ Setup (`crates/writer/tests/it/quorum_log/measure/write.rs`):
 
 No commit failed in any configuration (`failed 0` on every line). An earlier run with the test rig's 500 ms ack timeout failed commits at 64 writers in the `async` bound row, where sandbox fsync stalls reach 300 to 600 ms (see max). That timeout is a test value; the production default is 2 s.
 
-**Affected by a finding (see "Finding: entry headers grow with the unpublished span" below).** These runs publish nothing for 3 s, so every quorum entry's header grows through the run, the more so with more writers (8 or 64 shards) and more entries (0.5 ms rows). The quorum rows' throughput, p99 and peer bytes are therefore pessimistic against steady state and depend on run length. They are to be rerun once the format is fixed. The S3 log rows (about 30 blobs a run) are barely affected.
+**Affected by a finding (see "Finding: entry headers grow with the unpublished span" below).** These runs publish nothing for 3 s, so every quorum entry's header grows through the run, the more so with more writers (8 or 64 shards) and more entries (0.5 ms rows). The quorum rows' throughput, p99 and peer bytes are therefore pessimistic against steady state and depend on run length. They are to be rerun once the format is fixed. The S3 log rows (about 30 blobs a run) are barely affected. **Rerun after the fix:** see "Measurement 1, rerun after the format fix" below; the tables here are the run before it.
 
 ### What the run shows
 
@@ -226,10 +226,154 @@ quorum zone lost, slow   rtt 2.0ms              records    40007 entries    8106
 s3 fence                 put 20+20ms get 10+5ms records    40200 entries     600 (fill   0.0 s) close     63.1 ms replay  15199.0 ms total  15262.1 ms replayed    40200  S3 1 PUTs 1201 reads
 ```
 
-## Measurements 2 to 5
+## After the format fix
 
-Not yet run: takeover, register latency and recovery (sub-slice 5b) and cross-AZ bytes and replica fsync (5c) wait for the format fix above.
+The fix is [ebs-quorum-index](../ebs-quorum-index/SPEC.md): quorum entries carry no running index (format version 3), the takeover reader derives it at fence from headers-only reads, asks the fastest replica first, and reads only a shard's own entries and short gaps between them. Both runs below are on commit 283d377, rustc 1.97.1, release build, same commands and setup as above. Provisional sandbox numbers.
+
+### Measurement 2: takeover, rerun
+
+| Records | Entries | Writer journal | Bytes an entry | Close (crash) | Replay: crash | zone lost | zone lost, one survivor slow | Peer bytes read (crash) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 5,007 | 1,021 | 1.5 MB | 1.47 KB | 96 ms | 0.019 s | 0.019 s | 0.023 s | 6.0 MB |
+| 10,007 | 2,018 | 3.0 MB | 1.49 KB | 80 ms | 0.040 s | 0.031 s | 0.039 s | 12.0 MB |
+| 20,007 | 4,031 | 6.0 MB | 1.49 KB | 79 ms | 0.069 s | 0.057 s | 0.085 s | 24.0 MB |
+| 40,007 | 8,097 | 12.1 MB | 1.49 KB | 86 ms | 0.104 s | 0.106 s | 0.136 s | 48.2 MB |
+
+- **Bytes an entry no longer grow with the span:** 1.5 KB at every size (records about 1 KB, the rest header and frame). At 40,007 records the journal is 12.1 MB against 612 MB before.
+- **Replay** grows about linearly (8 times the records, 5.5 times the time): 0.10 s at 40,007 records, against 8.9 s before and 15.2 s for the S3 log (its 1,201 reads one after another). Close plus replay is 0.19 s.
+- **One slow survivor** (an exponential wait around a 50 ms mean) costs 0.14 s against 0.11 s at 40,007 records (AC-4 of the fix: within 2x), against 400 s before: the reader measures each replica once, reads from the faster, and probes the other now and then (15 peer reads against 12).
+- **Peer bytes read are still about four times the journal**: these 8 writers interleave their 4 shards through the whole span, so each shard's take reads most of it (the fix reads across gaps of up to 16 entries rather than spend a round trip on each run). Shards written apart, or sparse ones, read about their own entries (fix tests). The fence itself reads only headers.
+- **Close** is similar to before (it does not depend on the format): 68 to 98 ms, 141 to 310 ms with one survivor slow (before: 61 to 95 ms, 99 to 272 ms).
+
+```text
+quorum crash             rtt 2.0ms              records     5007 entries    1021 (fill   2.0 s) close     95.8 ms replay     18.8 ms total    114.6 ms replayed     5007  register 3 reads 1 writes, peer 6 reads 6.0 MB, writer journal 1.5 MB
+quorum zone lost         rtt 2.0ms              records     5007 entries    1020 (fill   2.0 s) close     74.0 ms replay     18.8 ms total     92.7 ms replayed     5007  register 3 reads 1 writes, peer 7 reads 5.9 MB, writer journal 1.5 MB
+quorum zone lost, slow   rtt 2.0ms              records     5007 entries    1026 (fill   2.0 s) close    191.8 ms replay     22.5 ms total    214.3 ms replayed     5007  register 3 reads 1 writes, peer 7 reads 6.0 MB, writer journal 1.5 MB
+s3 fence                 put 20+20ms get 10+5ms records     5400 entries     600 (fill   0.0 s) close     63.0 ms replay  15192.2 ms total  15255.2 ms replayed     5400  S3 1 PUTs 1201 reads
+quorum crash             rtt 2.0ms              records    10007 entries    2018 (fill   3.8 s) close     79.5 ms replay     40.2 ms total    119.7 ms replayed    10007  register 3 reads 1 writes, peer 6 reads 12.0 MB, writer journal 3.0 MB
+quorum zone lost         rtt 2.0ms              records    10007 entries    2049 (fill   3.9 s) close     67.9 ms replay     31.3 ms total     99.2 ms replayed    10007  register 3 reads 1 writes, peer 7 reads 12.0 MB, writer journal 3.0 MB
+quorum zone lost, slow   rtt 2.0ms              records    10007 entries    2043 (fill   3.8 s) close    289.0 ms replay     38.7 ms total    327.7 ms replayed    10007  register 3 reads 1 writes, peer 7 reads 12.0 MB, writer journal 3.0 MB
+s3 fence                 put 20+20ms get 10+5ms records    10200 entries     600 (fill   0.0 s) close     63.0 ms replay  15186.4 ms total  15249.4 ms replayed    10200  S3 1 PUTs 1201 reads
+quorum crash             rtt 2.0ms              records    20007 entries    4031 (fill   7.8 s) close     78.9 ms replay     68.8 ms total    147.7 ms replayed    20007  register 3 reads 1 writes, peer 6 reads 24.0 MB, writer journal 6.0 MB
+quorum zone lost         rtt 2.0ms              records    20007 entries    4060 (fill   7.8 s) close     82.6 ms replay     56.8 ms total    139.4 ms replayed    20007  register 3 reads 1 writes, peer 7 reads 24.1 MB, writer journal 6.1 MB
+quorum zone lost, slow   rtt 2.0ms              records    20007 entries    4078 (fill   7.8 s) close    310.0 ms replay     85.2 ms total    395.3 ms replayed    20007  register 3 reads 1 writes, peer 7 reads 24.0 MB, writer journal 6.1 MB
+s3 fence                 put 20+20ms get 10+5ms records    20400 entries     600 (fill   0.0 s) close     63.0 ms replay  15194.4 ms total  15257.3 ms replayed    20400  S3 1 PUTs 1201 reads
+quorum crash             rtt 2.0ms              records    40007 entries    8097 (fill  15.5 s) close     86.4 ms replay    104.0 ms total    190.4 ms replayed    40007  register 3 reads 1 writes, peer 11 reads 48.2 MB, writer journal 12.1 MB
+quorum zone lost         rtt 2.0ms              records    40007 entries    8165 (fill  16.0 s) close     98.2 ms replay    105.6 ms total    203.8 ms replayed    40007  register 3 reads 1 writes, peer 12 reads 48.3 MB, writer journal 12.1 MB
+quorum zone lost, slow   rtt 2.0ms              records    40007 entries    8207 (fill  15.5 s) close    141.3 ms replay    135.7 ms total    277.1 ms replayed    40007  register 3 reads 1 writes, peer 15 reads 48.3 MB, writer journal 12.1 MB
+s3 fence                 put 20+20ms get 10+5ms records    40200 entries     600 (fill   0.0 s) close     63.0 ms replay  15218.4 ms total  15281.4 ms replayed    40200  S3 1 PUTs 1201 reads
+```
+
+### Measurement 1, rerun after the format fix
+
+Each line is one run, in the same layout as "Every configuration" above. Against the run before the fix, the closed-loop 200 B rows:
+
+| Writers | Round trip | acks/s before | after | p50 ms before | after | p99 ms before | after |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | 2 ms | 553 | 566 | 1.48 | 1.41 | 6.46 | 6.20 |
+| 8 | 2 ms | 2,325 | 2,528 | 3.00 | 2.72 | 9.99 | 9.59 |
+| 8 | 0.5 ms | 5,111 | 6,585 | 1.52 | 1.14 | 3.52 | 2.90 |
+| 64 | 2 ms | 12,606 | 15,545 | 4.61 | 3.81 | 11.32 | 10.02 |
+| 64 | 0.5 ms | 16,600 | 23,852 | 3.40 | 2.60 | 6.60 | 5.43 |
+| 64 | 0 (`async` bound) | 15,846 | 33,897 | 2.85 | 1.87 | 6.75 | 3.68 |
+
+- **One writer** barely moves: its entries were small before too (one shard).
+- **More writers gain most, with 200 B records:** at 64 writers the quorum log acks 23 to 44% more a second at lower p50 and p99, and the `async` bound more than doubles. Before the fix every entry carried every unpublished shard's runs, so entry bytes, and the bytes each fsync and peer call carried, grew through the 3 s run; now an entry is its own records. With 16 KiB records, where the index was a small part of each entry, the gain is small or absent: at 64 writers and 2 ms one run fell from 9,491 to 8,853 acks/s with p99 13.9 to 18.1 ms, and the `async` bound gained 3%. Single runs on a shared sandbox disk; read these rows as noise around no change.
+- **The S3 log rows** are unchanged, as expected (same format, version 2).
+- Single acks of 160 to 480 ms still appear in some 16 KiB runs (8 and 64 writers): the sandbox disk's fsync stalls, as before.
+- What the earlier run showed about a slow peer mostly holds: at p99 the 50 ms peer is hidden and the faster-of-two race is lost (p99 6.2 against 10.1 ms at one writer, 2 ms). One run's max (8 writers, 16 KiB, think time, 2 ms) is 49.8 ms, at the slow peer's mean: it may have reached that one ack.
+
+```text
+quorum         w1 200B think 0us rtt 0.5ms        n   4515     1505 acks/s    0.30 MB/s p50    0.57 p99    2.00 max    6.31 ms  runs  1672.2/1k acks  cpu 0.312 s/1k acks  failed 0
+quorum slow    w1 200B think 0us rtt 0.5ms        n   3744     1247 acks/s    0.25 MB/s p50    0.65 p99    2.70 max    4.03 ms  runs  1015.5/1k acks  cpu 0.235 s/1k acks  failed 0
+quorum         w1 200B think 0us rtt 2.0ms        n   1700      566 acks/s    0.11 MB/s p50    1.41 p99    6.20 max    8.75 ms  runs  1561.8/1k acks  cpu 0.312 s/1k acks  failed 0
+quorum slow    w1 200B think 0us rtt 2.0ms        n   1274      424 acks/s    0.08 MB/s p50    1.76 p99   10.11 max   13.86 ms  runs  1050.2/1k acks  cpu 0.220 s/1k acks  failed 0
+async bound    w1 200B think 0us rtt 0            n  15825     5273 acks/s    1.05 MB/s p50    0.17 p99    0.37 max   18.72 ms  runs  1974.8/1k acks  cpu 0.224 s/1k acks  failed 0
+s3 log         w1 200B think 0us put 20+20ms      n     24        8 acks/s    0.00 MB/s p50  129.24 p99  138.87 max  138.87 ms  PUTs  1000.0/1k acks  cpu 0.417 s/1k acks  failed 0
+s3 log         w1 200B think 0us put 20+80ms      n     20        7 acks/s    0.00 MB/s p50  151.31 p99  189.31 max  189.31 ms  PUTs  1000.0/1k acks  cpu 0.000 s/1k acks  failed 0
+quorum         w1 200B think 20000us rtt 0.5ms    n    144       48 acks/s    0.01 MB/s p50    0.58 p99    1.40 max    1.45 ms  runs  1993.1/1k acks  cpu 0.556 s/1k acks  failed 0
+quorum slow    w1 200B think 20000us rtt 0.5ms    n    138       46 acks/s    0.01 MB/s p50    0.79 p99    2.64 max   14.25 ms  runs  1246.4/1k acks  cpu 0.507 s/1k acks  failed 0
+quorum         w1 200B think 20000us rtt 2.0ms    n    150       50 acks/s    0.01 MB/s p50    1.12 p99    4.44 max    4.95 ms  runs  1960.0/1k acks  cpu 0.467 s/1k acks  failed 0
+quorum slow    w1 200B think 20000us rtt 2.0ms    n    127       42 acks/s    0.01 MB/s p50    1.84 p99    8.49 max    8.83 ms  runs  1275.6/1k acks  cpu 0.394 s/1k acks  failed 0
+async bound    w1 200B think 20000us rtt 0        n    141       46 acks/s    0.01 MB/s p50    0.38 p99    2.45 max    2.99 ms  runs  2000.0/1k acks  cpu 0.496 s/1k acks  failed 0
+s3 log         w1 200B think 20000us put 20+20ms  n     20        7 acks/s    0.00 MB/s p50  131.22 p99  138.83 max  138.83 ms  PUTs  1000.0/1k acks  cpu 0.500 s/1k acks  failed 0
+s3 log         w1 200B think 20000us put 20+80ms  n     18        6 acks/s    0.00 MB/s p50  151.21 p99  189.41 max  189.41 ms  PUTs  1000.0/1k acks  cpu 0.000 s/1k acks  failed 0
+quorum         w1 16384B think 0us rtt 0.5ms      n   3852     1284 acks/s   21.03 MB/s p50    0.67 p99    2.15 max    6.49 ms  runs  1706.1/1k acks  cpu 0.436 s/1k acks  failed 0
+quorum slow    w1 16384B think 0us rtt 0.5ms      n   3222     1074 acks/s   17.59 MB/s p50    0.75 p99    2.88 max    4.41 ms  runs  1021.4/1k acks  cpu 0.391 s/1k acks  failed 0
+quorum         w1 16384B think 0us rtt 2.0ms      n   1565      521 acks/s    8.54 MB/s p50    1.57 p99    6.49 max   10.69 ms  runs  1594.2/1k acks  cpu 0.466 s/1k acks  failed 0
+quorum slow    w1 16384B think 0us rtt 2.0ms      n   1208      403 acks/s    6.60 MB/s p50    1.85 p99    9.79 max   14.21 ms  runs  1053.0/1k acks  cpu 0.348 s/1k acks  failed 0
+async bound    w1 16384B think 0us rtt 0          n   8728     2908 acks/s   47.65 MB/s p50    0.30 p99    0.77 max  111.90 ms  runs  1958.6/1k acks  cpu 0.362 s/1k acks  failed 0
+s3 log         w1 16384B think 0us put 20+20ms    n     24        8 acks/s    0.13 MB/s p50  129.33 p99  139.01 max  139.01 ms  PUTs  1000.0/1k acks  cpu 0.417 s/1k acks  failed 0
+s3 log         w1 16384B think 0us put 20+80ms    n     20        7 acks/s    0.11 MB/s p50  151.26 p99  189.35 max  189.35 ms  PUTs  1000.0/1k acks  cpu 0.000 s/1k acks  failed 0
+quorum         w1 16384B think 20000us rtt 0.5ms  n    137       46 acks/s    0.75 MB/s p50    0.63 p99    1.97 max    2.74 ms  runs  1992.7/1k acks  cpu 0.584 s/1k acks  failed 0
+quorum slow    w1 16384B think 20000us rtt 0.5ms  n    153       50 acks/s    0.83 MB/s p50    0.74 p99    2.53 max   31.77 ms  runs  1307.2/1k acks  cpu 0.392 s/1k acks  failed 0
+quorum         w1 16384B think 20000us rtt 2.0ms  n    119       40 acks/s    0.65 MB/s p50    1.32 p99    7.09 max    7.40 ms  runs  1991.6/1k acks  cpu 0.588 s/1k acks  failed 0
+quorum slow    w1 16384B think 20000us rtt 2.0ms  n    148       49 acks/s    0.81 MB/s p50    1.69 p99   11.24 max   12.27 ms  runs  1337.8/1k acks  cpu 0.473 s/1k acks  failed 0
+async bound    w1 16384B think 20000us rtt 0      n    132       44 acks/s    0.71 MB/s p50    0.59 p99    2.18 max    2.24 ms  runs  2000.0/1k acks  cpu 0.682 s/1k acks  failed 0
+s3 log         w1 16384B think 20000us put 20+20ms n     21        7 acks/s    0.11 MB/s p50  129.68 p99  138.92 max  138.92 ms  PUTs  1000.0/1k acks  cpu 0.000 s/1k acks  failed 0
+s3 log         w1 16384B think 20000us put 20+80ms n     19        6 acks/s    0.10 MB/s p50  151.29 p99  189.47 max  189.47 ms  PUTs  1000.0/1k acks  cpu 0.000 s/1k acks  failed 0
+quorum         w8 200B think 0us rtt 0.5ms        n  19773     6585 acks/s    1.32 MB/s p50    1.14 p99    2.90 max    5.48 ms  runs   359.2/1k acks  cpu 0.092 s/1k acks  failed 0
+quorum slow    w8 200B think 0us rtt 0.5ms        n  15681     5225 acks/s    1.04 MB/s p50    1.37 p99    4.10 max   12.90 ms  runs   211.0/1k acks  cpu 0.085 s/1k acks  failed 0
+quorum         w8 200B think 0us rtt 2.0ms        n   7588     2528 acks/s    0.51 MB/s p50    2.72 p99    9.59 max   14.15 ms  runs   327.4/1k acks  cpu 0.107 s/1k acks  failed 0
+quorum slow    w8 200B think 0us rtt 2.0ms        n   5987     1994 acks/s    0.40 MB/s p50    3.29 p99   13.90 max   20.90 ms  runs   214.1/1k acks  cpu 0.109 s/1k acks  failed 0
+async bound    w8 200B think 0us rtt 0            n  45409    15120 acks/s    3.02 MB/s p50    0.54 p99    0.98 max    5.04 ms  runs   432.9/1k acks  cpu 0.091 s/1k acks  failed 0
+s3 log         w8 200B think 0us put 20+20ms      n    192       62 acks/s    0.01 MB/s p50  129.21 p99  139.55 max  139.61 ms  PUTs   125.0/1k acks  cpu 0.104 s/1k acks  failed 0
+s3 log         w8 200B think 0us put 20+80ms      n    160       53 acks/s    0.01 MB/s p50  151.17 p99  189.39 max  189.41 ms  PUTs   125.0/1k acks  cpu 0.062 s/1k acks  failed 0
+quorum         w8 200B think 20000us rtt 0.5ms    n   1152      371 acks/s    0.07 MB/s p50    0.62 p99    2.21 max    3.37 ms  runs  1861.1/1k acks  cpu 0.399 s/1k acks  failed 0
+quorum slow    w8 200B think 20000us rtt 0.5ms    n   1162      382 acks/s    0.08 MB/s p50    0.78 p99    3.32 max    4.42 ms  runs  1005.2/1k acks  cpu 0.250 s/1k acks  failed 0
+quorum         w8 200B think 20000us rtt 2.0ms    n   1049      344 acks/s    0.07 MB/s p50    2.12 p99    7.73 max   11.60 ms  runs  1463.3/1k acks  cpu 0.353 s/1k acks  failed 0
+quorum slow    w8 200B think 20000us rtt 2.0ms    n   1004      327 acks/s    0.07 MB/s p50    3.15 p99   11.96 max   16.03 ms  runs   852.6/1k acks  cpu 0.289 s/1k acks  failed 0
+async bound    w8 200B think 20000us rtt 0        n   1183      390 acks/s    0.08 MB/s p50    0.25 p99    2.27 max    5.30 ms  runs  1983.1/1k acks  cpu 0.321 s/1k acks  failed 0
+s3 log         w8 200B think 20000us put 20+20ms  n    183       61 acks/s    0.01 MB/s p50  115.05 p99  138.34 max  138.82 ms  PUTs   125.7/1k acks  cpu 0.109 s/1k acks  failed 0
+s3 log         w8 200B think 20000us put 20+80ms  n    159       52 acks/s    0.01 MB/s p50  131.96 p99  189.22 max  189.33 ms  PUTs   125.8/1k acks  cpu 0.126 s/1k acks  failed 0
+quorum         w8 16384B think 0us rtt 0.5ms      n  15395     5127 acks/s   84.00 MB/s p50    1.45 p99    3.69 max   40.13 ms  runs   361.6/1k acks  cpu 0.142 s/1k acks  failed 0
+quorum slow    w8 16384B think 0us rtt 0.5ms      n  13615     4535 acks/s   74.30 MB/s p50    1.58 p99    4.96 max    9.04 ms  runs   210.1/1k acks  cpu 0.130 s/1k acks  failed 0
+quorum         w8 16384B think 0us rtt 2.0ms      n   7314     2437 acks/s   39.93 MB/s p50    2.91 p99    9.51 max   15.04 ms  runs   323.2/1k acks  cpu 0.148 s/1k acks  failed 0
+quorum slow    w8 16384B think 0us rtt 2.0ms      n   5469     1819 acks/s   29.81 MB/s p50    3.82 p99   14.38 max   32.52 ms  runs   210.3/1k acks  cpu 0.166 s/1k acks  failed 0
+async bound    w8 16384B think 0us rtt 0          n  20944     6977 acks/s  114.31 MB/s p50    0.96 p99    2.01 max  477.46 ms  runs   414.1/1k acks  cpu 0.149 s/1k acks  failed 0
+s3 log         w8 16384B think 0us put 20+20ms    n    192       62 acks/s    1.02 MB/s p50  129.42 p99  138.99 max  139.04 ms  PUTs   125.0/1k acks  cpu 0.104 s/1k acks  failed 0
+s3 log         w8 16384B think 0us put 20+80ms    n    160       53 acks/s    0.87 MB/s p50  151.24 p99  189.41 max  189.41 ms  PUTs   125.0/1k acks  cpu 0.062 s/1k acks  failed 0
+quorum         w8 16384B think 20000us rtt 0.5ms  n   1181      388 acks/s    6.35 MB/s p50    0.72 p99    2.77 max    3.81 ms  runs  1826.4/1k acks  cpu 0.525 s/1k acks  failed 0
+quorum slow    w8 16384B think 20000us rtt 0.5ms  n   1157      380 acks/s    6.22 MB/s p50    0.92 p99    3.79 max    4.76 ms  runs   984.4/1k acks  cpu 0.415 s/1k acks  failed 0
+quorum         w8 16384B think 20000us rtt 2.0ms  n   1064      349 acks/s    5.71 MB/s p50    2.12 p99    9.03 max   11.39 ms  runs  1485.0/1k acks  cpu 0.414 s/1k acks  failed 0
+quorum slow    w8 16384B think 20000us rtt 2.0ms  n    983      324 acks/s    5.31 MB/s p50    3.03 p99   20.08 max   49.83 ms  runs   832.1/1k acks  cpu 0.305 s/1k acks  failed 0
+async bound    w8 16384B think 20000us rtt 0      n   1202      394 acks/s    6.46 MB/s p50    0.46 p99    1.79 max    6.47 ms  runs  1959.2/1k acks  cpu 0.549 s/1k acks  failed 0
+s3 log         w8 16384B think 20000us put 20+20ms n    183       61 acks/s    0.99 MB/s p50  117.36 p99  138.63 max  139.00 ms  PUTs   125.7/1k acks  cpu 0.109 s/1k acks  failed 0
+s3 log         w8 16384B think 20000us put 20+80ms n    164       53 acks/s    0.86 MB/s p50  128.57 p99  189.37 max  189.53 ms  PUTs   128.0/1k acks  cpu 0.122 s/1k acks  failed 0
+quorum         w64 200B think 0us rtt 0.5ms       n  71857    23852 acks/s    4.77 MB/s p50    2.60 p99    5.43 max   13.05 ms  runs    51.8/1k acks  cpu 0.053 s/1k acks  failed 0
+quorum slow    w64 200B think 0us rtt 0.5ms       n  71483    23745 acks/s    4.75 MB/s p50    2.55 p99    5.78 max   10.77 ms  runs    29.1/1k acks  cpu 0.042 s/1k acks  failed 0
+quorum         w64 200B think 0us rtt 2.0ms       n  46784    15545 acks/s    3.11 MB/s p50    3.81 p99   10.02 max   17.81 ms  runs    45.1/1k acks  cpu 0.046 s/1k acks  failed 0
+quorum slow    w64 200B think 0us rtt 2.0ms       n  37328    12397 acks/s    2.48 MB/s p50    4.53 p99   14.86 max   24.48 ms  runs    28.0/1k acks  cpu 0.045 s/1k acks  failed 0
+async bound    w64 200B think 0us rtt 0           n 102058    33897 acks/s    6.78 MB/s p50    1.87 p99    3.68 max   12.27 ms  runs    70.0/1k acks  cpu 0.041 s/1k acks  failed 0
+s3 log         w64 200B think 0us put 20+20ms     n   1536      494 acks/s    0.10 MB/s p50  129.92 p99  139.09 max  139.26 ms  PUTs    15.6/1k acks  cpu 0.033 s/1k acks  failed 0
+s3 log         w64 200B think 0us put 20+80ms     n   1280      425 acks/s    0.08 MB/s p50  151.30 p99  189.89 max  191.23 ms  PUTs    15.6/1k acks  cpu 0.047 s/1k acks  failed 0
+quorum         w64 200B think 20000us rtt 0.5ms   n   8908     2865 acks/s    0.57 MB/s p50    1.04 p99    3.53 max    9.89 ms  runs   747.4/1k acks  cpu 0.181 s/1k acks  failed 0
+quorum slow    w64 200B think 20000us rtt 0.5ms   n   8823     2871 acks/s    0.57 MB/s p50    1.27 p99    4.28 max   17.37 ms  runs   388.9/1k acks  cpu 0.124 s/1k acks  failed 0
+quorum         w64 200B think 20000us rtt 2.0ms   n   8207     2632 acks/s    0.53 MB/s p50    3.03 p99    9.27 max   14.39 ms  runs   302.2/1k acks  cpu 0.111 s/1k acks  failed 0
+quorum slow    w64 200B think 20000us rtt 2.0ms   n   7829     2536 acks/s    0.51 MB/s p50    3.96 p99   13.84 max   17.94 ms  runs   159.8/1k acks  cpu 0.084 s/1k acks  failed 0
+async bound    w64 200B think 20000us rtt 0       n   9389     3058 acks/s    0.61 MB/s p50    0.34 p99    2.00 max    3.98 ms  runs  1507.0/1k acks  cpu 0.255 s/1k acks  failed 0
+s3 log         w64 200B think 20000us put 20+20ms n   1534      490 acks/s    0.10 MB/s p50  111.12 p99  137.02 max  139.14 ms  PUTs    16.3/1k acks  cpu 0.059 s/1k acks  failed 0
+s3 log         w64 200B think 20000us put 20+80ms n   1522      488 acks/s    0.10 MB/s p50  105.09 p99  181.51 max  196.32 ms  PUTs    18.4/1k acks  cpu 0.059 s/1k acks  failed 0
+quorum         w64 16384B think 0us rtt 0.5ms     n  39164    13007 acks/s  213.11 MB/s p50    4.45 p99   11.56 max  162.41 ms  runs    45.7/1k acks  cpu 0.095 s/1k acks  failed 0
+quorum slow    w64 16384B think 0us rtt 0.5ms     n  36018    11971 acks/s  196.13 MB/s p50    4.17 p99   11.88 max  444.43 ms  runs    24.0/1k acks  cpu 0.087 s/1k acks  failed 0
+quorum         w64 16384B think 0us rtt 2.0ms     n  26673     8853 acks/s  145.04 MB/s p50    5.49 p99   18.10 max  474.45 ms  runs    40.8/1k acks  cpu 0.094 s/1k acks  failed 0
+quorum slow    w64 16384B think 0us rtt 2.0ms     n  23215     7694 acks/s  126.06 MB/s p50    6.46 p99   18.33 max  308.48 ms  runs    24.0/1k acks  cpu 0.100 s/1k acks  failed 0
+async bound    w64 16384B think 0us rtt 0         n  33415    11096 acks/s  181.79 MB/s p50    4.01 p99   10.41 max  425.65 ms  runs    47.4/1k acks  cpu 0.092 s/1k acks  failed 0
+s3 log         w64 16384B think 0us put 20+20ms   n   1472      489 acks/s    8.01 MB/s p50  131.01 p99  139.96 max  140.47 ms  PUTs    15.6/1k acks  cpu 0.082 s/1k acks  failed 0
+s3 log         w64 16384B think 0us put 20+80ms   n   1280      420 acks/s    6.88 MB/s p50  152.34 p99  191.14 max  191.55 ms  PUTs    15.6/1k acks  cpu 0.086 s/1k acks  failed 0
+quorum         w64 16384B think 20000us rtt 0.5ms n   8813     2838 acks/s   46.50 MB/s p50    1.30 p99    4.08 max   25.17 ms  runs   661.5/1k acks  cpu 0.235 s/1k acks  failed 0
+quorum slow    w64 16384B think 20000us rtt 0.5ms n   8840     2823 acks/s   46.25 MB/s p50    1.66 p99    4.72 max    9.00 ms  runs   311.8/1k acks  cpu 0.218 s/1k acks  failed 0
+quorum         w64 16384B think 20000us rtt 2.0ms n   7978     2573 acks/s   42.15 MB/s p50    3.31 p99    9.42 max   12.24 ms  runs   285.7/1k acks  cpu 0.175 s/1k acks  failed 0
+quorum slow    w64 16384B think 20000us rtt 2.0ms n   7567     2427 acks/s   39.77 MB/s p50    4.61 p99   15.20 max   20.32 ms  runs   141.7/1k acks  cpu 0.156 s/1k acks  failed 0
+async bound    w64 16384B think 20000us rtt 0     n   9190     3001 acks/s   49.17 MB/s p50    0.61 p99    3.34 max   16.73 ms  runs  1230.8/1k acks  cpu 0.286 s/1k acks  failed 0
+s3 log         w64 16384B think 20000us put 20+20ms n   1617      519 acks/s    8.51 MB/s p50  105.37 p99  134.85 max  140.57 ms  PUTs    16.1/1k acks  cpu 0.074 s/1k acks  failed 0
+s3 log         w64 16384B think 20000us put 20+80ms n   1459      469 acks/s    7.68 MB/s p50  115.00 p99  184.19 max  190.26 ms  PUTs    17.8/1k acks  cpu 0.075 s/1k acks  failed 0
+```
+
+## Measurements 3 to 5
+
+Not yet run: register latency (the takeover lines count register calls, 3 reads and 1 write, but do not time them) and recovery (sub-slice 5b), and cross-AZ bytes and replica fsync (5c).
 
 ## Not covered by this slice
 
-Needed before the `ebs` 501 lifts, and not measured here: the entry-header fix above; ADR 0900's other conditions (a cross-AZ `StateStore`, copies and repair, meter cost classes); ADR 0901's model check or deterministic simulation; ensemble change (writes stall while a peer is down); a throughput ceiling and the memory peak under load; refresh lag; AZ re-copy.
+Needed before the `ebs` 501 lifts, and not measured here: ADR 0900's other conditions (a cross-AZ `StateStore`, copies and repair, meter cost classes); ADR 0901's model check or deterministic simulation; ensemble change (writes stall while a peer is down); a throughput ceiling and the memory peak under load; refresh lag; AZ re-copy.
