@@ -62,9 +62,8 @@ fn the_default_columns_draw_a_started_primary_a_shard_from_the_records_alone() {
         r#"[{"index":"docs","shard":"0","prirep":"p","state":"STARTED"}]"#
     );
     assert_eq!(get(&r, "/_cat/shards/nope").status, 404);
-    // No document count is held, so `docs` draws nothing, as an unknown
-    // column does.
-    assert_eq!(get(&r, "/_cat/shards/docs?h=index,docs").text(), "docs\n");
+    // Nothing published, so the count is 0; the default columns stay four.
+    assert_eq!(get(&r, "/_cat/shards/docs?h=index,docs").text(), "docs 0\n");
     assert_eq!(get(&r, "/_cat/shards/docs?pri=true").status, 400);
 }
 

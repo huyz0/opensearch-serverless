@@ -116,3 +116,37 @@ fn the_doc_columns_sum_each_live_commit_when_asked_and_cost_a_get_a_shard() {
         "no shard read unless docs are drawn"
     );
 }
+
+/// `_cat/shards` draws `docs` from the read `store` makes (docs/specs/cat-shards AC-4).
+#[test]
+fn docs_draws_each_shard_count_from_the_same_read_as_store() {
+    let r = rig();
+    index(&r, "logs", 3);
+    publish_docs(&r, "logs", 0, Some(7));
+    publish_docs(&r, "logs", 1, Some(25));
+    // A manifest that records no count is unknown, never 0.
+    publish_docs(&r, "logs", 2, None);
+    let (reply, asked) = sent(&r, || {
+        get(&r, "/_cat/shards/logs?h=shard,docs,store&bytes=b")
+    });
+    assert_eq!(reply.text(), "0 7    10\n1 25   10\n2 null 10\n");
+    assert!(asked.iter().all(|(op, _)| *op == S3Op::Get), "{asked:?}");
+    // One read a shard serves both columns: the count of GETs is the same as
+    // for `store` alone.
+    let (_, store_only) = sent(&r, || get(&r, "/_cat/shards/logs?h=store"));
+    assert_eq!(asked, store_only, "docs rides on the store read");
+    // The aliases, and a sort by the count reading it though undrawn.
+    assert_eq!(get(&r, "/_cat/shards/logs?h=d").text(), "7\n25\nnull\n");
+    assert_eq!(get(&r, "/_cat/shards/logs?h=dc").text(), "7\n25\nnull\n");
+    assert_eq!(
+        get(&r, "/_cat/shards/logs?h=shard&s=docs:desc").text(),
+        "1\n0\n2\n"
+    );
+    // The default columns read no shard.
+    let (plain, asked) = sent(&r, || get(&r, "/_cat/shards/logs"));
+    assert_eq!(
+        plain.text(),
+        "logs 0 p STARTED\nlogs 1 p STARTED\nlogs 2 p STARTED\n"
+    );
+    assert_eq!(asked, [(S3Op::Get, 1)], "{asked:?}");
+}
