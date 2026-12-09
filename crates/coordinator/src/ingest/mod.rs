@@ -49,6 +49,7 @@ pub const PROCESSORS: &[&str] = &[
     "convert",
     "date",
     "fail",
+    "grok",
     "ip2geo",
     "join",
     "json",
@@ -76,6 +77,8 @@ pub struct Pipeline {
 
 mod compile;
 mod date;
+mod grok;
+mod grok_expand;
 mod more;
 mod run;
 pub(crate) mod script;
@@ -124,6 +127,7 @@ pub(super) enum Step {
     Script(script::Script),
     More(more::More),
     Date(date::Date),
+    Grok(grok::Grok),
     Ip2Geo {
         field: String,
         target: String,
