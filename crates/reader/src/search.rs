@@ -105,6 +105,8 @@ pub struct Hits {
     pub terminated_early: Option<bool>,
     /// The `term` suggestions' answers, in request order.
     pub suggest: Vec<crate::suggest_term::TermSuggestion>,
+    /// The `phrase` suggestions' answers, in request order.
+    pub phrase: Vec<crate::suggest_phrase::PhraseSuggestion>,
 }
 
 impl Hits {
@@ -402,6 +404,8 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         inner: Vec::new(),
         terminated_early: top.terminated.or(size_zero_early),
         suggest: Vec::new(),
+        // ALLOC: empty, no allocation.
+        phrase: Vec::new(),
     };
     hits.inner =
         crate::search_inner_hits::fill(&inner_plans, shard, &segments, &hits.hits, &cx, index)?;

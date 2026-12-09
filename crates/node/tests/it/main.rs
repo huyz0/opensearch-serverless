@@ -38,6 +38,7 @@ mod multi_terms_reserve;
 mod never_written;
 mod open_prefetch;
 mod open_prefetch_layout;
+mod phrase_suggest;
 mod plugin_builtin;
 mod plugin_conformance;
 mod plugin_events;

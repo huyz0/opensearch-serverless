@@ -83,18 +83,18 @@ pub struct TermSuggestion {
     pub entries: Vec<TermEntry>,
 }
 
-fn illegal(reason: String) -> ShardError {
+pub(crate) fn illegal(reason: String) -> ShardError {
     ShardError::bad_request(Failure::plain("illegal_argument_exception", reason))
 }
 
-fn too_many() -> ShardError {
+pub(crate) fn too_many() -> ShardError {
     // ALLOC: error path; one message.
     unsupported(&format!(
         "more than [{MAX_TOKENS}] terms to suggest for in one request"
     ))
 }
 
-fn unsupported(what: &str) -> ShardError {
+pub(crate) fn unsupported(what: &str) -> ShardError {
     // ALLOC: error path; one message.
     illegal(format!("{what} is not supported by this node yet"))
 }
@@ -134,7 +134,7 @@ pub fn reserved(specs: &[TermSpec]) -> usize {
 }
 
 /// `DirectSpellcheckerSettings.createDirectSpellChecker` for `spec`.
-fn checker(spec: &TermSpec) -> Result<DirectSpellChecker, ShardError> {
+pub(crate) fn checker(spec: &TermSpec) -> Result<DirectSpellChecker, ShardError> {
     let mut c = DirectSpellChecker::new();
     c.set_accuracy(spec.accuracy);
     c.set_comparator(match spec.sort {
@@ -171,20 +171,19 @@ fn checker(spec: &TermSpec) -> Result<DirectSpellChecker, ShardError> {
 /// The terms of `spec`'s text with their offsets, analysed as
 /// `SuggestionBuilder.populateCommonFields` picks: the `analyzer` named,
 /// else the field's search analyzer.
-fn tokens<S: BlobStore + 'static>(
+pub(crate) fn tokens<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
-    spec: &TermSpec,
+    (field_name, analyzer_name, text): (&str, Option<&str>, &str),
     analyzer: &Analyzer,
     budget: usize,
 ) -> Result<Vec<(String, i32, i32)>, ShardError> {
-    let Some(field) = shard.meta.mapping.get(&spec.field) else {
+    let Some(field) = shard.meta.mapping.get(field_name) else {
         // ALLOC: error path; one message.
         return Err(illegal(format!(
-            "no mapping found for field [{}]",
-            spec.field
+            "no mapping found for field [{field_name}]"
         )));
     };
-    let keyword = match spec.analyzer.as_deref() {
+    let keyword = match analyzer_name {
         Some("keyword") => true,
         Some("standard") => false,
         Some(other) => {
@@ -204,14 +203,12 @@ fn tokens<S: BlobStore + 'static>(
         if budget == 0 {
             return Err(too_many());
         }
-        let length = i32::try_from(spec.text.encode_utf16().count()).unwrap_or(i32::MAX);
+        let length = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
         // ALLOC: the one term, the text's bytes.
-        return Ok(vec![(spec.text.clone(), 0, length)]);
+        return Ok(vec![(text.to_owned(), 0, length)]);
     }
     let failed = |e: lucene_analysis::AnalysisError| illegal(e.to_string());
-    let mut stream = analyzer
-        .token_stream(&spec.field, &spec.text)
-        .map_err(failed)?;
+    let mut stream = analyzer.token_stream(field_name, text).map_err(failed)?;
     stream.reset().map_err(failed)?;
     // ALLOC: one term a token, at most MAX_TOKENS.
     let mut out = Vec::new();
@@ -240,10 +237,10 @@ pub fn run<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     specs: &[TermSpec],
     analyzer: &Analyzer,
+    budget: &mut usize,
 ) -> Result<Vec<TermSuggestion>, ShardError> {
     // ALLOC: one answer a suggestion, bounded by the request body.
     let mut out = Vec::with_capacity(specs.len());
-    let mut budget = MAX_TOKENS;
     for spec in specs {
         let inspected = spec
             .shard_size
@@ -262,8 +259,13 @@ pub fn run<S: BlobStore + 'static>(
             Mode::Popular => SuggestMode::SuggestMorePopular,
             Mode::Always => SuggestMode::SuggestAlways,
         };
-        let terms = tokens(shard, spec, analyzer, budget)?;
-        budget = budget.saturating_sub(terms.len());
+        let terms = tokens(
+            shard,
+            (&spec.field, spec.analyzer.as_deref(), &spec.text),
+            analyzer,
+            *budget,
+        )?;
+        *budget = budget.saturating_sub(terms.len());
         // ALLOC: one entry a term, at most MAX_TOKENS.
         let mut entries = Vec::with_capacity(terms.len());
         for (text, offset, length) in terms {
@@ -313,7 +315,9 @@ pub(crate) fn searched<S: BlobStore + 'static>(
     let Some(specs) = &source.suggest else {
         return search(source);
     };
-    let suggest = run(shard, specs, analyzer)?;
+    let mut budget = MAX_TOKENS;
+    let suggest = run(shard, &specs.terms, analyzer, &mut budget)?;
+    let phrase = crate::suggest_phrase::run(shard, &specs.phrases, analyzer, &mut budget)?;
     let only = source.query.is_none() && source.aggs.is_empty() && source.pipelines.is_empty();
     let mut hits = if only {
         // No hit is collected, so nothing that orders, narrows or rescores
@@ -344,6 +348,7 @@ pub(crate) fn searched<S: BlobStore + 'static>(
         search(source)?
     };
     hits.suggest = suggest;
+    hits.phrase = phrase;
     Ok(hits)
 }
 
