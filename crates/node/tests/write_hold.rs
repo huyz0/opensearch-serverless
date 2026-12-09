@@ -149,3 +149,58 @@ fn a_failure_that_may_have_been_applied_is_never_sent_again() {
     assert_eq!(*routes.sent.lock().expect("lock"), ["peer"], "asked once");
     assert!(took < Duration::from_millis(500), "{took:?}");
 }
+
+// AC-8
+#[test]
+fn a_node_holds_no_more_groups_than_its_cap_and_fails_the_rest_at_once() {
+    let c = cluster();
+    let one = first_writer(&c);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let take = takeover(&c, &one, &calls);
+    let routes = Arc::new(Dying {
+        inner: oss_node::descriptor_routes::DescriptorRoutes::new(
+            oss_meta::DescriptorStore::new(c.store.clone(), "", oss_meta::DeleteMode::Tombstone)
+                .expect("names"),
+            1 << 16,
+        ),
+        named: usize::MAX,
+        asked: AtomicUsize::new(0),
+        sent: Mutex::new(Vec::new()),
+        kind: "unavailable_shards_exception",
+        reason: REFUSED,
+    });
+    let kept = Arc::clone(&routes);
+    let two = node_routed(&c, "node-2", 2, true, Some(take), move |_| kept);
+    let settings = BTreeMap::from([
+        ("serverless.write.hold_millis".to_owned(), "1500".to_owned()),
+        (
+            "serverless.write.hold_max_groups".to_owned(),
+            "1".to_owned(),
+        ),
+    ]);
+    two.role.apply_hold(&settings).expect("settings");
+    let role = &two.role;
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            let started = Instant::now();
+            (write(role, "a"), started.elapsed())
+        });
+        // The first group is holding before the second arrives.
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        let second = (write(role, "b"), started.elapsed());
+        (first.join().expect("first"), second)
+    });
+    assert!(matches!(first.0, ItemResult::Failed { status: 503, .. }));
+    assert!(
+        first.1 >= Duration::from_millis(1_500),
+        "held: {:?}",
+        first.1
+    );
+    assert!(matches!(second.0, ItemResult::Failed { status: 503, .. }));
+    assert!(
+        second.1 < Duration::from_millis(300),
+        "failed at once: {:?}",
+        second.1
+    );
+}
