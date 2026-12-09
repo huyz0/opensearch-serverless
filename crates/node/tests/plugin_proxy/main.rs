@@ -345,10 +345,9 @@ fn a_chunked_request_body_is_reframed_for_the_upstream() {
 
 #[test]
 fn a_refused_connect_tries_the_next_upstream_and_all_refused_is_502() {
-    let dead = {
-        let l = TcpListener::bind("127.0.0.1:0").expect("binds");
-        format!("http://{}", l.local_addr().expect("addr"))
-    };
+    // Port 1 is privileged and unused, so a connect to it is refused; a port
+    // bound and released here could be taken by another test's upstream.
+    let dead = "http://127.0.0.1:1".to_owned();
     let (live, seen) = upstream(echo);
     let server = start(vec![dead.clone(), live], 1 << 20, LONG);
     for _ in 0..3 {
