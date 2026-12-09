@@ -213,3 +213,10 @@ ppl-where-like|ppl|source=compat-sql | where like(name, 'a%') | fields name
 ppl-where-isnull|ppl|source=compat-sql | where isnull(age) | fields name
 ppl-eval-where|ppl|source=compat-sql | eval x = age + 1 | where x > 30 | fields name, x
 ppl-bin|ppl|source=compat-sql | bin age span=10 | fields name, age
+ppl-pct-two|ppl|source=compat-sql | stats percentile(age, 50), percentile(age, 90)
+ppl-pct-double|ppl|source=compat-sql | stats percentile(balance, 25) as p
+ppl-pct-by|ppl|source=compat-sql | stats percentile_approx(age, 50) by city
+ppl-pct-fraction|ppl|source=compat-sql | stats percentile(age, 50.5)
+ppl-pct-edges|ppl|source=compat-sql | stats percentile(age, 0), percentile(age, 100)
+ppl-pct-over|ppl|source=compat-sql | stats percentile(age, 150)
+ppl-pct-text|ppl|source=compat-sql | stats percentile(city, 50)

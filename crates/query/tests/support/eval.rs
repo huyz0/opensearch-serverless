@@ -312,6 +312,7 @@ pub fn aggregate(docs: &[Value], aggs: &Value) -> Value {
                 json!({"value": distinct.len()})
             }
             "extended_stats" => extended_stats(&numbers(docs, field)),
+            "percentiles" => percentiles(&numbers(docs, field), &body["percents"]),
             "composite" => composite(docs, body, spec.get("aggregations")),
             "top_hits" => {
                 let size = body["size"].as_u64().unwrap() as usize;
@@ -331,6 +332,31 @@ pub fn aggregate(docs: &[Value], aggs: &Value) -> Value {
 
 /// The variances and deviations of an `extended_stats`, by the engine's sums of squares;
 /// the sampling ones are null for fewer than two values, all of them for none.
+/// The percentiles of a small sample as the t-digest answers it while every value is its own
+/// centroid: the value whose centre the rank falls on, and a straight line between centres.
+fn percentiles(n: &[f64], percents: &Value) -> Value {
+    let mut v = n.to_vec();
+    v.sort_by(f64::total_cmp);
+    let mut values = serde_json::Map::new();
+    for p in percents.as_array().unwrap() {
+        let p = p.as_f64().unwrap();
+        let rank = p / 100.0 * v.len() as f64;
+        let at = if v.is_empty() {
+            Value::Null
+        } else if rank <= 0.5 {
+            json!(v[0])
+        } else if rank >= v.len() as f64 - 0.5 {
+            json!(v[v.len() - 1])
+        } else {
+            let x = rank - 0.5;
+            let i = x.floor() as usize;
+            json!(v[i] + (v[i + 1] - v[i]) * (x - i as f64))
+        };
+        values.insert(format!("{p:?}"), at);
+    }
+    json!({"values": values})
+}
+
 fn extended_stats(n: &[f64]) -> Value {
     if n.is_empty() {
         return json!({"variance_population": null, "variance_sampling": null,

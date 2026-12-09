@@ -98,6 +98,8 @@ pub struct Agg {
     pub field: Option<String>,
     /// `count(DISTINCT field)`.
     pub distinct: bool,
+    /// The second argument as written (the percent of `percentile(age, 90)`).
+    pub arg: Option<String>,
 }
 
 impl Agg {
@@ -106,14 +108,17 @@ impl Agg {
     pub fn name(&self) -> String {
         // ALLOC: one name, bounded by the identifier limit.
         format!(
-            "{}({}{})",
+            "{}({}{}{})",
             self.func,
             if self.distinct && self.func == "count" {
                 "distinct "
             } else {
                 ""
             },
-            self.field.as_deref().unwrap_or("*")
+            self.field.as_deref().unwrap_or("*"),
+            self.arg
+                .as_ref()
+                .map_or(String::new(), |a| format!(", {a}"))
         )
     }
 }

@@ -348,6 +348,7 @@ impl Parser {
                             func: "count".into(),
                             field: None,
                             distinct: false,
+                            arg: None,
                         },
                         Some("count".into()),
                     ),
@@ -464,6 +465,7 @@ impl Parser {
                 func: "count".into(),
                 field: None,
                 distinct: false,
+                arg: None,
             }));
         }
         self.agg_call(None)

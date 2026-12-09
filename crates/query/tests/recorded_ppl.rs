@@ -32,6 +32,8 @@ const LATER: &[&str] = &[
     "ppl-regex",
     "ppl-regex-not",
     "ppl-bin",
+    "ppl-pct-over",
+    "ppl-pct-text",
 ];
 
 /// Statements about index names: the node resolves the names, so they are checked there.
