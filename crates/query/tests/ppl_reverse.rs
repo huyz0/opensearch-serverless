@@ -134,7 +134,21 @@ fn where_over_an_eval_column_compares_its_expression_as_a_script() {
         "source=t | eval x = age + 1 | where x in (1, 2)",
         "source=t | eval x = age + 1 | where isnull(x)",
         "source=t | eval x = age + 1 | where x between 1 and 3",
+        "source=t | eval x = age + 1 | where like(x, 'a%')",
     ] {
-        assert_eq!(body(q).unwrap_err().status(), 400, "{q}");
+        let err = body(q).unwrap_err();
+        assert_eq!(err.status(), 400, "{q}");
+        assert!(
+            err.details().contains("made by eval"),
+            "{q}: {}",
+            err.details()
+        );
+    }
+    for q in [
+        "source=t | eval x = age + 1 | where age in (1, 2)",
+        "source=t | eval x = age + 1 | where age between 1 and 3",
+        "source=t | eval x = age + 1 | where isnull(age)",
+    ] {
+        assert!(body(q).is_ok(), "{q}");
     }
 }
