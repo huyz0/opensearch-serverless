@@ -6,7 +6,7 @@ Roadmap R15.5 (no Prometheus metrics); the cost guardrails of the plan ("per-req
 
 ## Change
 
-`GET /_prometheus/metrics` answers the Prometheus text format (`text/plain; version=0.0.4; charset=utf-8`) for one node, from counters the node already keeps; nothing new is counted on a request path.
+`GET /_prometheus/metrics` answers the Prometheus text format (`text/plain; version=0.0.4; charset=utf-8`) for one node, from counters the node already keeps; the only count on a request path is the request counters' two atomic adds.
 
 - `oss_s3_requests_total{op}` counter, one sample for each of `get`, `get_range`, `head`, `put`, `copy`, `list`, `delete`: the ledger's totals over every index and `_node` and `_other` (the ledger keeps thousandths of a request, written as decimals).
 - `oss_s3_bytes_total{direction="read"|"written"}` counter.
@@ -16,7 +16,7 @@ Roadmap R15.5 (no Prometheus metrics); the cost guardrails of the plan ("per-req
 
 Every family has `# HELP` and `# TYPE` lines, and a label value is escaped as the format asks. The route needs the usage ledger (`serverless.store_usage`'s metering, on by default as the usage route is); a node without one does not register it. It is admin-only like `/_serverless/usage`. A scrape holds no lock a request path takes and reads atomics only; its cost is one pass over the ledger's lines, bounded by the ledger limit.
 
-Not here: per-index labels (the usage route has them; a label per index would make the series count scale with indices), histograms, and node-stats families other than the above.
+Request counters and the duration histogram are in [request-counters](../request-counters/SPEC.md). Not here: per-index labels (the usage route has them; a label per index would make the series count scale with indices), and node-stats families other than the above.
 
 ## Acceptance criteria
 

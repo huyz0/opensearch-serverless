@@ -267,9 +267,10 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for file in files {
             let text = std::fs::read_to_string(&file).expect("reads");
-            let provides = text
-                .lines()
-                .any(|l| l.starts_with("pub static ") && l.contains("SETTINGS: &[&Setting]"));
+            let provides = text.lines().any(|l| {
+                (l.starts_with("pub static ") || l.starts_with("pub(crate) static "))
+                    && l.contains("SETTINGS: &[&Setting]")
+            });
             if !provides {
                 continue;
             }

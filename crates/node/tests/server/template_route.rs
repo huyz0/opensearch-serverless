@@ -11,6 +11,9 @@ use oss_mem::MemoryBudget;
 use oss_node::template_route::{TemplateService, wired};
 use oss_rest::{Router, Server};
 
+#[path = "template_route/stored_checks.rs"]
+mod stored_checks;
+
 const BUF: usize = 1 << 16;
 const LOGS: &str = r#"{"index_patterns":["logs-*"],"priority":5}"#;
 
@@ -122,7 +125,8 @@ fn what_cannot_be_honoured_is_refused_and_stores_nothing() {
         call(&r, "PUT", "/_index_template/a*", Some(LOGS)).status,
         501
     );
-    let aliased = r#"{"index_patterns":["a"],"template":{"aliases":{"x":{}}}}"#;
+    let aliased =
+        r#"{"index_patterns":["a"],"template":{"aliases":{"x":{"filter":{"term":{"a":1}}}}}}"#;
     assert_eq!(
         call(&r, "PUT", "/_index_template/x", Some(aliased)).status,
         501

@@ -26,7 +26,8 @@ pub(crate) fn index_service(
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?
         .record_changes_in(stripes);
-    let mut indices = IndexService::new(descriptors, Arc::clone(clock), config.pit_buffer_bytes);
+    let mut indices = IndexService::new(descriptors, Arc::clone(clock), config.pit_buffer_bytes)
+        .with_alias_lease(ALIAS_LEASE_TTL_MILLIS);
     if let Some(buckets) = bucket_wiring {
         let (joiner, leaver) = (Arc::clone(buckets), Arc::clone(buckets));
         indices = indices.with_bucket_join(

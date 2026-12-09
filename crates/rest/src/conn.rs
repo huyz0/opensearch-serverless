@@ -453,6 +453,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         index_map: None,
         remote: facts.map(|f| f.addr),
     };
+    let began = shared.router.observe_start();
     let handled = panic::catch_unwind(AssertUnwindSafe(|| {
         shared.router.run_hook(&mut req)?;
         if let Some(tap) = shared.router.tap_for(&req) {
@@ -475,6 +476,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     if result.is_ok() {
         shared.router.run_after(&req, resp.status());
     }
+    shared.router.observe_end(&req, began, &result, &resp);
     // A handler that stopped reading early (or never read) leaves the rest;
     // a small rest is read and dropped so the connection stays usable.
     let body_done = req.body.is_done() || req.body.drain(DRAIN_LIMIT);
