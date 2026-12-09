@@ -5,6 +5,8 @@ use crate::support;
 
 #[path = "get_route/root_refresh.rs"]
 mod root_refresh;
+#[path = "get_route/version.rs"]
+mod version;
 
 use std::net::TcpListener;
 use std::sync::Arc;

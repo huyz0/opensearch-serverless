@@ -1033,3 +1033,4 @@ src/nodes_cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestNo
 src/nodes_info.rs	new		the os, process and plugins sections of GET /_nodes for the answering node, read from this process; the Java shell has none
 tests/cluster_routes/waits.rs	new		cluster health wait parameters
 src/boot/substring_reserve.rs	new		the node budget behind the wildcard field's trigram index: block reads from the query pool, gram maps from the write pool
+src/get_version.rs	new		the version and version_type of a document get: validation as GetRequest does and the 409 on a found document of another version
