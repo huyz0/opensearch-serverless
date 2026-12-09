@@ -207,3 +207,9 @@ ppl-round-negative|ppl|source=compat-sql | eval r = round(balance, -1) | fields 
 ppl-round-int-negative|ppl|source=compat-sql | eval r = round(age, -1) | fields name, r
 ppl-round-int-digits|ppl|source=compat-sql | eval r = round(age, 1) | fields name, r
 sql-round|sql|SELECT name, round(balance, 1) AS r FROM compat-sql
+ppl-regex|ppl|source=compat-sql | regex name='^a.*' | fields name
+ppl-regex-not|ppl|source=compat-sql | regex name!='^a.*' | fields name
+ppl-where-like|ppl|source=compat-sql | where like(name, 'a%') | fields name
+ppl-where-isnull|ppl|source=compat-sql | where isnull(age) | fields name
+ppl-eval-where|ppl|source=compat-sql | eval x = age + 1 | where x > 30 | fields name, x
+ppl-bin|ppl|source=compat-sql | bin age span=10 | fields name, age

@@ -16,6 +16,7 @@ use std::{fs, path::PathBuf};
 /// Statements this slice refuses, each served by a later slice or by the node.
 // `ppl-reverse-after-head`: the plugin reverses the rows a head kept, which a reversed sort cannot give.
 // `ppl-span-*`: a named span, a time unit and a fractional width are not served; stock's text span is an engine defect and its zero width an ArithmeticException, ours are named 400s.
+// `ppl-regex*`: a Java regular expression is not a Lucene one, so it is not pushed; `ppl-bin` labels buckets as text ranges.
 // `ppl-stats-where-group`: a condition on a group field after stats is not pushed yet.
 const LATER: &[&str] = &[
     "ppl-expand",
@@ -28,10 +29,14 @@ const LATER: &[&str] = &[
     "ppl-span-float",
     "ppl-span-text",
     "ppl-span-zero",
+    "ppl-regex",
+    "ppl-regex-not",
+    "ppl-bin",
 ];
 
 /// Statements about index names: the node resolves the names, so they are checked there.
-const NODE: &[&str] = &["ppl-multi-source", "ppl-unknown-index"];
+// `ppl-eval-where` lowers to a Painless `script` query that only the reader's compiler runs.
+const NODE: &[&str] = &["ppl-multi-source", "ppl-unknown-index", "ppl-eval-where"];
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sql")

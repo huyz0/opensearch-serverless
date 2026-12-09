@@ -149,6 +149,7 @@ impl Parser {
             "where" => {
                 self.bump();
                 let p = self.or(None)?;
+                let p = crate::ppl_order::over_evals(p, evals)?;
                 sel.filter = Some(match sel.filter.take() {
                     None => p,
                     Some(Pred::And(mut v)) => {
