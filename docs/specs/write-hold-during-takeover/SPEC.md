@@ -18,6 +18,7 @@ The goal that a node loss costs a write latency, not an error. Today a write for
 - AC-3: a window that ends fails the group with 503, the wait counted from the first send; a send in flight at the end may run past it by its own timeout. `a_window_that_ends_fails_the_group_within_the_window_and_one_pause`.
 - AC-4: a connect refused with the lease standing is marked as delivering nothing and a timeout is not. `a_refused_connect_with_the_lease_standing_says_nothing_was_delivered`.
 - AC-5: a failure that may have been applied is never sent again, whatever the window. `a_failure_that_may_have_been_applied_is_never_sent_again`.
+- AC-7: fault run, by hand: three nodes, the owner of shards killed, one client writing a document at a time through a survivor for 30 s. Hold off: failures during the takeover; hold on: none. `a_killed_owner_with_the_hold_off_and_on` (ignored by default).
 - AC-6: the window is a dynamic cluster setting: the register's value is put in force, its removal returns 0, and a value out of bounds keeps the one in force. unit tests in `crates/node/src/writer/hold.rs`.
 
 ## S3 request budget
