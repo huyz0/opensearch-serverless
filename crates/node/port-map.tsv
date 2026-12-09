@@ -1021,3 +1021,4 @@ src/index_route/caller.rs	new		the create for a caller that is a request or a bu
 src/boot/seams.rs	new		the seams a node declares (blob store here, membership in provider.rs), their table and one line each at start (ADR 0197)
 src/writer/opener/grouping_script.rs	new		runs a context_aware_grouping script with the Painless runtime to name a partition
 src/writer/hold.rs	new		a write waits for the new owner of a shard whose owner is gone; the shell fails it at once
+src/nodes_cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestNodesAction.java@3.10.0	_cat/nodes columns: identity from the lease, process figures for the asking node
