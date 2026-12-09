@@ -440,3 +440,6 @@ fn dfs_runs_over_a_scroll_of_one_shard_and_is_refused_over_several() {
         refused.text()
     );
 }
+
+#[path = "scroll_slice.rs"]
+mod slice;

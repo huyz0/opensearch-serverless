@@ -78,6 +78,20 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
+        if let Some(slice) = &source.slice {
+            // `SearchService`: a slice reads a scroll or a point in time, which is a search of its own.
+            let refusal = if source.pit.is_none() {
+                Some("`slice` cannot be used outside of a scroll context or PIT context".to_owned())
+            } else {
+                slice.too_many("max_slices_per_pit")
+            };
+            if let Some(reason) = refusal {
+                return Err(RestError::exception(
+                    400,
+                    oss_rest::Exception::new("search_exception", reason),
+                ));
+            }
+        }
         let named = req.path_param("index");
         #[cfg(feature = "coordinator")]
         let mut reads = plan::PlanReads::default();

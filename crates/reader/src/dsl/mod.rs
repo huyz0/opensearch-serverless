@@ -18,6 +18,7 @@ pub mod query;
 pub mod registered;
 pub mod rescore;
 pub mod search_after;
+pub mod slice;
 pub mod sort;
 pub mod sort_geo;
 pub mod sort_options;
@@ -44,6 +45,8 @@ mod collapse_tests;
 mod ltr_log_tests;
 #[cfg(test)]
 mod rescore_tests;
+#[cfg(test)]
+mod slice_tests;
 #[cfg(test)]
 mod uri_query_tests;
 

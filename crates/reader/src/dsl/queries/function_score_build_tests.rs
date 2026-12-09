@@ -341,6 +341,7 @@ fn the_seed_is_salted_with_the_shard() {
                 function: Some(crate::dsl::queries::function_score::Function::Random {
                     seed: Some(1),
                     field: None,
+                    unsalted: false,
                 }),
             }],
             score_mode: lucene_engine::function_score::ScoreMode::Multiply,
