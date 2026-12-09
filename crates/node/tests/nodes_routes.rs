@@ -478,3 +478,18 @@ fn cat_nodes_draws_the_identity_columns_and_the_asking_nodes_own_figures() {
     assert_eq!(full.text(), "n1\nabcdefgh-long\n");
     assert_eq!(get(&r, "/_cat/nodes?h=rm&bytes=zz").status, 400);
 }
+
+#[test]
+fn node_stats_count_the_connections_the_server_holds_and_has_accepted() {
+    let r = two_nodes();
+    let http = &json(&r, "/_nodes/_local/stats/http")["nodes"]["n1"]["http"];
+    // The request that asks is itself a connection.
+    assert!(
+        http["current_open"].as_u64().is_some_and(|n| n >= 1),
+        "{http}"
+    );
+    assert!(
+        http["total_opened"].as_u64().is_some_and(|n| n >= 1),
+        "{http}"
+    );
+}

@@ -105,6 +105,8 @@ pub struct NodesService {
     /// What the search gate has done, for `thread_pool.search`; none until
     /// a gate is installed.
     search_slots: Option<SlotsReport>,
+    /// What the HTTP server has accepted and holds open, for `http`.
+    connections: Option<Arc<oss_rest::Counters>>,
 }
 
 impl NodesService {
@@ -125,6 +127,7 @@ impl NodesService {
             started: std::time::Instant::now(),
             page_cache: None,
             search_slots: None,
+            connections: None,
         }
     }
 
@@ -132,6 +135,13 @@ impl NodesService {
     #[must_use]
     pub fn with_page_cache(mut self, cache: Arc<lucene_store::page_cache::PageCache>) -> Self {
         self.page_cache = Some(cache);
+        self
+    }
+
+    /// Draws `http` from the server's connection counters.
+    #[must_use]
+    pub fn with_connections(mut self, counters: Arc<oss_rest::Counters>) -> Self {
+        self.connections = Some(counters);
         self
     }
 
@@ -396,6 +406,19 @@ pub fn routes(router: Router, service: Arc<NodesService>) -> Result<Router, Rout
         "/_cat/nodes",
         CAT_PARAMS,
         move |req: &mut Request<'_>, resp: &mut Response<'_>| service.cat(req, resp),
+    )
+}
+
+/// Stock's `http` section: the connections the server holds open and has accepted.
+pub(crate) fn write_http(
+    out: &mut Vec<u8>,
+    counters: Option<&oss_rest::Counters>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let (open, opened) = counters.map_or((0, 0), |c| (c.open(), c.accepted()));
+    write!(
+        out,
+        ",\"http\":{{\"current_open\":{open},\"total_opened\":{opened}}}"
     )
 }
 

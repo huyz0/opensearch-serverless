@@ -48,12 +48,31 @@ impl From<Exhausted> for StartError {
     }
 }
 
-/// Counters, for operators and tests.
+/// What a server has done with connections, for operators, tests and `_nodes/stats`.
 #[derive(Debug, Default)]
-struct Counters {
+pub struct Counters {
     open: AtomicUsize,
     refused: AtomicU64,
     accepted: AtomicU64,
+}
+
+impl Counters {
+    /// Connections open now, served and waiting.
+    pub fn open(&self) -> usize {
+        self.open.load(Ordering::Acquire)
+    }
+
+    /// Connections accepted and served since the start.
+    pub fn accepted(&self) -> u64 {
+        self.accepted.load(Ordering::Acquire)
+    }
+}
+
+impl Router {
+    /// The counters of the server that serves this router, readable before it starts.
+    pub fn connection_counters(&self) -> Arc<Counters> {
+        Arc::clone(&self.counters)
+    }
 }
 
 /// A running server. Dropping it shuts it down as [`Server::shutdown`] does.
@@ -127,7 +146,7 @@ impl Server {
             shutdown: AtomicBool::new(false),
             queue,
         });
-        let counters = Arc::new(Counters::default());
+        let counters = Arc::clone(&shared.router.counters);
         // ALLOC: startup only; one handle per worker.
         let mut workers = Vec::with_capacity(shared.config.workers);
         for i in 0..shared.config.workers {

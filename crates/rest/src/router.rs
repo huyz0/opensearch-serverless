@@ -150,6 +150,7 @@ pub struct Router {
     owner: Option<&'static str>,
     /// Deprecated path prefixes served by the routes under their successors.
     legacy: Vec<router_legacy::LegacyPrefix>,
+    pub(crate) counters: Arc<crate::server::Counters>,
 }
 
 /// Where a path and method lead.
