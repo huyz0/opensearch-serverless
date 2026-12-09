@@ -97,7 +97,9 @@ impl FencedLog for Fenced {
 impl FencedQuorumLog for Fenced {
     fn forget(&self) -> Result<bool, JanitorError> {
         let Some(judged) = self.1 else {
-            return Err(JanitorError::Log("a quorum log fenced at no register read".into()));
+            return Err(JanitorError::Log(
+                "a quorum log fenced at no register read".into(),
+            ));
         };
         self.0.forget_fenced(judged).map_err(log_error)
     }
