@@ -66,6 +66,7 @@ impl UpdateService {
 
     /// The service a node serves: scripts by id, the write audit, and the
     /// auto-create setting, from `config`.
+    #[cfg(all(feature = "reader", feature = "writer"))]
     pub(crate) fn assembled(
         role: &Arc<WriterRole>,
         config: &crate::assemble_config::Config,
