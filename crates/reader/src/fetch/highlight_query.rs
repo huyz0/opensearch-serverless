@@ -20,10 +20,18 @@ pub(crate) fn attach(
     mapping: &Mapping,
     (index, uuid): (&str, &str),
 ) -> Result<(), ShardError> {
+    // A query a field inherits from the highlight is built once and shared.
+    // ALLOC: one entry a distinct query, bounded by the body's recording.
+    let mut done: Vec<(&crate::dsl::Query, Clause)> = Vec::new();
     for field in &mut plan.fields {
         let Some(query) = &field.options.query else {
             continue;
         };
+        if let Some((_, built)) = done.iter().find(|(q, _)| *q == query) {
+            // ALLOC: one copy of the built query a field that inherits it.
+            field.query = Some(built.clone());
+            continue;
+        }
         let built = to_lucene(query, cx)
             .map_err(|f| ShardError::of_query(shard_failure(f, index, uuid)))?;
         let built = crate::dsl::queries::nested_build::skip_nested(built, mapping);
@@ -44,7 +52,10 @@ pub(crate) fn attach(
             // ALLOC: error path; one message.
             return Err(refused(&format!("a [highlight_query] of {what} query")));
         }
-        field.query = Some(Clause::Boolean(Box::new(built)));
+        let clause = Clause::Boolean(Box::new(built));
+        // ALLOC: one copy of the built query, as above.
+        done.push((query, clause.clone()));
+        field.query = Some(clause);
     }
     Ok(())
 }

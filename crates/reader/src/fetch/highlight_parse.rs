@@ -361,7 +361,14 @@ fn scalar(
                 set.pre = Some("<em class=\"hlt1\">".to_owned());
                 set.post = Some("</em>".to_owned());
             }
-            _ => return Err(refused()),
+            other => {
+                return Err(Fail::Parse(DslError::xcontent(
+                    at,
+                    "[highlight] failed to parse field [tags_schema]",
+                    // ALLOC: error path; one message.
+                    Some(DslError::illegal(format!("Unknown tag schema [{other}]"))),
+                )));
+            }
         },
         "boundary_scanner" => match p.text() {
             "sentence" => set.word_boundary = Some(false),

@@ -127,3 +127,29 @@ fn the_styled_tags_schema_marks_with_the_first_styled_tag() {
         r#"the quick brown <em class="hlt1">fox</em> jumps over the lazy dog"#
     );
 }
+
+// AC-2
+#[test]
+fn a_top_hits_highlight_query_is_refused_and_a_field_one_names_its_wrapper() {
+    let dir = TempDir::new("boot-highlight-query-top-hits");
+    let node = node_with_doc(&dir);
+    let (status, body) = call(
+        &node,
+        "POST",
+        "/h/_search",
+        Some(
+            &json!({"size": 0, "aggs": {"t": {"top_hits": {"highlight": {
+            "fields": {"txt": {"highlight_query": {"match": {"txt": "dog"}}}}}}}}}),
+        ),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body.to_string().contains("highlight_query"), "{body}");
+    let (status, body) = call(
+        &node,
+        "POST",
+        "/h/_search",
+        Some(&json!({"highlight": {"fields": {"txt": {"highlight_query": {"nope": {}}}}}})),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body.to_string().contains("highlight_query"), "{body}");
+}

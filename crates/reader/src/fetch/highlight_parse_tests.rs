@@ -104,7 +104,6 @@ fn unknown_keys_fail_as_opensearch_fails_them() {
 fn what_is_not_served_yet_is_refused() {
     for key in [
         "fragmenter",
-        "highlight_query",
         "highlight_filter",
         "boundary_chars",
         "boundary_max_scan",
@@ -182,8 +181,7 @@ fn a_tags_schema_sets_the_tags_where_it_is_read() {
         plain
     );
     // the last of the tags and the schema wins, as `HighlightBuilder.tagsSchema` assigns at once
-    let (pre, post) = (r#""pre_tags":["<b>"],"post_tags":["</b>"]"#, "");
-    let _ = post;
+    let pre = r#""pre_tags":["<b>"],"post_tags":["</b>"]"#;
     assert_eq!(
         tags_of(&format!(
             r#"{{"tags_schema":"styled",{pre},"fields":{{"a":{{}}}}}}"#
@@ -198,7 +196,7 @@ fn a_tags_schema_sets_the_tags_where_it_is_read() {
     );
     assert_eq!(
         refusal(r#"{"tags_schema":"odd","fields":{"a":{}}}"#),
-        "the highlight's [tags_schema] of this kind is not supported by this node yet"
+        "[1:29] [highlight] failed to parse field [tags_schema]"
     );
     // a field has no tags_schema
     assert!(
@@ -216,5 +214,13 @@ fn force_source_is_read_and_changes_nothing() {
     );
     assert!(
         refusal(r#"{"force_source":"x","fields":{"a":{}}}"#).contains("Failed to parse value [x]")
+    );
+}
+
+#[test]
+fn a_highlight_query_that_is_not_an_object_is_refused() {
+    assert_eq!(
+        refusal(r#"{"highlight_query":1,"fields":{"a":{}}}"#),
+        "the highlight's [highlight_query] of this kind is not supported by this node yet"
     );
 }
