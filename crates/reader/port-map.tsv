@@ -587,3 +587,4 @@ src/aggs/bucket/engine_slices.rs	new		splits a reducible aggregation pass across
 src/ltr/ranklib_text.rs	port	opensearch-learning-to-rank-base/../RankyMcRankFace/src/main/java/ciir/umass/edu/learning/Ranker.java@0.4.0	RankLib text rankers (coordinate ascent, AdaRank, linear regression, RankBoost, RankNet, LambdaRank, ListNet)
 src/ltr/text_tests.rs	new		unit tests of the RankLib text rankers
 src/knn/native_params.rs	new		method_parameters over ivf and disk_hnsw fields (nprobes, ef_search)
+src/fetch/highlight_query.rs	port	server/src/main/java/org/opensearch/search/fetch/subphase/highlight/HighlightPhase.java@3.10.0	a field highlight_query built in place of the search query, rewritten as the search query is

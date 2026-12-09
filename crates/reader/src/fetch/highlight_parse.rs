@@ -6,6 +6,7 @@
 //! it does there.
 
 use crate::dsl::error::DslError;
+use crate::dsl::query::{Query, parse_inner};
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::{bool_value, int_value, suggest};
 use oss_rest::json::Location;
@@ -32,6 +33,8 @@ pub struct Options {
     pub require_field_match: bool,
     /// `boundary_scanner: word`: fragments end at words, not sentences.
     pub word_boundary: bool,
+    /// `highlight_query`: the query the matches are taken from, in place of the search's.
+    pub query: Option<Query>,
 }
 
 /// A parsed `highlight`: the fields to highlight, in request order, each
@@ -54,6 +57,7 @@ struct Partial {
     html: Option<bool>,
     require_field_match: Option<bool>,
     word_boundary: Option<bool>,
+    query: Option<Query>,
 }
 
 impl Partial {
@@ -87,6 +91,8 @@ impl Partial {
                 .or(outer.require_field_match)
                 .unwrap_or(true),
             word_boundary: self.word_boundary.or(outer.word_boundary).unwrap_or(false),
+            // ALLOC: one query a field, bounded by the body's recording.
+            query: self.query.clone().or_else(|| outer.query.clone()),
         }
     }
 }
@@ -94,19 +100,15 @@ impl Partial {
 /// Keys OpenSearch reads that this reader does not serve yet.
 const UNSUPPORTED: &[&str] = &[
     "fragmenter",
-    "force_source",
-    "highlight_query",
     "highlight_filter",
     "boundary_chars",
     "boundary_max_scan",
     "boundary_scanner_locale",
-    "tags_schema",
     "matched_fields",
     "max_analyzer_offset",
     "phrase_limit",
     "options",
     "fragment_offset",
-    "highlight_query",
 ];
 
 /// Which object a key is read in.
@@ -138,6 +140,9 @@ impl Level {
                 "require_field_match",
                 "type",
                 "boundary_scanner",
+                "force_source",
+                "tags_schema",
+                "highlight_query",
             ],
             Level::Field => &[
                 "pre_tags",
@@ -150,6 +155,8 @@ impl Level {
                 "require_field_match",
                 "type",
                 "boundary_scanner",
+                "force_source",
+                "highlight_query",
             ],
         }
     }
@@ -217,6 +224,17 @@ fn read_level(
                 } else {
                     set.post = Some(tag);
                 }
+            }
+            Some(Kind::StartObject) if name == "highlight_query" => {
+                let at = p.location();
+                set.query = Some(parse_inner(p).map_err(|e| {
+                    Fail::Parse(DslError::xcontent(
+                        at,
+                        // ALLOC: error path; one message.
+                        &format!("[{}] failed to parse field [highlight_query]", level.name()),
+                        Some(e),
+                    ))
+                })?);
             }
             Some(Kind::StartObject | Kind::StartArray) => {
                 return Err(
@@ -326,6 +344,23 @@ fn scalar(
             set.require_field_match = Some(bool_value(p).map_err(Fail::Parse)?)
         }
         "type" if p.text() == "unified" => {}
+        // Every highlight is made from the stored source, so forcing it changes nothing.
+        "force_source" => {
+            bool_value(p).map_err(Fail::Parse)?;
+        }
+        // `HighlightBuilder.tagsSchema` sets the tags where the key is read, so a
+        // later `pre_tags` wins and an earlier one does not.
+        "tags_schema" => match p.text() {
+            "default" => {
+                set.pre = Some("<em>".to_owned());
+                set.post = Some("</em>".to_owned());
+            }
+            "styled" => {
+                set.pre = Some("<em class=\"hlt1\">".to_owned());
+                set.post = Some("</em>".to_owned());
+            }
+            _ => return Err(refused()),
+        },
         "boundary_scanner" => match p.text() {
             "sentence" => set.word_boundary = Some(false),
             "word" => set.word_boundary = Some(true),
