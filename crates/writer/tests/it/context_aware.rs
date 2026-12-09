@@ -328,7 +328,7 @@ fn merging(s: Shard<'_>) -> Shard<'_> {
 
 /// Writes `rounds` refreshes, each with one document of tenant `a` and one of `b`.
 fn rounds(s: &mut Shard<'_>, from: usize, rounds: usize) {
-    for r in from..from + rounds {
+    for r in from..from.saturating_add(rounds) {
         write(s, &format!("a{r}"), "a");
         write(s, &format!("b{r}"), "b");
         s.refresh().expect("refresh");
