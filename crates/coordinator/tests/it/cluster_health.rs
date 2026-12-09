@@ -5,8 +5,8 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use oss_coordinator::cluster::health::{
-    Counts, HeadRead, Health, IndexInput, NodeCondition, Params, ShardState, Status, compute,
-    refuse,
+    ActiveShards, Counts, HeadRead, Health, IndexInput, NodeCondition, Params, ShardState, Status,
+    compute, invalid, refuse,
 };
 
 fn cond(text: &str) -> Option<(String, i32)> {
@@ -53,47 +53,42 @@ fn params() -> Params<'static> {
         wait_for_active_shards: None,
         wait_for_events: None,
         level: "cluster",
+        indexed: false,
     }
 }
 
 #[test]
 fn refusals_come_in_the_shells_order_and_words() {
     assert_eq!(refuse(&params()), None);
+    assert_eq!(invalid(&params()), None);
     let all = Params {
         cat: true,
         cat_unsupported: Some("no such cat option"),
         wait_for_status: Some("red"),
-        wait_for_active_shards: Some("all"),
+        wait_for_active_shards: Some("3"),
         wait_for_events: Some("urgent"),
         level: "nope",
+        indexed: false,
     };
     assert_eq!(refuse(&all).as_deref(), Some("no such cat option"));
+    // A count of active shards needs an index: the whole cluster's would read every shard.
     let p = Params { cat: false, ..all };
-    assert!(refuse(&p).expect("refused").starts_with(
-        "wait_for_status must be 'green' or 'yellow'; 'red' is not a state to wait for"
-    ));
-    let p = Params {
-        wait_for_status: Some("yellow"),
-        ..p
-    };
     assert!(
         refuse(&p)
             .expect("refused")
-            .starts_with("wait_for_active_shards counts shards an allocator has placed")
+            .starts_with("wait_for_active_shards with a count needs an index")
     );
-    let p = Params {
-        wait_for_active_shards: None,
-        ..p
-    };
-    assert!(
-        refuse(&p)
-            .expect("refused")
-            .starts_with("wait_for_events waits on a cluster manager's pending-task queue")
-    );
-    let p = Params {
-        wait_for_events: None,
-        ..p
-    };
+    for ok in ["all", "0"] {
+        let p = Params {
+            wait_for_active_shards: Some(ok),
+            ..p
+        };
+        assert!(
+            refuse(&p).expect("level").starts_with("level must be"),
+            "{ok}"
+        );
+    }
+    let p = Params { indexed: true, ..p };
     assert_eq!(
         refuse(&p).as_deref(),
         Some("level must be 'cluster', 'indices' or 'shards'")
@@ -101,6 +96,41 @@ fn refusals_come_in_the_shells_order_and_words() {
     for level in ["cluster", "indices", "shards"] {
         assert_eq!(refuse(&Params { level, ..p }), None);
     }
+}
+
+#[test]
+fn values_stock_rejects_are_named_in_its_words() {
+    let with = |status, events, active| Params {
+        wait_for_status: status,
+        wait_for_events: events,
+        wait_for_active_shards: active,
+        ..params()
+    };
+    for ok in ["green", "Yellow", "RED"] {
+        assert_eq!(invalid(&with(Some(ok), None, None)), None, "{ok}");
+    }
+    for ok in ["immediate", "URGENT", "high", "normal", "low", "languid"] {
+        assert_eq!(invalid(&with(None, Some(ok), None)), None, "{ok}");
+    }
+    assert_eq!(
+        invalid(&with(Some("blue"), None, None)).as_deref(),
+        Some("No enum constant org.opensearch.cluster.health.ClusterHealthStatus.BLUE")
+    );
+    assert_eq!(
+        invalid(&with(None, Some("bogus"), None)).as_deref(),
+        Some("No enum constant org.opensearch.common.Priority.BOGUS")
+    );
+    assert_eq!(
+        invalid(&with(None, None, Some("-1"))).as_deref(),
+        Some("shard count cannot be a negative value")
+    );
+    assert_eq!(
+        invalid(&with(None, None, Some("abc"))).as_deref(),
+        Some("cannot parse ActiveShardCount[abc]")
+    );
+    assert_eq!(invalid(&with(None, None, Some("all"))), None);
+    assert_eq!(ActiveShards::parse("2"), Ok(ActiveShards::AtLeast(2)));
+    assert_eq!(ActiveShards::parse("ALL"), Ok(ActiveShards::All));
 }
 
 fn owned() -> HeadRead {
@@ -204,14 +234,31 @@ fn health(status: Status, nodes: usize, missing: Option<&str>) -> Health {
 fn a_wait_is_satisfied_by_green_enough_nodes_or_a_missing_index() {
     let wait_nodes = NodeCondition::parse(">=3");
     let green = health(Status::Green, 3, None);
-    assert!(green.satisfied(None, None));
-    assert!(green.satisfied(Some("green"), wait_nodes.as_ref()));
-    assert!(green.satisfied(Some("yellow"), None));
-    assert!(!health(Status::Green, 2, None).satisfied(None, wait_nodes.as_ref()));
-    assert!(!health(Status::Red, 3, None).satisfied(Some("green"), None));
-    assert!(health(Status::Red, 3, None).satisfied(None, None));
+    assert!(green.satisfied(None, None, None));
+    assert!(green.satisfied(Some("green"), wait_nodes.as_ref(), None));
+    assert!(green.satisfied(Some("yellow"), None, None));
+    assert!(!health(Status::Green, 2, None).satisfied(None, wait_nodes.as_ref(), None));
+    assert!(!health(Status::Red, 3, None).satisfied(Some("green"), None, None));
+    assert!(health(Status::Red, 3, None).satisfied(None, None, None));
+    // Red is the lowest status: waiting for it waits for nothing.
+    assert!(health(Status::Red, 3, None).satisfied(Some("RED"), None, None));
+    // Active shards: a count against the figure the answer shows, `all` against the shards
+    // that could not be read.
+    let some = Health {
+        active_shards: 4,
+        unservable_shards: 1,
+        ..health(Status::Green, 3, None)
+    };
+    assert!(some.satisfied(None, None, Some(ActiveShards::AtLeast(4))));
+    assert!(!some.satisfied(None, None, Some(ActiveShards::AtLeast(5))));
+    assert!(!some.satisfied(None, None, Some(ActiveShards::All)));
+    assert!(green.satisfied(None, None, Some(ActiveShards::All)));
     // A missing index ends the wait whatever else is asked.
-    assert!(health(Status::Red, 0, Some("gone")).satisfied(Some("green"), wait_nodes.as_ref()));
+    assert!(health(Status::Red, 0, Some("gone")).satisfied(
+        Some("green"),
+        wait_nodes.as_ref(),
+        None
+    ));
 }
 
 #[test]
