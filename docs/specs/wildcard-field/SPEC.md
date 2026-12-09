@@ -51,3 +51,5 @@ AC-7. The gram map at flush/merge and the decoded block at query are the two new
 ## Risks
 
 Stock behaviours not captured by fixtures; a trigram bug that loses hits (AC-2 brute force); an index created with the setting on and later turned off becomes unreadable by a new node: the setting gates creation and mapping update only, and an open index keeps being served.
+
+Default decision, 2026-12-09: two independent reviews, briefed with the facts and not a conclusion, both said stay off for now. AC-7 and AC-8 are recorded (reservation merged; write cost 1.34x wall and 1.22x CPU of keyword, provisional). It flips to true when AC-2 and AC-4 (recorded stock 3.10.0 oracle fixtures and the 10,000-line brute-force node test over deletes, updates and merges at differing block shifts) pass, because a trigram bug that loses hits on stock-looking data is worse than a clear 400; the Java-node refusal stays the operator rule above.
