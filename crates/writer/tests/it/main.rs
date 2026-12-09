@@ -67,6 +67,7 @@ mod publish_member;
 mod publish_packs;
 mod publish_packs_merge;
 mod publish_staging;
+mod quorum_log;
 mod restore;
 mod segment_dump;
 mod segment_fixtures;

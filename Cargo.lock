@@ -2356,6 +2356,7 @@ name = "oss-writer"
 version = "0.1.0"
 dependencies = [
  "chunkjson",
+ "getrandom 0.4.3",
  "lucene-analysis",
  "lucene-codecs",
  "lucene-index",
@@ -2367,6 +2368,7 @@ dependencies = [
  "oss-ext",
  "oss-format",
  "oss-meta",
+ "oss-quorum-log",
  "oss-rest",
  "oss-testkit",
  "oss-types",

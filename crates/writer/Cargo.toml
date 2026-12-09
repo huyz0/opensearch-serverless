@@ -17,6 +17,9 @@ oss-doc = { workspace = true }
 oss-ext = { workspace = true }
 oss-cluster = { workspace = true }
 oss-meta = { workspace = true }
+oss-quorum-log = { workspace = true }
+# The nonce of each quorum log epoch open; the same pin as oss-quorum-log's.
+getrandom = "=0.4.3"
 chunkjson = { workspace = true }
 lucene-analysis = { workspace = true }
 lucene-codecs = { workspace = true }

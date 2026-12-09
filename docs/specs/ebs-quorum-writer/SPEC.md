@@ -151,7 +151,7 @@ Quorum epochs are the register's own counter, unrelated to S3 epochs. The lease'
 
 - **2a register.** The codec and `Ensembles` (read, open with nonce, close, conflict and `Err` re-reads, bounds), on `MemState` with injected ambiguous errors and late landings.
 - **2b seam.** `Outcome` and its one table (`committer/outcome.rs`), with the S3 append mapped onto it. The existing suite is unchanged, plus a test of the outcome table. The `Backend` enum comes with its second arm in 2d: a one-arm enum would add nothing.
-- **2c quorum backend.** `oss_writer::log::quorum` (modules: `pick`, `open`, `send`, `replicas`, `stats`) over `LogPeer` and `Peers`, with three replicas on temporary directories and fault-injecting peers. This starts the deterministic simulation harness ADR 0901 asks for.
+- **2c quorum backend.** `oss_writer::log::quorum` (modules: `pick`, `open`, `send`, `plan`, `workers`, `stats`) over `LogPeer` and `Peers`, with three replicas on temporary directories and fault-injecting peers. This starts the deterministic simulation harness ADR 0901 asks for.
 - **2d committer on the quorum backend.** The quorum arm, `committer_for`, the refusals of `Unsupported`, splits and takeovers. AC-3 to AC-5 are tested at committer level with in-process peers.
 - **2e wiring.** Transport `LogPeer` in `oss-node`, the lease `quorum` flag, settings, boot, routing, stats, and the booted test (AC-8, AC-9).
 - **2f pipelining.** Per-replica queues and the in-flight cap above 1, measured against 2e.
@@ -230,3 +230,41 @@ Obligations carried to 2d:
 
 - The window's fate (`landed`, `Fenced`, `Store`) is still decided beside `settle`, from the append's result. The quorum arm must decide it from the same outcome, so that a pending window is never marked landed.
 - A test must show that an unknown window, followed by `on_published(last_position)`, sends a trim no higher than the pending ordinal.
+
+### Code reviews of 2c
+
+Two code reviews, both "fix first"; neither found a way to lose an acked entry. Fixed:
+
+- A window now keeps sending inside its deadline. A peer whose call failed, or whose journal read could not be done, is sent to again after 20 ms. A peer that frees up mid-window gets its run then. Before, a window gave up once every slot was idle, so a short blip or a busy peer gave flaky unknown appends.
+- When the own copy is still writing at the deadline, the append answers `NotSent`. The ordinal stays unused and the epoch open. Before, it answered unknown and moved `next` without sending, and the next window then ended the epoch.
+- `stats()` reads an atomic for `terminal`, so it never waits on an append.
+- The own job is woken as soon as it is dispatched, before peer runs are read.
+- `reset` keeps `busy` only for a run a thread has taken.
+- After the log ends, every append answers the reason that ended it, whatever epoch it names.
+- A peer whose journal no longer holds what it lacks (`Trimmed`, `BelowStart`) is lost to the fragment. Any other read failure is retried.
+- Each append checks that the node's replica is still the epoch's own copy. If it was reopened, the epoch ends.
+- Peers lost by an answer are counted.
+- Documented: a `Gap` answer is read as a prefix, because epochs start at ordinal 0 with no holes. `LogPeer::append_run` must be bounded by the transport's timeout.
+
+New tests, in crates/writer/tests/it/quorum_log/faults.rs:
+
+- a slow peer alone with the other down;
+- a failure shorter than the timeout;
+- a replaced peer incarnation;
+- a fence arriving after the quorum;
+- the own copy refused or replaced;
+- a run past the lag bound.
+
+A third review, of the fixes, found no way to report `Landed` without a write quorum. It found one blocking bug. The window read a lagging peer's entries from the own journal on the append's thread. That read waits for every staged write on the journal to sync, including the own copy's write of the new entry, so a stalled own fsync hung the append past its timeout, against W6. It also found three smaller issues. Fixed:
+
+- A peer's run is now read on that peer's worker thread (`plan.rs`). The append thread only dispatches runs and waits, so its wait is bounded by the timeout whatever the own disk does. The two peers' reads also run in parallel.
+- Runs are dispatched and answers read under one hold of the slots lock, which only the wait releases, so no answer is missed between a send and the wait.
+- Answers are read before anything is sent again, and a fenced peer is never sent to again. Before, a fresh dispatch could clear a `Mismatch` answer before it was read, and the peer was resent in a hot loop until the timeout. The suite caught this as a flaky failure.
+- After the deadline, quorum is checked once more before the window gives up.
+- The late-fence test now shows the fence being acted on in the next window.
+
+Tests added for these: a stalled own disk with a lagging peer, which is also the `NotSent` test, and a peer behind the own trim being lost. The trim test now waits for both peers to take each entry before the next. A peer left behind the trim is a separate loss, and it made that test flaky.
+
+A fourth review, of the worker-side reads, said "ship". It named two racy test checks, now fixed: the stall test reads any peer, and the lag test lets a run that is still out return before it counts runs. It also noted that the fenced skip in `send_peers` cannot be reached, so it is commented as defensive.
+
+Not covered by a test: the `reset` change, the retry after a failed journal read, `sent` tracking (used only to cap a `Gap` answer), and the guard that skips fenced peers. Each was tried as a planted fault and stayed green: no test reaches those paths.

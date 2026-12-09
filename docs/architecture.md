@@ -93,6 +93,7 @@ graph TD
     oss-writer --> oss-ext
     oss-writer --> oss-format
     oss-writer --> oss-meta
+    oss-writer --> oss-quorum-log
     oss-writer --> oss-rest
     oss-writer --> oss-types
 ```

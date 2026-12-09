@@ -1,0 +1,84 @@
+//! What the quorum log's writer side has done, as counters.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// A snapshot of the counters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QuorumStats {
+    /// Epochs opened.
+    pub epochs_opened: u64,
+    /// Opens refused because the own replica was not open.
+    pub refused_not_ready: u64,
+    /// Opens refused over a previous process's open epoch.
+    pub refused_previous: u64,
+    /// Opens refused for zones or peers.
+    pub refused_zones: u64,
+    /// Opens refused by the register.
+    pub refused_register: u64,
+    /// Opens refused because the log ended.
+    pub refused_terminal: u64,
+    /// Appends acked.
+    pub landed: u64,
+    /// Appends whose quorum stayed unknown with the epoch kept.
+    pub unknown: u64,
+    /// Epochs ended.
+    pub ended: u64,
+    /// Entries sent again to a replica behind.
+    pub resent: u64,
+    /// Peers that stopped counting for their fragment.
+    pub peers_lost: u64,
+    /// Peers left out of a window: a run still out, or lost.
+    pub peers_skipped: u64,
+    /// Appends acked with one peer, and with both.
+    pub acks_one: u64,
+    /// See [`QuorumStats::acks_one`].
+    pub acks_two: u64,
+    /// The log ended and opens no epoch.
+    pub terminal: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Counters {
+    pub(super) epochs_opened: AtomicU64,
+    pub(super) refused_not_ready: AtomicU64,
+    pub(super) refused_previous: AtomicU64,
+    pub(super) refused_zones: AtomicU64,
+    pub(super) refused_register: AtomicU64,
+    pub(super) refused_terminal: AtomicU64,
+    pub(super) landed: AtomicU64,
+    pub(super) unknown: AtomicU64,
+    pub(super) ended: AtomicU64,
+    pub(super) peers_skipped: AtomicU64,
+    pub(super) acks_one: AtomicU64,
+    pub(super) acks_two: AtomicU64,
+    /// Mirrors `Live::terminal`, so stats never wait on an append.
+    pub(super) terminal: AtomicBool,
+}
+
+pub(super) fn bump(counter: &AtomicU64) {
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+impl Counters {
+    pub(super) fn snapshot(&self) -> QuorumStats {
+        let g = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        QuorumStats {
+            epochs_opened: g(&self.epochs_opened),
+            refused_not_ready: g(&self.refused_not_ready),
+            refused_previous: g(&self.refused_previous),
+            refused_zones: g(&self.refused_zones),
+            refused_register: g(&self.refused_register),
+            refused_terminal: g(&self.refused_terminal),
+            landed: g(&self.landed),
+            unknown: g(&self.unknown),
+            ended: g(&self.ended),
+            // Counted by the worker threads; filled in by `QuorumLog::stats`.
+            resent: 0,
+            peers_lost: 0,
+            peers_skipped: g(&self.peers_skipped),
+            acks_one: g(&self.acks_one),
+            acks_two: g(&self.acks_two),
+            terminal: self.terminal.load(Ordering::Relaxed),
+        }
+    }
+}

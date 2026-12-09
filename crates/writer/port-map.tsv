@@ -119,3 +119,14 @@ src/index/shard/percolate.rs	new		the shard parse with a percolator query check 
 src/bulk/run/lookup.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	the index a bulk item names resolved once a request, an alias standing for its write index, and the missing-index and require_alias refusals split from run.rs
 src/index/shard/retention.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	resolveDocVersion separates logical expiration from reader fallback
 src/index/shard/knn_mode.rs	new		selects exact vector storage for a shard from its index setting
+src/log/quorum/mod.rs	new		the quorum write log's writer side: seams, settings, outcomes (docs/specs/ebs-quorum-writer); no Java counterpart
+src/log/quorum/open.rs	new		opening a quorum log epoch: register rules, peers, incarnations, one register write
+src/log/quorum/send.rs	new		one quorum append: the own copy, peer runs from where each is, the wait for a write quorum
+src/log/quorum/pick.rs	new		the quorum log's peers by rendezvous, one in each of two other zones
+src/log/quorum/plan.rs	new		a peer's run read back from the own journal on the peer's thread, then the new frame
+src/log/quorum/workers.rs	new		one thread a replica of the fragment, one run out at a time each
+src/log/quorum/stats.rs	new		the quorum log writer's counters
+tests/it/quorum_log.rs	new		the quorum log's writer side over three real replicas, with faults at peers and register
+tests/it/quorum_log/rig.rs	new		the quorum log tests' rig: replicas in temporary directories, a faulty peer link, a fleet, a register
+tests/it/quorum_log/opens.rs	new		opening quorum log epochs: zones, the own replica, the register's rules
+tests/it/quorum_log/faults.rs	new		faults inside one quorum log append: slow and failing peers, replaced replicas, catch-up runs

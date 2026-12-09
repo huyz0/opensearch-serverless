@@ -14,6 +14,7 @@ mod epochs;
 mod fence;
 mod hedge;
 mod keeper;
+pub mod quorum;
 pub mod settings;
 mod store;
 mod takeover;

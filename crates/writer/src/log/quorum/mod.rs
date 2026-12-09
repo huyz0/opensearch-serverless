@@ -1,0 +1,287 @@
+//! The quorum write log's writer side (docs/specs/ebs-quorum-writer,
+//! ADR 0901): epochs opened in the node's ensemble register, frames sent
+//! to the writer's own replica and two peers in two other zones, and a
+//! frame acked once the own copy and one peer hold it synced.
+//!
+//! [`QuorumLog`] is driven by one flusher: [`QuorumLog::open_epoch`]
+//! before an epoch's first frame, then [`QuorumLog::append`] for each
+//! frame in ordinal order. An append whose quorum is not known within the
+//! ack timeout stays pending: its bytes are read back from the own journal
+//! and resent ahead of later frames, never sent with other bytes. A fence
+//! or a refusal of the own copy ends the epoch, and in this slice an
+//! ended epoch ends the log: closing it before opening another is the
+//! takeover slice's (W2).
+
+mod open;
+mod pick;
+mod plan;
+mod send;
+mod stats;
+mod workers;
+
+pub use pick::{Candidate, rank};
+pub use stats::QuorumStats;
+
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use oss_blob::StateStore;
+use oss_cluster::log_ensemble::EnsembleRead;
+use oss_quorum_log::{QuorumReplica, Run, RunAnswer};
+
+use stats::Counters;
+use workers::Workers;
+
+/// How the quorum log waits and gives up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuorumConfig {
+    /// How long an append waits for its quorum.
+    pub ack_timeout: Duration,
+    /// Unknown appends in a row after which the epoch ends.
+    pub max_unknown: u32,
+    /// The most entries a peer may be behind and still be sent new ones;
+    /// further behind it gets catch-up runs only.
+    pub lag_entries: u64,
+    /// The wait after a refused open, doubling up to a minute.
+    pub open_backoff: Duration,
+}
+
+impl Default for QuorumConfig {
+    fn default() -> Self {
+        Self {
+            ack_timeout: Duration::from_millis(2000),
+            max_unknown: 8,
+            lag_entries: 4096,
+            open_backoff: Duration::from_secs(1),
+        }
+    }
+}
+
+/// Why a peer did not answer a call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PeerError {
+    /// The peer runs no replica.
+    Off,
+    /// Its replica is still opening.
+    Starting,
+    /// The call failed, with why.
+    Failed(String),
+}
+
+impl fmt::Display for PeerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Off => f.write_str("the peer runs no quorum log replica"),
+            Self::Starting => f.write_str("the peer's quorum log replica is starting"),
+            Self::Failed(why) => write!(f, "quorum log peer call failed: {why}"),
+        }
+    }
+}
+
+/// Calls to a peer's replica, over the transport in a node.
+pub trait LogPeer: Send + Sync {
+    /// The peer's journal incarnation id.
+    ///
+    /// # Errors
+    ///
+    /// When the peer did not answer with one.
+    fn incarnation(&self, node: &str) -> Result<[u8; 16], PeerError>;
+
+    /// Sends a run of frames to the peer's replica.
+    ///
+    /// The call must return within a bound (the transport's timeout): a
+    /// worker thread waits on it, and the peer gets no other run until it
+    /// returns.
+    ///
+    /// # Errors
+    ///
+    /// When the call got no answer from the replica.
+    fn append_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError>;
+}
+
+/// The live nodes that may hold the log, from the leases.
+pub trait Peers: Send + Sync {
+    /// This node's zone, if it has one.
+    fn own_zone(&self) -> Option<String>;
+    /// Live nodes advertising an open replica, with their zones.
+    fn candidates(&self) -> Vec<Candidate>;
+}
+
+/// The node's own replica, once it opened.
+pub trait OwnCopy: Send + Sync {
+    /// The replica, or `None` while it is not open.
+    fn replica(&self) -> Option<Arc<QuorumReplica>>;
+}
+
+/// Why an epoch did not open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpenRefusal {
+    /// The own replica is not open yet.
+    NotReady,
+    /// An earlier refusal's backoff has not passed.
+    Backoff,
+    /// An epoch ended; the log opens no other until it is closed.
+    Terminal(String),
+    /// A previous process's epoch is open and only a takeover closes it.
+    PreviousOpen(u64),
+    /// This node has no zone.
+    NoZone,
+    /// Fewer than two other zones have a replica that answered.
+    TooFewZones,
+    /// The register could not be read or written, with why.
+    Register(String),
+    /// A worker thread could not be started.
+    NoThreads,
+}
+
+impl fmt::Display for OpenRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotReady => f.write_str("the node's quorum log replica is not open"),
+            Self::Backoff => f.write_str("waiting before opening a quorum log epoch again"),
+            Self::Terminal(why) => write!(f, "quorum epoch ended: {why}"),
+            Self::PreviousOpen(e) => {
+                write!(f, "previous quorum epoch {e} not closed")
+            }
+            Self::NoZone => f.write_str("this node has no zone for the quorum log"),
+            Self::TooFewZones => f.write_str("fewer than 3 zones hold quorum log replicas"),
+            Self::Register(why) => write!(f, "quorum log ensemble register: {why}"),
+            Self::NoThreads => f.write_str("could not start the quorum log threads"),
+        }
+    }
+}
+
+impl std::error::Error for OpenRefusal {}
+
+/// How an append ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Appended {
+    /// The own copy and a peer hold the frame synced.
+    Landed,
+    /// The frame is past the replica's bound: nothing was sent and the
+    /// ordinal is not used.
+    TooLarge,
+    /// The frame may be held. With `end` the epoch is over (and the log
+    /// with it, in this slice); without, it stays pending at its ordinal.
+    Unknown {
+        /// Whether the epoch ended.
+        end: bool,
+        /// Why.
+        reason: String,
+    },
+    /// Nothing was sent: the own copy was still writing an earlier entry
+    /// at the deadline. The ordinal is not used and the epoch stays open.
+    NotSent {
+        /// Why.
+        reason: String,
+    },
+}
+
+/// The epoch being written.
+struct Epoch {
+    epoch: u64,
+    own: Arc<QuorumReplica>,
+    /// The fragment's replicas, the own copy first, with incarnations.
+    replicas: [(String, [u8; 16]); workers::SLOTS],
+    /// The next ordinal expected.
+    next: u64,
+    /// Unknown appends in a row.
+    unknown: u32,
+}
+
+/// What the flusher changes, under one lock.
+#[derive(Default)]
+struct Live {
+    register: Option<EnsembleRead>,
+    /// Nonces of opens whose outcome stayed unknown: such an epoch, seen
+    /// later, never had a frame and is closed empty.
+    unseen: Vec<[u8; 16]>,
+    epoch: Option<Epoch>,
+    terminal: Option<String>,
+    next_open: Option<Instant>,
+    backoff: Duration,
+    /// Peers that refused an incarnation call, and when.
+    refused: Vec<(String, Instant)>,
+}
+
+/// The writer side of one node's quorum log.
+pub struct QuorumLog {
+    node: String,
+    base: String,
+    state: Arc<dyn StateStore>,
+    peers: Box<dyn Peers>,
+    link: Arc<dyn LogPeer>,
+    own: Box<dyn OwnCopy>,
+    config: Mutex<QuorumConfig>,
+    live: Mutex<Live>,
+    workers: Workers,
+    counters: Counters,
+}
+
+impl fmt::Debug for QuorumLog {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("QuorumLog")
+            .field("node", &self.node)
+            .finish_non_exhaustive()
+    }
+}
+
+impl QuorumLog {
+    /// The log of `node`, its register under `base` in `state`.
+    pub fn new(
+        node: &str,
+        base: &str,
+        state: Arc<dyn StateStore>,
+        peers: Box<dyn Peers>,
+        link: Arc<dyn LogPeer>,
+        own: Box<dyn OwnCopy>,
+        config: QuorumConfig,
+    ) -> Self {
+        Self {
+            // ALLOC: the node id or base, once a log.
+            node: node.to_owned(),
+            // ALLOC: the node id or base, once a log.
+            base: base.to_owned(),
+            state,
+            peers,
+            workers: Workers::start(Arc::clone(&link)),
+            link,
+            own,
+            config: Mutex::new(config),
+            live: Mutex::new(Live::default()),
+            counters: Counters::default(),
+        }
+    }
+
+    /// Changes how the log waits; the next append reads it.
+    pub fn set_config(&self, config: QuorumConfig) {
+        *self.config.lock().unwrap_or_else(PoisonError::into_inner) = config;
+    }
+
+    fn config(&self) -> QuorumConfig {
+        *self.config.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn live(&self) -> MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the log has done.
+    pub fn stats(&self) -> QuorumStats {
+        let mut stats = self.counters.snapshot();
+        let lost = self
+            .workers
+            .shared
+            .lost
+            .load(std::sync::atomic::Ordering::Relaxed);
+        stats.peers_lost = lost;
+        let resent = self
+            .workers
+            .shared
+            .resent
+            .load(std::sync::atomic::Ordering::Relaxed);
+        stats.resent = resent;
+        stats
+    }
+}
