@@ -201,9 +201,18 @@ impl IndexService {
             between(attempt);
             // The models the merged mapping names are recorded before the
             // descriptor that names them is written, as a create does.
-            let models = Mapping::from_descriptor(Some(&merged))
-                .map_err(|e| RestError::exception(400, mapping_failure(&e)))?
-                .model_ids();
+            let parsed = Mapping::from_descriptor(Some(&merged))
+                .map_err(|e| RestError::exception(400, mapping_failure(&e)))?;
+            if parsed.context_aware_grouping().is_some()
+                && !crate::writer::opener::context_aware_enabled(record.settings)
+            {
+                return Err(refuse(
+                    400,
+                    "illegal_argument_exception",
+                    "[context_aware_grouping] requires the setting [index.context_aware.enabled] to be true",
+                ));
+            }
+            let models = parsed.model_ids();
             self.name_models(index, &models)?;
             let mut updated = record.clone();
             let slack = 8 << 10;

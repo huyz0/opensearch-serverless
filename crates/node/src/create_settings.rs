@@ -103,7 +103,6 @@ pub(crate) fn is_static(key: &str) -> bool {
             | DEPTH_LIMIT
             | NESTED_FIELDS_LIMIT
             | CONTEXT_AWARE
-            | MAX_PARTITIONS
             | "index.codec"
             | "index.queries.cache.enabled"
             | "index.shard.check_on_startup"

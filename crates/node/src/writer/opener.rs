@@ -20,6 +20,11 @@ use oss_mem::MemoryBudget;
 
 mod adopt;
 mod context_aware;
+
+/// Whether a descriptor's settings turn context-aware segments on.
+pub(crate) fn context_aware_enabled(settings: &[u8]) -> bool {
+    context_aware::of(settings).is_some()
+}
 mod contract;
 mod locks;
 mod restore;
