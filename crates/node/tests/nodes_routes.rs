@@ -461,19 +461,19 @@ fn cat_nodes_draws_the_identity_columns_and_the_asking_nodes_own_figures() {
     assert_eq!(rows[0]["id"], "n1");
     assert_eq!(rows[1]["id"], "abcd");
     assert_eq!(rows[0]["pid"], std::process::id().to_string());
-    assert_eq!(rows[1]["pid"], "null");
+    assert_eq!(rows[1]["pid"], serde_json::Value::Null);
     assert_eq!(rows[0]["po"], "9300");
     assert_eq!(rows[1]["po"], "9301");
     assert_eq!(rows[0]["v"], "3.10.0");
     // No JVM, and a lease holds no figure, so only the asking node has them.
-    assert_eq!(rows[0]["jdk"], "null");
-    assert_ne!(rows[0]["uptime"], "null");
-    assert_ne!(rows[0]["rm"], "null");
-    assert_ne!(rows[0]["fdm"], "null");
+    assert_eq!(rows[0]["jdk"], serde_json::Value::Null);
+    assert_ne!(rows[0]["uptime"], serde_json::Value::Null);
+    assert_ne!(rows[0]["rm"], serde_json::Value::Null);
+    assert_ne!(rows[0]["fdm"], serde_json::Value::Null);
     for key in ["uptime", "cpu", "load_1m", "rm", "fdm"] {
-        assert_eq!(rows[1][key], "null", "{key}");
+        assert_eq!(rows[1][key], serde_json::Value::Null, "{key}");
     }
-    assert_eq!(rows[0]["hm"], "null");
+    assert_eq!(rows[0]["hm"], serde_json::Value::Null);
     let full = get(&r, "/_cat/nodes?h=id&full_id=true");
     assert_eq!(full.text(), "n1\nabcdefgh-long\n");
     assert_eq!(get(&r, "/_cat/nodes?h=rm&bytes=zz").status, 400);
