@@ -171,6 +171,7 @@ mod reads {
             from,
             to,
             max_bytes: 1 << 20,
+            headers: false,
         }
     }
 

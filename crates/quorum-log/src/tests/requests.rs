@@ -218,6 +218,7 @@ fn a_read_stops_at_to_at_max_bytes_and_at_the_first_hole() {
         from: 0,
         to: 3,
         max_bytes: one.saturating_add(1),
+        headers: false,
     };
     let answer = r.read(&range, &mut buf).unwrap();
     assert_eq!((answer.entries.len(), answer.end), (1, ReadEnd::More(1)));
@@ -246,9 +247,96 @@ fn a_live_read_serves_an_open_epoch() {
         from: 0,
         to: 0,
         max_bytes: usize::MAX,
+        headers: false,
     };
     let answer = r.read_live(&range, &mut buf).unwrap();
     assert_eq!(&buf[answer.entries[0].1.clone()], frame(1, 0).as_slice());
+}
+
+/// An entry shaped as the node log's: a 9-byte prefix whose last four
+/// bytes give the header's length, the header, then a body.
+fn shaped(header_len: i32, header: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut e = vec![0xAB, 0xCD, 0xEF, 0x01, 3];
+    e.extend_from_slice(&header_len.to_be_bytes());
+    e.extend_from_slice(header);
+    e.extend_from_slice(body);
+    e
+}
+
+#[test]
+fn a_headers_read_answers_each_entrys_prefix_and_header_within_max_bytes() {
+    let (_d, r) = fresh();
+    let entries = [
+        shaped(3, b"hdr", &[7; 100]),
+        shaped(3, b"two", &[8; 100]),
+        shaped(3, b"thr", &[9; 100]),
+        // Shorter than its prefix, a negative length, a length past the
+        // entry: answered whole.
+        b"short".to_vec(),
+        shaped(-1, b"", &[1; 20]),
+        shaped(1_000, b"x", &[2; 5]),
+    ];
+    for (o, e) in entries.iter().enumerate() {
+        put_with(&r, "w", 1, 0, o as u64, None, 0, e).unwrap();
+    }
+    r.seal("w", 1).unwrap();
+    let mut buf = Vec::new();
+    let range = ReadRange {
+        writer: "w",
+        epoch: 1,
+        from: 0,
+        to: 5,
+        max_bytes: usize::MAX,
+        headers: true,
+    };
+    let answer = r.read(&range, &mut buf).unwrap();
+    assert_eq!(answer.end, ReadEnd::Done);
+    let got: Vec<&[u8]> = answer
+        .entries
+        .iter()
+        .map(|(_, at)| &buf[at.clone()])
+        .collect();
+    assert_eq!(got[0], &entries[0][..12]);
+    assert_eq!(got[1], &entries[1][..12]);
+    assert_eq!(got[2], &entries[2][..12]);
+    assert_eq!(got[3], entries[3].as_slice());
+    assert_eq!(got[4], entries[4].as_slice());
+    assert_eq!(got[5], entries[5].as_slice());
+    // max_bytes counts the bytes answered, with each entry's overhead.
+    let two = ReadRange {
+        max_bytes: 2 * (12 + crate::READ_ENTRY_OVERHEAD),
+        ..range
+    };
+    let answer = r.read(&two, &mut buf).unwrap();
+    assert_eq!((answer.entries.len(), answer.end), (2, ReadEnd::More(2)));
+    // The first entry is answered whatever the bound.
+    let none = ReadRange {
+        max_bytes: 0,
+        ..range
+    };
+    assert_eq!(r.read(&none, &mut buf).unwrap().entries.len(), 1);
+}
+
+#[test]
+fn a_headers_read_stops_after_a_whole_reads_worth_of_entries_read_from_disk() {
+    let (_d, r) = fresh();
+    // Five entries of 5 MiB: three, 15 MiB, fit a whole read's bound on
+    // bytes read from disk, though their headers are tiny.
+    let big = shaped(3, b"hdr", &vec![0; 5 << 20]);
+    for o in 0..5 {
+        put_with(&r, "w", 1, 0, o, None, 0, &big).unwrap();
+    }
+    r.seal("w", 1).unwrap();
+    let range = ReadRange {
+        writer: "w",
+        epoch: 1,
+        from: 0,
+        to: 4,
+        max_bytes: usize::MAX,
+        headers: true,
+    };
+    let answer = r.read(&range, &mut Vec::new()).unwrap();
+    assert_eq!((answer.entries.len(), answer.end), (3, ReadEnd::More(3)));
 }
 
 #[test]
@@ -323,6 +411,7 @@ fn a_read_returns_at_most_the_read_bound() {
         from: 0,
         to: 3,
         max_bytes: usize::MAX,
+        headers: false,
     };
     let answer = r.read(&range, &mut buf).unwrap();
     // The first entry alone may reach MAX_FRAME; the next would pass the bound.
@@ -359,6 +448,7 @@ fn a_read_returns_at_most_the_entry_bound_and_counts_overhead() {
         from: 0,
         to: n.saturating_sub(1),
         max_bytes: usize::MAX,
+        headers: false,
     };
     let answer = r.read(&range, &mut buf).unwrap();
     assert_eq!(answer.entries.len(), crate::MAX_READ_ENTRIES);

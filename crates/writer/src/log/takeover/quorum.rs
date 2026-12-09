@@ -23,13 +23,15 @@
 //! read's buffer (`MAX_READ_BYTES` and one frame).
 //!
 //! A quorum entry carries no running index, so at fence the reader also
-//! reads every entry from `L`'s trim point to `L` and derives each shard's
-//! runs from their slices (`scan`); what that scan kept is released when
-//! the fence ends, so a reader kept between takes keeps no entries.
+//! reads every entry's header from `L`'s trim point to `L` and derives each
+//! shard's runs from their slices (`scan`), keeping none of them; what a
+//! take kept is released when the fence ends too, so a reader kept
+//! between takes keeps no entries.
 //!
-//! The header cap counts every header the scan reads, `L`'s included, each
-//! read whole (at most one frame), unlike the S3 log, which reads a
-//! header-sized prefix of one header first.
+//! The fence reads headers only: each replica answers an entry's prefix
+//! and header, read whole from its disk and checked there, so a fence
+//! reads about the span's header bytes. The header cap counts every
+//! header the scan reads, `L`'s included.
 //! Fencing runs under the takeover's fence lock, closing epochs over the
 //! network, as the S3 log's fence writes do.
 
@@ -89,6 +91,9 @@ struct Kept {
 enum Found {
     /// The whole entry.
     Entry(Arc<[u8]>),
+    /// For a headers read: consecutive entries from the one asked, each
+    /// its prefix and header only (never kept).
+    Headers(Vec<(u64, Arc<[u8]>)>),
     /// Every entry of the epoch below `below` is published (proven by a
     /// replica's trim point, or by the epoch being forgotten), or the
     /// entry is past the epoch's end.
@@ -207,16 +212,6 @@ impl QuorumSource {
         *locked(&self.kept) = Kept::default();
     }
 
-    /// Drops the entries kept below `ordinal` of `epoch`: a scan going up
-    /// is done with them, so it keeps no more than its read-ahead.
-    fn release_below(&self, epoch: u64, ordinal: u64) {
-        let mut kept = locked(&self.kept);
-        let rest = kept.entries.split_off(&(epoch, ordinal));
-        let gone = std::mem::replace(&mut kept.entries, rest);
-        let bytes = gone.values().fold(0usize, |n, e| n.saturating_add(e.len()));
-        kept.bytes = kept.bytes.saturating_sub(bytes);
-    }
-
     /// The node whose log this reads.
     #[must_use]
     pub fn node(&self) -> &str {
@@ -293,7 +288,7 @@ impl QuorumSource {
                 continue;
             };
             ends.insert(e.epoch, epoch.last.saturating_add(1));
-            let header = match self.entry(e.epoch, epoch.last)? {
+            let header = match self.leading(e.epoch, epoch.last)? {
                 Some(bytes) => Some(scan::decoded(e.epoch, epoch.last, &bytes)?),
                 None => None,
             };
@@ -369,19 +364,31 @@ impl QuorumSource {
         }
     }
 
-    /// The whole entry at `ordinal` of `epoch`, as `found`; `None` for an
-    /// entry past the epoch's end or that a replica proves published.
-    fn entry(&self, epoch: u64, ordinal: u64) -> Result<Option<Arc<[u8]>>, TakeoverError> {
-        Ok(match self.found(epoch, ordinal)? {
+    /// The prefix and header of the entry at `ordinal` of `epoch` (or the
+    /// whole entry, when kept), as `found`; `None` as for `entry`.
+    fn leading(&self, epoch: u64, ordinal: u64) -> Result<Option<Arc<[u8]>>, TakeoverError> {
+        Ok(match self.found(epoch, ordinal, true)? {
             Found::Entry(entry) => Some(entry),
+            Found::Headers(run) => run.into_iter().next().map(|(_, bytes)| bytes),
             Found::Published { .. } => None,
         })
     }
 
+    /// The whole entry at `ordinal` of `epoch`, as `found`; `None` for an
+    /// entry past the epoch's end or that a replica proves published.
+    fn entry(&self, epoch: u64, ordinal: u64) -> Result<Option<Arc<[u8]>>, TakeoverError> {
+        match self.found(epoch, ordinal, false)? {
+            Found::Entry(entry) => Ok(Some(entry)),
+            Found::Published { .. } => Ok(None),
+            Found::Headers(_) => Err(quorum("a whole-entry read answered headers")),
+        }
+    }
+
     /// The whole entry at `ordinal` of `epoch`: kept, or read from the
     /// first replica that serves it, with the entries after it in the same
-    /// answer kept too.
-    fn found(&self, epoch: u64, ordinal: u64) -> Result<Found, TakeoverError> {
+    /// answer kept too. With `headers`, the leading bytes of the entries
+    /// from it instead, read from a replica (a kept entry serves too).
+    fn found(&self, epoch: u64, ordinal: u64, headers: bool) -> Result<Found, TakeoverError> {
         if let Some(kept) = locked(&self.kept).entries.get(&(epoch, ordinal)) {
             return Ok(Found::Entry(Arc::clone(kept)));
         }
@@ -393,13 +400,14 @@ impl QuorumSource {
         if ordinal > info.last {
             return Ok(Found::Published { below: u64::MAX });
         }
-        let near_full = locked(&self.kept).bytes >= MAX_KEPT / 2;
+        let near_full = !headers && locked(&self.kept).bytes >= MAX_KEPT / 2;
         let range = ReadRange {
             writer: &self.node,
             epoch,
             from: ordinal,
             to: if near_full { ordinal } else { info.last },
             max_bytes: MAX_READ_BYTES,
+            headers,
         };
         // ALLOC: one read's entries, at most MAX_READ_BYTES past the first
         // (a frame is at most MAX_FRAME), dropped after the read.
@@ -423,7 +431,11 @@ impl QuorumSource {
                                 // ALLOC: one node id, when the serving replica changes.
                                 *locked(&self.served) = Some(node.clone());
                             }
-                            if let Some(entry) = self.keep(epoch, &answer.entries, &buf) {
+                            if headers {
+                                if let Some(run) = scan::run_of(&answer.entries, &buf) {
+                                    return Ok(Found::Headers(run));
+                                }
+                            } else if let Some(entry) = self.keep(epoch, &answer.entries, &buf) {
                                 return Ok(Found::Entry(entry));
                             }
                             // ALLOC: one message a failed replica, at most three a read.

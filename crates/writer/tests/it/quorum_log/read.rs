@@ -9,6 +9,7 @@ use std::time::Duration;
 use oss_blob::{BlobStore, S3Op, StateStore};
 use oss_cluster::log_ensemble::Ensembles;
 use oss_format::EnsembleState;
+use oss_format::node_log_format::decode_quorum;
 use oss_writer::log::quorum::{CloseConfig, LogPeer};
 use oss_writer::log::{NodeLogTakeover, QuorumSource, TakeoverError};
 
@@ -136,24 +137,30 @@ fn a_fixed_log_takes_a_pinned_number_of_reads() {
     assert_eq!(ids(&t, 2).unwrap(), ["b"]);
     let reads = t.quorum_reads().unwrap();
     assert_eq!(reads.closed, 1);
-    let bytes: u64 = (0..=2)
+    let entries: Vec<Vec<u8>> = (0..=2)
         .map(|n| {
             held(&r.rig, &peers_of(&r.rig, 1)[1], 1, n)
                 .last()
-                .map_or(0, |(_, b)| b.len() as u64)
+                .map(|(_, b)| b.clone())
+                .unwrap()
         })
-        .sum();
-    // Entry 2 alone as the last header; then 0 to 2 for the fence's scan,
-    // which keeps nothing once it ends, and again for the take.
-    let last = held_from(&r.rig, &peers_of(&r.rig, 1)[1], 1, 2, 2)[0]
-        .1
-        .len() as u64;
-    assert_eq!(reads.bytes, bytes.saturating_mul(2).saturating_add(last));
+        .collect();
+    let whole: u64 = entries.iter().map(|b| b.len() as u64).sum();
+    let header = |b: &[u8]| decode_quorum(b).unwrap().body_offset;
+    let headers: u64 = entries.iter().map(|b| header(b)).sum();
+    // Entry 2's header alone at the fence; then the headers of 0 to 2 for
+    // the fence's scan; then 0 to 2 whole for the take.
+    assert_eq!(
+        reads.bytes,
+        header(&entries[2])
+            .saturating_add(headers)
+            .saturating_add(whole)
+    );
     let reads = reads.calls;
     // The last header: one read failing at the dead writer, one served by
-    // a peer, which is asked first from then on; then entries 0 to 2 in
-    // one read for the scan, and in one more for the first take, kept for
-    // the second.
+    // a peer, which is asked first from then on; then the headers of 0 to
+    // 2 in one read for the scan, and the entries in one more for the
+    // first take, kept for the second.
     assert_eq!(reads, 4);
 }
 

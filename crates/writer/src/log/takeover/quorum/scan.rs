@@ -1,7 +1,8 @@
 //! A quorum log's entries as the takeover reader reads them, and the
 //! running index derived from them: a quorum entry carries no running
 //! index (docs/specs/ebs-quorum-index), so at fence the reader reads every
-//! entry's header from entry `L`'s trim point to `L` and builds each
+//! entry's header from entry `L`'s trim point to `L` (headers-only reads,
+//! never kept) and builds each
 //! shard's runs from their slices. The trim point never decreases and
 //! replicas trim only at or below what the writer sent, so the scan covers
 //! every unpublished run; entries a replica proves published are jumped
@@ -30,8 +31,8 @@ pub(super) const MAX_RUNS: usize = 1 << 20;
 /// Sets `last`'s index to the runs of every shard in the entries from its
 /// trim point to it, and answers the header bytes read for it. `cap`
 /// bounds those bytes, as the S3 log's cap bounds the one header it reads;
-/// the source's `max_runs` bounds the index. Entries are released as the
-/// scan passes them, so it keeps no more than one read's worth.
+/// the source's `max_runs` bounds the index. Headers are read in runs and
+/// never kept.
 pub(super) fn derive(
     source: &QuorumSource,
     epoch: u64,
@@ -44,30 +45,43 @@ pub(super) fn derive(
     let mut scanned = last.body_offset;
     let mut ordinal = last.trim_point;
     while ordinal < last.ordinal {
-        source.release_below(epoch, ordinal);
-        let bytes = match source.found(epoch, ordinal)? {
-            Found::Entry(bytes) => bytes,
+        let run = match source.found(epoch, ordinal, true)? {
+            Found::Headers(run) => run,
+            // Kept by a take on this reader.
+            // ALLOC: one entry's handle.
+            Found::Entry(bytes) => vec![(ordinal, bytes)],
             Found::Published { below } => {
                 // Proven published below `below`: nothing there to index.
                 ordinal = below.max(ordinal.saturating_add(1));
                 continue;
             }
         };
-        let header = decoded(epoch, ordinal, &bytes)?;
-        scanned = scanned.saturating_add(header.body_offset);
-        if let Some(cap) = cap
-            && scanned > cap
-        {
-            return Err(LogError::HeaderTooLarge {
-                bytes: scanned,
-                cap,
-            }
-            .into());
+        // `found` checks the answer starts at the entry asked; this keeps
+        // the scan going forward whatever a replica answered.
+        if run.first().map(|(at, _)| *at) != Some(ordinal) {
+            return Err(quorum(format_args!(
+                "a headers read of epoch {epoch} did not start at entry {ordinal}"
+            )));
         }
-        index.add(&header.slices, ordinal, max_runs)?;
-        ordinal = ordinal.saturating_add(1);
+        for (at, bytes) in run {
+            if at >= last.ordinal {
+                break;
+            }
+            let header = decoded(epoch, at, &bytes)?;
+            scanned = scanned.saturating_add(header.body_offset);
+            if let Some(cap) = cap
+                && scanned > cap
+            {
+                return Err(LogError::HeaderTooLarge {
+                    bytes: scanned,
+                    cap,
+                }
+                .into());
+            }
+            index.add(&header.slices, at, max_runs)?;
+            ordinal = at.saturating_add(1);
+        }
     }
-    source.release_below(epoch, last.ordinal);
     index.add(&last.slices, last.ordinal, max_runs)?;
     // ALLOC: one entry a shard with records in the span, bounded by MAX_RUNS.
     last.index = index.runs.into_iter().collect();
@@ -236,4 +250,25 @@ impl QuorumSource {
         // ALLOC: one body or slice, at most one entry's bytes (MAX_FRAME).
         Ok(bytes.to_vec())
     }
+}
+
+/// The leading bytes of a headers read's entries, consecutive from the
+/// first; `None` when the first lies outside `buf`.
+pub(super) fn run_of(
+    entries: &[(u64, std::ops::Range<usize>)],
+    buf: &[u8],
+) -> Option<Vec<(u64, Arc<[u8]>)>> {
+    let (mut want, first) = entries.first().map(|(o, r)| (*o, r))?;
+    buf.get(first.clone())?;
+    // ALLOC: one entry an answered header, at most MAX_READ_ENTRIES.
+    let mut run = Vec::with_capacity(entries.len());
+    for (ordinal, range) in entries {
+        let Some(bytes) = buf.get(range.clone()).filter(|_| *ordinal == want) else {
+            break;
+        };
+        want = want.saturating_add(1);
+        // ALLOC: one header's bytes, within the read's MAX_READ_BYTES.
+        run.push((*ordinal, Arc::from(bytes)));
+    }
+    Some(run)
 }

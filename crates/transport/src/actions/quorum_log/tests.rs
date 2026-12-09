@@ -85,6 +85,7 @@ fn every_request_round_trips() {
             from: 5,
             to: 50,
             max_bytes: MAX_READ_BYTES as u32,
+            headers: incarnation.is_some(),
         };
         let bytes = bytes_of(|o| read.write(o));
         assert_eq!(LogReadRequest::read(&mut Input::new(&bytes)).unwrap(), read);
@@ -218,6 +219,7 @@ fn bounds_are_refused_on_decode() {
     let mut read = LogReadRequest {
         writer: "w".to_owned(),
         max_bytes: MAX_READ_BYTES as u32 + 1,
+        headers: false,
         ..LogReadRequest::default()
     };
     assert!(

@@ -95,6 +95,7 @@ fn the_writers_transport_peer_appends_and_reads_refusals_off_and_unknown_nodes()
         from: 0,
         to: 0,
         max_bytes: 1 << 20,
+        headers: false,
     };
     let mut out = Vec::new();
     assert_eq!(peer.read("n1", &range, None, &mut out), Err(PeerError::Off));
@@ -137,6 +138,7 @@ fn the_writers_transport_peer_seals_reads_and_recovers_a_sealed_epoch() {
         from,
         to,
         max_bytes,
+        headers: false,
     };
     let mut out = Vec::new();
     assert_eq!(

@@ -200,9 +200,16 @@ impl ReplicaHandler {
         }
         // The replica answers at most `max_bytes` (entries' overhead
         // included), or its first entry alone, which may be a whole frame.
-        let bound = (ask.max_bytes as usize)
+        let answer_bound = (ask.max_bytes as usize)
             .clamp(wire::MAX_FRAME, wire::MAX_READ_BYTES)
             .saturating_add(wire::READ_ENTRY_OVERHEAD);
+        // A headers read also reads each entry whole into one scratch
+        // buffer, at most a frame.
+        let bound = if ask.headers {
+            answer_bound.saturating_add(wire::MAX_FRAME)
+        } else {
+            answer_bound
+        };
         let busy = |_| RemoteException::status("quorum log read over budget", "TOO_MANY_REQUESTS");
         let _buffer = self
             .budget
@@ -216,6 +223,7 @@ impl ReplicaHandler {
             from: ask.from,
             to: ask.to,
             max_bytes: ask.max_bytes as usize,
+            headers: ask.headers,
         };
         let answer = match r.read(&range, &mut buf) {
             Ok(read) => {

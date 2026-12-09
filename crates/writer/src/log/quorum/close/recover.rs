@@ -79,6 +79,7 @@ pub(super) fn recover(
                         from: next,
                         to,
                         max_bytes: MAX_RUN_BYTES,
+                        headers: false,
                     },
                     Some(from.incarnation),
                     &mut buf,

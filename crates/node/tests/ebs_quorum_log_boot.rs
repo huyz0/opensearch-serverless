@@ -307,6 +307,7 @@ fn on_a_booted_replica_answers_keeps_its_floor_and_incarnation_and_shows_its_sta
         from: 0,
         to: 3,
         max_bytes: 1 << 20,
+        headers: false,
     };
     let reply = caller.call(&first, READ_ACTION, |o| read.write(o)).unwrap();
     let LogReadResponse(Ok(entries)) = LogReadResponse::read(&mut Input::new(&reply)).unwrap()

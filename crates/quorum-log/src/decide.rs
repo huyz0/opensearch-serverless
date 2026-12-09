@@ -325,7 +325,18 @@ pub struct ReadRange<'a> {
     pub to: u64,
     /// Bytes past which the read stops, after its first entry.
     pub max_bytes: usize,
+    /// Whether to answer each entry's leading bytes only: its first
+    /// [`HEADER_PREFIX_BYTES`] and the header length the last four of them
+    /// hold (big-endian), the node log's prefix and header. The whole
+    /// entry is still read from disk and checked; `max_bytes` then counts
+    /// the bytes answered, and the entries read stop past
+    /// [`MAX_READ_BYTES`] as a whole read's do.
+    pub headers: bool,
 }
+
+/// The leading bytes of an entry that give its header's length: the node
+/// log's magic, version and header length.
+pub const HEADER_PREFIX_BYTES: usize = 9;
 
 /// Decides a read: the entries' locations and why it stops. `live` allows
 /// an epoch not sealed (the writer's own copy, in process).
@@ -349,18 +360,29 @@ pub(crate) fn read(
     // ALLOC: at most MAX_READ_ENTRIES locations, 40 B each.
     let mut out = Vec::new();
     let mut bytes = 0usize;
+    // Entry bytes read from disk: at most MAX_READ_BYTES, or the first
+    // entry alone.
+    let mut disk = 0usize;
     let mut o = r.from;
     while o <= r.to {
         let Some(loc) = e.loc(o) else {
             return Ok((out, ReadEnd::Lacks(o)));
         };
-        let len = (loc.len as usize).saturating_add(READ_ENTRY_OVERHEAD);
+        // A headers read counts the bytes it answers as it reads them
+        // (`replica::read`); the whole entries it reads from disk are
+        // bounded here as a whole read's are.
+        let body = if r.headers { 0 } else { loc.len as usize };
+        let len = body.saturating_add(READ_ENTRY_OVERHEAD);
+        let read = disk.saturating_add(loc.len as usize);
         if !out.is_empty()
-            && (bytes.saturating_add(len) > max_bytes || out.len() >= MAX_READ_ENTRIES)
+            && (bytes.saturating_add(len) > max_bytes
+                || read > MAX_READ_BYTES
+                || out.len() >= MAX_READ_ENTRIES)
         {
             return Ok((out, ReadEnd::More(o)));
         }
         bytes = bytes.saturating_add(len);
+        disk = read;
         out.push((o, loc));
         match o.checked_add(1) {
             Some(next) => o = next,

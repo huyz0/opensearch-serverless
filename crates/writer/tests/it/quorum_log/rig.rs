@@ -338,6 +338,7 @@ pub(super) fn held_from(
                 from,
                 to,
                 max_bytes: 1 << 20,
+                headers: false,
             },
             &mut out,
         )
@@ -360,6 +361,7 @@ pub(super) fn holds(rig: &Rig, node: &str, epoch: u64, n: u64) -> bool {
                 from: n,
                 to: n,
                 max_bytes: 1 << 20,
+                headers: false,
             },
             &mut out,
         )

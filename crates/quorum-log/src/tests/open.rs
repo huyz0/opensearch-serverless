@@ -2,6 +2,7 @@
 //! opener.
 
 use super::*;
+use crate::decide::ReadRange;
 use crate::error::OpenError;
 use crate::journal::segment_name;
 use crate::replay::INCARNATION;
@@ -157,6 +158,16 @@ fn a_corrupt_entry_read_back_is_corrupt() {
         bytes[at] ^= 0xff;
     });
     assert_eq!(read(&r, "w", 1, 0, 0), Err(Refusal::Corrupt));
+    // A headers read reads the entry whole and checks it too.
+    let headers = ReadRange {
+        writer: "w",
+        epoch: 1,
+        from: 0,
+        to: 0,
+        max_bytes: usize::MAX,
+        headers: true,
+    };
+    assert_eq!(r.read(&headers, &mut Vec::new()), Err(Refusal::Corrupt));
 }
 
 #[test]

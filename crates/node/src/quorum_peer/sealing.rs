@@ -64,6 +64,7 @@ impl TransportLogPeer {
             from: range.from,
             to: range.to,
             max_bytes: u32::try_from(range.max_bytes.min(MAX_READ_BYTES)).unwrap_or(u32::MAX),
+            headers: range.headers,
         };
         // ALLOC: the request, at most the writer name and a few numbers.
         let mut message = Vec::new();

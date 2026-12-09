@@ -32,6 +32,11 @@ pub struct LogReadRequest {
     /// entry counted with [`READ_ENTRY_OVERHEAD`]; at most
     /// [`MAX_READ_BYTES`].
     pub max_bytes: u32,
+    /// Answer each entry's prefix and header only, `max_bytes` counting
+    /// the bytes answered. Written only when set: a replica built before
+    /// this field serves whole-entry reads as before and refuses a headers
+    /// read (bytes left over).
+    pub headers: bool,
 }
 
 impl LogReadRequest {
@@ -58,7 +63,11 @@ impl LogReadRequest {
         }
         write_num(out, self.from)?;
         write_num(out, self.to)?;
-        out.vlong(i64::from(self.max_bytes))
+        out.vlong(i64::from(self.max_bytes))?;
+        if self.headers {
+            out.bool(true)?;
+        }
+        Ok(())
     }
 
     /// Reads the request.
@@ -87,6 +96,7 @@ impl LogReadRequest {
                 usize::try_from(max_bytes).unwrap_or(usize::MAX),
             ));
         }
+        let headers = input.remaining() > 0 && input.bool(WHAT)?;
         input.finish(WHAT)?;
         Ok(Self {
             parent,
@@ -96,6 +106,7 @@ impl LogReadRequest {
             from,
             to,
             max_bytes: max_bytes as u32,
+            headers,
         })
     }
 }

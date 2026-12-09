@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use oss_blob::StateStore;
 use oss_cluster::log_ensemble::Ensembles;
-use oss_format::node_log_format::encode_quorum;
+use oss_format::node_log_format::{decode_quorum, encode_quorum};
 use oss_format::{EnsembleState, ShardBatch, WalRecord};
 use oss_writer::log::quorum::{CloseConfig, LogPeer};
 use oss_writer::log::{
@@ -268,4 +268,56 @@ fn commit_keys_in_a_quorum_log_are_read_but_never_named() {
     })
     .unwrap();
     assert_eq!(logged, ["commit"]);
+}
+
+#[test]
+fn a_fence_reads_only_the_headers_of_the_span() {
+    let r = crig(roomy(), window(0));
+    // Large bodies: whole entries would dwarf their headers.
+    let body = format!("{{\"a\":\"{}\"}}", "x".repeat(4_000));
+    for i in 0..30u32 {
+        let doc = WalRecord::index(format!("d{i}"), body.as_str(), i64::from(i) + 1, 1, 1);
+        r.committer.commit(&shard(i % 3), 1, &[doc]).unwrap();
+    }
+    r.rig.link.set("w", Mode::Down);
+    let peer = peers_of(&r.rig, 1)[1].clone();
+    let entries = held(&r.rig, &peer, 1, 29);
+    assert_eq!(entries.len(), 30);
+    let header = |b: &[u8]| decode_quorum(b).unwrap().body_offset;
+    let headers: u64 = entries.iter().map(|(_, b)| header(b)).sum();
+    let whole: u64 = entries.iter().map(|(_, b)| b.len() as u64).sum();
+    let t = NodeLogTakeover::quorum(source(&r));
+    t.fence_all().unwrap();
+    let reads = t.quorum_reads().unwrap();
+    // The last entry's header, then every header of the span in one read.
+    assert_eq!(reads.bytes, header(&entries[29].1).saturating_add(headers));
+    assert!(
+        reads.bytes.saturating_mul(10) < whole,
+        "{} of {whole}",
+        reads.bytes
+    );
+    for n in 0..3 {
+        assert_eq!(ids(&t, n).unwrap().len(), 10);
+    }
+}
+
+#[test]
+fn a_span_past_one_headers_read_is_scanned_in_several() {
+    let r = crig(roomy(), window(0));
+    // Entries of about 1 MiB: past the first, a headers read reads at most
+    // a whole read's bytes from disk, so 20 of them take two reads.
+    let body = format!("{{\"a\":\"{}\"}}", "x".repeat(1 << 20));
+    for i in 0..20u32 {
+        let doc = WalRecord::index(format!("d{i}"), body.as_str(), i64::from(i) + 1, 1, 1);
+        r.committer.commit(&shard(i % 2), 1, &[doc]).unwrap();
+    }
+    r.rig.link.set("w", Mode::Down);
+    let t = NodeLogTakeover::quorum(source(&r));
+    assert_eq!(t.named().unwrap().len(), 2);
+    // The last header: refused at the dead writer, served by a peer; then
+    // the span in two headers reads.
+    assert_eq!(t.quorum_reads().unwrap().calls, 4);
+    for n in 0..2 {
+        assert_eq!(ids(&t, n).unwrap().len(), 10);
+    }
 }

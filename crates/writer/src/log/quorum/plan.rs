@@ -62,6 +62,7 @@ pub(super) fn plan(writer: &str, epoch: u64, c: &CatchUp) -> Planned {
             from,
             to,
             max_bytes: MAX_RUN_BYTES.saturating_sub(frame.len()),
+            headers: false,
         };
         let read = match own.read_live(&range, &mut bytes) {
             Ok(read) => read,

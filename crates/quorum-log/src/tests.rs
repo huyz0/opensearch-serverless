@@ -97,6 +97,7 @@ fn read(r: &QuorumReplica, writer: &str, epoch: u64, from: u64, to: u64) -> Resu
         from,
         to,
         max_bytes: usize::MAX,
+        headers: false,
     };
     let answer = r.read(&range, &mut buf)?;
     let entries = answer

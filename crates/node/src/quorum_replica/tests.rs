@@ -89,6 +89,7 @@ fn read_ask(epoch: u64, id: Option<[u8; 16]>) -> LogReadRequest {
         from: 0,
         to: 10,
         max_bytes: 1 << 20,
+        headers: false,
     }
 }
 
@@ -222,6 +223,7 @@ fn an_open_replica_answers_as_the_replica_does() {
         from: 0,
         to: 10,
         max_bytes: 1 << 20,
+        headers: false,
     };
     let direct = twin.read(&range, &mut buf).unwrap();
     let LogReadResponse(Ok(read)) = served else {
@@ -257,6 +259,40 @@ fn an_open_replica_answers_as_the_replica_does() {
 }
 
 #[test]
+fn a_headers_read_answers_each_entrys_prefix_and_header_only() {
+    let dir = TempDir::new("quorum-headers");
+    let slot = ReplicaSlot::with(State::Open(Arc::new(open_in(&dir, "served"))));
+    let h = ReplicaHandler::new(slot, budget(256 << 20));
+    let reply = call(&h, INCARNATION_ACTION, |o| {
+        IncarnationRequest::default().write(o)
+    })
+    .unwrap();
+    let IncarnationResponse(Ok(id)) = IncarnationResponse::read(&mut Input::new(&reply)).unwrap()
+    else {
+        panic!("no incarnation");
+    };
+    // The node log's prefix (magic, version, header length 3), a
+    // 3-byte header, then a body.
+    let entry: &[u8] = b"\xAB\xCD\xEF\x01\x03\x00\x00\x00\x03hdrBODY-BYTES";
+    let appended = append(
+        &h,
+        APPEND_ACTION,
+        &run_request(1, 0, id, vec![entry, entry]),
+    );
+    assert_eq!(appended.through, Some(1));
+    assert!(matches!(seal(&h, 1), SealResponse(Ok(_))));
+    let ask = LogReadRequest {
+        headers: true,
+        ..read_ask(1, Some(id))
+    };
+    let reply = call(&h, READ_ACTION, |o| ask.write(o)).unwrap();
+    let LogReadResponse(Ok(read)) = LogReadResponse::read(&mut Input::new(&reply)).unwrap() else {
+        panic!("a headers read refused")
+    };
+    assert_eq!(read.entries, vec![(0, &entry[..12]), (1, &entry[..12])]);
+}
+
+#[test]
 fn a_read_whose_answer_cannot_be_reserved_is_refused_busy() {
     let dir = TempDir::new("quorum-busy");
     let replica = open_in(&dir, "r");
@@ -264,6 +300,23 @@ fn a_read_whose_answer_cannot_be_reserved_is_refused_busy() {
     let slot = ReplicaSlot::with(State::Open(Arc::new(replica)));
     let h = ReplicaHandler::new(slot, budget(1 << 20));
     let refused = call(&h, READ_ACTION, |o| read_ask(1, None).write(o)).unwrap_err();
+    assert_eq!(refused.http_status(), 429);
+}
+
+#[test]
+fn a_headers_read_also_reserves_its_scratch_entry() {
+    let dir = TempDir::new("quorum-busy-headers");
+    let replica = open_in(&dir, "r");
+    replica.seal("w", 1).unwrap();
+    let slot = ReplicaSlot::with(State::Open(Arc::new(replica)));
+    // Room for a whole read's answer, not for it and a frame of scratch.
+    let h = ReplicaHandler::new(slot, budget(24 << 20));
+    assert!(call(&h, READ_ACTION, |o| read_ask(1, None).write(o)).is_ok());
+    let ask = LogReadRequest {
+        headers: true,
+        ..read_ask(1, None)
+    };
+    let refused = call(&h, READ_ACTION, |o| ask.write(o)).unwrap_err();
     assert_eq!(refused.http_status(), 429);
 }
 
