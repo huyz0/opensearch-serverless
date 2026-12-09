@@ -302,3 +302,21 @@ fn many_epochs_a_crash_looped_predecessor_left_open_close_in_one_round() {
         assert!(matches!(state_of(&r, epoch), EnsembleState::Closed(_)));
     }
 }
+
+#[test]
+fn the_same_predecessor_alive_after_its_seal_writes_on_and_is_read_after_a_refresh() {
+    let r = crig(roomy(), window(0));
+    r.committer.commit(&shard(1), 1, &[rec("a", 1)]).unwrap();
+    let t = successor(&r);
+    assert_eq!(ids(&t, 1).unwrap(), ["a"]);
+    // The sealed epoch refuses the next window; the one after lands in
+    // the next epoch, which this process opens itself.
+    assert!(r.committer.commit(&shard(1), 1, &[rec("b", 2)]).is_err());
+    let c = r.committer.commit(&shard(1), 1, &[rec("c", 3)]).unwrap();
+    assert_eq!(c.map(|p| p.epoch), Some(2));
+    // A reader on another node seals the predecessor's live epoch 2 here;
+    // a takeover whose predecessor is this node must not (D4, sub-slice 3e).
+    t.refresh().unwrap();
+    assert_eq!(ids(&t, 1).unwrap(), ["a", "c"], "b never landed");
+    assert_eq!(state_of(&r, 2), EnsembleState::Closed(Some(0)));
+}

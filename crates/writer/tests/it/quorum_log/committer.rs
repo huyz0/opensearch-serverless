@@ -6,6 +6,8 @@
 use std::sync::Arc;
 
 use oss_blob::{BlobStore, S3Op};
+use oss_cluster::log_ensemble::Ensembles;
+use oss_format::EnsembleState;
 use oss_writer::log::{CommitError, CommitterConfig, NodeLogCommitter, Position};
 
 use super::rig::*;
@@ -167,7 +169,7 @@ fn peers_of_after_first(r: &CRig) -> Vec<String> {
 }
 
 #[test]
-fn an_ended_epoch_fails_every_later_window_without_a_new_epoch() {
+fn an_ended_epoch_is_closed_and_the_next_window_lands_in_the_next_epoch() {
     let r = crig(
         oss_writer::log::quorum::QuorumConfig {
             max_unknown: 1,
@@ -187,17 +189,51 @@ fn an_ended_epoch_fails_every_later_window_without_a_new_epoch() {
         r.rig.link.set(p, Mode::Up);
     }
     let later = r.committer.commit(&shard(3), 1, &[rec("c", 1)]);
-    assert!(matches!(later, Err(CommitError::Lease(_))), "{later:?}");
+    assert_eq!(later.unwrap(), Some(at(2, 0)));
     let stats = r.committer.quorum_stats().unwrap();
-    assert!(stats.terminal);
-    assert_eq!(stats.epochs_opened, 1);
-    assert_eq!(r.committer.last_position(&shard(3)), None);
-    // Its shards published, the ended epoch is complete: forgotten, never
-    // handed out for an S3 delete.
+    assert!(!stats.terminal);
+    assert_eq!((stats.epochs_opened, stats.closed), (2, 1));
+    // The unknown window, on the own copy only, is in the closed epoch when
+    // the own copy was in the seal quorum: then its shard stays tracked
+    // there until it publishes; else it is dropped.
+    let last = Ensembles::new(r.rig.state.as_ref(), "t/", "w")
+        .unwrap()
+        .read()
+        .unwrap()
+        .epoch(1)
+        .unwrap()
+        .state;
+    let tracked = r.committer.last_position(&shard(2));
+    match last {
+        EnsembleState::Closed(Some(1)) => assert_eq!(tracked, Some(at(1, 1))),
+        EnsembleState::Closed(Some(0)) => assert_eq!(tracked, None),
+        other => panic!("epoch 1 is {other:?}"),
+    }
     r.committer.on_published(&shard(1), at(1, 0));
     r.committer.on_published(&shard(2), at(1, 1));
-    assert_eq!(r.committer.trim_point(), None);
-    assert!(r.committer.take_complete().is_empty());
+    assert_eq!(r.committer.trim_point(), Some(0), "epoch 2 holds shard 3");
+    assert!(
+        r.committer.take_complete().is_empty(),
+        "nothing for an S3 delete"
+    );
+}
+
+#[test]
+fn a_window_above_where_its_ended_epoch_closed_is_no_longer_tracked() {
+    let r = crig(config(), window(0));
+    peers_of_after_first(&r);
+    // The own replica reopened: entry 1 is sent nowhere, the epoch ends
+    // and closes at 0.
+    let again = r.rig.link.replace("w", r.rig._dir.path());
+    *r.rig.own.lock().unwrap() = Some(again);
+    assert!(r.committer.commit(&shard(2), 1, &[rec("b", 1)]).is_err());
+    assert_eq!(r.committer.last_position(&shard(2)), Some(at(1, 1)));
+    assert_eq!(
+        r.committer.commit(&shard(3), 1, &[rec("c", 1)]).unwrap(),
+        Some(at(2, 0))
+    );
+    assert_eq!(r.committer.last_position(&shard(2)), None, "above L = 0");
+    assert_eq!(r.committer.last_position(&shard(1)), Some(at(1, 0)));
 }
 
 #[test]

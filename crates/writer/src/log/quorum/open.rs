@@ -5,13 +5,13 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use oss_cluster::log_ensemble::{EnsembleError, Ensembles};
-use oss_format::{EnsembleFragment, EnsembleReplica, EnsembleState};
+use oss_format::{EnsembleFragment, EnsembleReplica};
 
 use super::stats::bump;
 use super::{Epoch, Live, OpenRefusal, QuorumLog, pick, workers};
 
 /// The longest wait between refused opens.
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
+pub(super) const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// The most incarnation calls one open makes.
 const MAX_ASKS: usize = 8;
 /// How long a peer that refused an incarnation call is passed over.
@@ -39,25 +39,30 @@ impl QuorumLog {
         }
         let opened = self.open_locked(&mut live);
         match &opened {
-            Ok(_) => {
-                live.next_open = None;
-                live.backoff = Duration::ZERO;
-            }
+            // The backoff itself is cleared by the epoch's first landed
+            // append, so epochs that end unwritten open ever more slowly.
+            Ok(_) => live.next_open = None,
             Err(refusal) => {
                 let counter = match refusal {
                     OpenRefusal::NotReady => &self.counters.refused_not_ready,
-                    OpenRefusal::PreviousOpen(_) => &self.counters.refused_previous,
+                    OpenRefusal::NotClosed { .. } => &self.counters.refused_previous,
                     OpenRefusal::NoZone | OpenRefusal::TooFewZones => &self.counters.refused_zones,
                     OpenRefusal::Terminal(_) => &self.counters.refused_terminal,
                     _ => &self.counters.refused_register,
                 };
                 bump(counter);
-                let first = self.config().open_backoff.min(MAX_BACKOFF);
-                live.backoff = live.backoff.saturating_mul(2).clamp(first, MAX_BACKOFF);
-                live.next_open = Instant::now().checked_add(live.backoff);
+                self.back_off(&mut live);
             }
         }
         opened
+    }
+
+    /// Doubles the wait before the next open, from the configured first
+    /// wait up to [`MAX_BACKOFF`].
+    pub(super) fn back_off(&self, live: &mut Live) {
+        let first = self.config().open_backoff.min(MAX_BACKOFF);
+        live.backoff = live.backoff.saturating_mul(2).clamp(first, MAX_BACKOFF);
+        live.next_open = Instant::now().checked_add(live.backoff);
     }
 
     fn open_locked(&self, live: &mut Live) -> Result<u64, OpenRefusal> {
@@ -70,34 +75,14 @@ impl QuorumLog {
         let ensembles = Ensembles::new(self.state.as_ref(), &self.base, &self.node)
             // ALLOC: one error message, on a refusal only.
             .map_err(|e| OpenRefusal::Register(e.to_string()))?;
-        let mut read = match live.register.take() {
+        let read = match live.register.take() {
             Some(read) => read,
             None => ensembles
                 .read()
                 // ALLOC: one error message, on a refusal only.
                 .map_err(|e| OpenRefusal::Register(e.to_string()))?,
         };
-        // An open epoch is this process's unseen attempt (never written:
-        // closed empty) or a previous process's (only a takeover closes it).
-        let open: Vec<(u64, [u8; 16])> = read
-            .ensemble
-            .epochs
-            .iter()
-            .filter(|e| e.state == EnsembleState::Open)
-            .map(|e| (e.epoch, e.opener))
-            // ALLOC: bounded by the fragment or the live candidates.
-            .collect();
-        for (epoch, opener) in open {
-            if !live.unseen.contains(&opener) {
-                live.register = Some(read);
-                return Err(OpenRefusal::PreviousOpen(epoch));
-            }
-            read = match ensembles.close(&read, epoch, &opener, None) {
-                Ok(closed) => closed,
-                Err(e) => return Err(self.register_failed(live, e, None)),
-            };
-            live.unseen.retain(|n| n != &opener);
-        }
+        let read = self.close_earlier(live, &ensembles, read)?;
         let Some(zone) = self.peers.own_zone() else {
             live.register = Some(read);
             return Err(OpenRefusal::NoZone);
@@ -132,7 +117,13 @@ impl QuorumLog {
             live.register = None;
             return Err(OpenRefusal::Register("opened epoch not found".into()));
         };
+        let held = u64::try_from(opened.ensemble.epochs.len()).unwrap_or(u64::MAX);
+        self.counters.epochs_held.store(held, Ordering::Relaxed);
+        // ALLOC: one nonce an epoch the register holds, at most its bound.
+        live.mine.push(nonce);
+        keep_held(&mut live.mine, &opened);
         live.register = Some(opened);
+        live.first_opened.get_or_insert(epoch);
         self.workers.reset();
         live.epoch = Some(Epoch {
             epoch,
@@ -146,7 +137,7 @@ impl QuorumLog {
     }
 
     /// Keeps what a failed register write leaves known.
-    fn register_failed(
+    pub(super) fn register_failed(
         &self,
         live: &mut Live,
         error: EnsembleError,
@@ -224,3 +215,12 @@ impl QuorumLog {
 }
 
 const _: () = assert!(workers::SLOTS == 3);
+
+/// Keeps the nonces `read` still holds an epoch of: what deposing compares
+/// against is the register, so nothing else needs remembering.
+pub(super) fn keep_held(
+    nonces: &mut Vec<[u8; 16]>,
+    read: &oss_cluster::log_ensemble::EnsembleRead,
+) {
+    nonces.retain(|n| read.opened_by(n).is_some());
+}

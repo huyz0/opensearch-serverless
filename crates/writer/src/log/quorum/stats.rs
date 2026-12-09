@@ -9,7 +9,7 @@ pub struct QuorumStats {
     pub epochs_opened: u64,
     /// Opens refused because the own replica was not open.
     pub refused_not_ready: u64,
-    /// Opens refused over a previous process's open epoch.
+    /// Opens refused because closing an earlier open epoch failed.
     pub refused_previous: u64,
     /// Opens refused for zones or peers.
     pub refused_zones: u64,
@@ -23,6 +23,12 @@ pub struct QuorumStats {
     pub unknown: u64,
     /// Epochs ended.
     pub ended: u64,
+    /// Earlier epochs this log closed, or found closed by a successor once
+    /// it sealed: its own ended ones and a previous process's.
+    pub closed: u64,
+    /// Epochs the register kept after the last open (64 at most; slice 4
+    /// collects them).
+    pub epochs_held: u64,
     /// Entries sent again to a replica behind.
     pub resent: u64,
     /// Peers that stopped counting for their fragment.
@@ -48,6 +54,8 @@ pub(super) struct Counters {
     pub(super) landed: AtomicU64,
     pub(super) unknown: AtomicU64,
     pub(super) ended: AtomicU64,
+    pub(super) closed: AtomicU64,
+    pub(super) epochs_held: AtomicU64,
     pub(super) peers_skipped: AtomicU64,
     pub(super) acks_one: AtomicU64,
     pub(super) acks_two: AtomicU64,
@@ -72,6 +80,8 @@ impl Counters {
             landed: g(&self.landed),
             unknown: g(&self.unknown),
             ended: g(&self.ended),
+            closed: g(&self.closed),
+            epochs_held: g(&self.epochs_held),
             // Counted by the worker threads; filled in by `QuorumLog::stats`.
             resent: 0,
             peers_lost: 0,

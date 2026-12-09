@@ -124,6 +124,7 @@ src/index/shard/retention.rs	port	server/src/main/java/org/opensearch/index/engi
 src/index/shard/knn_mode.rs	new		selects exact vector storage for a shard from its index setting
 src/log/quorum/mod.rs	new		the quorum write log's writer side: seams, settings, outcomes (docs/specs/ebs-quorum-writer); no Java counterpart
 src/log/quorum/close.rs	new		closing a quorum log epoch: seal on the fragment, a seal quorum's L, closed(L) in the register; no Java counterpart
+src/log/quorum/own.rs	new		the node's own earlier quorum epochs closed before the next opens; a deposed process stops; no Java counterpart
 src/log/quorum/close/recover.rs	new		recovery inside a sealed quorum log epoch: lagging replicas filled from their own last entry
 src/log/quorum/open.rs	new		opening a quorum log epoch: register rules, peers, incarnations, one register write
 src/log/quorum/send.rs	new		one quorum append: the own copy, peer runs from where each is, the wait for a write quorum

@@ -1,9 +1,8 @@
 //! One append (docs/specs/ebs-quorum-writer W2, W6): the frame to the own
 //! copy, runs to the peers from where each is, and the wait for a quorum.
 
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use oss_quorum_log::{MAX_FRAME, QuorumReplica};
 
@@ -140,6 +139,7 @@ impl QuorumLog {
                     e.next = ordinal.saturating_add(1);
                     e.unknown = 0;
                 }
+                live.backoff = Duration::ZERO;
                 return Appended::Landed;
             }
             if let Some(s) = slots.iter().find(|s| s.fenced) {
@@ -291,22 +291,25 @@ impl QuorumLog {
         }
     }
 
-    /// Ends the open epoch, and in this slice the log: for a caller that
+    /// Ends the open epoch, which the next open closes: for a caller that
     /// lost track of what it sent, such as a write that panicked.
     pub fn abandon(&self, why: &str) {
         let mut live = self.live();
-        if live.terminal.is_none() {
+        if live.epoch.is_some() {
             // ALLOC: one reason string, when an epoch ends.
             let _ = self.end(&mut live, why.to_owned());
         }
     }
 
-    /// Ends the epoch, and in this slice the log.
+    /// Ends the open epoch, if any: the next open closes it first, after
+    /// the open backoff (docs/specs/ebs-quorum-takeover D5).
     fn end(&self, live: &mut Live, why: String) -> Appended {
-        live.epoch = None;
-        live.terminal = Some(why.clone());
-        self.counters.terminal.store(true, Ordering::Relaxed);
-        bump(&self.counters.ended);
+        if let Some(epoch) = live.epoch.take() {
+            // ALLOC: one number an ended epoch, until the next open closes it.
+            live.ended.push(epoch.epoch);
+            bump(&self.counters.ended);
+            self.back_off(live);
+        }
         Appended::Unknown {
             end: true,
             reason: why,

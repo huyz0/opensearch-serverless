@@ -16,7 +16,7 @@ pub fn section(replica: Option<String>, writer: Option<QuorumStats>) -> Option<S
     let mut out = String::with_capacity(512);
     let _ = write!(
         out,
-        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
+        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
         w.epochs_opened,
         w.refused_not_ready,
         w.refused_previous,
@@ -26,6 +26,8 @@ pub fn section(replica: Option<String>, writer: Option<QuorumStats>) -> Option<S
         w.landed,
         w.unknown,
         w.ended,
+        w.closed,
+        w.epochs_held,
         w.resent,
         w.peers_lost,
         w.peers_skipped,

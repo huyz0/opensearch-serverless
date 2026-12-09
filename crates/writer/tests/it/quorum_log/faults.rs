@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use oss_writer::log::quorum::{Appended, OpenRefusal, QuorumConfig};
+use oss_writer::log::quorum::{Appended, QuorumConfig};
 
 use super::rig::*;
 
@@ -90,16 +90,22 @@ fn a_refused_or_replaced_own_copy_ends_the_epoch() {
     let Appended::Unknown { end: true, reason } = r.log.append(epoch, 1, 0, &frame(1)) else {
         panic!("an own refusal ends the epoch");
     };
-    assert!(matches!(r.log.open_epoch(), Err(OpenRefusal::Terminal(_))));
-    // Later appends, to any epoch, answer the reason that ended the log.
-    let Appended::Unknown {
-        end: true,
-        reason: later,
-    } = r.log.append(epoch.saturating_add(5), 0, 0, &frame(0))
+    assert!(reason.contains("fenced"), "{reason}");
+    // An append to an epoch not open ends nothing more.
+    let Appended::Unknown { end: true, .. } =
+        r.log.append(epoch.saturating_add(5), 0, 0, &frame(0))
     else {
-        panic!("the log stays ended");
+        panic!("no epoch is open");
     };
-    assert_eq!(later, reason);
+    assert_eq!(r.log.stats().ended, 1);
+    // The next open closes the epoch at the last entry a seal quorum
+    // holds: 0, or 1 when a peer took it before the own copy refused.
+    assert_eq!(r.log.open_epoch(), Ok(epoch + 1));
+    let closed = r.log.take_closed();
+    assert!(
+        closed == [(epoch, Some(0))] || closed == [(epoch, Some(1))],
+        "{closed:?}"
+    );
 
     // Replaced: the own replica was reopened since the epoch opened.
     let r = rig(config());

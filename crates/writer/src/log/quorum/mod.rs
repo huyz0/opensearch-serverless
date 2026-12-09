@@ -8,12 +8,14 @@
 //! frame in ordinal order. An append whose quorum is not known within the
 //! ack timeout stays pending: its bytes are read back from the own journal
 //! and resent ahead of later frames, never sent with other bytes. A fence
-//! or a refusal of the own copy ends the epoch, and in this slice an
-//! ended epoch ends the log: closing it before opening another is the
-//! takeover slice's (W2).
+//! or a refusal of the own copy ends the epoch; the next open closes it
+//! (sealed, recovered, closed at its last entry in the register) before
+//! opening the next, as it closes a previous process's open epoch after a
+//! restart in place (docs/specs/ebs-quorum-takeover T4).
 
 mod close;
 mod open;
+mod own;
 mod pick;
 mod plan;
 mod send;
@@ -50,6 +52,8 @@ pub struct QuorumConfig {
     /// How long a committer window stays open after its first record;
     /// zero sends it as soon as no append is in flight.
     pub window: Duration,
+    /// How long the seal calls of closing an earlier epoch may take.
+    pub seal_timeout: Duration,
 }
 
 impl Default for QuorumConfig {
@@ -60,6 +64,7 @@ impl Default for QuorumConfig {
             lag_entries: 4096,
             open_backoff: Duration::from_secs(1),
             window: Duration::ZERO,
+            seal_timeout: Duration::from_millis(5000),
         }
     }
 }
@@ -167,10 +172,16 @@ pub enum OpenRefusal {
     NotReady,
     /// An earlier refusal's backoff has not passed.
     Backoff,
-    /// An epoch ended; the log opens no other until it is closed.
+    /// The log ended (the register is full, or another process of this
+    /// node id opened an epoch above this process's): it opens no other.
     Terminal(String),
-    /// A previous process's epoch is open and only a takeover closes it.
-    PreviousOpen(u64),
+    /// An earlier epoch is open and closing it failed.
+    NotClosed {
+        /// The epoch.
+        epoch: u64,
+        /// Why the close failed.
+        why: String,
+    },
     /// This node has no zone.
     NoZone,
     /// Fewer than two other zones have a replica that answered.
@@ -186,9 +197,9 @@ impl fmt::Display for OpenRefusal {
         match self {
             Self::NotReady => f.write_str("the node's quorum log replica is not open"),
             Self::Backoff => f.write_str("waiting before opening a quorum log epoch again"),
-            Self::Terminal(why) => write!(f, "quorum epoch ended: {why}"),
-            Self::PreviousOpen(e) => {
-                write!(f, "previous quorum epoch {e} not closed")
+            Self::Terminal(why) => write!(f, "quorum log ended: {why}"),
+            Self::NotClosed { epoch, why } => {
+                write!(f, "earlier quorum epoch {epoch} not closed: {why}")
             }
             Self::NoZone => f.write_str("this node has no zone for the quorum log"),
             Self::TooFewZones => f.write_str("fewer than 3 zones hold quorum log replicas"),
@@ -208,8 +219,8 @@ pub enum Appended {
     /// The frame is past the replica's bound: nothing was sent and the
     /// ordinal is not used.
     TooLarge,
-    /// The frame may be held. With `end` the epoch is over (and the log
-    /// with it, in this slice); without, it stays pending at its ordinal.
+    /// The frame may be held. With `end` the epoch is over and the next
+    /// open closes it; without, it stays pending at its ordinal.
     Unknown {
         /// Whether the epoch ended.
         end: bool,
@@ -244,6 +255,17 @@ struct Live {
     /// later, never had a frame and is closed empty.
     unseen: Vec<[u8; 16]>,
     epoch: Option<Epoch>,
+    /// Nonces of the epochs this process wrote in the register (opened, or
+    /// an unseen attempt it found and closed), kept only while the register
+    /// holds them: at most its epoch bound.
+    mine: Vec<[u8; 16]>,
+    /// The first epoch this process opened.
+    first_opened: Option<u64>,
+    /// Epochs this process ended, closed by the next open.
+    ended: Vec<u64>,
+    /// Epochs this process ended that are closed, with their last entries,
+    /// until the committer takes them.
+    closed: Vec<(u64, Option<u64>)>,
     terminal: Option<String>,
     next_open: Option<Instant>,
     backoff: Duration,

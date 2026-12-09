@@ -59,7 +59,7 @@ fn an_own_replica_not_open_refuses_and_backs_off() {
 }
 
 #[test]
-fn a_previous_processs_open_epoch_refuses_and_an_unseen_own_attempt_is_closed() {
+fn a_previous_processs_open_epoch_that_cannot_be_closed_refuses() {
     let r = rig(config());
     let ensembles = Ensembles::new(r.state.as_ref(), "t/", "w").unwrap();
     let fragment = EnsembleFragment {
@@ -72,7 +72,11 @@ fn a_previous_processs_open_epoch_refuses_and_an_unseen_own_attempt_is_closed() 
     let earlier = ensembles
         .open(&ensembles.read().unwrap(), [42; 16], fragment)
         .unwrap();
-    assert_eq!(r.log.open_epoch(), Err(OpenRefusal::PreviousOpen(1)));
+    // Its one replica answers another incarnation: no seal quorum.
+    assert!(matches!(
+        r.log.open_epoch(),
+        Err(OpenRefusal::NotClosed { epoch: 1, .. })
+    ));
     assert_eq!(r.log.stats().refused_previous, 1);
     // Closed by its takeover: this process opens above it.
     ensembles.close(&earlier, 1, &[42; 16], Some(3)).unwrap();

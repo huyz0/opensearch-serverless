@@ -94,13 +94,21 @@ impl NodeLogCommitter {
     }
 
     /// The quorum epoch being written, opening it on the register if there
-    /// is none. Once the log has ended, every window fails here.
+    /// is none (closing an ended one first). Once the log has ended, every
+    /// window fails here.
     pub(super) fn open_quorum_epoch(&self, log: &QuorumLog) -> Result<u64, Refusal> {
         if let Some(current) = self.lock().current {
             return Ok(current);
         }
-        let epoch = log.open_epoch().map_err(|e| Arc::new(e) as Refusal)?;
+        let opened = log.open_epoch();
+        let closed = log.take_closed();
         let mut inner = self.lock();
+        for (epoch, last) in closed {
+            if let Some(state) = inner.epochs.get_mut(&epoch) {
+                cut_above(&mut state.unpublished, last);
+            }
+        }
+        let epoch = opened.map_err(|e| Arc::new(e) as Refusal)?;
         if let std::collections::btree_map::Entry::Vacant(slot) = inner.epochs.entry(epoch) {
             slot.insert(crate::log::epochs::EpochState::default());
             self.timings
@@ -110,4 +118,29 @@ impl NodeLogCommitter {
         inner.current = Some(epoch);
         Ok(epoch)
     }
+}
+
+/// Drops what each shard tracks above `last` in a closed epoch (all of it
+/// for an epoch closed empty): those entries are in no closed epoch, so no
+/// takeover replays them, and their callers saw the windows fail
+/// (docs/specs/ebs-quorum-takeover D9).
+fn cut_above(
+    unpublished: &mut std::collections::BTreeMap<
+        oss_format::ShardKey,
+        Vec<oss_format::OrdinalRange>,
+    >,
+    last: Option<u64>,
+) {
+    unpublished.retain(|_, runs| {
+        match last {
+            Some(last) => {
+                runs.retain(|r| r.from <= last);
+                for r in runs.iter_mut() {
+                    r.to = r.to.min(last);
+                }
+            }
+            None => runs.clear(),
+        }
+        !runs.is_empty()
+    });
 }

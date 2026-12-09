@@ -9,6 +9,7 @@ mod committer;
 mod faults;
 mod measure;
 mod opens;
+mod own;
 mod read;
 mod rig;
 
@@ -16,6 +17,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use oss_cluster::log_ensemble::Ensembles;
+use oss_format::EnsembleState;
 use oss_quorum_log::Run;
 use oss_writer::log::quorum::{Appended, OpenRefusal, QuorumConfig};
 
@@ -91,7 +93,7 @@ fn with_both_peers_down_an_append_is_unknown_and_is_resent_with_its_bytes() {
 }
 
 #[test]
-fn too_many_unknown_appends_in_a_row_end_the_epoch_and_the_log() {
+fn too_many_unknown_appends_in_a_row_end_the_epoch_which_the_next_open_closes() {
     let r = rig(QuorumConfig {
         max_unknown: 2,
         ..config()
@@ -106,17 +108,38 @@ fn too_many_unknown_appends_in_a_row_end_the_epoch_and_the_log() {
     let Appended::Unknown { end: true, .. } = r.log.append(epoch, 1, 0, &frame(1)) else {
         panic!("the second ends it");
     };
+    // With both peers down the ended epoch cannot be sealed: the open is
+    // refused and writes nothing.
     let writes = r.link.runs.load(Ordering::Relaxed);
-    assert!(matches!(r.log.open_epoch(), Err(OpenRefusal::Terminal(_))));
+    assert!(matches!(
+        r.log.open_epoch(),
+        Err(OpenRefusal::NotClosed { epoch: 1, .. })
+    ));
     assert_eq!(r.link.runs.load(Ordering::Relaxed), writes);
     let stats = r.log.stats();
-    assert!(stats.terminal);
+    assert!(!stats.terminal);
     assert_eq!(stats.ended, 1);
-    let read = Ensembles::new(r.state.as_ref(), "t/", "w")
-        .unwrap()
-        .read()
-        .unwrap();
+    let ensembles = Ensembles::new(r.state.as_ref(), "t/", "w").unwrap();
+    let read = ensembles.read().unwrap();
     assert_eq!(read.ensemble.epochs.len(), 1, "no second epoch was opened");
+    // Peers back: the ended epoch is closed (at the own copy's last entry
+    // when it is in the seal quorum, else empty: neither entry was acked)
+    // and the next opens.
+    for peer in &peers_of(&r, epoch)[1..] {
+        r.link.set(peer, Mode::Up);
+    }
+    assert_eq!(r.log.open_epoch(), Ok(2));
+    let read = ensembles.read().unwrap();
+    let EnsembleState::Closed(last) = read.epoch(1).unwrap().state else {
+        panic!("epoch 1 closed");
+    };
+    assert!(matches!(last, None | Some(1)), "{last:?}");
+    assert_eq!(r.log.take_closed(), [(1, last)]);
+    let stats = r.log.stats();
+    assert_eq!(
+        (stats.closed, stats.epochs_opened, stats.epochs_held),
+        (1, 2, 2)
+    );
 }
 
 #[test]
@@ -132,7 +155,12 @@ fn a_fence_or_mismatch_before_a_quorum_ends_the_epoch() {
         panic!("a fence ends the epoch");
     };
     assert!(reason.contains("fenced"), "{reason}");
-    assert!(matches!(r.log.open_epoch(), Err(OpenRefusal::Terminal(_))));
+    // The successor's seal and the own copy are a seal quorum: the next
+    // open closes the epoch; with that peer down (and passed over for a
+    // while) too few zones answer to open above it, but the log goes on.
+    assert_eq!(r.log.open_epoch(), Err(OpenRefusal::TooFewZones));
+    assert_eq!(r.log.take_closed(), [(epoch, Some(1))]);
+    assert!(!r.log.stats().terminal);
 
     // Mismatch: a peer holds other bytes at the entry.
     let r = rig(config());

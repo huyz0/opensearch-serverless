@@ -49,7 +49,6 @@ pub(super) struct Link {
     /// Changes a read answer on its way back, as a faulty peer would.
     pub(super) edit_read: Mutex<Option<ReadEdit>>,
 }
-
 pub(super) type ReadEdit = Box<dyn Fn(&str, &mut ReadAnswer) + Send + Sync>;
 
 /// A call before a node's seal.
@@ -224,6 +223,7 @@ pub(super) fn config() -> QuorumConfig {
         lag_entries: 4096,
         open_backoff: Duration::ZERO,
         window: Duration::ZERO,
+        seal_timeout: Duration::from_millis(500),
     }
 }
 

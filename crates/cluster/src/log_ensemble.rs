@@ -54,8 +54,9 @@ pub enum EnsembleError {
     /// The store failed and the read after it does not show the write: it
     /// may land later. The value then.
     NotSeen(EnsembleRead),
-    /// The register keeps [`MAX_ENSEMBLE_EPOCHS`] epochs or its value would
-    /// pass [`MAX_ENSEMBLE_BYTES`]: nothing was written.
+    /// The register keeps [`MAX_ENSEMBLE_EPOCHS`] epochs, none closed
+    /// empty, or its value would pass [`MAX_ENSEMBLE_BYTES`]: nothing was
+    /// written.
     Full,
     /// The floor is at [`MAX_ENSEMBLE_NUMBER`]: no epoch can be opened.
     Exhausted,
@@ -141,7 +142,9 @@ impl<'s> Ensembles<'s> {
     }
 
     /// Opens the epoch `floor + 1` of `from`, raising the floor to it, with
-    /// the attempt's `opener` nonce and its first `fragment`, in one write:
+    /// the attempt's `opener` nonce and its first `fragment`, in one write
+    /// that also drops the epochs closed empty when `from` keeps
+    /// [`MAX_ENSEMBLE_EPOCHS`]:
     /// a create when the register is absent, else a swap on `from`'s
     /// generation. Answers the value written. It does not check what epochs
     /// `from` holds open: refusing over a previous process's epoch is the
@@ -164,14 +167,20 @@ impl<'s> Ensembles<'s> {
         if from.ensemble.floor >= MAX_ENSEMBLE_NUMBER {
             return Err(EnsembleError::Exhausted);
         }
-        if from.ensemble.epochs.len() >= MAX_ENSEMBLE_EPOCHS {
-            return Err(EnsembleError::Full);
-        }
         if from.opened_by(&opener).is_some() {
             return Err(EnsembleError::ReusedNonce);
         }
         let epoch = from.ensemble.floor.saturating_add(1);
         let mut next = from.ensemble.clone();
+        if next.epochs.len() >= MAX_ENSEMBLE_EPOCHS {
+            // At the epoch bound, epochs closed empty go first: they hold
+            // nothing to read, and the floor keeps their numbers unused.
+            next.epochs
+                .retain(|e| e.state != EnsembleState::Closed(None));
+            if next.epochs.len() >= MAX_ENSEMBLE_EPOCHS {
+                return Err(EnsembleError::Full);
+            }
+        }
         next.floor = epoch;
         next.epochs.push(EnsembleEpoch {
             epoch,
