@@ -1,6 +1,8 @@
 //! Ack latency and throughput of the quorum committer under load, with
-//! peers a round trip away (docs/specs/ebs-quorum-writer W3). Ignored:
-//! run by hand, numbers provisional (sandbox disk, emulated round trip).
+//! peers a round trip away: this file's run against the window floor
+//! (docs/specs/ebs-quorum-writer W3), and the shared load driver of
+//! docs/specs/ebs-quorum-measure (its runs in submodules). Ignored: run by
+//! hand, numbers provisional (sandbox disk, emulated round trip).
 //!
 //! `QUORUM_MEASURE_WINDOW_US=0,250,500 QUORUM_MEASURE_RTT_US=500,2000
 //! [QUORUM_MEASURE_THINK_US=20000] cargo test --release -p oss-writer
@@ -142,4 +144,138 @@ fn think_us() -> u64 {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0)
+}
+
+mod write;
+
+/// What one load did: every ack's wait, sorted, and the run's length.
+pub(super) struct Load {
+    pub(super) took: Vec<Duration>,
+    pub(super) secs: f64,
+    /// Process CPU seconds the run used (user and system).
+    pub(super) cpu: f64,
+    /// Commits that failed (counted, not timed).
+    pub(super) failed: usize,
+}
+
+impl Load {
+    /// The ack wait at quantile `q`, in milliseconds.
+    /// NaN when no commit was acked.
+    pub(super) fn ms_at(&self, q: f64) -> f64 {
+        let i = ((self.took.len() as f64) * q) as usize;
+        self.took
+            .get(i.min(self.took.len().saturating_sub(1)))
+            .map_or(f64::NAN, |d| d.as_secs_f64() * 1000.0)
+    }
+
+    pub(super) fn acks(&self) -> usize {
+        self.took.len()
+    }
+}
+
+/// `writers` threads each committing one record of about `record_bytes`
+/// at a time for `secs`, pausing an exponential `think_us` mean between
+/// commits.
+pub(super) fn drive(
+    committer: &Arc<NodeLogCommitter>,
+    writers: u32,
+    record_bytes: usize,
+    think_us: u64,
+    secs: u64,
+) -> Load {
+    let stop = Arc::new(AtomicBool::new(false));
+    let cpu_before = cpu_seconds();
+    let started = Instant::now();
+    let threads: Vec<_> = (1..=writers)
+        .map(|w| {
+            let committer = Arc::clone(committer);
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let pad = "p".repeat(record_bytes.saturating_sub(40));
+                let mut took = Vec::new();
+                let mut failed = 0usize;
+                let mut seq = 1i64;
+                while !stop.load(Ordering::Relaxed) {
+                    if think_us > 0 {
+                        std::thread::sleep(super::rig::jitter_exponential(Duration::from_micros(
+                            think_us,
+                        )));
+                        if stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                    }
+                    let record = oss_format::WalRecord::index(
+                        format!("d{seq}"),
+                        format!("{{\"n\":{seq},\"p\":\"{pad}\"}}"),
+                        seq,
+                        1,
+                        1,
+                    );
+                    let at = Instant::now();
+                    match committer.commit(&shard(w), 1, &[record]) {
+                        Ok(_) => took.push(at.elapsed()),
+                        Err(_) => failed = failed.saturating_add(1),
+                    }
+                    seq = seq.saturating_add(1);
+                }
+                (took, failed)
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_secs(secs));
+    stop.store(true, Ordering::Relaxed);
+    let mut took: Vec<Duration> = Vec::new();
+    let mut failed = 0usize;
+    for t in threads {
+        let (mine, lost) = t.join().unwrap();
+        took.extend(mine);
+        failed = failed.saturating_add(lost);
+    }
+    took.sort();
+    Load {
+        took,
+        secs: started.elapsed().as_secs_f64(),
+        cpu: cpu_seconds() - cpu_before,
+        failed,
+    }
+}
+
+/// The process's user and system CPU seconds so far, from
+/// `/proc/self/stat` at 100 ticks a second (Linux; 0 elsewhere).
+fn cpu_seconds() -> f64 {
+    use std::io::Read;
+    // One line of /proc/self/stat, at most 1 KiB.
+    let mut buf = [0u8; 1024];
+    let Ok(n) = std::fs::File::open("/proc/self/stat").and_then(|mut f| f.read(&mut buf)) else {
+        return 0.0;
+    };
+    let Ok(stat) = std::str::from_utf8(&buf[..n.min(buf.len())]) else {
+        return 0.0;
+    };
+    let Some(after) = stat.rsplit_once(')').map(|(_, rest)| rest) else {
+        return 0.0;
+    };
+    let fields: Vec<&str> = after.split_whitespace().collect();
+    // utime and stime are fields 14 and 15; `after` starts at field 3.
+    let ticks: f64 = fields
+        .get(11..13)
+        .map(|f| f.iter().filter_map(|v| v.parse::<f64>().ok()).sum())
+        .unwrap_or(0.0);
+    ticks / 100.0
+}
+
+/// A comma-separated list from env `name`, else `default`.
+pub(super) fn list<T: std::str::FromStr + Copy>(name: &str, default: &[T]) -> Vec<T> {
+    std::env::var(name)
+        .ok()
+        .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect())
+        .unwrap_or_else(|| default.to_vec())
+}
+
+/// Seconds a configuration runs: `QUORUM_MEASURE_SECS`, else 3.
+pub(super) fn secs() -> u64 {
+    std::env::var("QUORUM_MEASURE_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3)
 }

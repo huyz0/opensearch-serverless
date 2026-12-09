@@ -17,6 +17,12 @@ use oss_writer::log::quorum::{
     Candidate, LogPeer, OwnCopy, PeerError, Peers, QuorumConfig, QuorumLog,
 };
 
+mod jitter;
+mod stalling;
+
+pub(super) use jitter::exponential as jitter_exponential;
+use stalling::Stalling;
+
 /// How a peer answers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Mode {
@@ -27,6 +33,8 @@ pub(super) enum Mode {
     Off,
     /// Answers as `Up` after a wait.
     Slow(Duration),
+    /// Answers as `Up` after a seeded exponential wait of this mean.
+    Jittered(Duration),
 }
 
 #[derive(Default)]
@@ -90,7 +98,7 @@ impl Link {
 impl LogPeer for Link {
     fn incarnation(&self, node: &str) -> Result<[u8; 16], PeerError> {
         match self.mode(node) {
-            Mode::Up | Mode::Slow(_) => Ok(self.replica(node).incarnation()),
+            Mode::Up | Mode::Slow(_) | Mode::Jittered(_) => Ok(self.replica(node).incarnation()),
             Mode::Down => Err(PeerError::Failed("down".into())),
             Mode::Off => Err(PeerError::Off),
         }
@@ -105,8 +113,8 @@ impl LogPeer for Link {
         }
         match self.mode(node) {
             Mode::Up => Ok(self.replica(node).append_run(run)),
-            Mode::Slow(wait) => {
-                std::thread::sleep(wait);
+            mode @ (Mode::Slow(_) | Mode::Jittered(_)) => {
+                jitter::pause(mode);
                 Ok(self.replica(node).append_run(run))
             }
             Mode::Down => Err(PeerError::Failed("down".into())),
@@ -170,8 +178,8 @@ impl Link {
     fn reach(&self, node: &str) -> Result<(), PeerError> {
         match self.mode(node) {
             Mode::Up => Ok(()),
-            Mode::Slow(wait) => {
-                std::thread::sleep(wait);
+            mode @ (Mode::Slow(_) | Mode::Jittered(_)) => {
+                jitter::pause(mode);
                 Ok(())
             }
             Mode::Down => Err(PeerError::Failed("down".into())),
@@ -433,67 +441,5 @@ impl StateStore for Holding {
     ) -> oss_blob::BlobResult<oss_blob::ListPage> {
         // LIST: passes the test store's listing through; nothing here calls it.
         self.inner.list(prefix, start_after, max_keys, visit)
-    }
-}
-
-/// The writer's own disk: a sync sleeps once for the time set in `stall`.
-struct Stalling {
-    inner: FsDisk,
-    stall: Arc<AtomicU64>,
-}
-
-struct StallingFile {
-    inner: Arc<dyn DiskFile>,
-    stall: Arc<AtomicU64>,
-}
-
-impl Disk for Stalling {
-    fn names(&self) -> io::Result<Vec<String>> {
-        self.inner.names()
-    }
-
-    fn open(&self, name: &str, create: bool) -> io::Result<Arc<dyn DiskFile>> {
-        Ok(Arc::new(StallingFile {
-            inner: self.inner.open(name, create)?,
-            stall: Arc::clone(&self.stall),
-        }))
-    }
-
-    fn remove(&self, name: &str) -> io::Result<()> {
-        self.inner.remove(name)
-    }
-
-    fn sync_dir(&self) -> io::Result<()> {
-        self.inner.sync_dir()
-    }
-
-    fn lock(&self) -> io::Result<Option<Box<dyn Send + Sync>>> {
-        self.inner.lock()
-    }
-}
-
-impl DiskFile for StallingFile {
-    fn len(&self) -> io::Result<u64> {
-        self.inner.len()
-    }
-
-    fn append(&self, bytes: &[u8]) -> io::Result<()> {
-        self.inner.append(bytes)
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-        self.inner.read_at(offset, buf)
-    }
-
-    fn sync(&self) -> io::Result<()> {
-        let ms = self.stall.swap(0, Ordering::SeqCst);
-        if ms > 0 {
-            std::thread::sleep(Duration::from_millis(ms));
-        }
-        self.inner.sync()
-    }
-
-    fn truncate(&self, len: u64) -> io::Result<()> {
-        self.inner.truncate(len)
     }
 }
