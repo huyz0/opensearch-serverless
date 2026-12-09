@@ -58,8 +58,8 @@ use crate::forward::BulkForwarder;
 use crate::read_forward::GetForwarder;
 use crate::usage_route;
 use crate::writer::{
-    DeadLogParts, DeadLogPass, DeadMailbox, DeadSnapshot, DescriptorIncarnation, HeadAdmission,
-    HeadOpener, OrphanTimer, ShardNames, ShardOpener, Takeover,
+    DeadLogParts, DeadMailbox, DeadSnapshot, DescriptorIncarnation, HeadAdmission, HeadOpener,
+    OrphanTimer, ShardNames, ShardOpener, Takeover,
 };
 use crate::{handlers::Registry, health_route::StoreHealth, index_cache::IndexCache};
 
@@ -420,7 +420,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let mailbox = Arc::new(DeadMailbox::default());
     let posting = Arc::clone(&mailbox);
     let renewing = Arc::clone(&membership);
-    let proactive = reaping::takeover(config, &membership, role, Arc::clone(&predecessors));
+    let proactive = reaping::takeover(config, &membership, Arc::clone(&role), &predecessors);
     let taking_clock = Arc::clone(&clock);
     let mut cadence = Cadence::new(config.renew_every(), config.refresh_every(), Instant::now());
     let renewal = Renewal::spawn(cadence.tick_every(), move || {
@@ -440,7 +440,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         }
     })
     .map_err(|e| BootError::Cluster(format!("lease renewal thread: {e}")))?;
-    let collecting = DeadLogPass::new(
+    let collecting = reaping::collecting(
         DeadLogParts {
             membership: Arc::clone(&membership),
             heads: Arc::clone(&heads),
@@ -453,12 +453,10 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             buffer_bytes: READ_BUFFER,
             first_wait_millis: i64::try_from(node_config.janitor_every.as_millis())
                 .unwrap_or(i64::MAX),
-            predecessors: Some(predecessors),
+            predecessors: Some(Arc::clone(&predecessors)),
         },
-        {
-            let clock = Arc::clone(&clock);
-            Box::new(move || clock.now_millis())
-        },
+        &clock,
+        reaping::own_cover(config, role, predecessors, &ephemeral),
     );
     let dry_run = node_config.sweep.dry_run;
     let orphan_sweep = support::orphan_sweep(

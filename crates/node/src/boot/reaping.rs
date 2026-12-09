@@ -1,14 +1,17 @@
-//! The proactive take of a dead node's shards, and the one lease read it
-//! decides.
+//! The proactive take of a dead node's shards, the one lease read it
+//! decides, and the pass collecting dead nodes' logs (with the own quorum
+//! log's coverage).
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use oss_cluster::lease::Membership;
+use oss_cluster::lease::{LeaseClock, Membership};
 use oss_writer::takeover::Predecessors;
 
 use super::NodeConfig;
-use crate::writer::{ProactiveConfig, ProactiveTakeover, WriterRole};
+use crate::writer::{
+    DeadLogParts, DeadLogPass, OwnCover, ProactiveConfig, ProactiveTakeover, WriterRole,
+};
 
 /// The proactive take of a dead node's shards, off unless the setting is on.
 /// A pass runs on a thread of its own, so a slow take never delays a lease;
@@ -18,7 +21,7 @@ pub(super) fn takeover(
     config: &NodeConfig,
     membership: &Membership,
     role: Arc<WriterRole>,
-    predecessors: Arc<Predecessors>,
+    predecessors: &Arc<Predecessors>,
 ) -> Arc<ProactiveTakeover> {
     let proactive = Arc::new(ProactiveTakeover::new(
         &config.node_id,
@@ -31,7 +34,7 @@ pub(super) fn takeover(
             stagger_millis: i64::try_from(config.renew_every().as_millis()).unwrap_or(i64::MAX),
         },
         role,
-        predecessors,
+        Arc::clone(predecessors),
     ));
     if config.dead_lease_backoff {
         let reaper = Arc::clone(&proactive);
@@ -40,4 +43,36 @@ pub(super) fn takeover(
         })));
     }
     proactive
+}
+
+/// The pass collecting dead nodes' logs over `parts`, judging time by
+/// `clock`, covering the node's own quorum log through `own` when given.
+pub(super) fn collecting(
+    parts: DeadLogParts,
+    clock: &Arc<dyn LeaseClock>,
+    own: Option<OwnCover>,
+) -> DeadLogPass {
+    let clock = Arc::clone(clock);
+    let pass = DeadLogPass::new(parts, Box::new(move || clock.now_millis()));
+    match own {
+        Some(own) => pass.with_own(own),
+        None => pass,
+    }
+}
+
+/// The coverage of this node's own quorum log (docs/specs/ebs-quorum-upkeep
+/// U3), on a node that writes one.
+pub(super) fn own_cover(
+    config: &NodeConfig,
+    role: Arc<WriterRole>,
+    predecessors: Arc<Predecessors>,
+    ephemeral: &str,
+) -> Option<OwnCover> {
+    role.quorum_log_stats()?;
+    Some(OwnCover::new(
+        role,
+        predecessors,
+        &config.node_id,
+        ephemeral,
+    ))
 }

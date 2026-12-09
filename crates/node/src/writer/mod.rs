@@ -87,7 +87,7 @@ pub use capacity::{
     SETTINGS as CAPACITY_SETTINGS, ShardCap, ShardCapStats,
 };
 pub use dead_log_pass::{
-    DeadLogParts, DeadLogPass, DeadLogReport, DeadMailbox, DeadSnapshot, REAPERS,
+    DeadLogParts, DeadLogPass, DeadLogReport, DeadMailbox, DeadSnapshot, OwnCover, REAPERS,
 };
 pub use dead_logs::{StoreCommits, StoreNodeLogs};
 pub use hand_back::{

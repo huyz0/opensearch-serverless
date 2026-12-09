@@ -11,7 +11,7 @@ use oss_blob::StateStore;
 use oss_cluster::log_ensemble::Ensembles;
 use oss_format::{EnsembleFragment, EnsembleReplica, EnsembleState};
 use oss_writer::log::quorum::{CloseConfig, LogPeer};
-use oss_writer::log::{NodeLogTakeover, QuorumSource, TakeoverError};
+use oss_writer::log::{Forgot, NodeLogTakeover, QuorumSource, TakeoverError};
 
 use super::committer::{CRig, crig};
 use super::rig::*;
@@ -99,7 +99,13 @@ fn a_fenced_log_forgets_its_closed_epochs_but_the_highest() {
             (2, EnsembleState::Closed(Some(2)))
         ]
     );
-    assert!(t.forget_fenced(judged).unwrap());
+    assert_eq!(
+        t.forget_fenced(judged).unwrap(),
+        Some(Forgot {
+            floor: 2,
+            listed: vec![2]
+        })
+    );
     assert_eq!(epochs(&r), [(2, EnsembleState::Closed(Some(2)))]);
     // The fence is spent: a forget needs a new one.
     assert!(t.forget_fenced(judged).is_err());
@@ -117,7 +123,7 @@ fn a_register_moved_since_the_fence_is_never_written_over() {
     open_another(&r);
     let before = epochs(&r);
     assert_eq!(before.len(), 3);
-    assert!(!t.forget_fenced(judged).unwrap(), "conflicts");
+    assert!(t.forget_fenced(judged).unwrap().is_none(), "conflicts");
     assert_eq!(epochs(&r), before);
     // The spent fence is dropped: the next one reads the register afresh
     // and finds the epoch opened since (closed here, as nobody serves it).
@@ -159,7 +165,7 @@ fn a_forget_judged_on_one_fence_never_lands_on_a_newer_one() {
     let before = epochs(&r);
     assert_eq!(before.len(), 4);
     // Epoch 3, closed and not the highest, was never judged: kept.
-    assert!(!t.forget_fenced(judged).unwrap());
+    assert!(t.forget_fenced(judged).unwrap().is_none());
     assert_eq!(epochs(&r), before);
     // The newer fence is its holder's, still there.
     assert_eq!(t.fenced_generation(), Some(newer));
@@ -215,4 +221,25 @@ fn an_epoch_the_register_still_lists_and_no_replica_serves_fails_the_read() {
     }
     let read = early.for_each_record(&shard(2), |_| Ok::<(), TakeoverError>(()));
     assert!(read.is_err(), "{read:?}");
+}
+
+#[test]
+fn a_forget_by_another_hand_keeps_the_live_epoch_tracked_and_rereads_the_register() {
+    let r = crig(roomy(), window(0));
+    assert_eq!(r.committer.quorum_settling(), None, "nothing read yet");
+    two_epochs(&r);
+    // As this process last read it: epoch 1 closed below the live epoch 2.
+    assert_eq!(r.committer.quorum_settling(), Some(1));
+    let held = r.committer.last_position(&shard(1)).unwrap();
+    assert_eq!(held.epoch, 2);
+    // A coverage pass forgot epoch 1: the live epoch stays tracked.
+    let forgot = Forgot {
+        floor: 2,
+        listed: vec![2],
+    };
+    assert_eq!(r.committer.quorum_forgotten(&forgot), 0);
+    assert_eq!(r.committer.last_position(&shard(1)), Some(held));
+    // The register as last read is dropped: nothing settling until read.
+    assert_eq!(r.committer.quorum_settling(), None);
+    r.committer.commit(&shard(2), 1, &[rec("d", 2)]).unwrap();
 }

@@ -28,7 +28,7 @@ mod entries;
 mod quorum;
 mod read;
 
-pub use quorum::{OwnEpochs, QuorumReads, QuorumSource, SealTimeout};
+pub use quorum::{Forgot, OwnEpochs, QuorumReads, QuorumSource, SealTimeout};
 pub use read::BodyCache;
 
 use entries::Entries;
@@ -301,23 +301,28 @@ impl NodeLogTakeover {
     /// For a dead node's quorum log whose named shards were all judged
     /// published on the fence at generation `judged`: drops every closed
     /// epoch of the register as that fence found it, by one swap on that
-    /// read, never its highest (docs/specs/ebs-quorum-upkeep U3). Whether
-    /// it landed; false when the register moved since the fence, or when
-    /// the reader, shared with takes, was fenced afresh since (that fence
-    /// is left alone). A fence at `judged` is dropped either way.
+    /// read, never its highest (docs/specs/ebs-quorum-upkeep U3). The
+    /// register as it left it when it landed; `None` when the register
+    /// moved since the fence, or when the reader, shared with takes, was
+    /// fenced afresh since (that fence is left alone). A fence at `judged`
+    /// is dropped either way.
     ///
     /// # Errors
     ///
     /// For an S3 log, a log not fenced, or a swap with no answer.
-    pub fn forget_fenced(&self, judged: u64) -> Result<bool, TakeoverError> {
+    pub fn forget_fenced(&self, judged: u64) -> Result<Option<Forgot>, TakeoverError> {
         let Source::Quorum(q) = &self.source else {
             return Err(TakeoverError::Quorum("an S3 log forgets no epochs".into()));
         };
         match q.forget_judged(judged)? {
-            quorum::Judged::Refenced => Ok(false),
-            judged => {
+            quorum::Judged::Refenced => Ok(None),
+            quorum::Judged::Moved => {
                 *self.lock() = None;
-                Ok(matches!(judged, quorum::Judged::Forgotten))
+                Ok(None)
+            }
+            quorum::Judged::Forgotten(forgot) => {
+                *self.lock() = None;
+                Ok(Some(forgot))
             }
         }
     }

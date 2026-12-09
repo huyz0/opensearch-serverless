@@ -236,7 +236,7 @@ pub(super) fn takeover(c: &Cluster) -> (Takeover, Arc<Predecessors>) {
     (takeover, predecessors)
 }
 
-fn create_ebs(c: &Cluster, name: &str, uuid: &str) {
+pub(super) fn create_ebs(c: &Cluster, name: &str, uuid: &str) {
     let mut record = IndexRecord::new(name, uuid, 1);
     record.settings = br#"{"index.serverless.storage.mode":"ebs"}"#;
     record.mapping = Some(std::borrow::Cow::Borrowed(

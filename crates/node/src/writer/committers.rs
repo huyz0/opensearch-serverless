@@ -85,6 +85,30 @@ impl WriterRole {
         self.committer.quorum.get()?.quorum_stats()
     }
 
+    /// The lowest epoch the quorum log's register keeps closed below its
+    /// highest, as last read; no request. `None` on a node writing none.
+    pub fn quorum_settling(&self) -> Option<u64> {
+        self.committer.quorum.get()?.quorum_settling()
+    }
+
+    /// Whether this process is still its node's current one on the quorum
+    /// log, by one register read; false on a node writing none.
+    pub fn quorum_still_current(&self) -> bool {
+        self.committer
+            .quorum
+            .get()
+            .is_some_and(|q| q.quorum_still_current())
+    }
+
+    /// Stops tracking what the quorum log held in epochs its register no
+    /// longer lists, as `forgot` left it: the number of epochs.
+    pub fn quorum_forgotten(&self, forgot: &oss_writer::log::Forgot) -> usize {
+        self.committer
+            .quorum
+            .get()
+            .map_or(0, |q| q.quorum_forgotten(forgot))
+    }
+
     /// Changes how the quorum log waits, on a node writing one; the next
     /// append reads it.
     pub fn set_quorum_log_config(&self, config: oss_writer::log::quorum::QuorumConfig) {

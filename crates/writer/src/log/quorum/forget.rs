@@ -99,6 +99,60 @@ impl QuorumLog {
         }
     }
 
+    /// The lowest epoch the register, as this process last read it, keeps
+    /// closed below its highest that this process's own forgets will not
+    /// settle: one an earlier process opened, or, once the register holds
+    /// half its epoch bound, any (this process's may hold runs of a shard
+    /// taken from here). No request; `None` once the log ended or before
+    /// it read the register.
+    pub fn settling(&self) -> Option<u64> {
+        let live = self.live();
+        if live.terminal.is_some() {
+            return None;
+        }
+        let read = live.register.as_ref()?;
+        let highest = read.ensemble.epochs.iter().map(|e| e.epoch).max()?;
+        let crowded = read.ensemble.epochs.len() >= MAX_ENSEMBLE_EPOCHS / 2;
+        read.ensemble
+            .epochs
+            .iter()
+            .filter(|e| e.epoch < highest && matches!(e.state, EnsembleState::Closed(_)))
+            .filter(|e| crowded || !live.mine.contains(&e.opener))
+            .map(|e| e.epoch)
+            .min()
+    }
+
+    /// Reads the register afresh and keeps it as the one the next open
+    /// swaps on: whether this process is still the node's current one. A
+    /// process another opened an epoch above ends its log here, so a
+    /// coverage pass never seals or takes what a newer process writes.
+    /// False too for a process that never opened an epoch or that cannot
+    /// read the register. Holds the log's lock through the read: appends
+    /// wait for it, once a coverage try.
+    pub fn still_current(&self) -> bool {
+        let mut live = self.live();
+        // A process that never opened an epoch cannot tell a newer one's.
+        if live.terminal.is_some() || live.first_opened.is_none() {
+            return false;
+        }
+        let Ok(ensembles) = Ensembles::new(self.state.as_ref(), &self.base, &self.node) else {
+            return false;
+        };
+        let Ok(read) = ensembles.read() else {
+            return false;
+        };
+        let deposed = self.depose_if_found(&mut live, &read);
+        live.register = Some(read);
+        !deposed
+    }
+
+    /// Forgets the register as last read, after a write by another hand
+    /// (a coverage pass's forget): the next register call reads it afresh,
+    /// and [`QuorumLog::settling`] answers `None` until then.
+    pub fn register_moved(&self) {
+        self.live().register = None;
+    }
+
     /// Counts epochs dropped by a register write.
     pub(super) fn counted(&self, dropped: usize) {
         let dropped = u64::try_from(dropped).unwrap_or(u64::MAX);

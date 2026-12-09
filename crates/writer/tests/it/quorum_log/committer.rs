@@ -330,3 +330,55 @@ fn the_lease_keeper_refuses_a_quorum_committer() {
         Err(oss_writer::log::RenewError::Lease(_))
     ));
 }
+
+#[test]
+fn a_forget_untracks_epochs_the_register_no_longer_lists_and_keeps_listed_ones() {
+    let r = crig(
+        oss_writer::log::quorum::QuorumConfig {
+            max_unknown: 1,
+            ..config()
+        },
+        window(0),
+    );
+    let peers = peers_of_after_first(&r);
+    for p in &peers[1..] {
+        r.rig.link.set(p, Mode::Down);
+    }
+    assert!(r.committer.commit(&shard(2), 1, &[rec("b", 1)]).is_err());
+    for p in &peers[1..] {
+        r.rig.link.set(p, Mode::Up);
+    }
+    assert_eq!(
+        r.committer.commit(&shard(3), 1, &[rec("c", 1)]).unwrap(),
+        Some(at(2, 0))
+    );
+    // Shard 1's `a` is tracked in epoch 1, ended; epoch 2 is written.
+    assert_eq!(r.committer.last_position(&shard(1)), Some(at(1, 0)));
+    // This process's own closed epoch is left to its own forgets.
+    assert_eq!(r.committer.quorum_settling(), None);
+    let listed = oss_writer::log::Forgot {
+        floor: 2,
+        listed: vec![1, 2],
+    };
+    assert_eq!(r.committer.quorum_forgotten(&listed), 0, "still listed");
+    assert_eq!(r.committer.last_position(&shard(1)), Some(at(1, 0)));
+    let above = oss_writer::log::Forgot {
+        floor: 0,
+        listed: vec![],
+    };
+    assert_eq!(r.committer.quorum_forgotten(&above), 0, "above the floor");
+    let gone = oss_writer::log::Forgot {
+        floor: 2,
+        listed: vec![2],
+    };
+    assert_eq!(r.committer.quorum_forgotten(&gone), 1);
+    assert_eq!(r.committer.last_position(&shard(1)), None);
+    assert_eq!(r.committer.last_position(&shard(3)), Some(at(2, 0)));
+    // The epoch being written is never untracked, whatever a read lists.
+    let none = oss_writer::log::Forgot {
+        floor: 2,
+        listed: vec![],
+    };
+    assert_eq!(r.committer.quorum_forgotten(&none), 0);
+    assert_eq!(r.committer.last_position(&shard(3)), Some(at(2, 0)));
+}

@@ -7,10 +7,20 @@ use oss_format::EnsembleState;
 use super::super::TakeoverError;
 use super::{QuorumSource, locked, quorum};
 
+/// The register as a forget left it: its floor and the epochs it lists,
+/// so a writer drops what it tracked of the rest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Forgot {
+    /// The register's floor, its highest epoch ever opened.
+    pub floor: u64,
+    /// Every epoch it still lists, ascending.
+    pub listed: Vec<u64>,
+}
+
 /// What a forget on a judged fence did.
 pub(in crate::log) enum Judged {
     /// The closed epochs are gone but the highest.
-    Forgotten,
+    Forgotten(Forgot),
     /// The register moved since the fence: nothing written.
     Moved,
     /// The reader was fenced afresh since: nothing written, that fence kept.
@@ -58,7 +68,11 @@ impl QuorumSource {
             // ALLOC: one pair an epoch the register keeps, at most 64.
             .collect();
         match self.register()?.forget(&read, &forget) {
-            Ok(_) => Ok(Judged::Forgotten),
+            Ok(after) => Ok(Judged::Forgotten(Forgot {
+                floor: after.ensemble.floor,
+                // ALLOC: one number an epoch the register lists, at most 64.
+                listed: after.ensemble.epochs.iter().map(|e| e.epoch).collect(),
+            })),
             Err(EnsembleError::Conflict(_) | EnsembleError::NotSeen(_)) => Ok(Judged::Moved),
             Err(e) => Err(quorum(e)),
         }

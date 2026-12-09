@@ -2,15 +2,17 @@
 //!
 //! Ported from the shell's `ShardSettlement.collectNodeLog`.
 
+mod own;
 mod quorum;
 mod seams;
 
+pub use own::OwnJudged;
 pub use seams::{Commits, Committed, FencedLog, FencedQuorumLog, NodeLogs, QuorumLogs};
 
 use oss_cluster::Membership;
 use oss_cluster::heads::ShardHeadStore;
 use oss_cluster::routing::UnitLayout;
-use oss_format::ShardKey;
+use oss_format::{ShardHead, ShardKey};
 use oss_meta::DescriptorStore;
 
 use crate::JanitorError;
@@ -161,44 +163,74 @@ impl<'a> Collector<'a> {
         log: &dyn FencedLog,
         buf: &mut [u8],
     ) -> Result<bool, JanitorError> {
+        let held_by = |head: &ShardHead| head.owner_node_id.as_deref() == Some(node);
+        Ok(self.standing(shard, log, buf, &held_by)? == Standing::Published)
+    }
+
+    /// How `shard` stands against what `log` holds of it, a head `held_by`
+    /// says is the writer's whose log it is being settled or taken first.
+    fn standing(
+        &self,
+        shard: &ShardKey,
+        log: &dyn FencedLog,
+        buf: &mut [u8],
+        held_by: &dyn Fn(&ShardHead) -> bool,
+    ) -> Result<Standing, JanitorError> {
         let Some(name) = shard.index_name.as_deref() else {
-            return Ok(false);
+            return Ok(Standing::Needed);
         };
         let bucket = match self.descriptors.get(name, buf)? {
             // Deleted, or recreated under the name: nothing of this
             // incarnation is read again.
-            None => return Ok(true),
-            Some(record) if *record.uuid != *shard.index_uuid => return Ok(true),
+            None => return Ok(Standing::Published),
+            Some(record) if *record.uuid != *shard.index_uuid => return Ok(Standing::Published),
             // A unit a split retired: the switch landed only once its halves
             // published every record it acknowledged, so nothing of it is
             // read again.
-            Some(record) if retired(record.unit_layout, shard.shard) => return Ok(true),
+            Some(record) if retired(record.unit_layout, shard.shard) => {
+                return Ok(Standing::Published);
+            }
             // ALLOC: one id, once a shard judged.
             Some(record) => record.bucket.as_deref().map(str::to_owned),
         };
-        // A head still the dead node's own: settled or taken first, and
+        // A head still the log writer's own: settled or taken first, and
         // judged then.
         if self
             .heads
             .read(name, shard.shard)?
-            .is_some_and(|head| head.owner_node_id.as_deref() == Some(node))
+            .is_some_and(|head| held_by(&head))
         {
-            return Ok(false);
+            return Ok(Standing::HeadHeld);
         }
         let held = log.max_seq_no_of(shard)?;
         if held < 0 {
-            return Ok(true);
+            return Ok(Standing::Published);
         }
-        Ok(
+        let published =
             match self
                 .commits
                 .committed(name, &shard.index_uuid, bucket.as_deref(), shard.shard)?
             {
                 Committed::Absent | Committed::Commit(None) => false,
                 Committed::Commit(Some(checkpoint)) => checkpoint >= held,
-            },
-        )
+            };
+        Ok(if published {
+            Standing::Published
+        } else {
+            Standing::Needed
+        })
     }
+}
+
+/// How a shard a log names stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// Its published commit holds everything the log holds of it.
+    Published,
+    /// Not yet.
+    Needed,
+    /// Its head is still the log writer's: taken first, judged then.
+    HeadHeld,
 }
 
 /// Whether `unit` is neither a live unit of the layout in `bytes` nor a

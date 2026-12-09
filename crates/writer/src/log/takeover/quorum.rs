@@ -38,6 +38,7 @@ use oss_format::{EnsembleState, NodeLogEntry, NodeLogHeader, Slice};
 use oss_quorum_log::{MAX_READ_BYTES, ReadRange, Refusal};
 
 mod forget;
+pub use forget::Forgot;
 pub(in crate::log) use forget::Judged;
 
 use super::entries::Entries;

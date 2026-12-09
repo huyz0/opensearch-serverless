@@ -75,7 +75,7 @@ impl StoreNodeLogs {
 
 /// A fenced log: what the takeover reader found, and for a quorum log the
 /// generation of the register read its fence took (what is judged).
-struct Fenced(Arc<NodeLogTakeover>, Option<u64>);
+pub(super) struct Fenced(pub(super) Arc<NodeLogTakeover>, pub(super) Option<u64>);
 
 impl FencedLog for Fenced {
     fn named(&self) -> Result<Vec<ShardKey>, JanitorError> {
@@ -101,7 +101,10 @@ impl FencedQuorumLog for Fenced {
                 "a quorum log fenced at no register read".into(),
             ));
         };
-        self.0.forget_fenced(judged).map_err(log_error)
+        self.0
+            .forget_fenced(judged)
+            .map(|forgot| forgot.is_some())
+            .map_err(log_error)
     }
 }
 

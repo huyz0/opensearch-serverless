@@ -9,6 +9,7 @@ src/error.rs	new		the sweep error
 src/node_log/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/ShardSettlement.java@3920dc36	collectNodeLog and publishedPast; dry run is new
 src/node_log/seams.rs	new		the writer's log reader and the commit's checkpoint as traits, so the janitor never depends on the writer or reader
 src/node_log/quorum.rs	new		the dead-node pass over a quorum write log: fence, judge each named shard published, forget the register's closed epochs, clear the lease marker (docs/specs/ebs-quorum-upkeep U3)
+src/node_log/own.rs	new		a live node's own quorum log judged as a dead node's is, with heads its earlier processes hold to be taken first (docs/specs/ebs-quorum-upkeep U3)
 src/gc/point_in_time.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/GarbageCollector.java@429b4cbc	the pins from livePointsInTime: PointInTime.pins, referencedBlobs, isCapturing and isPlaceholder, read once a pass
 src/published/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/PublishedSweeps.java@3920dc36	sweepPublished and sweepCanFindSomething: the dropped-file gate, the watch list; the driver is new (state held here, not on the pass)
 src/orphans/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/GarbageCollector.java@429b4cbc	collectOrphanedShards: the cursor, the claim before the judging, skipping a page that keeps failing

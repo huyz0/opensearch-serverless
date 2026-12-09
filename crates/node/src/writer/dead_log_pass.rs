@@ -24,6 +24,10 @@ use oss_writer::takeover::Predecessors;
 
 use super::{StoreCommits, StoreNodeLogs};
 
+mod own;
+
+pub use own::{OwnCover, OwnReport};
+
 /// How many live nodes reap each dead node's log.
 pub const REAPERS: usize = 2;
 
@@ -77,6 +81,8 @@ pub struct DeadLogReport {
     pub failed: Vec<String>,
     /// The pass had no memory for its buffer and tried nothing.
     pub skipped: Option<String>,
+    /// What covering this node's own quorum log did, when a try was due.
+    pub own: Option<OwnReport>,
 }
 
 /// When a log may be tried again, and how long the last wait was.
@@ -98,6 +104,7 @@ pub struct DeadLogPass {
     first_wait_millis: i64,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
     waits: Mutex<HashMap<String, Wait>>,
+    own: Option<OwnCover>,
 }
 
 /// What a pass reads and writes through.
@@ -152,12 +159,59 @@ impl DeadLogPass {
             clock,
             // ALLOC: one entry a dead node waiting, at most the members.
             waits: Mutex::new(HashMap::new()),
+            own: None,
         }
     }
 
-    /// Collects what this node reaps of `snapshot`; a dry run finds what it
-    /// would and deletes nothing.
+    /// This pass, also covering this node's own quorum log through `own`.
+    #[must_use]
+    pub fn with_own(mut self, own: OwnCover) -> Self {
+        self.own = Some(own);
+        self
+    }
+
+    /// Collects what this node reaps of `snapshot`, then covers this
+    /// node's own quorum log when a try is due; a dry run finds what it
+    /// would and deletes nothing (and leaves the own log alone).
     pub fn run(&self, snapshot: &DeadSnapshot, dry_run: bool) -> DeadLogReport {
+        let mut report = self.run_dead(snapshot, dry_run);
+        if !dry_run {
+            report.own = self.run_own();
+        }
+        report
+    }
+
+    /// One try at the own quorum log, when one is due.
+    fn run_own(&self) -> Option<OwnReport> {
+        let own = self.own.as_ref()?;
+        let now = (self.clock)();
+        if !own.due(now) {
+            return None;
+        }
+        let Ok(_reserved) = self
+            .budget
+            .try_reserve(Pool::RequestBodies, self.buffer_bytes)
+        else {
+            return Some(OwnReport {
+                failed: Some("no memory for the pass's buffer".to_owned()),
+                ..OwnReport::default()
+            });
+        };
+        // ALLOC: one buffer a try, buffer_bytes, reserved above.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        let collector = Collector::new(
+            &self.membership,
+            &self.heads,
+            &self.descriptors,
+            &self.logs,
+            &self.commits,
+            &*self.clock,
+            false,
+        );
+        Some(own.run(&collector, &mut buf, now))
+    }
+
+    fn run_dead(&self, snapshot: &DeadSnapshot, dry_run: bool) -> DeadLogReport {
         let mut report = DeadLogReport {
             considered: snapshot.dead.len(),
             ..DeadLogReport::default()

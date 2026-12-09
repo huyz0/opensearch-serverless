@@ -166,6 +166,56 @@ impl NodeLogCommitter {
     }
 }
 
+impl NodeLogCommitter {
+    /// On a quorum committer, the lowest epoch the register, as last read,
+    /// keeps closed below its highest that an earlier process opened (any,
+    /// once the register is half full) ([`QuorumLog::settling`]); no
+    /// request.
+    pub fn quorum_settling(&self) -> Option<u64> {
+        match &self.backend {
+            Backend::Quorum(log) => log.settling(),
+            Backend::S3 => None,
+        }
+    }
+
+    /// On a quorum committer, whether this process is still the node's
+    /// current one, by a fresh register read ([`QuorumLog::still_current`]);
+    /// false on the S3 log.
+    pub fn quorum_still_current(&self) -> bool {
+        match &self.backend {
+            Backend::Quorum(log) => log.still_current(),
+            Backend::S3 => false,
+        }
+    }
+
+    /// Stops tracking every epoch at or below the register's floor that
+    /// `forgot` no longer lists, but the one being written: the register
+    /// drops an epoch only once nothing in it is unpublished, so nothing
+    /// tracked of it is needed (docs/specs/ebs-quorum-upkeep U3). Shards
+    /// whose only runs were there read as clean again. The log reads the
+    /// register afresh at its next call. The number of epochs no longer
+    /// tracked.
+    pub fn quorum_forgotten(&self, forgot: &crate::log::Forgot) -> usize {
+        let Backend::Quorum(log) = &self.backend else {
+            return 0;
+        };
+        log.register_moved();
+        let mut inner = self.lock();
+        let current = inner.current;
+        let gone: Vec<u64> = inner
+            .epochs
+            .keys()
+            .copied()
+            .filter(|e| *e <= forgot.floor && Some(*e) != current && !forgot.listed.contains(e))
+            // ALLOC: the epochs no longer listed, a handful.
+            .collect();
+        for epoch in &gone {
+            inner.epochs.remove(epoch);
+        }
+        gone.len()
+    }
+}
+
 /// Drops what each shard tracks above `last` in a closed epoch (all of it
 /// for an epoch closed empty): those entries are in no closed epoch, so no
 /// takeover replays them, and their callers saw the windows fail
