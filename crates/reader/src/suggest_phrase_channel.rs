@@ -34,6 +34,8 @@ const LOG_BASE: f64 = 5.0;
 pub struct Cand {
     /// The word.
     pub term: String,
+    /// Its `TermStats.docFreq`.
+    pub doc_freq: i32,
     /// Its `TermStats.totalTermFreq`.
     pub total_term_freq: i64,
     /// The channel score: 1.0 for the user's own word, else the distance.
@@ -129,10 +131,11 @@ impl<R: IndexReader + ?Sized> Generator<'_, R> {
     /// # Errors
     /// A failed read of the terms.
     pub fn candidate(&self, term: &str, user_input: bool) -> Result<Cand, ShardError> {
-        let (_, ttf) = self.stats().of(term)?;
+        let (doc_freq, ttf) = self.stats().of(term)?;
         Ok(Cand {
             // ALLOC: one word a token.
             term: term.to_owned(),
+            doc_freq,
             total_term_freq: ttf,
             distance: 1.0,
             score: self.score(ttf, 1.0),
@@ -153,7 +156,7 @@ impl<R: IndexReader + ?Sized> Generator<'_, R> {
             i64::from(t as i32)
         } else {
             // ARITH: float; the cast truncates as Java's.
-            (max_doc as f64 * f64::from(t)) as i64
+            (max_doc as f32 * t) as i64
         };
         // ARITH: float; log10 of a non-positive is NaN or -inf, which Java rounds to 0.
         let gap = f64::from(doc_freq) - plateau as f64;
@@ -175,7 +178,8 @@ impl<R: IndexReader + ?Sized> Generator<'_, R> {
             -> Result<lucene_suggest::spell::direct::DirectSpellChecker, ShardError>,
         mode: Mode,
     ) -> Result<(), ShardError> {
-        let (doc_freq, _) = self.stats().of(&set.original.term)?;
+        // Stock reads it from the original word's stats, made by the first generator.
+        let doc_freq = set.original.doc_freq;
         let mut raise = None;
         if mode != Mode::Always {
             let threshold = self.threshold(doc_freq);
@@ -206,10 +210,11 @@ impl<R: IndexReader + ?Sized> Generator<'_, R> {
         // ALLOC: at most `size` candidates.
         let mut fresh: Vec<Rc<Cand>> = Vec::with_capacity(words.len());
         for w in words {
-            let (_, ttf) = self.stats().of(&w.string)?;
+            let (doc_freq, ttf) = self.stats().of(&w.string)?;
             let distance = f64::from(w.score);
             fresh.push(Rc::new(Cand {
                 term: w.string,
+                doc_freq,
                 total_term_freq: ttf,
                 distance,
                 score: self.score(ttf, distance),
@@ -227,8 +232,11 @@ pub fn add_candidates(set: &mut Set, fresh: Vec<Rc<Cand>>) {
     // ALLOC: bounded by the candidates of the set and the new ones.
     let mut merged: Vec<Rc<Cand>> =
         Vec::with_capacity(fresh.len().saturating_add(set.candidates.len()));
+    // ALLOC: one word a candidate, bounded by the candidates merged.
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for c in fresh.into_iter().chain(std::mem::take(&mut set.candidates)) {
-        if !merged.iter().any(|m| m.term == c.term) {
+        // ALLOC: as above.
+        if seen.insert(c.term.clone()) {
             merged.push(c);
         }
     }

@@ -10,6 +10,7 @@ fn set(original: &str, others: &[(&str, f64)]) -> Set {
     Set {
         original: Rc::new(Cand {
             term: original.to_owned(),
+            doc_freq: 1,
             total_term_freq: 0,
             distance: 1.0,
             score: 0.0,
@@ -20,6 +21,7 @@ fn set(original: &str, others: &[(&str, f64)]) -> Set {
             .map(|(t, d)| {
                 Rc::new(Cand {
                     term: (*t).to_owned(),
+                    doc_freq: 1,
                     total_term_freq: 0,
                     distance: *d,
                     score: 0.0,

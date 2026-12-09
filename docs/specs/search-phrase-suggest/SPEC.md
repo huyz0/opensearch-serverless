@@ -14,7 +14,7 @@ Ported from `PhraseSuggestionBuilder.fromXContent`, `PhraseSuggester.innerExecut
 - The answer is one entry for the whole text (`offset` 0, `length` in UTF-16 units) with options `{"text","highlighted"?,"score"}`. The shards' entries merge by option text with the best score and the greatest cut-off, ordered by score then text, cut to `size`; one shard's answer keeps its order.
 - `suggest` may mix `term` and `phrase` suggestions; they are written by name, `phrase#<name>` under `typed_keys`.
 - Refused as stock does, with stock's messages: a missing `field`, an unmapped field, a bad value of each option above, an unknown key.
-- Refused as not served yet: `collate`, `linear_interpolation` smoothing, a generator's `pre_filter` and `post_filter`, an `analyzer` other than `standard` or `keyword`, `shard_size` times `max_inspections` over 10,000 for a generator, more than 100 tokens over a request's suggestions, and a request whose candidate paths pass 1,000,000 word scores (stock has no such bound).
+- Refused as not served yet: `collate`, `linear_interpolation` smoothing, a generator's `pre_filter` and `post_filter`, an `analyzer` other than `standard` or `keyword`, `shard_size` times `max_inspections` over 10,000 for a generator, more than 100 tokens over a request's suggestions, and a request that scores more than 1,000,000 candidate words on a shard, summed over its suggestions (stock has no such bound).
 - The refusals of `suggest` stand: a scroll, a document-level security identity, a `_rank_eval` request.
 
 ## Acceptance criteria

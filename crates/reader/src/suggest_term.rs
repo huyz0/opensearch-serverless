@@ -317,7 +317,8 @@ pub(crate) fn searched<S: BlobStore + 'static>(
     };
     let mut budget = MAX_TOKENS;
     let suggest = run(shard, &specs.terms, analyzer, &mut budget)?;
-    let phrase = crate::suggest_phrase::run(shard, &specs.phrases, analyzer, &mut budget)?;
+    let phrase =
+        crate::suggest_phrase::run(shard, &specs.phrases, analyzer, (&mut budget, &mut 0))?;
     let only = source.query.is_none() && source.aggs.is_empty() && source.pipelines.is_empty();
     let mut hits = if only {
         // No hit is collected, so nothing that orders, narrows or rescores

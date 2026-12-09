@@ -92,23 +92,29 @@ pub fn reserved(specs: &[PhraseSpec]) -> usize {
             .count()
             .min(crate::suggest_term::MAX_TOKENS);
         let word = spec.text.len().saturating_mul(3).min(32_766);
-        let walks: Vec<TermSpec> = generators(spec)
+        // Generators walk one after another: the widest walk is reserved.
+        let widest = generators(spec).into_iter().max_by_key(|g| {
+            g.size
+                .saturating_mul(usize::try_from(g.max_inspections).unwrap_or(0))
+        });
+        let walks: Vec<TermSpec> = widest
             .into_iter()
             .map(|mut g| {
-                // ALLOC: one text a generator.
+                // ALLOC: one text, once.
                 g.text.clone_from(&spec.text);
                 g
             })
-            // ALLOC: bounded by the entries it is made from.
+            // ALLOC: one generator, once.
             .collect();
         let sets = tokens
             .saturating_mul(spec.shard_size.saturating_add(1))
             .saturating_mul(word.saturating_add(CANDIDATE_BYTES));
+        let gram = u32::try_from(spec.gram_size.clamp(1, 3)).unwrap_or(1);
         let memo_entries = tokens
-            .saturating_mul(spec.shard_size.saturating_add(1))
-            .saturating_mul(spec.shard_size.saturating_add(1))
+            .saturating_mul(spec.shard_size.saturating_add(1).saturating_pow(gram))
             .saturating_mul(2)
             .min(crate::suggest_phrase_channel::MAX_MEMO);
+        let memo_bytes = MEMO_BYTES.saturating_add(word.saturating_mul(gram as usize));
         let kept = spec.shard_size.saturating_mul(
             tokens
                 .saturating_mul(WORD_BYTES)
@@ -118,7 +124,7 @@ pub fn reserved(specs: &[PhraseSpec]) -> usize {
         total
             .saturating_add(crate::suggest_term::reserved(&walks))
             .saturating_add(sets)
-            .saturating_add(memo_entries.saturating_mul(MEMO_BYTES))
+            .saturating_add(memo_entries.saturating_mul(memo_bytes))
             .saturating_add(kept)
             .saturating_add(spec.text.len().saturating_mul(2))
             .saturating_add(spec.name.len())
@@ -166,7 +172,7 @@ fn one<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     spec: &PhraseSpec,
     analyzer: &Analyzer,
-    budget: &mut usize,
+    (budget, used): (&mut usize, &mut usize),
 ) -> Result<PhraseEntry, ShardError> {
     let words = tokens(
         shard,
@@ -264,7 +270,7 @@ fn one<S: BlobStore + 'static>(
         smoothing: spec.smoothing,
         // ALLOC: bounded by MAX_MEMO entries, reserved up front.
         memo: HashMap::new(),
-        scores: 0,
+        scores: *used,
     };
     let mut best = Best {
         scorer: &mut scorer,
@@ -277,7 +283,9 @@ fn one<S: BlobStore + 'static>(
         let own: Vec<Rc<Cand>> = sets.iter().map(|s| Rc::clone(&s.original)).collect();
         cutoff = best.whole(&own, &sets)? * f64::from(spec.confidence);
     }
-    let found = best.find(&sets, spec.max_errors, cutoff)?;
+    let found = best.find(&sets, spec.max_errors, cutoff);
+    *used = scorer.scores;
+    let found = found?;
     // ALLOC: bounded by the options kept, at most shard_size.
     let mut options = Vec::new();
     for c in found {
@@ -304,12 +312,12 @@ pub fn run<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     specs: &[PhraseSpec],
     analyzer: &Analyzer,
-    budget: &mut usize,
+    (budget, used): (&mut usize, &mut usize),
 ) -> Result<Vec<PhraseSuggestion>, ShardError> {
     // ALLOC: one answer a suggestion, bounded by the request body.
     let mut out = Vec::with_capacity(specs.len());
     for spec in specs {
-        let entry = one(shard, spec, analyzer, budget)?;
+        let entry = one(shard, spec, analyzer, (budget, used))?;
         out.push(PhraseSuggestion {
             // ALLOC: one name a suggestion.
             name: spec.name.clone(),

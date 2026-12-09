@@ -234,9 +234,9 @@ fn a_search_that_would_score_too_many_words_is_refused() {
         panic!("answered");
     };
     assert!(
-        format!("{e:?}")
-            .contains("more than [1000000] candidate words is not supported by this node yet")
-            || format!("{e:?}").contains("is not supported by this node yet"),
+        format!("{e:?}").contains(
+            "suggestion that scores more than [1000000] candidate words is not supported by this node yet"
+        ),
         "{e:?}"
     );
 }
@@ -260,4 +260,45 @@ fn the_reservation_grows_with_the_text_and_the_shard_size() {
     assert!(small > 0);
     assert!(longer > small, "{longer} {small}");
     assert!(wider > small, "{wider} {small}");
+}
+
+// AC-2
+#[test]
+fn the_default_generator_leaves_a_word_under_four_letters_alone() {
+    let shard = shard("phrase-default");
+    // `w1x` has three letters: stock's default `min_word_length` is 4.
+    let body = r#"{"suggest":{"s":{"text":"w1x u5","phrase":{"field":"x0"}}}}"#;
+    let hits = run_body(&shard, body).expect("searches");
+    assert!(hits.phrase[0].entries[0].options.is_empty());
+}
+
+// AC-2
+#[test]
+fn two_generators_on_one_field_merge_their_candidates_by_word() {
+    let shard = shard("phrase-two");
+    let two = r#""direct_generator":[{"field":"x0","min_word_length":1},{"field":"x0","min_word_length":1,"size":8}],"shard_size":8"#;
+    let entry = phrase(&shard, "w1x u5", two);
+    let mut texts: Vec<&str> = entry.options.iter().map(|o| o.text.as_str()).collect();
+    let n = texts.len();
+    texts.dedup();
+    assert_eq!(texts.len(), n);
+    assert_eq!(n, 8);
+}
+
+// AC-5
+#[test]
+fn the_score_budget_is_shared_by_a_requests_suggestions() {
+    let shard = shard("phrase-shared");
+    let text = ["w1x"; 7].join(" ");
+    let one = |n: &str| {
+        format!(r#""{n}":{{"text":"{text}","phrase":{{"field":"x0","max_errors":7,{GEN}}}}}"#)
+    };
+    // Each suggestion scores about 335,000 nodes (6^1 to 6^7).
+    let two = format!(r#"{{"suggest":{{{},{}}}}}"#, one("a"), one("b"));
+    assert!(run_body(&shard, &two).is_ok());
+    let many = format!(
+        r#"{{"suggest":{{{}}}}}"#,
+        ["a", "b", "c", "d"].map(one).join(",")
+    );
+    assert!(run_body(&shard, &many).is_err());
 }

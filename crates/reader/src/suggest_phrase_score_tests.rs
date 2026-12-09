@@ -52,6 +52,7 @@ pub(crate) fn counts() -> Counts {
 pub(crate) fn cand(term: &str, ttf: i64) -> Rc<Cand> {
     Rc::new(Cand {
         term: term.to_owned(),
+        doc_freq: 1,
         total_term_freq: ttf,
         distance: 1.0,
         score: 0.0,
