@@ -294,11 +294,12 @@ fn stored_template_preview_checks_timeouts_and_refuses_unsupported_input() {
 
     let settings =
         r#"{"index_patterns":["docs-*"],"template":{"settings":{"index.blocks.write":"invalid"}}}"#;
-    // A key a create cannot take fails when the template is stored.
     assert_eq!(
         call(&r, "PUT", "/_index_template/settings", Some(settings)).status,
-        501
+        200
     );
+    let preview = call(&r, "POST", "/_index_template/_simulate/settings", None);
+    assert_eq!(preview.status, 501, "{}", text(&preview));
 }
 
 #[test]

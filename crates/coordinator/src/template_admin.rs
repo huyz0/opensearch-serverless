@@ -62,6 +62,9 @@ pub fn concrete_name(name: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The most aliases one template names.
+const MAX_TEMPLATE_ALIASES: usize = 100;
+
 /// Checks the `template.aliases` of a definition: objects the create path
 /// can add, under names that are literal (a `{index}` placeholder is not run).
 fn check_aliases(aliases: &Json) -> Result<(), Refusal> {
@@ -74,6 +77,13 @@ fn check_aliases(aliases: &Json) -> Result<(), Refusal> {
             "template.aliases must be an object",
         ));
     };
+    if members.len() > MAX_TEMPLATE_ALIASES {
+        return Err(bad(
+            "illegal_argument_exception",
+            // ALLOC: one message, once, on a refusal.
+            format!("a template names at most {MAX_TEMPLATE_ALIASES} aliases"),
+        ));
+    }
     for (name, value) in members {
         if name.is_empty() || name.contains(['{', '}', '*', ',', ' ']) {
             return Err(Refusal::new(
@@ -85,12 +95,33 @@ fn check_aliases(aliases: &Json) -> Result<(), Refusal> {
                 ),
             ));
         }
+        crate::indices::admin::check_name(name, true)?;
+        if name.to_lowercase() != *name
+            || name.starts_with(['-', '+'])
+            || name.contains(['\\', '/', '?', '"', '<', '>', '|', '#', ':'])
+        {
+            return Err(bad(
+                "invalid_alias_name_exception",
+                // ALLOC: one message, once, on a refusal.
+                format!(
+                    "Invalid alias name [{name}]: must be lowercase and not hold special characters"
+                ),
+            ));
+        }
         let Json::Obj(options) = value else {
             return Err(bad(
                 "illegal_argument_exception",
                 "an alias of a template must be an object",
             ));
         };
+        if let Some(Json::Str(_) | Json::Num(_) | Json::Arr(_) | Json::Obj(_)) =
+            value.get("is_write_index")
+        {
+            return Err(bad(
+                "illegal_argument_exception",
+                "[is_write_index] must be a boolean",
+            ));
+        }
         if let Some(reason) = crate::indices::create::unsupported_alias_option(options) {
             return Err(unsupported("unsupported_template", reason));
         }
@@ -136,6 +167,13 @@ pub fn validate(kind: Kind, body: &[u8]) -> Result<(), Refusal> {
     let template = parsed.get("template");
     if let Some(aliases) = template.and_then(|t| t.get("aliases")) {
         check_aliases(aliases)?;
+        let has = matches!(aliases, Json::Obj(m) if !m.is_empty());
+        if has && matches!(parsed.get("data_stream"), Some(Json::Obj(_))) {
+            return Err(bad(
+                "illegal_argument_exception",
+                "template [aliases] cannot be set together with a [data_stream] definition",
+            ));
+        }
     }
     if parsed
         .get("data_stream")

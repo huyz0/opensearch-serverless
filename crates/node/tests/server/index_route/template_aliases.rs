@@ -27,7 +27,7 @@ fn a_create_joins_the_aliases_of_its_template_and_components() {
         assert_eq!(members(&r, alias), ["logs-1"], "{alias}");
     }
     assert_eq!(call(&r, "PUT", "/other", None).status, 200);
-    assert!(members(&r, "all-logs") == ["logs-1"]);
+    assert_eq!(members(&r, "all-logs"), ["logs-1"], "other does not join");
 }
 
 // AC-2

@@ -118,6 +118,13 @@ impl IndexService {
             asked = oss_coordinator::indices::create_inherit::inherit(asked, inherited)
                 .map_err(refusal)?;
         }
+        if !asked.aliases.is_empty() {
+            return Err(refuse(
+                400,
+                "illegal_argument_exception",
+                "a data stream's templates cannot carry aliases",
+            ));
+        }
         asked.mapping = Some(with_timestamp(asked.mapping.take(), timestamp)?);
         crate::create_settings::refuse_others(&asked.settings, is_bucket_key)?;
         let identity = req.identity().cloned();

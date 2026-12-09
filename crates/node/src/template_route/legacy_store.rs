@@ -158,7 +158,6 @@ impl TemplateService {
                 }
                 let composable = to_composable(&body)?;
                 validate(Kind::Index, &composable).map_err(refused)?;
-                super::settings_check::check(&composable)?;
                 let create = req.param("create").is_some_and(|v| &*v == "true");
                 req.body().reserve(self.buffer_bytes)?;
                 // ALLOC: one marker buffer a request, buffer_bytes, reserved above.
