@@ -1,0 +1,115 @@
+//! The URL parameters of a delete or update by query that shape its search:
+//! `q` with `df`, `analyzer`, `analyze_wildcard`, `lenient` and
+//! `default_operator` is one `query_string` query
+//! (`RestActions.urlParamsToQueryBuilder`) that replaces the body's query, and
+//! `size` is `max_docs`. The others stock reads for the scroll it runs
+//! (`scroll`, `request_cache`, `stats`, ...) have nothing to do here and are
+//! only accepted.
+
+use oss_doc::mapping::json::Json;
+use oss_rest::{Request, RestError};
+
+/// What a delete or update by query takes besides a reindex's parameters.
+pub(super) const PARAMS: &[&str] = &[
+    "conflicts",
+    "max_docs",
+    "refresh",
+    "wait_for_completion",
+    "scroll_size",
+    "timeout",
+    "slices",
+    "requests_per_second",
+    "q",
+    "df",
+    "analyzer",
+    "analyze_wildcard",
+    "lenient",
+    "default_operator",
+    "size",
+    "scroll",
+    "search_type",
+    "request_cache",
+    "expand_wildcards",
+    "ignore_unavailable",
+    "allow_no_indices",
+    "ignore_throttled",
+    "stats",
+    "search_timeout",
+];
+
+fn boolean(req: &Request<'_>, name: &str) -> Result<Option<bool>, RestError> {
+    match req.param(name).as_deref() {
+        None => Ok(None),
+        Some("true") => Ok(Some(true)),
+        Some("false") => Ok(Some(false)),
+        Some(other) => Err(RestError::illegal_argument(format!(
+            // ALLOC: error path; one message.
+            "Failed to parse value [{other}] as only [true] or [false] are allowed."
+        ))),
+    }
+}
+
+/// The query `q` and its companions make, as JSON text; nothing without `q`.
+pub(super) fn query(req: &Request<'_>) -> Result<Option<String>, RestError> {
+    let Some(q) = req.param("q") else {
+        return Ok(None);
+    };
+    // ALLOC: the members of one query, at most the six this reads.
+    let mut members = vec![("query".to_owned(), Json::Str(q.into_owned()))];
+    for (param, key) in [("df", "default_field"), ("analyzer", "analyzer")] {
+        if let Some(value) = req.param(param) {
+            members.push((key.to_owned(), Json::Str(value.into_owned())));
+        }
+    }
+    let wildcard = boolean(req, "analyze_wildcard")?.unwrap_or(false);
+    members.push(("analyze_wildcard".to_owned(), Json::Bool(wildcard)));
+    if let Some(lenient) = boolean(req, "lenient")? {
+        members.push(("lenient".to_owned(), Json::Bool(lenient)));
+    }
+    if let Some(operator) = req.param("default_operator") {
+        members.push((
+            "default_operator".to_owned(),
+            Json::Str(operator.into_owned()),
+        ));
+    }
+    // ALLOC: the one wrapping member.
+    let query = Json::Obj(vec![("query_string".to_owned(), Json::Obj(members))]);
+    Ok(Some(query.to_json()))
+}
+
+/// `size`, which stock reads as `max_docs`.
+pub(super) fn size(req: &Request<'_>) -> Result<Option<i64>, RestError> {
+    req.param("size")
+        .map(|text| {
+            text.parse::<i64>().map_err(|_| {
+                // ALLOC: error path; one message.
+                RestError::illegal_argument(format!(
+                    "Failed to parse int parameter [size] with value [{text}]"
+                ))
+            })
+        })
+        .transpose()
+}
+
+/// Refuses a value of a parameter this node only accepts when it asks for what
+/// it does anyway.
+pub(super) fn check_no_effect(req: &Request<'_>) -> Result<(), RestError> {
+    if let Some(kind) = req.param("search_type")
+        && kind != "query_then_fetch"
+        && kind != "dfs_query_then_fetch"
+    {
+        // ALLOC: error path; one message.
+        return Err(RestError::illegal_argument(format!(
+            "No search type for [{kind}]"
+        )));
+    }
+    if let Some(expand) = req.param("expand_wildcards")
+        && expand != "open"
+    {
+        // ALLOC: error path; one message.
+        return Err(RestError::illegal_argument(format!(
+            "[expand_wildcards] [{expand}] is not supported by this node: a by-query request names one concrete index"
+        )));
+    }
+    Ok(())
+}

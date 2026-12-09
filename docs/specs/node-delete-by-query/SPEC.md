@@ -33,3 +33,8 @@ None: a new route; it deletes only what the caller's query selects.
 ## Risks
 
 - One bulk run per hit: correct and simple, not the fastest. A page could be one group (`apply_group`); left for measurement.
+
+## URL search parameters
+
+- AC-6: `q` with `df`, `analyzer`, `analyze_wildcard`, `lenient` and `default_operator` is one `query_string` query (as `RestActions.urlParamsToQueryBuilder` builds it) that replaces the body's `query`, and a request with `q` needs no body; without `q` a missing body or query is still 400. The same on `_update_by_query`, whose `script` is still required (so it still needs a body).
+- AC-7: `size` is `max_docs` (two different values are 400); `scroll`, `request_cache`, `ignore_unavailable`, `allow_no_indices`, `ignore_throttled`, `stats` and `search_timeout` are accepted and change nothing; `search_type` other than `query_then_fetch` and `dfs_query_then_fetch` is 400 `No search type for [x]`, and `expand_wildcards` other than `open` is 400. `routing`, `preference`, `sort`, `version` and `pipeline` stay refused as unknown parameters. A reindex takes none of these.

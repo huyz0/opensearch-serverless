@@ -79,7 +79,13 @@ impl Params {
         scripts: Option<&dyn StoredScripts>,
     ) -> Result<Self, RestError> {
         let update = mode == Mode::Update;
-        let body = read_body(req)?;
+        let uri_query = if mode == Mode::Reindex {
+            None
+        } else {
+            super::uri_query::check_no_effect(req)?;
+            super::uri_query::query(req)?
+        };
+        let body = read_body(req, uri_query.is_some())?;
         let value = oss_doc::mapping::json::parse(&body).map_err(|e| {
             // ALLOC: error path; one message.
             bad(format!("failed to parse the request body: {}", e.reason))
@@ -111,19 +117,31 @@ impl Params {
             (Mode::Reindex, Some(Json::Num(n))) => Some(n.clone()), // ALLOC: one small number.
             _ => None,
         };
-        let max_docs =
-            match in_body.or_else(|| req.param("max_docs").map(std::borrow::Cow::into_owned)) {
-                None => u64::MAX,
-                Some(text) => match text.parse::<i64>() {
-                    Ok(n) if n >= 0 => u64::try_from(n).unwrap_or(u64::MAX),
-                    _ => {
-                        // ALLOC: error path; one message.
-                        return Err(bad(format!(
-                            "[max_docs] parameter cannot be negative, found [{text}]"
-                        )));
-                    }
-                },
-            };
+        let asked = in_body.or_else(|| req.param("max_docs").map(std::borrow::Cow::into_owned));
+        let asked = match (mode, super::uri_query::size(req)?) {
+            (Mode::Reindex, _) | (_, None) => asked,
+            (_, Some(size)) => match asked.as_deref().map(str::parse::<i64>) {
+                Some(Ok(max)) if max != size => {
+                    // ALLOC: error path; one message.
+                    return Err(bad(format!(
+                        "[max_docs] set to two different values [{size}] and [{max}]"
+                    )));
+                }
+                _ => Some(size.to_string()), // ALLOC: one small number.
+            },
+        };
+        let max_docs = match asked {
+            None => u64::MAX,
+            Some(text) => match text.parse::<i64>() {
+                Ok(n) if n >= 0 => u64::try_from(n).unwrap_or(u64::MAX),
+                _ => {
+                    // ALLOC: error path; one message.
+                    return Err(bad(format!(
+                        "[max_docs] parameter cannot be negative, found [{text}]"
+                    )));
+                }
+            },
+        };
         let refresh = refresh(req.param("refresh").as_deref())?;
         if mode == Mode::Reindex {
             return Self::reindex(
@@ -133,6 +151,7 @@ impl Params {
             );
         }
         let query = match value.get("query") {
+            _ if uri_query.is_some() => uri_query.unwrap_or_default(),
             Some(query) => query.to_json(),
             None if update => String::from(r#"{"match_all":{}}"#),
             None => return Err(bad("query is missing")),
@@ -222,7 +241,7 @@ impl Params {
 }
 
 /// The body, read as it streams in, its growth reserved first.
-fn read_body(req: &mut Request<'_>) -> Result<Vec<u8>, RestError> {
+fn read_body(req: &mut Request<'_>, optional: bool) -> Result<Vec<u8>, RestError> {
     let body = req.body();
     // ALLOC: the body so far, at most MAX_BODY_BYTES, reserved as it grows.
     let mut out: Vec<u8> = Vec::new();
@@ -241,6 +260,10 @@ fn read_body(req: &mut Request<'_>) -> Result<Vec<u8>, RestError> {
         out.extend_from_slice(next);
     }
     if out.is_empty() {
+        if optional {
+            // A request that names its query in the URL needs no body.
+            return Ok(b"{}".to_vec());
+        }
         return Err(bad("request body is required"));
     }
     Ok(out)
