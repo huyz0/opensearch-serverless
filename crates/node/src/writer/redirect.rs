@@ -107,6 +107,11 @@ impl WriterRole {
         if window.is_zero() || !results.first().is_some_and(reached_no_one) {
             return results;
         }
+        // A group past the node's cap fails at once, as it did without the
+        // hold: a held group pins a request thread.
+        let Some(_place) = self.hold.enter() else {
+            return results;
+        };
         // The window counts from the first send; one that cannot be added is
         // no window.
         let Some(until) = started.checked_add(window) else {

@@ -13,10 +13,11 @@ Roadmap R15.5 (no Prometheus metrics); the cost guardrails of the plan ("per-req
 - `oss_s3_cost_units_total` counter: PUT-priced units, a GET counting 0.08, as the usage route reports.
 - `oss_memory_pool_limit_bytes{pool}` and `oss_memory_pool_in_use_bytes{pool}` gauges for each pool of the memory budget.
 - `oss_search_slots_*` and `oss_search_queue_*`, when the search gate and the queue are on: the report's fields as gauges (`in_use`, `waiting`, `parked`, `running`) and counters (`admitted`, `waited`, `past_wait`, `overflow_full`, `overflow_cap`, `deferred`, `resumed`, `refused`, `expired`, `dropped`).
+- `oss_process_*` and `oss_os_*`, from `/proc` at scrape time: `oss_process_cpu_seconds_total` (counter), `oss_process_resident_memory_bytes`, `oss_process_virtual_memory_bytes`, `oss_process_open_fds`, `oss_process_max_fds`, `oss_process_threads`, `oss_os_memory_total_bytes`, `oss_os_memory_available_bytes`, `oss_os_load_average{window="1m"|"5m"|"15m"}` (gauges) and `oss_node_uptime_seconds_total`. They describe this node alone, so the series count is the same on any cluster size; a reader that cannot be read answers zero, as `_nodes/stats` does.
 
 Every family has `# HELP` and `# TYPE` lines, and a label value is escaped as the format asks. The route needs the usage ledger (`serverless.store_usage`'s metering, on by default as the usage route is); a node without one does not register it. It is admin-only like `/_serverless/usage`. A scrape holds no lock a request path takes and reads atomics only; its cost is one pass over the ledger's lines, bounded by the ledger limit.
 
-Request counters and the duration histogram are in [request-counters](../request-counters/SPEC.md). Not here: per-index labels (the usage route has them; a label per index would make the series count scale with indices), and node-stats families other than the above.
+Cluster status is not here (a gauge would need the cluster's heads read on every scrape; use `_cluster/health`), nor JVM, garbage-collection or circuit-breaker families (this process has no JVM; its memory pools are above). Request counters and the duration histogram are in [request-counters](../request-counters/SPEC.md). Not here: per-index labels (the usage route has them; a label per index would make the series count scale with indices), and node-stats families other than the above.
 
 ## Acceptance criteria
 
@@ -26,6 +27,7 @@ Request counters and the duration histogram are in [request-counters](../request
 - AC-4: the search gate and queue families appear only when they are on.
 - AC-5: a node with no ledger does not register the route; the route is admin-only under the security rules.
 - AC-6: a scrape makes no blob request.
+- AC-7: the process, host and uptime families are present, finite, and the uptime is the clock minus the start; on Linux the resident memory and open descriptors are above zero.
 
 ## Test plan
 
@@ -33,6 +35,7 @@ Request counters and the duration histogram are in [request-counters](../request
 - AC-4: the same file with and without the gate.
 - AC-5: the authz table test (every registered route has a row) and a boot test.
 - AC-6: the ledger's total before and after a scrape.
+- AC-7: `the_process_and_host_gauges_come_from_this_node` and a unit test of the renderer in `crates/node/src/process_metrics.rs`.
 
 ## S3 request budget
 

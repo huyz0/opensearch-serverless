@@ -481,9 +481,12 @@ impl crate::assemble::Assembled {
             .set(Box::new(move || for_monitors.cluster_body()));
         self.router = routes(self.router, health)
             .and_then(|r| crate::info_route::routes(r, info))
-            .and_then(|r| crate::nodes_route::routes(r, nodes))
+            .and_then(|r| crate::nodes_route::routes(r, Arc::clone(&nodes)))
             .and_then(|r| crate::cat_node_route::routes(r, source, node))
-            .and_then(|r| crate::plugins::cat_routes(r, node))
+            .and_then(|r| {
+                nodes.set_routes(r.registrations().collect());
+                crate::plugins::cat_routes(r, node)
+            })
             .map_err(crate::assemble::AssembleError::Route)?;
         Ok(self)
     }

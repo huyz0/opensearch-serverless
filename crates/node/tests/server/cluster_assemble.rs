@@ -129,7 +129,12 @@ impl HealthSource for Source {
     }
 
     fn members(&self) -> Option<Vec<oss_format::NodeLease>> {
-        Some(Vec::new())
+        Some(vec![oss_format::NodeLease::new(
+            "n1",
+            "n1-e",
+            "127.0.0.1:9300",
+            i64::MAX,
+        )])
     }
 }
 
@@ -230,6 +235,28 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
         plugins.lines().any(|l| l.starts_with("n1 opensearch-")),
         "the assembled node's built-ins: {plugins}"
     );
+    // docs/specs/nodes-info-sections AC-5: the same built-ins `_cat/plugins` lists.
+    let info: serde_json::Value =
+        serde_json::from_str(&call(&healthy, "GET", "/_nodes/_local/plugins", None).text())
+            .expect("JSON");
+    let named: Vec<&str> = info["nodes"]["n1"]["plugins"]
+        .as_array()
+        .unwrap_or_else(|| panic!("plugins: {info}"))
+        .iter()
+        .map(|p| p["name"].as_str().expect("name"))
+        .collect();
+    assert!(!named.is_empty(), "{info}");
+    assert!(
+        named.iter().all(|n| n.starts_with("opensearch-")),
+        "{named:?}"
+    );
+    for name in &named {
+        assert!(
+            plugins.lines().any(|l| l == format!("n1 {name}")),
+            "{name}: {plugins}"
+        );
+    }
+    assert_eq!(named.len(), plugins.lines().count(), "{named:?} {plugins}");
     // docs/specs/alerting-cluster-health: a monitor's CLUSTER_HEALTH input
     // reads the source the health routes were registered over.
     let monitor = r#"{"name":"h","enabled":false,"schedule":{"period":{"interval":5,"unit":"MINUTES"}},
