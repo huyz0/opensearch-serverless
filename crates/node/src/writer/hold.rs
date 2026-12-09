@@ -19,7 +19,7 @@ pub const HOLD_MILLIS: LongSetting = LongSetting::new(
     "serverless.write.hold_millis",
     0,
     0,
-    120_000,
+    60_000,
     Scope::Node,
     "How long, in milliseconds, a write forwarded to a shard owner that is gone waits for the \
      shard's new owner before it fails with a 503. 0 fails at once.",

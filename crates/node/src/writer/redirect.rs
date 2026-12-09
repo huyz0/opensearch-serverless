@@ -101,26 +101,37 @@ impl WriterRole {
         shard: u32,
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
+        let started = std::time::Instant::now();
         let mut results = self.forward_once(node, index, shard, group);
         let window = self.hold.window();
         if window.is_zero() || !results.first().is_some_and(reached_no_one) {
             return results;
         }
-        let until = std::time::Instant::now().checked_add(window);
+        // The window counts from the first send; one that cannot be added is
+        // no window.
+        let Some(until) = started.checked_add(window) else {
+            return results;
+        };
+        let mut last = node.to_owned();
         let mut attempt = 0u32;
         while results.first().is_some_and(reached_no_one) {
-            let pause = super::hold::pause(attempt);
-            let left = until.map_or(pause, |u| {
-                u.saturating_duration_since(std::time::Instant::now())
-            });
+            let left = until.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 break;
             }
-            std::thread::sleep(pause.min(left));
+            std::thread::sleep(super::hold::pause(attempt).min(left));
             attempt = attempt.saturating_add(1);
             results = match self.routes.owner(index, shard) {
-                Owner::Node(next) => self.forward_once(&next, index, shard, group),
-                Owner::Local => self.take_after_refusal(node, index, shard, group, results),
+                Owner::Node(next) => {
+                    let sent = self.forward_once(&next, index, shard, group);
+                    last = next;
+                    sent
+                }
+                // This node owns it now: one take, whose answer is final, so
+                // a real open failure is not retried into the window's end.
+                Owner::Local => {
+                    return self.take_after_refusal(&last, index, shard, group, results);
+                }
             };
         }
         results
