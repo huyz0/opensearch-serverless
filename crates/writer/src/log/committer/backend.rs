@@ -1,0 +1,92 @@
+//! Where a committer writes its windows (docs/specs/ebs-quorum-writer W1):
+//! the S3 log, or the quorum log of `ebs` shards.
+
+use std::sync::Arc;
+
+use oss_format::NodeLogEpoch;
+
+use super::{CommitterConfig, EpochLease, NodeLogCommitter, Refusal, ShardAdmission};
+use crate::log::NodeLogStore;
+use crate::log::quorum::{QuorumLog, QuorumStats};
+
+/// The log a committer appends to.
+pub(crate) enum Backend {
+    /// One blob a window in the node's S3 log, epochs recorded in the lease.
+    S3,
+    /// One entry a window on the writer's replica and two peers.
+    Quorum(Box<QuorumLog>),
+}
+
+impl Backend {
+    pub(crate) fn is_quorum(&self) -> bool {
+        matches!(self, Self::Quorum(_))
+    }
+}
+
+/// The most record bytes a quorum window holds: half a replica frame.
+const MAX_WINDOW_BYTES: u64 = (oss_quorum_log::MAX_FRAME / 2) as u64;
+
+/// The quorum log's epochs live in its register: nothing goes in the lease.
+struct NoLease;
+
+impl EpochLease for NoLease {
+    fn record(&self, _epochs: &[NodeLogEpoch]) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+impl NodeLogCommitter {
+    /// A committer writing `log`, the quorum log. `store` names the node
+    /// in the entries it encodes and is never written. Its positions are
+    /// never given to the lease: it lists none, deletes none, pins none.
+    /// Its windows hold at most half a replica frame of records.
+    pub fn quorum(
+        store: NodeLogStore,
+        log: QuorumLog,
+        admission: Box<dyn ShardAdmission>,
+        config: CommitterConfig,
+    ) -> Self {
+        // A window's entry must fit a replica's frame, with room for the
+        // encoding around its records.
+        let config = CommitterConfig {
+            max_bytes: config.max_bytes.min(MAX_WINDOW_BYTES),
+            ..config
+        };
+        // ALLOC: one zero-sized lease, once a committer.
+        let lease = Box::new(NoLease);
+        // ALLOC: the log, once a committer.
+        let log = Box::new(log);
+        Self::with_backend(store, 0, lease, admission, config, Backend::Quorum(log))
+    }
+
+    /// Whether this committer writes the quorum log.
+    pub fn is_quorum(&self) -> bool {
+        self.backend.is_quorum()
+    }
+
+    /// The quorum log's counters, on a quorum committer.
+    pub fn quorum_stats(&self) -> Option<QuorumStats> {
+        match &self.backend {
+            Backend::Quorum(log) => Some(log.stats()),
+            Backend::S3 => None,
+        }
+    }
+
+    /// The quorum epoch being written, opening it on the register if there
+    /// is none. Once the log has ended, every window fails here.
+    pub(super) fn open_quorum_epoch(&self, log: &QuorumLog) -> Result<u64, Refusal> {
+        if let Some(current) = self.lock().current {
+            return Ok(current);
+        }
+        let epoch = log.open_epoch().map_err(|e| Arc::new(e) as Refusal)?;
+        let mut inner = self.lock();
+        if let std::collections::btree_map::Entry::Vacant(slot) = inner.epochs.entry(epoch) {
+            slot.insert(crate::log::epochs::EpochState::default());
+            self.timings
+                .epochs_opened
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        inner.current = Some(epoch);
+        Ok(epoch)
+    }
+}

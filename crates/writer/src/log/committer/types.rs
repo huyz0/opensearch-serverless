@@ -78,6 +78,9 @@ pub enum CommitError {
     /// The window's writer stopped without an outcome; nothing may read it
     /// as landed.
     Lost,
+    /// The quorum log did not ack the window: it may hold it (unknown), or
+    /// nothing was sent.
+    Quorum(String),
 }
 
 impl fmt::Display for CommitError {
@@ -97,6 +100,7 @@ impl fmt::Display for CommitError {
             Self::Refused(e) => write!(f, "refused to log to the shard: {e}"),
             Self::Encode(e) => write!(f, "could not encode a node-log blob: {e}"),
             Self::Lost => f.write_str("the node-log write stopped without an outcome"),
+            Self::Quorum(why) => write!(f, "the quorum log did not ack the write: {why}"),
         }
     }
 }

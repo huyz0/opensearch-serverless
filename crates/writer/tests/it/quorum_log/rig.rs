@@ -221,6 +221,17 @@ pub(super) fn peers_of(rig: &Rig, epoch: u64) -> Vec<String> {
 
 /// Every entry `node` holds of `epoch`, read live.
 pub(super) fn held(rig: &Rig, node: &str, epoch: u64, to: u64) -> Vec<(u64, Vec<u8>)> {
+    held_from(rig, node, epoch, 0, to)
+}
+
+/// Every entry `node` holds of `epoch` from `from` to `to`, read live.
+pub(super) fn held_from(
+    rig: &Rig,
+    node: &str,
+    epoch: u64,
+    from: u64,
+    to: u64,
+) -> Vec<(u64, Vec<u8>)> {
     let replica = rig.link.replica(node);
     let mut out = Vec::new();
     let read = replica
@@ -228,7 +239,7 @@ pub(super) fn held(rig: &Rig, node: &str, epoch: u64, to: u64) -> Vec<(u64, Vec<
             &ReadRange {
                 writer: "w",
                 epoch,
-                from: 0,
+                from,
                 to,
                 max_bytes: 1 << 20,
             },

@@ -27,6 +27,7 @@
 //! epoch's trim point is the lowest of them; an epoch no longer written and
 //! holding nothing unpublished is complete, deletable, and leaves the lease.
 
+mod backend;
 mod join;
 mod outcome;
 mod pin;
@@ -92,6 +93,8 @@ pub struct NodeLogCommitter {
     pub(crate) hedges: AtomicU64,
     pub(crate) hedges_won: AtomicU64,
     pub(crate) timings: CommitTimings,
+    /// Where windows are written: the S3 log or the quorum log.
+    pub(crate) backend: backend::Backend,
 }
 
 impl fmt::Debug for NodeLogCommitter {
@@ -113,7 +116,26 @@ impl NodeLogCommitter {
         admission: Box<dyn ShardAdmission>,
         config: CommitterConfig,
     ) -> Self {
+        Self::with_backend(
+            store,
+            first_epoch,
+            lease,
+            admission,
+            config,
+            backend::Backend::S3,
+        )
+    }
+
+    fn with_backend(
+        store: NodeLogStore,
+        first_epoch: u64,
+        lease: Box<dyn EpochLease>,
+        admission: Box<dyn ShardAdmission>,
+        config: CommitterConfig,
+        backend: backend::Backend,
+    ) -> Self {
         Self {
+            backend,
             store,
             lease,
             admission,

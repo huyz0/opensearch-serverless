@@ -7,9 +7,11 @@ use std::time::Instant;
 use oss_format::ShardBatch;
 use oss_format::node_log_format::encode;
 
+use super::backend::Backend;
 use super::outcome::{Outcome, settle, track};
 use super::timings::add_nanos;
 use super::{CommitError, Flushing, NodeLogCommitter, Position};
+use crate::log::quorum::{Appended, QuorumLog};
 use crate::log::window::Window;
 use crate::log::{HedgeOutcome, LogError};
 
@@ -22,7 +24,10 @@ impl NodeLogCommitter {
         // that drives it.
         let _scope = oss_blob::cost::enter_scope(window.scope());
         let opening = Instant::now();
-        let opened = self.open_epoch();
+        let opened = match &self.backend {
+            Backend::S3 => self.open_epoch(),
+            Backend::Quorum(log) => self.open_quorum_epoch(log),
+        };
         add_nanos(&self.timings.epoch_nanos, opening.elapsed());
         let epoch = match opened {
             Ok(epoch) => epoch,
@@ -124,7 +129,78 @@ impl NodeLogCommitter {
                 return;
             }
         };
-        let blob: Arc<[u8]> = Arc::from(encoded.bytes);
+        let landed_records: u64 = batches
+            .iter()
+            .map(|b| u64::try_from(b.records.len()).unwrap_or(u64::MAX))
+            .fold(0, u64::saturating_add);
+        // ALLOC: the shards the blob carried, for the index below.
+        let shards: Vec<_> = batches.iter().map(|b| b.shard.clone()).collect();
+        drop(batches);
+        let (outcome, failure) = match &self.backend {
+            Backend::S3 => self.append_s3(epoch, ordinal, encoded.bytes),
+            Backend::Quorum(log) => {
+                match self.append_quorum(log, epoch, ordinal, trim_point, &encoded.bytes) {
+                    Appended::Landed => (Some(Outcome::Landed), None),
+                    Appended::Unknown { end, reason } => (
+                        Some(Outcome::Unknown { end }),
+                        Some(CommitError::Quorum(reason)),
+                    ),
+                    // Nothing was sent: the slot stays free for the next window.
+                    Appended::TooLarge => (
+                        None,
+                        // ALLOC: error path; one message.
+                        Some(CommitError::Quorum(
+                            "the entry is past the replica bound".into(),
+                        )),
+                    ),
+                    Appended::NotSent { reason } => (None, Some(CommitError::Quorum(reason))),
+                }
+            }
+        };
+        // The window's fate follows the outcome alone: only a landed one is
+        // reported landed.
+        if let Some(outcome) = outcome {
+            settle(&mut self.lock(), epoch, ordinal, shards, outcome);
+        }
+        match failure {
+            None if outcome == Some(Outcome::Landed) => {
+                head.landed = Some(Position { epoch, ordinal });
+                self.blobs.fetch_add(1, Ordering::Relaxed);
+                self.records.fetch_add(landed_records, Ordering::Relaxed);
+            }
+            None => head.window.fail_all(&CommitError::Lost),
+            Some(failure) => head.window.fail_all(&failure),
+        }
+    }
+
+    /// One append to the quorum log, timed as a PUT when something was
+    /// sent.
+    fn append_quorum(
+        &self,
+        log: &QuorumLog,
+        epoch: u64,
+        ordinal: u64,
+        trim_point: u64,
+        bytes: &[u8],
+    ) -> Appended {
+        let sending = Instant::now();
+        let appended = log.append(epoch, ordinal, trim_point, bytes);
+        if !matches!(appended, Appended::TooLarge | Appended::NotSent { .. }) {
+            add_nanos(&self.timings.put_nanos, sending.elapsed());
+            self.timings.puts.fetch_add(1, Ordering::Relaxed);
+        }
+        appended
+    }
+
+    /// One PUT of the window's blob to the S3 log, hedged: its outcome, and
+    /// the window's failure when it did not land.
+    fn append_s3(
+        &self,
+        epoch: u64,
+        ordinal: u64,
+        bytes: Vec<u8>,
+    ) -> (Option<Outcome>, Option<CommitError>) {
+        let blob: Arc<[u8]> = Arc::from(bytes);
         let len = u64::try_from(blob.len()).unwrap_or(u64::MAX);
         let spawn = self
             .hedge_spawn
@@ -155,33 +231,20 @@ impl NodeLogCommitter {
         if appended.is_ok() {
             self.hedge_delay.note_took(took, len);
         }
-        let landed_records: u64 = batches
-            .iter()
-            .map(|b| u64::try_from(b.records.len()).unwrap_or(u64::MAX))
-            .fold(0, u64::saturating_add);
-        // ALLOC: the shards the blob carried, for the index below.
-        let shards: Vec<_> = batches.iter().map(|b| b.shard.clone()).collect();
-        drop(batches);
-        let outcome = match &appended {
-            Ok(_) => Outcome::Landed,
+        match appended {
+            Ok(_) => (Some(Outcome::Landed), None),
             // A fence in the slot: the blob did not land, and the epoch is
             // closed to this writer.
-            Err(LogError::Taken) => Outcome::NotLanded,
+            Err(LogError::Taken) => (
+                Some(Outcome::NotLanded),
+                Some(CommitError::Fenced { epoch, ordinal }),
+            ),
             // Any other failure may have landed it, and leaves a slot this
             // writer cannot reason about.
-            Err(_) => Outcome::Unknown { end: true },
-        };
-        settle(&mut self.lock(), epoch, ordinal, shards, outcome);
-        match appended {
-            Ok(_) => {
-                head.landed = Some(Position { epoch, ordinal });
-                self.blobs.fetch_add(1, Ordering::Relaxed);
-                self.records.fetch_add(landed_records, Ordering::Relaxed);
-            }
-            Err(LogError::Taken) => head
-                .window
-                .fail_all(&CommitError::Fenced { epoch, ordinal }),
-            Err(e) => head.window.fail_all(&CommitError::Store(e)),
+            Err(e) => (
+                Some(Outcome::Unknown { end: true }),
+                Some(CommitError::Store(e)),
+            ),
         }
     }
 
@@ -221,6 +284,12 @@ impl NodeLogCommitter {
         let Some(epoch) = inner.current.take() else {
             return;
         };
+        if let Backend::Quorum(log) = &self.backend {
+            // The log's epoch is still open at a slot this writer can no
+            // longer reason about: end it, and with it the log, as any
+            // ended epoch does.
+            log.abandon("a write panicked");
+        }
         if let Some(state) = inner.epochs.get_mut(&epoch) {
             state.writing = false;
             let ordinal = state.next;

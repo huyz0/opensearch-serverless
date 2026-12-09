@@ -291,6 +291,16 @@ impl QuorumLog {
         }
     }
 
+    /// Ends the open epoch, and in this slice the log: for a caller that
+    /// lost track of what it sent, such as a write that panicked.
+    pub fn abandon(&self, why: &str) {
+        let mut live = self.live();
+        if live.terminal.is_none() {
+            // ALLOC: one reason string, when an epoch ends.
+            let _ = self.end(&mut live, why.to_owned());
+        }
+    }
+
     /// Ends the epoch, and in this slice the log.
     fn end(&self, live: &mut Live, why: String) -> Appended {
         live.epoch = None;

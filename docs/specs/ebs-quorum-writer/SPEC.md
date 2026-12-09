@@ -268,3 +268,37 @@ Tests added for these: a stalled own disk with a lagging peer, which is also the
 A fourth review, of the worker-side reads, said "ship". It named two racy test checks, now fixed: the stall test reads any peer, and the lag test lets a run that is still out return before it counts runs. It also noted that the fenced skip in `send_peers` cannot be reached, so it is commented as defensive.
 
 Not covered by a test: the `reset` change, the retry after a failed journal read, `sent` tracking (used only to cap a `Gap` answer), and the guard that skips fenced peers. Each was tried as a planted fault and stayed green: no test reaches those paths.
+
+### Sub-slice 2d as built
+
+- `NodeLogCommitter::quorum(store, log, admission, config)` builds a committer over `Backend::Quorum`. `store` only names the node in encoded entries; nothing writes it. `is_quorum()` and `quorum_stats()` report on the backend.
+- `write.rs` decides the window's fate from the outcome alone:
+  - `Landed` is the only outcome reported landed;
+  - `Unknown` fails the window with `CommitError::Quorum`, tracked as its row says;
+  - `TooLarge` and `NotSent` fail the window without settling anything, so the slot stays free for the next window.
+- The S3 append moved unchanged into `append_s3`.
+- On a quorum committer:
+  - `positions()` is empty;
+  - `take_complete()` forgets complete epochs and returns none;
+  - `pin` is `None` and `held_runs` is `PinLapsed`, so no split can read it;
+  - hedging is never used.
+- An ended epoch makes the quorum log refuse every open, so every later window fails `CommitError::Lease` and no new epoch is written.
+
+Deviations:
+
+- **`committer_for` and the node-side refusals move to 2e.** No `ebs` index can exist before 2e: creating one is refused 501. So which committer a shard uses, the split refusal with its own message, and the takeover refusal all arrive with the wiring that first gives a node a quorum committer.
+- **W2's too-large entry** fails `CommitError::Quorum`, not `Encode`. The entry is encoded before the bound is known, and the ordinal is still not used. A quorum committer also caps its windows at half a replica frame of records, so only a single record past that bound gets there.
+- **W1's `Unsupported`** is `None` from `pin` and `PinLapsed` from `held_runs`, the answers callers already handle. `own_reader` still reads S3, but nothing reaches it, because a split needs `held_runs` first.
+- **W2's `Lease("quorum epoch ended")`** carries the quorum log's own refusal, `Terminal(<reason that ended it>)`.
+- **AC-4 "across a reopen of the own replica".** A reopen of the own replica ends the epoch instead. The epoch holds the journal open, so a reopen within the process means a new journal with another incarnation, which holds none of the epoch's entries. Resending after a restart belongs to slice 3, which seals and recovers.
+
+### Code reviews of 2d
+
+Two code reviews; neither found a way for a client to be told a write is durable when it is not. The S3 path is unchanged apart from the timing noted below. Fixed:
+
+- The 2b obligation is now tested as written: `a_pending_slot_published_through_still_caps_the_trim_the_replicas_get`. An unknown window's shard publishes through its slot, and the next window still sends a trim no higher than that slot. It fails when the own copy is sent the committer's trim uncut. The earlier test held the trim only through tracking.
+- `NotSent` is tested at the committer: the window fails and the next window takes the free slot.
+- `LeaseKeeper::renew` refuses a quorum committer, so a misrouted one cannot write a lease that drops the S3 committer's open epochs.
+- A write that panics on a quorum committer ends the quorum log's epoch, and with it the log, instead of reusing that epoch with a stale `next`. This is untested: the suite has no way to inject a panic mid-write.
+- `put_nanos` on the S3 path times only the PUT again. A quorum append counts as a PUT only when something was sent.
+- Windows are capped at half a replica frame (8 MiB, the default).

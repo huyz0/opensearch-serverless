@@ -7,6 +7,7 @@ src/log/hedge.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/n
 src/log/committer/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	commit, enqueue, flushQueued, awaitLanded; records encoded once on the caller's thread
 src/log/committer/write.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	write and openEpoch; admissions one after another (NodeLogAdmissions' concurrency is a later piece)
 src/log/committer/outcome.rs	new		the one table of what an append outcome does to its epoch, shared by the S3 and quorum logs (docs/specs/ebs-quorum-writer)
+src/log/committer/backend.rs	new		where a committer writes its windows: the S3 log or the quorum log (docs/specs/ebs-quorum-writer)
 src/log/committer/write_tests.rs	new		tests for a window whose epoch state is gone
 src/log/committer/track.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	onPublished (with pins), lastPosition, unpublishedRuns, forget, positions, takeComplete, trimPoint
 src/log/committer/pin.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogPins.java@429b4cbc	pin, heldRuns, expire, close (unpin), keptBelow; a pin also lapses past a bound of log blobs, beyond the Java
@@ -130,3 +131,4 @@ tests/it/quorum_log.rs	new		the quorum log's writer side over three real replica
 tests/it/quorum_log/rig.rs	new		the quorum log tests' rig: replicas in temporary directories, a faulty peer link, a fleet, a register
 tests/it/quorum_log/opens.rs	new		opening quorum log epochs: zones, the own replica, the register's rules
 tests/it/quorum_log/faults.rs	new		faults inside one quorum log append: slow and failing peers, replaced replicas, catch-up runs
+tests/it/quorum_log/committer.rs	new		the committer on the quorum log: landing, pending slots, an ended epoch, nothing to the lease or S3

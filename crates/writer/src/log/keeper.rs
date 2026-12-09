@@ -118,9 +118,16 @@ impl LeaseKeeper {
     /// # Errors
     ///
     /// [`RenewError::Lease`] when the lease was not written, and then
-    /// nothing was deleted; [`RenewError::Delete`] when it landed and a
+    /// nothing was deleted, which is always so for a quorum log committer; [`RenewError::Delete`] when it landed and a
     /// delete failed.
     pub fn renew(&self, committer: &NodeLogCommitter) -> Result<(), RenewError> {
+        if committer.is_quorum() {
+            // Its epochs are not the S3 log's: a lease written from it
+            // would drop the S3 committer's open epochs.
+            return Err(RenewError::Lease(std::sync::Arc::new(
+                std::io::Error::other("a quorum log committer has no epochs for the lease"),
+            )));
+        }
         let mut trim = self.lock();
         // Lapsed pins let go of what they kept before the log is trimmed.
         committer.expire_pins();

@@ -86,7 +86,13 @@ impl NodeLogCommitter {
     /// Every epoch a successor would have to fence and replay, for the
     /// lease: the one being written, and every earlier one still holding
     /// unpublished records, oldest first.
+    /// Empty on the quorum log: its epochs are in its own register, never
+    /// in the lease.
     pub fn positions(&self) -> Vec<NodeLogEpoch> {
+        if self.backend.is_quorum() {
+            // ALLOC: none; an empty list.
+            return Vec::new();
+        }
         Self::positions_locked(&self.lock())
     }
 
@@ -106,7 +112,7 @@ impl NodeLogCommitter {
     }
 
     /// Removes and returns the epochs no longer written and holding nothing
-    /// unpublished, for deletion: every slot up to and including each one's
+    /// unpublished, for deletion (none on the quorum log): every slot up to and including each one's
     /// `landed`, since that slot is the one an append of unknown outcome
     /// may have taken.
     pub fn take_complete(&self) -> Vec<NodeLogEpoch> {
@@ -118,14 +124,19 @@ impl NodeLogCommitter {
             .map(|(epoch, _)| *epoch)
             // ALLOC: the complete epochs, a handful.
             .collect();
-        complete
-            .into_iter()
-            .filter_map(|epoch| {
-                let state = inner.epochs.remove(&epoch)?;
-                Some(epoch_entry(epoch, state.next, state.next))
-            })
-            // ALLOC: as above.
-            .collect()
+        let taken = complete.into_iter().filter_map(|epoch| {
+            let state = inner.epochs.remove(&epoch)?;
+            Some(epoch_entry(epoch, state.next, state.next))
+        });
+        if self.backend.is_quorum() {
+            // Forgotten here, never deleted from S3: the quorum log trims
+            // through its replicas.
+            taken.for_each(drop);
+            // ALLOC: none; an empty list.
+            return Vec::new();
+        }
+        // ALLOC: as above.
+        taken.collect()
     }
 
     /// The trim point of the epoch being written, the lowest slot it may
