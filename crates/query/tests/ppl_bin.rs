@@ -44,3 +44,14 @@ fn what_stock_does_differently_is_refused_by_name() {
             .contains("stats over a column made by eval or bin")
     );
 }
+
+#[test]
+fn a_bin_replaces_an_eval_of_the_same_name() {
+    let sel = parse_ppl(
+        "source=accounts | eval b=balance | bin age span=10 as b | fields b",
+        &Limits::default(),
+    )
+    .unwrap();
+    let p = plan(&sel, &common::mapping(), 200).unwrap();
+    assert_eq!(p.body()["_source"]["includes"], serde_json::json!(["age"]));
+}

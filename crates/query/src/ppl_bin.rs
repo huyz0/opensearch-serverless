@@ -32,7 +32,7 @@ pub(crate) fn label(value: &Value, width: &Value) -> Value {
     };
     let low = match (value.as_i64(), value.as_f64()) {
         (Some(n), _) => n.div_euclid(w).checked_mul(w),
-        (_, Some(f)) if f.is_finite() => {
+        (_, Some(f)) => {
             // ALLOC: none; a float bucket start is a whole multiple of the width.
             let q = (f / w as f64).floor();
             if q.abs() < 9.0e15 {
@@ -113,5 +113,40 @@ impl Parser {
         evals.retain(|(e, ..)| *e != name);
         evals.push((name.clone(), expr.clone(), text.clone()));
         Ok(Item::Expr(expr, Some(name), text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::label;
+
+    #[test]
+    fn whole_numbers_keep_every_digit() {
+        assert_eq!(label(&json!(34), &json!(10)), json!("30-40"));
+        assert_eq!(label(&json!(-5), &json!(10)), json!("-10-0"));
+        assert_eq!(
+            label(&json!(9_007_199_254_740_993_i64), &json!(1)),
+            json!("9007199254740993-9007199254740994")
+        );
+    }
+
+    #[test]
+    fn decimals_floor_to_the_bucket() {
+        assert_eq!(label(&json!(-5.25), &json!(10)), json!("-10-0"));
+        assert_eq!(label(&json!(99.99), &json!(10)), json!("90-100"));
+    }
+
+    #[test]
+    fn a_bad_width_or_value_is_null() {
+        assert_eq!(label(&json!(5), &json!(0)), json!(null));
+        assert_eq!(label(&json!(5), &json!(-1)), json!(null));
+        assert_eq!(label(&json!("x"), &json!(10)), json!(null));
+        assert_eq!(label(&json!(9.0e15), &json!(1)), json!(null));
+        assert_eq!(
+            label(&json!(8.9e15), &json!(1)),
+            json!("8900000000000000-8900000000000001")
+        );
     }
 }
