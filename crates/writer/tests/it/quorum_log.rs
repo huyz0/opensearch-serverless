@@ -6,6 +6,7 @@
 
 mod committer;
 mod faults;
+mod measure;
 mod opens;
 mod rig;
 

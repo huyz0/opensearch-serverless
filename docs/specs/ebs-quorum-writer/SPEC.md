@@ -60,15 +60,11 @@ A writer node must log the records of its `ebs` shards to a quorum log. The log 
   - After `max_unknown` (default 8) unknown windows in a row the epoch ends.
 - **An ended epoch makes the quorum committer terminal in slice 2.** Every later `ebs` window fails `Lease("quorum epoch ended")`, and a stat counts it. There is no reopen until slice 3 brings close-then-reopen (ADR 0901 Q6 opens e+1 only after e is closed). So a broken own replica cannot burn one register CAS and one epoch per window.
 
-### W3. One append in flight first, pipelining after
+### W3. One append in flight
 
-- Slice 2 runs the quorum backend with one append in flight.
-- The ADR Q5 keys are named now so the later sub-slice does not rename them, all dynamic:
-  - `serverless.wal.node_log.quorum.window_millis` (floor, default 2);
-  - `.max_window_millis` (default 50);
-  - `.max_in_flight` (default 1 until pipelining lands).
-- They are read at each register poll and applied through an atomic config in the committer.
-- Pipelining keeps at most one call in flight per replica: per-replica run queues, never concurrent calls to one replica. Slice 2 is complete only when pipelining has landed and been measured.
+- The quorum backend runs with one append in flight, and at most one call in flight per replica.
+- A quorum committer's window is the quorum log's own, `serverless.wal.node_log.quorum.window_micros` (dynamic, default 0: a window goes as soon as no append is in flight), never the S3 log's window or PUT pacing. It is read at each register poll.
+- *Amended after 2f's measurement and reviews:* with one call in flight per replica, several windows in flight cannot shorten the wait for a peer's run already out, so pipelining in the committer was not built. Slice 2 is complete at one append in flight, with the bound measured (2f). Several ordered runs in flight per replica, which would remove that wait, is a design of its own (ADR 0901 Q5 note). The keys `max_window_millis` and `max_in_flight` named earlier are not registered, and the floor is named in microseconds (`window_micros`, not `window_millis`) so a sub-millisecond floor can be set.
 
 ### W4. The ensemble register
 
@@ -175,6 +171,7 @@ Quorum epochs are the register's own counter, unrelated to S3 epochs. The lease'
 - AC-9: with the quorum log off, a node makes no register read and no incarnation call. It has no second committer and no quorum thread, its lease bytes are unchanged, and the metered request counts of a hybrid bulk are identical.
 - AC-10: a catch-up run to a lagging peer carries `lac < first` and `trim <= lac + 1`, and is accepted. A peer further behind than `lag_entries` catches up and counts again.
 - AC-11: the trim sent never exceeds the lowest unpublished or retained ordinal of the epoch.
+- AC-12: a quorum committer's window is the quorum log's `window_micros` (0 to 100000, default 0), never the S3 log's window or PUT pacing; a change read at a register poll applies to the next window, and a value past the bound keeps the default.
 
 ## Review
 
@@ -398,3 +395,68 @@ Wake and publish routing tests were not added (see Known). A third review, of th
 
 Two independent reviews; both "ship after fixes" and neither found a data-loss path in the own-head re-take (positions compare by uuid and shard; landed and unknown windows are tracked; no window is in flight at an open). Both asked for a test that a shard with unpublished entries is not taken back: added, red with `quorum_log_clean` always true. Also done: the lease flag drops for a broken journal; the refusal names unpublished entries; the re-take's request count asserted; the writer's own replica asserted to hold entries; the AC-9 test now writes an `ebs` index with the writer off (503, no ensemble) instead of a vacuous register check; a dead assertion dropped. Not done: installing the writer before enrolment (noted under Known).
 
+
+### Sub-slice 2f design: pipelined group commit (not built; see "Scope decision of 2f")
+
+**Baseline** (one append in flight, `crates/writer/tests/it/quorum_log/measure.rs`, release build, sandbox disk, peers delayed in process; provisional). With a 2 ms peer round trip and 8 writers each committing one record at a time, the p50 ack is 5.1 ms and p99 5.7 ms: about 2.5 round trips, since a write arriving while a window is in flight waits for it and then for its own. With 1 writer it is 2.4 ms; with 64 writers 6.3 ms p50 and 8.1 ms p99. With no delay the log reaches about 6,400 windows a second, so the round trip, not CPU, sets these numbers.
+
+**P1. Where the pipeline lives.** The committer lets up to `max_in_flight` windows be in flight at once for the quorum backend; the S3 backend stays at one (its ordinals are fenced by conditional create, and nothing here changes it). `Inner.flushing: bool` becomes a count of windows in flight and a `dispatching` flag:
+- **Dispatch** (one driver at a time, ordinals in order): open the epoch, admit, encode at `state.next` with the trim point and index, hand the frame to the log, then advance `state.next`. A window refused before an ordinal is used (too large) fails its writers and uses no ordinal.
+- **Wait** (any number, without the committer lock): each window's driver waits for its own ordinal's quorum, then settles its outcome and sets its latch. A later window may settle before an earlier one; replicas hold contiguous ordinals, so a later one landing implies every earlier one is held.
+
+**P2. In-flight entries are not unpublished entries.** Each epoch keeps `in_flight: BTreeMap<ordinal, shards>` beside `unpublished`. The trim point and the index a frame carries count both, so the trim never passes an entry that may land (AC-11). `last_position` and `unpublished_runs` read `unpublished` only, so a publish never claims an entry whose writers have not been answered: settling moves the shards from `in_flight` to `unpublished` (landed or unknown) and removes them otherwise. Tracking at dispatch instead would let a refresh publish past an entry still in flight and trim it.
+
+**P3. The log's API.** `QuorumLog::append` splits into `send(epoch, ordinal, trim, frame)` and `wait(epoch, ordinal, deadline) -> Appended`; `append` stays as the two in a row.
+- `send` checks the bound, the epoch, the ordinal (`next`), and the own replica, then queues the frame for the own copy and returns. The own copy keeps at most one run in flight as now; frames queued while it is busy go out together as its next run (one sync), so `NotSent` no longer happens.
+- `wait` dispatches peer runs as now (one call per replica in flight, catch-up read from the own journal up to the own copy's highest sent entry) and returns when the own copy and one peer hold the ordinal, on a fence or own-copy refusal (ends the epoch), or at the deadline (`Unknown`, pending at its ordinal, resent with identical bytes from the journal). The unknown streak counts `Unknown` answers in a row in the order they are given; a `Landed` resets it.
+- The `live` lock is no longer held across the wait: `next` advances at `send`.
+
+**P4. When a window is due.** It is full; or it is at least `window_millis` old and nothing is in flight; or it is at least `max_window_millis` old and fewer than `max_in_flight` windows are in flight. So with one in flight the rule is today's (a window closes when the previous append returns, after the floor), and `max_window_millis` equal to `window_millis` sends every window at the floor while the cap allows. Keys, dynamic, read at each register read into an atomic config in the committer: `serverless.wal.node_log.quorum.window_millis` (floor, 2), `.max_window_millis` (50), `.max_in_flight` (1 until measured, at most 16). The S3 committer keeps its `CommitterConfig.window` and ignores these keys.
+
+**Measurement before defaults.** The measure test runs `max_in_flight` 1 and 4, `max_window_millis` 50 and equal to the floor, floors 0.5 and 2 ms, at 1, 8 and 64 writers and 0.5 and 2 ms round trips. A default changes only where p50 and p99 both improve or stay within 5% everywhere; windows a second (frames, own syncs) are reported beside them.
+
+**Options considered.**
+- *P1-b: pipelining only inside the log* (the committer keeps one window, `append` returns at once and a completion thread settles windows). Rejected: settling then runs off the window's thread, the latch and `on_landed` order change for S3 too, and the trim and index still need P2.
+- *P4-b: a fixed timer with a cap* (every window at the floor). Kept as the `max_window_millis = window_millis` setting rather than the only rule, so a node at low load still sends one frame a round trip.
+
+**Tests** (each seen red): with a slow peer and a cap of 2, a second window is sent before the first returns and both land in order; a publish while a window is in flight does not trim it and `last_position` does not name it (P2); an unknown window in the middle stays pending and later windows resend it with identical bytes; with a cap of 1 every existing committer and quorum test passes unchanged; a key changed at a register read applies to the next window.
+
+### Design reviews of 2f
+
+Two independent reviews, both "accept with changes", agreeing on P1 over P1-b and on the changes below; no tie-break. Adopted:
+- **Settle in ordinal order.** A window's driver settles, sets its latch and runs `on_landed` only after every earlier in-flight window settled (a quorum on N+1 implies one on N, so this costs no wait). Out-of-order settling loses tracking (`with_ordinal` refuses an ordinal below a shard's last run, so S@N would go untracked and the trim pass it), and breaks `Staged::wait` and `enqueue`, which read an unset earlier latch as lost. It also keeps ADR 0901 Q5's in-order acks.
+- **`next` moves only at dispatch** on the quorum arm, in the committer and in the log; `settle` never moves it there, and clears `current` only when it still names the settling epoch. The S3 arm keeps dispatch and wait as one step on one thread with `next` moving at settle: unchanged, and AC-7 stays its test.
+- **In flight counts everywhere:** trim point, frame index, `EpochState::complete`, and `WriterRole::quorum_log_clean` (which must see in-flight entries). P2's "removes them otherwise" was wrong (every dispatched quorum window is tracked); P2 is kept so `last_position` never names an unsettled entry whatever the caller does.
+- **Waits are bound to their epoch and fragment generation;** a change before a quorum answers `Unknown { end: true }`. The first fence or own-copy refusal of an epoch is recorded once (not a per-slot field a later dispatch clears), and an ended epoch wakes every waiter. No epoch opens while a window is in flight.
+- **Frames in memory.** Entries in flight are kept as one shared buffer each until on a quorum (or unknown and held by the own copy); peer runs take them from there and read the own journal only below the own copy's synced entry. Today a peer run reads the own journal, which waits for the own sync of everything staged: peer sends start only after the own fsync, against Q5's parallel local fsync, and with pipelining an entry not yet staged gives a 20 ms `Later`. A peer run carries every dispatched entry it lacks, not only up to its waiter's. Own runs split at the run bounds.
+- **Unknown streak per outage:** an unknown counts only if its window was dispatched after the previous unknown was decided, so one outage counts once whatever the cap; `NotSent` stays for an own copy that took nothing by the deadline.
+- **Bounded memory:** a byte cap on frames in flight (dispatch waits at it), each allocation with its bound.
+- **Panic:** `abandon` tracks the panicking window at its own ordinal; the in-flight count and the dispatch flag are restored on unwind; other in-flight windows settle through their own waits.
+- **P4:** full windows also respect the cap; "old" is from a window's open time, computed at the check; `max_window_micros` and `window_micros` in microseconds (floor 2000, max 50000), `max_window >= window` checked; with the defaults a cap above 1 changes nothing unless an append stalls past 50 ms, which the text now says.
+- **Expected win restated.** With one call in flight per replica, a frame sent while a peer's run is out still waits for it; pipelining alone moves encode, admission and the own fsync off that path, so a few tenths of a round trip, not 1.5. Taking peer runs from memory removes the own fsync from the peer path even at one in flight. Measurement adds `max_in_flight` 2, a slow own disk, one slow peer, one peer down, an outage at cap 4, peer calls and own syncs a second, and peak memory; all provisional.
+
+**Order.** 2f-i: frames in memory for peer runs, at one window in flight, measured against the baseline with a slow own disk. 2f-ii: several windows in flight with the changes above, measured, defaults chosen by the measurement (W3 counts slice 2 complete once it is measured, whatever the gain).
+
+### Scope decision of 2f
+
+The design above was reviewed twice (both "accept with changes", above). The changes made one thing plain: with one call in flight per replica (W3), a window sent while both peers have a run out waits for those runs, then a round trip, which is the path one window in flight already takes. Pipelining in the committer would remove only the per-window overhead (about 0.16 ms, from 6,400 windows a second with no delay) and bring most of the safety risk the reviews listed. Two independent decision reviews were asked to choose between building it (A), closing slice 2 at one in flight with the bound stated (B), redesigning for several ordered runs per replica (C), or prototyping first (D). Both chose B: A buys under a tenth of a round trip for that risk, and C changes the replica's contract to save about half to one round trip at moderate load, a decision to make against a latency target, after takeover (slice 3). Peer runs taken from memory (2f-i) were dropped too: at one in flight a peer's run carries only the new frame (no journal read) except when catching up.
+
+### Sub-slice 2f as built
+
+- **Found while measuring:** the quorum committer took the S3 log's window (100 ms by default) and PUT pacing from the node's committer configuration, so an `ebs` write waited up to 100 ms before its append. Now `NodeLogCommitter::window_config` gives a quorum committer the quorum log's window, `QuorumConfig.window`, and no pacing.
+- **Setting:** `serverless.wal.node_log.quorum.window_micros` (dynamic, 0, at most 100000), read into `QuorumConfig.window` at each register read.
+- **Measured** (`crates/writer/tests/it/quorum_log/measure.rs`, release build, sandbox disk, peers delayed in process; provisional). One record a commit:
+
+| arrivals | round trip | writers | window 0 µs p50 / p99 | 250 µs | 500 µs |
+|---|---|---|---|---|---|
+| closed loop (no pause) | 0.5 ms | 1 | 0.78 / 1.17 | 1.14 / 1.58 | 1.36 / 1.72 |
+| closed loop | 0.5 ms | 8 | 2.06 / 3.28 | 1.27 / 1.74 | 1.46 / 1.93 |
+| closed loop | 2 ms | 1 | 2.29 / 2.54 | 2.69 / 3.16 | 2.90 / 3.19 |
+| closed loop | 2 ms | 8 | 5.02 / 5.87 | 2.78 / 3.09 | 3.02 / 3.46 |
+| closed loop | 2 ms | 64 | 6.31 / 11.22 | 6.28 / 8.75 | 6.18 / 9.19 |
+| random pause, mean 20 ms | 0.5 ms | 64 | 1.67 / 5.28 | 1.68 / 3.31 | 1.71 / 7.06 |
+| random pause | 2 ms | 8 | 3.13 / 5.20 | 3.02 / 5.00 | 2.99 / 5.00 |
+| random pause | 2 ms | 64 | 4.25 / 5.84 | 4.11 / 5.66 | 4.13 / 5.87 |
+
+  The trade-off: a floor helps closed-loop clients (each sends again once acked, as bulk ingest does; without a floor they fall into two groups that wait for each other's window), by about half at 8 writers, and costs a lone writer about 0.4 ms. With a random pause between commits, the windows' p50 are within 5% of each other; the p99 cells swing both ways, but each cell is one 3-second run, so whether that is noise is not measured. Default 0 keeps the lone writer's latency and needs no floor to stay far under the 100 ms it had; a cluster of closed-loop writers can set a floor (250 µs measured best here). Not measured: closed loop at 0.5 ms with 64 writers in the window table, random pauses with one writer. Command: in the measure file's header. `flush_when_idle` brought a lone writer back to 0 µs latency but also removed the lined-up gain; it stays as it was.
+- **Known:** the measurement delays peers in process, so it leaves out the transport copy and a real disk's fsync; a slow own disk and a lost peer were not measured here.

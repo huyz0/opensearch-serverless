@@ -59,6 +59,19 @@ impl NodeLogCommitter {
         Self::with_backend(store, 0, lease, admission, config, Backend::Quorum(log))
     }
 
+    /// How windows close now: the configuration given, except that a
+    /// quorum committer's window is the quorum log's, never paced.
+    pub(super) fn window_config(&self) -> CommitterConfig {
+        match &self.backend {
+            Backend::S3 => self.config,
+            Backend::Quorum(log) => CommitterConfig {
+                window: log.window(),
+                put_interval: std::time::Duration::ZERO,
+                ..self.config
+            },
+        }
+    }
+
     /// Whether this committer writes the quorum log.
     pub fn is_quorum(&self) -> bool {
         self.backend.is_quorum()

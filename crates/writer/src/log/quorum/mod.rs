@@ -45,6 +45,9 @@ pub struct QuorumConfig {
     pub lag_entries: u64,
     /// The wait after a refused open, doubling up to a minute.
     pub open_backoff: Duration,
+    /// How long a committer window stays open after its first record;
+    /// zero sends it as soon as no append is in flight.
+    pub window: Duration,
 }
 
 impl Default for QuorumConfig {
@@ -54,6 +57,7 @@ impl Default for QuorumConfig {
             max_unknown: 8,
             lag_entries: 4096,
             open_backoff: Duration::from_secs(1),
+            window: Duration::ZERO,
         }
     }
 }
@@ -261,6 +265,11 @@ impl QuorumLog {
 
     fn config(&self) -> QuorumConfig {
         *self.config.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How long a committer window stays open after its first record now.
+    pub(crate) fn window(&self) -> Duration {
+        self.config().window
     }
 
     fn live(&self) -> MutexGuard<'_, Live> {

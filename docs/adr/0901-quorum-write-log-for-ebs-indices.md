@@ -79,7 +79,8 @@ Storage and actions:
 
 - The quorum log's window closes when the previous append returns, with a minimum window as a floor and a maximum window and appends-in-flight cap as bounds; the writer's local fsync runs in parallel with the peer sends. With one append in flight and a fixed timer a node caps at about 1 / (window + round trip) appends a second.
 - Acks complete in order: an entry is acked when it and every earlier entry are on a write quorum (contiguous prefix).
-- Settings live under `serverless.wal.node_log.quorum.*` (no stock key fits). S3-only knobs (PUT budget, hedging) stay out of it. Starting values (1 to 3 ms floor) are provisional until measured.
+- *Note, after measuring ([ebs-quorum-writer](../specs/ebs-quorum-writer/SPEC.md), 2f):* with at most one call in flight per replica, several windows in flight cannot shorten the wait for a peer's run already out, so slice 2 runs one append in flight with a window floor key (`window_micros`, default 0). An appends-in-flight cap needs several ordered runs in flight per replica, which changes the replica's contract; it is deferred to a design of its own.
+- Settings live under `serverless.wal.node_log.quorum.*` (no stock key fits). S3-only knobs (PUT budget, hedging) stay out of it. The floor was measured (2f): default 0, since a floor helps closed-loop clients and costs a lone writer.
 
 ### Q6. Takeover: seal, recover, close, replay
 

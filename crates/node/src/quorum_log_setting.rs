@@ -98,6 +98,20 @@ pub const LAG_ENTRIES: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.wal.node_log.quorum.window_micros`: how long a quorum log
+/// window stays open after its first record; 0 sends it as soon as no
+/// append is in flight (measured: a floor helps closed-loop clients and
+/// costs a lone writer, docs/specs/ebs-quorum-writer).
+pub const WINDOW_MICROS: IntSetting = IntSetting::new(
+    "serverless.wal.node_log.quorum.window_micros",
+    0,
+    0,
+    100_000,
+    Scope::Node,
+    "Microseconds a quorum write log window stays open after its first record; 0 sends it once no append is in flight.",
+)
+.dynamic();
+
 /// How the quorum log writer waits, as `source` (the cluster register)
 /// sets it; a value out of bounds keeps the default.
 #[cfg(feature = "writer")]
@@ -111,6 +125,7 @@ pub fn writer_config(source: &dyn Source) -> oss_writer::log::quorum::QuorumConf
         ack_timeout: std::time::Duration::from_millis(int(ACK_TIMEOUT_MILLIS)),
         max_unknown: u32::try_from(int(MAX_UNKNOWN)).unwrap_or(u32::MAX),
         lag_entries: int(LAG_ENTRIES),
+        window: std::time::Duration::from_micros(int(WINDOW_MICROS)),
         ..oss_writer::log::quorum::QuorumConfig::default()
     }
 }
@@ -139,6 +154,7 @@ pub static SETTINGS: &[&Setting] = &[
     ACK_TIMEOUT_MILLIS.setting(),
     MAX_UNKNOWN.setting(),
     LAG_ENTRIES.setting(),
+    WINDOW_MICROS.setting(),
 ];
 
 #[cfg(all(test, feature = "writer"))]
@@ -146,13 +162,16 @@ mod tests {
     use std::collections::BTreeMap;
     use std::time::Duration;
 
-    use super::{ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, writer_config};
+    use super::{
+        ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, WINDOW_MICROS, writer_config,
+    };
 
     #[test]
     fn the_writer_waits_follow_updates_and_the_switch_is_read_at_start() {
         assert!(ACK_TIMEOUT_MILLIS.setting().dynamic);
         assert!(MAX_UNKNOWN.setting().dynamic);
         assert!(LAG_ENTRIES.setting().dynamic);
+        assert!(WINDOW_MICROS.setting().dynamic);
         assert!(!ENABLED.setting().dynamic);
     }
 
@@ -164,10 +183,12 @@ mod tests {
             (config.ack_timeout, config.max_unknown, config.lag_entries),
             (Duration::from_secs(2), 8, 4_096)
         );
+        assert_eq!(config.window, Duration::ZERO);
         let set: BTreeMap<String, String> = [
             ("serverless.wal.node_log.quorum.ack_timeout_millis", "750"),
             ("serverless.wal.node_log.quorum.max_unknown", "3"),
             ("serverless.wal.node_log.quorum.lag_entries", "0"),
+            ("serverless.wal.node_log.quorum.window_micros", "250"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -176,9 +197,11 @@ mod tests {
         assert_eq!(config.ack_timeout, Duration::from_millis(750));
         assert_eq!(config.max_unknown, 3);
         assert_eq!(config.lag_entries, 4_096, "out of bounds keeps the default");
+        assert_eq!(config.window, Duration::from_micros(250));
         let low: BTreeMap<String, String> = [
             ("serverless.wal.node_log.quorum.ack_timeout_millis", "199"),
             ("serverless.wal.node_log.quorum.max_unknown", "1"),
+            ("serverless.wal.node_log.quorum.window_micros", "100001"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -189,5 +212,6 @@ mod tests {
             (Duration::from_secs(2), 8),
             "below the floors keeps the defaults"
         );
+        assert_eq!(config.window, Duration::ZERO, "past the bound keeps 0");
     }
 }

@@ -135,6 +135,7 @@ pub(super) fn config() -> QuorumConfig {
         max_unknown: 8,
         lag_entries: 4096,
         open_backoff: Duration::ZERO,
+        window: Duration::ZERO,
     }
 }
 

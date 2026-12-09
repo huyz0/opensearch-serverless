@@ -246,7 +246,7 @@ impl NodeLogCommitter {
             // Another writer will write it, or the windows before it, when
             // due: wait for it to land without the lock.
             let patience = self
-                .config
+                .window_config()
                 .window
                 .saturating_mul(4)
                 .max(Duration::from_secs(1));

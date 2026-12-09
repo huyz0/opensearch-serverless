@@ -85,6 +85,42 @@ fn windows_land_on_a_quorum_and_nothing_reaches_the_lease_s3_or_a_split() {
 const LONG: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[test]
+fn windows_follow_the_quorum_logs_window_never_the_s3_logs() {
+    use std::time::{Duration, Instant};
+    // The committer is handed the S3 log's long window and PUT pacing; the
+    // quorum log's own (zero, unpaced) decides.
+    let s3 = CommitterConfig {
+        window: LONG,
+        max_window: LONG,
+        put_interval: LONG,
+        ..CommitterConfig::default()
+    };
+    let r = crig(config(), s3);
+    for (i, id) in [(1, "a"), (2, "b")] {
+        let began = Instant::now();
+        r.committer.commit(&shard(1), 1, &[rec(id, i)]).unwrap();
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "window {i} waited {:?} on the S3 window or pacing",
+            began.elapsed()
+        );
+    }
+    // A window set later applies to the next window.
+    r.committer
+        .set_quorum_config(oss_writer::log::quorum::QuorumConfig {
+            window: Duration::from_millis(300),
+            ..config()
+        });
+    let began = Instant::now();
+    r.committer.commit(&shard(1), 1, &[rec("c", 3)]).unwrap();
+    assert!(
+        began.elapsed() >= Duration::from_millis(300),
+        "closed after {:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
 fn an_unknown_window_stays_pending_at_its_slot_and_holds_the_trim() {
     let r = crig(config(), window(0));
     let peers = peers_of_after_first(&r);
