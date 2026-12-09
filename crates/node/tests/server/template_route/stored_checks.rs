@@ -43,3 +43,19 @@ fn what_a_template_alias_cannot_be_is_refused_and_stored_nothing() {
         );
     }
 }
+
+// AC-7
+#[test]
+fn a_preview_names_the_aliases_a_create_would_give() {
+    let r = rig();
+    let body = r#"{"index_patterns":["logs-*"],"template":{"aliases":{"read":{},"all":{"is_write_index":true}}}}"#;
+    let stored = call(&r, "PUT", "/_index_template/logs", Some(body));
+    assert_eq!(stored.status, 200, "{}", text(&stored));
+    let preview = call(&r, "POST", "/_index_template/_simulate_index/logs-9", None);
+    assert_eq!(preview.status, 200, "{}", text(&preview));
+    let preview: serde_json::Value = serde_json::from_slice(&preview.body).expect("JSON");
+    assert_eq!(
+        preview["template"]["aliases"],
+        serde_json::json!({"read": {}, "all": {"is_write_index": true}})
+    );
+}
