@@ -1,10 +1,16 @@
 //! Recall and wall time of the native formats against a Lucene HNSW field on
-//! a real S3 implementation (RustFS), over clustered vectors with brute-force
-//! truth. Runs only with `RUSTFS_BIN`; `RUSTFS_ANN_DOCS` sets the corpus size
-//! (default 30,000), `RUSTFS_ANN_DIM` the dimension (default 32).
+//! the S3 emulator, over clustered vectors with brute-force truth (run with
+//! `--ignored --nocapture`). `ANN_DOCS` sets the corpus size (default
+//! 30,000), `ANN_DIM` the dimension (default 32), `ANN_GET_MS` the emulator's
+//! GET latency.
 
 use std::time::Instant;
 
+use std::sync::Arc;
+
+use oss_blob::Emulator;
+use oss_blob::emulator::http::S3Server;
+use oss_blob::s3::sigv4::Credentials;
 use oss_node::boot::{Node, NodeConfig, start};
 use serde_json::json;
 
@@ -49,8 +55,8 @@ fn boot(endpoint: &str, tier: &str) -> Node {
                 "OSS_S3_ENDPOINT" => endpoint,
                 "OSS_S3_BUCKET" => "ann",
                 "OSS_S3_REGION" => "us-east-1",
-                "OSS_S3_ACCESS_KEY" => crate::rustfs_rig::RUSTFS_ACCESS,
-                "OSS_S3_SECRET_KEY" => crate::rustfs_rig::RUSTFS_SECRET,
+                "OSS_S3_ACCESS_KEY" => "access",
+                "OSS_S3_SECRET_KEY" => "secret",
                 "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
                 "OSS_PAGE_CACHE_DIR" => tier,
                 "OSS_PAGE_CACHE_BYTES" => "268435456",
@@ -71,14 +77,19 @@ fn call(node: &Node, method: &str, path: &str, body: Option<&str>) -> serde_json
 }
 
 #[test]
-#[ignore = "needs RUSTFS_BIN; run by hand with --release --nocapture"]
+#[ignore = "a measurement: run by hand with --release --nocapture"]
 #[allow(clippy::print_stdout)]
-fn native_formats_recall_on_rustfs() {
-    let Some((_rustfs, endpoint)) = crate::rustfs_rig::start("ann") else {
-        eprintln!("skipped: RUSTFS_BIN is not set");
-        return;
-    };
-    let (docs, dim) = (env("RUSTFS_ANN_DOCS", 30_000), env("RUSTFS_ANN_DIM", 32));
+fn native_formats_recall_on_the_emulator() {
+    let store = Arc::new(Emulator::new(1 << 31, 19));
+    let server = S3Server::start(
+        Arc::clone(&store),
+        "ann",
+        "us-east-1",
+        Credentials::new("access", "secret"),
+    )
+    .unwrap();
+    let endpoint = server.endpoint();
+    let (docs, dim) = (env("ANN_DOCS", 30_000), env("ANN_DIM", 32));
     let vectors = clustered(docs, dim, 30, 5);
     let queries = clustered(30, dim, 30, 77);
     let truth: Vec<Vec<usize>> = queries
@@ -157,6 +168,16 @@ fn native_formats_recall_on_rustfs() {
         println!("{name}: loaded {docs} in {:?}", started.elapsed());
     }
     drop(node);
+    let get_ms = env("ANN_GET_MS", 0) as u64;
+    for op in [oss_blob::S3Op::Get, oss_blob::S3Op::GetRange] {
+        store.set_latency(
+            op,
+            oss_blob::emulator::faults::Latency {
+                base: std::time::Duration::from_millis(get_ms),
+                jitter: std::time::Duration::from_millis(get_ms / 2),
+            },
+        );
+    }
     for (name, _) in &fields {
         let tier = oss_testkit::TempDir::new("rustfs-ann-cold");
         let node = boot(&endpoint, &tier.path().display().to_string());
