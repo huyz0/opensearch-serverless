@@ -23,8 +23,10 @@ use crate::info_route::STOCK_VERSION;
 use crate::route_util::{flag, refuse, send_table};
 
 pub(crate) mod roles;
-use roles::{abbreviations, shown_roles};
+use roles::shown_roles;
 
+#[path = "nodes_cat.rs"]
+mod cat_table;
 pub(crate) mod dangling;
 mod gate;
 mod path;
@@ -80,39 +82,6 @@ const CAT_PARAMS: &[&str] = &[
     "time",
     "master_timeout",
     "cluster_manager_timeout",
-];
-
-/// `_cat/nodes`'s columns, stock's default set.
-const CAT_COLUMNS: [&str; 11] = [
-    "ip",
-    "heap.percent",
-    "ram.percent",
-    "cpu",
-    "load_1m",
-    "load_5m",
-    "load_15m",
-    "node.role",
-    "node.roles",
-    "cluster_manager",
-    "name",
-];
-
-/// Stock's other names for the cat nodes columns (`RestNodesAction`).
-const CAT_ALIASES: &[(&str, &str)] = &[
-    ("i", "ip"),
-    ("hp", "heap.percent"),
-    ("heapPercent", "heap.percent"),
-    ("rp", "ram.percent"),
-    ("ramPercent", "ram.percent"),
-    ("l", "load_1m"),
-    ("r", "node.role"),
-    ("role", "node.role"),
-    ("nodeRole", "node.role"),
-    ("rs", "node.roles"),
-    ("cm", "cluster_manager"),
-    ("m", "cluster_manager"),
-    ("master", "cluster_manager"),
-    ("n", "name"),
 ];
 
 /// `_cat/cluster_manager`'s columns (`RestClusterManagerAction`).
@@ -293,31 +262,6 @@ impl NodesService {
         Ok(())
     }
 
-    fn cat(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let format = req.param("format");
-        let verbose = flag(req, "v", false);
-        let mut table = Table::new(CAT_COLUMNS).with_aliases(CAT_ALIASES);
-        for lease in self.members()?.iter() {
-            table.row_opt([
-                Some(host_of(&lease.address).to_owned()),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(abbreviations(&shown_roles(lease))),
-                Some(shown_roles(lease).join(",")),
-                Some("-".to_owned()),
-                Some(lease.display_name().to_owned()),
-            ]);
-        }
-        table
-            .shape(req.param("h").as_deref(), req.param("s").as_deref())
-            .map_err(RestError::illegal_argument)?;
-        send_table(resp, &table.answer(format.as_deref(), verbose, None))
-    }
-
     /// `_cat/cluster_manager`: no node is elected, as `_cat/nodes` and
     /// `_cat/health` say, so the one row is stock's for a cluster with none.
     fn cat_manager(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
@@ -457,6 +401,7 @@ pub fn routes(router: Router, service: Arc<NodesService>) -> Result<Router, Rout
 
 #[cfg(test)]
 mod tests {
+    use super::roles::abbreviations;
     use super::*;
 
     #[test]
