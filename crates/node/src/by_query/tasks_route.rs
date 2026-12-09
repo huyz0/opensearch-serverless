@@ -418,6 +418,7 @@ mod tests {
             .unwrap_or("")
             .split_whitespace()
             .collect();
+        // The `ip` cell is unknown, so it is blank and splits away.
         assert_eq!(
             row,
             [
@@ -429,7 +430,6 @@ mod tests {
                 "3723000",
                 "01:02:03",
                 "2.5s",
-                "null",
                 "n1"
             ],
             "{text}"
