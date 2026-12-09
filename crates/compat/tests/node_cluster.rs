@@ -195,6 +195,18 @@ fn with_assembled<R>(
     geo: bool,
     call: impl FnOnce(HttpTarget) -> R,
 ) -> R {
+    with_assembled_wildcard(knn, security, nested, geo, false, call)
+}
+
+/// [`with_assembled`] with `wildcard` fields accepted on or off.
+fn with_assembled_wildcard<R>(
+    knn: bool,
+    security: bool,
+    nested: bool,
+    geo: bool,
+    wildcard: bool,
+    call: impl FnOnce(HttpTarget) -> R,
+) -> R {
     let store = Arc::new(Emulator::new(1 << 28, 9));
     let budget = MemoryBudget::new(
         &BudgetConfig::new(256 << 20)
@@ -220,6 +232,7 @@ fn with_assembled<R>(
     oss_node::plugin_gates::PluginGates::set(&config.live.search_pipelines, true);
     oss_node::plugin_gates::PluginGates::set(&config.live.knn, knn);
     oss_node::plugin_gates::PluginGates::set(&config.live.nested, nested);
+    oss_node::plugin_gates::PluginGates::set(&config.live.wildcard, wildcard);
     let node = assemble(
         &config,
         Arc::clone(&store) as Arc<dyn BlobStore>,
@@ -350,6 +363,8 @@ mod knn_faiss_admission;
 mod knn_nested;
 #[path = "node_cluster/security.rs"]
 mod security;
+#[path = "node_cluster/wildcard.rs"]
+mod wildcard;
 
 #[test]
 fn an_assembled_node_answers_every_nested_fixture_as_stock_opensearch_did() {
