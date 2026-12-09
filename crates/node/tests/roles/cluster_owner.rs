@@ -315,6 +315,34 @@ fn an_owner_whose_lease_has_gone_is_answered_as_gone_so_the_group_is_placed_agai
     );
 }
 
+#[test]
+fn a_refused_connect_with_the_lease_standing_says_nothing_was_delivered() {
+    let ops = [op(Kind::Index, false, b"{}")];
+    let ids = ["1"];
+    let group = planned(&ops, &ids);
+    let f = fake(Answer::Fail(|| {
+        ForwardError::Failed(oss_transport::client::CallError::Refused)
+    }));
+    let r = routes(fleet(), &f, "n1").forward("n2", &info(), 0, &group);
+    assert!(
+        matches!(&r[0], ItemResult::Failed { status: 503, error, .. }
+            if error.kind() == "unavailable_shards_exception"
+                && error.reason().ends_with("[serverless:refused]")),
+        "{:?}",
+        r[0]
+    );
+    let f = fake(Answer::Fail(|| {
+        ForwardError::Failed(oss_transport::client::CallError::Timeout)
+    }));
+    let r = routes(fleet(), &f, "n1").forward("n2", &info(), 0, &group);
+    assert!(
+        matches!(&r[0], ItemResult::Failed { error, .. }
+            if !error.reason().contains("[serverless:refused]")),
+        "a timeout may have been applied: {:?}",
+        r[0]
+    );
+}
+
 // AC-6
 #[test]
 fn an_update_or_bad_utf8_fails_alone_and_is_not_sent() {

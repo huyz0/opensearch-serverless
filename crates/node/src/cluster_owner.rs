@@ -213,6 +213,10 @@ fn failed_all(
         .collect()
 }
 
+/// What a forward's failure ends with when the owner refused the connection:
+/// the group reached no one, so it may be sent again.
+pub(crate) const REFUSED_MARK: &str = "[serverless:refused]";
+
 /// What a peer's refusal carries when it does not own the shard: the typed
 /// marker its message ends with.
 pub(crate) const NOT_OWNER_MARK: &str = "[serverless:not_owner]";
@@ -424,6 +428,17 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                 {
                     // The node said it was leaving and its port is closed now.
                     return failed_all(group, 503, OWNER_GONE, "the owner left");
+                }
+                Err(ForwardError::Failed(oss_transport::client::CallError::Refused)) => {
+                    // Nothing listens on the owner's port and its lease still
+                    // stands: nothing was delivered, so the group may be
+                    // placed again.
+                    return failed_all(
+                        group,
+                        503,
+                        "unavailable_shards_exception",
+                        &format!("the forward failed: Refused {REFUSED_MARK}"),
+                    );
                 }
                 Err(e @ (ForwardError::Gone | ForwardError::NoPeer)) => {
                     // The owner's lease is revoked or released: nothing was sent.

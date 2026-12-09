@@ -16,7 +16,9 @@ impl Spec {
     /// registered with the engine, which reads its segments back.
     pub fn with_model(mut self, model: Arc<lucene_ivf::SharedModel>) -> Self {
         self.vectors = Some(match model.similarity() {
-            lucene_ivf::Similarity::DotProduct => VectorSimilarityFunction::MaximumInnerProduct,
+            lucene_ivf::Similarity::DotProduct | lucene_ivf::Similarity::MaximumInnerProduct => {
+                VectorSimilarityFunction::MaximumInnerProduct
+            }
             _ => VectorSimilarityFunction::Euclidean,
         });
         self.vector_dimension = model.dimension();

@@ -24,8 +24,7 @@ pub(super) fn run_refreshes(
     pool: Option<&Arc<Pool>>,
 ) -> Option<Renewal> {
     let pool = pool?;
-    let period_ms =
-        i64::try_from(crate::ip2geo_route::tick_period().as_millis()).unwrap_or(i64::MAX);
+    let period_ms = i64::try_from(assembled.ip2geo.tick_period().as_millis()).unwrap_or(i64::MAX);
     let kind = Arc::new(crate::ip2geo_route::RefreshKind::adopt(
         &assembled.ip2geo,
         period_ms,

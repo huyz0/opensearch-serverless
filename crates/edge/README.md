@@ -14,3 +14,8 @@ Listeners, TLS configuration, HTTP/2 connection and stream limits, the request a
 - `EdgeConfig::new(upstream, workers)` with listener addresses and bounds; `validate()` and `charge()`.
 - `Edge::start(config, &MemoryBudget)` binds the listeners and returns an `Edge` with `h2c_addr()`, `tls_addr()`, `h3_addr()` and `shutdown()`.
 - `EdgeError`: config, memory, TLS and I/O failures, each a refusal to start.
+
+The opt-in gRPC listener translates stock protobuf Bulk, Search and PIT calls
+through the same REST bridge. Unary Search includes the explicit
+[k-NN subset](../../docs/specs/grpc-knn/SPEC.md); method parameters and
+k-NN streaming are refused before loopback.

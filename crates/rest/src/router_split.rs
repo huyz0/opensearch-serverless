@@ -1,5 +1,7 @@
 //! How a route path splits into segments.
 
+use super::{Route, Segment};
+
 /// The segments of `path` as ranges, split as Java's `String#split("/")`
 /// splits after `PathTrie` skips the leading empty one.
 pub(crate) fn split(path: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
@@ -22,5 +24,14 @@ pub(crate) fn split(path: &str) -> impl Iterator<Item = std::ops::Range<usize>> 
         let r = pos..pos.saturating_add(len);
         pos = r.end.saturating_add(1);
         Some(r)
+    })
+}
+
+/// Whether `path` is the prefix route's path or under it, on whole segments.
+pub(super) fn under(route: &Route, path: &str) -> bool {
+    let mut segs = split(path);
+    route.segments.iter().all(|seg| match (seg, segs.next()) {
+        (Segment::Literal(lit), Some(r)) => path[r] == **lit,
+        _ => false,
     })
 }

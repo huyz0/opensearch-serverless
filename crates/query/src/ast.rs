@@ -96,14 +96,30 @@ pub struct Agg {
     pub func: String,
     /// The field, or `None` for `*`.
     pub field: Option<String>,
+    /// `count(DISTINCT field)`.
+    pub distinct: bool,
+    /// The second argument as written (the percent of `percentile(age, 90)`).
+    pub arg: Option<String>,
 }
 
 impl Agg {
-    /// The name the plugin gives the column: `count(*)`, `sum(age)`.
+    /// The name the plugin gives the column: `count(*)`, `sum(age)`, `count(distinct city)`.
     #[must_use]
     pub fn name(&self) -> String {
         // ALLOC: one name, bounded by the identifier limit.
-        format!("{}({})", self.func, self.field.as_deref().unwrap_or("*"))
+        format!(
+            "{}({}{}{})",
+            self.func,
+            if self.distinct && self.func == "count" {
+                "distinct "
+            } else {
+                ""
+            },
+            self.field.as_deref().unwrap_or("*"),
+            self.arg
+                .as_ref()
+                .map_or(String::new(), |a| format!(", {a}"))
+        )
     }
 }
 
@@ -189,6 +205,12 @@ pub(crate) struct Join {
     pub(crate) out: Option<Vec<(Option<Side>, String)>>,
     /// The `head` that follows: the rows kept, as `(offset, count)`.
     pub(crate) after: Option<(u64, u64)>,
+    /// The column names as a SQL statement wrote them (`a.name`), one a kept column.
+    pub(crate) labels: Option<Vec<String>>,
+    /// A SQL `WHERE` condition on the right side only, pushed into its search.
+    pub(crate) right_filter: Option<Pred>,
+    /// A SQL `ORDER BY` of one kept column: its position and whether descending.
+    pub(crate) sort: Option<(usize, bool)>,
 }
 
 /// What a window looks over.
@@ -200,6 +222,19 @@ pub(crate) enum Frame {
     Stream(Option<usize>),
     /// `eventstats`: every row of the group.
     Event,
+    /// SQL `rank()`, `dense_rank()` and `row_number()`: the place in the partition's order.
+    Rank(Ranking),
+}
+
+/// A SQL ranking function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ranking {
+    /// Ties share a rank and leave a gap.
+    Rank,
+    /// Ties share a rank and leave no gap.
+    Dense,
+    /// Every row its own number.
+    RowNumber,
 }
 
 /// One window column.
@@ -213,9 +248,19 @@ pub(crate) struct Window {
     /// The field `eventstats` groups by.
     pub(crate) by: Option<String>,
     pub(crate) alias: String,
+    /// SQL `OVER (ORDER BY field [DESC])`: the field and whether descending.
+    pub(crate) order: Option<(String, bool)>,
+    /// Written in SQL (`func(..) OVER (..)`), not as a PPL command.
+    pub(crate) sql: bool,
 }
 
 impl Select {
+    /// Whether the statement is SQL (not PPL).
+    #[must_use]
+    pub fn is_sql(&self) -> bool {
+        self.dialect == Dialect::Sql
+    }
+
     /// The names after `FROM`, as written (unquoted), before any resolution.
     #[must_use]
     pub fn index_names(&self) -> &[String] {

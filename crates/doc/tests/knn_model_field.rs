@@ -16,11 +16,13 @@ use oss_doc::mapping::{Mapping, MappingError, ParseOptions};
 const MAPPING: &str = r#"{"properties":{"v":{"type":"knn_vector","model_id":"m"}}}"#;
 
 const MODELS: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: Some(true),
     knn_models: true,
     nested: false,
     geo: false,
     percolator: false,
+    wildcard: false,
 };
 
 fn model(id: &str, similarity: Similarity) -> Arc<SharedModel> {

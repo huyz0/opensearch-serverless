@@ -196,7 +196,13 @@ pub fn parse_top_hits_body(p: &mut Parser<'_>, name: &str) -> Result<TopHitsSpec
             Kind::StartObject => match key {
                 "sort" => spec.sort = parse_sort(p)?,
                 "_source" => spec.source = parse_source(p, key)?,
-                "highlight" => spec.highlight = Some(parse_highlight(p)?),
+                "highlight" => {
+                    let parsed = parse_highlight(p)?;
+                    if parsed.fields.iter().any(|(_, o)| o.query.is_some()) {
+                        return Err(unsupported("highlight.highlight_query"));
+                    }
+                    spec.highlight = Some(parsed);
+                }
                 "script_fields" => return Err(unsupported(key)),
                 _ => return Err(unknown_key(p, Kind::StartObject, key)),
             },

@@ -337,7 +337,7 @@ fn an_idle_node_with_a_plugin_of_every_tier_makes_no_request_of_any_kind() {
         wasm["capabilities"],
         serde_json::json!([
             {"name": "search", "implemented": true},
-            {"name": "log", "implemented": false}
+            {"name": "log", "implemented": true}
         ])
     );
     assert_eq!(counts(&server), blob_before, "status makes no blob request");

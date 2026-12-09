@@ -9,7 +9,9 @@ use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::multi_segment::{OpenSegment, search_boolean_query_multi_segment_min_score};
 use lucene_search::terminate::search_sorted_until;
-use lucene_search::top_field::{FieldDoc, SortField, search_sorted_min_score};
+use lucene_search::top_field::{
+    FieldDoc, SortField, search_sorted_escalating, search_sorted_min_score,
+};
 use lucene_search::{BooleanQuery, ScoreDoc, TotalHits};
 use oss_blob::BlobStore;
 
@@ -99,19 +101,33 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
     }
     match sort {
         Some((keys, kinds)) if window > 0 => {
-            let top = search_sorted_min_score(
-                segments,
-                shard.reader.segment_readers(),
-                query,
-                norms,
-                keys,
-                window,
-                limit,
-                after,
-                options.track_scores,
-                &[],
-                options.min_score,
-            )
+            let top = if options.track_scores || crate::search_slices::max_slices() < 2 {
+                search_sorted_min_score(
+                    segments,
+                    shard.reader.segment_readers(),
+                    query,
+                    norms,
+                    keys,
+                    window,
+                    limit,
+                    after,
+                    options.track_scores,
+                    &[],
+                    options.min_score,
+                )
+            } else {
+                search_sorted_escalating(
+                    segments,
+                    shard.reader.segment_readers(),
+                    query,
+                    norms,
+                    keys,
+                    (window, limit),
+                    after,
+                    options.min_score,
+                    crate::search_slices::escalation(),
+                )
+            }
             .map_err(ShardError::lucene)?;
             let max_score =
                 (options.track_scores && !top.max_score.is_nan()).then_some(top.max_score);
@@ -165,10 +181,26 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
                 None => {
                     let searcher =
                         IndexSearcher::new(segments, norms).map_err(ShardError::lucene)?;
-                    searcher
-                        .search_collector(query, &mut collector)
-                        .map_err(ShardError::lucene)?;
-                    (collector.top_docs(), collector.total_hits())
+                    match crate::search_slices::max_slices() {
+                        0 | 1 => {
+                            searcher
+                                .search_collector(query, &mut collector)
+                                .map_err(ShardError::lucene)?;
+                            (collector.top_docs(), collector.total_hits())
+                        }
+                        _ => {
+                            let manager = crate::search_slices::TopManager { window, limit };
+                            let (docs, counted) = searcher
+                                .search_manager_escalating(
+                                    query,
+                                    &manager,
+                                    crate::search_slices::escalation(),
+                                )
+                                .map_err(ShardError::lucene)?;
+                            scored = docs;
+                            (&scored, counted)
+                        }
+                    }
                 }
             };
             let (total, exact) = reported(counted.value, counted.relation, limit);

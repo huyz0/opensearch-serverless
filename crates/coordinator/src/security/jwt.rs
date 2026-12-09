@@ -29,6 +29,8 @@ pub struct Rules {
     pub skew: u64,
     /// The longest a token may be valid for, in seconds, if bounded.
     pub max_lifetime: Option<u64>,
+    /// Whether a token must carry `exp`; stock accepts one without it as never expiring.
+    pub require_exp: bool,
 }
 
 impl Default for Rules {
@@ -41,6 +43,7 @@ impl Default for Rules {
             audience: None,
             skew: 30,
             max_lifetime: None,
+            require_exp: true,
         }
     }
 }
@@ -126,8 +129,12 @@ pub fn claims(payload: &[u8], rules: &Rules, now: u64) -> Option<Claims> {
     if !matches!(doc, Json::Obj(_)) {
         return None;
     }
-    let exp = number(&doc, "exp")??;
-    if now >= exp.saturating_add(rules.skew) {
+    let exp = match number(&doc, "exp")? {
+        Some(exp) => Some(exp),
+        None if rules.require_exp => return None,
+        None => None,
+    };
+    if exp.is_some_and(|exp| now >= exp.saturating_add(rules.skew)) {
         return None;
     }
     if let Some(nbf) = number(&doc, "nbf")?
@@ -135,7 +142,7 @@ pub fn claims(payload: &[u8], rules: &Rules, now: u64) -> Option<Claims> {
     {
         return None;
     }
-    if let Some(max) = rules.max_lifetime
+    if let (Some(max), Some(exp)) = (rules.max_lifetime, exp)
         && exp > now.saturating_add(max).saturating_add(rules.skew)
     {
         return None;
@@ -175,5 +182,7 @@ pub fn claims(payload: &[u8], rules: &Rules, now: u64) -> Option<Claims> {
 /// Whether `claims` may act: its subject names neither a stored user nor
 /// the static administrator.
 pub fn admissible(config: &Config, claims: &Claims) -> bool {
-    config.user(&claims.subject).is_none() && !config.is_admin(claims.subject.as_str())
+    // A user that could not be looked up is not known to be absent.
+    matches!(config.user_checked(&claims.subject), Ok(None))
+        && !config.is_admin(claims.subject.as_str())
 }

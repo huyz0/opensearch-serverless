@@ -53,6 +53,7 @@ mod cluster_config;
 mod commit_bytes;
 mod commit_segments;
 mod descriptors;
+mod directory;
 mod doc_cache;
 mod doc_set;
 mod error;
@@ -94,11 +95,13 @@ pub use change_hook::{
 pub use changes::{ChangeStripes, Snapshot};
 pub use claim::Claim;
 pub use cluster_config::{ClusterConfig, ConfigValue};
+pub use commit_bytes::CommitCounts;
 pub use commit_segments::{CommitSegments, SegmentSummary};
 pub use descriptors::{
     BUCKET_MILLIS, DEFAULT_QUARANTINE_MILLIS, DeleteMode, DescriptorStore, Listener,
     REAP_DEADLINE_MILLIS, REAP_HANDOFF_MILLIS, Resolution, Target,
 };
+pub use directory::{DEFAULT_MAX_AGE_MILLIS, Directory, Page};
 pub use doc_cache::{DEFAULT_DOC_CACHE_BYTES, DocSetCache, DocSnapshot};
 pub use doc_set::{DocSet, Put, Token};
 pub use error::MetaError;
@@ -106,12 +109,12 @@ pub use lifecycle::{
     DEFAULT_RECLAIM_DELAY_MILLIS, Deleted, HeadAt, IndexLifecycle, Purged, ReclaimQueue,
     ShardHeads, ShardPins,
 };
-pub use monitors::{MonitorPut, Monitors, PutGuard, PutOutcome, PutRefusal};
+pub use monitors::{MonitorDeleted, MonitorPut, Monitors, PutGuard, PutOutcome, PutRefusal};
 pub use names::{MAX_NAME_BYTES, NameError, NameRule, validate_index_or_alias, validate_prefix};
 pub use oss_format::{
     AliasMutation, AliasRecord, ChangeKind, ClusterSettings, DocKind, MAX_CLUSTER_SETTINGS_BYTES,
     MAX_DOC_BYTES, MAX_DOC_SET_MARKER_BYTES, MAX_DOCS, PitFile, PitShard, PointInTime, RELEASED,
-    ReclaimIntent, STRIPES, Setting, SettingsRefused,
+    ReclaimIntent, SHARD_CAP, STRIPES, Setting, SettingsRefused, shard_base, shard_of,
 };
 pub use pit::{CaptureError, PitClock, PointInTimeStore, new_id};
 pub use plugin_jobs::PluginJobStore;

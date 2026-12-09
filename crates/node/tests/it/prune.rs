@@ -19,7 +19,9 @@ use oss_rest::Server;
 use oss_testkit::budget;
 use oss_types::settings::{Live, Snapshot};
 
-use crate::support::{budget_config, loaded, put_shard_copy, put_variant, request, server_config};
+use crate::support::{
+    budget_config, loaded, put_manifest_with, put_shard_copy, put_variant, request, server_config,
+};
 
 pub(crate) type Store = Arc<PooledStore<Rounds<Emulator>>>;
 
@@ -92,10 +94,27 @@ pub(crate) fn node_with(
     heads: impl Fn(u32) -> Head<'static>,
     store: Arc<PooledStore<Rounds<Emulator>>>,
 ) -> Node {
+    node_bounded(count, on, heads, store, None)
+}
+
+/// As [`node_with`], every shard's manifest also carrying `bounds`, a
+/// `"field_bounds":{...}` member.
+pub(crate) fn node_bounded(
+    count: u32,
+    on: bool,
+    heads: impl Fn(u32) -> Head<'static>,
+    store: Arc<PooledStore<Rounds<Emulator>>>,
+    bounds: Option<&str>,
+) -> Node {
     put_variant(&store, "compat-range", "range3", |j| {
+        // `gone` is mapped and held by no document of the fixture.
         j.replace(
             r#""number_of_shards":1"#,
             &format!(r#""number_of_shards":{count}"#),
+        )
+        .replace(
+            r#"\"published\":{\"type\":\"date\"}"#,
+            r#"\"published\":{\"type\":\"date\"},\"gone\":{\"type\":\"long\"},\"loc\":{\"type\":\"geo_point\"}"#,
         )
     });
     for shard in 1..count {
@@ -103,6 +122,9 @@ pub(crate) fn node_with(
     }
     for shard in 0..count {
         put_head(&store, shard, &heads(shard));
+        if let Some(extra) = bounds {
+            put_manifest_with(&store, "compat-range", "compat-range-uuid", shard, extra);
+        }
     }
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let memory = MemoryBudget::new(&budget_config());
@@ -192,7 +214,7 @@ pub(crate) fn shards(body: &str) -> &str {
 }
 
 /// The response with its `took` and `_shards` cut, to compare answers.
-fn answer(body: &str) -> String {
+pub(crate) fn answer(body: &str) -> String {
     let hits = body.find(r#""hits":"#).expect("hits");
     body[hits..].to_owned()
 }
@@ -383,4 +405,79 @@ fn pruned_and_open_shards_do_not_count_against_the_cold_cap() {
     let (body, requests) = warm.search(IN);
     assert!(shards(&body).contains(r#""failed":0"#), "{body}");
     assert_eq!(requests, 0, "{}", warm.store.store().detail());
+}
+
+/// Keyword `tag` terms of the fixture lie between `0` and `z`.
+const BOUNDS: &str =
+    r#""field_bounds":{"keywords":{"tag":{"min":"0","max":"z"}},"absent":["gone"]}"#;
+const TAG_OUT: &str = r#"{"query":{"term":{"tag":"~~"}}}"#;
+const TAG_IN: &str = r#"{"query":{"term":{"tag":"a"}}}"#;
+
+fn bounded(on: bool) -> Node {
+    node_bounded(
+        3,
+        on,
+        |_| QUIET,
+        loaded(Rounds::new(Emulator::new(64 << 20, 1))),
+        Some(BOUNDS),
+    )
+}
+
+/// docs/specs/prune-field-bounds AC-4 and AC-6: a keyword term outside a
+/// commit's bounds skips its shards at the numeric digest's request cost.
+#[test]
+fn a_keyword_term_outside_the_bounds_skips_shards_at_the_numeric_cost() {
+    let on = bounded(true);
+    let off = bounded(false);
+    let (pruned, requests) = on.search(TAG_OUT);
+    assert_eq!(
+        shards(&pruned),
+        r#""_shards":{"total":3,"successful":3,"skipped":2,"failed":0}"#
+    );
+    assert_eq!(answer(&pruned), answer(&off.search(TAG_OUT).0));
+    budget::check(
+        "search.prune.ruled_out.requests",
+        requests,
+        &on.store.store().detail(),
+    );
+    assert_eq!(on.service.open_indexes(), 1);
+}
+
+#[test]
+fn a_keyword_term_inside_the_bounds_costs_no_more_than_with_the_switch_off() {
+    let on = bounded(true);
+    let off = bounded(false);
+    let (body, on_requests) = on.search(TAG_IN);
+    let (expected, off_requests) = off.search(TAG_IN);
+    assert!(shards(&body).contains(r#""skipped":0"#), "{body}");
+    assert_eq!(answer(&body), answer(&expected));
+    assert_eq!(on_requests, off_requests, "{}", on.store.store().detail());
+}
+
+/// docs/specs/prune-field-bounds AC-4: `exists`, a term and a range on a mapped
+/// field no segment holds skip shards through a node, with the answers of
+/// the switch-off search.
+#[test]
+fn a_query_on_a_field_no_commit_holds_skips_shards_through_a_node() {
+    let on = bounded(true);
+    let off = bounded(false);
+    for body in [
+        r#"{"query":{"exists":{"field":"gone"}}}"#,
+        r#"{"query":{"term":{"gone":5}}}"#,
+        r#"{"query":{"range":{"gone":{"gte":1}}}}"#,
+    ] {
+        let (pruned, _) = on.search(body);
+        assert!(
+            shards(&pruned).contains(r#""skipped":"#),
+            "{body}: {pruned}"
+        );
+        assert!(
+            !shards(&pruned).contains(r#""skipped":0"#),
+            "{body}: {pruned}"
+        );
+        assert_eq!(answer(&pruned), answer(&off.search(body).0), "{body}");
+    }
+    // A field the commit does hold is still searched.
+    let (body, _) = on.search(r#"{"query":{"exists":{"field":"year"}}}"#);
+    assert!(shards(&body).contains(r#""skipped":0"#), "{body}");
 }

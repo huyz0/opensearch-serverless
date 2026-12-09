@@ -21,6 +21,7 @@ pub use shard::{
     Fetched, FlushCredit, FlushGate, LOCAL_CHECKPOINT_KEY, MergeGate, MergeGuard, MergeSettings,
     NO_OPS_PERFORMED, Outcome, Refused, Shard, Written,
 };
+pub use shard::{GroupingScript, GroupingValue};
 pub use version::{MATCH_ANY, MATCH_DELETED, NOT_FOUND, VersionType};
 pub use versions::{GC_DELETES_MILLIS, VersionMap};
 

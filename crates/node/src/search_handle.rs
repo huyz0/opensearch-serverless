@@ -31,10 +31,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
+        if let Err(answer) = self.narrow_forbidden(req) {
+            return match answer {
+                Answer::Rest(e) => Err(e),
+                Answer::Search(e) => send(resp, &e),
+            };
+        }
         let scroll = req.param("scroll");
+        let deferred = self.deferred(req);
         let targets = match scroll {
             Some(_) => multi::Targets::One,
-            None => self.resolve_targets(req)?,
+            None => self.resolve_for(req, deferred)?,
         };
         // Held to the end of the search, then the permit, if any, goes back.
         let _admitted = self.slots.get().and_then(|slots| {
@@ -56,14 +63,18 @@ impl<S: BlobStore + 'static> SearchService<S> {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let started = Instant::now();
-        let view = match self.security_view(req) {
-            Ok(view) => view,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
+        let read = if req.path_param("index").is_none() && self.scope.get().is_some() {
+            // A search of a point in time names no index: the view's index is
+            // the one the caller is held to.
+            self.read_pit_source(req)
+        } else {
+            self.security_view(req).and_then(|view| {
+                uri_query::read_search_source(req, view.as_ref(), self.lookup_docs())
+                    .map(|source| (source, view))
+            })
         };
-        let mut source = match uri_query::read_search_source(req, view.as_ref(), self.lookup_docs())
-        {
-            Ok(source) => source,
+        let (mut source, view) = match read {
+            Ok(read) => read,
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };

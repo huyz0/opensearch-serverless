@@ -8,6 +8,7 @@ src/mapping/types.rs	port	server/src/main/java/org/opensearch/index/mapper/TextF
 src/mapping/field.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java@429b4cbc	Builder.parse, merge, toXContent and the multi-field parse of TypeParsers.parseMultiField; TextParams.Analyzers' serializer checks; only the standard analyzer
 src/mapping/object.rs	port	server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@429b4cbc	TypeParser.parse, parseProperties (dotted names), doMerge and toXContent; nested, disable_objects, derived and composite refused as unsupported
 src/mapping/numbers.rs	port	server/src/main/java/org/opensearch/index/mapper/NumberFieldMapper.java@429b4cbc	NumberType.parse(Object, coerce) for byte, short, integer, long, float, double, with objectToDouble and Numbers.toLong; long text past 2^53 that Long.parseLong refuses goes through a double
+src/mapping/limits.rs	new		the three index.mapping limits an index may set and their read from descriptor settings
 src/mapping/dates.rs	new		which date formats this writer reads: the default, dynamic mapping's slash formats and the epoch formats; DateFormatter.forPattern takes any java.time pattern
 src/mapping/date_text.rs	port	server/src/main/java/org/opensearch/common/time/DateFormatters.java@429b4cbc	STRICT_DATE_OPTIONAL_TIME and DATE_OPTIONAL_TIME parsers, EpochTime's millis and seconds parsers, and the yyyy/MM/dd [HH:mm:ss] patterns, to milliseconds with java.time's range checks; LocalDate.of's invalid-day message
 src/document/mod.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@429b4cbc	parseDocument's entry, wrapInMapperParsingException and splitAndValidatePath with String.split's trailing-empty rule
@@ -27,6 +28,7 @@ src/fast/plan.rs	new		a mapping compiled to the ingest plan blob, naming only fi
 src/lucene/builder.rs	new		the Lucene document under construction: stored values, postings, doc values and points; float vector binary doc values follow KNNVectorAsCollectionOfFloatsSerializer (opensearch-project/k-NN 3.10.0.0)
 src/mapping/knn.rs	new		the k-NN plugin's knn_vector mapper for a float vector in a Lucene HNSW graph: KNNVectorFieldMapper.TypeParser, KNNMethodContext.parse and the Lucene method validation; FlatVectorFieldMapper forces binary doc values for an exact-only index (opensearch-project/k-NN 3.10.0.0)
 src/mapping/knn_exact.rs	new		FlatVectorFieldMapper admission and binary doc-values mapping for an index with ANN disabled (opensearch-project/k-NN 3.10.0.0)
+src/mapping/knn_binary.rs	new		binary k-NN field admission: hamming space, dimension multiple of 8 (opensearch-project/k-NN 3.10.0.0)
 src/mapping/knn_faiss.rs	new		the faiss engine's float HNSW method validation: KNNMethodContext validation, the Faiss method and encoder components and the nmslib deprecation (opensearch-project/k-NN 3.10.0.0)
 src/mapping/intern.rs	new		a node-wide table of parsed mappings by descriptor text, so shards of one mapping share one parse; the shell shares mappings through its SharedMappings and MapperService hook
 src/mapping/read.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java@429b4cbc	the parameter parsers of Parameter (boolParam, intParam, boostParam, stringParam, restrictedStringParam, metaParam) and the k-NN builder's own, split out of field.rs
@@ -91,3 +93,6 @@ src/mapping/parsing.rs	new		mapping parse policy moved from mapping/mod.rs, with
 src/mapping/knn_template_compare.rs	new		indexed borrowed-member comparison preserving duplicate-key relative order and array priority
 tests/knn_faiss_admission.rs	new		fresh refusals, legacy eligibility, conditional reservation, template priority and duplicate-key semantics
 tests/knn_faiss_compare_memory.rs	new		production comparator heap measured against its callback reservation for empty, wide and deep objects
+src/mapping/knn_quantization.rs	new		k-NN mode and compression_level parsing, kept as written (opensearch-project/k-NN 3.10.0.0)
+src/mapping/knn_extended.rs	new		which parameters an extended k-NN method takes
+src/mapping/wildcard.rs	port	server/src/main/java/org/opensearch/index/mapper/WildcardFieldMapper.java@3.10.0	the wildcard type: its admission by setting and the refusal of doc_values false

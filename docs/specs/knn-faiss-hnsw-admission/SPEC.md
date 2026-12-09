@@ -48,3 +48,9 @@ Migration: explicitly select engine=lucene for new HNSW fields and reindex to
 change existing field contracts. Existing methodless true-index behavior is
 retained; it is not a native Faiss implementation promise. Stock Faiss HNSW
 requests remain unsupported by this architecture until qualified separately.
+
+## Setting (ADR 0194)
+
+`serverless.knn.faiss_hnsw.enabled`, default `true`, dynamic. ACs 1, 2 and 5 describe the setting **off**; with it on, new faiss HNSW fields and templates are admitted as before #1713.
+
+- AC-7: with the setting on, a new faiss `hnsw` field (named or default engine), a mapping update and a dynamic template are admitted; off, each refuses as AC-1 and AC-2 say; stored mappings load in both modes.

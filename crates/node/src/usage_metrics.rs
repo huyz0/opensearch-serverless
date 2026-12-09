@@ -13,6 +13,9 @@ use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 
 use crate::usage_route::UsageService;
 
+#[path = "request_stats.rs"]
+pub(crate) mod request_stats;
+
 /// The media type of the text format's version 0.0.4.
 const TEXT: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -228,7 +231,7 @@ impl UsageService {
                 writeln!(out, "oss_search_queue_{name} {value}")?;
             }
         }
-        Ok(())
+        self.requests.render(out)
     }
 
     fn handle_metrics(&self, resp: &mut Response<'_>) -> Result<(), RestError> {

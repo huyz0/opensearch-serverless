@@ -139,10 +139,11 @@ pub(crate) fn install_configured(
     sinks: HostSinks,
     bus: &crate::lifecycle_bus::Bus,
     modules: &HashMap<String, Arc<dyn NativeInstance>>,
-    (topics, store, settings): (
+    (topics, store, settings, hint_gap): (
         crate::meta_hint::Topics,
         Arc<dyn oss_blob::BlobStore>,
         &crate::plugin_gates::settings::PluginSettings,
+        std::time::Duration,
     ),
 ) -> Result<Router, crate::assemble_error::AssembleError> {
     use crate::assemble_error::AssembleError;
@@ -158,10 +159,20 @@ pub(crate) fn install_configured(
         egress,
         behind,
     } = sinks;
-    let hints = Arc::new(super::PluginTopics::for_node(topics, bus.clone(), store));
+    let hints = Arc::new(super::PluginTopics::for_node(
+        topics,
+        bus.clone(),
+        store,
+        hint_gap,
+    ));
     let behind: Arc<dyn Backend> = Arc::new(oss_ext::meta_topics::TopicBackend::new(
         Arc::clone(&hints) as Arc<dyn oss_ext::meta_topics::TopicSink>,
         behind,
+    ));
+    let behind: Arc<dyn Backend> = Arc::new(oss_ext::caller::CallerBackend::new(
+        Arc::new(StderrLog),
+        behind,
+        crate::clock::now_millis,
     ));
     let router = install(
         router,
@@ -309,4 +320,15 @@ fn wasm_modules(
     _: &oss_mem::MemoryBudget,
 ) -> HashMap<String, Arc<dyn NativeInstance>> {
     HashMap::new()
+}
+
+/// Where a plugin's `log` lines go: the node's standard error, tagged with the plugin.
+#[cfg(feature = "writer")]
+struct StderrLog;
+
+#[cfg(feature = "writer")]
+impl oss_ext::caller::LogSink for StderrLog {
+    fn line(&self, plugin: &str, line: &str) {
+        eprintln!("opensearch-serverless node: plugin {plugin}: {line}");
+    }
 }

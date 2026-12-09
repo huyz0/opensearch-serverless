@@ -107,6 +107,7 @@ src/pack/sync.rs	new		builds the collector sidecar from the writer ledger each p
 src/pack/retire.rs	new		lists a departed node's packs once and records them (ADR 0025, spec pack-retirement); Rust only
 src/bulk/target.rs	new		the target trait a node implements to apply a slice's groups, and the shapes it is handed; split out of run.rs
 src/index/shard/digest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/PruningDigest.java@31f9e070	compute and ShardPublishing.digestOf: BKD root bounds of the commit's segments over the mapping's digested types; a width the type does not use drops the digest
+src/index/shard/digest_geo.rs	new		geo_point boxes of the commit's segments for the pruning digest, from the BKD root bounds
 src/bulk/info.rs	new		what a bulk knows of an index; the routing through its layout ports DocumentRouting.shardFor
 src/split/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitBuilder.java@31f9e070	build and buildHalf: restore the unit, filtered addIndexes a half, the parent user data, publish at BUILD_TERM with no writer; the scratch is the caller's path read through the pager, the memory the build holds is granted by the node's merge gate, the digest is not written (empty rules nothing out)
 src/split/keep.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/HalfFilter.java@31f9e070	of and IdVisitor: hard-live, not soft-deleted, routed into the half, a block decided at its id holder; one pass decides both halves
@@ -117,3 +118,5 @@ src/index/shard/percolate.rs	new		the shard parse with a percolator query check 
 src/bulk/run/lookup.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	the index a bulk item names resolved once a request, an alias standing for its write index, and the missing-index and require_alias refusals split from run.rs
 src/index/shard/retention.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	resolveDocVersion separates logical expiration from reader fallback
 src/index/shard/knn_mode.rs	new		selects exact vector storage for a shard from its index setting
+src/index/shard/partition.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@429b4cbc	the partition a write belongs to in a context-aware index: the grouping field value, else the default
+src/index/shard/builders.rs	new		the options a shard is built with that reach its indexer, split out of shard.rs

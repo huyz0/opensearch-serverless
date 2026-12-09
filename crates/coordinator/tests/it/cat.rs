@@ -35,8 +35,9 @@ fn text_pads_to_the_widest_cell_and_headers_are_optional() {
 fn a_missing_cell_is_null() {
     let mut t = Table::new(["a", "b"]);
     t.row_opt([Some("x".to_owned()), None]);
-    assert_eq!(t.text(false, None), "x null\n");
-    assert_eq!(t.json(None), r#"[{"a":"x","b":"null"}]"#);
+    // Text leaves a null blank and JSON draws a real null, as `RestTable` does.
+    assert_eq!(t.text(false, None), "x \n");
+    assert_eq!(t.json(None), r#"[{"a":"x","b":null}]"#);
 }
 
 #[test]
@@ -157,8 +158,8 @@ fn an_index_row_is_open_with_no_replicas() {
 
 fn people() -> Table<3> {
     let mut t = Table::new(["name", "age", "city"]).with_aliases(&[("n", "name"), ("a", "age")]);
-    for (n, a, c) in [("bo", "9", "x"), ("al", "10", "y"), ("cy", "null", "x")] {
-        t.row([n, a, c].map(str::to_owned));
+    for (n, a, c) in [("bo", "9", "x"), ("al", "10", "y"), ("cy", "", "x")] {
+        t.row_opt([n, a, c].map(|c| (!c.is_empty()).then(|| c.to_owned())));
     }
     t
 }
@@ -175,7 +176,7 @@ fn h_picks_columns_by_name_alias_or_glob_and_drops_what_it_does_not_know() {
     );
     let mut g = people();
     g.shape(Some("*a*"), None).expect("glob");
-    assert_eq!(g.text(true, None), "name age\nbo   9\nal   10\ncy   null\n");
+    assert_eq!(g.text(true, None), "name age\nbo   9\nal   10\ncy   \n");
     let mut none = people();
     none.shape(Some("nope"), None).expect("nothing known");
     assert_eq!(none.text(true, None), "\n\n\n\n");
@@ -187,7 +188,7 @@ fn h_picks_columns_by_name_alias_or_glob_and_drops_what_it_does_not_know() {
 fn s_sorts_by_names_or_aliases_numbers_as_numbers_and_refuses_an_unknown_key() {
     let mut t = people();
     t.shape(None, Some("a")).expect("s");
-    assert_eq!(t.text(false, None), "cy null x\nbo 9    x\nal 10   y\n");
+    assert_eq!(t.text(false, None), "cy    x\nbo 9  x\nal 10 y\n");
     let mut d = people();
     d.shape(Some("name"), Some("age:desc")).expect("desc");
     assert_eq!(d.text(false, None), "al\nbo\ncy\n");
@@ -410,7 +411,8 @@ fn a_size_reads_as_stock_draws_it_and_its_columns_only_when_asked() {
     t.fill("store.size", |row| Some(format!("{}!", row[2])));
     assert_eq!(t.text(true, None), "index ss\nlogs  logs!\n");
     t.fill("store.size", |_| None);
-    assert_eq!(t.text(false, None), "logs null\n");
+    assert_eq!(t.text(false, None), "logs \n");
+    assert_eq!(t.json(None), r#"[{"index":"logs","ss":null}]"#);
     let mut all = indices::table();
     all.shape(Some("*"), None).expect("shaped");
     assert!(indices::draws_size(&all), "a glob asks for every column");
@@ -452,5 +454,5 @@ fn the_shard_table_sorts_by_size_under_either_name_and_draws_a_started_primary()
         "index shard prirep state\nlogs  3     p      STARTED\n"
     );
     t.shape(Some("i,sh,p,st,sto"), None).expect("aliases");
-    assert_eq!(t.text(false, None), "logs 3 p STARTED null\n");
+    assert_eq!(t.text(false, None), "logs 3 p STARTED \n");
 }

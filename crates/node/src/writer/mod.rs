@@ -9,7 +9,7 @@
 mod apply_group;
 mod bounded;
 mod buckets;
-mod capacity;
+pub(crate) mod capacity;
 #[cfg(feature = "reader")]
 mod configure;
 mod dead_log_pass;
@@ -19,16 +19,17 @@ mod fanout;
 mod gate;
 mod get;
 mod growth;
-mod hand_back;
+pub(crate) mod hand_back;
 mod heads;
-mod hibernate;
+pub(crate) mod hibernate;
+pub(crate) mod hold;
 mod incarnation;
 mod janitor_pass;
 mod janitor_timer;
 mod lease;
 mod limit;
 mod logged;
-mod merging;
+pub(crate) mod merging;
 #[cfg(feature = "reader")]
 mod percolator_check;
 mod prepare;
@@ -38,13 +39,13 @@ pub use merging::{MergeConfig, SETTINGS as MERGE_SETTINGS};
 mod count_watch;
 mod newest_commit;
 mod open_logged;
-mod opener;
+pub(crate) mod opener;
 mod orphan_timer;
-mod packs;
+pub(crate) mod packs;
 mod pipeline;
 mod pipelined;
 mod predecessors;
-mod proactive;
+pub(crate) mod proactive;
 mod publish_age;
 mod publish_pass;
 mod publish_timer;
@@ -159,10 +160,8 @@ pub const MAX_NEWEST_BYTES: usize = 4 << 20;
 /// The shards this node writes, and the log their writes are staged in.
 pub struct WriterRole {
     committer: Arc<NodeLogCommitter>,
-    /// What limits the writes waiting on the log; none, and every write is
-    /// admitted.
+    /// What limits the writes waiting on the log; none admits every write.
     limiter: OnceLock<WriteLimiter>,
-    /// What the limiter's times count from.
     epoch: Instant,
     routes: Arc<dyn Routes>,
     names: Arc<ShardNames>,
@@ -181,8 +180,7 @@ pub struct WriterRole {
     count_watch: OnceLock<Arc<crate::ism_watch::CountWatch>>,
     /// Logs each staged commit in the node log, when on.
     logged: OnceLock<oss_writer::log_commit::LoggedCommits>,
-    /// How far a refresh is made visible before it returns; the code of a
-    /// [`RefreshVisibility`].
+    /// How far a refresh is made visible; the code of a [`RefreshVisibility`].
     visibility: AtomicU8,
     /// The node's resident k-NN models, when it serves model fields.
     models: OnceLock<Arc<dyn oss_doc::lucene::ModelLookup>>,
@@ -192,6 +190,7 @@ pub struct WriterRole {
     opening: opener::OpenLocks,
     /// The live node whose head holds a shard this node was asked to write.
     redirects: Mutex<Redirects>,
+    hold: hold::WriteHold,
     hibernation: hibernate::Hibernation,
     /// Shards handed back to the node placement names.
     hand_back: hand_back::HandBack,
@@ -246,6 +245,7 @@ impl WriterRole {
             opening: opener::OpenLocks::default(),
             // ALLOC: one entry a shard another node holds that this node was asked to write.
             redirects: Mutex::new(HashMap::new()),
+            hold: hold::WriteHold::default(),
             hibernation: hibernate::Hibernation::default(),
             hand_back: hand_back::HandBack::default(),
             splits: split::Forwards::default(),

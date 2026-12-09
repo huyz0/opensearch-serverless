@@ -29,10 +29,11 @@ pub(crate) use effort::reserved as effort_bytes;
 pub use effort::{SearchEffort, index_effort, needs_index_effort};
 mod model;
 pub mod models;
+mod native_params;
 mod nested;
 mod radial;
 pub(crate) use radial::radial;
-use radial::threshold;
+use radial::{mode_name, threshold};
 pub mod sample;
 pub mod stats;
 mod traversal;
@@ -214,27 +215,52 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
     let (field, nlist) = match cx.mapping.model_of(field_name) {
         Some(id) => {
             let (field, nlist) = model_field(id)?;
-            check_model_query(knn)?;
+            check_model_query(
+                knn,
+                scope.is_some() && cx.mapping.nested_parent(field_name).is_some(),
+            )?;
             (field, Some(nlist))
         }
         None => (field, None),
     };
     exact::check_storage(knn, field)?;
-    traversal::check_extended(knn, scope, cx, field.engine)?;
+    traversal::check_extended(knn, scope, cx, field)?;
     let dimension = field.dimension;
-    if usize::try_from(dimension).ok() != Some(knn.vector.len()) {
+    // A binary field's dimension counts bits; each component of its vectors is eight.
+    let width = if field.binary { 8 } else { 1 };
+    let given = knn.vector.len().saturating_mul(width);
+    if usize::try_from(dimension).ok() != Some(given) {
         // ALLOC: error path; one message.
         return Err(illegal(format!(
-            "Query vector has invalid dimension: {}. Dimension should be: {dimension}",
-            knn.vector.len()
+            "Query vector has invalid dimension: {given}. Dimension should be: {dimension}"
         )));
     }
     if field.byte {
-        byte::check_query(knn)?;
+        byte::check_query(knn, field.binary)?;
+    }
+    if field.binary && !matches!(knn.mode, Mode::TopK(_)) {
+        // ALLOC: error path; one message.
+        return Err(Failure::plain(
+            "unsupported_operation_exception",
+            format!(
+                "Radial search is not supported for this configuration: engine={}, \
+                 data_type=BINARY, method=hnsw, compression=1x",
+                field.engine.name()
+            ),
+        ));
+    }
+    if field.half_float && knn.vector.iter().any(|c| c.abs() > 65504.0) {
+        let message = "[data_type] field was set as [half_float] in index mapping. But, KNN \
+                       vector values are not within in the FP16 range [-65504, 65504]";
+        // ALLOC: error path; one message.
+        return Err(illegal(message.to_owned()));
     }
     if let Some(method) = &knn.method_parameters {
         match nlist {
-            Some(nlist) => check_model_method(method, nlist)?,
+            Some(nlist) => check_model_method(method, nlist, mode_name(&knn.mode))?,
+            None if field.engine == Engine::Extended => {
+                native_params::check(knn, method, field)?;
+            }
             None => check_method(knn, method, field.engine)?,
         }
     }
@@ -274,11 +300,7 @@ fn check_method(knn: &Knn, method: &MethodParameters, engine: Engine) -> Result<
             "several unknown [knn] method parameters are not supported by this node yet",
         ));
     };
-    let mode = match knn.mode {
-        Mode::TopK(_) => "k",
-        Mode::MinScore(_) => "min_score",
-        Mode::MaxDistance(_) => "max_distance",
-    };
+    let mode = mode_name(&knn.mode);
     // ALLOC: error path; one message.
     Err(illegal(format!(
         "Parameters not valid for [{}]:[hnsw]:[{mode}] combination: [Validation Failed: 1: \
@@ -401,7 +423,8 @@ fn run_with_index_effort(
         }
         let scope = results.scopes.get(&addr).map(String::as_str);
         let field = check(knn, cx, scope)?;
-        let candidates = effort::candidates(knn, k, field, index_effort);
+        let candidates =
+            native_params::beam(knn, field, effort::candidates(knn, k, field, index_effort));
         stats::record(knn.mode, knn.filter.is_some());
         let target = byte::target_of(knn, cx);
         // A nested field inside the `nested` query that parents it ranks the
@@ -431,13 +454,8 @@ fn run_with_index_effort(
                     None => None,
                 };
                 // A model field's `nprobes`; 0 lets each segment probe what it calibrated.
-                let nprobes = knn
-                    .method_parameters
-                    .as_ref()
-                    .and_then(|m| m.nprobes)
-                    .and_then(|n| usize::try_from(n).ok())
-                    .filter(|_| cx.mapping.model_of(&knn.field).is_some())
-                    .unwrap_or(0);
+                let nprobes =
+                    native_params::nprobes(knn, field, cx.mapping.model_of(&knn.field).is_some());
                 knn_top_hits_with(
                     segments,
                     &knn.field,

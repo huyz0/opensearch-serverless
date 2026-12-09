@@ -5,7 +5,25 @@ use crate::ast::{Agg, CmpOp, Having, Item, Lit};
 use crate::lexer::Kind;
 use crate::parser::Parser;
 
-const FUNCS: [&str; 5] = ["count", "sum", "avg", "min", "max"];
+const FUNCS: [&str; 11] = [
+    "count",
+    "sum",
+    "avg",
+    "min",
+    "max",
+    "var_samp",
+    "var_pop",
+    "variance",
+    "stddev_samp",
+    "stddev_pop",
+    "stddev",
+];
+
+/// PPL's names for a count of distinct values.
+const PPL_DISTINCT: [&str; 2] = ["dc", "distinct_count"];
+
+/// PPL's percentile functions: a field and the percent.
+pub(crate) const PPL_PERCENTILE: [&str; 2] = ["percentile", "percentile_approx"];
 
 impl Parser {
     /// An aggregate call at the cursor, or `None` when the word is not one.
@@ -16,25 +34,55 @@ impl Parser {
         let func = w.to_ascii_lowercase();
         let call =
             self.tokens.get(self.at.saturating_add(1)).map(|t| &t.kind) == Some(&Kind::Sym("("));
-        if !call || !FUNCS.contains(&func.as_str()) {
+        let ppl_distinct = self.ppl && PPL_DISTINCT.contains(&func.as_str());
+        let percentile = self.ppl && PPL_PERCENTILE.contains(&func.as_str());
+        if !call || !(FUNCS.contains(&func.as_str()) || ppl_distinct || percentile) {
             return Ok(None);
         }
         self.bump();
         self.bump();
+        let mut distinct = ppl_distinct;
         let field = if self.eat_sym("*") {
             if func != "count" {
                 return self.fail();
             }
             None
-        } else if self.is_word("distinct") {
-            return Err(Error::unsupported(
-                "COUNT(DISTINCT ...) is not supported yet",
-            ));
+        } else if func == "count" && self.eat_word("distinct") {
+            if self.is_sym("*") {
+                return Err(Error::unsupported("COUNT(DISTINCT *) is not supported"));
+            }
+            distinct = true;
+            Some(self.field(alias)?)
         } else {
             Some(self.field(alias)?)
         };
+        let arg = if percentile {
+            self.expect_sym(",")?;
+            Some(self.percent()?)
+        } else {
+            None
+        };
         self.expect_sym(")")?;
-        Ok(Some(Agg { func, field }))
+        Ok(Some(Agg {
+            func,
+            field,
+            distinct,
+            arg,
+        }))
+    }
+
+    /// The percent of a percentile call, as written: a number from 0 to 100.
+    fn percent(&mut self) -> Result<String, Error> {
+        let (text, value) = match self.peek().cloned() {
+            Some(Kind::Int(n)) => (n.to_string(), n as f64),
+            Some(Kind::Float(f)) => (f.to_string(), f),
+            _ => return self.fail(),
+        };
+        self.bump();
+        if !(0.0..=100.0).contains(&value) {
+            return Err(Error::semantic("a percent is a number from 0 to 100"));
+        }
+        Ok(text)
     }
 
     /// The select item for an aggregate, with its alias.

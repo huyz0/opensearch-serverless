@@ -1,0 +1,38 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "response": {
+    "schema": [
+      {
+        "name": "var_samp(age)",
+        "type": "double"
+      },
+      {
+        "name": "var_pop(age)",
+        "type": "double"
+      },
+      {
+        "name": "stddev_samp(age)",
+        "type": "double"
+      },
+      {
+        "name": "stddev_pop(age)",
+        "type": "double"
+      }
+    ],
+    "datarows": [
+      [
+        94.70000000000005,
+        75.76000000000003,
+        9.731392500562293,
+        8.70402205879558
+      ]
+    ],
+    "total": 1,
+    "size": 1,
+    "status": 200
+  }
+}

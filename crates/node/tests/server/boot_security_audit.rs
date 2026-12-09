@@ -154,10 +154,9 @@ fn audit_config_is_readable_by_administrators_only() {
     );
     let other = send(&n, "u:Zz9!longEnough", "GET", &format!("{API}/audit"), None);
     assert_eq!(other.0, 403, "{other:?}");
+    // Writing the audit configuration is allowed on a node that stores it
+    // (docs/specs/security-parity AC-40); only administrators may.
     for (method, path) in [("PUT", "/audit/config"), ("PATCH", "/audit")] {
-        let r = send(&n, ADMIN, method, &format!("{API}{path}"), Some("{}"));
-        assert_eq!(r.0, 403, "{method} {path}: {r:?}");
-        assert!(r.1.contains("Access denied"), "{r:?}");
         let other = send(
             &n,
             "u:Zz9!longEnough",

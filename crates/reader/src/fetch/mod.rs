@@ -6,6 +6,7 @@ mod docvalue_format;
 pub mod explain;
 pub mod highlight;
 pub mod highlight_parse;
+pub mod highlight_query;
 pub mod hit_meta;
 pub mod nested_source;
 pub mod script_fields;

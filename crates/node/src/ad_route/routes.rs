@@ -50,13 +50,17 @@ type Handler = fn(&AdService, &mut Request<'_>, &mut Response<'_>) -> Result<(),
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<AdService>) -> Result<Router, RouteError> {
     router.mount_for("anomaly_detection", |mut router| {
-        let table: [(Method, &'static str, Handler); 22] = [
+        let table: [(Method, &'static str, Handler); 26] = [
             (Method::Post, "/detectors", AdService::create),
             (Method::Put, "/detectors/{id}", AdService::replace),
             (Method::Get, "/detectors/{id}", AdService::get),
             (Method::Delete, "/detectors/{id}", AdService::delete),
             (Method::Get, "/detectors/_search", AdService::search),
             (Method::Post, "/detectors/_search", AdService::search),
+            (Method::Get, "/stats", AdService::stats),
+            (Method::Get, "/stats/{stat}", AdService::stats),
+            (Method::Get, "/{node}/stats", AdService::stats),
+            (Method::Get, "/{node}/stats/{stat}", AdService::stats),
             (Method::Get, "/detectors/_count", AdService::count),
             (Method::Post, "/detectors/_count", AdService::count),
             (Method::Post, "/detectors/_validate", AdService::validate),

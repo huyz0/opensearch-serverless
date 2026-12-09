@@ -28,3 +28,21 @@ src/ppl_grok.rs	port	ppl/ppl GrokExpression grok patterns	grok pieces rewritten 
 src/ppl_describe.rs	port	ppl/ppl DescribeIndexCommand	the index columns with PPL type names
 src/join.rs	port	ppl/ppl join and lookup (hash join)	two searches and an in-memory hash join over one page a side
 src/ppl_join.rs	port	ppl/ppl OpenSearchPPLParser.g4 join, lookup	the join and lookup commands
+tests/sql_join.rs	new		SQL JOIN planning and refusals
+tests/sql_window.rs	new		SQL window functions
+src/parser_window.rs	new		SQL window function parsing
+src/parser_join.rs	new		a SQL JOIN parsed to the PPL join plan
+tests/sql_multi.rs	new		SQL FROM with several tables: order, alias refusal, bound
+tests/sql_params.rs	new		SQL request parameters bound to ? placeholders
+src/bound.rs	new		the typed values a SQL request binds to its ? placeholders (docs/specs/sql-parameters)
+src/plan_filter.rs	new		the request filter ANDed to a statement that reads rows (docs/specs/sql-filter)
+tests/sql_filter.rs	new		SQL request filter on a planned statement
+tests/ppl_reverse.rs	new		PPL reverse and table
+src/ppl_order.rs	new		the PPL sort, reverse and head commands
+tests/ppl_span.rs	new		PPL stats by span
+src/span.rs	new		the span of a number in a PPL by clause
+tests/expr_round.rs	new		round in the select list
+tests/ppl_percentile.rs	new		PPL percentile
+tests/support/eval_stats.rs	new		the statistics a test aggregation answers
+src/ppl_bin.rs	new		PPL bin
+tests/ppl_bin.rs	new		PPL bin

@@ -28,17 +28,26 @@
         "cy"
       ],
       [
+        "bob"
+      ],
+      [
         "dee"
+      ],
+      [
+        "bob"
       ],
       [
         "eve"
       ],
       [
+        "cy"
+      ],
+      [
         "Al's \"quoted\", name"
       ]
     ],
-    "total": 8,
-    "size": 8,
+    "total": 11,
+    "size": 11,
     "status": 200
   }
 }

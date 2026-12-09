@@ -10,6 +10,7 @@ fn parsed(body: &str) -> Vec<TermSpec> {
         .expect("parses")
         .suggest
         .expect("given")
+        .terms
 }
 
 fn reason(body: &str) -> String {
@@ -200,7 +201,6 @@ fn nulls_read_as_stock_reads_them() {
 #[test]
 fn other_suggesters_are_refused_as_not_served() {
     for body in [
-        r#"{"suggest":{"a":{"text":"x","phrase":{"field":"f"}}}}"#,
         r#"{"suggest":{"a":{"prefix":"x","completion":{"field":"f"}}}}"#,
         r#"{"suggest":{"a":{"text":"x","completion":{"field":"f"}}}}"#,
     ] {

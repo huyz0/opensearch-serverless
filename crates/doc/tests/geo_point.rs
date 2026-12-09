@@ -22,11 +22,13 @@ const VERSION: LuceneVersion = LuceneVersion {
 };
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: None,
     knn_models: false,
     nested: false,
     geo: true,
     percolator: false,
+    wildcard: false,
 };
 
 const MAPPING: &str = r#"{"properties":{"loc":{"type":"geo_point"},"lax":{"type":"geo_point","ignore_malformed":true}}}"#;

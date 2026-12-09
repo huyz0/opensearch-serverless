@@ -47,11 +47,17 @@ impl GeoLookup for NoGeo {
 pub const PROCESSORS: &[&str] = &[
     "append",
     "convert",
+    "date",
+    "fail",
+    "grok",
     "ip2geo",
+    "join",
+    "json",
     "lowercase",
     "remove",
     "rename",
     "set",
+    "split",
     "trim",
     "uppercase",
 ];
@@ -70,6 +76,10 @@ pub struct Pipeline {
 }
 
 mod compile;
+mod date;
+mod grok;
+mod grok_expand;
+mod more;
 mod run;
 pub(crate) mod script;
 
@@ -115,6 +125,9 @@ pub(super) enum Step {
         to: Type,
     },
     Script(script::Script),
+    More(more::More),
+    Date(date::Date),
+    Grok(grok::Grok),
     Ip2Geo {
         field: String,
         target: String,

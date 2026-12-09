@@ -19,6 +19,13 @@ use super::prepare::standby::{Standby, restore_standby};
 use oss_mem::MemoryBudget;
 
 mod adopt;
+mod context_aware;
+pub(crate) mod grouping_script;
+
+/// Whether a descriptor's settings turn context-aware segments on.
+pub(crate) fn context_aware_enabled(settings: &[u8]) -> bool {
+    context_aware::of(settings).is_some()
+}
 mod contract;
 mod locks;
 mod restore;
@@ -312,6 +319,15 @@ impl HeadOpener {
             self.mappings.get(record.mapping.as_deref())
         }
         .map_err(|e| e.failed_to_parse().to_string())?;
+        // The interner shares a mapping by its text; an index with its own mapping limits
+        // gets a copy that keeps them.
+        let limits = oss_writer::mapping::Limits::of_settings(record.settings);
+        let mapping = if mapping.limits() == limits {
+            mapping
+        } else {
+            // ALLOC: one mapping copy a shard opened on an index that sets its own limits.
+            Arc::new(mapping.as_ref().clone().with_limits(limits))
+        };
         let age = publish_age_of(record.settings);
         let tenancy = super::tenancy::tenancy_of(record.settings);
         if !tenancy.is_empty() {
@@ -327,6 +343,7 @@ impl HeadOpener {
             unmapped_as_text,
             format: super::stored_codec::of(record.settings),
             gc_deletes: super::delete_retention::of(record.settings),
+            context_aware: context_aware::of(record.settings),
         };
         let adopting = self
             .takeover

@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use lucene_codecs::field_infos::FieldInfo;
 use lucene_codecs::per_field_knn_vectors::KnnVectorsFormat;
+use lucene_codecs::substring::DEFAULT_BLOCK_SHIFT;
 use lucene_index::index_writer::{Error as EngineError, IndexWriter};
 use lucene_ivf::SharedModel;
 
-use super::fields::{NativeVectorFormat, VectorSpec};
+use super::fields::{NativeVectorFormat, Shape, VectorSpec};
 use crate::mapping::MappingError;
 
 /// Where a field's number comes from: the engine's field numbers, which
@@ -49,11 +50,17 @@ pub trait FieldNumbers {
 
 impl FieldNumbers for IndexWriter<'_> {
     fn number(&mut self, info: FieldInfo) -> Result<i32, String> {
-        self.register_field(info).map_err(|e| match e {
+        // A `wildcard` field's attribute routes its values to the trigram format.
+        let format = lucene_engine::writer_blob::substring_format(&info);
+        let number = self.register_field(info.clone()).map_err(|e| match e {
             EngineError::Explicit(message) => message,
             // ALLOC: error path; one message.
             other => other.to_string(),
-        })
+        })?;
+        if let Some(format) = format {
+            self.set_doc_values_format_for_field(&info.name, format);
+        }
+        Ok(number)
     }
 
     fn vector_graph(&mut self, name: &str, m: i32, beam_width: i32) {
@@ -89,9 +96,15 @@ pub(super) fn configure_vector(
     spec: VectorSpec,
 ) -> Result<(), MappingError> {
     let format = match spec.native {
-        Some(NativeVectorFormat::Ivf) => KnnVectorsFormat::ivf(128, 0),
+        Some(NativeVectorFormat::Ivf) => KnnVectorsFormat::ivf_quantized(128, 0, spec.quantizer),
+        Some(NativeVectorFormat::HalfFloat) => {
+            KnnVectorsFormat::hnsw_half_float(spec.m, spec.beam_width)
+        }
+        Some(NativeVectorFormat::Hamming) => {
+            KnnVectorsFormat::hnsw_hamming(spec.m, spec.beam_width)
+        }
         Some(NativeVectorFormat::DiskHnsw) => {
-            KnnVectorsFormat::hnsw_disk(0, spec.m, spec.beam_width)
+            KnnVectorsFormat::hnsw_disk(spec.quantizer, spec.m, spec.beam_width)
         }
         None => {
             numbers.vector_graph(name, spec.m, spec.beam_width);
@@ -102,4 +115,55 @@ pub(super) fn configure_vector(
     let format = format.map_err(|e| MappingError::illegal_state(&e.to_string()))?;
     numbers.vector_format(name, format);
     Ok(())
+}
+
+/// Disk HNSW code quantizers (the IVF wire numbers): one, four or seven bits.
+const DISK_HNSW_BBQ: u8 = 0;
+const DISK_HNSW_NIBBLE: u8 = 2;
+const DISK_HNSW_INT7: u8 = 3;
+
+/// The code quantizer an extended method's mapping names, as the format's wire
+/// number (`IVF_QUANTIZERS`): for `ivf` `bbq` (0, the default), `osq4`,
+/// `erq2`, `erq3`, `erq4` or `auto`; for `disk_hnsw` `nibble` (the default),
+/// `bbq` or `int7`.
+pub(super) fn method_quantizer(leaf: &crate::mapping::Leaf) -> u8 {
+    use crate::mapping::Value;
+    let Some(Value::Method(method)) = leaf.get("method") else {
+        return DISK_HNSW_NIBBLE;
+    };
+    let named = method
+        .params
+        .as_ref()
+        .and_then(|p| p.iter().find(|(k, _)| k == "quantizer"))
+        .and_then(|(_, v)| match v {
+            crate::mapping::json::Json::Str(q) => Some(q.as_str()),
+            _ => None,
+        });
+    if method.name == "ivf" {
+        return match named {
+            Some("osq4") => 2,
+            Some("erq2") => 4,
+            Some("erq3") => 5,
+            Some("erq4") => 6,
+            Some("auto") => 12,
+            _ => 0,
+        };
+    }
+    match named {
+        Some("bbq") => DISK_HNSW_BBQ,
+        Some("int7") => DISK_HNSW_INT7,
+        _ => DISK_HNSW_NIBBLE,
+    }
+}
+
+/// The shape of a `wildcard` field: blocks of lucene-rust's default size.
+pub(super) const WILDCARD_SHAPE: Shape = Shape::Wildcard {
+    shift: DEFAULT_BLOCK_SHIFT,
+};
+
+/// `info` with the attribute a writer reopened on the index reads to route the
+/// field's merges to the trigram format ([`lucene_engine::writer_blob::SUBSTRING_ATTRIBUTE`]).
+pub(super) fn wildcard_attribute(info: FieldInfo, shift: u8) -> FieldInfo {
+    let attribute = lucene_engine::writer_blob::SUBSTRING_ATTRIBUTE;
+    info.with_attributes(vec![(attribute.to_owned(), shift.to_string())])
 }

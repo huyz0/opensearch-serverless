@@ -9,7 +9,7 @@ R14.6's stored-script gap: every Painless site refuses `script: {"id": ..}`. Dec
 - `oss-reader`: a resolver trait (`stored_scripts`) the node installs, as `ltr::models` is; the Painless script parser (`function_score_script::object_with`, which `script_score`, `script_fields`, `sort._script`, the `script` query and `scripted_metric` use) resolves an `id` to the stored script's source and takes its `params` from the object. With no resolver installed the `id` stays refused as before.
 - `oss-node`: the resolver over the stored-script set with the cache of the ADR; the update body parser (`_update`, `_update_by_query`, `_reindex`, bulk update) resolves an `id` through it.
 - Stored scripts of another language than `painless` (`mustache`, `expression` where the site serves only Painless) are 400 naming the language. A missing id is 404 `resource_not_found_exception` ("unable to find script [x]"); a script object with `id` and `source`, or `id` and `lang`, is 400.
-- `OSS_SCRIPT_CACHE_TTL` seconds (default 10).
+- `serverless.scripting.cache_ttl_seconds` seconds (default 10).
 
 ## Acceptance criteria
 
@@ -21,7 +21,7 @@ R14.6's stored-script gap: every Painless site refuses `script: {"id": ..}`. Dec
 - AC-6: a script set past the cache bound is refused 429, not held; an unreadable store is 500.
 - AC-7: a search over several shards resolves each id once, so every shard runs one version; concurrent resolves past the TTL make one refresh.
 - AC-8: a `PUT` or `DELETE` is seen by the node that took it at its next resolve, even when a refresh was in flight; another node sees it within the TTL.
-- AC-9: `OSS_SCRIPT_CACHE_TTL` outside 1 to 3,600 stops the node at boot; `docs/compatibility.md` records the stored-script behaviour including the 404 until the TTL ends on another node.
+- AC-9: `serverless.scripting.cache_ttl_seconds` outside 1 to 3,600 stops the node at boot; `docs/compatibility.md` records the stored-script behaviour including the 404 until the TTL ends on another node.
 
 ## Test plan
 

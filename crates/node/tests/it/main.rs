@@ -38,6 +38,7 @@ mod multi_terms_reserve;
 mod never_written;
 mod open_prefetch;
 mod open_prefetch_layout;
+mod phrase_suggest;
 mod plugin_builtin;
 mod plugin_conformance;
 mod plugin_events;
@@ -52,6 +53,7 @@ mod plugin_topics;
 mod plugin_wasm;
 #[cfg(feature = "coordinator")]
 mod prune;
+mod prune_geo;
 mod prune_kept;
 mod query_string_dashboards;
 mod rank_eval;
@@ -87,6 +89,7 @@ mod search_template_stored;
 mod search_terms_lookup;
 mod search_url_params;
 mod search_wrapper_terms_set;
+mod segment_slices_setting;
 mod shard_mode_fanout;
 mod shards;
 #[cfg(feature = "writer")]
@@ -96,3 +99,4 @@ mod sql_where;
 mod term_suggest;
 mod uri_query;
 mod validate_query;
+mod wildcard_budget;

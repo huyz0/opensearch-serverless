@@ -7,8 +7,8 @@
 //! addresses, version, roles and zone attribute, and the asking node's HTTP
 //! publish address, which a sniffing client connects to. The leases are the
 //! membership's last refresh, so an answer makes no store request. The
-//! sections a node does not measure (`os`, `jvm`, `thread_pool` and the
-//! rest) are left out rather than invented.
+//! sections `_nodes` info does not measure (`os`, `jvm`, `thread_pool` and
+//! the rest) are left out rather than invented; `_nodes/stats` draws them.
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -23,12 +23,19 @@ use crate::info_route::STOCK_VERSION;
 use crate::route_util::{flag, refuse, send_table};
 
 pub(crate) mod roles;
-use roles::{abbreviations, shown_roles};
+use roles::shown_roles;
 
+#[path = "nodes_cat.rs"]
+mod cat_table;
 pub(crate) mod dangling;
+mod gate;
 mod path;
 #[path = "nodes_stats.rs"]
 mod stats;
+
+#[cfg(feature = "reader")]
+pub(crate) use gate::gate_counts;
+pub use gate::{GateCounts, SlotsReport};
 use path::split;
 
 fn membership_unavailable() -> RestError {
@@ -77,39 +84,6 @@ const CAT_PARAMS: &[&str] = &[
     "cluster_manager_timeout",
 ];
 
-/// `_cat/nodes`'s columns, stock's default set.
-const CAT_COLUMNS: [&str; 11] = [
-    "ip",
-    "heap.percent",
-    "ram.percent",
-    "cpu",
-    "load_1m",
-    "load_5m",
-    "load_15m",
-    "node.role",
-    "node.roles",
-    "cluster_manager",
-    "name",
-];
-
-/// Stock's other names for the cat nodes columns (`RestNodesAction`).
-const CAT_ALIASES: &[(&str, &str)] = &[
-    ("i", "ip"),
-    ("hp", "heap.percent"),
-    ("heapPercent", "heap.percent"),
-    ("rp", "ram.percent"),
-    ("ramPercent", "ram.percent"),
-    ("l", "load_1m"),
-    ("r", "node.role"),
-    ("role", "node.role"),
-    ("nodeRole", "node.role"),
-    ("rs", "node.roles"),
-    ("cm", "cluster_manager"),
-    ("m", "cluster_manager"),
-    ("master", "cluster_manager"),
-    ("n", "name"),
-];
-
 /// `_cat/cluster_manager`'s columns (`RestClusterManagerAction`).
 const MANAGER_COLUMNS: [&str; 4] = ["id", "host", "ip", "node"];
 
@@ -125,6 +99,12 @@ pub struct NodesService {
     /// Reads this process's and host's figures, and when the node started.
     sampler: crate::proc_stats::Sampler,
     started: std::time::Instant,
+    /// The page cache the node's searches read through, whose counters
+    /// `GET /_nodes/stats` reports under `page_cache`.
+    page_cache: Option<Arc<lucene_store::page_cache::PageCache>>,
+    /// What the search gate has done, for `thread_pool.search`; none until
+    /// a gate is installed.
+    search_slots: Option<SlotsReport>,
 }
 
 impl NodesService {
@@ -143,7 +123,23 @@ impl NodesService {
             http,
             sampler: crate::proc_stats::Sampler::default(),
             started: std::time::Instant::now(),
+            page_cache: None,
+            search_slots: None,
         }
+    }
+
+    /// Reports `cache`'s counters in the node's stats.
+    #[must_use]
+    pub fn with_page_cache(mut self, cache: Arc<lucene_store::page_cache::PageCache>) -> Self {
+        self.page_cache = Some(cache);
+        self
+    }
+
+    /// Draws `thread_pool.search` from what `slots` reports.
+    #[must_use]
+    pub fn with_search_slots(mut self, slots: SlotsReport) -> Self {
+        self.search_slots = Some(slots);
+        self
     }
 
     fn info(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
@@ -264,31 +260,6 @@ impl NodesService {
         }
         out.push(b'}');
         Ok(())
-    }
-
-    fn cat(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let format = req.param("format");
-        let verbose = flag(req, "v", false);
-        let mut table = Table::new(CAT_COLUMNS).with_aliases(CAT_ALIASES);
-        for lease in self.members()?.iter() {
-            table.row_opt([
-                Some(host_of(&lease.address).to_owned()),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(abbreviations(&shown_roles(lease))),
-                Some(shown_roles(lease).join(",")),
-                Some("-".to_owned()),
-                Some(lease.display_name().to_owned()),
-            ]);
-        }
-        table
-            .shape(req.param("h").as_deref(), req.param("s").as_deref())
-            .map_err(RestError::illegal_argument)?;
-        send_table(resp, &table.answer(format.as_deref(), verbose, None))
     }
 
     /// `_cat/cluster_manager`: no node is elected, as `_cat/nodes` and
@@ -430,6 +401,7 @@ pub fn routes(router: Router, service: Arc<NodesService>) -> Result<Router, Rout
 
 #[cfg(test)]
 mod tests {
+    use super::roles::abbreviations;
     use super::*;
 
     #[test]

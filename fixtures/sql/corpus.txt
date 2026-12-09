@@ -72,6 +72,17 @@ scalar-where|sql|select name from compat-sql where abs(balance) > 10
 where-in-expression|sql|select name from compat-sql where length(name) = 3
 join|sql|select a.name from compat-sql a join compat-sql-b b on a.name = b.name
 left-join|sql|select a.name, b.n from compat-sql a left join compat-sql-b b on a.name = b.name
+join-where-left|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name where a.age > 30
+join-where-right|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name where b.n > 10
+join-where-both|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name where a.age > 30 and b.n > 10
+join-order|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name order by a.name desc
+join-order-right|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name order by b.n desc
+left-join-where-right|sql|select a.name, b.n from compat-sql a left join compat-sql-b b on a.name = b.name where b.n > 10
+left-join-where-left|sql|select a.name, b.n from compat-sql a left join compat-sql-b b on a.name = b.name where a.age > 30
+join-order-two|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name order by a.name asc, b.n desc
+join-order-limit|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name order by b.n desc limit 2
+join-where-or|sql|select a.name, b.n from compat-sql a join compat-sql-b b on a.name = b.name where a.age > 30 or b.n > 10
+join-order-unselected|sql|select a.name from compat-sql a join compat-sql-b b on a.name = b.name order by b.n desc
 subquery|sql|select name from compat-sql where age in (select n from compat-sql-b)
 subquery-from|sql|select x.name from (select name from compat-sql) x
 union|sql|select name from compat-sql union select name from compat-sql-b
@@ -142,3 +153,84 @@ ppl-streamstats-window|ppl|source=compat-sql | streamstats window=2 avg(age) as 
 ppl-eventstats-by|ppl|source=compat-sql | eventstats count() as c, max(age) as m by city | fields name, city, c, m
 ppl-eventstats-head-before|ppl|source=compat-sql | head 2 | eventstats sum(age) as t | fields name, t
 ppl-eventstats-head-after|ppl|source=compat-sql | eventstats sum(age) as t | head 2 | fields name, t
+window-row-number|sql|select name, row_number() over (order by age) from compat-sql
+window-dense-rank|sql|select name, dense_rank() over (order by age desc) from compat-sql
+window-partition|sql|select name, city, rank() over (partition by city order by age) from compat-sql
+window-sum|sql|select name, sum(age) over (partition by city) from compat-sql
+window-running|sql|select name, sum(age) over (order by age) from compat-sql
+window-avg|sql|select name, avg(age) over () from compat-sql
+window-count|sql|select name, count(*) over (partition by city) from compat-sql
+window-lag|sql|select name, lag(age) over (order by age) from compat-sql
+window-alias|sql|select name, rank() over (order by age) as r from compat-sql
+window-where|sql|select name, rank() over (order by age) from compat-sql where age > 25
+window-ntile|sql|select name, ntile(2) over (order by age) from compat-sql
+window-min|sql|select name, min(age) over (partition by city) from compat-sql
+agg-distinct|sql|select count(distinct city) from compat-sql
+agg-distinct-group|sql|select city, count(distinct age) from compat-sql group by city
+agg-distinct-empty|sql|select count(distinct city) from compat-sql where age = 999
+agg-distinct-two|sql|select count(distinct age), count(distinct score) from compat-sql
+agg-var|sql|select var_samp(age), var_pop(age), stddev_samp(age), stddev_pop(age) from compat-sql
+agg-var-group|sql|select city, stddev_samp(age), var_pop(age) from compat-sql group by city
+agg-var-names|sql|select variance(age), stddev(age) from compat-sql
+agg-var-one|sql|select var_samp(age), var_pop(age) from compat-sql where age = 30
+ppl-dc|ppl|source=compat-sql | stats dc(city)
+ppl-dc-by|ppl|source=compat-sql | stats dc(age) by city
+ppl-distinct-count-text|ppl|source=compat-sql | stats distinct_count(bio)
+ppl-stddev-by|ppl|source=compat-sql | stats stddev_pop(age) as sd, var_samp(age) by city
+ppl-reverse-plain|ppl|source=compat-sql | fields name, age | reverse
+ppl-reverse-sort|ppl|source=compat-sql | sort age | fields name, age | reverse
+ppl-reverse-sort-desc|ppl|source=compat-sql | sort - age | fields name, age | reverse | head 3
+ppl-reverse-sort-two|ppl|source=compat-sql | sort age, - name | fields name, age | reverse
+ppl-reverse-twice|ppl|source=compat-sql | sort age | fields name, age | reverse | reverse
+ppl-reverse-where|ppl|source=compat-sql | where age > 26 | fields name, age | reverse
+ppl-reverse-stats|ppl|source=compat-sql | stats count() by city | reverse
+ppl-reverse-after-head|ppl|source=compat-sql | sort age | head 2 | fields name | reverse
+ppl-table|ppl|source=compat-sql | table name, age | head 2
+ppl-stats-where-alias|ppl|source=compat-sql | stats avg(age) as a by city | where a > 30
+ppl-stats-where-count|ppl|source=compat-sql | stats count() as c by city | where c > 1
+ppl-stats-where-call|ppl|source=compat-sql | stats count() by city | where `count()` > 1
+ppl-stats-where-and|ppl|source=compat-sql | stats avg(age) as a, count() as c by city | where a > 20 and c > 1
+ppl-stats-where-group|ppl|source=compat-sql | stats count() as c by city | where city = 'x'
+ppl-stats-where-sort|ppl|source=compat-sql | stats count() as c by city | where c > 1 | sort c
+ppl-span-int|ppl|source=compat-sql | stats count() by span(age, 10)
+ppl-span-two|ppl|source=compat-sql | stats avg(balance) by span(age, 10), city
+ppl-span-sort|ppl|source=compat-sql | stats count() as c by span(age, 10) | sort c
+ppl-span-alias|ppl|source=compat-sql | stats count() as c by span(age, 10) as b
+ppl-span-date|ppl|source=compat-sql | stats count() by span(joined, 1y)
+ppl-span-text|ppl|source=compat-sql | stats count() by span(city, 10)
+ppl-span-zero|ppl|source=compat-sql | stats count() by span(age, 0)
+ppl-span-float|ppl|source=compat-sql | stats count() by span(age, 2.5)
+ppl-round-int|ppl|source=compat-sql | eval r = round(age) | fields name, r
+ppl-round-double|ppl|source=compat-sql | eval r = round(balance) | fields name, r
+ppl-round-digits|ppl|source=compat-sql | eval r = round(balance, 1) | fields name, r
+ppl-round-negative|ppl|source=compat-sql | eval r = round(balance, -1) | fields name, r
+ppl-round-int-negative|ppl|source=compat-sql | eval r = round(age, -1) | fields name, r
+ppl-round-int-digits|ppl|source=compat-sql | eval r = round(age, 1) | fields name, r
+sql-round|sql|SELECT name, round(balance, 1) AS r FROM compat-sql
+ppl-regex|ppl|source=compat-sql | regex name='^a.*' | fields name
+ppl-regex-not|ppl|source=compat-sql | regex name!='^a.*' | fields name
+ppl-where-like|ppl|source=compat-sql | where like(name, 'a%') | fields name
+ppl-where-isnull|ppl|source=compat-sql | where isnull(age) | fields name
+ppl-eval-where|ppl|source=compat-sql | eval x = age + 1 | where x > 30 | fields name, x
+ppl-bin|ppl|source=compat-sql | bin age span=10 | fields name, age
+ppl-pct-two|ppl|source=compat-sql | stats percentile(age, 50), percentile(age, 90)
+ppl-pct-double|ppl|source=compat-sql | stats percentile(balance, 25) as p
+ppl-pct-by|ppl|source=compat-sql | stats percentile_approx(age, 50) by city
+ppl-pct-fraction|ppl|source=compat-sql | stats percentile(age, 50.5)
+ppl-pct-edges|ppl|source=compat-sql | stats percentile(age, 0), percentile(age, 100)
+ppl-pct-over|ppl|source=compat-sql | stats percentile(age, 150)
+ppl-pct-text|ppl|source=compat-sql | stats percentile(city, 50)
+ppl-span-month|ppl|source=compat-sql | stats count() by span(joined, 1M)
+ppl-span-days|ppl|source=compat-sql | stats count() by span(joined, 7d)
+ppl-span-hours|ppl|source=compat-sql | stats count() by span(joined, 12h)
+ppl-span-day|ppl|source=compat-sql | stats count() as c by span(joined, 1d) | sort c
+ppl-span-year-city|ppl|source=compat-sql | stats count() by span(joined, 1y), city
+ppl-bin-alias|ppl|source=compat-sql | bin age span=10 as b | fields name, b
+ppl-bin-five|ppl|source=compat-sql | bin age span=5 | fields age
+ppl-bin-double|ppl|source=compat-sql | bin balance span=10 | fields balance
+ppl-bin-long|ppl|source=compat-sql | bin score span=10 | fields score
+ppl-bin-stats|ppl|source=compat-sql | bin age span=10 | stats count() by age
+ppl-bin-text|ppl|source=compat-sql | bin name span=10 | fields name
+ppl-bin-date|ppl|source=compat-sql | bin joined span=10 | fields joined
+ppl-bin-bins|ppl|source=compat-sql | bin age bins=3 | fields name, age
+ppl-bin-dec|ppl|source=compat-sql | bin score span=2.5 | fields score

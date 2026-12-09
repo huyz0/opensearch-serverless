@@ -11,11 +11,15 @@ use oss_coordinator::route::resolve::Refusal;
 use oss_ext::pin::{Pin, ResolvedLimits, parse_pins, render};
 use oss_format::IndexRecord;
 use oss_meta::{DescriptorStore, MetaError, PitClock, Target, new_id};
-use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{
+    Exception, Identity, JSON, Method, Request, Response, RestError, RouteError, Router,
+};
 use oss_writer::bucket::policy;
 
 mod aliases;
+mod auto;
 mod backing;
+mod caller;
 mod created;
 mod ensure;
 mod get;
@@ -24,7 +28,9 @@ mod mapping_field;
 mod model_refs;
 mod options;
 mod shard_mode;
+mod tenant;
 
+pub use crate::doc_route::scratch::{Caller, Detached, Scratch};
 use shard_mode::{is_create_key, shard_mode};
 
 use crate::index_templates::TemplateSets;
@@ -77,6 +83,8 @@ pub struct IndexService {
     templates: Option<Arc<TemplateSets>>,
     knn: Arc<std::sync::atomic::AtomicBool>,
     nested: Arc<std::sync::atomic::AtomicBool>,
+    knn_faiss_hnsw: Arc<std::sync::atomic::AtomicBool>,
+    wildcard: Arc<std::sync::atomic::AtomicBool>,
     geo: bool,
     pins: Option<Arc<dyn PinPolicy>>,
     pipelines: bool,
@@ -100,6 +108,8 @@ impl IndexService {
             templates: None,
             knn: Arc::default(),
             nested: Arc::default(),
+            knn_faiss_hnsw: Arc::new(true.into()),
+            wildcard: Arc::default(),
             geo: false,
             pins: None,
             pipelines: false,
@@ -130,7 +140,7 @@ impl IndexService {
     /// policy or the user may not pin, and each module read and probed.
     fn pinned(
         &self,
-        req: &Request<'_>,
+        identity: Option<&Identity>,
         settings: &[(String, Option<String>)],
     ) -> Result<Vec<(Pin, ResolvedLimits)>, RestError> {
         // ALLOC: the pin keys of one create, bounded by the body.
@@ -153,7 +163,7 @@ impl IndexService {
                 "pinned analyzers are not enabled on this node",
             ));
         };
-        if !policy.authorised(req.identity()) {
+        if !policy.authorised(identity) {
             return Err(refuse(
                 403,
                 "security_exception",
@@ -234,55 +244,11 @@ impl IndexService {
         resp.send(200, JSON, create_ack(&index).as_bytes())
     }
 
-    /// Creates `index` as the request `asked` says: the pins split off, the
-    /// templates layered, the settings read. The uuid and the shard count.
-    pub(crate) fn create_asked(
-        &self,
-        req: &mut Request<'_>,
-        index: &str,
-        mut asked: oss_coordinator::indices::create::CreateRequest,
-    ) -> Result<(String, u32), RestError> {
-        // A setting the node does not read is refused before any request.
-        // ALLOC: the non-pin settings of one create, bounded by the body.
-        let own: Vec<_> = asked
-            .settings
-            .iter()
-            .filter(|(k, _)| !is_pin_key(k))
-            .cloned()
-            .collect();
-        crate::create_settings::refuse_others(&own, is_create_key)?;
-        let pins = self.pinned(req, &asked.settings)?;
-        asked.settings = own;
-        let aliases = aliases::plan(&mut asked)?;
-        let asked = match &self.templates {
-            Some(templates) => {
-                let (mut marker, mut doc, held) = self.template_scratch(req)?;
-                let applied = templates
-                    .apply(index, asked, &mut marker, &mut doc)
-                    .map_err(refusal);
-                drop((marker, doc));
-                req.body().release(held);
-                let asked = applied?;
-                crate::create_settings::refuse_others(&asked.settings, is_create_key)?;
-                asked
-            }
-            None => asked,
-        };
-        let shards = asked.shards;
-        let held_for_aliases = self.reserve_aliases(req, &aliases)?;
-        if let Err(e) = self.check_aliases(index, &aliases) {
-            req.body().release(held_for_aliases);
-            return Err(e);
-        }
-        let uuid = self.build_with_aliases(req, index, asked, &pins, &aliases, held_for_aliases)?;
-        Ok((uuid, shards))
-    }
-
     /// Creates the index `index` as `asked` says, after the templates and
     /// pins are settled; the uuid it was created with.
     fn build(
         &self,
-        req: &mut Request<'_>,
+        caller: &mut Caller<'_>,
         index: &str,
         mut asked: oss_coordinator::indices::create::CreateRequest,
         pins: &[(Pin, ResolvedLimits)],
@@ -303,12 +269,12 @@ impl IndexService {
         let (canonical, models) = match asked.mapping.as_deref() {
             Some(text) => {
                 let knn = crate::create_settings::knn_of(&asked.settings)?;
-                let (text, models) = self.create_mapping(text, pins, knn)?;
+                let (text, models) = self.create_mapping(text, pins, knn, &read)?;
                 (Some(text), models)
             }
             None => (None, Vec::new()),
         };
-        req.body().reserve(self.buffer_bytes)?;
+        caller.scratch.reserve(self.buffer_bytes)?;
         // ALLOC: one buffer a create, buffer_bytes, reserved above.
         let mut buf = vec![0u8; self.buffer_bytes];
         let uuid = new_id().map_err(|e| refuse(500, "index_create_failure", e.to_string()))?;

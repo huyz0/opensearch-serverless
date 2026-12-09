@@ -1,0 +1,7 @@
+name,min(age) over (partition by city)
+eve,41
+ann,30
+cy,30
+"Al's ""quoted"", name",30
+bob,25
+dee,

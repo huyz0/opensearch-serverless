@@ -14,7 +14,9 @@ use oss_blob::{Emulator, PooledStore, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
 use oss_reader::dsl::parse_chunks;
 use oss_reader::ltr::Evaluator;
-use oss_reader::ltr::models::{Feature, FeatureSet, Models, ResolveError, Resolved, install};
+use oss_reader::ltr::models::{
+    Feature, FeatureSet, Language, Models, ResolveError, Resolved, install,
+};
 use oss_reader::search::{Hits, ShardError, search};
 use oss_reader::search_ltr_log::{LogRows, LtrLogged, write};
 use oss_reader::{OpenShard, open_shard};
@@ -30,6 +32,7 @@ fn feature(name: &str, params: &[&str], template: &str) -> Feature {
         name: name.to_owned(),
         params: params.iter().map(|p| (*p).to_owned()).collect(),
         template: template.to_owned(),
+        language: Language::Mustache,
     }
 }
 

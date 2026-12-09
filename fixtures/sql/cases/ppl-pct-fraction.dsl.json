@@ -1,0 +1,13 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "explain": {
+    "calcite": {
+      "logical": "LogicalSystemLimit(fetch=[10000], type=[QUERY_SIZE_LIMIT])\n  LogicalAggregate(group=[{}], percentile(age, 50.5)=[percentile_approx($0, $1, $2)])\n    LogicalProject(age=[$11], $f1=[50.5:DECIMAL(3, 1)], $f2=[FLAG(INTEGER)])\n      CalciteLogicalIndexScan(table=[[OpenSearch, compat-sql]])\n",
+      "physical": "CalciteEnumerableIndexScan(table=[[OpenSearch, compat-sql]], PushDownContext=[[AGGREGATION->rel#27208:LogicalAggregate.NONE.[](input=RelSubset#27207,group={},percentile(age, 50.5)=percentile_approx($0, $1, $2)), LIMIT->10000], OpenSearchRequestBuilder(sourceBuilder={\"from\":0,\"size\":0,\"timeout\":\"1m\",\"aggregations\":{\"percentile(age, 50.5)\":{\"percentiles\":{\"field\":\"age\",\"percents\":[50.5],\"keyed\":true,\"tdigest\":{\"compression\":100.0}}}}}, requestedTotalSize=2147483647, pageSize=null, startFrom=0)])\n"
+    }
+  }
+}

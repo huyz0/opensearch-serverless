@@ -1,13 +1,12 @@
-//! A node started from configuration: its store, memory, lease, write log
-//! and roles, assembled and listening.
+//! A node started from configuration: its store, memory, lease, write log and roles, assembled and listening.
 //!
-//! Spec: docs/specs/node-boot/SPEC.md. The lease is liveness only: the shard
-//! head's conditional write is what fences a writer, so a late renewal can
-//! cost a handover and never a write.
+//! Spec: docs/specs/node-boot/SPEC.md. The lease is liveness only: the shard head's conditional
+//! write is what fences a writer, so a late renewal can cost a handover and never a write.
 
 mod ad_loop;
 mod alerting_loop;
 mod async_search;
+mod certs;
 mod config;
 mod edge;
 mod error;
@@ -28,6 +27,7 @@ mod push_wiring;
 mod reaping;
 mod renew;
 mod retire;
+pub mod seams;
 mod search_shard;
 mod support;
 mod tail;
@@ -170,6 +170,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     registry.add(BULK_ACTION, late).map_err(cluster)?;
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
+    let wiring = (&client, &auth, &membership);
+    let certs = certs::register(&mut registry, config, &budget, wiring)?;
     let placement_slots = placement::register(&mut registry)?;
     let threshold_slot = ism_loop::register_threshold(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
@@ -315,14 +317,12 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         address_bytes(&config.node_id),
     );
     config::apply::apply(config, &mut node_config);
-    // The secret the front and the server share when client certificates are verified.
-    let edge_secret = config
-        .edge
-        .client_ca
-        .is_some()
+    // The secret front and server share: its preface vouches for the client's address and name.
+    let edge_secret = edge::wants_secret(config)
         .then(edge::fresh_secret)
         .transpose()?;
     node_config.trusted_secret.clone_from(&edge_secret);
+    node_config.security_certs = Some(Arc::clone(&certs));
     support::apply_janitor_and_hibernation(&mut node_config, config);
     // The members the dead-log thread last saw: the reclaim drain and the sweeps run on one.
     let live_members = Arc::new(crate::writer::LiveLeases::default());
@@ -415,7 +415,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let running = assembled
         .start(listener, config.rest_config(), &budget)
         .map_err(BootError::Assemble)?;
-    let edge = edge::start(config, &running, &budget, edge_secret.as_deref())?;
+    let edge = edge::start(config, &running, &budget, edge_secret.as_deref(), &certs)?;
     // Dead nodes naming log epochs come from each renewal's refresh; a thread of its own collects them.
     let mailbox = Arc::new(DeadMailbox::default());
     let posting = Arc::clone(&mailbox);

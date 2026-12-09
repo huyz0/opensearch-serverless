@@ -16,6 +16,50 @@ pub(super) fn unsupported(reason: impl Into<String>) -> RestError {
     refuse(501, "unsupported_alias_option", reason)
 }
 
+pub(super) fn ack_timeout(req: &Request<'_>) -> Result<(), RestError> {
+    if let Some(value) = req.param("timeout") {
+        time_value(&value, "timeout")?;
+    }
+    Ok(())
+}
+
+pub(super) fn manager_timeout(req: &Request<'_>) -> Result<(), RestError> {
+    let preferred = req.param("cluster_manager_timeout");
+    if let Some(value) = &preferred {
+        time_value(value, "cluster_manager_timeout")?;
+    }
+    if let Some(value) = req.param("master_timeout") {
+        if preferred.is_some() {
+            return Err(refuse(
+                400,
+                "parse_exception",
+                "Please only use one of the request parameters [master_timeout, cluster_manager_timeout].",
+            ));
+        }
+        time_value(&value, "master_timeout")?;
+    }
+    Ok(())
+}
+
+fn time_value(value: &str, param: &str) -> Result<(), RestError> {
+    oss_coordinator::indices::time_value::parse_with_cause(value, param)
+        .map(|_| ())
+        .map_err(|(reason, number)| {
+            let Some(number) = number else {
+                return RestError::illegal_argument(reason);
+            };
+            // ALLOC: one numeric cause bounded by the timeout parameter.
+            let cause = Exception::new(
+                "number_format_exception",
+                format!("For input string: \"{number}\""),
+            );
+            RestError::exception(
+                400,
+                Exception::new("illegal_argument_exception", reason).caused_by(cause),
+            )
+        })
+}
+
 /// One change of one alias.
 pub(super) struct Change {
     pub(super) add: bool,

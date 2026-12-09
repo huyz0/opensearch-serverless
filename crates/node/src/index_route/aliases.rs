@@ -7,9 +7,9 @@ use std::time::Duration;
 use oss_coordinator::indices::create::CreateRequest;
 use oss_ext::pin::{Pin, ResolvedLimits};
 use oss_meta::{AliasClock, AliasMutations, Target};
-use oss_rest::{Request, RestError};
+use oss_rest::RestError;
 
-use super::IndexService;
+use super::{Caller, IndexService};
 use crate::route_util::refuse;
 
 /// The most aliases one create names.
@@ -49,13 +49,13 @@ impl IndexService {
     /// three buffers. Nothing when the plan is empty.
     pub(super) fn reserve_aliases(
         &self,
-        req: &mut Request<'_>,
+        caller: &mut Caller<'_>,
         plan: &Plan,
     ) -> Result<usize, RestError> {
         if plan.is_empty() {
             return Ok(0);
         }
-        if req.identity().is_some() {
+        if caller.identity.is_some() {
             // The create permission does not cover adding the aliases.
             return Err(refuse(
                 501,
@@ -64,7 +64,7 @@ impl IndexService {
             ));
         }
         let held = self.buffer_bytes.saturating_mul(3);
-        req.body().reserve(held)?;
+        caller.scratch.reserve(held)?;
         Ok(held)
     }
 
@@ -118,23 +118,23 @@ impl IndexService {
     /// the `held` reservation of [`IndexService::reserve_aliases`].
     pub(super) fn build_with_aliases(
         &self,
-        req: &mut Request<'_>,
+        caller: &mut Caller<'_>,
         index: &str,
         asked: CreateRequest,
         pins: &[(Pin, ResolvedLimits)],
         aliases: &Plan,
         held: usize,
     ) -> Result<String, RestError> {
-        let uuid = match self.build(req, index, asked, pins) {
+        let uuid = match self.build(caller, index, asked, pins) {
             Ok(uuid) => uuid,
             Err(e) => {
-                req.body().release(held);
+                caller.scratch.release(held);
                 return Err(e);
             }
         };
-        self.notify_created(req, index, &uuid);
+        self.notify_created(caller, index, &uuid);
         let added = self.add_aliases(index, aliases);
-        req.body().release(held);
+        caller.scratch.release(held);
         added.map(|()| uuid)
     }
 

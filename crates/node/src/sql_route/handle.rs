@@ -4,6 +4,7 @@ use oss_query::{Error, Format, Limits, Mapping, Select, Statement};
 use oss_rest::{JSON, Request, Response, RestError};
 use serde_json::{Value, json};
 
+use super::format::format_of;
 use super::{SqlFailure, SqlService};
 
 const TEXT: &str = "text/plain; charset=UTF-8";
@@ -18,17 +19,6 @@ pub(super) fn failure(resp: &mut Response<'_>, f: SqlFailure) -> Result<(), Rest
     match f {
         SqlFailure::Rest(e) => Err(e),
         SqlFailure::Body(status, body) => resp.send(status, JSON, &body),
-    }
-}
-
-fn format_of(req: &Request<'_>) -> Result<Format, Error> {
-    match req.param("format").as_deref() {
-        None | Some("jdbc") => Ok(Format::Jdbc),
-        Some("csv") => Ok(Format::Csv),
-        Some("raw") => Ok(Format::Raw),
-        Some(other) => Err(Error::unsupported(format!(
-            "response format [{other}] is not supported yet"
-        ))),
     }
 }
 
@@ -163,9 +153,14 @@ impl SqlService {
             return Self::disabled(resp, ppl);
         }
         let bytes = self.read(req)?;
-        let format = match format_of(req) {
+        let format = match format_of(req, ppl) {
             Ok(f) => f,
-            Err(e) => return send_error(resp, &e),
+            Err(name) if ppl => {
+                return Err(RestError::illegal_argument(format!(
+                    "Failed to create executor due to unknown response format: {name}"
+                )));
+            }
+            Err(name) => return send_error(resp, &Error::unknown_format(&name)),
         };
         let (text, request) = match super::cursor::request_of(&bytes) {
             Ok(r) => (Ok(r.text.clone()), Some(r)),
@@ -179,12 +174,21 @@ impl SqlService {
             drop(bytes);
             return self.ppl_describe(req, resp, &table);
         }
+        let bound = request.as_ref().and_then(super::cursor::Request0::bound);
         let parsed = text.and_then(|text| {
-            if ppl {
+            if ppl && request.as_ref().is_some_and(|r| r.filter.is_some()) {
+                Err(Error::unsupported(
+                    "the request body [filter] is not supported in PPL",
+                ))
+            } else if ppl && bound.is_some() {
+                Err(Error::unsupported(
+                    "the request body [parameters] is not supported in PPL",
+                ))
+            } else if ppl {
                 oss_query::parse_ppl(&text, &Limits::default())
                     .map(|s| Statement::Select(Box::new(s)))
             } else {
-                oss_query::parse(&text, &Limits::default())
+                oss_query::parse_with(&text, &Limits::default(), bound.as_deref())
             }
         });
         drop(bytes);
@@ -202,8 +206,9 @@ impl SqlService {
             Err(e) => send_error(resp, &e),
             Ok(Statement::Select(sel)) => {
                 // Only a SQL result in `jdbc` form pages; `fetch_size` is ignored elsewhere.
+                let filter = request.as_ref().and_then(|r| r.filter.clone());
                 let page = request.filter(|r| r.fetch > 0 && paged);
-                self.select(req, resp, &sel, format, explain, page)
+                self.select(req, resp, &sel, format, explain, (page, filter.as_ref()))
             }
             Ok(Statement::DescribeTables { pattern, columns }) => {
                 self.describe(req, resp, &pattern, columns.as_deref())
@@ -285,33 +290,13 @@ impl SqlService {
         match oss_query::write(format, plan.plan(), &rows, max) {
             Ok(t) => resp.send(
                 200,
-                if matches!(format, Format::Jdbc) {
+                if matches!(format, Format::Jdbc | Format::Viz) {
                     JSON
                 } else {
                     TEXT
                 },
                 t.as_bytes(),
             ),
-            Err(e) => send_error(resp, &e),
-        }
-    }
-
-    /// PPL `describe <index>`: the index's columns, read from its mapping.
-    fn ppl_describe(
-        &self,
-        req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-        table: &str,
-    ) -> Result<(), RestError> {
-        if let Err(body) = self.permit(req, &[table]) {
-            return resp.send(403, JSON, body.as_bytes());
-        }
-        let mapping = match self.mapping_of(table) {
-            Ok(m) => m,
-            Err(f) => return failure(resp, f),
-        };
-        match oss_query::ppl_describe("serverless", table, &mapping, self.limits.size_limit) {
-            Ok(text) => resp.send(200, JSON, text.as_bytes()),
             Err(e) => send_error(resp, &e),
         }
     }
@@ -368,7 +353,7 @@ impl SqlService {
         match oss_query::write(format, &plan, &rows, 1 << 20) {
             Ok(t) => resp.send(
                 200,
-                if matches!(format, Format::Jdbc) {
+                if matches!(format, Format::Jdbc | Format::Viz) {
                     JSON
                 } else {
                     TEXT
@@ -386,9 +371,15 @@ impl SqlService {
         sel: &Select,
         format: Format,
         explain: bool,
-        page: Option<super::cursor::Request0>,
+        (page, filter): (Option<super::cursor::Request0>, Option<&Value>),
     ) -> Result<(), RestError> {
         if sel.join_index().is_some() {
+            if filter.is_some() {
+                return send_error(
+                    resp,
+                    &Error::unsupported("the request body [filter] is not supported on a join"),
+                );
+            }
             return self.join(req, resp, sel, format, explain);
         }
         let names: Vec<String> = sel.index_names().to_vec();
@@ -400,11 +391,18 @@ impl SqlService {
             return resp.send(403, JSON, body.as_bytes());
         }
         let first = names.first().map_or("", String::as_str);
-        let mapping = match self.mapping_of(first) {
+        let mapping = if names.len() > 1 && sel.is_sql() {
+            self.merged_mapping(&names)
+        } else {
+            self.mapping_of(first)
+        };
+        let mapping = match mapping {
             Ok(m) => m,
             Err(f) => return failure(resp, f),
         };
-        let plan = match oss_query::plan(sel, &mapping, self.limits.size_limit) {
+        let planned = oss_query::plan(sel, &mapping, self.limits.size_limit)
+            .and_then(|mut p| filter.map_or(Ok(()), |f| p.with_filter(f)).map(|()| p));
+        let plan = match planned {
             Ok(p) => p,
             Err(e) => return send_error(resp, &e),
         };
@@ -475,7 +473,7 @@ impl SqlService {
         match text {
             Ok(t) => resp.send(
                 200,
-                if matches!(format, Format::Jdbc) {
+                if matches!(format, Format::Jdbc | Format::Viz) {
                     JSON
                 } else {
                     TEXT

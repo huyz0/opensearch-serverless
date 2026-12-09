@@ -1,0 +1,1 @@
+source=compat-sql | stats avg(age) as a by city | where a > 30

@@ -10,7 +10,7 @@ What a client can speak to the Rust node and to the Java shell (`huyz0/OpenSearc
 | HTTP/2 clear text (h2c) | **yes**, in a build with the `edge` feature and `OSS_EDGE_H2C_ADDR` set | yes, on both of its HTTP transports | already on |
 | HTTP/2 over TLS (ALPN `h2`) | **yes**, with the `edge` feature, `OSS_EDGE_TLS_ADDR` and a certificate and key | **no**, the shell has no TLS of its own | yes, once a plugin supplies TLS parameters (the security plugin does) |
 | HTTP/3 (QUIC, ALPN `h3`) | **yes**: `OSS_EDGE_H3_ADDR` (UDP) with the certificate and key; 0-RTT off, `Retry` address validation on, `Alt-Svc` on the `tls` listener ([spec](specs/http3-front/SPEC.md)) | **no**, off by default and TLS only | yes: `http.protocol.http3.enabled: true` with TLS parameters, and a platform with the QUIC native library |
-| gRPC | **partly**: `OSS_EDGE_GRPC_ADDR` serves the health service and refuses the rest as `UNIMPLEMENTED`; Bulk and Search follow ([spec](specs/grpc-front/SPEC.md)) | **yes** with `aux.transport.types: [transport-grpc]` and the plugin; before the shell change below it registered and never started | one setting |
+| gRPC | **partly**: `OSS_EDGE_GRPC_ADDR` serves Health, Bulk, Search and PIT with an explicit protobuf subset, including [unary k-NN](specs/grpc-knn/SPEC.md); unsupported fields are `UNIMPLEMENTED` ([spec](specs/grpc-front/SPEC.md)) | **yes** with `aux.transport.types: [transport-grpc]` and the plugin; before the shell change below it registered and never started | one setting |
 
 ## Evidence
 

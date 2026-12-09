@@ -1,7 +1,6 @@
 //! The queries beyond the first subset: term-level queries (`terms`,
-//! `prefix`, `wildcard`, `regexp`, `fuzzy`, `exists`, `ids`) and compound
-//! ones (`constant_score`, `dis_max`, `match_none`), and the full-text
-//! `match_phrase` and `multi_match`.
+//! `prefix`, `wildcard`, `regexp`, `fuzzy`, `exists`, `ids`) and compound ones
+//! (`constant_score`, `dis_max`, `match_none`), and the full-text `match_phrase` and `multi_match`.
 //!
 //! Each parser is ported from its builder's `fromXContent` at OpenSearch
 //! 3.10.0 (server/src/main/java/org/opensearch/index/query/), with the same
@@ -63,6 +62,7 @@ pub mod term_level;
 pub mod terms_lookup;
 pub mod terms_set;
 pub mod uid;
+pub(crate) mod wildcard_field;
 pub mod wrapper;
 
 use crate::dsl::error::DslError;

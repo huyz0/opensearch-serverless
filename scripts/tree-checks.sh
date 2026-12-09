@@ -24,6 +24,7 @@ check-test-endpoints.py
 check-rustfs-scope.py
 check-budgets.py
 check-extension-pins.py
+check-providers.py
 check-analyzer-sites.py
 check-arith-allows.py
 check-test-binaries.py

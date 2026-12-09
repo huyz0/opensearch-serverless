@@ -186,6 +186,8 @@ pub struct Params<'a> {
     pub wait_for_events: Option<&'a str>,
     /// `level`.
     pub level: &'a str,
+    /// Whether the request names an index (shards are counted only for those).
+    pub indexed: bool,
 }
 
 /// Why a health request is refused, in the shell's words; nothing for an
@@ -197,33 +199,83 @@ pub fn refuse(params: &Params<'_>) -> Option<String> {
     {
         return message(unsupported);
     }
-    if params
-        .wait_for_status
-        .is_some_and(|s| s != "green" && s != "yellow")
+    if !params.indexed
+        && let Ok(Some(ActiveShards::AtLeast(n))) = params
+            .wait_for_active_shards
+            .map(ActiveShards::parse)
+            .transpose()
+        && n > 0
     {
         return message(
-            "wait_for_status must be 'green' or 'yellow'; 'red' is not a state to wait for, and \
-             yellow is never returned here because it means 'replicas are missing' and there are \
-             no replicas -- a caller waiting for yellow is satisfied by green",
-        );
-    }
-    if params.wait_for_active_shards.is_some() {
-        return message(
-            "wait_for_active_shards counts shards an allocator has placed, and there is no \
-             allocator here: a shard is activated by the write that needs it, not by a placement \
-             decision. Wait for the write instead, or use wait_for_status",
-        );
-    }
-    if params.wait_for_events.is_some() {
-        return message(
-            "wait_for_events waits on a cluster manager's pending-task queue; there is no cluster \
-             manager and no queue, so there is no event to wait for",
+            "wait_for_active_shards with a count needs an index: counting the active shards of the \
+             whole cluster would read every shard, so name an index, use `all` or 0, or wait for a status",
         );
     }
     if !matches!(params.level, "cluster" | "indices" | "shards") {
         return message("level must be 'cluster', 'indices' or 'shards'");
     }
     None
+}
+
+/// The priorities `wait_for_events` names.
+const PRIORITIES: [&str; 6] = ["immediate", "urgent", "high", "normal", "low", "languid"];
+
+/// Why a health parameter has a value stock rejects, in stock's words (a 400); nothing when
+/// every value is one stock reads.
+#[must_use]
+pub fn invalid(params: &Params<'_>) -> Option<String> {
+    if let Some(s) = params.wait_for_status
+        && !["green", "yellow", "red"]
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(s))
+    {
+        // ALLOC: one message.
+        return Some(format!(
+            "No enum constant org.opensearch.cluster.health.ClusterHealthStatus.{}",
+            s.to_uppercase()
+        ));
+    }
+    if let Some(e) = params.wait_for_events
+        && !PRIORITIES.iter().any(|k| k.eq_ignore_ascii_case(e))
+    {
+        // ALLOC: one message.
+        return Some(format!(
+            "No enum constant org.opensearch.common.Priority.{}",
+            e.to_uppercase()
+        ));
+    }
+    params
+        .wait_for_active_shards
+        .and_then(|a| ActiveShards::parse(a).err())
+}
+
+/// A `wait_for_active_shards` condition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveShards {
+    /// `all`: every shard asked about is active.
+    All,
+    /// A count: at least this many are.
+    AtLeast(usize),
+}
+
+impl ActiveShards {
+    /// Reads `all` or a count, with stock's words for what it rejects.
+    ///
+    /// # Errors
+    ///
+    /// The words of the 400.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        if text.eq_ignore_ascii_case("all") {
+            return Ok(Self::All);
+        }
+        match text.trim().parse::<i64>() {
+            // ALLOC: error path; one message.
+            Ok(n) if n < 0 => Err("shard count cannot be a negative value".to_owned()),
+            Ok(n) => Ok(Self::AtLeast(usize::try_from(n).unwrap_or(usize::MAX))),
+            // ALLOC: error path; one message.
+            Err(_) => Err(format!("cannot parse ActiveShardCount[{text}]")),
+        }
+    }
 }
 
 /// The health from the live node count (`Err` when it could not be read) and
@@ -303,6 +355,7 @@ impl Health {
         &self,
         wait_for_status: Option<&str>,
         wait_for_nodes: Option<&NodeCondition>,
+        wait_for_active: Option<ActiveShards>,
     ) -> bool {
         if self.missing.is_some() {
             return true;
@@ -310,6 +363,14 @@ impl Health {
         if wait_for_nodes.is_some_and(|c| !c.satisfied_by(self.nodes)) {
             return false;
         }
-        wait_for_status.is_none() || self.status == Status::Green
+        let active = match wait_for_active {
+            None => true,
+            Some(ActiveShards::All) => self.unservable_shards == 0,
+            Some(ActiveShards::AtLeast(n)) => self.active_shards >= n,
+        };
+        // Red is the lowest status, so waiting for it is waiting for nothing.
+        active
+            && wait_for_status
+                .is_none_or(|s| s.eq_ignore_ascii_case("red") || self.status == Status::Green)
     }
 }

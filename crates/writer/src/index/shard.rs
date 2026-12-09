@@ -8,21 +8,23 @@ use lucene_index::buffered_updates::Term;
 use lucene_index::index_writer::{DocumentVector, ExplicitDocument, IndexWriter};
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::Directory;
-use oss_ext::analyzer::Analyze;
 
 use crate::document;
 use crate::fast::FastIngest;
 use crate::lucene::{Indexer, Meta, uid};
 use crate::mapping::{Mapping, MappingError};
 
+mod builders;
 mod commit;
 mod count;
 mod digest;
+mod digest_geo;
 mod flush;
 mod get;
 mod growth;
 mod knn_mode;
 mod merge;
+mod partition;
 mod percolate;
 mod replay;
 mod retention;
@@ -31,6 +33,7 @@ mod soft;
 pub use flush::{FlushCredit, FlushGate};
 pub use get::Fetched;
 pub use merge::{MergeGate, MergeGuard, MergeSettings};
+pub use partition::{GroupingScript, GroupingValue};
 use soft::soft_delete;
 
 use super::lookup;
@@ -118,6 +121,12 @@ pub struct Shard<'d> {
     merging: Option<merge::Merging>,
     native_flush: Option<flush::NativeFlush>,
     merge_failures: u64,
+    context_aware: bool,
+    grouping: Option<String>,
+    /// The mapping's grouping script, when it has one.
+    grouping_script: Option<std::sync::Arc<dyn partition::GroupingScript>>,
+    max_partitions: usize,
+    partitions: std::collections::HashSet<String>,
     primary_term: i64,
     max_seq_no: i64,
     last_write_millis: u64,
@@ -166,6 +175,11 @@ impl<'d> Shard<'d> {
             merging: None,
             native_flush: None,
             merge_failures: 0,
+            context_aware: false,
+            max_partitions: usize::MAX,
+            partitions: std::collections::HashSet::new(),
+            grouping: None,
+            grouping_script: None,
             primary_term,
             max_seq_no,
             last_write_millis: opened,
@@ -174,30 +188,6 @@ impl<'d> Shard<'d> {
         };
         shard.open_reader()?;
         Ok(shard)
-    }
-
-    /// Stores each document's `_source` with its vectors masked when `on`:
-    /// for a writer [`knn::open_writer`](crate::index::knn::open_writer) opened as derived.
-    #[must_use]
-    pub fn with_derived_source(mut self, on: bool) -> Self {
-        self.indexer = std::mem::take(&mut self.indexer).with_derived_source(on);
-        self
-    }
-
-    /// Resolves the `model_id` of each model-mapped vector field through
-    /// `models`, the node's resident models.
-    #[must_use]
-    pub fn with_models(mut self, models: Arc<dyn oss_doc::lucene::ModelLookup>) -> Self {
-        self.indexer = std::mem::take(&mut self.indexer).with_models(models);
-        self
-    }
-
-    /// Indexes the fields whose mapping names `name` as their analyzer with
-    /// `module`, the module a pin loaded, never with the built-in analyzer.
-    #[must_use]
-    pub fn with_module(mut self, name: &str, module: Arc<dyn Analyze>) -> Self {
-        self.indexer = std::mem::take(&mut self.indexer).with_module(name, module);
-        self
     }
 
     /// The mapping, grown by the dynamic updates documents made.
@@ -412,6 +402,7 @@ impl<'d> Shard<'d> {
                 "no document read",
             )));
         }
+        self.enter_partition(Some(source), true)?;
         self.write_block(&key, soft.is_some(), trusted, docs, vectors)?;
         self.next_seq_no();
         let current = Current {
@@ -459,6 +450,7 @@ impl<'d> Shard<'d> {
             .map_err(Refused::Mapping)?;
         // ALLOC: one tombstone a delete.
         let docs = vec![tombstone];
+        self.enter_partition(None, true)?;
         if p.not_found_or_deleted {
             self.writer.add_explicit_documents(docs)
         } else {

@@ -13,12 +13,19 @@ pub struct ParseOptions {
     /// Whether a `knn_vector` that names a `model_id` is indexed: the caller
     /// holds the models. Off, such a mapping is unsupported.
     pub knn_models: bool,
+    /// Whether a new `knn_vector` with an `hnsw` method on the `faiss` engine
+    /// (named, or the default) is accepted and served by the Lucene graph codec
+    /// (`serverless.knn.faiss_hnsw.enabled`); off, it is refused as unsupported.
+    pub faiss_hnsw: bool,
     /// Whether `nested` objects are indexed (`serverless.nested.enabled`);
     /// off, a mapping with one is unsupported.
     pub nested: bool,
     /// Whether `geo_point` and `geo_shape` fields are indexed (`serverless.geospatial.index_fields`);
     /// off, a mapping with one is unsupported.
     pub geo: bool,
+    /// Whether a new `wildcard` field is indexed (`serverless.wildcard.enabled`);
+    /// off, a mapping that adds one is unsupported.
+    pub wildcard: bool,
     /// Whether `percolator` fields are indexed: the node can check their
     /// queries. Off, a mapping with one is unsupported.
     pub percolator: bool,
@@ -30,8 +37,10 @@ impl ParseOptions {
     pub const STORED: ParseOptions = ParseOptions {
         knn: Some(true),
         knn_models: true,
+        faiss_hnsw: false,
         nested: true,
         geo: true,
+        wildcard: true,
         percolator: true,
     };
 }

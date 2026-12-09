@@ -10,6 +10,7 @@ pub mod probe;
 pub mod push;
 pub mod read;
 pub mod search_shard;
+pub mod security_certs;
 pub mod tail;
 pub mod tasks;
 pub mod threshold;

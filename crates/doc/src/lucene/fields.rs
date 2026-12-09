@@ -62,6 +62,12 @@ pub enum Shape {
     Join,
     /// A NUMERIC doc value alone: a percolator field's minimum.
     Numeric,
+    /// A `wildcard` field: one BINARY doc value in the trigram block format,
+    /// in blocks of `2^shift` documents.
+    Wildcard {
+        /// The block size's power of two.
+        shift: u8,
+    },
 }
 
 /// What a `knn_vector` field gives its `FieldInfo` and its graph.
@@ -81,6 +87,8 @@ pub struct VectorSpec {
     pub model: Option<ModelSpec>,
     /// Whether the vectors are bytes (`data_type: byte`), not floats.
     pub byte: bool,
+    /// The disk HNSW code quantizer's wire number.
+    pub quantizer: u8,
 }
 
 /// Segment formats offered by the explicit extended mapping.
@@ -90,6 +98,10 @@ pub enum NativeVectorFormat {
     Ivf,
     /// Page-aligned HNSW graph layout.
     DiskHnsw,
+    /// The plugin's HNSW graph over vectors stored as half floats (`data_type: half_float`).
+    HalfFloat,
+    /// The plugin's HNSW graph over bit vectors scored by Hamming distance (`data_type: binary`).
+    Hamming,
 }
 
 /// What a model-mapped field records of its model: the format's quantizer and
@@ -109,7 +121,10 @@ const DEFAULT_EF_CONSTRUCTION: i32 = 100;
 
 impl VectorSpec {
     fn of(leaf: &Leaf) -> Self {
+        let binary = matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BINARY");
         let dimension = match leaf.get("dimension") {
+            // A binary field's dimension is in bits; the stored vector is a byte for eight.
+            Some(Value::Int(d)) if binary => d / 8,
             Some(Value::Int(d)) => *d,
             _ => 0,
         };
@@ -146,10 +161,15 @@ impl VectorSpec {
                         _ => None,
                     }
                 }
+                _ if binary => Some(NativeVectorFormat::Hamming),
+                _ if matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "HALF_FLOAT") => {
+                    Some(NativeVectorFormat::HalfFloat)
+                }
                 _ => None,
             },
             model: None,
-            byte: matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BYTE"),
+            byte: binary || matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BYTE"),
+            quantizer: super::numbers::method_quantizer(leaf),
         }
     }
 }
@@ -265,6 +285,12 @@ impl Spec {
             FieldType::Percolator => (Shape::Join, IndexOptions::None, false, false),
             // An alias holds no values; the walker refuses a write to it.
             FieldType::Alias => (Shape::Join, IndexOptions::None, false, false),
+            FieldType::Wildcard => (
+                super::numbers::WILDCARD_SHAPE,
+                IndexOptions::None,
+                false,
+                false,
+            ),
             FieldType::Number(n) => {
                 let shape = match n {
                     NumType::Byte | NumType::Short | NumType::Integer => Shape::Int,
@@ -356,7 +382,9 @@ impl Spec {
             let ty = match self.shape {
                 Shape::Keyword | Shape::Ip => DocValuesType::SortedSet,
                 Shape::Join => DocValuesType::Sorted,
-                Shape::Triangles | Shape::ExactVector => DocValuesType::Binary,
+                Shape::Triangles | Shape::ExactVector | Shape::Wildcard { .. } => {
+                    DocValuesType::Binary
+                }
                 Shape::Numeric => DocValuesType::Numeric,
                 _ => DocValuesType::SortedNumeric,
             };
@@ -366,6 +394,9 @@ impl Spec {
                 DocValuesSkipIndexType::None
             };
             info = info.with_doc_values(ty, skip, -1);
+        }
+        if let Shape::Wildcard { shift } = self.shape {
+            info = super::numbers::wildcard_attribute(info, shift);
         }
         if let Some(v) = self.vector {
             let encoding = if v.byte {

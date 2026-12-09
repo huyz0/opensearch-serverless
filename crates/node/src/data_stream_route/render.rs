@@ -1,48 +1,112 @@
-//! The body of a data stream read, as core renders it.
+//! Streams the metadata of the selected data streams.
+
+use std::collections::BTreeMap;
+use std::io::Write;
 
 use oss_format::AliasRecord;
+use oss_mem::Reservation;
+use oss_rest::{JSON, Length, Response, RestError, write_json_str};
 
-/// `s` as a JSON string.
-fn quoted(s: &str) -> String {
-    let mut out = Vec::with_capacity(s.len().saturating_add(2));
-    // Writing to a Vec cannot fail.
-    let _ = oss_rest::write_json_str(&mut out, s);
-    String::from_utf8_lossy(&out).into_owned()
+pub(super) struct Row {
+    name: String,
+    timestamp: Option<String>,
+    generation: i64,
+    pub(super) indices: Vec<String>,
 }
 
-/// `{"data_streams":[..]}` for one stream: each backing index with the uuid
-/// its descriptor holds (`None` for one with no descriptor, which is RED).
-pub(super) fn stream(
-    record: &AliasRecord<'_>,
-    backing: &[(String, Option<String>)],
-    template: Option<&str>,
-) -> String {
-    let timestamp = record.timestamp_field.as_deref().unwrap_or("@timestamp");
-    let red = backing.iter().any(|(_, uuid)| uuid.is_none());
-    let mut out = String::from("{\"data_streams\":[{\"name\":");
-    out.push_str(&quoted(&record.name));
-    out.push_str(",\"timestamp_field\":{\"name\":");
-    out.push_str(&quoted(timestamp));
-    out.push_str("},\"indices\":[");
-    for (n, (index, uuid)) in backing.iter().enumerate() {
-        if n > 0 {
-            out.push(',');
+pub(super) struct BackingUuid {
+    value: String,
+    _storage: Reservation,
+}
+
+impl BackingUuid {
+    pub(super) fn new(value: String, storage: Reservation) -> Self {
+        Self {
+            value,
+            _storage: storage,
         }
-        out.push_str("{\"index_name\":");
-        out.push_str(&quoted(index));
-        out.push_str(",\"index_uuid\":");
-        out.push_str(&quoted(uuid.as_deref().unwrap_or("_na_")));
-        out.push('}');
     }
-    out.push_str("],\"generation\":");
-    out.push_str(&record.generation.to_string());
-    out.push_str(",\"status\":\"");
-    out.push_str(if red { "RED" } else { "GREEN" });
-    out.push('"');
-    if let Some(template) = template {
-        out.push_str(",\"template\":");
-        out.push_str(&quoted(template));
+}
+
+impl Row {
+    pub(super) fn retained_bytes(alias: &AliasRecord<'_>) -> usize {
+        let mut bytes = alias
+            .name
+            .len()
+            .saturating_add(alias.timestamp_field.as_ref().map_or(0, |s| s.len()));
+        for index in &alias.indices {
+            bytes = bytes
+                .saturating_add(index.len())
+                .saturating_add(size_of::<String>());
+        }
+        bytes
     }
-    out.push_str("}]}");
-    out
+
+    pub(super) fn own(alias: AliasRecord<'_>) -> Self {
+        // ALLOC: one name, one timestamp and an admitted list of backing names.
+        Self {
+            name: alias.name.into_owned(),
+            timestamp: alias.timestamp_field.map(|field| field.into_owned()),
+            generation: alias.generation,
+            indices: alias
+                .indices
+                .into_iter()
+                .map(std::borrow::Cow::into_owned)
+                .collect(),
+        }
+    }
+
+    fn write(
+        &self,
+        out: &mut impl Write,
+        template: Option<&str>,
+        uuids: &BTreeMap<&str, Option<BackingUuid>>,
+    ) -> std::io::Result<()> {
+        out.write_all(b"{\"name\":")?;
+        write_json_str(out, &self.name)?;
+        out.write_all(b",\"timestamp_field\":{\"name\":")?;
+        write_json_str(out, self.timestamp.as_deref().unwrap_or("@timestamp"))?;
+        out.write_all(b"},\"indices\":[")?;
+        let mut red = false;
+        for (n, index) in self.indices.iter().enumerate() {
+            let uuid = uuids.get(index.as_str()).and_then(Option::as_ref);
+            if n > 0 {
+                out.write_all(b",")?;
+            }
+            out.write_all(b"{\"index_name\":")?;
+            write_json_str(out, index)?;
+            out.write_all(b",\"index_uuid\":")?;
+            write_json_str(out, uuid.map_or("_na_", |uuid| uuid.value.as_str()))?;
+            out.write_all(b"}")?;
+            red |= uuid.is_none();
+        }
+        let status = if red { "RED" } else { "GREEN" };
+        write!(
+            out,
+            "],\"generation\":{},\"status\":\"{status}\"",
+            self.generation
+        )?;
+        if let Some(template) = template {
+            out.write_all(b",\"template\":")?;
+            write_json_str(out, template)?;
+        }
+        out.write_all(b"}")
+    }
+}
+
+pub(super) fn send<'a>(
+    resp: &mut Response<'_>,
+    rows: impl Iterator<Item = (&'a Row, Option<&'a str>)>,
+    uuids: &BTreeMap<&str, Option<BackingUuid>>,
+) -> Result<(), RestError> {
+    let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
+    out.write_all(b"{\"data_streams\":[")?;
+    for (n, (row, template)) in rows.enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        row.write(&mut out, template, uuids)?;
+    }
+    out.write_all(b"]}")?;
+    out.finish()
 }

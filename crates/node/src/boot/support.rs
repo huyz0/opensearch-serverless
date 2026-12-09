@@ -5,7 +5,7 @@ mod ramp_feed;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oss_blob::{BlobStore, Credentials, FsStore, S3Config, S3Store};
+use oss_blob::BlobStore;
 use oss_cluster::lease::Membership;
 use oss_format::{NodeLease, NodeLogEpoch};
 
@@ -52,25 +52,9 @@ pub(super) fn health_routes(
 
 /// The store `choice` names.
 pub(super) fn store_of(choice: &StoreChoice) -> Result<Arc<dyn BlobStore>, BootError> {
-    match choice {
-        StoreChoice::Fs { root } => FsStore::new(root)
-            .map(|s| Arc::new(s) as Arc<dyn BlobStore>)
-            .map_err(|e| BootError::Config(format!("store: {e}"))),
-        StoreChoice::S3 {
-            endpoint,
-            bucket,
-            region,
-            access_key,
-            secret_key,
-        } => S3Store::new(S3Config::new(
-            endpoint,
-            bucket,
-            region,
-            Credentials::new(access_key, secret_key),
-        ))
-        .map(|s| Arc::new(s) as Arc<dyn BlobStore>)
-        .map_err(|e| BootError::Config(format!("store: {e}"))),
-    }
+    super::seams::BLOB_STORE
+        .build(choice.name(), choice)
+        .map_err(|e| BootError::Config(format!("store: {e}")))
 }
 
 /// The write-log epochs the lease register of `node_id` names; none when
@@ -202,6 +186,13 @@ pub(super) fn apply_janitor_and_hibernation(
     node.merge = config.merge.clone();
     node.geo = config.geo.fields;
     node.geo_max_buckets = config.geo.max_buckets;
+    node.geo_max_download_bytes = config.geo.max_download_bytes;
+    node.geo_tick_secs = config.geo.tick_secs;
+    node.ml_agent = crate::ml_route::AgentLimits {
+        max_steps: config.ml_agent.max_steps,
+        max_calls: config.ml_agent.max_calls,
+        max_tokens: config.ml_agent.max_tokens,
+    };
     node.live.start_from(config);
     node.sql_size_limit = config.sql_bounds.size_limit;
     node.sql_max_request_bytes = config.sql_bounds.max_request_bytes;
@@ -216,6 +207,9 @@ pub(super) fn apply_janitor_and_hibernation(
     node.security = config.security;
     node.security_admin.clone_from(&config.security_admin);
     node.security_jwt.clone_from(&config.security_jwt);
+    node.security_ldap.clone_from(&config.security_ldap);
+    node.security_saml.clone_from(&config.security_saml);
+    node.security_front.clone_from(&config.security_front);
     node.security_refresh_millis = config.security_refresh_millis;
     node.security_audit.clone_from(&config.security_audit);
     node.evict_headroom_percent = config.evict_headroom_percent;
@@ -229,6 +223,7 @@ pub(super) fn apply_janitor_and_hibernation(
     node.plugin_upstreams.clone_from(&config.plugin_upstreams);
     node.plugin_max_request_bytes = config.plugin_max_request_bytes;
     node.plugin_timeout = Duration::from_millis(config.plugin_timeout_millis);
+    node.plugin_hint_gap = Duration::from_millis(config.plugin_hint_gap_millis);
 }
 
 /// The writer of the node's lease: it says what the node holds and stops

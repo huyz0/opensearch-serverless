@@ -19,7 +19,9 @@ use oss_format::DocKind;
 use oss_mem::{MemoryBudget, Pool};
 use oss_meta::{DocSet, MetaError};
 use oss_reader::ltr::Evaluator;
-use oss_reader::ltr::models::{Charge, Feature, FeatureSet, Models, ResolveError, Resolved};
+use oss_reader::ltr::models::{
+    Charge, Feature, FeatureSet, Language, Models, ResolveError, Resolved,
+};
 use serde_json::Value;
 
 use super::{DEFAULT, normalizers, objects};
@@ -281,11 +283,17 @@ fn features_of(set: &[Value]) -> Result<Vec<Feature>, ResolveError> {
                 params
             })
             .unwrap_or_default();
+        let language = match f.get("template_language").and_then(Value::as_str) {
+            Some("derived_expression") => Language::Derived,
+            Some("script_feature") => Language::Script,
+            _ => Language::Mustache,
+        };
         // ALLOC: one feature, bounded by the stored set.
         features.push(Feature {
             name: name.to_owned(),
             params,
             template,
+            language,
         });
     }
     Ok(features)
@@ -307,7 +315,7 @@ fn resolved(
         .get("definition")
         .and_then(Value::as_str)
         .ok_or_else(unreadable)?;
-    let _scratch = if kind == "model/xgboost+json" {
+    let _scratch = if kind.starts_with("model/xgboost+json") {
         let mut scratch = budget
             .try_reserve(Pool::OpenIndexes, oss_reader::ltr::parse_tokenizer_bytes())
             .map_err(|e| ResolveError::TooBig(e.to_string()))?;
@@ -420,6 +428,19 @@ impl StoreModels {
             requests: state.requests,
             errors: state.errors,
         }
+    }
+
+    /// The entries and bytes held per store, models then feature sets.
+    pub fn by_store(&self) -> std::collections::BTreeMap<String, [(usize, usize); 2]> {
+        let state = self.lock();
+        // ALLOC: one entry a store with cached objects, bounded by the cache.
+        let mut out: std::collections::BTreeMap<String, [(usize, usize); 2]> = Default::default();
+        for (k, e) in &state.entries {
+            let slot = out.entry(k.1.clone()).or_default();
+            let cell = &mut slot[usize::from(k.0 != Which::Model)];
+            *cell = (cell.0.saturating_add(1), cell.1.saturating_add(e.bytes));
+        }
+        out
     }
 
     /// Forgets what is cached of `store` (the default store when `None`),

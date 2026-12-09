@@ -141,3 +141,27 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0133](0133-zstd-stored-fields-follow-the-index-codec.md) | Zstd stored fields follow the index codec | Accepted |
 | [0134](0134-index-gc-deletes-controls-writer-version-retention.md) | Index gc_deletes controls writer version retention | Accepted |
 | [0135](0135-explicit-native-ann-formats.md) | Expose explicit native ANN methods | Proposed |
+| [0150](0150-authorization-by-resolved-names-and-per-item-checks.md) | Authorization by resolved names, per-item checks and ids in use | Accepted |
+| [0180](0180-dashboards-tenants-are-isolated-by-a-request-namespace.md) | Dashboards tenants are isolated by a request namespace | Accepted |
+| [0140](0140-a-trusted-proxy-proves-itself-over-the-edge-channel-never-by-address.md) | A trusted proxy proves itself over the edge channel, never by its address | Accepted |
+| [0141](0141-jwt-header-url-parameter-several-keys-and-optional-exp.md) | The JWT domain reads stock's header and URL parameter, holds several keys, and may accept a token without `exp` | Accepted |
+| [0142](0142-ldap-starttls-failover-nested-groups-and-attribute-roles.md) | LDAP logins gain StartTLS, several hosts, nested groups and attribute roles | Accepted |
+| [0143](0143-ldap-gives-roles-to-users-of-other-domains.md) | LDAP gives backend roles to users that other domains authenticated | Accepted |
+| [0144](0144-a-client-certificate-can-name-its-user-by-the-whole-subject-dn.md) | A client certificate can name its user by the whole subject DN | Accepted |
+| [0145](0145-certificate-info-reload-and-upgrade-check.md) | Certificate info, certificate reload and the configuration upgrade check | Accepted |
+| [0146](0146-saml-assertions-are-exchanged-for-a-token.md) | SAML assertions are exchanged for a token, checked by a strict in-tree verifier | Accepted |
+| [0170](0170-stored-security-config-and-persisted-security-settings.md) | Stored `securityconfig` in a sixth set, `plugins.security.*` in the cluster register | Accepted |
+| [0171](0171-audit-parity-stored-config-and-bounded-sinks.md) | Stored audit configuration, bounded index and webhook sinks | Accepted |
+| [0172](0172-on-behalf-of-and-api-tokens.md) | Stateless on-behalf-of tokens, API tokens as documents in the settings set | Accepted |
+| [0190](0190-sharded-security-directory-sets.md) | Internal users and tenants are sharded directory sets, looked up by name | Accepted |
+| [0191](0191-operational-settings-are-persisted-not-env.md) | Operational settings are persisted settings, not environment variables | Accepted |
+| [0192](0192-kerberos-by-a-native-ticket-acceptor.md) | Kerberos (SPNEGO) by a native ticket acceptor, without GSSAPI | Accepted |
+| [0193](0193-compliance-history-per-document-at-the-node-render-seams.md) | Compliance read and write history, per document, raised at the node's render seams | Accepted |
+| [0194](0194-stock-faiss-hnsw-mappings-are-admitted-by-a-setting.md) | Stock faiss hnsw mappings are admitted, behind a persisted setting | Accepted |
+| [0195](0195-knn-mode-and-compression-level-are-accepted-at-full-precision.md) | k-NN mode and compression_level are accepted and served at full precision | Accepted |
+| [0196](0196-knn-quantization-is-not-built-until-a-measured-need.md) | k-NN quantization is not built until a measured need | Accepted |
+| [0197](0197-infrastructure-seams-are-in-process-providers-and-the-plugin-system-is-for-external-code.md) | Infrastructure seams are in-process providers chosen by name; the plugin system is for external code | Accepted |
+| [0199](0199-a-write-to-a-missing-index-makes-it-by-default.md) | A write to a missing index makes it, as stock does, bounded per request | Accepted |
+| [0198](0198-an-external-authenticator-is-an-authenticate-plugin-point-and-a-token-domain.md) | An external authenticator is an `authenticate` plugin point served as a token domain | Proposed |
+| [0199](0199-context-aware-segments-flush-per-partition-in-the-plain-writer.md) | Context-aware segments flush per partition in the plain writer | Accepted |
+| [0200](0200-wildcard-field-is-a-trigram-doc-values-format-behind-a-node-setting.md) | The wildcard field is a trigram doc-values format behind a node setting | Accepted |

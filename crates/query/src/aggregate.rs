@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::ast::{Agg, CmpOp, Item, Lit, Select};
+use crate::ast::{Agg, CmpOp, Dialect, Item, Lit, Select};
 use crate::mapping::Field;
 use crate::plan::{Column, Plan, Shape, Source, exact_name, lookup};
 use crate::plan_query::query;
@@ -30,6 +30,10 @@ fn lower(agg: &Agg, mapping: &Mapping) -> Result<(Value, String), Error> {
         ));
     };
     let f = lookup(mapping, field)?;
+    if agg.distinct {
+        let name = exact_name(field, f, "count the distinct values of")?;
+        return Ok((json!({"cardinality": {"field": name}}), "long".to_owned()));
+    }
     if agg.func == "count" {
         return Ok((json!({"value_count": {"field": field}}), "long".to_owned()));
     }
@@ -40,6 +44,18 @@ fn lower(agg: &Agg, mapping: &Mapping) -> Result<(Value, String), Error> {
             f.sql_type()
         )));
     }
+    if let Some(p) = percent_of(&agg.name()) {
+        return Ok((
+            json!({"percentiles": {"field": field, "percents": [p], "keyed": true}}),
+            f.sql_type().to_owned(),
+        ));
+    }
+    if stat_key(&agg.func) != "value" {
+        return Ok((
+            json!({"extended_stats": {"field": field, "sigma": 2.0}}),
+            "double".to_owned(),
+        ));
+    }
     let ty = if agg.func == "avg" {
         "double"
     } else {
@@ -48,10 +64,46 @@ fn lower(agg: &Agg, mapping: &Mapping) -> Result<(Value, String), Error> {
     Ok((json!({agg.func.clone(): {"field": field}}), ty.to_owned()))
 }
 
+/// The percent of a percentile column named `percentile(age,90)`.
+fn percent_of(name: &str) -> Option<f64> {
+    let (func, rest) = name.split_once('(')?;
+    if !crate::parser_agg::PPL_PERCENTILE.contains(&func) {
+        return None;
+    }
+    rest.strip_suffix(')')?
+        .rsplit_once(',')?
+        .1
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// The value of the one percent an aggregation answered, whatever way the engine spells its key.
+fn percentile_value(x: &Value, p: f64) -> Option<&Value> {
+    x.get("values")?
+        .as_object()?
+        .iter()
+        .find(|(k, _)| k.parse::<f64>().is_ok_and(|k| k == p))
+        .map(|(_, v)| v)
+}
+
+/// Where an aggregate's answer is in its aggregation: `value`, or the member of an
+/// `extended_stats` that the variance or deviation function reads.
+fn stat_key(func: &str) -> &'static str {
+    match func {
+        "var_samp" => "variance_sampling",
+        "var_pop" | "variance" => "variance_population",
+        "stddev_samp" => "std_deviation_sampling",
+        "stddev_pop" | "stddev" => "std_deviation_population",
+        _ => "value",
+    }
+}
+
 pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, Error> {
     let mut group: Vec<String> = sel.group.clone();
     let mut columns = Vec::new();
     let mut aggs = Map::new();
+    let mut distinct_seen = false;
     for item in &sel.items {
         match item {
             Item::Flatten(_) | Item::Window(_) => {
@@ -76,7 +128,7 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                         "the field [{name}] must be in GROUP BY or inside an aggregate"
                     )));
                 }
-                let f = lookup(mapping, name)?;
+                let f = lookup(mapping, crate::span::parse(name).map_or(name, |(f, _)| f))?;
                 columns.push(Column {
                     name: name.clone(),
                     alias: alias.clone(),
@@ -85,6 +137,12 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                 });
             }
             Item::Agg(agg, alias) => {
+                if agg.distinct && sel.dialect == Dialect::Sql && distinct_seen {
+                    return Err(Error::unsupported(
+                        "more than one COUNT(DISTINCT ...) in a statement is answered by the plugin's legacy engine, which is not ported",
+                    ));
+                }
+                distinct_seen |= agg.distinct;
                 let (body, ty) = lower(agg, mapping)?;
                 let name = agg.name();
                 aggs.insert(name.clone(), body);
@@ -113,16 +171,57 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
     } else {
         let mut sources = Vec::new();
         for g in &group {
-            let f = lookup(mapping, g)?;
-            let name = exact_name(g, f, "group on")?;
+            let span = crate::span::parse(g);
+            let field = span.map_or(g.as_str(), |(f, _)| f);
+            let f = lookup(mapping, field)?;
+            let name = exact_name(field, f, "group on")?;
             let desc = sel
                 .order
                 .iter()
                 .find(|o| &o.field == g)
                 .is_some_and(|o| o.desc);
+            let order = if desc { "desc" } else { "asc" };
+            if let Some((_, width)) = span {
+                let date = f.sql_type() == "timestamp";
+                let number = matches!(
+                    f.es_type.as_str(),
+                    "byte"
+                        | "short"
+                        | "integer"
+                        | "long"
+                        | "float"
+                        | "double"
+                        | "half_float"
+                        | "scaled_float"
+                );
+                let kind = match width {
+                    crate::span::Width::Number(_) if number => "histogram",
+                    crate::span::Width::Fixed(..) | crate::span::Width::Calendar(_) if date => {
+                        "date_histogram"
+                    }
+                    _ => {
+                        return Err(Error::unsupported(
+                            "span takes a width on a number and a time unit on a date",
+                        ));
+                    }
+                };
+                let mut src = json!({"field": name, "missing_bucket": true,
+                    "missing_order": "first", "order": order});
+                match width {
+                    crate::span::Width::Number(n) => src["interval"] = json!(n),
+                    crate::span::Width::Fixed(..) => {
+                        src["fixed_interval"] = json!(width.interval())
+                    }
+                    crate::span::Width::Calendar(_) => {
+                        src["calendar_interval"] = json!(width.interval());
+                    }
+                }
+                sources.push(json!({g.clone(): {kind: src}}));
+                continue;
+            }
             sources.push(json!({g.clone(): {"terms": {
                 "field": name, "missing_bucket": true, "missing_order": "first",
-                "order": if desc { "desc" } else { "asc" }}}}));
+                "order": order}}}));
         }
         let mut comp = json!({"composite": {"size": PAGE, "sources": sources}});
         if !aggs.is_empty() {
@@ -146,7 +245,7 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
     let having = match &sel.having {
         None => None,
         Some(h) => {
-            let hit = columns.iter().find(|c| {
+            let hit = columns.iter().position(|c| {
                 matches!(c.source, Source::Agg(_))
                     && (c.name == h.target || c.alias.as_deref() == Some(&h.target))
             });
@@ -156,7 +255,7 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                     h.target
                 )));
             };
-            Some((c.name.clone(), h.op, h.lit.clone()))
+            Some((c, h.op, h.lit.clone()))
         }
     };
     Ok(Plan {
@@ -182,7 +281,14 @@ fn typed(ty: &str, v: Option<&Value>) -> Value {
     };
     match n.as_f64() {
         #[allow(clippy::cast_possible_truncation)]
-        Some(f) if matches!(ty, "long" | "integer" | "short" | "byte") => json!(f as i64),
+        Some(f)
+            if matches!(
+                ty,
+                "long" | "integer" | "short" | "byte" | "bigint" | "int" | "smallint" | "tinyint"
+            ) =>
+        {
+            json!(f as i64)
+        }
         _ => Value::Number(n.clone()),
     }
 }
@@ -235,12 +341,45 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
             .columns
             .iter()
             .map(|c| match &c.source {
-                Source::Group(g) => b
-                    .get("key")
-                    .and_then(|k| k.get(g))
-                    .cloned()
-                    .unwrap_or(Value::Null),
-                Source::Agg(a) => typed(&c.ty, b.get(a).and_then(|x| x.get("value"))),
+                Source::Group(g) => {
+                    let key = b.get("key").and_then(|k| k.get(g));
+                    if matches!(
+                        crate::span::parse(g),
+                        Some((
+                            _,
+                            crate::span::Width::Fixed(..) | crate::span::Width::Calendar(_)
+                        ))
+                    ) {
+                        key.and_then(Value::as_i64)
+                            .and_then(crate::span::timestamp)
+                            .map_or(Value::Null, Value::String)
+                    } else if crate::span::parse(g).is_some() {
+                        // The type may already carry the plugin's name for it.
+                        let whole = matches!(
+                            c.ty.as_str(),
+                            "long"
+                                | "integer"
+                                | "short"
+                                | "byte"
+                                | "bigint"
+                                | "int"
+                                | "smallint"
+                                | "tinyint"
+                        );
+                        typed(if whole { "long" } else { &c.ty }, key)
+                    } else {
+                        key.cloned().unwrap_or(Value::Null)
+                    }
+                }
+                Source::Agg(a) => match percent_of(a) {
+                    // A group with no value answers 0, as the plugin does.
+                    Some(p) => match typed(&c.ty, b.get(a).and_then(|x| percentile_value(x, p))) {
+                        Value::Null if c.ty == "double" => json!(0.0),
+                        Value::Null => json!(0),
+                        v => v,
+                    },
+                    None => typed(&c.ty, b.get(a).and_then(|x| x.get(stat_key(func_of(a))))),
+                },
                 Source::Top(f) => b
                     .get(crate::dedup::TOP)
                     .and_then(|t| t.get("hits"))
@@ -253,18 +392,19 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
                 _ => Value::Null,
             })
             .collect();
-        if let Some((name, op, lit)) = having {
-            let at = plan.columns.iter().position(|c| &c.name == name);
-            if !at
-                .and_then(|i| row.get(i))
-                .is_some_and(|v| passes(v, *op, lit))
-            {
-                continue;
-            }
+        if let Some((at, op, lit)) = having
+            && !row.get(*at).is_some_and(|v| passes(v, *op, lit))
+        {
+            continue;
         }
         out.push(row);
     }
     Ok(out)
+}
+
+/// The function of an aggregate's column name: `var_samp` of `var_samp(age)`.
+fn func_of(name: &str) -> &str {
+    name.split('(').next().unwrap_or(name)
 }
 
 fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {

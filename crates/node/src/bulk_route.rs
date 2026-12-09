@@ -17,6 +17,9 @@ use crate::ingest_run::IngestPipelines;
 use crate::update_bulk::RoleUpdates;
 use crate::writer::{RoleTarget, WriterRole};
 
+#[path = "bulk_streaming_route.rs"]
+mod streaming;
+
 /// The least a bulk with a declared length takes from the budget.
 const MIN_GRANT: usize = 64 << 10;
 
@@ -57,6 +60,8 @@ pub struct BulkService {
     ids: IdLanes,
     ingest: Option<Arc<IngestPipelines>>,
     scripts: Option<Arc<dyn oss_types::stored_scripts::StoredScripts>>,
+    writes: crate::security_audit::writes::Slot,
+    auto_create: Option<Arc<crate::doc_route::auto_create::AutoCreate>>,
 }
 
 /// A request body as a reader: each chunk is copied out whole, so the buffer
@@ -127,7 +132,28 @@ impl BulkService {
             ids: IdLanes::new(address),
             ingest: None,
             scripts: None,
+            writes: crate::security_audit::writes::Slot::default(),
+            auto_create: None,
         }
+    }
+
+    /// The same, making an index an item names that is not there, as the
+    /// setting `auto` follows allows.
+    #[must_use]
+    pub fn with_auto_create(
+        mut self,
+        auto: Arc<crate::doc_route::auto_create::AutoCreate>,
+    ) -> Self {
+        self.auto_create = Some(auto);
+        self
+    }
+
+    /// The same, recording committed items through the audit log `writes`
+    /// holds once security is assembled (docs/adr/0193).
+    #[must_use]
+    pub fn with_audit(mut self, writes: crate::security_audit::writes::Slot) -> Self {
+        self.writes = writes;
+        self
     }
 
     /// The same, resolving a script named by `id` in an update item through
@@ -201,10 +227,12 @@ impl BulkService {
             routing: req.param("routing").map(|v| v.into_owned()),
             pipeline: req.param("pipeline").map(|v| v.into_owned()),
             require_alias: req.param("require_alias").is_some_and(|v| v == "true"),
+            index_map: req.index_map(),
         };
         let refresh = refresh(req.param("refresh").as_deref())?;
         crate::doc_route::write_params::check_ack(req)?;
         check_source(req)?;
+        let plan = crate::security_audit::writes::Plan::of(&self.writes, req.principal());
         let mut config = self.config;
         let declared = req.body().declared_length();
         if let Some(declared) = declared.filter(|_| self.role.pipeline_depth() > 1) {
@@ -221,7 +249,8 @@ impl BulkService {
         let chunk = req.body().max_chunk().max(4096);
         // ALLOC: one read buffer a bulk, the body's largest chunk.
         let mut buffer = vec![0u8; chunk];
-        let mut target = RoleTarget::new(&self.role);
+        let auto = self.auto_create.as_ref().and_then(|a| a.for_request(req));
+        let mut target = RoleTarget::new(&self.role).with_auto_create(auto.as_ref());
         // Its own generator: no lock is held while the request waits for
         // its log commit.
         let mut ids = self.ids.generator();
@@ -255,6 +284,9 @@ impl BulkService {
         // whole-request refusal.
         let unapplied = streamed?;
         let items = run.finish()?;
+        if let Some(plan) = &plan {
+            plan.record(&items, None);
+        }
         let skipped = pipelines
             .as_ref()
             .map_or(0, crate::ingest_run::Run::geo_skipped);
@@ -301,5 +333,5 @@ pub fn routes(router: Router, service: Arc<BulkService>) -> Result<Router, Route
             )?;
         }
     }
-    Ok(router)
+    streaming::routes(router)
 }

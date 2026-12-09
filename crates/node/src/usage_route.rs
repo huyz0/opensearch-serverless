@@ -38,6 +38,7 @@ pub struct UsageService {
     pub(crate) slots: Option<Arc<crate::search_slots::SearchSlots>>,
     pub(crate) queue: Option<Arc<crate::search_queue::QueueAdmission>>,
     pub(crate) budget: Option<oss_mem::MemoryBudget>,
+    pub(crate) requests: Arc<crate::usage_metrics::request_stats::RequestStats>,
     #[cfg(target_os = "linux")]
     resident_pages: bool,
 }
@@ -59,6 +60,7 @@ impl UsageService {
             slots: None,
             queue: None,
             budget: None,
+            requests: Arc::default(),
             #[cfg(target_os = "linux")]
             resident_pages: false,
         }
@@ -308,7 +310,10 @@ impl Assembled {
             .router
             .with_cost_scope(Arc::new(crate::cost_header::NodeCostScope::new(
                 &service.node_id,
-            )));
+            )))
+            .with_request_observer(
+                Arc::clone(&service.requests) as Arc<dyn oss_rest::RequestObserver>
+            );
         let service = Arc::new(service);
         let router = routes(router, Arc::clone(&service)).map_err(AssembleError::Route)?;
         self.router =
@@ -344,7 +349,7 @@ pub fn attach(
         Arc::clone(&now),
     );
     service = service.with_memory_budget(budget.clone());
-    if config.resident_page_bytes != 0 {
+    if config.tuning.resident_page_bytes != 0 {
         service = service.with_resident_pages();
     }
     if let Some(queue) = &assembled.search_queue {

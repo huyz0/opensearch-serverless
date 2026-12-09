@@ -291,6 +291,11 @@ fn routes_whose_indices_are_in_the_body_or_that_are_proxied_need_all_access() {
         ("POST", "/_plugins/_alerting/monitors"),
         ("DELETE", "/_plugins/_alerting/monitors/x"),
         ("PUT", "/_plugins/_alerting/monitors"),
+        ("POST", "/_plugins/_alerting/comments/a1"),
+        ("PUT", "/_plugins/_alerting/comments/c1"),
+        ("DELETE", "/_plugins/_alerting/comments/c1"),
+        ("POST", "/_plugins/_alerting/comments/_search"),
+        ("GET", "/_plugins/_alerting/comments/_search"),
     ] {
         let reply = send(&r, USER, m, t, Some("{}"));
         assert_eq!(reply.0, 403, "{m} {t}: {reply:?}");
@@ -308,9 +313,17 @@ fn every_management_route_refuses_a_user_without_the_administrator_role() {
     let (node, _, _) = assembled_with(&secured(), 256 << 20);
     let routes = node.router().routes();
     let mut sent = 0;
-    for (method, pattern) in routes.iter().filter(|(_, p)| HANDLER.contains(p)) {
+    // Minting an on-behalf-of token is open to every signed-in user
+    // (ADR 0172); its own tests cover who may call it.
+    const OPEN: &str = "/_plugins/_security/api/generateonbehalfoftoken";
+    for (method, pattern) in routes
+        .iter()
+        .filter(|(_, p)| HANDLER.contains(p) && *p != OPEN)
+    {
         let Some(method) = method else { continue };
-        let path = pattern.replace("{name}", "x");
+        let path = pattern
+            .replace("{name}", "x")
+            .replace("{id}", "0123456789abcdef");
         let reply = call_rig(&r, Some(USER), method.as_str(), &path, Some("{}"));
         assert_eq!(reply.0, 403, "{method:?} {path}: {reply:?}");
         assert!(

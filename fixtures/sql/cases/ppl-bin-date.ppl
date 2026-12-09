@@ -1,0 +1,1 @@
+source=compat-sql | bin joined span=10 | fields joined

@@ -36,6 +36,31 @@ fn days(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
 
+/// A date's bucket start for a `date_histogram` source: a fixed interval floors the epoch
+/// milliseconds, a calendar one the year or month of the text.
+fn date_floor(spec: &Value, text: &str, ms: i64) -> i64 {
+    if let Some(c) = spec["calendar_interval"].as_str() {
+        let cut = if c == "1y" { 4 } else { 7 };
+        let mut head = text[..cut].to_owned();
+        head.push_str(if c == "1y" {
+            "-01-01T00:00:00Z"
+        } else {
+            "-01T00:00:00Z"
+        });
+        return date_millis(&head).unwrap();
+    }
+    let f = spec["fixed_interval"].as_str().unwrap();
+    let (n, unit) = f.split_at(f.len() - 1);
+    let unit_ms = match unit {
+        "s" => 1000,
+        "m" => 60_000,
+        "h" => 3_600_000,
+        _ => 86_400_000,
+    };
+    let w = n.parse::<i64>().unwrap() * unit_ms;
+    ms.div_euclid(w) * w
+}
+
 /// `2024-01-05T10:00:00Z` as epoch milliseconds.
 fn date_millis(s: &str) -> Option<i64> {
     let (d, t) = s.trim_end_matches('Z').split_once('T')?;
@@ -302,6 +327,17 @@ pub fn aggregate(docs: &[Value], aggs: &Value) -> Value {
             }
             "min" => json!({"value": numbers(docs, field).into_iter().reduce(f64::min)}),
             "max" => json!({"value": numbers(docs, field).into_iter().reduce(f64::max)}),
+            "cardinality" => {
+                let own = field.trim_end_matches(".keyword");
+                let distinct: std::collections::BTreeSet<String> = docs
+                    .iter()
+                    .flat_map(|d| values(d, own))
+                    .map(|v| v.to_string())
+                    .collect();
+                json!({"value": distinct.len()})
+            }
+            "extended_stats" => extended_stats(&numbers(docs, field)),
+            "percentiles" => percentiles(&numbers(docs, field), &body["percents"]),
             "composite" => composite(docs, body, spec.get("aggregations")),
             "top_hits" => {
                 let size = body["size"].as_u64().unwrap() as usize;
@@ -319,31 +355,61 @@ pub fn aggregate(docs: &[Value], aggs: &Value) -> Value {
     Value::Object(out)
 }
 
+/// The variances and deviations of an `extended_stats`, by the engine's sums of squares;
+/// the sampling ones are null for fewer than two values, all of them for none.
+#[path = "eval_stats.rs"]
+mod stats;
+use stats::{extended_stats, percentiles};
+
 fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
-    let sources: Vec<(String, String, bool)> = body["sources"]
+    let sources: Vec<(String, String, bool, Option<f64>)> = body["sources"]
         .as_array()
         .unwrap()
         .iter()
         .map(|s| {
             let (k, t) = s.as_object().unwrap().iter().next().unwrap();
+            let src = ["histogram", "date_histogram"]
+                .iter()
+                .find_map(|k| t.get(*k))
+                .unwrap_or(&t["terms"]);
             (
                 k.clone(),
-                t["terms"]["field"].as_str().unwrap().to_owned(),
-                t["terms"]["order"] == "desc",
+                src["field"].as_str().unwrap().to_owned(),
+                src["order"] == "desc",
+                src["interval"].as_f64(),
             )
         })
         .collect();
     let key_of = |d: &Value| -> Vec<Value> {
         sources
             .iter()
-            .map(|(_, f, _)| values(d, f).first().map_or(Value::Null, |v| (*v).clone()))
+            .enumerate()
+            .map(|(i, (_, f, _, width))| {
+                let v = values(d, f).first().map_or(Value::Null, |v| (*v).clone());
+                let date = body["sources"][i]
+                    .as_object()
+                    .and_then(|o| o.values().next())
+                    .and_then(|t| t.get("date_histogram"));
+                if let (Some(spec), Some(ms)) = (date, v.as_str().and_then(date_millis)) {
+                    return json!(date_floor(spec, v.as_str().unwrap(), ms));
+                }
+                match (width, v.as_f64()) {
+                    (Some(w), Some(x)) => json!((x / w).floor() * w),
+                    _ => v,
+                }
+            })
             .collect()
     };
     let mut groups: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
     let missing = body["sources"][0]
         .as_object()
         .and_then(|o| o.values().next())
-        .and_then(|t| t["terms"]["missing_bucket"].as_bool())
+        .and_then(|t| {
+            t["terms"]["missing_bucket"]
+                .as_bool()
+                .or_else(|| t["histogram"]["missing_bucket"].as_bool())
+                .or_else(|| t["date_histogram"]["missing_bucket"].as_bool())
+        })
         .unwrap_or(false);
     for d in docs {
         let k = key_of(d);
@@ -356,7 +422,7 @@ fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
         }
     }
     groups.sort_by(|(a, _), (b, _)| {
-        for (i, (_, _, desc)) in sources.iter().enumerate() {
+        for (i, (_, _, desc, _)) in sources.iter().enumerate() {
             let c = match (&a[i], &b[i]) {
                 (Value::Null, Value::Null) => Ordering::Equal,
                 (Value::Null, _) => Ordering::Less,
@@ -376,7 +442,7 @@ fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
     });
     let after = body.get("after").and_then(Value::as_object);
     if let Some(after) = after {
-        let a: Vec<Value> = sources.iter().map(|(n, _, _)| after[n].clone()).collect();
+        let a: Vec<Value> = sources.iter().map(|(n, ..)| after[n].clone()).collect();
         let pos = groups
             .iter()
             .position(|(k, _)| *k == a)
@@ -391,7 +457,7 @@ fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
             let key: serde_json::Map<String, Value> = sources
                 .iter()
                 .zip(k)
-                .map(|((n, _, _), v)| (n.clone(), v.clone()))
+                .map(|((n, ..), v)| (n.clone(), v.clone()))
                 .collect();
             let mut b = json!({"key": key, "doc_count": m.len()});
             if let Some(s) = subs {

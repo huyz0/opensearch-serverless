@@ -93,7 +93,7 @@ fn head_after_a_join_slices_the_joined_rows() {
 
 // AC-3
 #[test]
-fn a_lookup_takes_the_first_row_and_a_shared_name_takes_the_other_value_when_found() {
+fn a_lookup_answers_a_row_per_match_and_a_shared_name_takes_the_other_value_when_found() {
     let q = "source=t | lookup o name | fields name, n, age";
     let right = [
         json!({"name": "ann", "n": 1, "age": 90}),
@@ -102,7 +102,12 @@ fn a_lookup_takes_the_first_row_and_a_shared_name_takes_the_other_value_when_fou
     let v = run(q, &people(), &right);
     assert_eq!(
         v["datarows"],
-        json!([["ann", 1, 90], ["bob", null, 2], [null, null, 3]])
+        json!([
+            ["ann", 1, 90],
+            ["ann", 2, 91],
+            ["bob", null, 2],
+            [null, null, 3]
+        ])
     );
 }
 

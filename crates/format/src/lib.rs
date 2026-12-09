@@ -43,8 +43,11 @@ mod bucket_manifest;
 mod change_stripe;
 mod cluster_settings;
 mod descriptor;
+mod directory;
 mod doc_set;
 mod error;
+mod field_bounds;
+mod geo_bounds;
 mod index_record;
 mod json;
 mod json_write;
@@ -110,12 +113,20 @@ pub use cluster_settings::{
     ClusterSettings, KNN_EF_SEARCH, MAX_CLUSTER_SETTINGS_BYTES, Setting, SettingsRefused,
 };
 pub use descriptor::{DescriptorRecord, IndexDescriptor, TOMBSTONE_PREFIX};
+pub use directory::{
+    LOG_LEN, MAX_ROOT_BYTES, MOVED_CONTENT, MOVED_ENTRY, Root, SHARD_BITS, SHARD_CAP, SHARD_COUNT,
+    directory_root_key, shard_base, shard_of,
+};
 pub use doc_set::{
     DocKind, DocSetMarker, MAX_DOC_BYTES, MAX_DOC_NAME_BYTES, MAX_DOC_SET_MARKER_BYTES, MAX_DOCS,
     MAX_MODEL_BYTES, MAX_PLUGIN_STATE_BYTES, MAX_REPORT_DEFINITIONS, doc_content_key,
     doc_set_marker_key,
 };
 pub use error::FormatError;
+pub use field_bounds::{
+    FieldBounds, KeywordBound, MAX_ABSENT_FIELDS, MAX_BOUND_BYTES, MAX_FIELD_BOUNDS_BYTES,
+};
+pub use geo_bounds::{GeoBound, GeoRange, MAX_GEO_BYTES, MAX_GEO_FIELDS};
 pub use index_record::{
     EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord, ROUTING_SHARDS, SHARED_ROUTING_SHARDS,
 };
@@ -142,8 +153,9 @@ pub use members::{
     decode_members, encode_digest, encode_members, lease_digest_key, lease_key, members_index_key,
 };
 pub use monitor_index::{
-    MAX_MONITOR_BYTES, MAX_MONITOR_ID_BYTES, MAX_MONITOR_INDEX_BYTES, MAX_MONITORS,
-    MAX_SCHEDULE_BYTES, MonitorEntry, MonitorIndex, monitor_content_key, monitor_index_key,
+    MAX_DELEGATE_REFS, MAX_DELEGATES, MAX_MONITOR_BYTES, MAX_MONITOR_ID_BYTES,
+    MAX_MONITOR_INDEX_BYTES, MAX_MONITORS, MAX_SCHEDULE_BYTES, MonitorEntry, MonitorIndex,
+    monitor_content_key, monitor_index_key,
 };
 pub use node_lease::{MAX_LEASE_BYTES, NodeLease, NodeLogEpoch, java_order};
 pub use node_log::{

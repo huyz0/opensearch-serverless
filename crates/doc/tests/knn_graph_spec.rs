@@ -10,11 +10,13 @@ use oss_doc::lucene::{FieldNumbers, Indexer, Meta};
 use oss_doc::mapping::{Mapping, ParseOptions};
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: Some(true),
     knn_models: false,
     nested: false,
     geo: false,
     percolator: false,
+    wildcard: false,
 };
 
 #[derive(Default)]
@@ -93,7 +95,7 @@ fn explicit_native_methods_select_their_codec_after_mapping_round_trip() {
         ("ivf", KnnVectorsFormat::ivf(128, 0).unwrap()),
         (
             "disk_hnsw",
-            KnnVectorsFormat::hnsw_disk(0, 16, 100).unwrap(),
+            KnnVectorsFormat::hnsw_disk(2, 16, 100).unwrap(),
         ),
     ] {
         let text = format!(
@@ -121,11 +123,108 @@ fn explicit_native_methods_select_their_codec_after_mapping_round_trip() {
     }
 }
 
+/// docs/specs/native-ann AC-12: the disk HNSW code quantizer is `nibble`
+/// unless the mapping says `bbq`; the choice survives the mapping's echo.
+#[test]
+fn disk_hnsw_quantizer_is_a_mapping_parameter() {
+    for (params, wire) in [
+        ("", 2),
+        (r#","parameters":{"quantizer":"nibble"}"#, 2),
+        (r#","parameters":{"quantizer":"bbq"}"#, 0),
+        (r#","parameters":{"quantizer":"int7"}"#, 3),
+    ] {
+        let text = format!(
+            r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":2,"method":{{"name":"disk_hnsw","engine":"extended"{params}}}}}}}}}"#
+        );
+        let mapping = Mapping::parse_with(text.as_bytes(), ON).unwrap();
+        let echoed = mapping.to_json();
+        let mapping = Mapping::parse_with(echoed.as_bytes(), ON).unwrap();
+        let source = br#"{"v":[1,2]}"#;
+        let parsed = document::parse(&mapping, "1", source).unwrap();
+        let meta = Meta {
+            id: "1",
+            seq_no: 0,
+            primary_term: 1,
+            version: 1,
+            source,
+        };
+        let mut numbers = Numbers::default();
+        Indexer::new()
+            .document_with_vectors(&mut numbers, &mapping, &parsed, &meta, None)
+            .unwrap();
+        assert_eq!(
+            numbers.formats,
+            [KnnVectorsFormat::hnsw_disk(wire, 16, 100).unwrap()]
+        );
+    }
+    for extra in [
+        r#"{"name":"disk_hnsw","engine":"extended","parameters":{"quantizer":"int8"}}"#,
+        r#"{"name":"disk_hnsw","engine":"extended","parameters":{"quantizer":2}}"#,
+        r#"{"name":"disk_hnsw","engine":"extended","parameters":{"quantizer":"bbq","m":8}}"#,
+        r#"{"name":"ivf","engine":"extended","parameters":{"quantizer":"nibble"}}"#,
+        r#"{"name":"ivf","engine":"extended","parameters":{"quantizer":"int7"}}"#,
+        r#"{"name":"ivf","engine":"extended","parameters":{"quantizer":4}}"#,
+        r#"{"name":"ivf","engine":"extended","parameters":{"quantizer":"erq9"}}"#,
+        r#"{"name":"ivf","engine":"extended","parameters":{"quantizer":"bbq","nlist":8}}"#,
+    ] {
+        let text = format!(
+            r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":2,"method":{extra}}}}}}}"#
+        );
+        assert!(Mapping::parse_with(text.as_bytes(), ON).is_err(), "{text}");
+    }
+}
+
+/// docs/specs/ivf-quantizer AC-2, AC-3: an `ivf` field's code quantizer is
+/// `bbq` (wire 0) unless the mapping names another; the choice survives the
+/// mapping's echo, and a mapping that names none is unchanged.
+#[test]
+fn ivf_quantizer_is_a_mapping_parameter() {
+    for (params, wire) in [
+        ("", 0),
+        (r#","parameters":{"quantizer":"bbq"}"#, 0),
+        (r#","parameters":{"quantizer":"osq4"}"#, 2),
+        (r#","parameters":{"quantizer":"erq2"}"#, 4),
+        (r#","parameters":{"quantizer":"erq3"}"#, 5),
+        (r#","parameters":{"quantizer":"erq4"}"#, 6),
+        (r#","parameters":{"quantizer":"auto"}"#, 12),
+    ] {
+        let text = format!(
+            r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":2,"method":{{"name":"ivf","engine":"extended"{params}}}}}}}}}"#
+        );
+        let mapping = Mapping::parse_with(text.as_bytes(), ON).unwrap();
+        let echoed = mapping.to_json();
+        assert_eq!(
+            echoed.contains("\"quantizer\""),
+            !params.is_empty(),
+            "{echoed}"
+        );
+        let mapping = Mapping::parse_with(echoed.as_bytes(), ON).unwrap();
+        let source = br#"{"v":[1,2]}"#;
+        let parsed = document::parse(&mapping, "1", source).unwrap();
+        let meta = Meta {
+            id: "1",
+            seq_no: 0,
+            primary_term: 1,
+            version: 1,
+            source,
+        };
+        let mut numbers = Numbers::default();
+        Indexer::new()
+            .document_with_vectors(&mut numbers, &mapping, &parsed, &meta, None)
+            .unwrap();
+        assert_eq!(
+            numbers.formats,
+            [KnnVectorsFormat::ivf_quantized(128, 0, wire).unwrap()],
+            "{params}"
+        );
+    }
+}
+
 #[test]
 fn native_methods_refuse_other_encodings_metrics_and_parameters() {
     for extra in [
         r#""method":{"name":"ivf","engine":"extended"},"data_type":"byte""#,
-        r#""method":{"name":"ivf","engine":"extended","space_type":"innerproduct"}"#,
+        r#""method":{"name":"ivf","engine":"extended","space_type":"l1"}"#,
         r#""method":{"name":"ivf","engine":"extended","parameters":{"nlist":12}}"#,
         r#""method":{"name":"hnsw","engine":"extended"}"#,
     ] {
@@ -291,4 +390,11 @@ fn graph_fields_previously_added_to_a_disabled_index_keep_their_format() {
         actual.value,
         FieldValue::Binary(br#"{"new":[1,2],"legacy":1,"explicit":1}"#.to_vec())
     );
+}
+
+/// docs/specs/ivf-quantizer: a quantizer beside a model is refused.
+#[test]
+fn an_ivf_quantizer_beside_a_model_is_refused() {
+    let text = r#"{"properties":{"v":{"type":"knn_vector","dimension":2,"model_id":"m1","method":{"name":"ivf","engine":"extended","parameters":{"quantizer":"erq4"}}}}}"#;
+    assert!(Mapping::parse_with(text.as_bytes(), ON).is_err());
 }

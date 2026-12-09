@@ -37,7 +37,7 @@ pub(crate) enum Shape {
     /// Rows from aggregations: whether a composite pages them, and the `HAVING` to apply.
     Aggs {
         grouped: bool,
-        having: Option<(String, crate::ast::CmpOp, crate::ast::Lit)>,
+        having: Option<(usize, crate::ast::CmpOp, crate::ast::Lit)>,
         /// Columns to order the bucket rows by when the order is not on group keys.
         sort: Vec<(usize, bool)>,
         offset: usize,
@@ -333,6 +333,7 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
                 });
             }
             Item::Expr(expr, alias, text) => {
+                crate::ppl_bin::check(expr, mapping)?;
                 let mut read = Vec::new();
                 expr.fields(&mut read);
                 for f in read {
@@ -418,6 +419,9 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
     }
     if score {
         body.insert("track_scores".into(), Value::Bool(true));
+    }
+    if sort.is_empty() {
+        sort = crate::window::sort_keys(sel, mapping)?;
     }
     if sort.is_empty() && windowed.is_some() {
         // The rows a window sees are in index order unless a sort says otherwise.

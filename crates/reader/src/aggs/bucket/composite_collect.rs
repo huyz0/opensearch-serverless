@@ -165,9 +165,16 @@ fn reads<S: BlobStore + 'static>(
     let ty = type_name(&field.ty).to_owned();
     let reads = match (&field.ty, source.kind) {
         (FieldType::Text, _) => return Err(text_fielddata(&source.field)),
+        (FieldType::Wildcard, SourceKind::Terms) => {
+            // ALLOC: error path; one message.
+            return Err(bad_request(format!(
+                "Field [{}] of type [wildcard] is not supported for aggregation [terms]",
+                source.field
+            )));
+        }
         (FieldType::Keyword, SourceKind::Terms) => Reads::Keyword,
         (FieldType::Int { .. } | FieldType::Long | FieldType::Date, _) => Reads::Long,
-        (FieldType::Keyword, kind) => {
+        (FieldType::Keyword | FieldType::Wildcard, kind) => {
             let what = match kind {
                 SourceKind::DateHistogram { .. } => "date_histogram",
                 _ => "histogram",

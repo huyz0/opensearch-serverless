@@ -37,7 +37,7 @@ src/shared.rs	new		the state every worker shares, split from conn.rs
 src/linger.rs	new		the graceful close of a connection, split from conn.rs
 src/cost.rs	new		the response header of a request that asked what its store requests cost (ADR 0061)
 src/error/tests.rs	new		tests of the error bodies and the root cause
-src/trusted.rs	new		the secret and header names a trusted front uses to vouch for a client-certificate name
+src/trusted.rs	new		the secret a trusted front shares and the header names no client may send
 src/tenant.rs	new		the shared bounded raw-header tenant parser, consistent across admission, authorization and handlers
 src/head_tests.rs	new		tests for head.rs
 src/filter_path/mod.rs	port	libs/core/src/main/java/org/opensearch/core/xcontent/filtering/FilterPath.java@49f238ed	FilterPath's parsing and glob matching, includes and - excludes; applied to a document as it streams over the request tokenizer rather than inside a generator
@@ -46,3 +46,12 @@ src/filter_path/tests.rs	new		tests for filter_path
 src/response_parts.rs	new		reason phrases, a byte counter, a fixed-slice writer and a fixed string, moved out of response.rs
 src/router_list.rs	new		the route listings, split out of router.rs to keep it under the size limit
 src/router_split.rs	port	server/src/main/java/org/opensearch/common/path/PathTrie.java@49f238ed	path splitting as PathTrie splits on /, split out of router.rs to keep it under the size limit
+src/namespace.rs	new		per-request index map and request hook, the seam tenant isolation uses (ADR 0180), and the response hook compliance events use (ADR 0193)
+src/router_legacy.rs	new		deprecated path prefixes served by their successor routes, as plugins keep _opendistro beside _plugins
+src/preface.rs	new		the edge preface: a PROXY v2 header vouching for the client's address, certificate name and transport
+src/proxy_claims.rs	new		the proxy headers taken out of every request for the guard, when a proxy domain is configured
+src/token_param.rs	new		the JWT URL parameter taken out of the query before routing and handed to the guard
+src/preface_tests.rs	new		tests for preface.rs
+src/conn_reply.rs	new		the refusals, timeout and header-token helpers the connection loop shares
+tests/preface.rs	new		the preface through a running server: parking, a late or forged preface, the time bound
+tests/observer.rs	new		the request observer through a running server: route, status of an answer and of a refusal, handler time

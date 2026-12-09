@@ -11,6 +11,9 @@ use lucene_index::index_writer::{DocumentVector, ExplicitDocument, ExplicitField
 use lucene_util::half_float::half_float_to_sortable_short;
 
 use super::Indexer;
+
+/// `IndexWriter.MAX_TERM_LENGTH`: the longest value a field of bytes holds.
+const MAX_TERM_LENGTH: usize = 32_766;
 use super::encode::{
     double_to_sortable_long, float_to_sortable_int, int_point, long_point, short_point,
 };
@@ -181,6 +184,24 @@ impl Builder {
             }
             bytes
         })
+    }
+
+    /// A `wildcard` value as a binary doc value; a value over the largest
+    /// term a Lucene index accepts is refused as a keyword's is.
+    pub(super) fn wildcard(
+        &mut self,
+        number: i32,
+        name: &str,
+        value: &str,
+    ) -> Result<(), MappingError> {
+        if value.len() > MAX_TERM_LENGTH {
+            // ALLOC: error path; one message.
+            return Err(MappingError::illegal_argument(&format!(
+                "Document contains at least one immense term in field=\"{name}\" (whose UTF8 encoding is longer than the max length {MAX_TERM_LENGTH})"
+            )));
+        }
+        // ALLOC: one value, bounded by the document's bytes.
+        self.binary_doc_value(number, name, || value.as_bytes().to_vec())
     }
 
     fn binary_doc_value(

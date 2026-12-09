@@ -153,11 +153,7 @@ fn dls_and_fls_on_one_permission_both_apply() {
 // docs/specs/security-complete AC-45
 #[test]
 fn include_lists_and_masked_fields_grant_nothing() {
-    for extra in [
-        r#""fls":["owner"]"#,
-        r#""masked_fields":["secret::SHA-256"]"#,
-        r#""masked_fields":["sec*"]"#,
-    ] {
+    for extra in [r#""fls":["~"]"#, r#""masked_fields":["secret::MD5"]"#] {
         let dir = TempDir::new("boot-fls-include");
         let role = format!(
             r#"{{"index_permissions":[{{"index_patterns":["docs*"],"allowed_actions":["read"],{extra}}}]}}"#
@@ -296,6 +292,41 @@ fn a_masked_field_is_returned_as_its_digest() {
     assert_eq!(w["hits"]["hits"][0]["_source"]["secret"], digests[0]);
     let admin_view = admin(&n, "POST", "/docs/_search", Some("{}"));
     assert!(admin_view.1.contains(r#""secret":"s1""#), "{admin_view:?}");
+}
+
+// docs/specs/security-parity AC-6.3
+#[test]
+fn an_algorithm_a_regex_and_a_wildcard_mask_as_stock_entries_say() {
+    let role = |entry: &str| {
+        format!(
+            r#"{{"index_permissions":[{{"index_patterns":["docs*"],"allowed_actions":["read"],"masked_fields":["{entry}"]}}]}}"#
+        )
+    };
+    for (entry, want) in [
+        ("secret::SHA-256", 64),
+        ("secret::SHA-512", 128),
+        ("sec*", 64),
+    ] {
+        let dir = TempDir::new("boot-mask-algo");
+        let n = node_with(&dir, &role(entry));
+        let r = search(&n, r#"{"sort":[{"n":"asc"}]}"#);
+        assert_eq!(r.0, 200, "{entry}: {r:?}");
+        let v: serde_json::Value = serde_json::from_str(&r.1).expect("json");
+        let got = v["hits"]["hits"][0]["_source"]["secret"]
+            .as_str()
+            .expect("masked");
+        assert_eq!(got.len(), want, "{entry}: {got}");
+        assert!(!r.1.contains("\"s1\""), "{entry}: {r:?}");
+        // A request naming the field (by its pattern) is still refused.
+        let named = search(&n, r#"{"query":{"term":{"secret":"s1"}}}"#);
+        assert_eq!(named.0, 403, "{entry}: {named:?}");
+    }
+    let dir = TempDir::new("boot-mask-regex");
+    let n = node_with(&dir, &role(r"secret::/s/::#"));
+    let r = search(&n, r#"{"sort":[{"n":"asc"}]}"#);
+    assert_eq!(r.0, 200, "{r:?}");
+    let v: serde_json::Value = serde_json::from_str(&r.1).expect("json");
+    assert_eq!(v["hits"]["hits"][0]["_source"]["secret"], "#1", "{r:?}");
 }
 
 // docs/specs/security-complete AC-61

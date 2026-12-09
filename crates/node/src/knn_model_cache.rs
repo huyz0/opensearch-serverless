@@ -158,7 +158,7 @@ impl ModelCache {
                     "circuit_breaking_exception",
                     // ALLOC: error path; one message.
                     format!(
-                        "a model of {bytes} bytes does not fit the knn_models pool of {} bytes; raise OSS_KNN_MODELS_MB",
+                        "a model of {bytes} bytes does not fit the knn_models pool of {} bytes; raise serverless.knn.models_mb",
                         self.budget.limit(Pool::KnnModels)
                     ),
                 ));

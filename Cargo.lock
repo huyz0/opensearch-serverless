@@ -18,6 +18,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "aes"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0"
+dependencies = [
+ "cfg-if",
+ "cipher",
+ "cpufeatures 0.2.17",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1288,7 +1299,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 [[package]]
 name = "lucene-aggs"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "jiff",
  "lucene-analysis",
@@ -1303,7 +1314,7 @@ dependencies = [
 [[package]]
 name = "lucene-analysis"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-util",
  "miniz_oxide",
@@ -1315,7 +1326,7 @@ dependencies = [
 [[package]]
 name = "lucene-analysis-icu"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-analysis",
  "lucene-index",
@@ -1325,7 +1336,7 @@ dependencies = [
 [[package]]
 name = "lucene-codecs"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "crc32fast",
  "lucene-store",
@@ -1338,7 +1349,7 @@ dependencies = [
 [[package]]
 name = "lucene-disk-hnsw"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-codecs",
  "lucene-ivf",
@@ -1352,7 +1363,7 @@ dependencies = [
 [[package]]
 name = "lucene-engine"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-aggs",
  "lucene-analysis",
@@ -1375,7 +1386,7 @@ dependencies = [
 [[package]]
 name = "lucene-expressions"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-index",
  "lucene-search",
@@ -1387,7 +1398,7 @@ dependencies = [
 [[package]]
 name = "lucene-facet"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-codecs",
  "lucene-index",
@@ -1401,7 +1412,7 @@ dependencies = [
 [[package]]
 name = "lucene-faiss"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-store",
  "lucene-util",
@@ -1412,7 +1423,7 @@ dependencies = [
 [[package]]
 name = "lucene-highlighter"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-analysis",
  "lucene-codecs",
@@ -1426,7 +1437,7 @@ dependencies = [
 [[package]]
 name = "lucene-index"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-analysis",
  "lucene-codecs",
@@ -1444,7 +1455,7 @@ dependencies = [
 [[package]]
 name = "lucene-ivf"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-store",
  "lucene-util",
@@ -1456,7 +1467,7 @@ dependencies = [
 [[package]]
 name = "lucene-misc"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-codecs",
  "lucene-index",
@@ -1469,7 +1480,7 @@ dependencies = [
 [[package]]
 name = "lucene-ml"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "aws-lc-rs",
  "lucene-util",
@@ -1482,7 +1493,7 @@ dependencies = [
 [[package]]
 name = "lucene-painless"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-analysis",
  "lucene-util",
@@ -1493,7 +1504,7 @@ dependencies = [
 [[package]]
 name = "lucene-pattern-text"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-codecs",
  "lucene-index",
@@ -1504,7 +1515,7 @@ dependencies = [
 [[package]]
 name = "lucene-queryparser"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-analysis",
  "lucene-codecs",
@@ -1518,7 +1529,7 @@ dependencies = [
 [[package]]
 name = "lucene-sandbox"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-analysis",
  "lucene-codecs",
@@ -1532,7 +1543,7 @@ dependencies = [
 [[package]]
 name = "lucene-search"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-analysis",
  "lucene-codecs",
@@ -1553,7 +1564,7 @@ dependencies = [
 [[package]]
 name = "lucene-sparse"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-codecs",
  "lucene-index",
@@ -1566,7 +1577,7 @@ dependencies = [
 [[package]]
 name = "lucene-spatial3d"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-util",
  "thiserror",
@@ -1575,7 +1586,7 @@ dependencies = [
 [[package]]
 name = "lucene-spatial4j"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-spatial3d",
  "lucene-util",
@@ -1585,7 +1596,7 @@ dependencies = [
 [[package]]
 name = "lucene-store"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "crc32fast",
  "libc",
@@ -1597,7 +1608,7 @@ dependencies = [
 [[package]]
 name = "lucene-suggest"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-analysis",
  "lucene-codecs",
@@ -1611,7 +1622,7 @@ dependencies = [
 [[package]]
 name = "lucene-tensor"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-codecs",
  "lucene-index",
@@ -1623,7 +1634,7 @@ dependencies = [
 [[package]]
 name = "lucene-util"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "matrixmultiply",
  "thiserror",
@@ -1632,7 +1643,7 @@ dependencies = [
 [[package]]
 name = "lucene-vector-quant"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "lucene-util",
  "rayon",
@@ -1642,7 +1653,7 @@ dependencies = [
 [[package]]
 name = "lucene-zstd"
 version = "0.1.0"
-source = "git+https://github.com/huyz0/lucene-rust?rev=33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2#33d52ed0d59cd27ff70d93b0672bb0bedf3bb5e2"
+source = "git+https://github.com/huyz0/lucene-rust?rev=c20b8b64f58f7433d6b971dbfd0c2688b8341013#c20b8b64f58f7433d6b971dbfd0c2688b8341013"
 dependencies = [
  "thiserror",
  "zstd-safe 8.4.0",
@@ -2007,6 +2018,7 @@ name = "oss-coordinator"
 version = "0.1.0"
 dependencies = [
  "lucene-painless",
+ "onig",
  "oss-blob",
  "oss-cluster",
  "oss-doc",
@@ -2159,8 +2171,11 @@ dependencies = [
 name = "oss-node"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "base64 0.22.1",
  "bcrypt",
  "bytes",
+ "flate2",
  "h2",
  "h3",
  "h3-quinn",
@@ -2198,10 +2213,12 @@ dependencies = [
  "oss-transport",
  "oss-types",
  "oss-writer",
+ "oss-xmldsig",
  "prost",
  "prost-reflect",
  "quinn",
  "rcgen",
+ "regex",
  "ring",
  "rustls",
  "self_cell",
@@ -2283,7 +2300,9 @@ dependencies = [
  "oss-rest",
  "oss-testkit",
  "oss-types",
+ "regex",
  "self_cell",
+ "sha2 0.11.1",
  "smallvec",
  "ureq",
 ]
@@ -2345,6 +2364,7 @@ dependencies = [
  "chunkjson",
  "lucene-analysis",
  "lucene-codecs",
+ "lucene-engine",
  "lucene-index",
  "lucene-search",
  "lucene-store",
@@ -2359,6 +2379,15 @@ dependencies = [
  "oss-types",
  "rustix",
  "serde_json",
+]
+
+[[package]]
+name = "oss-xmldsig"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "x509-parser",
 ]
 
 [[package]]

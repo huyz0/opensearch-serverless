@@ -61,6 +61,8 @@ pub(super) struct Opening<'a> {
     pub(super) format: oss_writer::index::knn::WriterFormat,
     /// How long an in-memory delete version survives.
     pub(super) gc_deletes: Option<u64>,
+    /// Its `index.context_aware.enabled`.
+    pub(super) context_aware: Option<usize>,
 }
 
 /// Puts a set of modules back to live writes when a replay ends, however it
@@ -108,6 +110,7 @@ impl WriterRole {
                 unmapped_as_text: false,
                 format: Default::default(),
                 gc_deletes: Some(oss_writer::index::GC_DELETES_MILLIS),
+                context_aware: None,
             },
             |_| Ok(()),
             |_| Ok(None),
@@ -161,6 +164,7 @@ impl WriterRole {
                 opening.unmapped_as_text,
                 opening.format,
                 opening.gc_deletes,
+                opening.context_aware,
             ),
             (opening.modules, models),
             now_millis,

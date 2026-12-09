@@ -1,0 +1,1 @@
+source=compat-sql | stats count() by city | where `count()` > 1

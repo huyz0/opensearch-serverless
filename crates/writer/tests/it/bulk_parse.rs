@@ -165,6 +165,7 @@ fn request_defaults_apply_to_every_line() {
         routing: Some("r".into()),
         pipeline: Some("p".into()),
         require_alias: false,
+        index_map: None,
     };
     // The request's pipeline names one that does not exist.
     assert_eq!(

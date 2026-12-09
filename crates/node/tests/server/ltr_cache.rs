@@ -3,6 +3,8 @@
 
 #[path = "ltr_cache_admission.rs"]
 mod admission;
+#[path = "ltr_stock_stats.rs"]
+mod stock_stats;
 
 use crate::support;
 

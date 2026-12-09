@@ -12,16 +12,17 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 const AUTHINFO: &str = "/_plugins/_security/authinfo";
-const BASE: &str = "ou=people,dc=example,dc=org";
-const GROUPS: &str = "ou=groups,dc=example,dc=org";
+pub(crate) const BASE: &str = "ou=people,dc=example,dc=org";
+pub(crate) const GROUPS: &str = "ou=groups,dc=example,dc=org";
 
-fn settings(port: u16) -> LdapSettings {
+pub(crate) fn settings(port: u16) -> LdapSettings {
     LdapSettings {
-        address: Address {
+        addresses: vec![Address {
             tls: false,
+            starttls: false,
             host: "127.0.0.1".to_owned(),
             port,
-        },
+        }],
         bind_dn: Some("cn=svc,dc=example,dc=org".to_owned()),
         bind_password: "svc-secret".to_owned(),
         user_base: BASE.to_owned(),
@@ -30,15 +31,18 @@ fn settings(port: u16) -> LdapSettings {
         role_base: Some(GROUPS.to_owned()),
         role_search: "(member={0})".to_owned(),
         role_name: "cn".to_owned(),
+        user_role_attribute: None,
+        nested_depth: 0,
+        authz: None,
         ca: Vec::new(),
     }
 }
 
-fn alice_dn() -> String {
+pub(crate) fn alice_dn() -> String {
     format!("uid=alice,{BASE}")
 }
 
-fn directory() -> Arc<Directory> {
+pub(crate) fn directory() -> Arc<Directory> {
     let d = Arc::new(Directory::default());
     {
         let mut e = d.entries.lock().expect("lock");
@@ -66,13 +70,13 @@ fn directory() -> Arc<Directory> {
     d
 }
 
-struct Rigged {
-    rig: Rig,
-    dir: Arc<Directory>,
-    port: u16,
+pub(crate) struct Rigged {
+    pub(crate) rig: Rig,
+    pub(crate) dir: Arc<Directory>,
+    pub(crate) port: u16,
 }
 
-fn rigged_with(dir: Arc<Directory>, change: impl FnOnce(&mut LdapSettings)) -> Rigged {
+pub(crate) fn rigged_with(dir: Arc<Directory>, change: impl FnOnce(&mut LdapSettings)) -> Rigged {
     let port = start(&dir);
     let mut s = settings(port);
     change(&mut s);
@@ -89,7 +93,7 @@ fn rigged() -> Rigged {
     rigged_with(directory(), |_| {})
 }
 
-fn as_user(r: &Rigged, user: &str, password: &str) -> (u16, String) {
+pub(crate) fn as_user(r: &Rigged, user: &str, password: &str) -> (u16, String) {
     // Each request lands in its own throttle window.
     r.rig.now.fetch_add(11_000, Ordering::SeqCst);
     call(
@@ -105,7 +109,7 @@ fn unauthorized() -> (u16, String) {
     (401, "Unauthorized".to_owned())
 }
 
-fn json(text: &str) -> Value {
+pub(crate) fn json(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
 }
 
@@ -196,7 +200,7 @@ fn a_search_matching_two_entries_is_401() {
 // AC-33
 #[test]
 fn an_unreachable_directory_is_401() {
-    let r = rigged_with(directory(), |s| s.address.port = 1);
+    let r = rigged_with(directory(), |s| s.addresses[0].port = 1);
     assert_eq!(as_user(&r, "alice", "alice-pw"), unauthorized());
     // Stored users and the administrator are unaffected.
     assert_eq!(call(&r.rig, Some(ADMIN), "GET", AUTHINFO, None).0, 200);
@@ -281,6 +285,34 @@ fn a_directory_name_that_a_stored_user_holds_is_refused() {
         .push((admin, "root-pw".to_owned()));
     let r = rigged_with(d, |s| s.username_attribute = "cn".to_owned());
     assert_eq!(as_user(&r, "root", "root-pw"), unauthorized());
+}
+
+// docs/specs/security-parity AC-14
+#[test]
+fn a_flush_makes_a_remembered_directory_login_ask_again() {
+    let r = rigged();
+    assert_eq!(as_user(&r, "alice", "alice-pw").0, 200);
+    assert_eq!(as_user(&r, "alice", "alice-pw").0, 200);
+    let asked = || r.dir.connections.load(Ordering::SeqCst);
+    assert_eq!(asked(), 1, "the second login was remembered");
+    let flush = |path: &str| {
+        call(
+            &r.rig,
+            Some(ADMIN),
+            "DELETE",
+            &format!("{API}/{path}"),
+            None,
+        )
+        .0
+    };
+    assert_eq!(flush("cache/user/alice"), 200);
+    assert_eq!(as_user(&r, "alice", "alice-pw").0, 200);
+    assert_eq!(asked(), 2, "a per-user flush is not answered from memory");
+    assert_eq!(as_user(&r, "alice", "alice-pw").0, 200);
+    assert_eq!(asked(), 2, "remembered again");
+    assert_eq!(flush("cache"), 200);
+    assert_eq!(as_user(&r, "alice", "alice-pw").0, 200);
+    assert_eq!(asked(), 3, "the whole-cache flush too");
 }
 
 // AC-36

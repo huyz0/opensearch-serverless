@@ -22,7 +22,10 @@ use crate::dsl::queries::sltr::Sltr;
 use crate::dsl::query::parse_inner;
 use crate::dsl::rescore::Rescorer;
 use crate::failure::Failure;
-use crate::ltr::models::{Charge, Feature, FeatureSet, Models, ResolveError, Resolved, installed};
+use crate::ltr::derived::Derived;
+use crate::ltr::models::{
+    Charge, Feature, FeatureSet, Language, Models, ResolveError, Resolved, installed,
+};
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
 use crate::search::ShardError;
 
@@ -117,6 +120,11 @@ pub(crate) fn feature_set_clause(q: &Sltr, cx: &QueryContext<'_>) -> Result<Clau
     let set = sets
         .resolve(models.as_ref(), q.store.as_deref(), name)
         .map_err(resolve_failure)?;
+    if set.features.iter().any(|f| f.is_derived()) {
+        return Err(crate::lucene_query::unsupported(
+            "a derived_expression feature in a feature-set [sltr] query",
+        ));
+    }
     let queries = feature_queries(&set.features, (q, name), cx, Some((sets, models.as_ref())))?;
     let sources: Vec<Arc<dyn ValueSource>> = queries
         .into_iter()
@@ -131,7 +139,7 @@ pub(crate) fn feature_set_clause(q: &Sltr, cx: &QueryContext<'_>) -> Result<Clau
     Ok(FunctionQuery::new(Arc::new(SumFloatFunction::new(sources))).into())
 }
 
-fn zero_feature_score(cx: &QueryContext<'_>) -> Clause {
+pub(crate) fn zero_feature_score(cx: &QueryContext<'_>) -> Clause {
     // ALLOC: one placeholder clause for validation or a feature set with no active queries.
     Clause::ConstantScore(Box::new(ConstantScoreQuery::new(
         crate::lucene_query::match_all(cx),
@@ -146,8 +154,10 @@ pub(crate) struct Built {
     rescore_query_weight: f32,
     mode: QueryRescoreMode,
     model: Arc<Resolved>,
-    /// One per feature of the set; `None` for one not active.
+    /// One per feature of the set; `None` for one not active or derived.
     queries: Vec<Option<BooleanQuery>>,
+    /// One per feature of the set; `Some` for an active derived feature.
+    derived: Vec<Option<Derived>>,
 }
 
 fn refused(status: u16, kind: &'static str, reason: String) -> ShardError {
@@ -199,6 +209,8 @@ pub(crate) fn build<S: BlobStore + 'static>(
         })?;
     let queries = feature_queries(&model.features, (q, &q.model), cx, None)
         .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
+    let derived = derived_features(&model.features, q)
+        .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
     Ok(Built {
         window: r.window,
         query_weight: r.query_weight,
@@ -206,6 +218,7 @@ pub(crate) fn build<S: BlobStore + 'static>(
         mode: r.mode,
         model,
         queries,
+        derived,
     })
 }
 
@@ -253,7 +266,7 @@ pub(crate) fn feature_queries(
             .active_features
             .as_ref()
             .is_none_or(|a| a.is_empty() || a.contains(&feature.name));
-        if !active {
+        if !active || feature.is_derived() {
             queries.push(None);
             continue;
         }
@@ -276,9 +289,15 @@ pub(crate) fn feature_queries(
         } else {
             None
         };
-        let text = crate::template::render(&feature.template, &q.params, RENDER_LIMIT)
-            // ALLOC: one message or window copy a request, bounded by the request's window.
-            .map_err(|e| bad(format!("feature [{}] does not render: {e:?}", feature.name)))?;
+        let text = if feature.language == Language::Script {
+            crate::ltr::script_feature::query_text(&feature.template, &feature.params, &q.params)
+                // ALLOC: error path; one message.
+                .map_err(|e| bad(format!("feature [{}]: {e}", feature.name)))?
+        } else {
+            crate::template::render(&feature.template, &q.params, RENDER_LIMIT)
+                // ALLOC: one message or window copy a request, bounded by the request's window.
+                .map_err(|e| bad(format!("feature [{}] does not render: {e:?}", feature.name)))?
+        };
         let rec = crate::ltr::json::record(&text)
             // ALLOC: one message or window copy a request, bounded by the request's window.
             .map_err(|e| bad(format!("feature [{}] is not a query: {e}", feature.name)))?;
@@ -320,7 +339,12 @@ impl Built {
         if top == 0 {
             return Ok(());
         }
-        let mut vectors = vectors(ctx, hits.get(..top).unwrap_or_default(), &self.queries)?;
+        let mut vectors = vectors(
+            ctx,
+            hits.get(..top).unwrap_or_default(),
+            &self.queries,
+            &self.derived,
+        )?;
         let width = self.queries.len();
         for (i, hit) in hits.iter_mut().take(top).enumerate() {
             let seen = vectors
@@ -346,6 +370,7 @@ pub(crate) fn vectors(
     ctx: &ValuesContext<'_>,
     window: &[ShardScoreDoc],
     queries: &[Option<BooleanQuery>],
+    derived: &[Option<Derived>],
 ) -> Result<Vec<f32>, ShardError> {
     let top = window.len();
     let first_pass = TopDocs {
@@ -381,6 +406,49 @@ pub(crate) fn vectors(
             {
                 *v = hit.score;
             }
+        }
+    }
+    // Derived features read the row as the queries filled it, in set order.
+    for (f, derived) in derived.iter().enumerate() {
+        let Some(derived) = derived else { continue };
+        for hit in 0..top {
+            let start = hit.saturating_mul(width);
+            let value = out
+                .get(start..start.saturating_add(width))
+                .map_or(0.0, |row| derived.eval(row));
+            if let Some(slot) = out.get_mut(start.saturating_add(f)) {
+                *slot = value;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The bound expression of each active derived feature of `features`.
+pub(crate) fn derived_features(
+    features: &[Feature],
+    q: &Sltr,
+) -> Result<Vec<Option<Derived>>, Failure> {
+    // ALLOC: bounded by the stored template, the query params and the feature set, each of which has a limit.
+    let names: Vec<&str> = features.iter().map(|f| f.name.as_str()).collect();
+    // ALLOC: one entry a feature of the set, at most MAX_FEATURES.
+    let mut out = Vec::with_capacity(features.len());
+    for feature in features {
+        let active = q
+            .active_features
+            .as_ref()
+            .is_none_or(|a| a.is_empty() || a.contains(&feature.name));
+        if feature.is_derived() && active {
+            let bound = Derived::bind(&feature.template, &names, &q.params).map_err(|reason| {
+                // ALLOC: error path; one message.
+                Failure::opensearch(
+                    "illegal_argument_exception",
+                    format!("feature [{}]: {reason}", feature.name),
+                )
+            })?;
+            out.push(Some(bound));
+        } else {
+            out.push(None);
         }
     }
     Ok(out)

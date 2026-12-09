@@ -13,100 +13,14 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_format::MAX_CLUSTER_SETTINGS_BYTES;
 use oss_meta::ClusterConfig;
-use oss_types::settings::{Kind, Setting, Source};
+use oss_types::settings::{Kind, Source};
 use oss_writer::publish::staging;
 
 use super::config::NodeConfig;
 use super::support::store_of;
 
-/// Each moved environment variable and the setting that replaces it.
-#[must_use]
-pub fn moved() -> Vec<(&'static str, &'static Setting)> {
-    // ALLOC: one entry a moved knob, at start.
-    #[cfg_attr(not(feature = "coordinator"), allow(unused_mut))]
-    let mut all = vec![
-        ("OSS_AD", crate::ad_setting::AD_ENABLED.setting()),
-        ("OSS_ISM", crate::ism_setting::ISM_ENABLED.setting()),
-        ("OSS_ISM_HISTORY", crate::ism_setting::ISM_HISTORY.setting()),
-        ("OSS_ML", crate::ml_setting::ML_ENABLED.setting()),
-        (
-            "OSS_SEARCH_PIPELINES",
-            crate::search_pipelines_setting::SEARCH_PIPELINES_ENABLED.setting(),
-        ),
-        ("OSS_SQL", crate::sql_setting::SQL_ENABLED.setting()),
-        ("OSS_PPL", crate::sql_setting::PPL_ENABLED.setting()),
-        ("OSS_LTR", crate::ltr_setting::LTR_ENABLED.setting()),
-        (
-            "OSS_ASYNC_SEARCH",
-            crate::async_search_setting::ASYNC_SEARCH_ENABLED.setting(),
-        ),
-        (
-            "OSS_NOTIFICATIONS",
-            crate::notifications_setting::NOTIFICATIONS_ENABLED.setting(),
-        ),
-        (
-            "OSS_OBSERVABILITY",
-            crate::observability_setting::OBSERVABILITY_ENABLED.setting(),
-        ),
-        (
-            "OSS_REPORTS",
-            crate::reports_setting::REPORTS_ENABLED.setting(),
-        ),
-        (
-            "OSS_PLUGINS_GRPC",
-            crate::plugins_grpc_setting::PLUGINS_GRPC_ENABLED.setting(),
-        ),
-        (
-            "OSS_PLUGINS_NATIVE",
-            crate::plugins_native_setting::NATIVE_ENABLED.setting(),
-        ),
-        (
-            "OSS_JOBS_PLACEMENT",
-            crate::jobs_setting::JOBS_PLACEMENT.setting(),
-        ),
-        (
-            "OSS_JOBS_CLAIMERS",
-            crate::jobs_setting::JOBS_CLAIMERS.setting(),
-        ),
-        (
-            "OSS_TASKS_WAIT_MAX_SECS",
-            crate::jobs_setting::TASKS_WAIT_MAX.setting(),
-        ),
-        (
-            "OSS_TASKS_PER_OWNER_MAX",
-            crate::jobs_setting::TASKS_PER_OWNER_MAX.setting(),
-        ),
-        (
-            "OSS_LEASE_TTL_MS",
-            oss_cluster::early_revoke::LEASE_TTL.setting(),
-        ),
-        (
-            "OSS_LEASE_PEER_VIEW",
-            oss_cluster::lease::PEER_VIEW.setting(),
-        ),
-        ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
-        ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
-        (
-            "OSS_COMMIT_OPEN_FROM_LOGGED",
-            staging::OPEN_FROM_LOGGED.setting(),
-        ),
-        // Read from the register while the node runs; the variable is not
-        // read at all, and named here so a node that has it set says so.
-        (
-            "OSS_COMMIT_CHECKPOINT_MS",
-            staging::CHECKPOINT_MILLIS.setting(),
-        ),
-    ];
-    #[cfg(feature = "coordinator")]
-    all.extend([
-        ("OSS_KNN", crate::knn_setting::KNN_ENABLED.setting()),
-        (
-            "OSS_NESTED",
-            crate::nested_setting::NESTED_ENABLED.setting(),
-        ),
-    ]);
-    all
-}
+mod moved;
+pub use moved::moved;
 
 /// The environment, with each moved variable answered from `held` or, when
 /// `held` does not set it or sets a value its setting refuses, by its default.
@@ -116,11 +30,13 @@ pub fn over<'a>(
 ) -> impl Fn(&str) -> Option<String> + 'a {
     let moved = moved();
     move |name| match moved.iter().find(|(var, _)| *var == name) {
-        Some((_, setting)) => Some(
+        Some((var, setting)) => Some(moved::membership::vetted(
+            var,
             held.value(setting.key)
                 .filter(|v| setting.check(v).is_ok())
                 .map_or_else(|| default_text(setting.kind), str::to_owned),
-        ),
+            held,
+        )),
         None => env(name),
     }
 }
@@ -158,8 +74,23 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
             ));
         }
     }
+    out.extend(moved::membership::warnings(held));
     out.extend(derived_off(held));
+    out.extend(raised_heap(held));
     out
+}
+
+/// A warning when the register's heap bound is under the 16 MiB floor the
+/// page cache raises it to.
+fn raised_heap(held: &dyn Source) -> Option<String> {
+    let key = crate::page_cache_setting::HEAP_BYTES.setting().key;
+    let bytes: u64 = held.value(key)?.parse().ok()?;
+    (bytes != 0 && bytes < super::config::page_cache::MIN_HEAP_BYTES).then(|| {
+        format!(
+            "[{key}] is {bytes}, under the floor: the page cache uses {} instead",
+            super::config::page_cache::MIN_HEAP_BYTES
+        )
+    })
 }
 
 /// A warning for each commit switch the register leaves on that is off
@@ -216,11 +147,35 @@ pub fn node_config(
         .read(&mut buf)
         .map_err(|e| format!("cluster settings: {e}"))?
         .settings;
+    if let Some(refusal) = crate::security_setting::knobs::stale_jwt_rules(&env) {
+        return Err(refusal);
+    }
     let warned = warnings(&env, &held);
-    let config = NodeConfig::from_lookup(over(&env, &held))?;
+    let config = NodeConfig::from_lookup(over(&env, &held))
+        .map_err(|e| crate::security_setting::knobs::name_settings(&e))?;
     Ok((config, warned))
 }
 
 #[cfg(test)]
 #[path = "persisted_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "persisted_knob_tests.rs"]
+mod knob_tests;
+
+#[cfg(test)]
+#[path = "persisted_snapshot_tests.rs"]
+mod snapshot_tests;
+
+#[cfg(test)]
+#[path = "persisted_plugin_tests.rs"]
+mod plugin_tests;
+
+#[cfg(test)]
+#[path = "persisted_tenant_tests.rs"]
+mod tenant_tests;
+
+#[cfg(test)]
+#[path = "persisted_membership_tests.rs"]
+mod membership_tests;

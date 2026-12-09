@@ -45,7 +45,11 @@ fn rig_knn(budget: &MemoryBudget, buffer: usize, knn: bool) -> Rig {
         )
         .expect("names")
     };
-    let service = Arc::new(IndexService::new(descriptors(), clock, buffer).with_knn(knn));
+    let service = Arc::new(
+        IndexService::new(descriptors(), clock, buffer)
+            .with_knn(knn)
+            .with_knn_faiss_hnsw_gate(Arc::new(false.into())),
+    );
     let router = routes(Router::new(), service).expect("routes");
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let server = Server::start(listener, support::server_config(), router, budget).expect("starts");

@@ -15,6 +15,7 @@ const PARAMS: &[&str] = &[
     "if_seq_no",
     "if_primary_term",
     "dryrun",
+    "deleteDelegateMonitors",
     "q",
     "refresh",
     "master_timeout",
@@ -25,6 +26,7 @@ const PARAMS: &[&str] = &[
 /// The parameters of the alerts list.
 const ALERTS: &[&str] = &[
     "monitorId",
+    "workflowIds",
     "severityLevel",
     "alertState",
     "sortString",
@@ -48,7 +50,36 @@ type Handler = fn(&AlertingService, &mut Request<'_>, &mut Response<'_>) -> Resu
 
 type Entry = (Method, &'static str, &'static [&'static str], Handler);
 
-fn table() -> [Entry; 22] {
+/// The comment routes.
+const COMMENTS: [(Method, &str, Handler); 5] = [
+    (
+        Method::Post,
+        "/comments/_search",
+        AlertingService::comment_search,
+    ),
+    (
+        Method::Get,
+        "/comments/_search",
+        AlertingService::comment_search,
+    ),
+    (
+        Method::Post,
+        "/comments/{id}",
+        AlertingService::comment_create,
+    ),
+    (
+        Method::Put,
+        "/comments/{id}",
+        AlertingService::comment_update,
+    ),
+    (
+        Method::Delete,
+        "/comments/{id}",
+        AlertingService::comment_delete,
+    ),
+];
+
+fn table() -> [Entry; 28] {
     use AlertingService as S;
     [
         (Method::Post, "/monitors", PARAMS, S::create),
@@ -73,6 +104,27 @@ fn table() -> [Entry; 22] {
         (Method::Get, "/monitors/{id}", PARAMS, S::get),
         (Method::Head, "/monitors/{id}", PARAMS, S::head),
         (Method::Delete, "/monitors/{id}", PARAMS, S::delete),
+        (Method::Post, "/workflows", PARAMS, S::create_workflow),
+        (Method::Put, "/workflows/{id}", PARAMS, S::update_workflow),
+        (Method::Get, "/workflows/{id}", PARAMS, S::get_workflow),
+        (
+            Method::Delete,
+            "/workflows/{id}",
+            PARAMS,
+            S::delete_workflow,
+        ),
+        (
+            Method::Post,
+            "/workflows/{id}/_execute",
+            PARAMS,
+            S::execute_workflow,
+        ),
+        (
+            Method::Post,
+            "/workflows/{id}/_acknowledge/alerts",
+            PARAMS,
+            S::acknowledge_chained,
+        ),
         (Method::Get, "/destinations", PARAMS, S::destinations),
         (Method::Get, "/destinations/{id}", PARAMS, S::destinations),
         (
@@ -126,6 +178,18 @@ pub fn routes(router: Router, service: &Arc<AlertingService>) -> Result<Router, 
             )?;
         }
     }
+    // Comments are on the plugin's prefix only: the legacy one has none.
+    for (method, tail, handler) in COMMENTS {
+        // ALLOC: the router keeps its patterns for the life of the process.
+        let path: &'static str = Box::leak(format!("/_plugins/_alerting{tail}").into_boxed_str());
+        let service = Arc::clone(service);
+        router = router.route(
+            method,
+            path,
+            PARAMS,
+            move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
+        )?;
+    }
     Ok(router)
 }
 
@@ -141,12 +205,14 @@ pub fn install(
     store: &Arc<dyn oss_blob::BlobStore>,
     config: &Config,
     search: Arc<dyn crate::ad_route::WindowSearch>,
+    health: Arc<super::ClusterHealth>,
 ) -> Result<Router, AssembleError> {
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| AssembleError::Store(e.to_string()))?;
     let service = AlertingService::new(store, &config.base)
         .with_descriptors(descriptors, config.pit_buffer_bytes)
-        .with_search(search);
+        .with_search(search)
+        .with_cluster_health(health);
     router
         .mount_for("alerting", |router| routes(router, &Arc::new(service)))
         .map_err(AssembleError::Route)

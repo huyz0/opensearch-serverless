@@ -181,3 +181,36 @@ fn an_action_past_its_limit_fails_the_step_and_is_retried_as_the_policy_says() {
     assert_eq!(s.record["retry_info"]["consumed_retries"], 1);
     assert_eq!(s.next_eval, Some(2000 + 60_000));
 }
+
+// docs/specs/ism-noop-actions AC-3: a skipped action completes with a message and asks the backend nothing.
+#[test]
+fn force_merge_and_index_priority_complete_as_skipped_without_a_backend_call() {
+    for (action, step) in [
+        (
+            json!({"force_merge":{"max_num_segments":1}}),
+            "attempt_force_merge",
+        ),
+        (
+            json!({"index_priority":{"priority":5}}),
+            "attempt_set_index_priority",
+        ),
+        (
+            json!({"allocation":{"require":{"box":"hot"}}}),
+            "attempt_allocation",
+        ),
+    ] {
+        let asked = Asked::default();
+        let s = evaluate(&started(), &policy(action), 2000, &asked);
+        assert!(asked.0.lock().unwrap().is_empty(), "{step}");
+        assert_eq!(s.record["step"]["name"], step);
+        assert_eq!(s.record["step"]["step_status"], "completed");
+        assert!(
+            s.record["info"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Skipped "),
+            "{}",
+            s.record["info"]
+        );
+    }
+}

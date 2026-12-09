@@ -46,6 +46,7 @@ pub(crate) fn type_name(ty: &FieldType) -> &str {
         FieldType::GeoPoint => "geo_point",
         FieldType::Ip => "ip",
         FieldType::Boolean => "boolean",
+        FieldType::Wildcard => "wildcard",
         FieldType::Unsupported(what) => what,
     }
 }
@@ -282,7 +283,7 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
         }
         // Counted by the field's ordinals (`ordinal_values`).
         FieldType::Keyword | FieldType::Ip if agg.metric == Metric::ValueCount => Format::Raw,
-        FieldType::Keyword => {
+        FieldType::Keyword | FieldType::Wildcard => {
             return Err(bad_request(Failure::plain(
                 "illegal_argument_exception",
                 // ALLOC: error path; one message.

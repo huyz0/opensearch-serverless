@@ -18,8 +18,8 @@ use oss_cluster::Membership;
 use oss_cluster::heads::ShardHeadStore;
 use oss_coordinator::cat::health::answer;
 use oss_coordinator::cluster::health::{
-    HeadRead, Health, IndexHealth, IndexInput, NodeCondition, Params, ShardState, Status, compute,
-    refuse,
+    ActiveShards, HeadRead, Health, IndexHealth, IndexInput, NodeCondition, Params, ShardState,
+    Status, compute, invalid, refuse,
 };
 use oss_meta::DescriptorStore;
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
@@ -162,6 +162,7 @@ struct Ask {
     indices: Vec<String>,
     wait_for_status: Option<String>,
     wait_for_nodes: Option<NodeCondition>,
+    wait_for_active: Option<ActiveShards>,
     per_shard: bool,
 }
 
@@ -173,6 +174,23 @@ impl HealthService {
             // ALLOC: the name, once a node.
             cluster: cluster.to_owned(),
         }
+    }
+
+    /// The health of the whole cluster, as `GET /_cluster/health` answers it
+    /// with no index: no store request, the node count from the membership.
+    pub(crate) fn cluster_body(&self) -> Option<serde_json::Value> {
+        let ask = Ask {
+            indices: Vec::new(),
+            wait_for_status: None,
+            wait_for_nodes: None,
+            wait_for_active: None,
+            per_shard: false,
+        };
+        let health = self.compute(&ask);
+        // ALLOC: the body, a few hundred bytes with no index.
+        let mut out = Vec::new();
+        self.render(&mut out, &health, &ask, true).ok()?;
+        serde_json::from_slice(&out).ok()
     }
 
     fn compute(&self, ask: &Ask) -> Health {
@@ -190,7 +208,11 @@ impl HealthService {
         let deadline = Instant::now().checked_add(timeout);
         let mut health = self.compute(ask);
         loop {
-            if health.satisfied(ask.wait_for_status.as_deref(), ask.wait_for_nodes.as_ref()) {
+            if health.satisfied(
+                ask.wait_for_status.as_deref(),
+                ask.wait_for_nodes.as_ref(),
+                ask.wait_for_active,
+            ) {
                 return health;
             }
             let left = deadline.map_or(Duration::MAX, |d| {
@@ -217,24 +239,15 @@ impl HealthService {
             wait_for_active_shards: active.as_deref(),
             wait_for_events: events.as_deref(),
             level: level.as_deref().unwrap_or("cluster"),
+            indexed: req.path_param("index").is_some(),
         };
+        if let Some(reason) = invalid(&params) {
+            return Err(error(400, "illegal_argument_exception", reason));
+        }
         if let Some(reason) = refuse(&params) {
             return Err(error(501, "unsupported_health_parameter", reason));
         }
-        let wait_for_nodes = match req.param("wait_for_nodes") {
-            None => None,
-            Some(text) => Some(NodeCondition::parse(&text).ok_or_else(|| {
-                // ALLOC: error path; one message.
-                error(
-                    400,
-                    "invalid_parameter",
-                    format!(
-                        "wait_for_nodes must be a number, or one of >=N, >N, <=N, <N, ge(N), gt(N), \
-                         le(N), lt(N); got [{text}]"
-                    ),
-                )
-            })?),
-        };
+        let wait_for_nodes = params::wait_for_nodes(req.param("wait_for_nodes").as_deref())?;
         // ALLOC: one entry a name in the request, bounded by its length.
         let indices: Vec<String> = req
             .path_param("index")
@@ -255,6 +268,7 @@ impl HealthService {
             indices,
             wait_for_status: status.map(|s| s.into_owned()),
             wait_for_nodes,
+            wait_for_active: active.and_then(|a| ActiveShards::parse(&a).ok()),
             per_shard: level.as_deref() == Some("shards"),
         };
         let format = req.param("format").map(|f| f.into_owned());
@@ -290,8 +304,11 @@ impl HealthService {
             .map_err(RestError::illegal_argument)?;
             return send_table(resp, &table);
         }
-        let satisfied =
-            health.satisfied(ask.wait_for_status.as_deref(), ask.wait_for_nodes.as_ref());
+        let satisfied = health.satisfied(
+            ask.wait_for_status.as_deref(),
+            ask.wait_for_nodes.as_ref(),
+            ask.wait_for_active,
+        );
         let status = if satisfied { 200 } else { 408 };
         // ALLOC: the body, bounded by the indices and shards asked about.
         let mut out = Vec::new();
@@ -443,13 +460,24 @@ impl crate::assemble::Assembled {
         (node, cluster, http): (&str, &str, std::net::SocketAddr),
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
-        let nodes = Arc::new(crate::nodes_route::NodesService::new(
-            Arc::clone(&source),
-            node,
-            cluster,
-            Some(http),
-        ));
+        let nodes = Arc::new(
+            crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
+                .with_page_cache(Arc::clone(self.search.page_cache()))
+                .with_search_slots({
+                    let search = Arc::clone(&self.search);
+                    Arc::new(move || {
+                        search
+                            .search_slots_report()
+                            .map(|r| crate::nodes_route::gate_counts(&r))
+                    })
+                }),
+        );
         let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
+        let for_monitors = Arc::clone(&health);
+        // A second node's set is not reached: the slot is set once.
+        let _ = self
+            .cluster_health
+            .set(Box::new(move || for_monitors.cluster_body()));
         self.router = routes(self.router, health)
             .and_then(|r| crate::info_route::routes(r, info))
             .and_then(|r| crate::nodes_route::routes(r, nodes))

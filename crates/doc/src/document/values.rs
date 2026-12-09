@@ -60,7 +60,7 @@ pub fn take(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
             Some(t) => Taken::Value(FieldValue::Text(t)),
             None => Taken::Nothing,
         }),
-        FieldType::Keyword => keyword(leaf, tok, at),
+        FieldType::Keyword | FieldType::Wildcard => keyword(leaf, tok, at),
         FieldType::Boolean => boolean(leaf, tok, at),
         FieldType::Date => date(leaf, tok, at),
         FieldType::Number(ty) => number(leaf, ty, tok, at),

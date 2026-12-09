@@ -162,6 +162,8 @@ impl AliasService {
     pub fn put(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let body = read_body(req, MAX_BODY_BYTES, "the body is larger than 64 KiB")?;
         let change = parse_put(req, &body)?;
+        parse::ack_timeout(req)?;
+        parse::manager_timeout(req)?;
         self.mutate(req, |m| {
             self.unblocked(&[change.index.as_str()])?;
             apply(m, &change)
@@ -171,6 +173,8 @@ impl AliasService {
 
     /// `DELETE /{index}/_alias/{name}` and its plural spelling.
     pub fn delete(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        parse::ack_timeout(req)?;
+        parse::manager_timeout(req)?;
         let (index, alias) = names(req)?;
         let change = Change {
             add: false,
@@ -187,6 +191,8 @@ impl AliasService {
 
     /// `POST /_aliases`.
     pub fn actions(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        parse::manager_timeout(req)?;
+        parse::ack_timeout(req)?;
         let body = read_body(req, MAX_BODY_BYTES, "the body is larger than 64 KiB")?;
         let changes = parse_actions(&body)?;
         let named: Vec<&str> = changes.iter().map(|c| c.index.as_str()).collect();
