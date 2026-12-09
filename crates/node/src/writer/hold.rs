@@ -126,7 +126,9 @@ impl WriteHold {
     pub fn sleep(&self, wait: Duration) {
         let end = std::time::Instant::now().checked_add(wait);
         loop {
-            let left = end.map_or(wait, |e| e.saturating_duration_since(std::time::Instant::now()));
+            let left = end.map_or(wait, |e| {
+                e.saturating_duration_since(std::time::Instant::now())
+            });
             if left.is_zero() || self.stopped() {
                 return;
             }
