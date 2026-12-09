@@ -18,6 +18,7 @@ mod tasks;
 mod tasks_all;
 mod tasks_route;
 mod tasks_wait;
+mod uri_query;
 pub use tasks_wait::set_wait_max_secs;
 
 use std::sync::Arc;
@@ -156,21 +157,26 @@ pub fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Router, Ro
         .route(
             Method::Post,
             "/{index}/_delete_by_query",
-            params::PARAMS,
+            uri_query::PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let plan = service.plan_delete(req)?;
                 let owner = req.principal().unwrap_or_default().to_owned(); // ALLOC: one name a request.
                 service.serve(plan, &owner, resp)
             },
         )?
-        .route(Method::Post, "/{index}/_update_by_query", params::PARAMS, {
-            let service = Arc::clone(&updates);
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
-                let plan = service.plan_update(req)?;
-                let owner = req.principal().unwrap_or_default().to_owned(); // ALLOC: one name a request.
-                service.serve(plan, &owner, resp)
-            }
-        })?
+        .route(
+            Method::Post,
+            "/{index}/_update_by_query",
+            uri_query::PARAMS,
+            {
+                let service = Arc::clone(&updates);
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                    let plan = service.plan_update(req)?;
+                    let owner = req.principal().unwrap_or_default().to_owned(); // ALLOC: one name a request.
+                    service.serve(plan, &owner, resp)
+                }
+            },
+        )?
         .route(Method::Post, "/_reindex", params::PARAMS, {
             let service = Arc::clone(&reindexes);
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
