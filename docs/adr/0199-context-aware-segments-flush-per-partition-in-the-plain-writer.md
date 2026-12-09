@@ -28,3 +28,7 @@ Stock OpenSearch's `index.context_aware.enabled` keeps each segment to one parti
 
 - Interleaved small writes make many small segments, raising PUTs and merge work. Mitigation: the setting is off by default, and the next slice buffers per partition.
 - A grouping value that is high-cardinality (a tenant id) multiplies segments. The spec's `index.context_aware.max_partitions` bound is not built in slice 1.
+
+## Addendum: the grouping script
+
+`context_aware_grouping.script` is evaluated by the writer on each write and again on replay, through a `GroupingScript` the node injects (the writer does not depend on the Painless engine). The partition is never stored in the WAL, so a script must be a pure function of the field's value; a mapping update may not change it, and it is compiled when the mapping is accepted. A live script failure refuses the write (400 `script_exception`); a replay failure takes the default partition so a takeover never stops. Two independent reviews agreed on this over stamping the partition into the WAL record.
