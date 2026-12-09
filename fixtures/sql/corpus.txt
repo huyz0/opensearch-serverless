@@ -200,3 +200,10 @@ ppl-span-date|ppl|source=compat-sql | stats count() by span(joined, 1y)
 ppl-span-text|ppl|source=compat-sql | stats count() by span(city, 10)
 ppl-span-zero|ppl|source=compat-sql | stats count() by span(age, 0)
 ppl-span-float|ppl|source=compat-sql | stats count() by span(age, 2.5)
+ppl-round-int|ppl|source=compat-sql | eval r = round(age) | fields name, r
+ppl-round-double|ppl|source=compat-sql | eval r = round(balance) | fields name, r
+ppl-round-digits|ppl|source=compat-sql | eval r = round(balance, 1) | fields name, r
+ppl-round-negative|ppl|source=compat-sql | eval r = round(balance, -1) | fields name, r
+ppl-round-int-negative|ppl|source=compat-sql | eval r = round(age, -1) | fields name, r
+ppl-round-int-digits|ppl|source=compat-sql | eval r = round(age, 1) | fields name, r
+sql-round|sql|SELECT name, round(balance, 1) AS r FROM compat-sql
