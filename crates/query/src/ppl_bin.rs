@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::Error;
-use crate::ast::Lit;
+use crate::ast::{Item, Lit};
 use crate::expr::Expr;
 use crate::lexer::Kind;
 use crate::mapping::Mapping;
@@ -63,9 +63,12 @@ pub(crate) fn check(expr: &Expr, mapping: &Mapping) -> Result<(), Error> {
 }
 
 impl Parser {
-    /// `bin <field> span=<n> [as <name>]` after the `bin` word: the column name and the
-    /// expression that makes it.
-    pub(crate) fn ppl_bin(&mut self) -> Result<(String, Expr), Error> {
+    /// `bin <field> span=<n> [as <name>]` after the `bin` word: the select item that makes
+    /// the column, also recorded among the columns `eval` made.
+    pub(crate) fn ppl_bin(
+        &mut self,
+        evals: &mut Vec<(String, Expr, String)>,
+    ) -> Result<Item, Error> {
         let field = self.path()?;
         let mut width = None;
         let mut name = field.clone();
@@ -106,6 +109,9 @@ impl Parser {
             CALL.to_owned(),
             vec![Expr::Field(field), Expr::Lit(Lit::Int(width))],
         );
-        Ok((name, expr))
+        let text = format!("bin {name}");
+        evals.retain(|(e, ..)| *e != name);
+        evals.push((name.clone(), expr.clone(), text.clone()));
+        Ok(Item::Expr(expr, Some(name), text))
     }
 }

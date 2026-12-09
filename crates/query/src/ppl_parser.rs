@@ -214,12 +214,8 @@ impl Parser {
             }
             "bin" => {
                 self.bump();
-                let (name, expr) = self.ppl_bin()?;
-                let text = format!("bin {name}");
-                sel.items
-                    .push(Item::Expr(expr.clone(), Some(name.clone()), text.clone()));
-                evals.retain(|(e, ..)| *e != name);
-                evals.push((name, expr, text));
+                let item = self.ppl_bin(evals)?;
+                sel.items.push(item);
             }
             "parse" | "grok" => {
                 let grok =
