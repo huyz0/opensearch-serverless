@@ -19,6 +19,8 @@ src/log/committer/types.rs	port	serverless/shell/src/main/java/org/opensearch/se
 src/log/keeper.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/NodeLogWriter.java@429b4cbc	renew, deleteBehind, withInherited and the lease lock; LeaseWriter as the LeaseWrite trait; pins and flushQueued are the caller's
 src/log/takeover.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogTakeover.java@429b4cbc	fenceAll, ends, named, unfenced and LeaseReader; reading records is a later piece
 src/log/takeover/read.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogTakeover.java@429b4cbc	forEachRecord, forEachRecordAfter, forEachRecordIn, maxSeqNoOf, holds, header and body caches; records stream to a consumer
+src/log/takeover/entries.rs	new		where a successor reads a predecessor's entries: the S3 log or the quorum log's replicas; no Java counterpart
+src/log/takeover/quorum.rs	new		a predecessor's quorum log read by a successor: open epochs closed, whole entries from one replica at a time; no Java counterpart (the Java shell logs to S3 only)
 src/log/committer/timings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitTimings.java@429b4cbc	
 src/index/mod.rs	new		the shard engine's module: re-exports and the default request conditions
 src/index/plan.rs	port	server/src/main/java/org/opensearch/index/engine/IndexingStrategyPlanner.java@429b4cbc	planOperationAsPrimary of IndexingStrategyPlanner and DeletionStrategyPlanner; VersionConflictEngineException's messages; DocWriteRequest.validateSeqNoBasedCASParams and IndexRequest.validate's version checks

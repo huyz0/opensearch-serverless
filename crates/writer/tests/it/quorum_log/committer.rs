@@ -12,15 +12,15 @@ use super::rig::*;
 use crate::common::committer::{Admission, rec, shard, window};
 use crate::common::emulated;
 
-struct CRig {
-    rig: Rig,
-    store: Arc<oss_blob::Emulator>,
-    committer: NodeLogCommitter,
+pub(super) struct CRig {
+    pub(super) rig: Rig,
+    pub(super) store: Arc<oss_blob::Emulator>,
+    pub(super) committer: NodeLogCommitter,
 }
 
 /// A quorum committer over the quorum rig; `rig.log` is a second log on
 /// the same register and replicas, used only to read them.
-fn crig(q: oss_writer::log::quorum::QuorumConfig, c: CommitterConfig) -> CRig {
+pub(super) fn crig(q: oss_writer::log::quorum::QuorumConfig, c: CommitterConfig) -> CRig {
     let Rig {
         _dir,
         link,

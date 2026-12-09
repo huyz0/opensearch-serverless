@@ -9,6 +9,7 @@ mod committer;
 mod faults;
 mod measure;
 mod opens;
+mod read;
 mod rig;
 
 use std::sync::atomic::Ordering;

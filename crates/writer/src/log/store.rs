@@ -435,7 +435,7 @@ pub(super) fn create(store: &dyn BlobStore, key: &str, blob: &[u8]) -> Result<()
     }
 }
 
-fn owned(entry: NodeLogEntry<'_>) -> NodeLogEntry<'static> {
+pub(crate) fn owned(entry: NodeLogEntry<'_>) -> NodeLogEntry<'static> {
     match entry {
         NodeLogEntry::Records(h) => NodeLogEntry::Records(NodeLogHeader {
             node_id: Cow::Owned(h.node_id.into_owned()),

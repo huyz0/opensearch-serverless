@@ -46,7 +46,11 @@ pub(super) struct Link {
     pub(super) on_seal: Mutex<Option<SealHook>>,
     /// Changes a seal answer on its way back, as a faulty peer would.
     pub(super) edit_seal: Mutex<Option<SealEdit>>,
+    /// Changes a read answer on its way back, as a faulty peer would.
+    pub(super) edit_read: Mutex<Option<ReadEdit>>,
 }
+
+pub(super) type ReadEdit = Box<dyn Fn(&str, &mut ReadAnswer) + Send + Sync>;
 
 /// A call before a node's seal.
 pub(super) type SealHook = Box<dyn Fn(&str) + Send + Sync>;
@@ -145,7 +149,11 @@ impl LogPeer for Link {
         if incarnation.is_some_and(|id| id != replica.incarnation()) {
             return Ok(Err(Refusal::WrongIncarnation));
         }
-        Ok(replica.read(range, out))
+        let mut answer = replica.read(range, out);
+        if let (Some(edit), Ok(read)) = (self.edit_read.lock().unwrap().as_ref(), &mut answer) {
+            edit(node, read);
+        }
+        Ok(answer)
     }
 
     fn recover_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
