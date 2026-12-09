@@ -67,6 +67,17 @@ fn aliases_replicas_and_bad_shapes_are_refused_not_stored() {
         )
         .is_ok()
     );
+    // Each alone makes an alias name invalid: a capital, a leading sign, a path character.
+    for name in ["Ab", "-ab", "+ab", "a/b", "a#b"] {
+        assert_eq!(
+            refused(
+                Kind::Index,
+                &index(&format!(r#""template":{{"aliases":{{"{name}":{{}}}}}}"#))
+            ),
+            (400, "invalid_alias_name_exception"),
+            "{name}"
+        );
+    }
     assert_eq!(
         refused(Kind::Index, &index(r#""template":{"aliases":{"x":1}}"#)),
         (400, "illegal_argument_exception")
