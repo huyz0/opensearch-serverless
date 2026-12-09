@@ -1,6 +1,6 @@
 # Quorum write log: measurements
 
-Status: slice 5 of [ADR 0901](../../adr/0901-quorum-write-log-for-ebs-indices.md), decided 2026-12-09 after two design reviews (see Design reviews). Slices 1 to 4 are built ([ebs-quorum-log](../ebs-quorum-log/SPEC.md), [ebs-quorum-writer](../ebs-quorum-writer/SPEC.md), [ebs-quorum-takeover](../ebs-quorum-takeover/SPEC.md), [ebs-quorum-upkeep](../ebs-quorum-upkeep/SPEC.md)). Creating an `ebs` index still answers 501; nothing here changes behaviour or a default.
+Status: slice 5 of [ADR 0901](../../adr/0901-quorum-write-log-for-ebs-indices.md), decided 2026-12-09 after two design reviews (see Design reviews). Slices 1 to 4 are built ([ebs-quorum-log](../ebs-quorum-log/SPEC.md), [ebs-quorum-writer](../ebs-quorum-writer/SPEC.md), [ebs-quorum-takeover](../ebs-quorum-takeover/SPEC.md), [ebs-quorum-upkeep](../ebs-quorum-upkeep/SPEC.md)). Creating an `ebs` index still answers 501; nothing here changes behaviour or a default. 5a done; 5b found that quorum entries' headers grow with the unpublished span (RESULTS), so measurements 2 to 5 and a rerun of 1 wait for that format fix, specified separately.
 
 ## Problem
 

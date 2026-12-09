@@ -24,6 +24,8 @@ Setup (`crates/writer/tests/it/quorum_log/measure/write.rs`):
 
 No commit failed in any configuration (`failed 0` on every line). An earlier run with the test rig's 500 ms ack timeout failed commits at 64 writers in the `async` bound row, where sandbox fsync stalls reach 300 to 600 ms (see max). That timeout is a test value; the production default is 2 s.
 
+**Affected by a finding (see "Finding: entry headers grow with the unpublished span" below).** These runs publish nothing for 3 s, so every quorum entry's header grows through the run, the more so with more writers (8 or 64 shards) and more entries (0.5 ms rows). The quorum rows' throughput, p99 and peer bytes are therefore pessimistic against steady state and depend on run length. They are to be rerun once the format is fixed. The S3 log rows (about 30 blobs a run) are barely affected.
+
 ### What the run shows
 
 - **Latency.** At a 2 ms round trip, closed loop, the quorum log acks 200 B records in 1.5 to 4.6 ms p50 and 6.5 to 11.3 ms p99 (16 KiB: up to 5.3 ms p50 and 13.9 ms p99 at 64 writers). The S3 log acks in 129 ms p50 and 139 ms p99 (151 and 190 ms with the slower PUTs): its 100 ms window plus a PUT, whatever the load.
@@ -176,10 +178,58 @@ s3 log         w64 16384B think 20000us put 20+20ms n   1627      524 acks/s    
 s3 log         w64 16384B think 20000us put 20+80ms n   1460      469 acks/s    7.69 MB/s p50  114.62 p99  182.98 max  189.84 ms  PUTs    17.8/1k acks  cpu 0.062 s/1k acks  failed 0
 ```
 
+## Finding: entry headers grow with the unpublished span
+
+Found building measurement 2, 2026-12-09, same build plus the takeover harness:
+
+```bash
+QUORUM_MEASURE_RECORDS=5000,10000,20000,40000 cargo test -q --release -p oss-writer \
+  --all-features --test it quorum_log::measure::takeover -- --ignored --nocapture
+```
+
+8 writers commit 200 B records to 4 shards, each writer taking the shards in turn, over the quorum log (window 0, peers at a jittered 2 ms). Nothing is published. Then the writer stops and a successor closes the log (seals, one register write; the register waits like S3, reads 10 ms plus up to 5 ms uniform, writes 20 plus up to 20) and replays the four shards one take at a time, dropping what the reader kept after each, as a writer's take does. It checks that the records replayed are the ones logged. The fill overshoots the target by up to 7 records (each writer finishes its last commit). Each row is one run: the 50 ms slow survivor is one exponential draw per call, so its rows vary (its close ranges from 99 to 272 ms, and at 40,000 records its replay made twice the peer reads of the other two cases).
+
+| Records | Seconds of load | Entries | Writer journal | Bytes an entry | Close (crash) | Replay: crash | zone lost | zone lost, one survivor slow | Peer bytes read (crash) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 5,007 | 2.1 | 1,021 | 10.8 MB | 10.6 KB | 61 ms | 0.06 s | 0.04 s | 0.36 s | 42.8 MB |
+| 10,007 | 4.1 | 2,020 | 38.5 MB | 19.1 KB | 80 ms | 0.17 s | 0.14 s | 0.72 s | 152.7 MB |
+| 20,007 | 8.4 | 4,120 | 159.7 MB | 38.8 KB | 84 ms | 3.6 s | 3.5 s | 99 s | 336.8 MB |
+| 40,007 | 17.5 | 8,202 | 612.0 MB | 74.6 KB | 71 ms | 8.9 s | 8.0 s | 400 s | 1,014.5 MB |
+
+The records themselves are about 1 KB an entry. **Bytes an entry double each time the span doubles, so the journal grows with the square of the span.** The cause: each entry's header carries the per-shard index of every unpublished run of ordinals (`index` in `crates/format/src/node_log`, the format the S3 log shares with the Java shell). A shard missing from one entry starts a new run, so the index grows with every unpublished entry. The quorum committer sends the whole encoded entry, header included, to each peer and its own replica, so the growth reaches the network, the fsyncs and the takeover's reads. ADR 0901 (section on the frame contract) has the replica keep "the window header's running index, sent once per frame": the build follows the ADR, and the ADR did not foresee the growth. The fix has to change that contract.
+
+- **Replay.** Each take reads the span again (peer bytes read are about four times the journal at 5,000 and 10,000 records, one read per shard). Past half the reader's 64 MiB read-ahead bound (`MAX_KEPT`) it reads one entry at a time, so replay jumps between 10,000 and 20,000 records.
+- **One slow survivor.** When the writer's zone is lost and one survivor answers around 50 ms, one-entry reads go to that survivor, and replay takes 99 s at 20,000 records and 400 s at 40,000. The reader keeps reading from the replica that served last and does not prefer the faster one. This is a second finding, for the reader.
+- **The S3 log** has the same index but writes about 10 blobs a second against about 490 quorum entries a second here, an estimated 50 times fewer; a busy S3 window usually holds every shard, so its runs split less still. With publishing about once a second, runs are trimmed and stay short in both logs; the growth matters while publishing lags or stalls.
+- **The spec's sizes** (one minute of load, about 139,500 records, and ten times that) extrapolate by the square law to about 7 GB a replica for the first. They were not run. On a long publish stall, entries would eventually exceed the largest frame and the log would stop taking writes (not run).
+- **Close** does not depend on the span: 61 to 95 ms, and 99 to 272 ms with one survivor slow, when both survivors are needed.
+- **The S3 log baseline**, the same records in 600 blobs: fence 63 ms, replay 15.2 s (1,201 reads: GETs, ranged GETs and HEADs, one after another at 10 plus up to 5 ms), whatever the record count.
+
+What follows: the format needs a fix before measurements 2 to 5 mean anything (two reviews, both: record now, fix first, do not simulate publishing). Quorum entries should stop carrying the whole unpublished index, and the reader should not stick to a slow replica. The fix gets its own spec. Measurement 1's quorum rows, and measurements 2 to 5, are to be run after it.
+
+```text
+quorum crash             rtt 2.0ms              records     5007 entries    1021 (fill   2.1 s) close     61.3 ms replay     58.4 ms total    119.7 ms replayed     5007  register 3 reads 1 writes, peer 5 reads 42.8 MB, writer journal 10.8 MB
+quorum zone lost         rtt 2.0ms              records     5007 entries    1019 (fill   2.0 s) close     76.5 ms replay     42.9 ms total    119.4 ms replayed     5007  register 3 reads 1 writes, peer 6 reads 43.0 MB, writer journal 10.8 MB
+quorum zone lost, slow   rtt 2.0ms              records     5007 entries    1012 (fill   2.0 s) close    271.5 ms replay    362.6 ms total    634.1 ms replayed     5007  register 3 reads 1 writes, peer 6 reads 41.3 MB, writer journal 10.4 MB
+s3 fence                 put 20+20ms get 10+5ms records     5400 entries     600 (fill   0.0 s) close     63.1 ms replay  15199.5 ms total  15262.6 ms replayed     5400  S3 1 PUTs 1201 reads
+quorum crash             rtt 2.0ms              records    10007 entries    2020 (fill   4.1 s) close     79.5 ms replay    174.7 ms total    254.2 ms replayed    10007  register 3 reads 1 writes, peer 13 reads 152.7 MB, writer journal 38.5 MB
+quorum zone lost         rtt 2.0ms              records    10007 entries    2041 (fill   4.1 s) close     90.7 ms replay    137.8 ms total    228.6 ms replayed    10007  register 3 reads 1 writes, peer 14 reads 155.1 MB, writer journal 39.1 MB
+quorum zone lost, slow   rtt 2.0ms              records    10007 entries    2067 (fill   4.1 s) close    130.1 ms replay    723.3 ms total    853.5 ms replayed    10007  register 3 reads 1 writes, peer 14 reads 162.5 MB, writer journal 40.9 MB
+s3 fence                 put 20+20ms get 10+5ms records    10200 entries     600 (fill   0.0 s) close     63.1 ms replay  15185.5 ms total  15248.5 ms replayed    10200  S3 1 PUTs 1201 reads
+quorum crash             rtt 2.0ms              records    20007 entries    4120 (fill   8.4 s) close     83.9 ms replay   3611.2 ms total   3695.1 ms replayed    20007  register 3 reads 1 writes, peer 1553 reads 336.8 MB, writer journal 159.7 MB
+quorum zone lost         rtt 2.0ms              records    20007 entries    4091 (fill   8.4 s) close     75.2 ms replay   3487.2 ms total   3562.3 ms replayed    20007  register 3 reads 1 writes, peer 1510 reads 320.1 MB, writer journal 154.3 MB
+quorum zone lost, slow   rtt 2.0ms              records    20007 entries    4097 (fill   8.5 s) close    194.0 ms replay  99160.6 ms total  99354.6 ms replayed    20007  register 3 reads 1 writes, peer 1983 reads 416.2 MB, writer journal 156.1 MB
+s3 fence                 put 20+20ms get 10+5ms records    20400 entries     600 (fill   0.0 s) close     63.0 ms replay  15185.5 ms total  15248.5 ms replayed    20400  S3 1 PUTs 1201 reads
+quorum crash             rtt 2.0ms              records    40007 entries    8202 (fill  17.5 s) close     71.1 ms replay   8901.2 ms total   8972.4 ms replayed    40007  register 3 reads 1 writes, peer 3734 reads 1014.5 MB, writer journal 612.0 MB
+quorum zone lost         rtt 2.0ms              records    40007 entries    8138 (fill  17.6 s) close     94.6 ms replay   8015.2 ms total   8109.8 ms replayed    40007  register 3 reads 1 writes, peer 3407 reads 1070.4 MB, writer journal 589.0 MB
+quorum zone lost, slow   rtt 2.0ms              records    40007 entries    8106 (fill  17.6 s) close     99.4 ms replay 399762.8 ms total 399862.2 ms replayed    40007  register 3 reads 1 writes, peer 7894 reads 1983.0 MB, writer journal 577.5 MB
+s3 fence                 put 20+20ms get 10+5ms records    40200 entries     600 (fill   0.0 s) close     63.1 ms replay  15199.0 ms total  15262.1 ms replayed    40200  S3 1 PUTs 1201 reads
+```
+
 ## Measurements 2 to 5
 
-Not yet run: takeover, register latency and recovery (sub-slice 5b), cross-AZ bytes and replica fsync (5c).
+Not yet run: takeover, register latency and recovery (sub-slice 5b) and cross-AZ bytes and replica fsync (5c) wait for the format fix above.
 
 ## Not covered by this slice
 
-Needed before the `ebs` 501 lifts, and not measured here: ADR 0900's other conditions (a cross-AZ `StateStore`, copies and repair, meter cost classes); ADR 0901's model check or deterministic simulation; ensemble change (writes stall while a peer is down); a throughput ceiling and the memory peak under load; refresh lag; AZ re-copy.
+Needed before the `ebs` 501 lifts, and not measured here: the entry-header fix above; ADR 0900's other conditions (a cross-AZ `StateStore`, copies and repair, meter cost classes); ADR 0901's model check or deterministic simulation; ensemble change (writes stall while a peer is down); a throughput ceiling and the memory peak under load; refresh lag; AZ re-copy.

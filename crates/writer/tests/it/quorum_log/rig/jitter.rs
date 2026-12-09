@@ -30,8 +30,18 @@ pub(super) fn pause(mode: Mode) {
     std::thread::sleep(wait);
 }
 
+/// One draw uniform in (0, `max`].
+pub(in crate::quorum_log) fn uniform(max: Duration) -> Duration {
+    max.mul_f64(unit())
+}
+
 /// One draw of an exponential with mean `mean`.
 pub(in crate::quorum_log) fn exponential(mean: Duration) -> Duration {
+    mean.mul_f64(-unit().ln())
+}
+
+/// One draw in (0, 1] from this thread's generator.
+fn unit() -> f64 {
     let x = STATE.with(|state| {
         let mut x = state.get();
         x ^= x << 13;
@@ -40,6 +50,5 @@ pub(in crate::quorum_log) fn exponential(mean: Duration) -> Duration {
         state.set(x);
         x
     });
-    let u = ((x >> 11) as f64 + 1.0) / ((1u64 << 53) as f64 + 1.0);
-    mean.mul_f64(-u.ln())
+    ((x >> 11) as f64 + 1.0) / ((1u64 << 53) as f64 + 1.0)
 }

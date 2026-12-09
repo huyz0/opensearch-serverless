@@ -20,7 +20,7 @@ use oss_writer::log::quorum::{
 mod jitter;
 mod stalling;
 
-pub(super) use jitter::exponential as jitter_exponential;
+pub(super) use jitter::{exponential as jitter_exponential, uniform as jitter_uniform};
 use stalling::Stalling;
 
 /// How a peer answers.

@@ -146,6 +146,8 @@ fn think_us() -> u64 {
         .unwrap_or(0)
 }
 
+mod latent;
+mod takeover;
 mod write;
 
 /// What one load did: every ack's wait, sorted, and the run's length.
