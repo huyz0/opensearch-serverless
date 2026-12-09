@@ -20,6 +20,7 @@ use oss_mem::MemoryBudget;
 
 mod adopt;
 mod context_aware;
+pub(crate) mod grouping_script;
 
 /// Whether a descriptor's settings turn context-aware segments on.
 pub(crate) fn context_aware_enabled(settings: &[u8]) -> bool {

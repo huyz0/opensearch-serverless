@@ -7,7 +7,7 @@ Compat goal (stock plugins and clients talk to the server): OpenSearch's `index.
 ## Change
 
 1. **Index setting `index.context_aware.enabled`** (bool, `Scope::Index`, default `false`, **final**: set at index creation, refused on update, as stock). A registered persisted setting, never an env var. No cluster default and no `OSS_*` knob.
-2. **Mapping**: `context_aware_grouping` accepted on the root object with `fields` (exactly one name, which must be a mapped property; stock refuses several) and optional `script` (painless only). A mapping that names it on an index with the setting off is refused as stock does. The script form lands in a later slice.
+2. **Mapping**: `context_aware_grouping` accepted on the root object with `fields` (exactly one name, which must be a mapped property; stock refuses several) and optional `script` (painless only). A mapping that names it on an index with the setting off is refused as stock does. A `script` (`source`, `lang` painless) names the partition from `ctx`, a map of the field name to its value (numbers stay numbers); it is compiled when the mapping is accepted, may not change on a mapping update, and is evaluated by the writer on each write and again on replay, so it must be a pure function of its value. No WAL change.
 3. **Writer**: a shard of an enabled index opens its writer with `SegmentPartitioning::opensearch()` and adds each document under its partition: the grouping field's value (as text), else the default partition `-2` for documents the grouping field does not give (no-ops, delete tombstones, documents missing the field), as stock.
 4. **Segments** carry the `bucket` `.si` attribute and the `.fnm` attributes on `_id` and `_seq_no`, so the Java shell and stock OpenSearch read and merge them (shared blob format).
 5. **Not changed**: the read path (a reader needs no knowledge of the attribute), the blob layout, the write log (one per node), the publish protocol, and indexes with the setting off (byte-identical segments, same requests).
@@ -42,6 +42,7 @@ Partitions multiply segments: a refresh with `P` live partitions flushes up to `
 - AC-8: S3 requests, counted by the meter on a 3-partition, 1,000-document bulk then refresh: PUTs equal `partitions flushed` segment blobs plus the unchanged log and head PUTs, 0 LIST, GET count and sequential depth equal to the setting-off index; the measured numbers are in VERIFIED.md and `provisional` (emulator).
 - AC-9: CPU and memory: indexing the same 100k documents into 1 partition and into 3 partitions with the setting on is within 5% of the setting-off throughput, and the indexing-buffer reservation per partition is within the shard's existing indexing-memory bound (the pool refuses before allocating, never past it). Numbers `provisional`.
 - AC-11: an update that moves a document from partition `a` to `b` leaves one live version (in `b`) and the `_id` soft-delete reaches the old segment in `a`; a delete tombstone lands in `-2` and hides the document wherever it lives.
+- AC-13: with a `script`, the partition is the script's result; a script that throws, returns a non-string or names over 256 bytes refuses the live write as 400 `script_exception` and indexes nothing; replay re-evaluates the script and a failure there takes the default partition; a script that does not compile, or a change to it on a mapping update, is refused.
 - AC-12: an interleaved A,B,A,B,A,B write followed by a refresh gives exactly 2 segments, not 6, and alternating small bulks give at most one segment per partition per refresh.
 - AC-10: a shard reopened from its published segments (takeover) keeps merging per partition: the partition is read from the segments' `.si`, not from memory.
 
@@ -60,7 +61,6 @@ Per bulk or refresh on an enabled index: segment PUTs scale with the **partition
 ## Slices
 
 1. Setting, mapping `fields` form, writer opening with partitioning and per-document partition (design point decided), `max_partitions` bound, AC-1 to AC-8, AC-10.
-2. `script` form (painless `ContextAwareGroupingScript`), reusing the painless host.
 3. Search or stats surfaces if stock exposes any (checked against the Java before this slice is specified).
 
 ## Risks

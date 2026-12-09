@@ -7,10 +7,45 @@ use super::{Refused, Shard};
 use crate::mapping::MappingError;
 use crate::mapping::json::{Json, parse};
 
-/// The grouping field's value in `source` as the partition name, or `None`
-/// when the source does not hold one (a missing field, a null, an array or
-/// an object), which takes the default partition.
-fn partition_of(field: &str, source: &[u8]) -> Option<String> {
+/// The grouping field's value, as the document holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GroupingValue {
+    /// A string.
+    Str(String),
+    /// A number, as its JSON text.
+    Num(String),
+    /// A boolean.
+    Bool(bool),
+}
+
+impl GroupingValue {
+    /// The value's text, which names the partition when there is no script.
+    fn text(&self) -> String {
+        match self {
+            Self::Str(s) | Self::Num(s) => s.clone(),
+            // ALLOC: "true" or "false".
+            Self::Bool(b) => b.to_string(),
+        }
+    }
+}
+
+/// The script of a mapping's `context_aware_grouping`: names the partition
+/// from the grouping field's value. It must be a pure function of its
+/// arguments, because replay names the partition again.
+pub trait GroupingScript: Send + Sync {
+    /// The partition `value` of `field` belongs to, or why the script failed.
+    ///
+    /// # Errors
+    /// The script's failure, as a message.
+    fn bucket(&self, field: &str, value: &GroupingValue) -> Result<String, String>;
+}
+
+/// The longest partition name a script may return.
+const MAX_PARTITION_NAME: usize = 256;
+
+/// The grouping field's value in `source`, or `None` when the source does
+/// not hold one (a missing field, a null, an array or an object).
+fn value_of(field: &str, source: &[u8]) -> Option<GroupingValue> {
     // ALLOC: the document's value tree, bounded by the source, freed on return.
     let Json::Obj(root) = parse(source).ok()? else {
         return None;
@@ -20,12 +55,11 @@ fn partition_of(field: &str, source: &[u8]) -> Option<String> {
     while let Some(name) = path.next() {
         let (_, value) = node.iter().find(|(k, _)| k == name)?;
         if path.peek().is_none() {
-            // ALLOC: one partition name, bounded by the grouping value.
+            // ALLOC: one value, bounded by the grouping value.
             return match value {
-                Json::Str(s) => Some(s.clone()),
-                Json::Num(n) => Some(n.clone()),
-                // ALLOC: "true" or "false".
-                Json::Bool(b) => Some(b.to_string()),
+                Json::Str(s) => Some(GroupingValue::Str(s.clone())),
+                Json::Num(n) => Some(GroupingValue::Num(n.clone())),
+                Json::Bool(b) => Some(GroupingValue::Bool(*b)),
                 _ => None,
             };
         }
@@ -35,6 +69,13 @@ fn partition_of(field: &str, source: &[u8]) -> Option<String> {
         node = inner;
     }
     None
+}
+
+/// The grouping field's value in `source` as the partition name, or `None`
+/// when the source does not hold one.
+#[cfg(test)]
+fn partition_of(field: &str, source: &[u8]) -> Option<String> {
+    value_of(field, source).map(|v| v.text())
 }
 
 impl Shard<'_> {
@@ -55,6 +96,52 @@ impl Shard<'_> {
         self
     }
 
+    /// Names partitions with the mapping's grouping `script` instead of the
+    /// field's own text.
+    #[must_use]
+    pub fn with_grouping_script(mut self, script: std::sync::Arc<dyn GroupingScript>) -> Self {
+        self.grouping_script = Some(script);
+        self
+    }
+
+    /// The partition of a document: the grouping field's value, run through
+    /// the script when the mapping has one. A script's failure refuses a live
+    /// write; a replayed write was accepted once, so it takes the default
+    /// partition rather than stop a takeover.
+    fn partition_name(
+        &self,
+        source: Option<&[u8]>,
+        bounded: bool,
+    ) -> Result<Option<String>, Refused> {
+        let Some((field, source)) = self.grouping.as_deref().zip(source) else {
+            return Ok(None);
+        };
+        let Some(value) = value_of(field, source) else {
+            return Ok(None);
+        };
+        let Some(script) = &self.grouping_script else {
+            return Ok(Some(value.text()));
+        };
+        let named = script.bucket(field, &value).and_then(|name| {
+            if name.len() > MAX_PARTITION_NAME {
+                Err(format!(
+                    "the partition name is longer than {MAX_PARTITION_NAME} bytes"
+                ))
+            } else {
+                Ok(name)
+            }
+        });
+        match named {
+            Ok(name) => Ok(Some(name)),
+            Err(_) if !bounded => Ok(None),
+            Err(e) => Err(Refused::Mapping(MappingError::of_kind(
+                "script_exception",
+                // ALLOC: error path; one message.
+                &format!("[context_aware_grouping] script failed: {e}"),
+            ))),
+        }
+    }
+
     /// Names the partition of the document about to be written, flushing
     /// the buffer when it holds another; `source` is `None` for a write with
     /// no document (a delete's tombstone), which takes the default partition.
@@ -67,11 +154,7 @@ impl Shard<'_> {
         if !self.context_aware {
             return Ok(());
         }
-        let partition = self
-            .grouping
-            .as_deref()
-            .zip(source)
-            .and_then(|(field, s)| partition_of(field, s));
+        let partition = self.partition_name(source, bounded)?;
         if let Some(p) = &partition
             && !self.partitions.contains(p)
         {

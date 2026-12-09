@@ -96,7 +96,7 @@ pub struct Mapping {
     /// The root `_meta` object, when the mapping sets one.
     meta: Option<Json>,
     /// The one field `context_aware_grouping` groups segments by.
-    grouping: Option<String>,
+    grouping: Option<root_options::Grouping>,
 }
 
 impl Default for Mapping {
@@ -418,7 +418,7 @@ impl Mapping {
                 out.push_str("\"_meta\":");
                 out.push_str(&Json::Obj(members.clone()).to_json());
             }
-            root_options::write_grouping(self.grouping.as_deref(), out, first);
+            root_options::write_grouping(self.grouping.as_ref(), out, first);
             if let Some(d) = self.date_detection {
                 field(out, first, "date_detection", d);
             }
