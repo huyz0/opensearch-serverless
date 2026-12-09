@@ -9,3 +9,4 @@ Run on 2026-12-08 in a Linux sandbox. The tests were written after the code and 
 - AC-5: `an_empty_pattern_is_refused_and_changes_nothing` in crates/node/tests/server/boot_auto_create.rs
 - AC-7: `a_secured_write_to_a_missing_index_stays_a_404` in crates/node/tests/server/boot_auto_create.rs
 - AC-6: `each_missing_name_is_made_once_and_a_refusal_fails_its_item_alone` in crates/writer/tests/it/bulk_auto_create.rs and `one_request_makes_at_most_a_hundred_indexes` there
+- AC-8: `an_update_makes_the_index_then_answers_for_the_document` in crates/node/tests/server/boot_auto_create.rs (run 2026-12-09, 6 passed)

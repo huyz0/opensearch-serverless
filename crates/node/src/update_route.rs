@@ -45,6 +45,7 @@ pub struct UpdateService {
     ids: IdLanes,
     scripts: Option<Arc<dyn StoredScripts>>,
     writes: crate::security_audit::writes::Slot,
+    auto_create: Option<Arc<crate::doc_route::auto_create::AutoCreate>>,
 }
 
 fn rest(f: Failure) -> RestError {
@@ -59,7 +60,23 @@ impl UpdateService {
             ids: IdLanes::new(address),
             scripts: None,
             writes: crate::security_audit::writes::Slot::default(),
+            auto_create: None,
         }
+    }
+
+    /// The service a node serves: scripts by id, the write audit, and the
+    /// auto-create setting, from `config`.
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    pub(crate) fn assembled(
+        role: &Arc<WriterRole>,
+        config: &crate::assemble_config::Config,
+        scripts: Arc<dyn StoredScripts>,
+    ) -> Arc<Self> {
+        let mut service = Self::new(Arc::clone(role), config.address)
+            .with_scripts(scripts)
+            .with_audit(config.write_audit.clone());
+        service.auto_create = Some(Arc::clone(&config.live.auto_create));
+        Arc::new(service)
     }
 
     /// The same, recording the committed write, with the merged document as
@@ -76,6 +93,32 @@ impl UpdateService {
     pub fn with_scripts(mut self, scripts: Arc<dyn StoredScripts>) -> Self {
         self.scripts = Some(scripts);
         self
+    }
+
+    /// The index `name` names once it is made, when `action.auto_create_index`
+    /// lets an update make it, as stock does before it looks for the document
+    /// (a missing document is then the update's own answer). An alias
+    /// requirement, a security identity or a name the setting refuses makes none.
+    fn made(
+        &self,
+        req: &mut Request<'_>,
+        name: &str,
+        require_alias: bool,
+    ) -> Result<Option<oss_writer::bulk::IndexInfo>, RestError> {
+        let Some(auto) = self.auto_create.as_ref().filter(|_| !require_alias) else {
+            return Ok(None);
+        };
+        let Some(create) = auto.for_request(req) else {
+            return Ok(None);
+        };
+        match create.create(name) {
+            Ok(true) => match self.role.resolve_index(name, Purpose::Write) {
+                Ok(index) => Ok(index),
+                Err(e) => Err(RestError::exception(400, e)),
+            },
+            Ok(false) => Ok(None),
+            Err((status, e)) => Err(RestError::exception(status, e)),
+        }
     }
 
     fn handle(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
@@ -105,7 +148,9 @@ impl UpdateService {
         // act on the index it stands for, whatever the alias says meanwhile.
         let index = match self.role.resolve_index(&name, Purpose::Write) {
             Ok(Some(index)) => index,
-            Ok(None) => return Err(index_not_found(&name)),
+            Ok(None) => self
+                .made(req, &name, require_alias)?
+                .ok_or_else(|| index_not_found(&name))?,
             Err(e) => return Err(RestError::exception(400, e)),
         };
         let shard = crate::get_route::shard_of(&index, &id, routing.as_deref())?;

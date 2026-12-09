@@ -119,6 +119,30 @@ fn a_bulk_makes_each_index_it_names_and_leaves_deletes_and_aliases_alone() {
     assert!(!exists(&node, "viaalias"));
 }
 
+// AC-8
+#[test]
+fn an_update_makes_the_index_then_answers_for_the_document() {
+    let dir = TempDir::new("boot-auto-create-update");
+    let node = boot(dir.path());
+    // No document and no upsert: the index is made and the update's own answer is a 404.
+    let (status, body) = call(&node, "POST", "/upd/_update/1", Some(r#"{"doc":{"a":1}}"#));
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(
+        body["error"]["type"], "document_missing_exception",
+        "{body}"
+    );
+    assert!(exists(&node, "upd"));
+    // An upsert on a missing index makes both.
+    let (status, body) = call(
+        &node,
+        "POST",
+        "/upd2/_update/1?refresh=true",
+        Some(r#"{"doc":{"a":1},"doc_as_upsert":true}"#),
+    );
+    assert_eq!(status, 201, "{body}");
+    assert!(exists(&node, "upd2"));
+}
+
 // AC-4
 #[test]
 fn the_setting_refuses_names_and_a_minus_pattern_refuses_before_a_plus_one() {
