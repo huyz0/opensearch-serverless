@@ -85,8 +85,8 @@ fn one_doc(id: u32) -> String {
     format!("{{\"index\":{{\"_index\":\"logs\",\"_id\":\"{id}\"}}}}\n{{\"n\":{id}}}\n")
 }
 
-/// Seconds from the stop to the first acknowledged write through a
-/// survivor, and the writes refused before it; `None` when none came in
+/// Seconds from the stop to the first write through a survivor that was
+/// acknowledged within 5 s of being sent, and the writes refused; `None` when none came in
 /// `give_up`.
 fn stall(mode: &str, signal: &str, give_up: Duration) -> (Option<Duration>, u32) {
     let mut cluster = Cluster::new(TTL_MS, 4, false).expect("emulated");
@@ -125,29 +125,86 @@ fn stall(mode: &str, signal: &str, give_up: Duration) -> (Option<Duration>, u32)
     std::thread::sleep(Duration::from_secs(20));
     victim.signal(signal);
     let stopped = Instant::now();
-    let mut refused = 0u32;
-    let mut id = 1u32;
-    while stopped.elapsed() < give_up {
-        let r = cluster.call(slots[0], "POST", "/_bulk", Some(&one_doc(id)));
-        id = id.saturating_add(1);
-        if r.status == 200 && r.text().contains("\"errors\":false") {
-            return (Some(stopped.elapsed()), refused);
+    // A probe is a write sent at its time; one blocked on a frozen owner
+    // holds only its own thread, so later probes see the cluster as it is.
+    let acked = std::sync::Mutex::new(Vec::<(Duration, Duration)>::new());
+    let refused = std::sync::atomic::AtomicU32::new(0);
+    std::thread::scope(|scope| {
+        let mut id = 1u32;
+        while stopped.elapsed() < give_up {
+            if acked
+                .lock()
+                .expect("lock")
+                .iter()
+                .any(|(_, took)| *took < Duration::from_secs(5))
+            {
+                break;
+            }
+            let (cluster, acked, refused) = (&cluster, &acked, &refused);
+            let slot = slots[0];
+            let at = stopped.elapsed();
+            let doc = one_doc(id);
+            id = id.saturating_add(1);
+            scope.spawn(move || {
+                let sent = Instant::now();
+                // A connection closed with no answer panics the rig's reader.
+                let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let r = cluster.call(slot, "POST", "/_bulk", Some(&doc));
+                    r.status == 200 && r.text().contains("\"errors\":false")
+                }));
+                let took = sent.elapsed();
+                let ok = answered.unwrap_or(false);
+                eprintln!(
+                    "  sent at {at:?}: {} after {took:?}",
+                    if ok { "acked" } else { "refused" }
+                );
+                if ok {
+                    acked.lock().expect("lock").push((at, took));
+                } else {
+                    refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+            eprintln!(
+                "  {at:?}: survivors see {} nodes, head owner {:?}",
+                cluster.nodes_seen(slots[0]),
+                cluster.owner_id("logs", 0)
+            );
+            std::thread::sleep(Duration::from_secs(1));
         }
-        refused = refused.saturating_add(1);
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    (None, refused)
+    });
+    let first = acked
+        .into_inner()
+        .expect("lock")
+        .into_iter()
+        .filter(|(_, took)| *took < Duration::from_secs(5))
+        .map(|(at, took)| at.saturating_add(took))
+        .min();
+    (first, refused.into_inner())
+}
+
+fn report(mode: &str, signal: &str) {
+    let give_up = Duration::from_secs(130);
+    let (first, refused) = stall(mode, signal, give_up);
+    eprintln!(
+        "stall heartbeat={mode} signal={signal}: first ack after {first:?}, {refused} refused before it"
+    );
+    assert!(first.is_some(), "no write was acknowledged in {give_up:?}");
 }
 
 #[test]
-#[ignore = "nine nodes and ten minutes; run by hand"]
-fn the_write_stall_after_a_crash_and_after_a_freeze() {
-    let give_up = Duration::from_secs(130);
-    for (mode, signal) in [("off", "KILL"), ("off", "STOP"), ("verdict", "STOP")] {
-        let (first, refused) = stall(mode, signal, give_up);
-        eprintln!(
-            "stall heartbeat={mode} signal={signal}: first ack after {first:?}, {refused} refused before it"
-        );
-        assert!(first.is_some(), "no write was acknowledged in {give_up:?}");
-    }
+#[ignore = "nine nodes and a minute; run by hand"]
+fn the_write_stall_after_a_crash() {
+    report("off", "KILL");
+}
+
+#[test]
+#[ignore = "nine nodes and two minutes; run by hand"]
+fn the_write_stall_after_a_freeze_without_heartbeats() {
+    report("off", "STOP");
+}
+
+#[test]
+#[ignore = "nine nodes and two minutes; run by hand"]
+fn the_write_stall_after_a_freeze_with_a_verdict() {
+    report("verdict", "STOP");
 }
