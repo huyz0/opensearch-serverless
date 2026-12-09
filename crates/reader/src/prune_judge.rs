@@ -103,6 +103,7 @@ fn clause_excludes(clause: &Clause, digest: &PruningDigest) -> bool {
                 MultiTermSource::TermRange(r) => term_range_excludes(digest, r),
                 _ => false,
             },
+            ExtendedQuery::Document(doc) => crate::prune_judge_geo::document_excludes(doc, digest),
             _ => false,
         },
         Clause::Term(t) if t.field == "_field_names" => {

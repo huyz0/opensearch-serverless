@@ -47,6 +47,7 @@ mod directory;
 mod doc_set;
 mod error;
 mod field_bounds;
+mod geo_bounds;
 mod index_record;
 mod json;
 mod json_write;
@@ -125,6 +126,7 @@ pub use error::FormatError;
 pub use field_bounds::{
     FieldBounds, KeywordBound, MAX_ABSENT_FIELDS, MAX_BOUND_BYTES, MAX_FIELD_BOUNDS_BYTES,
 };
+pub use geo_bounds::{GeoBound, GeoRange, MAX_GEO_BYTES, MAX_GEO_FIELDS};
 pub use index_record::{
     EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord, ROUTING_SHARDS, SHARED_ROUTING_SHARDS,
 };

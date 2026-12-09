@@ -52,6 +52,7 @@ mod plugin_topics;
 mod plugin_wasm;
 #[cfg(feature = "coordinator")]
 mod prune;
+mod prune_geo;
 mod prune_kept;
 mod query_string_dashboards;
 mod rank_eval;
