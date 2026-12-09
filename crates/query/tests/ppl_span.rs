@@ -107,3 +107,23 @@ fn a_date_span_names_every_unit_and_a_far_away_key_is_null() {
     assert_eq!(r[0][1], Value::Null);
     assert_eq!(r[1][1], json!("9999-12-31 23:59:59"));
 }
+
+#[test]
+fn a_timestamp_is_right_on_the_days_around_century_and_leap_boundaries() {
+    let p = planned("source=t | stats count() by span(created, 1d)").unwrap();
+    for (ms, want) in [
+        (-2_203_891_200_000_i64, "1900-03-01 00:00:00"),
+        (-2_203_934_400_000, "1900-02-28 12:00:00"),
+        (951_868_799_000, "2000-02-29 23:59:59"),
+        (4_107_542_400_000, "2100-03-01 00:00:00"),
+        (-8_515_238_400_000, "1700-03-01 00:00:00"),
+    ] {
+        let answer = json!({"aggregations": {"composite_buckets": {"buckets": [
+            {"key": {"span(created,1d)": ms}, "doc_count": 1, "count(*)": {"value": 1}}]}}});
+        assert_eq!(
+            oss_query::rows(&p, &answer).unwrap()[0][1],
+            json!(want),
+            "{ms}"
+        );
+    }
+}
