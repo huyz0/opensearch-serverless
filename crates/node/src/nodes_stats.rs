@@ -15,6 +15,7 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, w
 
 use super::{NodesService, host_of};
 use crate::info_route::STOCK_VERSION;
+use crate::nodes_route::write_http;
 use crate::proc_stats::Sample;
 use crate::route_util::refuse;
 
@@ -106,10 +107,9 @@ fn thread_pool(out: &mut Vec<u8>, gate: Option<super::GateCounts>) -> std::io::R
     Ok(())
 }
 
-/// The zeros of stock's `fs`, `transport` and `http` sections.
+/// The zeros of stock's `fs` and `transport` sections: this node keeps no data path and counts no transport frames.
 const FS: &str = "{\"total\":{\"total_in_bytes\":0,\"free_in_bytes\":0,\"available_in_bytes\":0}}";
 const TRANSPORT: &str = "{\"server_open\":0,\"total_outbound_connections\":0,\"rx_count\":0,\"rx_size_in_bytes\":0,\"tx_count\":0,\"tx_size_in_bytes\":0}";
-const HTTP: &str = "{\"current_open\":0,\"total_opened\":0}";
 
 /// Which nodes a stats request names: the asking one, or none.
 enum Chosen {
@@ -287,7 +287,7 @@ impl NodesService {
             write!(out, ",\"transport\":{TRANSPORT}")?;
         }
         if wants.has("http") {
-            write!(out, ",\"http\":{HTTP}")?;
+            write_http(out, self.connections.as_deref())?;
         }
         if wants.has("breaker") {
             out.write_all(b",\"breakers\":{}")?;

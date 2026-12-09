@@ -150,7 +150,8 @@ fn rig_with_options(
         "n1",
         "test-cluster",
         Some("0.0.0.0:9200".parse().expect("addr")),
-    );
+    )
+    .with_connections(router.connection_counters());
     let router = nodes_route::routes(router, Arc::new(nodes)).expect("nodes");
     let router =
         oss_node::cat_node_route::routes(router, Arc::clone(&fake) as Arc<dyn HealthSource>, "n1")
