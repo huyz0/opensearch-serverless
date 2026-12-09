@@ -226,7 +226,7 @@ pub(super) fn compile(indexer: &Indexer, mapping: &Mapping) -> Option<Arc<Plan>>
         let Some(&(number, Some(registered))) = numbered.get(name.as_str()) else {
             continue;
         };
-        let spec = Spec::of(leaf);
+        let spec = Spec::in_mapping(leaf, mapping);
         if spec != registered {
             continue;
         }

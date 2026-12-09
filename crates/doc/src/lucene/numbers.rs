@@ -8,8 +8,8 @@ use lucene_codecs::substring::DEFAULT_BLOCK_SHIFT;
 use lucene_index::index_writer::{Error as EngineError, IndexWriter};
 use lucene_ivf::SharedModel;
 
-use super::fields::{NativeVectorFormat, Shape, VectorSpec};
-use crate::mapping::MappingError;
+use super::fields::{NativeVectorFormat, Shape, Spec, VectorSpec};
+use crate::mapping::{Leaf, MappingError};
 
 /// Where a field's number comes from: the engine's field numbers, which
 /// hold for every segment of an index writer and refuse a field whose
@@ -166,4 +166,43 @@ pub(super) const WILDCARD_SHAPE: Shape = Shape::Wildcard {
 pub(super) fn wildcard_attribute(info: FieldInfo, shift: u8) -> FieldInfo {
     let attribute = lucene_engine::writer_blob::SUBSTRING_ATTRIBUTE;
     info.with_attributes(vec![(attribute.to_owned(), shift.to_string())])
+}
+
+impl Spec {
+    /// The field `leaf` maps in `mapping`, whose index sets the block size of
+    /// a `wildcard` field.
+    pub fn in_mapping(leaf: &Leaf, mapping: &crate::mapping::Mapping) -> Self {
+        let mut spec = Self::of(leaf);
+        if matches!(spec.shape, Shape::Wildcard { .. }) {
+            spec.shape = Shape::Wildcard {
+                shift: mapping.limits().wildcard_block_shift,
+            };
+        }
+        spec
+    }
+}
+
+#[cfg(test)]
+mod wildcard_shape_tests {
+    use super::*;
+    use crate::mapping::{Limits, Mapping, ParseOptions};
+
+    fn shape(limits: Limits) -> Shape {
+        let text = br#"{"properties":{"line":{"type":"wildcard"}}}"#;
+        let mapping =
+            Mapping::parse_limited(text, ParseOptions::STORED, false, limits).expect("parses");
+        let leaves = mapping.leaves();
+        let (_, leaf) = leaves.first().expect("a leaf");
+        Spec::in_mapping(leaf, &mapping).shape
+    }
+
+    #[test]
+    fn a_wildcard_field_takes_its_block_shift_from_the_index_limits() {
+        assert_eq!(shape(Limits::default()), Shape::Wildcard { shift: 5 });
+        let small = Limits {
+            wildcard_block_shift: 2,
+            ..Limits::default()
+        };
+        assert_eq!(shape(small), Shape::Wildcard { shift: 2 });
+    }
 }
