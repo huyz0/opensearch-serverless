@@ -73,7 +73,7 @@ impl WriteHold {
 }
 
 impl super::WriterRole {
-    /// Puts the hold window `source` names in force; see [`WriteHold::apply`].
+    /// Puts the hold window `source` names in force.
     ///
     /// # Errors
     ///
