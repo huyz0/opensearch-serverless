@@ -124,6 +124,9 @@ pub struct QuorumConfig {
     pub queue: usize,
     /// Journal bytes past which appends are refused.
     pub max_bytes: u64,
+    /// Whether the node also writes its `ebs` shards to a quorum log, its
+    /// own copy on this replica.
+    pub writes: bool,
 }
 
 /// Every setting this module defines, for the node's registry.

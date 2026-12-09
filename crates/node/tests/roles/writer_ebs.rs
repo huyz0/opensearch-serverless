@@ -5,9 +5,10 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use oss_blob::{BlobStore, MemState, StateStore};
+use oss_blob::{BlobStore, MemState, S3Op, StateStore};
 use oss_cluster::heads::ShardHeadStore;
 use oss_cluster::{LeaseConfig, LivenessOracle, Membership, SystemClock};
 use oss_format::ShardKey;
@@ -26,8 +27,12 @@ use super::writer_opener::{Rig, create_with, failed, rig_with, write_doc};
 const EBS: &[u8] = br#"{"index.serverless.storage.mode":"ebs"}"#;
 
 /// Three replicas in three zones, called in process; the peers answer
-/// appends after `delay`.
-struct Replicas(HashMap<String, Arc<QuorumReplica>>, Duration);
+/// appends after `delay`, and fail them while not `answering`.
+struct Replicas(
+    HashMap<String, Arc<QuorumReplica>>,
+    Duration,
+    Arc<AtomicBool>,
+);
 
 impl LogPeer for Replicas {
     fn incarnation(&self, node: &str) -> Result<[u8; 16], PeerError> {
@@ -39,6 +44,9 @@ impl LogPeer for Replicas {
 
     fn append_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
         if node != "node-1" {
+            if !self.2.load(Ordering::SeqCst) {
+                return Err(PeerError::Failed("down".into()));
+            }
             std::thread::sleep(self.1);
         }
         self.0
@@ -48,7 +56,8 @@ impl LogPeer for Replicas {
     }
 }
 
-struct Zones;
+/// The peers' zones, while `up`.
+struct Zones(Arc<AtomicBool>);
 
 impl Peers for Zones {
     fn own_zone(&self) -> Option<String> {
@@ -56,6 +65,9 @@ impl Peers for Zones {
     }
 
     fn candidates(&self) -> Vec<Candidate> {
+        if !self.0.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
         [("p-b", "b"), ("p-c", "c")]
             .into_iter()
             .map(|(node_id, zone)| Candidate {
@@ -89,6 +101,18 @@ fn quorum(r: &Rig, dir: &TempDir) -> Arc<NodeLogCommitter> {
 
 /// [`quorum`], its peers answering after `delay`.
 fn quorum_slow(r: &Rig, dir: &TempDir, delay: Duration) -> Arc<NodeLogCommitter> {
+    let up = Arc::new(AtomicBool::new(true));
+    quorum_with(r, dir, delay, (Arc::clone(&up), up))
+}
+
+/// [`quorum_slow`], its peers seen only while `up` and answering appends
+/// only while `answering`.
+fn quorum_with(
+    r: &Rig,
+    dir: &TempDir,
+    delay: Duration,
+    (up, answering): (Arc<AtomicBool>, Arc<AtomicBool>),
+) -> Arc<NodeLogCommitter> {
     let replicas: HashMap<String, Arc<QuorumReplica>> = ["node-1", "p-b", "p-c"]
         .into_iter()
         .map(|node| {
@@ -102,11 +126,12 @@ fn quorum_slow(r: &Rig, dir: &TempDir, delay: Duration) -> Arc<NodeLogCommitter>
         "node-1",
         "",
         Arc::new(MemState::new(1 << 20)) as Arc<dyn StateStore>,
-        Box::new(Zones),
-        Arc::new(Replicas(replicas, delay)),
+        Box::new(Zones(up)),
+        Arc::new(Replicas(replicas, delay, answering)),
         Box::new(own),
         QuorumConfig {
             ack_timeout: Duration::from_secs(5),
+            open_backoff: Duration::ZERO,
             ..QuorumConfig::default()
         },
     );
@@ -148,6 +173,96 @@ fn ebs_writes_land_on_the_quorum_log_and_hybrid_ones_on_the_s3_log() {
     assert!(written(&write_doc(&r.role, "plain", "1", r#"{"n":1}"#)));
     assert!(s3_entry(&r, 0), "the hybrid write is in the S3 log");
     assert_eq!(r.role.quorum_log_stats().expect("stats").landed, 1);
+}
+
+/// The metered requests of each kind a hybrid write makes on a fresh
+/// writer, with the quorum log committer installed or not.
+fn hybrid_write_requests(with_quorum: bool) -> Vec<u64> {
+    let r = rig_with(true, None);
+    let dir = TempDir::new("writer-ebs-meter");
+    if with_quorum {
+        assert!(r.role.with_quorum_log(quorum(&r, &dir)));
+    }
+    create_with(&r, "plain", "u2", b"{}");
+    let count = || -> Vec<u64> {
+        S3Op::ALL
+            .iter()
+            .map(|op| r.store.meter().count(*op))
+            .collect()
+    };
+    let before = count();
+    assert!(written(&write_doc(&r.role, "plain", "1", r#"{"n":1}"#)));
+    count()
+        .iter()
+        .zip(before)
+        .map(|(a, b)| a.saturating_sub(b))
+        .collect()
+}
+
+#[test]
+fn a_hybrid_write_makes_the_same_requests_with_or_without_the_quorum_log() {
+    let off = hybrid_write_requests(false);
+    assert!(off.iter().sum::<u64>() > 0, "metered: {off:?}");
+    assert_eq!(
+        hybrid_write_requests(true),
+        off,
+        "per kind, {:?}",
+        S3Op::ALL
+    );
+}
+
+#[test]
+fn a_shard_whose_write_logged_nothing_reopens_under_its_own_head() {
+    let r = rig_with(true, None);
+    let dir = TempDir::new("writer-ebs-reopen");
+    let up = Arc::new(AtomicBool::new(false));
+    assert!(r.role.with_quorum_log(quorum_with(
+        &r,
+        &dir,
+        Duration::ZERO,
+        (Arc::clone(&up), Arc::new(AtomicBool::new(true)))
+    )));
+    create_with(&r, "durable", "u1", EBS);
+    // No peer yet: the epoch does not open, nothing is logged, the shard
+    // is let go.
+    let (status, reason) = failed(&write_doc(&r.role, "durable", "1", r#"{"n":1}"#));
+    assert_eq!(status, 503, "{reason}");
+    let before = r.heads.read("durable", 0).expect("reads").expect("a head");
+    up.store(true, Ordering::SeqCst);
+    assert!(written(&write_doc(&r.role, "durable", "2", r#"{"n":1}"#)));
+    let after = r.heads.read("durable", 0).expect("reads").expect("a head");
+    assert_eq!(
+        after.term,
+        before.term.saturating_add(1),
+        "taken back at the next term"
+    );
+    assert!(after.writers.is_empty(), "naming nobody: {after:?}");
+}
+
+#[test]
+fn a_shard_with_unpublished_entries_is_not_taken_back_unnamed() {
+    let r = rig_with(true, None);
+    let dir = TempDir::new("writer-ebs-unpublished");
+    let answering = Arc::new(AtomicBool::new(true));
+    let up = (Arc::new(AtomicBool::new(true)), Arc::clone(&answering));
+    assert!(
+        r.role
+            .with_quorum_log(quorum_with(&r, &dir, Duration::ZERO, up))
+    );
+    create_with(&r, "durable", "u1", EBS);
+    assert!(written(&write_doc(&r.role, "durable", "1", r#"{"n":1}"#)));
+    // The peers stop answering: the next write may have landed on the own
+    // copy only, the shard is let go with entries unpublished.
+    answering.store(false, Ordering::SeqCst);
+    let (status, reason) = failed(&write_doc(&r.role, "durable", "2", r#"{"n":2}"#));
+    assert_eq!(status, 503, "{reason}");
+    let before = r.heads.read("durable", 0).expect("reads").expect("a head");
+    answering.store(true, Ordering::SeqCst);
+    let (status, reason) = failed(&write_doc(&r.role, "durable", "3", r#"{"n":3}"#));
+    assert_eq!(status, 503, "{reason}");
+    assert!(reason.contains("not yet published"), "{reason}");
+    let after = r.heads.read("durable", 0).expect("reads").expect("a head");
+    assert_eq!(after, before, "the head is left as it was");
 }
 
 #[test]

@@ -18,7 +18,7 @@ use super::slot::ShardSlot;
 pub(super) const NO_QUORUM_LOG: &str = "is in the ebs storage mode and this node writes no quorum write log (serverless.wal.node_log.quorum.enabled)";
 
 /// Why an `ebs` shard whose head names writers does not open.
-pub(super) const NO_EBS_TAKEOVER: &str = "is in the ebs storage mode and its head names earlier writers: replaying a quorum write log is not built yet";
+pub(super) const NO_EBS_TAKEOVER: &str = "is in the ebs storage mode and its head names earlier writers, or entries of this node not yet published: replaying a quorum write log is not built yet";
 
 /// Why an `ebs` unit does not split.
 pub(super) const NO_EBS_SPLIT: &str = "is in the ebs storage mode: its units do not split yet";
@@ -103,6 +103,20 @@ impl WriterRole {
     pub(super) fn committer_of_key(&self, key: &super::Key) -> Option<Arc<NodeLogCommitter>> {
         let ebs = self.committer.has_quorum() && super::lock(&self.committer.ebs).contains(&key.0);
         self.committer.of(ebs).ok().map(Arc::clone)
+    }
+
+    /// Whether the quorum log holds nothing unpublished of shard `shard` of
+    /// `index`: then this process may take its own head back without
+    /// naming itself, since no replay could find anything of it. Sound only
+    /// because a slot is released after its last window settled and opens
+    /// of a shard are serialised: no window of the shard is in flight here,
+    /// and every window that landed or may have landed is tracked.
+    pub(super) fn quorum_log_clean(&self, index: &IndexInfo, shard: u32) -> bool {
+        let key = oss_format::ShardKey::new(index.uuid.as_str(), shard, Some(index.name.as_str()));
+        self.committer
+            .quorum
+            .get()
+            .is_some_and(|q| q.last_position(&key).is_none())
     }
 
     /// Notes that index `uuid` is `ebs`, as a shard of it opens.

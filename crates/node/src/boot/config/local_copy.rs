@@ -135,6 +135,7 @@ pub(in crate::boot) fn quorum(
         workers: usize::try_from(int(q::REPLICA_WORKERS.setting())?).unwrap_or(1),
         queue: usize::try_from(int(q::REPLICA_QUEUE.setting())?).unwrap_or(1),
         max_bytes: int(q::REPLICA_MAX_BYTES.setting())?,
+        writes: or(q::ENABLED.setting().key, "false") == "true",
     }))
 }
 

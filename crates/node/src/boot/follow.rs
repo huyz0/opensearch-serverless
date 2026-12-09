@@ -95,6 +95,7 @@ pub(super) fn start(
     // Installed after this starts: looked up at each read.
     let role = Arc::clone(&assembled.role);
     let copies = assembled.search.local_copies().map(Arc::clone);
+    let quorum = Arc::clone(&assembled.quorum_log);
     let poll = Duration::from_millis(config.meta.poll_millis);
     let (load, disk) = (Arc::clone(load), crate::disk_class::Watch::new(poll));
     let shedder = crate::disk_class::shed::Shedder::new(Instant::now(), poll);
@@ -121,6 +122,15 @@ pub(super) fn start(
             // Every read, newer or not, and no request: gates installed after
             // the first read still take what the register says.
             let now = feed.live().current();
+            // Peers pick this node only while its replica answers: open, and
+            // its journal not broken by a failed write.
+            load.set_quorum(
+                quorum
+                    .get()
+                    .and_then(|s| s.replica())
+                    .is_some_and(|r| !r.stats().broken),
+            );
+            role.set_quorum_log_config(crate::quorum_log_setting::writer_config(&*now));
             if let Some(gates) = role.copy_gates() {
                 gates.set_config(gates.config().followed(&*now));
                 gates.set_shape(crate::copy_gate::Shape::read(&*now));

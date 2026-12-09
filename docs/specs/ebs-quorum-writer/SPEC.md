@@ -380,3 +380,21 @@ Two independent reviews. Both found the takeover refusal came after `acquire` ha
 - README and comment fixes.
 
 Wake and publish routing tests were not added (see Known). A third review, of the fixes, found that `acquire_unnamed` refused a live owner whose claim in the head had lapsed, so writes were refused instead of forwarded. Fixed with a lease read, and tested.
+
+### Sub-slice 2e-iii-b as built
+
+- **Boot.** `WriterParts::of` (boot/copy_confirm/quorum_writer.rs) keeps the writer's parts only when `serverless.wal.node_log.quorum.enabled` is on and the node has a local copy directory; otherwise nothing of the writer is built. `serverless.wal.node_log.quorum.enabled` joins the keys read once at start (`persisted::at_start`), and a node with it on and its replica off warns at start. Once the replica slot exists, `install` builds the transport peer (each call bounded at 10 s), `LeasePeers` over the node's leases, the own copy over the replica slot (refusing until it is `Open`), the `QuorumLog` over the register store with the settings read then, and `NodeLogCommitter::quorum`, and hands it to `WriterRole::with_quorum_log`.
+- **Follow.** At each register read the node says in its lease whether its replica answers, open and its journal not broken (`LoadReport::set_quorum`), and passes the dynamic writer keys to the role (`set_quorum_log_config`).
+- **Stats.** The `serverless_quorum_log` section gains `writer` with the writer's counters, beside the replica's members. (The writer is built only with the replica on, so `section` placing `writer` alone is not reached at boot.)
+- **Own head, nothing logged.** A shard whose first write found no quorum (no peer yet) is let go with nothing logged. Its next open re-takes this process's own head without naming itself when the quorum committer has no position for the shard (`WriterRole::quorum_log_clean`, passed to `acquire_unnamed` as `own_clean`): only for the same node and process, and only while the head names no writers. A head that names writers, or one this node's earlier process held, is still refused until slice 3. This closes the first Known item of 2e-iii-a for the case the booted test met.
+- **Known:**
+  - Placement still hands an `ebs` shard to any writer; one without the quorum log refuses it with 503 (no forward to one that has it).
+  - AC-9's "no register read" holds by construction (nothing of the writer is built), not by a meter on the register.
+  - A shard let go with entries that landed or may have landed (an `Unknown` append) keeps them tracked; its pending publish is forgotten, so this process does not take it back (refused, tested) and its epoch's entries are not trimmed on the replicas until slice 3 replays them.
+  - The node enrols before the writer is installed, so an `ebs` write forwarded in that moment gets 503.
+  - The lease flag dropping for a broken journal is checked by review, not a test (a broken journal needs a failed write, which only the crate's own crash model makes).
+
+### Code reviews of 2e-iii-b
+
+Two independent reviews; both "ship after fixes" and neither found a data-loss path in the own-head re-take (positions compare by uuid and shard; landed and unknown windows are tracked; no window is in flight at an open). Both asked for a test that a shard with unpublished entries is not taken back: added, red with `quorum_log_clean` always true. Also done: the lease flag drops for a broken journal; the refusal names unpublished entries; the re-take's request count asserted; the writer's own replica asserted to hold entries; the AC-9 test now writes an `ebs` index with the writer off (503, no ensemble) instead of a vacuous register check; a dead assertion dropped. Not done: installing the writer before enrolment (noted under Known).
+

@@ -28,6 +28,7 @@ mod revoke;
 mod secret;
 mod stamp;
 mod takeover;
+mod unnamed_heads;
 mod view;
 mod zone;
 

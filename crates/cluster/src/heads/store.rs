@@ -33,6 +33,17 @@ pub enum Acquisition {
     HeldByAnother(ShardHead),
 }
 
+/// Which takes a caller declines: those naming a writer, or not.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Clean {
+    /// Every take answers.
+    No,
+    /// A take that would name a writer is declined.
+    Yes,
+    /// As `Yes`, except this process's own head when it logged nothing.
+    OwnLogEmpty,
+}
+
 /// A deployment's shard heads.
 pub struct ShardHeadStore {
     pub(super) store: Arc<dyn BlobStore>,
@@ -118,7 +129,7 @@ impl ShardHeadStore {
         index_uuid: Option<&str>,
     ) -> Result<Acquisition, ClusterError> {
         // Without `clean` every take answers: none is declined.
-        self.acquire_with(index, shard, (node_id, ephemeral_id), index_uuid, false)?
+        self.acquire_with(index, shard, (node_id, ephemeral_id), index_uuid, Clean::No)?
             .ok_or(ClusterError::Contended)
     }
 
@@ -128,7 +139,10 @@ impl ShardHeadStore {
     /// node. For
     /// a shard whose earlier writers' logs this node cannot replay. A live
     /// other owner still answers [`Acquisition::HeldByAnother`]. A bucket
-    /// member's head is taken as [`Self::acquire`] takes it.
+    /// member's head is taken as [`Self::acquire`] takes it. With
+    /// `own_clean` (this process logged nothing of the shard that is not
+    /// published), a head this very process owns and that names no writer
+    /// is taken at the next term without naming it.
     ///
     /// # Errors
     ///
@@ -137,11 +151,16 @@ impl ShardHeadStore {
         &self,
         index: &str,
         shard: u32,
-        node_id: &str,
-        ephemeral_id: &str,
+        (node_id, ephemeral_id): (&str, &str),
         index_uuid: Option<&str>,
+        own_clean: bool,
     ) -> Result<Option<Acquisition>, ClusterError> {
-        self.acquire_with(index, shard, (node_id, ephemeral_id), index_uuid, true)
+        let clean = if own_clean {
+            Clean::OwnLogEmpty
+        } else {
+            Clean::Yes
+        };
+        self.acquire_with(index, shard, (node_id, ephemeral_id), index_uuid, clean)
     }
 
     fn acquire_with(
@@ -150,7 +169,7 @@ impl ShardHeadStore {
         shard: u32,
         (node_id, ephemeral_id): (&str, &str),
         index_uuid: Option<&str>,
-        clean: bool,
+        clean: Clean,
     ) -> Result<Option<Acquisition>, ClusterError> {
         if let Some(member) = self.member_of(index, shard, index_uuid)? {
             return self
@@ -176,7 +195,7 @@ impl ShardHeadStore {
         node_id: &str,
         ephemeral_id: &str,
         index_uuid: Option<&str>,
-        clean: bool,
+        clean: Clean,
     ) -> Result<Option<Acquisition>, ClusterError> {
         let key = shard_head_key(&self.base, index, shard);
         let now = self.clock.now_millis();
@@ -210,7 +229,12 @@ impl ShardHeadStore {
             (Some(ours), Some(theirs)) => ours != theirs,
             _ => false,
         };
-        if clean && !other_incarnation {
+        // This process's own head, nothing of it logged: taken unnamed.
+        let own_unnamed = clean == Clean::OwnLogEmpty
+            && current.owner_node_id.as_deref() == Some(node_id)
+            && current.owner_ephemeral_id.as_deref() == Some(ephemeral_id)
+            && current.writers.is_empty();
+        if clean != Clean::No && !other_incarnation && !own_unnamed {
             // A live other owner keeps the shard, whether or not its claim
             // in the head lapsed: liveness is its node lease, read once and
             // never revoked here.
@@ -246,7 +270,7 @@ impl ShardHeadStore {
             current.owner_node_id.clone()
         };
         let mut next = owned(current.term.saturating_add(1));
-        if !other_incarnation {
+        if !other_incarnation && !own_unnamed {
             next.writers = current.writers.clone();
             next = next.with_writer(current.owner_node_id.as_deref());
         }

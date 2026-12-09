@@ -19,8 +19,10 @@ use oss_transport::stream::{Input, Output, TaskId};
 use oss_writer::log::quorum::{LogPeer, PeerError};
 
 mod fleet;
+mod stats;
 
 pub use fleet::{LeaseClock, LeasePeers};
+pub use stats::section;
 
 /// Room for a run's fields beside its frames: the writer name, the
 /// numbers, and one length a frame.

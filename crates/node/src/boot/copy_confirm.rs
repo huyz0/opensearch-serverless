@@ -29,6 +29,9 @@ mod ebs_drain;
 mod ebs_repair;
 mod peer_reads;
 mod quorum_log;
+mod quorum_writer;
+
+pub(super) use quorum_writer::WriterParts;
 
 /// The lane, when the switch is on.
 fn lane(config: &NodeConfig) -> Option<ConfirmLane> {
@@ -41,6 +44,18 @@ pub(super) struct Slots {
     confirm: Option<Arc<Slot>>,
     serve: Option<Arc<Slot>>,
     quorum: Arc<crate::quorum_replica::ReplicaSlot>,
+    /// The quorum log writer's parts, until [`wire`] installs it.
+    writer: std::sync::Mutex<Option<WriterParts>>,
+}
+
+impl Slots {
+    /// With the quorum log writer [`wire`] installs, on a node that writes one.
+    pub(super) fn with_writer(self, parts: Option<WriterParts>) -> Self {
+        Self {
+            writer: std::sync::Mutex::new(parts),
+            ..self
+        }
+    }
 }
 
 /// Registers the actions: copy confirmations answering `Off` with the
@@ -71,6 +86,7 @@ pub(super) fn register(
             confirm: None,
             serve,
             quorum,
+            writer: std::sync::Mutex::default(),
         });
     }
     let late = Late::default();
@@ -80,6 +96,7 @@ pub(super) fn register(
         confirm: Some(slot),
         serve,
         quorum,
+        writer: std::sync::Mutex::default(),
     })
 }
 
@@ -156,6 +173,21 @@ pub(super) fn wire(
     (membership, readiness, clock, (client, auth, live)): At<'_>,
 ) -> Result<Vec<super::renew::Renewal>, BootError> {
     assembled.quorum_log.set(Arc::clone(&slots.quorum)).ok();
+    let parts = slots
+        .writer
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take();
+    if let Some(parts) = parts {
+        quorum_writer::install(
+            parts,
+            &slots.quorum,
+            (&assembled.role, &assembled.budget),
+            (config, store),
+            (membership, clock),
+            (client, auth, &live),
+        )?;
+    }
     // ALLOC: at most two guards, once a node.
     let mut guards: Vec<_> = quorum_log::closer(&slots.quorum)?.into_iter().collect();
     peer_reads::install(

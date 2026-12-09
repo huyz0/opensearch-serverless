@@ -267,9 +267,9 @@ impl HeadOpener {
                 .acquire_unnamed(
                     &index.name,
                     shard,
-                    &self.node_id,
-                    &self.ephemeral_id,
+                    (&self.node_id, &self.ephemeral_id),
                     Some(&index.uuid),
+                    role.quorum_log_clean(index, shard),
                 )
                 .map_err(|e| OpenRefused::from(e.to_string()))?
                 .ok_or_else(|| {

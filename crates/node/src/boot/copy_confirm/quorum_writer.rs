@@ -1,0 +1,115 @@
+//! The quorum write log's writer side at boot (docs/specs/ebs-quorum-writer):
+//! with `serverless.wal.node_log.quorum.enabled` and the replica both on,
+//! a second committer for the shards of `ebs` indices, its own copy on
+//! this node's replica and its peers the live leases advertising one,
+//! called over signed transport calls. With either off nothing is built:
+//! no register read, no peer call, no thread.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use oss_blob::BlobStore;
+use oss_blob::state::BlobState;
+use oss_cluster::heads::ShardHeadStore;
+use oss_cluster::lease::{LeaseClock, Membership};
+use oss_quorum_log::QuorumReplica;
+use oss_transport::auth::Authenticator;
+use oss_transport::client::Client;
+use oss_writer::log::quorum::{OwnCopy, QuorumLog};
+use oss_writer::log::{CommitterConfig, NodeLogCommitter, NodeLogStore};
+
+use crate::boot::BootError;
+use crate::boot::config::NodeConfig;
+use crate::quorum_peer::{LeaseClock as PeerClock, LeasePeers, TransportLogPeer};
+use crate::quorum_replica::ReplicaSlot;
+use crate::writer::{HeadAdmission, ShardNames};
+
+/// How long one call to a peer's replica may take: a worker waits on it,
+/// and the peer gets no other run until it returns.
+const PEER_CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What the quorum committer shares with the S3 one, taken where the S3
+/// one is built: the node's log names, the shard admission over heads,
+/// and how windows form.
+pub(in crate::boot) struct WriterParts {
+    log: NodeLogStore,
+    admission: HeadAdmission,
+    config: CommitterConfig,
+}
+
+impl WriterParts {
+    /// The parts, on a node whose configuration writes the quorum log.
+    pub(in crate::boot) fn of(
+        config: &NodeConfig,
+        log: &NodeLogStore,
+        (heads, names, ephemeral): (&Arc<ShardHeadStore>, &Arc<ShardNames>, &str),
+    ) -> Option<Self> {
+        if !config.quorum_log.is_some_and(|q| q.writes) || config.local_copy.is_none() {
+            return None;
+        }
+        Some(Self {
+            log: log.clone(),
+            admission: HeadAdmission::new(
+                Arc::clone(heads),
+                Arc::clone(names),
+                &config.node_id,
+                ephemeral,
+            ),
+            config: crate::boot::config::write_limit::log_window::committer(config),
+        })
+    }
+}
+
+/// The node's replica, once its slot opened.
+struct Own(Arc<ReplicaSlot>);
+
+impl OwnCopy for Own {
+    fn replica(&self) -> Option<Arc<QuorumReplica>> {
+        self.0.replica()
+    }
+}
+
+/// Gives `role` its quorum log committer, from `parts`.
+pub(super) fn install(
+    parts: WriterParts,
+    slot: &Arc<ReplicaSlot>,
+    (role, budget): (&crate::writer::WriterRole, &oss_mem::MemoryBudget),
+    (config, store): (&NodeConfig, &Arc<dyn BlobStore>),
+    (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
+    (client, auth, live): (
+        &Arc<Client>,
+        &Arc<Authenticator>,
+        &oss_types::settings::Live,
+    ),
+) -> Result<(), BootError> {
+    let millis: PeerClock = {
+        let clock = Arc::clone(clock);
+        Arc::new(move || clock.now_millis())
+    };
+    let leases: Arc<dyn crate::push_link::Leases> = Arc::clone(membership) as _;
+    let link = TransportLogPeer::new(
+        Arc::clone(client),
+        Arc::clone(auth),
+        LeasePeers::process_of(Arc::clone(&leases), Arc::clone(&millis)),
+        PEER_CALL_TIMEOUT,
+        budget.clone(),
+    );
+    let log = QuorumLog::new(
+        &config.node_id,
+        &config.base,
+        Arc::new(BlobState::new(Arc::clone(store))),
+        Box::new(LeasePeers::new(&config.node_id, leases, millis)),
+        Arc::new(link),
+        Box::new(Own(Arc::clone(slot))),
+        crate::quorum_log_setting::writer_config(&*live.current()),
+    );
+    let committer =
+        NodeLogCommitter::quorum(parts.log, log, Box::new(parts.admission), parts.config);
+    if role.with_quorum_log(Arc::new(committer)) {
+        Ok(())
+    } else {
+        Err(BootError::Cluster(
+            "the writer has a quorum log committer already".to_owned(),
+        ))
+    }
+}

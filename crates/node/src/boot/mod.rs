@@ -213,6 +213,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         log.clone(),
         inherited,
     ));
+    let parts = copy_confirm::WriterParts::of(config, &log, (&heads, &names, &ephemeral));
+    let confirm = confirm.with_writer(parts);
     let committer = Arc::new(NodeLogCommitter::new(
         log,
         first_epoch,

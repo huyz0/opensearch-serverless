@@ -945,6 +945,7 @@ src/peer_source.rs	new		the peers a node copying a shard asks: the gate's holder
 src/peer_source_tests.rs	new		the peer source tests over fixed leases and register
 src/peer_blob/transport_tests.rs	new		peer blob reads over the transport: the deadline, busy against gone
 src/boot/copy_confirm/peer_reads.rs	new		installs the peer source on a node's local copies at boot
+src/boot/copy_confirm/quorum_writer.rs	new		the quorum log writer wired at boot: its transport peers, peers from leases, own copy on the replica slot, and committer handed to the writer role; no Java counterpart (the Java shell logs to S3 only)
 src/local_copy/peers/watched.rs	new		a peer store that tells who failed a copy and cuts a peer slower than its allowance
 src/local_copy/peers/tests.rs	new		the peer miss cache and slow-peer tests
 src/local_copy/peers/read_through.rs	new		a search's read missing the local copies asks one same-zone peer before S3 under read_through, a shadow count otherwise (docs/specs/ebs-holder-routing)
@@ -956,6 +957,7 @@ src/role.rs	new		the roles a node binary can serve; moved from lib.rs
 src/quorum_log_setting.rs	new		quorum write log replica settings; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_peer.rs	new		the quorum log writer's signed transport calls to a peer's replica; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_peer/fleet.rs	new		the quorum log writer's peers and peer processes from this node's leases; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_peer/stats.rs	new		the quorum log writer's counters joined to the replica's stats section; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_peer/tests.rs	new		unit tests of the quorum log transport peer's answer mapping and lease peers
 src/quorum_replica.rs	new		the quorum log replica slot and its stats; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_replica/handler.rs	new		the quorum log replica actions answered from the replica, reads reserved from the transport pool
