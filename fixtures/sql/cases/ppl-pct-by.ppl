@@ -1,0 +1,1 @@
+source=compat-sql | stats percentile_approx(age, 50) by city

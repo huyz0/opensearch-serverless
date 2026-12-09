@@ -1,0 +1,1 @@
+source=compat-sql | stats percentile(age, 0), percentile(age, 100)

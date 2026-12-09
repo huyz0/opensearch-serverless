@@ -44,6 +44,12 @@ fn lower(agg: &Agg, mapping: &Mapping) -> Result<(Value, String), Error> {
             f.sql_type()
         )));
     }
+    if let Some(p) = percent_of(&agg.name()) {
+        return Ok((
+            json!({"percentiles": {"field": field, "percents": [p], "keyed": true}}),
+            f.sql_type().to_owned(),
+        ));
+    }
     if stat_key(&agg.func) != "value" {
         return Ok((
             json!({"extended_stats": {"field": field, "sigma": 2.0}}),
@@ -56,6 +62,29 @@ fn lower(agg: &Agg, mapping: &Mapping) -> Result<(Value, String), Error> {
         f.sql_type()
     };
     Ok((json!({agg.func.clone(): {"field": field}}), ty.to_owned()))
+}
+
+/// The percent of a percentile column named `percentile(age,90)`.
+fn percent_of(name: &str) -> Option<f64> {
+    let (func, rest) = name.split_once('(')?;
+    if !crate::parser_agg::PPL_PERCENTILE.contains(&func) {
+        return None;
+    }
+    rest.strip_suffix(')')?
+        .rsplit_once(',')?
+        .1
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// The value of the one percent an aggregation answered, whatever way the engine spells its key.
+fn percentile_value(x: &Value, p: f64) -> Option<&Value> {
+    x.get("values")?
+        .as_object()?
+        .iter()
+        .find(|(k, _)| k.parse::<f64>().is_ok_and(|k| k == p))
+        .map(|(_, v)| v)
 }
 
 /// Where an aggregate's answer is in its aggregation: `value`, or the member of an
@@ -235,7 +264,14 @@ fn typed(ty: &str, v: Option<&Value>) -> Value {
     };
     match n.as_f64() {
         #[allow(clippy::cast_possible_truncation)]
-        Some(f) if matches!(ty, "long" | "integer" | "short" | "byte") => json!(f as i64),
+        Some(f)
+            if matches!(
+                ty,
+                "long" | "integer" | "short" | "byte" | "bigint" | "int" | "smallint" | "tinyint"
+            ) =>
+        {
+            json!(f as i64)
+        }
         _ => Value::Number(n.clone()),
     }
 }
@@ -308,7 +344,15 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
                         key.cloned().unwrap_or(Value::Null)
                     }
                 }
-                Source::Agg(a) => typed(&c.ty, b.get(a).and_then(|x| x.get(stat_key(func_of(a))))),
+                Source::Agg(a) => match percent_of(a) {
+                    // A group with no value answers 0, as the plugin does.
+                    Some(p) => match typed(&c.ty, b.get(a).and_then(|x| percentile_value(x, p))) {
+                        Value::Null if c.ty == "double" => json!(0.0),
+                        Value::Null => json!(0),
+                        v => v,
+                    },
+                    None => typed(&c.ty, b.get(a).and_then(|x| x.get(stat_key(func_of(a))))),
+                },
                 Source::Top(f) => b
                     .get(crate::dedup::TOP)
                     .and_then(|t| t.get("hits"))
