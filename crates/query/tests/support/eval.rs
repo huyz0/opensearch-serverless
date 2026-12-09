@@ -347,30 +347,46 @@ fn extended_stats(n: &[f64]) -> Value {
 }
 
 fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
-    let sources: Vec<(String, String, bool)> = body["sources"]
+    let sources: Vec<(String, String, bool, Option<f64>)> = body["sources"]
         .as_array()
         .unwrap()
         .iter()
         .map(|s| {
             let (k, t) = s.as_object().unwrap().iter().next().unwrap();
+            let src = if t.get("histogram").is_some() {
+                &t["histogram"]
+            } else {
+                &t["terms"]
+            };
             (
                 k.clone(),
-                t["terms"]["field"].as_str().unwrap().to_owned(),
-                t["terms"]["order"] == "desc",
+                src["field"].as_str().unwrap().to_owned(),
+                src["order"] == "desc",
+                src["interval"].as_f64(),
             )
         })
         .collect();
     let key_of = |d: &Value| -> Vec<Value> {
         sources
             .iter()
-            .map(|(_, f, _)| values(d, f).first().map_or(Value::Null, |v| (*v).clone()))
+            .map(|(_, f, _, width)| {
+                let v = values(d, f).first().map_or(Value::Null, |v| (*v).clone());
+                match (width, v.as_f64()) {
+                    (Some(w), Some(x)) => json!((x / w).floor() * w),
+                    _ => v,
+                }
+            })
             .collect()
     };
     let mut groups: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
     let missing = body["sources"][0]
         .as_object()
         .and_then(|o| o.values().next())
-        .and_then(|t| t["terms"]["missing_bucket"].as_bool())
+        .and_then(|t| {
+            t["terms"]["missing_bucket"]
+                .as_bool()
+                .or_else(|| t["histogram"]["missing_bucket"].as_bool())
+        })
         .unwrap_or(false);
     for d in docs {
         let k = key_of(d);
@@ -383,7 +399,7 @@ fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
         }
     }
     groups.sort_by(|(a, _), (b, _)| {
-        for (i, (_, _, desc)) in sources.iter().enumerate() {
+        for (i, (_, _, desc, _)) in sources.iter().enumerate() {
             let c = match (&a[i], &b[i]) {
                 (Value::Null, Value::Null) => Ordering::Equal,
                 (Value::Null, _) => Ordering::Less,
@@ -403,7 +419,7 @@ fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
     });
     let after = body.get("after").and_then(Value::as_object);
     if let Some(after) = after {
-        let a: Vec<Value> = sources.iter().map(|(n, _, _)| after[n].clone()).collect();
+        let a: Vec<Value> = sources.iter().map(|(n, ..)| after[n].clone()).collect();
         let pos = groups
             .iter()
             .position(|(k, _)| *k == a)
@@ -418,7 +434,7 @@ fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
             let key: serde_json::Map<String, Value> = sources
                 .iter()
                 .zip(k)
-                .map(|((n, _, _), v)| (n.clone(), v.clone()))
+                .map(|((n, ..), v)| (n.clone(), v.clone()))
                 .collect();
             let mut b = json!({"key": key, "doc_count": m.len()});
             if let Some(s) = subs {

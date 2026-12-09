@@ -192,3 +192,11 @@ ppl-stats-where-call|ppl|source=compat-sql | stats count() by city | where `coun
 ppl-stats-where-and|ppl|source=compat-sql | stats avg(age) as a, count() as c by city | where a > 20 and c > 1
 ppl-stats-where-group|ppl|source=compat-sql | stats count() as c by city | where city = 'x'
 ppl-stats-where-sort|ppl|source=compat-sql | stats count() as c by city | where c > 1 | sort c
+ppl-span-int|ppl|source=compat-sql | stats count() by span(age, 10)
+ppl-span-two|ppl|source=compat-sql | stats avg(balance) by span(age, 10), city
+ppl-span-sort|ppl|source=compat-sql | stats count() as c by span(age, 10) | sort c
+ppl-span-alias|ppl|source=compat-sql | stats count() as c by span(age, 10) as b
+ppl-span-date|ppl|source=compat-sql | stats count() by span(joined, 1y)
+ppl-span-text|ppl|source=compat-sql | stats count() by span(city, 10)
+ppl-span-zero|ppl|source=compat-sql | stats count() by span(age, 0)
+ppl-span-float|ppl|source=compat-sql | stats count() by span(age, 2.5)
