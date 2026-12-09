@@ -64,7 +64,7 @@ for _c in CURATED:
 # rust, coal all share a blue or brown wash). The dark one also answers navy, ayu and coal, so
 # a reader whose browser or earlier choice picked one of them gets it.
 THEME_CSS = """\
-:root { --content-max-width: 820px; }
+:root { --content-max-width: 1100px; }
 html { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
 code, pre, .hljs { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .light, .rust {
@@ -94,7 +94,144 @@ code, pre, .hljs { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, m
 .content :not(pre) > code { background: rgba(110, 118, 129, .15); border-radius: 4px; padding: .1em .35em; }
 .content pre { border: 1px solid var(--table-border-color); border-radius: 6px; }
 .content table td, .content table th { border-color: var(--table-border-color); }
+.content table { display: block; max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
+.content table td { vertical-align: top; }
+.content table td:last-child { min-width: 22em; }
+.content table.table-tall { max-height: 70vh; overflow-y: auto; }
+.content table.table-tall thead th { position: sticky; top: 0; background: var(--table-header-bg); z-index: 1; }
 h1, h2, h3 { font-weight: 600; }
+"""
+
+# Click a diagram to open it full screen: wheel zooms about the pointer, a drag pans, the close
+# button, Escape or a click on the backdrop closes it. Mermaid draws the SVG in the browser, so
+# the script waits for it.
+VIEWER_JS = """\
+(function () {
+  function open(svg) {
+    var vb = svg.viewBox && svg.viewBox.baseVal;
+    var w = vb && vb.width ? vb.width : svg.getBoundingClientRect().width;
+    var h = vb && vb.height ? vb.height : svg.getBoundingClientRect().height;
+    var overlay = document.createElement("div");
+    overlay.className = "diagram-overlay";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-label", "Diagram viewer");
+    var stage = document.createElement("div");
+    stage.className = "diagram-stage";
+    var copy = svg.cloneNode(true);
+    copy.removeAttribute("style");
+    copy.setAttribute("width", w);
+    copy.setAttribute("height", h);
+    stage.appendChild(copy);
+    var close = document.createElement("button");
+    close.className = "diagram-close";
+    close.type = "button";
+    close.setAttribute("aria-label", "Close diagram");
+    close.textContent = "\\u00d7";
+    var hint = document.createElement("div");
+    hint.className = "diagram-hint";
+    hint.textContent = "Scroll to zoom, drag to pan, double-click to reset";
+    overlay.appendChild(stage);
+    overlay.appendChild(close);
+    overlay.appendChild(hint);
+    document.body.appendChild(overlay);
+    document.body.classList.add("diagram-open");
+
+    var s = 1, x = 0, y = 0;
+    function apply() { stage.style.transform = "translate(" + x + "px," + y + "px) scale(" + s + ")"; }
+    function fit() {
+      var r = overlay.getBoundingClientRect();
+      s = Math.min(1, (r.width * 0.9) / w, (r.height * 0.85) / h);
+      if (s < 0.05) s = 0.05;
+      x = (r.width - w * s) / 2;
+      y = (r.height - h * s) / 2;
+      apply();
+    }
+    fit();
+    overlay.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      var f = Math.exp(-e.deltaY * 0.0015);
+      var n = Math.min(20, Math.max(0.05, s * f));
+      var r = overlay.getBoundingClientRect();
+      var px = e.clientX - r.left, py = e.clientY - r.top;
+      x = px - (px - x) * (n / s);
+      y = py - (py - y) * (n / s);
+      s = n;
+      apply();
+    }, { passive: false });
+    var drag = null;
+    overlay.addEventListener("pointerdown", function (e) {
+      if (e.target === close) return;
+      drag = { id: e.pointerId, px: e.clientX, py: e.clientY, x: x, y: y, moved: false };
+      overlay.setPointerCapture(e.pointerId);
+      overlay.classList.add("panning");
+    });
+    overlay.addEventListener("pointermove", function (e) {
+      if (!drag || drag.id !== e.pointerId) return;
+      var dx = e.clientX - drag.px, dy = e.clientY - drag.py;
+      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      x = drag.x + dx; y = drag.y + dy;
+      apply();
+    });
+    function end(e) {
+      if (!drag || drag.id !== e.pointerId) return;
+      var click = !drag.moved && e.target === overlay;
+      drag = null;
+      overlay.classList.remove("panning");
+      if (click) shut();
+    }
+    overlay.addEventListener("pointerup", end);
+    overlay.addEventListener("pointercancel", end);
+    overlay.addEventListener("dblclick", fit);
+    function key(e) { if (e.key === "Escape") shut(); }
+    function shut() {
+      document.removeEventListener("keydown", key);
+      overlay.remove();
+      document.body.classList.remove("diagram-open");
+    }
+    close.addEventListener("click", shut);
+    document.addEventListener("keydown", key);
+    close.focus();
+  }
+
+  function arm() {
+    document.querySelectorAll(".mermaid").forEach(function (box) {
+      var svg = box.querySelector("svg");
+      if (!svg || box.dataset.viewer) return;
+      box.dataset.viewer = "1";
+      box.classList.add("diagram-zoomable");
+      box.setAttribute("title", "Click to view full screen");
+      box.addEventListener("click", function () { open(box.querySelector("svg")); });
+    });
+  }
+  document.querySelectorAll(".content table").forEach(function (tb) {
+    if (tb.rows.length > 25) tb.classList.add("table-tall");
+  });
+  new MutationObserver(arm).observe(document.body, { childList: true, subtree: true });
+  window.addEventListener("load", arm);
+  arm();
+})();
+"""
+
+VIEWER_CSS = """\
+.diagram-zoomable { cursor: zoom-in; }
+body.diagram-open { overflow: hidden; }
+.diagram-overlay {
+  position: fixed; inset: 0; z-index: 1000; overflow: hidden; cursor: grab; touch-action: none;
+  background: var(--bg); user-select: none;
+}
+.diagram-overlay.panning { cursor: grabbing; }
+.diagram-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.diagram-stage svg { display: block; max-width: none; }
+.diagram-close {
+  position: absolute; top: 16px; right: 16px; width: 40px; height: 40px; border-radius: 50%;
+  border: 1px solid var(--table-border-color); background: var(--theme-popup-bg); color: var(--fg);
+  font-size: 26px; line-height: 1; cursor: pointer;
+}
+.diagram-close:hover { background: var(--theme-hover); }
+.diagram-hint {
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); font-size: 13px;
+  color: var(--icons); pointer-events: none;
+}
 """
 
 
@@ -574,13 +711,14 @@ def build(out):
         raise SystemExit("gen-docs-site: pages the sidebar does not list (a link to one would break): " + ", ".join(unlisted))
     check_links(out_src)
     check_java(out_src)
-    write(out / "theme-custom.css", THEME_CSS)
+    write(out / "theme-custom.css", THEME_CSS + VIEWER_CSS)
+    write(out / "diagram-viewer.js", VIEWER_JS)
     write(out / "book.toml",
           '[book]\ntitle = "opensearch-serverless"\n'
           'description = "A Rust serverless OpenSearch over object storage"\n'
           'language = "en"\nsrc = "src"\n\n'
           f'[output.html]\ngit-repository-url = "{REPO}"\ndefault-theme = "light"\npreferred-dark-theme = "coal"\nadditional-css = ["theme-custom.css"]\n'
-          'additional-js = ["mermaid.min.js", "mermaid-init.js"]\n\n'
+          'additional-js = ["mermaid.min.js", "mermaid-init.js", "diagram-viewer.js"]\n\n'
           "[output.html.fold]\nenable = true\nlevel = 1\n\n"
           "[output.html.search]\nlimit-results = 20\nheading-split-level = 1\n\n"
           '[preprocessor.mermaid]\ncommand = "mdbook-mermaid"\n')

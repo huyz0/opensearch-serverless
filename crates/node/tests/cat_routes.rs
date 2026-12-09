@@ -378,7 +378,7 @@ fn the_size_columns_sum_each_live_commit_when_asked_and_cost_a_get_a_shard() {
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert_eq!(
         reply.text(),
-        "logs 2.9kb 2.9kb\ndocs 0b    0b\ntorn null  null\n"
+        "logs 2.9kb 2.9kb\ndocs 0b    0b\ntorn       \n"
     );
     assert_eq!(
         read,
@@ -402,7 +402,7 @@ fn the_size_columns_sum_each_live_commit_when_asked_and_cost_a_get_a_shard() {
     // A page of the walk draws the sizes too.
     assert_eq!(
         get(&r, "/_list/indices?h=index,ss").text(),
-        "docs 0b\nlogs 2.9kb\ntorn null\nnext_token null\n"
+        "docs 0b\nlogs 2.9kb\ntorn \nnext_token null\n"
     );
 }
 
@@ -430,7 +430,7 @@ fn an_index_laid_out_in_units_sums_its_live_units_alone() {
     assert_eq!(read, [(S3Op::Get, 3)], "a GET a live unit");
     // A layout that does not read lists no unit: null, nothing read.
     let (reply, read) = sent(&r, || get(&r, "/_cat/indices/garbled?h=index,ss"));
-    assert_eq!(reply.text(), "garbled null\n");
+    assert_eq!(reply.text(), "garbled \n");
     assert_eq!(read, [(S3Op::Get, 1)], "no shard read");
 }
 

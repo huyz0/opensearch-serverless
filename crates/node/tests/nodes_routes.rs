@@ -440,3 +440,41 @@ fn the_role_that_says_a_node_answers_heartbeats_is_shown_on_no_route() {
 
 #[path = "nodes_routes/dangling.rs"]
 mod dangling;
+
+#[test]
+fn cat_nodes_draws_the_identity_columns_and_the_asking_nodes_own_figures() {
+    let r = two_nodes();
+    *r.fake.members.lock().expect("lock") = vec![
+        lease("n1", "10.0.0.1:9300", &["ingest", "search"], None),
+        lease("abcdefgh-long", "10.0.0.2:9301", &["search"], None),
+    ];
+    let (reply, requests) = sent(&r, || {
+        get(
+            &r,
+            "/_cat/nodes?format=json&h=id,nodeId,pid,po,v,jdk,uptime,cpu,load_1m,rm,fdm,hm",
+        )
+    });
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert!(requests.is_empty(), "{requests:?}");
+    let rows: serde_json::Value = serde_json::from_str(&reply.text()).expect("JSON");
+    // `nodeId` is an alias of the same column, so it is drawn once.
+    assert_eq!(rows[0]["id"], "n1");
+    assert_eq!(rows[1]["id"], "abcd");
+    assert_eq!(rows[0]["pid"], std::process::id().to_string());
+    assert_eq!(rows[1]["pid"], serde_json::Value::Null);
+    assert_eq!(rows[0]["po"], "9300");
+    assert_eq!(rows[1]["po"], "9301");
+    assert_eq!(rows[0]["v"], "3.10.0");
+    // No JVM, and a lease holds no figure, so only the asking node has them.
+    assert_eq!(rows[0]["jdk"], serde_json::Value::Null);
+    assert_ne!(rows[0]["uptime"], serde_json::Value::Null);
+    assert_ne!(rows[0]["rm"], serde_json::Value::Null);
+    assert_ne!(rows[0]["fdm"], serde_json::Value::Null);
+    for key in ["uptime", "cpu", "load_1m", "rm", "fdm"] {
+        assert_eq!(rows[1][key], serde_json::Value::Null, "{key}");
+    }
+    assert_eq!(rows[0]["hm"], serde_json::Value::Null);
+    let full = get(&r, "/_cat/nodes?h=id&full_id=true");
+    assert_eq!(full.text(), "n1\nabcdefgh-long\n");
+    assert_eq!(get(&r, "/_cat/nodes?h=rm&bytes=zz").status, 400);
+}

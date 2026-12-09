@@ -15,6 +15,10 @@ use serde_json::{Value, json};
 
 use crate::support;
 
+#[path = "boot_native_ann_cost/disk_quantizer.rs"]
+mod disk_quantizer;
+#[path = "boot_native_ann_cost/format_recall.rs"]
+mod format_recall;
 #[path = "boot_native_ann_cost/ivf_quantizer.rs"]
 mod ivf_quantizer;
 #[path = "boot_native_ann_cost/nested.rs"]

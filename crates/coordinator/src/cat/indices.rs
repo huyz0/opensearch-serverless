@@ -222,14 +222,14 @@ pub fn row(table: &mut Table<13>, name: &str, uuid: &str, shards: u32, mapping_v
         // ALLOC: the version cell.
         mapping_version.to_string(),
         // ALLOC: constant cells, until a read fills them.
-        "null".to_owned(),
-        "null".to_owned(),
+        super::table::NULL.to_owned(),
+        super::table::NULL.to_owned(),
         // ALLOC: constant cells, until a read fills them.
-        "null".to_owned(),
-        "null".to_owned(),
+        super::table::NULL.to_owned(),
+        super::table::NULL.to_owned(),
         // ALLOC: constant cells, until a read fills them.
-        "null".to_owned(),
-        "null".to_owned(),
+        super::table::NULL.to_owned(),
+        super::table::NULL.to_owned(),
     ]);
 }
 
