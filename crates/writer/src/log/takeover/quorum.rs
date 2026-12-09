@@ -13,12 +13,12 @@
 //! not land. So does a malformed answer, an entry naming another slot,
 //! and an epoch the register does not hold closed with entries.
 //!
-//! A read asks from the wanted entry to `L`, so the take's later entries
-//! find them kept; once half the bound is kept, only the wanted entry is
-//! asked. Each take is of one shard and releases what it kept, so N shards
-//! taken over one unpublished span read it up to N times from the
-//! replicas (peer calls, no S3 request): memory between takes traded for
-//! re-reads. Memory: up to `MAX_KEPT` kept here plus the body
+//! A take's read asks from the wanted entry to the end of the run of its
+//! shard it reads (`choice`), so its later entries find them kept and
+//! other shards' entries are not read; replicas are asked fastest first.
+//! Each take is of one shard and releases what it kept. Past `MAX_KEPT`
+//! what is kept is dropped and reading goes on. Memory: up to `MAX_KEPT`
+//! kept here plus the body
 //! cache's own bound (it copies bodies out of these entries) plus one
 //! read's buffer (`MAX_READ_BYTES` and one frame).
 //!
@@ -38,12 +38,14 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use oss_blob::StateStore;
 use oss_cluster::log_ensemble::{EnsembleRead, Ensembles};
-use oss_format::EnsembleState;
+use oss_format::{EnsembleState, OrdinalRange};
 use oss_quorum_log::{MAX_READ_BYTES, ReadRange, Refusal};
 
+mod choice;
 mod forget;
 mod scan;
 pub use forget::Forgot;
@@ -123,8 +125,8 @@ pub struct QuorumSource {
     seen: Mutex<Option<EnsembleRead>>,
     epochs: Mutex<BTreeMap<u64, Epoch>>,
     kept: Mutex<Kept>,
-    /// The replica that last served a read, asked first next time.
-    served: Mutex<Option<String>>,
+    /// Replica order and read sizes.
+    choice: choice::Choice,
     calls: AtomicU64,
     bytes: AtomicU64,
     closed: AtomicU64,
@@ -166,7 +168,7 @@ impl QuorumSource {
             // ALLOC: one entry a closed epoch with entries, at most 64.
             epochs: Mutex::new(BTreeMap::new()),
             kept: Mutex::new(Kept::default()),
-            served: Mutex::new(None),
+            choice: choice::Choice::default(),
             calls: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
             closed: AtomicU64::new(0),
@@ -205,6 +207,12 @@ impl QuorumSource {
             .map_or(self.close, |timeout| CloseConfig {
                 seal_timeout: timeout(),
             })
+    }
+
+    /// Notes that a take reads `run` of `epoch` next: whole-entry reads
+    /// inside it ask up to its end.
+    pub(super) fn reading(&self, epoch: u64, run: OrdinalRange) {
+        self.choice.reading(epoch, run);
     }
 
     /// Drops the whole entries kept: a take is done with them.
@@ -400,12 +408,15 @@ impl QuorumSource {
         if ordinal > info.last {
             return Ok(Found::Published { below: u64::MAX });
         }
-        let near_full = !headers && locked(&self.kept).bytes >= MAX_KEPT / 2;
         let range = ReadRange {
             writer: &self.node,
             epoch,
             from: ordinal,
-            to: if near_full { ordinal } else { info.last },
+            to: if headers {
+                info.last
+            } else {
+                self.choice.read_to(epoch, ordinal, info.last)
+            },
             max_bytes: MAX_READ_BYTES,
             headers,
         };
@@ -414,28 +425,25 @@ impl QuorumSource {
         let mut buf = Vec::new();
         let mut why = None;
         let mut replicas = info.replicas;
-        if let Some(served) = locked(&self.served).as_deref()
-            && let Some(at) = replicas.iter().position(|(n, _)| n == served)
-        {
-            replicas.swap(0, at);
-        }
+        self.choice.order(&mut replicas);
         for (node, incarnation) in &replicas {
             for attempt in 0..2 {
                 self.calls.fetch_add(1, Ordering::Relaxed);
-                match self.link.read(node, &range, Some(*incarnation), &mut buf) {
+                let began = Instant::now();
+                let read = self.link.read(node, &range, Some(*incarnation), &mut buf);
+                let took = began.elapsed();
+                match read {
                     Ok(Ok(answer)) => {
                         let len = u64::try_from(buf.len()).unwrap_or(u64::MAX);
                         self.bytes.fetch_add(len, Ordering::Relaxed);
                         if answer.entries.first().is_some_and(|(o, _)| *o == ordinal) {
-                            if locked(&self.served).as_deref() != Some(node) {
-                                // ALLOC: one node id, when the serving replica changes.
-                                *locked(&self.served) = Some(node.clone());
-                            }
                             if headers {
                                 if let Some(run) = scan::run_of(&answer.entries, &buf) {
+                                    self.choice.record(node, took);
                                     return Ok(Found::Headers(run));
                                 }
                             } else if let Some(entry) = self.keep(epoch, &answer.entries, &buf) {
+                                self.choice.record(node, took);
                                 return Ok(Found::Entry(entry));
                             }
                             // ALLOC: one message a failed replica, at most three a read.
@@ -443,6 +451,9 @@ impl QuorumSource {
                         } else {
                             // ALLOC: as above.
                             why = Some(format!("{node} lacks it"));
+                            // Lacking an entry (it missed the write's ack
+                            // quorum) says nothing of its speed.
+                            break;
                         }
                     }
                     Ok(Err(Refusal::NotSealed)) if attempt == 0 => {
@@ -452,6 +463,7 @@ impl QuorumSource {
                     }
                     // Below a trim point the writer sent: published.
                     Ok(Err(Refusal::Trimmed { trim })) if ordinal < trim => {
+                        self.choice.record(node, took);
                         return Ok(Found::Published { below: trim });
                     }
                     // ALLOC: as above.
@@ -459,6 +471,7 @@ impl QuorumSource {
                     // ALLOC: as above.
                     Err(e) => why = Some(format!("{node}: {e}")),
                 }
+                self.choice.failed(node);
                 break;
             }
         }

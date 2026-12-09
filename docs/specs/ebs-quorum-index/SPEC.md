@@ -1,6 +1,6 @@
 # Quorum write log: entries without the running index
 
-Status: decided 2026-12-09 after two design reviews (see Design reviews). Q1 and Q2 built (AC-2 partial: the property test is not run, see VERIFIED). Fixes two findings of [ebs-quorum-measure](../ebs-quorum-measure/RESULTS.md) ("Finding: entry headers grow with the unpublished span"). Creating an `ebs` index still answers 501; nothing has shipped, so no quorum log written by an older build exists outside tests.
+Status: decided 2026-12-09 after two design reviews (see Design reviews). Q1, Q2 and Q3 built (AC-2 partial: the property test is not run, see VERIFIED). Fixes two findings of [ebs-quorum-measure](../ebs-quorum-measure/RESULTS.md) ("Finding: entry headers grow with the unpublished span"). Creating an `ebs` index still answers 501; nothing has shipped, so no quorum log written by an older build exists outside tests.
 
 ## Problem
 
@@ -35,6 +35,11 @@ As built (Q2): the flag is a trailing boolean of the read request, written only 
 
 Replicas are ordered by a decaying mean of measured read latency, keyed by node id across epochs; an unmeasured replica is asked first only when none is measured. Every per-replica check stays (incarnation, `NotSealed` then seal, lacks, trimmed, failure to the next). Near `MAX_KEPT` the reader asks from the wanted entry to the end of the shard's current run (bounded by the read limits), not one entry at a time.
 
+As built (Q3), two deviations, both for fewer round trips:
+
+- An unmeasured replica is asked before measured ones (a decaying mean, a quarter of each new sample; a refused or unanswered read counts as 10 s, a replica lacking the entry counts nothing). Asking it only when none is measured would leave a slow replica that served first serving forever, the finding this fixes; measuring each node once costs at most one read a node, kept across epochs. So that one failure does not leave a fast replica behind a slow one for good, each other replica in turn is asked first every 64 orders, and a sample under a quarter of the mean replaces it.
+- A take's whole-entry reads ask from the wanted entry to the end of its run, extended through the shard's next runs while each gap is at most 16 entries, bounded by the read limits; the one-entry reads near `MAX_KEPT` are gone (past it the kept entries are dropped and reading goes on). A short gap's bytes (about 1.5 KB an entry) cost less than a cross-AZ round trip; a long gap's do not. So shards written apart, and sparse shards, read about their own entries (AC-5); shards interleaved closely through the span each read most of it: bytes for round trips, peer bytes and no S3 request. Decided by the two Q3 code reviews, which both asked for the gap bound over reading to the shard's last entry. The hint lives on the reader, so takes sharing a reader may size each other's reads, never change what they read.
+
 ### I5. ADR 0901
 
 A correction banner on "Per-shard index" (the replica keeps nothing per shard; the reader derives it from headers, read headers-only) and its cross-AZ cost note, after an independent review.
@@ -44,8 +49,8 @@ A correction banner on "Per-shard index" (the replica keeps nothing per shard; t
 - AC-1: a v3 entry's bytes depend only on its own batches: identical encodings at ordinal 0 and 10^6 after 1,000 prior shards (unit test); in the measure rig, bytes an entry at 40,000 unpublished records within 10% of 5,000 (evidence).
 - AC-2: takeover replays exactly the records logged, for every shard, in: a sparse shard (one slice per 1,000 entries); a shard `L`'s slices do not name; a trim mid-span with replicas answering `Trimmed`; unknown-outcome entries not landed (`end` true) and resent (`end` false); `L` above the last confirmed add, recovered at close; several closed epochs; a forgotten epoch; restart in place; commit keys filtered out of `named`. Property test: the derived index equals the committer's `unpublished` trimmed at `L`'s trim, minus ordinals that did not land.
 - AC-3: the v2 path (S3 log) refuses a v3 entry; the quorum path refuses a v2 entry.
-- AC-4: with one survivor at a fixed 50 ms and one fast, both holding every entry, replay at 40,000 records is within 2x of the both-fast case and calls to the slow replica are bounded; the fast replica failing mid-replay moves reads to the slow one and replay completes.
-- AC-5: a fence reads at most the span's header bytes plus one read's overhead an entry (headers-only, Q2); a takeover of 4 shards reads at most 1.2x the journal in peer bytes (Q3, with run-sized reads).
+- AC-4: with one survivor at a fixed 50 ms (250 ms in the test, for margin) and one fast, both holding every entry, calls to the slow replica are bounded (test) and replay at 40,000 records is within 2x of the both-fast case (Q4 rerun); the fast replica failing mid-replay moves reads to the slow one and replay completes.
+- AC-5: a fence reads at most the span's header bytes plus one read's overhead an entry (headers-only, Q2); a takeover of 4 shards written apart reads at most 1.2x the journal in peer bytes, and a sparse shard's take reads only its own entries (Q3).
 - AC-6: dropped (as built, see I2): no production path reads known runs of a quorum log without a fence.
 - AC-7: a span past the index bound fails the fence closed (test with a lowered bound); the janitor cap counts every scanned header and refuses as before (test).
 - AC-8: no S3 request added; S3 log blobs byte-identical (existing format tests); janitor and dead-log-pass request counts unchanged in their existing tests.

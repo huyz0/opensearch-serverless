@@ -83,9 +83,12 @@ fn entries_below_the_last_entrys_trim_point_are_neither_scanned_nor_replayed() {
     r.rig.link.set("w", Mode::Down);
     let t = NodeLogTakeover::quorum(source(&r));
     t.fence_all().unwrap();
-    // The last entry, then one read from the trim point that holds the
-    // rest; a scan from 0 would ask at least once more, below it.
-    assert_eq!(t.quorum_reads().unwrap().calls, 3);
+    // Every read, the scan's included, asks from the trim point (2) on.
+    let froms = r.rig.link.read_froms.lock().unwrap().clone();
+    assert!(
+        !froms.is_empty() && froms.iter().all(|f| *f >= 2),
+        "{froms:?}"
+    );
     assert_eq!(ids(&t, 1).unwrap(), ["c"]);
     assert_eq!(ids(&t, 2).unwrap(), ["x", "y"]);
 }

@@ -245,7 +245,17 @@ impl NodeLogTakeover {
             // A quorum log's epochs are known only once fenced.
             self.fenced()?;
         }
+        let mut reach = None;
         for run in runs {
+            if reach.is_none_or(|to| run.from > to) {
+                // A read covers this run and the next ones while the gaps
+                // between them stay small: a few other entries' bytes cost
+                // less than a round trip each, a long gap more.
+                let to = reach_of(runs, run);
+                self.entries()
+                    .reading_run(epoch, OrdinalRange { from: run.from, to });
+                reach = Some(to);
+            }
             for ordinal in run.from..=run.to {
                 let Some(header) = self.header(epoch, ordinal, last)? else {
                     continue;
@@ -387,4 +397,21 @@ impl NodeLogTakeover {
     pub fn kept_body_bytes(&self) -> u64 {
         locked(&self.bodies).bytes
     }
+}
+
+/// The most entries of other shards a take's read covers between two
+/// runs of its shard.
+const MAX_GAP: u64 = 16;
+
+/// The end of `run` and of the runs after it in `runs` that each start
+/// within [`MAX_GAP`] entries of the one before.
+fn reach_of(runs: &[OrdinalRange], run: &OrdinalRange) -> u64 {
+    let mut to = run.to;
+    for next in runs.iter().filter(|r| r.from > run.to) {
+        if next.from.saturating_sub(to) > MAX_GAP.saturating_add(1) {
+            break;
+        }
+        to = to.max(next.to);
+    }
+    to
 }

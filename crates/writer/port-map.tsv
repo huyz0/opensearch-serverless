@@ -23,6 +23,7 @@ src/log/takeover/entries.rs	new		where a successor reads a predecessor's entries
 src/log/takeover/quorum.rs	new		a predecessor's quorum log read by a successor: open epochs closed, whole entries from one replica at a time; no Java counterpart (the Java shell logs to S3 only)
 src/log/takeover/quorum/forget.rs	new		a dead node's closed quorum epochs dropped from its register once a reaper judged them published (docs/specs/ebs-quorum-upkeep U3); no Java counterpart
 src/log/takeover/quorum/scan.rs	new		a quorum log's entries as the takeover reads them, and the running index derived from them at fence (docs/specs/ebs-quorum-index I2); no Java counterpart
+src/log/takeover/quorum/choice.rs	new		which replica a quorum takeover reader asks first (measured read time) and reads sized to the run a take reads (docs/specs/ebs-quorum-index I4); no Java counterpart
 src/log/committer/timings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitTimings.java@429b4cbc	
 src/index/mod.rs	new		the shard engine's module: re-exports and the default request conditions
 src/index/plan.rs	port	server/src/main/java/org/opensearch/index/engine/IndexingStrategyPlanner.java@429b4cbc	planOperationAsPrimary of IndexingStrategyPlanner and DeletionStrategyPlanner; VersionConflictEngineException's messages; DocWriteRequest.validateSeqNoBasedCASParams and IndexRequest.validate's version checks

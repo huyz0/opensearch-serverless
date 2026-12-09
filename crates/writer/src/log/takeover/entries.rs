@@ -2,7 +2,7 @@
 //! (docs/specs/ebs-quorum-takeover D7): the S3 log, ranged reads as
 //! before, or the quorum log's replicas, whole entries.
 
-use oss_format::{NodeLogEntry, NodeLogHeader, Slice};
+use oss_format::{NodeLogEntry, NodeLogHeader, OrdinalRange, Slice};
 
 use super::TakeoverError;
 use crate::log::NodeLogStore;
@@ -28,6 +28,10 @@ pub(crate) trait Entries {
         header: &NodeLogHeader<'_>,
         slice: &Slice,
     ) -> Result<Vec<u8>, TakeoverError>;
+
+    /// Notes that `run` of `epoch` is read next, for a source that sizes
+    /// its reads to it.
+    fn reading_run(&self, _epoch: u64, _run: OrdinalRange) {}
 }
 
 impl Entries for NodeLogStore {

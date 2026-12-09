@@ -158,9 +158,10 @@ fn a_fixed_log_takes_a_pinned_number_of_reads() {
     );
     let reads = reads.calls;
     // The last header: one read failing at the dead writer, one served by
-    // a peer, which is asked first from then on; then the headers of 0 to
-    // 2 in one read for the scan, and the entries in one more for the
-    // first take, kept for the second.
+    // a peer; then the headers of 0 to 2 in one read for the scan, from
+    // the other peer, not yet measured; then each take reads from its
+    // shard's first entry to its last: 0 to 2 for shard 1, kept, so shard
+    // 2's entry 1 is read already.
     assert_eq!(reads, 4);
 }
 

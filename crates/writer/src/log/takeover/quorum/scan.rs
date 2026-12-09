@@ -168,6 +168,10 @@ impl Entries for QuorumSource {
         )?)))
     }
 
+    fn reading_run(&self, epoch: u64, run: OrdinalRange) {
+        self.reading(epoch, run);
+    }
+
     fn read_body(&self, epoch: u64, header: &NodeLogHeader<'_>) -> Result<Vec<u8>, TakeoverError> {
         self.bytes_of(epoch, header, 0, header.body_length())
     }

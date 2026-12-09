@@ -56,6 +56,10 @@ pub(super) struct Link {
     pub(super) edit_seal: Mutex<Option<SealEdit>>,
     /// Changes a read answer on its way back, as a faulty peer would.
     pub(super) edit_read: Mutex<Option<ReadEdit>>,
+    /// Read calls made to each node.
+    pub(super) reads_to: Mutex<HashMap<String, u64>>,
+    /// The first ordinal each read call asked for, in order.
+    pub(super) read_froms: Mutex<Vec<u64>>,
 }
 pub(super) type ReadEdit = Box<dyn Fn(&str, &mut ReadAnswer) + Send + Sync>;
 
@@ -148,6 +152,11 @@ impl LogPeer for Link {
         out: &mut Vec<u8>,
     ) -> Result<Result<ReadAnswer, Refusal>, PeerError> {
         self.calls[1].fetch_add(1, Ordering::Relaxed);
+        let mut reads_to = self.reads_to.lock().unwrap();
+        let count = reads_to.entry(node.to_owned()).or_default();
+        *count = count.saturating_add(1);
+        drop(reads_to);
+        self.read_froms.lock().unwrap().push(range.from);
         self.reach(node)?;
         if self.failing_reads.lock().unwrap().contains(node) {
             return Err(PeerError::Failed("read lost".into()));

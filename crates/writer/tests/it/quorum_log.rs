@@ -5,6 +5,7 @@
 //! `faults`.
 
 mod adopt;
+mod choice;
 mod close;
 mod committer;
 mod faults;
