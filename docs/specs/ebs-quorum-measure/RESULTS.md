@@ -370,9 +370,57 @@ s3 log         w64 16384B think 20000us put 20+20ms n   1617      519 acks/s    
 s3 log         w64 16384B think 20000us put 20+80ms n   1459      469 acks/s    7.68 MB/s p50  115.00 p99  184.19 max  190.26 ms  PUTs    17.8/1k acks  cpu 0.075 s/1k acks  failed 0
 ```
 
-## Measurements 3 to 5
+## Measurement 2 at the spec's sizes, with register latency
 
-Not yet run: register latency (the takeover lines count register calls, 3 reads and 1 write, but do not time them) and recovery (sub-slice 5b), and cross-AZ bytes and replica fsync (5c).
+Run on 2026-12-09, commit 4892192 plus this slice's harness changes, rustc 1.97.1, release build, `cargo test --release -p oss-writer --test it quorum_log::measure::takeover -- --ignored --nocapture` (defaults: sizes 151,680 and 1,516,800 records, 8 fill writers, 2 ms jittered round trip). Provisional sandbox numbers.
+
+N is one minute of measurement 1's 8-writer throughput after the fix (2,528 acks/s at 2 ms, so 151,680 records) and ten times it. The harness reaches ten times by committing batches of 10 records rather than single ones (the fill takes about a minute at both sizes), so the larger run has about the same number of entries (30,000), each ten times larger: it scales bytes, not entries. The register stands behind S3-like waits (GET 10 ms + up to 5, PUT 20 ms + up to 20); the line's "register ... ms" is the sum of those waits over the take (in this run the waits as drawn; the harness now sums the time slept, which oversleeps by well under a millisecond a call).
+
+| Records | Entries | Writer journal | Close: crash | zone lost | zone lost, one survivor slow | of which register | Replay (crash) | Total: quorum | S3 fence + replay | Peer bytes read |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 151,687 | 30,686 | 46.3 MB | 116 ms | 138 ms | 290 ms | 58 to 73 ms | 0.57 s | 0.63 to 0.79 s | 15.4 s | 184 MB |
+| 1,516,860 | 29,936 | 398.9 MB | 262 ms | 213 ms | 348 ms | 59 to 77 ms | 2.85 s | 2.8 to 3.1 s | 16.5 s | 1,928 MB |
+
+- **A minute of writes is taken over in under 0.8 s** in every case, against 15.4 s for the S3 log's fence and its 1,201 reads one after another. Ten times the bytes takes 2.8 to 3.1 s against 16.5 s.
+- **The register is about half of a crash close** at the minute size: 3 reads and 1 conditional write, 58 to 77 ms of S3-like waits, against 116 to 262 ms of close. Seal and recovery are the rest, and the slow survivor's seal adds up to about 150 ms.
+- **Replay grows with bytes** (0.57 s to 2.85 s for 8.6 times the journal), and peer bytes read stay about 4 times the journal: the 8 fill writers interleave the 4 shards through the whole span, so each shard's take reads most of it (as in the rerun above).
+- Replayed records were checked equal to the logged ones in every quorum and S3 run, and no quorum run made an S3 request (both asserted).
+
+```text
+quorum crash             rtt 2.0ms              records   151687 entries   30686 (fill  61.4 s) close    115.6 ms replay    573.4 ms total    689.1 ms replayed   151687  register 3 reads 1 writes 57.5 ms, peer 41 reads 183.9 MB, writer journal 46.3 MB
+quorum zone lost         rtt 2.0ms              records   151687 entries   30722 (fill  61.1 s) close    137.9 ms replay    488.9 ms total    626.8 ms replayed   151687  register 3 reads 1 writes 73.4 ms, peer 42 reads 184.0 MB, writer journal 46.3 MB
+quorum zone lost, slow   rtt 2.0ms              records   151687 entries   30851 (fill  60.5 s) close    289.7 ms replay    501.2 ms total    790.9 ms replayed   151687  register 3 reads 1 writes 70.2 ms, peer 42 reads 184.0 MB, writer journal 46.3 MB
+s3 fence                 put 20+20ms get 10+5ms records   151800 entries     600 (fill   0.1 s) close     63.1 ms replay  15334.7 ms total  15397.9 ms replayed   151800  S3 1 PUTs 1201 reads
+quorum crash             rtt 2.0ms              records  1516860 entries   29936 (fill  61.5 s) close    261.6 ms replay   2851.5 ms total   3113.1 ms replayed  1516860  register 3 reads 1 writes 59.0 ms, peer 141 reads 1928.3 MB, writer journal 398.9 MB
+quorum zone lost         rtt 2.0ms              records  1516850 entries   29918 (fill  62.2 s) close    212.7 ms replay   2584.3 ms total   2797.0 ms replayed  1516850  register 3 reads 1 writes 59.5 ms, peer 143 reads 1929.3 MB, writer journal 398.9 MB
+quorum zone lost, slow   rtt 2.0ms              records  1516870 entries   30001 (fill  60.9 s) close    348.2 ms replay   2732.2 ms total   3080.4 ms replayed  1516870  register 3 reads 1 writes 76.8 ms, peer 143 reads 1928.8 MB, writer journal 398.9 MB
+s3 fence                 put 20+20ms get 10+5ms records  1516800 entries     600 (fill   1.1 s) close     63.1 ms replay  16482.0 ms total  16545.1 ms replayed  1516800  S3 1 PUTs 1201 reads
+```
+
+## Measurement 3: recovery bytes
+
+Run on 2026-12-09, same build, `cargo test --release -p oss-writer --test it quorum_log::measure::recovery -- --ignored --nocapture` (defaults: lags 0, 100 and 1,000 entries, base 1,000 entries, 2 ms jittered round trip). One writer commits one 200 B record at a time (one entry a commit, about 350 B with header and frame); once both peers hold the same last entry, one peer goes down and the writer logs K more entries on itself and the other; then the writer stops, its zone is lost, the lagging peer comes back, and a successor closes the epoch (seal quorum: both survivors). Recovered entries equal K in each run (asserted).
+
+| K (lag) | `L` | LAC | Recovered as built | Entries in (LAC, `L`] (ADR 0901's bound) | Trim to `L` (no bound) | Close | of which register |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 1,001 | 1,000 | 0 (0 KB) | 1 (0.4 KB) | 1,002 (348 KB) | 57 ms | 45 ms |
+| 100 | 1,103 | 1,102 | 100 (35 KB) | 1 (0.4 KB) | 1,104 (384 KB) | 54 ms | 46 ms |
+| 1,000 | 2,004 | 2,003 | 1,000 (351 KB) | 1 (0.4 KB) | 2,005 (700 KB) | 58 ms | 43 ms |
+
+- **Recovery as built is bounded by lag, not by LAC.** Each lagging replica is filled from its own last entry to `L`, so it recovers K entries; the ADR's bound would recover only the entries above the last add confirmed, about one here (each run carries the previous ack's LAC). As built re-replicates more than ADR 0901 describes, up to `lag_entries` (4,096 by default, above which the writer drops a peer): at about 350 B an entry, at most about 1.4 MB a close for small records.
+- **Recovering 1,000 entries costs no visible close time** (54 to 58 ms at every K): recovery reads the missing entries in a few large reads and writes them in runs of up to 256 entries, and the register's 1 read and 1 write (43 to 46 ms) are most of the close.
+- **The trim-to-`L` figure is the whole epoch here:** nothing publishes in this rig, so the trim point stays at the epoch's start. In production it is the unpublished span.
+- Cross-AZ: the recovered bytes cross twice (read from the holder, written to the lagging replica); the figures count them once. Measurement 4 counts both.
+
+```text
+recovery  lag     0  rtt 2.0ms  L   1001 LAC   1000 trim   0  as built     0 entries       0.0 KB  (LAC,L]     1 entries     0.4 KB  trim..L   1002 entries     348.4 KB  close   57.1 ms (register 1 reads 1 writes 44.7 ms)
+recovery  lag   100  rtt 2.0ms  L   1103 LAC   1102 trim   0  as built   100 entries      35.1 KB  (LAC,L]     1 entries     0.4 KB  trim..L   1104 entries     384.2 KB  close   53.6 ms (register 1 reads 1 writes 45.7 ms)
+recovery  lag  1000  rtt 2.0ms  L   2004 LAC   2003 trim   0  as built  1000 entries     351.0 KB  (LAC,L]     1 entries     0.4 KB  trim..L   2005 entries     700.4 KB  close   57.5 ms (register 1 reads 1 writes 43.1 ms)
+```
+
+## Measurements 4 and 5
+
+Not yet run: cross-AZ bytes and replica fsync (sub-slice 5c).
 
 ## Not covered by this slice
 

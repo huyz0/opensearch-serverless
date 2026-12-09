@@ -147,6 +147,7 @@ fn think_us() -> u64 {
 }
 
 mod latent;
+mod recovery;
 mod takeover;
 mod write;
 

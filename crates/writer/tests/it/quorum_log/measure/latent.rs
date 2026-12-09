@@ -16,9 +16,12 @@ pub(super) struct Wait {
 }
 
 impl Wait {
-    fn sleep(self) {
+    /// Sleeps the wait; answers the microseconds it took.
+    fn sleep(self) -> u64 {
         let extra = super::super::rig::jitter_uniform(self.jitter);
+        let at = std::time::Instant::now();
         std::thread::sleep(self.base.saturating_add(extra));
+        u64::try_from(at.elapsed().as_micros()).unwrap_or(u64::MAX)
     }
 }
 
@@ -29,6 +32,7 @@ pub(super) struct Latent {
     write: Wait,
     reads: AtomicU64,
     writes: AtomicU64,
+    waited: AtomicU64,
 }
 
 impl Latent {
@@ -39,6 +43,7 @@ impl Latent {
             write,
             reads: AtomicU64::new(0),
             writes: AtomicU64::new(0),
+            waited: AtomicU64::new(0),
         }
     }
 
@@ -50,9 +55,20 @@ impl Latent {
         )
     }
 
+    /// Time spent waiting on the register so far, summed over calls
+    /// (more than wall time where calls overlap).
+    pub(super) fn waited(&self) -> Duration {
+        Duration::from_micros(self.waited.load(Ordering::Relaxed))
+    }
+
     fn wrote(&self) {
         self.writes.fetch_add(1, Ordering::Relaxed);
-        self.write.sleep();
+        self.waited.fetch_add(self.write.sleep(), Ordering::Relaxed);
+    }
+
+    fn was_read(&self) {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.waited.fetch_add(self.read.sleep(), Ordering::Relaxed);
     }
 }
 
@@ -62,8 +78,7 @@ impl StateStore for Latent {
     }
 
     fn read(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
-        self.reads.fetch_add(1, Ordering::Relaxed);
-        self.read.sleep();
+        self.was_read();
         self.inner.read(key, buf)
     }
 
@@ -89,8 +104,7 @@ impl StateStore for Latent {
         max_keys: usize,
         visit: &mut dyn FnMut(&str, u64),
     ) -> BlobResult<ListPage> {
-        self.reads.fetch_add(1, Ordering::Relaxed);
-        self.read.sleep();
+        self.was_read();
         // LIST: passed through for the trait; the takeover never lists.
         self.inner.list(prefix, start_after, max_keys, visit)
     }

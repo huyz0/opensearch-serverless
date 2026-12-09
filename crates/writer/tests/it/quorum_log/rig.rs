@@ -60,6 +60,8 @@ pub(super) struct Link {
     pub(super) reads_to: Mutex<HashMap<String, u64>>,
     /// The first ordinal each read call asked for, in order.
     pub(super) read_froms: Mutex<Vec<u64>>,
+    /// Entry bytes of recovered runs that reached a replica.
+    pub(super) recovered_bytes: AtomicU64,
 }
 pub(super) type ReadEdit = Box<dyn Fn(&str, &mut ReadAnswer) + Send + Sync>;
 
@@ -178,6 +180,8 @@ impl LogPeer for Link {
         if self.failing_recovers.lock().unwrap().contains(node) {
             return Err(PeerError::Failed("recover lost".into()));
         }
+        let bytes = run.frames.iter().map(|f| f.len() as u64).sum::<u64>();
+        self.recovered_bytes.fetch_add(bytes, Ordering::Relaxed);
         Ok(self.replica(node).recover_run(run))
     }
 }

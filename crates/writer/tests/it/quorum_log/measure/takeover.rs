@@ -31,18 +31,18 @@ use crate::common::committer::{rig, shard, window};
 const SHARDS: u32 = 4;
 
 /// Records in one minute of measurement 1's 8-writer throughput (about
-/// 2,325 acks/s at a 2 ms round trip, RESULTS.md).
-const MINUTE: u64 = 139_500;
+/// 2,528 acks/s at a 2 ms round trip after the format fix, RESULTS.md).
+const MINUTE: u64 = 151_680;
 
 /// Blobs the S3 log writes in a minute on a busy node: one a 100 ms window.
 const S3_BLOBS: u64 = 600;
 
 /// S3 latencies, as the spec sets them: PUT 20 ms plus up to 20, GET 10 ms plus up to 5.
-const PUT: Wait = Wait {
+pub(super) const PUT: Wait = Wait {
     base: Duration::from_millis(20),
     jitter: Duration::from_millis(20),
 };
-const GET: Wait = Wait {
+pub(super) const GET: Wait = Wait {
     base: Duration::from_millis(10),
     jitter: Duration::from_millis(5),
 };
@@ -50,7 +50,7 @@ const GET: Wait = Wait {
 /// The ids logged, by shard (index 0 is shard 1).
 type Logged = Vec<Vec<String>>;
 
-fn record(id: String, seq: i64) -> WalRecord<'static> {
+pub(super) fn record(id: String, seq: i64) -> WalRecord<'static> {
     // About 200 bytes, as measurement 1's small records.
     let pad = "p".repeat(160);
     WalRecord::index(id, format!("{{\"n\":{seq},\"p\":\"{pad}\"}}"), seq, 1, 1)
@@ -225,6 +225,7 @@ fn quorum(case: Case, rtt: Duration, records: u64, writers: u32) {
     let journal = r.rig.link.replica("w").stats().journal_bytes;
     let took = take(&takeover, &logged);
     let (reads, writes) = register.counts();
+    let waited = register.waited();
     let peer = takeover.quorum_reads().unwrap_or_default();
     let entries: u64 = takeover.ends().unwrap().values().sum();
     line(
@@ -235,7 +236,8 @@ fn quorum(case: Case, rtt: Duration, records: u64, writers: u32) {
         fill_secs,
         &took,
         &format!(
-            "register {reads} reads {writes} writes, peer {} reads {:.1} MB, writer journal {:.1} MB",
+            "register {reads} reads {writes} writes {:.1} ms, peer {} reads {:.1} MB, writer journal {:.1} MB",
+            waited.as_secs_f64() * 1e3,
             peer.calls,
             peer.bytes as f64 / 1e6,
             journal as f64 / 1e6
@@ -310,12 +312,10 @@ fn line(log: &str, cfg: &str, records: u64, entries: u64, fill: f64, took: &Took
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn takeover_against_the_s3_fence() {
-    // The spec's sizes are MINUTE and ten times it; each entry's header
-    // carries every shard's unpublished runs, so bytes grow with the square
-    // of the span and those sizes need several GB a replica (RESULTS.md).
+    // The spec's sizes: a minute of 8-writer throughput and ten times it.
     let sizes = list(
         "QUORUM_MEASURE_RECORDS",
-        &[5_000u64, 10_000, 20_000, 40_000],
+        &[MINUTE, MINUTE.saturating_mul(10)],
     );
     let rtts = list("QUORUM_MEASURE_RTT_US", &[2000u64]);
     let writers = list("QUORUM_MEASURE_FILL_WRITERS", &[8u32])[0];
