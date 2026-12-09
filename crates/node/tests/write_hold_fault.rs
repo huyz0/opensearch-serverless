@@ -28,6 +28,8 @@ struct Seen {
     last_failure: Duration,
     /// The slowest answer.
     slowest: Duration,
+    /// The store requests the whole cluster made while the client watched.
+    requests: u64,
 }
 
 fn cluster() -> Option<Cluster> {
@@ -69,7 +71,9 @@ fn run(mut cluster: Cluster, hold: Option<&str>) -> Seen {
         failed: 0,
         last_failure: Duration::ZERO,
         slowest: Duration::ZERO,
+        requests: 0,
     };
+    let before = cluster.sent_total().0;
     let mut id = 1_000u32;
     while killed.elapsed() < WATCH {
         let started = Instant::now();
@@ -83,6 +87,7 @@ fn run(mut cluster: Cluster, hold: Option<&str>) -> Seen {
         id = id.saturating_add(1);
         std::thread::sleep(Duration::from_millis(50));
     }
+    seen.requests = cluster.sent_total().0.saturating_sub(before);
     seen
 }
 
@@ -95,4 +100,16 @@ fn a_killed_owner_with_the_hold_off_and_on() {
     let on = run(cluster().expect("cluster"), Some("30000"));
     eprintln!("hold 30 s: {on:?}");
     assert!(on.failed <= off.failed, "the hold must not add errors");
+    // A held group is placed again from memory: the run costs what a run without the hold does,
+    // within the noise of its background renewals.
+    assert!(
+        on.requests
+            <= off
+                .requests
+                .saturating_add(off.requests / 10)
+                .saturating_add(20),
+        "the hold added store requests: {} against {}",
+        on.requests,
+        off.requests
+    );
 }
