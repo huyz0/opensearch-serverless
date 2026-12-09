@@ -129,6 +129,12 @@ pub(crate) fn range_in(
                 "a range query on the field [{field}]"
             )))
         }
+        // `WildcardFieldMapper.rangeQuery` throws; a 400 here, not a 500.
+        FieldType::Wildcard => Err(Failure::plain(
+            "illegal_argument_exception",
+            // ALLOC: error path; one message.
+            format!("Field [{field}] of type [wildcard] does not support range queries"),
+        )),
     }
 }
 

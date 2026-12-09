@@ -116,6 +116,7 @@ mod boot_templates_ingest;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_usage;
 mod boot_warm_join;
+mod boot_wildcard;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_write_concurrency;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -346,6 +347,7 @@ mod template_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod templates_default_cost;
 mod update_route;
+mod wildcard_rustfs;
 
 mod search_view_budget;
 mod vector_refresh_publication;

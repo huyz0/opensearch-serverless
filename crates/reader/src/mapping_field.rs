@@ -84,7 +84,7 @@ impl Mapping {
                 "search_analyzer" => search = Some(text),
                 "search_quote_analyzer" => quote = Some(text),
                 "format" => format = Some(text),
-                "normalizer" => options = Some(key),
+                "normalizer" if text != "default" => options = Some(key),
                 "ignore_above" => fetch.ignore_above = text.parse().ok(),
                 // A `geo_point`'s, as the writer keeps it: `{"lat":..,"lon":..}`. The
                 // `fields` API does not read it, so it is skipped.

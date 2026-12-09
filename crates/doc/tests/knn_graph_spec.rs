@@ -16,6 +16,7 @@ const ON: ParseOptions = ParseOptions {
     nested: false,
     geo: false,
     percolator: false,
+    wildcard: false,
 };
 
 #[derive(Default)]

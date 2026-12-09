@@ -95,3 +95,4 @@ tests/knn_faiss_admission.rs	new		fresh refusals, legacy eligibility, conditiona
 tests/knn_faiss_compare_memory.rs	new		production comparator heap measured against its callback reservation for empty, wide and deep objects
 src/mapping/knn_quantization.rs	new		k-NN mode and compression_level parsing, kept as written (opensearch-project/k-NN 3.10.0.0)
 src/mapping/knn_extended.rs	new		which parameters an extended k-NN method takes
+src/mapping/wildcard.rs	port	server/src/main/java/org/opensearch/index/mapper/WildcardFieldMapper.java@3.10.0	the wildcard type: its admission by setting and the refusal of doc_values false

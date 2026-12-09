@@ -15,15 +15,17 @@ impl Mapping {
             .and_then(|m| m.check_join().map(|()| m))
             .map_err(MappingError::failed_to_parse)?;
         mapping.limits = limits;
-        mapping.apply_knn_mode(options, stored, previous.as_ref().map(|p| p.mapping))?;
+        let before = previous.as_ref().map(|p| p.mapping);
+        mapping.apply_knn_mode(options, stored, before)?;
         if !stored {
             mapping.check_new_knn_encoders()?;
-            mapping.check_native_ann_admission(previous.as_ref().map(|p| p.mapping))?;
+            mapping.check_native_ann_admission(before)?;
             if !options.faiss_hnsw {
                 mapping.check_new_faiss_hnsw(previous)?;
             }
         }
         mapping.check_nested(options)?;
+        mapping.check_wildcard(options, before)?;
         mapping.check_aliases()?;
         mapping.check_geo(options)?;
         mapping.check_percolator(options)?;

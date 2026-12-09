@@ -40,6 +40,9 @@ pub enum FieldType {
     Percolator,
     /// `alias`: another field's path, searched and sorted by its name.
     Alias,
+    /// `wildcard`: one long string per document, as a binary doc value in the
+    /// trigram block format, searched by pattern without a term per value.
+    Wildcard,
 }
 
 impl FieldType {
@@ -66,6 +69,7 @@ impl FieldType {
             "percolator" => FieldType::Percolator,
             "ip" => FieldType::Ip,
             "alias" => FieldType::Alias,
+            "wildcard" => FieldType::Wildcard,
             _ => return None,
         })
     }
@@ -86,6 +90,7 @@ impl FieldType {
             FieldType::Percolator => "percolator",
             FieldType::Ip => "ip",
             FieldType::Alias => "alias",
+            FieldType::Wildcard => "wildcard",
         }
     }
 
@@ -106,6 +111,7 @@ impl FieldType {
             FieldType::Percolator => PERCOLATOR,
             FieldType::Ip => IP,
             FieldType::Alias => ALIAS,
+            FieldType::Wildcard => WILDCARD,
         }
     }
 }
@@ -120,7 +126,6 @@ pub(crate) const OTHER_TYPES: &[&str] = &[
     "search_as_you_type",
     "token_count",
     "flat_object",
-    "wildcard",
     "constant_keyword",
     "match_only_text",
     "integer_range",
@@ -265,6 +270,15 @@ const KEYWORD: &[Def] = &[
     p("boost", Kind::Boost, Upd, D::Float(1.0)),
     p("meta", Kind::Meta, Upd, D::Empty),
     only("multi_value", Kind::Bool, Upd, D::Null),
+];
+
+/// `WildcardFieldMapper.Builder.getParameters`, in its order.
+const WILDCARD: &[Def] = &[
+    p("null_value", Kind::NullString, Fixed, D::Null),
+    p("ignore_above", Kind::Int, Upd, D::Int(i32::MAX)),
+    only("normalizer", Kind::Str, Fixed, D::Str("default")),
+    p("doc_values", Kind::Bool, Fixed, D::Bool(true)),
+    p("meta", Kind::Meta, Upd, D::Empty),
 ];
 
 const NUMBER: &[Def] = &[

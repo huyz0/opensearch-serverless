@@ -10,6 +10,7 @@ const NESTED: ParseOptions = ParseOptions {
     nested: true,
     geo: false,
     percolator: false,
+    wildcard: false,
 };
 
 fn parse(json: &str) -> Result<Mapping, String> {

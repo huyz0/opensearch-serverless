@@ -42,6 +42,8 @@ pub struct PluginGates {
     pub knn: Arc<AtomicBool>,
     /// `serverless.nested.enabled`: `nested` objects at create.
     pub nested: Arc<AtomicBool>,
+    /// `serverless.wildcard.enabled`: a new `wildcard` field at create or update.
+    pub wildcard: Arc<AtomicBool>,
     /// `serverless.knn.faiss_hnsw.enabled`: a new faiss `hnsw` field at create or update.
     pub knn_faiss_hnsw: Arc<AtomicBool>,
     /// `serverless.search.pipelines.enabled`: the search pipeline routes, the
@@ -109,6 +111,7 @@ impl PluginGates {
         all.extend([
             (&self.knn, &crate::knn_setting::KNN_ENABLED),
             (&self.nested, &crate::nested_setting::NESTED_ENABLED),
+            (&self.wildcard, &crate::settings::wildcard::WILDCARD_ENABLED),
             (&self.knn_faiss_hnsw, &crate::knn_setting::KNN_FAISS_HNSW),
         ]);
         all
@@ -156,6 +159,7 @@ impl PluginGates {
             (&self.knn, config.knn),
             (&self.nested, config.nested),
             (&self.knn_faiss_hnsw, true),
+            (&self.wildcard, false),
             (&self.ltr, config.ltr),
             (&self.sql, config.sql),
             (&self.ppl, config.ppl),

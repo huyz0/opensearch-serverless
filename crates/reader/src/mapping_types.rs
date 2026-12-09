@@ -42,6 +42,9 @@ pub enum FieldType {
     Ip,
     /// `boolean`: the terms `T` and `F`, and sorted numeric doc values of 1 and 0.
     Boolean,
+    /// `wildcard`: one value a document, as a binary doc value in the trigram
+    /// block format, searched by pattern.
+    Wildcard,
     /// A type, or an option, this reader does not search yet.
     Unsupported(String),
 }
@@ -58,6 +61,7 @@ impl FieldType {
             FieldType::GeoPoint => "a [geo_point] field",
             FieldType::Ip => "an [ip] field",
             FieldType::Boolean => "a [boolean] field",
+            FieldType::Wildcard => "a [wildcard] field",
             FieldType::Unsupported(what) => what,
             FieldType::Text => "a [text] field",
             FieldType::Keyword => "a [keyword] field",
@@ -83,6 +87,7 @@ pub(crate) fn type_name(ty: &FieldType) -> &str {
         FieldType::GeoPoint => "geo_point",
         FieldType::Ip => "ip",
         FieldType::Boolean => "boolean",
+        FieldType::Wildcard => "wildcard",
         FieldType::Unsupported(what) => what,
     }
 }
@@ -132,6 +137,7 @@ impl FieldType {
             ("geo_point", None) => FieldType::GeoPoint,
             ("ip", None) => FieldType::Ip,
             ("boolean", None) => FieldType::Boolean,
+            ("wildcard", None) => FieldType::Wildcard,
             // `JoinFieldType` and `ParentIdFieldType` are untokenized string fields.
             ("join", None) => FieldType::Keyword,
             ("scaled_float", None) if scaling.is_some_and(|f| f.is_finite() && f > 0.0) => {

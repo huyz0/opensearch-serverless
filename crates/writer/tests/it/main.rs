@@ -90,3 +90,4 @@ mod split_build;
 mod takeover;
 mod takeover_bounds;
 mod takeover_logged;
+mod wildcard_merge;

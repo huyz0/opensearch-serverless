@@ -11,6 +11,7 @@
 //! OpenSearch 3.10.0. An unmapped field matches nothing. A failure is the
 //! exception Java throws; [`shard_failure`] wraps it as the shard reports it.
 
+use crate::dsl::queries::wildcard_field::Op as WildOp;
 use lucene_analysis::Analyzer;
 use lucene_search::extended_query::{ExtendedQuery, PointRangeQuery};
 use lucene_search::query_visitor::Occur;
@@ -233,6 +234,9 @@ pub(crate) fn term(cx: &QueryContext<'_>, field: &str, value: &Value) -> Result<
     let term_query = || TermQuery::new(field, value.text().as_bytes().to_vec());
     Ok(match ty {
         FieldType::Text => Clause::Term(term_query()),
+        FieldType::Wildcard => {
+            crate::dsl::queries::wildcard_field::build(field, WildOp::Term, value.text(), false)?
+        }
         // ALLOC: one box a keyword term query.
         FieldType::Keyword => {
             Clause::ConstantScore(Box::new(ConstantScoreQuery::new(term_query(), 1.0)))

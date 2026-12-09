@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use lucene_codecs::field_infos::FieldInfo;
 use lucene_codecs::per_field_knn_vectors::KnnVectorsFormat;
+use lucene_codecs::substring::DEFAULT_BLOCK_SHIFT;
 use lucene_index::index_writer::{Error as EngineError, IndexWriter};
 use lucene_ivf::SharedModel;
 
-use super::fields::{NativeVectorFormat, VectorSpec};
+use super::fields::{NativeVectorFormat, Shape, VectorSpec};
 use crate::mapping::MappingError;
 
 /// Where a field's number comes from: the engine's field numbers, which
@@ -49,11 +50,17 @@ pub trait FieldNumbers {
 
 impl FieldNumbers for IndexWriter<'_> {
     fn number(&mut self, info: FieldInfo) -> Result<i32, String> {
-        self.register_field(info).map_err(|e| match e {
+        // A `wildcard` field's attribute routes its values to the trigram format.
+        let format = lucene_engine::writer_blob::substring_format(&info);
+        let number = self.register_field(info.clone()).map_err(|e| match e {
             EngineError::Explicit(message) => message,
             // ALLOC: error path; one message.
             other => other.to_string(),
-        })
+        })?;
+        if let Some(format) = format {
+            self.set_doc_values_format_for_field(&info.name, format);
+        }
+        Ok(number)
     }
 
     fn vector_graph(&mut self, name: &str, m: i32, beam_width: i32) {
@@ -147,4 +154,16 @@ pub(super) fn method_quantizer(leaf: &crate::mapping::Leaf) -> u8 {
         Some("int7") => DISK_HNSW_INT7,
         _ => DISK_HNSW_NIBBLE,
     }
+}
+
+/// The shape of a `wildcard` field: blocks of lucene-rust's default size.
+pub(super) const WILDCARD_SHAPE: Shape = Shape::Wildcard {
+    shift: DEFAULT_BLOCK_SHIFT,
+};
+
+/// `info` with the attribute a writer reopened on the index reads to route the
+/// field's merges to the trigram format ([`lucene_engine::writer_blob::SUBSTRING_ATTRIBUTE`]).
+pub(super) fn wildcard_attribute(info: FieldInfo, shift: u8) -> FieldInfo {
+    let attribute = lucene_engine::writer_blob::SUBSTRING_ATTRIBUTE;
+    info.with_attributes(vec![(attribute.to_owned(), shift.to_string())])
 }

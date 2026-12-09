@@ -13,6 +13,8 @@ pub(crate) mod search_admission;
 pub(crate) mod snapshots;
 pub(crate) mod tenant;
 pub(crate) mod warm;
+#[cfg(all(feature = "writer", feature = "coordinator"))]
+pub(crate) mod wildcard;
 pub(crate) mod write_pipeline;
 
 /// Whether this setting text can be emitted unchanged as a JSON integer.
@@ -55,6 +57,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::knn_setting::SETTINGS,
         #[cfg(all(feature = "writer", feature = "coordinator"))]
         crate::nested_setting::SETTINGS,
+        #[cfg(all(feature = "writer", feature = "coordinator"))]
+        wildcard::SETTINGS,
         #[cfg(feature = "coordinator")]
         replicas::SETTINGS,
         crate::geospatial_setting::SETTINGS,

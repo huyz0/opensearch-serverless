@@ -99,3 +99,4 @@ mod sql_where;
 mod term_suggest;
 mod uri_query;
 mod validate_query;
+mod wildcard_budget;

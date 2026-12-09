@@ -16,7 +16,7 @@ use lucene_search::{
 };
 
 use crate::dsl::bool_query::MAX_CLAUSES;
-use crate::dsl::queries::{Fuzziness, More, full_text_build, uid};
+use crate::dsl::queries::{Fuzziness, More, full_text_build, uid, wildcard_field};
 use crate::dsl::values::Value;
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build, field_type, match_none, term, unsupported};
@@ -34,9 +34,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::Terms { field, values, .. } => terms(cx, field, values),
         More::Prefix { field, value, .. } => {
             not_on_a_pin(cx, "prefix", field)?;
-            string_query(cx, "prefix", field, || {
-                Clause::Prefix(PrefixQuery::new(field.as_str(), value.as_bytes()))
-            })
+            prefix_clause(cx, field, value)
         }
         More::Wildcard { field, value, .. } => {
             not_on_a_pin(cx, "wildcard", field)?;
@@ -177,6 +175,9 @@ pub(crate) fn prefix_clause(
     field: &str,
     term: &str,
 ) -> Result<Clause, Failure> {
+    if wildcard_field::is_wildcard(cx, field)? {
+        return wildcard_field::build(field, wildcard_field::Op::Prefix, term, false);
+    }
     string_query(cx, "prefix", field, || {
         Clause::Prefix(PrefixQuery::new(field, term.as_bytes()))
     })
@@ -188,6 +189,9 @@ pub(crate) fn wildcard_clause(
     field: &str,
     pattern: &str,
 ) -> Result<Clause, Failure> {
+    if wildcard_field::is_wildcard(cx, field)? {
+        return wildcard_field::build(field, wildcard_field::Op::Wildcard, pattern, false);
+    }
     string_query(cx, "wildcard", field, || {
         Clause::Wildcard(WildcardQuery::new(field, pattern.as_bytes()))
     })
@@ -210,6 +214,9 @@ pub(crate) fn regexp_clause(
                 value.chars().count()
             ),
         ));
+    }
+    if wildcard_field::is_wildcard(cx, field)? {
+        return wildcard_field::build(field, wildcard_field::Op::Regexp, value, false);
     }
     string_query(cx, "regexp", field, || {
         Clause::Regexp(RegexpQuery::new(field, value))
@@ -273,6 +280,7 @@ fn terms(cx: &QueryContext<'_>, field: &str, values: &[Value]) -> Result<Clause,
         Ok(Clause::Extended(Box::new(ExtendedQuery::PointInSet(q))))
     };
     match ty {
+        FieldType::Wildcard => wildcard_field::terms(field, values.iter().map(Value::text)),
         FieldType::Text | FieldType::Keyword => Ok(Clause::TermInSet(TermInSetQuery::new(
             field,
             // ALLOC: one term a value, bounded by the body's recording.

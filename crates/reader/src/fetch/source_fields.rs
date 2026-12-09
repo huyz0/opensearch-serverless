@@ -192,7 +192,9 @@ fn source_type(
                 "Field [{name}] doesn't support formats."
             )));
         }
-        FieldType::Keyword if format.is_some() => return Err(no_format("keyword")),
+        FieldType::Keyword | FieldType::Wildcard if format.is_some() => {
+            return Err(no_format(crate::mapping_types::type_name(&field.ty)));
+        }
         FieldType::Int { name: ty, .. } if format.is_some() => return Err(no_format(ty)),
         FieldType::Long if format.is_some() => return Err(no_format("long")),
         FieldType::Double if format.is_some() => return Err(no_format("double")),
@@ -205,7 +207,7 @@ fn source_type(
         FieldType::Boolean if format.is_some() => return Err(no_format("boolean")),
         FieldType::Boolean => SourceType::Boolean,
         FieldType::Text => SourceType::Text,
-        FieldType::Keyword => SourceType::Keyword(field.fetch.ignore_above),
+        FieldType::Keyword | FieldType::Wildcard => SourceType::Keyword(field.fetch.ignore_above),
         FieldType::Int { min, max, .. } => SourceType::Int(*min, *max),
         FieldType::Long => SourceType::Long,
         FieldType::Double => SourceType::Double,
