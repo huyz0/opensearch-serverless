@@ -29,6 +29,8 @@ pub struct QuorumStats {
     /// Epochs the register kept after the last open (64 at most; slice 4
     /// collects them).
     pub epochs_held: u64,
+    /// Epochs of this process dropped from the register once complete.
+    pub forgotten: u64,
     /// Entries sent again to a replica behind.
     pub resent: u64,
     /// Peers that stopped counting for their fragment.
@@ -56,6 +58,7 @@ pub(super) struct Counters {
     pub(super) ended: AtomicU64,
     pub(super) closed: AtomicU64,
     pub(super) epochs_held: AtomicU64,
+    pub(super) forgotten: AtomicU64,
     pub(super) peers_skipped: AtomicU64,
     pub(super) acks_one: AtomicU64,
     pub(super) acks_two: AtomicU64,
@@ -82,6 +85,7 @@ impl Counters {
             ended: g(&self.ended),
             closed: g(&self.closed),
             epochs_held: g(&self.epochs_held),
+            forgotten: g(&self.forgotten),
             // Counted by the worker threads; filled in by `QuorumLog::stats`.
             resent: 0,
             peers_lost: 0,

@@ -16,9 +16,11 @@ mod handler;
 mod open;
 #[cfg(test)]
 mod tests;
+mod upkeep;
 
 pub use handler::ReplicaHandler;
 pub use open::{OpenRetry, start_open};
+pub use upkeep::{FIRST_WAIT, MAX_WAIT, OwnUpkeep, Registers, StoreRegisters, TICK, Upkeep};
 
 /// What the replica is now.
 #[derive(Clone)]

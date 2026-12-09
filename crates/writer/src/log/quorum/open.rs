@@ -109,10 +109,18 @@ impl QuorumLog {
                 // ALLOC: bounded by the fragment or the live candidates.
                 .collect(),
         };
-        let opened = match ensembles.open(&read, nonce, fragment) {
+        let forget = super::forget::forgettable(live, &read);
+        let opened = match ensembles.open_forgetting(&read, nonce, fragment, &forget) {
             Ok(opened) => opened,
             Err(e) => return Err(self.register_failed(live, e, Some(nonce))),
         };
+        live.written_at = Some(Instant::now());
+        self.counted(
+            forget
+                .iter()
+                .filter(|(n, _)| opened.epoch(*n).is_none())
+                .count(),
+        );
         let Some(epoch) = opened.opened_by(&nonce).map(|e| e.epoch) else {
             live.register = None;
             return Err(OpenRefusal::Register("opened epoch not found".into()));
@@ -121,8 +129,7 @@ impl QuorumLog {
         self.counters.epochs_held.store(held, Ordering::Relaxed);
         // ALLOC: one nonce an epoch the register holds, at most its bound.
         live.mine.push(nonce);
-        keep_held(&mut live.mine, &opened);
-        live.register = Some(opened);
+        super::forget::settle(live, opened);
         live.first_opened.get_or_insert(epoch);
         self.workers.reset();
         live.epoch = Some(Epoch {

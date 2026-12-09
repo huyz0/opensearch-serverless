@@ -164,6 +164,24 @@ impl<'s> Ensembles<'s> {
         opener: [u8; 16],
         fragment: EnsembleFragment,
     ) -> EnsembleResult<EnsembleRead> {
+        self.open_forgetting(from, opener, fragment, &[])
+    }
+
+    /// [`Ensembles::open`], dropping in the same write each epoch of
+    /// `forget` (number and opener) that `from` keeps closed with that
+    /// opener (docs/specs/ebs-quorum-upkeep U1). The opened epoch is the
+    /// highest, so every closed epoch may go.
+    ///
+    /// # Errors
+    ///
+    /// As [`Ensembles::open`].
+    pub fn open_forgetting(
+        &self,
+        from: &EnsembleRead,
+        opener: [u8; 16],
+        fragment: EnsembleFragment,
+        forget: &[(u64, [u8; 16])],
+    ) -> EnsembleResult<EnsembleRead> {
         if from.ensemble.floor >= MAX_ENSEMBLE_NUMBER {
             return Err(EnsembleError::Exhausted);
         }
@@ -172,6 +190,7 @@ impl<'s> Ensembles<'s> {
         }
         let epoch = from.ensemble.floor.saturating_add(1);
         let mut next = from.ensemble.clone();
+        next.epochs.retain(|e| !forgettable(e, forget));
         if next.epochs.len() >= MAX_ENSEMBLE_EPOCHS {
             // At the epoch bound, epochs closed empty go first: they hold
             // nothing to read, and the floor keeps their numbers unused.
@@ -227,6 +246,32 @@ impl<'s> Ensembles<'s> {
         self.write(from, next, |read| mine(read) == Some(closed))
     }
 
+    /// Drops each epoch of `forget` (number and opener) that `from` keeps
+    /// closed with that opener, except the register's highest epoch,
+    /// which deposing a zombie process reads (docs/specs/ebs-quorum-upkeep
+    /// U1). Answers `from` unchanged, with no write, when none goes.
+    ///
+    /// # Errors
+    ///
+    /// [`EnsembleError::Conflict`] when the register moved,
+    /// [`EnsembleError::NotSeen`] when the store failed and the read after
+    /// it still shows one of them, [`EnsembleError::Corrupt`], or the
+    /// store's error when the read after a failure fails too.
+    pub fn forget(
+        &self,
+        from: &EnsembleRead,
+        forget: &[(u64, [u8; 16])],
+    ) -> EnsembleResult<EnsembleRead> {
+        let highest = from.ensemble.epochs.iter().map(|e| e.epoch).max();
+        let gone = |e: &EnsembleEpoch| forgettable(e, forget) && Some(e.epoch) != highest;
+        if !from.ensemble.epochs.iter().any(gone) {
+            return Ok(from.clone());
+        }
+        let mut next = from.ensemble.clone();
+        next.epochs.retain(|e| !gone(e));
+        self.write(from, next, |read| !read.ensemble.epochs.iter().any(gone))
+    }
+
     /// Writes `next` over `from` once; after an ambiguous failure, `landed`
     /// decides from a fresh read.
     fn write(
@@ -280,4 +325,12 @@ impl<'s> Ensembles<'s> {
             Err(EnsembleError::Conflict(now))
         }
     }
+}
+
+/// Whether `epoch` is one of `forget` (number and opener), closed.
+fn forgettable(epoch: &EnsembleEpoch, forget: &[(u64, [u8; 16])]) -> bool {
+    matches!(epoch.state, EnsembleState::Closed(_))
+        && forget
+            .iter()
+            .any(|(n, opener)| *n == epoch.epoch && *opener == epoch.opener)
 }

@@ -31,11 +31,8 @@ impl QuorumLog {
         // Each pass closes one epoch, and the register keeps at most
         // MAX_ENSEMBLE_EPOCHS.
         for _ in 0..=MAX_ENSEMBLE_EPOCHS {
-            if let Some(epoch) = self.deposed_by(live, &read) {
-                // ALLOC: one reason string, when the log ends.
-                let why = format!("deposed: epoch {epoch} was opened by another process");
-                live.terminal = Some(why.clone());
-                self.counters.terminal.store(true, Ordering::Relaxed);
+            if self.depose_if_found(live, &read) {
+                let why = live.terminal.clone().unwrap_or_default();
                 live.register = Some(read);
                 return Err(OpenRefusal::Terminal(why));
             }
@@ -81,6 +78,19 @@ impl QuorumLog {
         }
         live.register = None;
         Err(OpenRefusal::Register("epochs kept opening".into()))
+    }
+
+    /// Ends the log when `read` shows this process deposed: whether it is.
+    pub(super) fn depose_if_found(&self, live: &mut Live, read: &EnsembleRead) -> bool {
+        let Some(epoch) = self.deposed_by(live, read) else {
+            return false;
+        };
+        // ALLOC: one reason string, when the log ends.
+        live.terminal = Some(format!(
+            "deposed: epoch {epoch} was opened by another process"
+        ));
+        self.counters.terminal.store(true, Ordering::Relaxed);
+        true
     }
 
     /// An epoch above the first this process opened that another process

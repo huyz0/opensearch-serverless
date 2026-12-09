@@ -16,7 +16,7 @@ pub fn section(replica: Option<String>, writer: Option<QuorumStats>) -> Option<S
     let mut out = String::with_capacity(512);
     let _ = write!(
         out,
-        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
+        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"forgotten\":{},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
         w.epochs_opened,
         w.refused_not_ready,
         w.refused_previous,
@@ -28,6 +28,7 @@ pub fn section(replica: Option<String>, writer: Option<QuorumStats>) -> Option<S
         w.ended,
         w.closed,
         w.epochs_held,
+        w.forgotten,
         w.resent,
         w.peers_lost,
         w.peers_skipped,
@@ -60,6 +61,7 @@ mod tests {
         let stats = QuorumStats {
             epochs_opened: 1,
             landed: 4,
+            forgotten: 2,
             acks_two: 3,
             ..QuorumStats::default()
         };
@@ -69,7 +71,9 @@ mod tests {
             "{joined}"
         );
         assert!(
-            joined.contains("\"landed\":4,") && joined.contains("\"two\":3}"),
+            joined.contains("\"landed\":4,")
+                && joined.contains("\"forgotten\":2,")
+                && joined.contains("\"two\":3}"),
             "{joined}"
         );
         let alone = section(None, Some(stats)).expect("a section");

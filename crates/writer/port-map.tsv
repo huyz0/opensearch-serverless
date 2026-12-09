@@ -137,3 +137,4 @@ tests/it/quorum_log/rig.rs	new		the quorum log tests' rig: replicas in temporary
 tests/it/quorum_log/opens.rs	new		opening quorum log epochs: zones, the own replica, the register's rules
 tests/it/quorum_log/faults.rs	new		faults inside one quorum log append: slow and failing peers, replaced replicas, catch-up runs
 tests/it/quorum_log/committer.rs	new		the committer on the quorum log: landing, pending slots, an ended epoch, nothing to the lease or S3
+src/log/quorum/forget.rs	new		this process's complete quorum epochs dropped from its register; no Java counterpart (the Java shell logs to S3 only)

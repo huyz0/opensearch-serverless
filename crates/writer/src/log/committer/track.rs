@@ -112,7 +112,9 @@ impl NodeLogCommitter {
     }
 
     /// Removes and returns the epochs no longer written and holding nothing
-    /// unpublished, for deletion (none on the quorum log): every slot up to and including each one's
+    /// unpublished, for deletion (none on the quorum log, whose committer
+    /// hands them to the log with `take_complete_quorum` instead: a quorum
+    /// epoch taken here is never forgotten in the register): every slot up to and including each one's
     /// `landed`, since that slot is the one an append of unknown outcome
     /// may have taken.
     pub fn take_complete(&self) -> Vec<NodeLogEpoch> {

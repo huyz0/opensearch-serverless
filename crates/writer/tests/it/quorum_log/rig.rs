@@ -219,11 +219,10 @@ pub(super) struct Rig {
 pub(super) fn config() -> QuorumConfig {
     QuorumConfig {
         ack_timeout: Duration::from_millis(500),
-        max_unknown: 8,
-        lag_entries: 4096,
         open_backoff: Duration::ZERO,
-        window: Duration::ZERO,
         seal_timeout: Duration::from_millis(500),
+        forget_idle: Duration::ZERO,
+        ..QuorumConfig::default()
     }
 }
 

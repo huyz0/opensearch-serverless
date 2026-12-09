@@ -8,6 +8,7 @@ mod adopt;
 mod close;
 mod committer;
 mod faults;
+mod forget;
 mod measure;
 mod opens;
 mod own;

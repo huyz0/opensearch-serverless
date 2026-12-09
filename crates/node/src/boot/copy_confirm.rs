@@ -178,18 +178,23 @@ pub(super) fn wire(
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .take();
-    if let Some(parts) = parts {
-        quorum_writer::install(
+    let committer = match parts {
+        Some(parts) => Some(quorum_writer::install(
             parts,
             &slots.quorum,
             (&assembled.role, &assembled.budget),
             (config, store),
             (membership, clock),
             (client, auth, &live),
-        )?;
-    }
-    // ALLOC: at most two guards, once a node.
-    let mut guards: Vec<_> = quorum_log::closer(&slots.quorum)?.into_iter().collect();
+        )?),
+        None => None,
+    };
+    // ALLOC: at most four guards, once a node. A Vec drops its items first
+    // to last: the upkeep thread stops before the replica closer runs.
+    let mut guards: Vec<_> = quorum_log::upkeep(&slots.quorum, (config, store), committer)?
+        .into_iter()
+        .collect();
+    guards.extend(quorum_log::closer(&slots.quorum)?);
     peer_reads::install(
         assembled,
         (config, slots.serve.as_ref()),

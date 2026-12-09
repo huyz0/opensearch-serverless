@@ -14,6 +14,7 @@
 //! restart in place (docs/specs/ebs-quorum-takeover T4).
 
 mod close;
+mod forget;
 mod open;
 mod own;
 mod pick;
@@ -23,6 +24,7 @@ mod stats;
 mod workers;
 
 pub use close::{CloseConfig, CloseError, Closed, close_epoch};
+pub use forget::FORGET_IDLE;
 pub use pick::{Candidate, rank};
 pub use stats::QuorumStats;
 
@@ -54,6 +56,9 @@ pub struct QuorumConfig {
     pub window: Duration,
     /// How long the seal calls of closing an earlier epoch may take.
     pub seal_timeout: Duration,
+    /// How long after an open's register write complete epochs get a
+    /// register write of their own ([`FORGET_IDLE`]).
+    pub forget_idle: Duration,
 }
 
 impl Default for QuorumConfig {
@@ -65,6 +70,7 @@ impl Default for QuorumConfig {
             open_backoff: Duration::from_secs(1),
             window: Duration::ZERO,
             seal_timeout: Duration::from_millis(5000),
+            forget_idle: FORGET_IDLE,
         }
     }
 }
@@ -269,6 +275,12 @@ struct Live {
     /// Epochs this process ended that are closed, with their last entries,
     /// until the committer takes them.
     closed: Vec<(u64, Option<u64>)>,
+    /// Epochs this process opened that hold nothing unpublished, until a
+    /// register write drops them (at most the register's epoch bound).
+    complete: Vec<u64>,
+    /// When an open last wrote the register, or a standalone forget last
+    /// tried to.
+    written_at: Option<Instant>,
     terminal: Option<String>,
     next_open: Option<Instant>,
     backoff: Duration,

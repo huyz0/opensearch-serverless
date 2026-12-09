@@ -17,7 +17,9 @@ use oss_transport::server::{Lane, ServerConfig};
 use crate::boot::BootError;
 use crate::boot::config::NodeConfig;
 use crate::boot::renew::Renewal;
-use crate::quorum_replica::{OpenRetry, ReplicaHandler, ReplicaSlot, start_open};
+use crate::quorum_replica::{
+    OpenRetry, OwnUpkeep, ReplicaHandler, ReplicaSlot, StoreRegisters, TICK, Upkeep, start_open,
+};
 
 /// The directory the journal lives in, under the local copy directory.
 pub(crate) const DIR: &str = "quorum-log";
@@ -98,6 +100,32 @@ pub(super) fn closer(slot: &Arc<ReplicaSlot>) -> Result<Option<Renewal>, BootErr
     )
     .map(Some)
     .map_err(|e| BootError::Cluster(format!("the quorum log closer: {e}")))
+}
+
+/// The replica's upkeep thread (docs/specs/ebs-quorum-upkeep U1, U2),
+/// with the node's quorum log upkeep when it writes one: `None` for a node
+/// running no replica.
+pub(super) fn upkeep(
+    slot: &Arc<ReplicaSlot>,
+    (config, store): (&NodeConfig, &Arc<dyn oss_blob::BlobStore>),
+    committer: Option<Arc<oss_writer::log::NodeLogCommitter>>,
+) -> Result<Option<Renewal>, BootError> {
+    if !slot.runs() {
+        return Ok(None);
+    }
+    let state: Arc<dyn oss_blob::StateStore> =
+        Arc::new(oss_blob::state::BlobState::new(Arc::clone(store)));
+    let own = committer.map(|c| Box::new(move || c.quorum_upkeep()) as OwnUpkeep);
+    let upkeep = Upkeep::new(
+        Arc::clone(slot),
+        Box::new(StoreRegisters::new(state, &config.base)),
+        own,
+    );
+    Renewal::spawn_named("quorum-log-upkeep", TICK, move || {
+        upkeep.tick(std::time::Instant::now());
+    })
+    .map(Some)
+    .map_err(|e| BootError::Cluster(format!("the quorum log upkeep: {e}")))
 }
 
 /// `transport` with the replica's lane, when the node runs one.

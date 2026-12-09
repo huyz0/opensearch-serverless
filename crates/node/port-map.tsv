@@ -968,3 +968,5 @@ src/quorum_replica/open.rs	new		opening the quorum log replica's journal on its 
 src/quorum_replica/tests.rs	new		quorum log replica handler and opener tests
 src/boot/copy_confirm/quorum_log.rs	new		boot wiring of the quorum log replica: actions, lane, opener and closer
 tests/ebs_quorum_log_boot.rs	new		booted quorum log replica over signed transport calls
+src/quorum_replica/upkeep.rs	new		the replica's upkeep thread: stale writers' registers read and their dropped epochs forgotten; no Java counterpart
+src/quorum_replica/upkeep/tests.rs	new		quorum log replica upkeep tests

@@ -110,6 +110,7 @@ impl NodeLogCommitter {
         if let Some(current) = self.lock().current {
             return Ok(current);
         }
+        log.note_complete(&self.take_complete_quorum());
         let opened = log.open_epoch();
         let closed = log.take_closed();
         let mut inner = self.lock();
@@ -127,6 +128,41 @@ impl NodeLogCommitter {
         }
         inner.current = Some(epoch);
         Ok(epoch)
+    }
+}
+
+impl NodeLogCommitter {
+    /// Stops tracking the quorum epochs no longer written and holding
+    /// nothing unpublished or retained, and returns them for the log to
+    /// forget (docs/specs/ebs-quorum-upkeep U1). Runs leave tracking only
+    /// by a publish covering them or by being cut above where their epoch
+    /// closed, so such an epoch holds nothing a successor must replay.
+    fn take_complete_quorum(&self) -> Vec<u64> {
+        let mut inner = self.lock();
+        let complete: Vec<u64> = inner
+            .epochs
+            .iter()
+            .filter(|(_, state)| state.complete())
+            .map(|(epoch, _)| *epoch)
+            // ALLOC: the complete epochs, a handful.
+            .collect();
+        for epoch in &complete {
+            inner.epochs.remove(epoch);
+        }
+        complete
+    }
+
+    /// The quorum log's upkeep, on a quorum committer: complete epochs
+    /// handed to the log, and dropped from the register with a write of
+    /// their own when no open wrote it for the log's `forget_idle`.
+    /// Called by the node's upkeep thread, never under the committer's
+    /// lock. The number of epochs dropped.
+    pub fn quorum_upkeep(&self) -> usize {
+        let Backend::Quorum(log) = &self.backend else {
+            return 0;
+        };
+        log.note_complete(&self.take_complete_quorum());
+        log.forget_due()
     }
 }
 

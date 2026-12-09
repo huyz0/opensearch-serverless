@@ -82,7 +82,8 @@ impl OwnCopy for Own {
     }
 }
 
-/// Gives `role` its quorum log committer, from `parts`.
+/// Gives `role` its quorum log committer, from `parts`; the committer,
+/// for the node's upkeep thread.
 pub(super) fn install(
     parts: WriterParts,
     slot: &Arc<ReplicaSlot>,
@@ -94,7 +95,7 @@ pub(super) fn install(
         &Arc<Authenticator>,
         &Arc<oss_types::settings::Live>,
     ),
-) -> Result<(), BootError> {
+) -> Result<Arc<NodeLogCommitter>, BootError> {
     let millis: PeerClock = {
         let clock = Arc::clone(clock);
         Arc::new(move || clock.now_millis())
@@ -141,8 +142,8 @@ pub(super) fn install(
             ));
         }
     }
-    if role.with_quorum_log(committer) {
-        Ok(())
+    if role.with_quorum_log(Arc::clone(&committer)) {
+        Ok(committer)
     } else {
         Err(BootError::Cluster(
             "the writer has a quorum log committer already".to_owned(),
