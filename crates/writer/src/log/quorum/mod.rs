@@ -12,6 +12,7 @@
 //! ended epoch ends the log: closing it before opening another is the
 //! takeover slice's (W2).
 
+mod close;
 mod open;
 mod pick;
 mod plan;
@@ -19,6 +20,7 @@ mod send;
 mod stats;
 mod workers;
 
+pub use close::{CloseConfig, CloseError, Closed, close_epoch};
 pub use pick::{Candidate, rank};
 pub use stats::QuorumStats;
 

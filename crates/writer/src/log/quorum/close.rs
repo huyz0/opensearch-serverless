@@ -1,0 +1,264 @@
+//! Closing an epoch of a node's quorum write log
+//! (docs/specs/ebs-quorum-takeover T1, D1, D2, D10): seal the epoch on its
+//! fragment's replicas, take `L` from a seal quorum's answers, recover the
+//! entries a lagging replica lacks from one that holds them, and record
+//! `closed(L)` in the node's ensemble register.
+//!
+//! A seal quorum (2 of 3) meets every write quorum (own copy and a peer),
+//! so once one exists the old writer lands no further entry in the epoch,
+//! and every entry it acked is at or below the highest `last` answered.
+//! Nothing is guessed: a seal quorum not had, a read that fails or an
+//! entry above the confirmed one that no answered replica holds fails the
+//! close, which writes nothing to the register and is tried again from a
+//! fresh seal.
+
+mod recover;
+
+use std::fmt;
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use oss_cluster::log_ensemble::{EnsembleError, EnsembleRead, Ensembles};
+use oss_format::{EnsembleFragment, EnsembleState};
+use oss_quorum_log::Sealed;
+
+use super::LogPeer;
+
+/// Register writes a close makes before it gives up: a conflict that
+/// moved the epoch's fragments starts again from the seal. A seal
+/// quorum is a majority of the fragment's replicas (2 of 3).
+const MAX_ATTEMPTS: u32 = 4;
+
+/// How a close waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloseConfig {
+    /// How long the seal calls may take before the answers in hand decide.
+    pub seal_timeout: Duration,
+}
+
+impl Default for CloseConfig {
+    fn default() -> Self {
+        Self {
+            seal_timeout: Duration::from_millis(5000),
+        }
+    }
+}
+
+/// A closed epoch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Closed {
+    /// The epoch's last entry, `None` for an epoch holding none.
+    pub last: Option<u64>,
+    /// Entries written to lagging replicas by this close.
+    pub recovered: u64,
+    /// Lagging replicas that could not be extended (what they lack is
+    /// below every holder's trim) and were left as they are.
+    pub skipped: u32,
+    /// Whether fewer than two answered replicas hold the entries above
+    /// the confirmed one up to `last` once recovery is done.
+    pub one_copy: bool,
+    /// Seal answers not counted: another incarnation than the fragment's.
+    pub wrong_incarnation: u32,
+}
+
+/// Why an epoch was not closed. Nothing was written to the register,
+/// unless the register error says its outcome is unknown.
+#[derive(Debug)]
+pub enum CloseError {
+    /// The register keeps no such epoch.
+    NoSuchEpoch,
+    /// The epoch names more than one fragment (an ensemble change, not
+    /// closed by this slice).
+    Fragments(usize),
+    /// Fewer than two of the fragment's replicas answered the seal with
+    /// the fragment's incarnation.
+    NoSealQuorum {
+        /// Replicas that answered and counted.
+        answered: usize,
+    },
+    /// An entry up to `L` could not be read or recovered, with why.
+    Recovery(String),
+    /// The register failed or kept moving.
+    Register(EnsembleError),
+}
+
+impl fmt::Display for CloseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchEpoch => f.write_str("the ensemble register keeps no such epoch"),
+            Self::Fragments(n) => write!(f, "the epoch names {n} fragments"),
+            Self::NoSealQuorum { answered } => {
+                write!(f, "{answered} replicas answered the seal, 2 needed")
+            }
+            Self::Recovery(why) => write!(f, "recovering the epoch failed: {why}"),
+            Self::Register(e) => write!(f, "closing the epoch: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for CloseError {}
+
+/// One replica's seal answer, counted.
+#[derive(Clone, Debug)]
+pub(super) struct Answer {
+    pub(super) node: String,
+    pub(super) incarnation: [u8; 16],
+    pub(super) sealed: Sealed,
+}
+
+impl Answer {
+    /// The run this replica holds: `[max(start, trim), last]`, `None` when
+    /// it holds no entry of the epoch.
+    pub(super) fn run(&self) -> Option<(u64, u64)> {
+        let start = self.sealed.start?;
+        let last = self.sealed.last?;
+        let base = start.max(self.sealed.trim);
+        (base <= last).then_some((base, last))
+    }
+}
+
+/// Closes `epoch` of `writer`'s log in its ensemble register, or answers
+/// the `L` it was closed at.
+///
+/// # Errors
+///
+/// See [`CloseError`].
+pub fn close_epoch(
+    ensembles: &Ensembles<'_>,
+    link: &Arc<dyn LogPeer>,
+    writer: &str,
+    epoch: u64,
+    config: CloseConfig,
+) -> Result<Closed, CloseError> {
+    let mut from = ensembles.read().map_err(CloseError::Register)?;
+    let mut attempts = 0u32;
+    loop {
+        let e = from.epoch(epoch).ok_or(CloseError::NoSuchEpoch)?;
+        if let EnsembleState::Closed(last) = e.state {
+            return Ok(Closed {
+                last,
+                ..Closed::default()
+            });
+        }
+        let [fragment] = e.fragments.as_slice() else {
+            return Err(CloseError::Fragments(e.fragments.len()));
+        };
+        let (opener, fragment) = (e.opener, fragment.clone());
+        let quorum = (fragment.replicas.len() / 2).saturating_add(1);
+        let (answers, wrong_incarnation) =
+            seal_all(link, &fragment, writer, epoch, config.seal_timeout, quorum);
+        if answers.len() < quorum {
+            return Err(CloseError::NoSealQuorum {
+                answered: answers.len(),
+            });
+        }
+        let mut closed = recover::recover(link.as_ref(), writer, epoch, &answers)?;
+        closed.wrong_incarnation = wrong_incarnation;
+        // The close swaps on the register as read before the seal; a
+        // conflict is decided afresh, never written over.
+        loop {
+            attempts = attempts.saturating_add(1);
+            match ensembles.close(&from, epoch, &opener, closed.last) {
+                Ok(_) => return Ok(closed),
+                Err(EnsembleError::Conflict(now) | EnsembleError::NotSeen(now)) => {
+                    let state = now
+                        .epoch(epoch)
+                        .filter(|e| e.opener == opener)
+                        .map(|e| e.state);
+                    if state == Some(EnsembleState::Closed(closed.last)) {
+                        // Ours landed late, or another close at the same
+                        // entry: this close's counts stand.
+                        return Ok(closed);
+                    }
+                    if let Some(EnsembleState::Closed(last)) = state {
+                        return Ok(Closed {
+                            last,
+                            ..Closed::default()
+                        });
+                    }
+                    if attempts >= MAX_ATTEMPTS {
+                        return Err(CloseError::Register(EnsembleError::Conflict(now)));
+                    }
+                    let moved = moved(&now, epoch, &opener, &fragment);
+                    from = now;
+                    if moved {
+                        break;
+                    }
+                }
+                Err(e) => return Err(CloseError::Register(e)),
+            }
+        }
+    }
+}
+
+/// Whether `now` closed the epoch or changed what it was sealed as: the
+/// close then starts again from the register as it is.
+fn moved(now: &EnsembleRead, epoch: u64, opener: &[u8; 16], fragment: &EnsembleFragment) -> bool {
+    now.epoch(epoch).is_none_or(|e| {
+        &e.opener != opener
+            || e.state != EnsembleState::Open
+            || e.fragments.as_slice() != std::slice::from_ref(fragment)
+    })
+}
+
+/// Seals the epoch on every replica of `fragment` at once and waits, up
+/// to the timeout, for a seal quorum; answers already in when it forms
+/// count too. Answers the seals with the fragment's incarnation, and how
+/// many came with another.
+fn seal_all(
+    link: &Arc<dyn LogPeer>,
+    fragment: &EnsembleFragment,
+    writer: &str,
+    epoch: u64,
+    timeout: Duration,
+    quorum: usize,
+) -> (Vec<Answer>, u32) {
+    let (tx, rx) = mpsc::sync_channel(fragment.replicas.len());
+    for replica in &fragment.replicas {
+        let (tx, link) = (tx.clone(), Arc::clone(link));
+        // ALLOC: the replica's and writer's names, once a seal call.
+        let (node, writer) = (replica.node_id.clone(), writer.to_owned());
+        let incarnation = replica.incarnation;
+        // A call the transport bounds by its timeout; one that outlives
+        // this close only finds the channel gone.
+        let spawned = std::thread::Builder::new()
+            .name("quorum-log-seal".into())
+            .spawn(move || {
+                let answer = link.seal(&node, &writer, epoch);
+                let _ = tx.send((node, incarnation, answer));
+            });
+        drop(spawned);
+    }
+    drop(tx);
+    let deadline = Instant::now().checked_add(timeout);
+    // ALLOC: one answer a replica, at most a fragment's three.
+    let mut answers = Vec::with_capacity(fragment.replicas.len());
+    let mut wrong = 0u32;
+    loop {
+        let wait = if answers.len() >= quorum {
+            // A quorum in hand: the answers already here count too.
+            Duration::ZERO
+        } else {
+            deadline.map_or(timeout, |d| d.saturating_duration_since(Instant::now()))
+        };
+        let got = if wait.is_zero() {
+            rx.try_recv().map_err(|_| ())
+        } else {
+            rx.recv_timeout(wait).map_err(|_| ())
+        };
+        let Ok((node, incarnation, answer)) = got else {
+            break;
+        };
+        match answer {
+            Ok(Ok(sealed)) if sealed.incarnation == incarnation => answers.push(Answer {
+                node,
+                incarnation,
+                sealed,
+            }),
+            Ok(Ok(_)) => wrong = wrong.saturating_add(1),
+            Ok(Err(_)) | Err(_) => {}
+        }
+    }
+    (answers, wrong)
+}

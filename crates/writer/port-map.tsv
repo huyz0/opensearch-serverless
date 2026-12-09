@@ -121,6 +121,8 @@ src/bulk/run/lookup.rs	port	server/src/main/java/org/opensearch/cluster/metadata
 src/index/shard/retention.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	resolveDocVersion separates logical expiration from reader fallback
 src/index/shard/knn_mode.rs	new		selects exact vector storage for a shard from its index setting
 src/log/quorum/mod.rs	new		the quorum write log's writer side: seams, settings, outcomes (docs/specs/ebs-quorum-writer); no Java counterpart
+src/log/quorum/close.rs	new		closing a quorum log epoch: seal on the fragment, a seal quorum's L, closed(L) in the register; no Java counterpart
+src/log/quorum/close/recover.rs	new		recovery inside a sealed quorum log epoch: lagging replicas filled from their own last entry
 src/log/quorum/open.rs	new		opening a quorum log epoch: register rules, peers, incarnations, one register write
 src/log/quorum/send.rs	new		one quorum append: the own copy, peer runs from where each is, the wait for a write quorum
 src/log/quorum/pick.rs	new		the quorum log's peers by rendezvous, one in each of two other zones

@@ -1,7 +1,7 @@
 //! The quorum log tests' rig: three replicas and a spare in temporary
 //! directories, a peer link with faults, a fleet and a register.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,7 +35,24 @@ pub(super) struct Link {
     pub(super) modes: Mutex<HashMap<String, Mode>>,
     pub(super) runs: AtomicU64,
     pub(super) runs_to: Mutex<HashMap<String, u64>>,
+    /// Nodes whose reads fail while their other calls answer.
+    pub(super) failing_reads: Mutex<HashSet<String>>,
+    /// Nodes whose recovered runs fail while their other calls answer.
+    pub(super) failing_recovers: Mutex<HashSet<String>>,
+    /// Seal, read and recover calls made, in that order.
+    pub(super) calls: [AtomicU64; 3],
+    /// Called before each seal reaches its replica, holding this lock: a
+    /// hook's seal blocks the others until it returns.
+    pub(super) on_seal: Mutex<Option<SealHook>>,
+    /// Changes a seal answer on its way back, as a faulty peer would.
+    pub(super) edit_seal: Mutex<Option<SealEdit>>,
 }
+
+/// A call before a node's seal.
+pub(super) type SealHook = Box<dyn Fn(&str) + Send + Sync>;
+
+/// A change to a node's seal answer.
+pub(super) type SealEdit = Box<dyn Fn(&str, &mut Sealed) + Send + Sync>;
 
 impl Link {
     pub(super) fn mode(&self, node: &str) -> Mode {
@@ -100,8 +117,16 @@ impl LogPeer for Link {
         writer: &str,
         epoch: u64,
     ) -> Result<Result<Sealed, Refusal>, PeerError> {
+        self.calls[0].fetch_add(1, Ordering::Relaxed);
+        if let Some(hook) = self.on_seal.lock().unwrap().as_ref() {
+            hook(node);
+        }
         self.reach(node)?;
-        Ok(self.replica(node).seal(writer, epoch))
+        let mut answer = self.replica(node).seal(writer, epoch);
+        if let (Some(edit), Ok(sealed)) = (self.edit_seal.lock().unwrap().as_ref(), &mut answer) {
+            edit(node, sealed);
+        }
+        Ok(answer)
     }
 
     fn read(
@@ -111,7 +136,11 @@ impl LogPeer for Link {
         incarnation: Option<[u8; 16]>,
         out: &mut Vec<u8>,
     ) -> Result<Result<ReadAnswer, Refusal>, PeerError> {
+        self.calls[1].fetch_add(1, Ordering::Relaxed);
         self.reach(node)?;
+        if self.failing_reads.lock().unwrap().contains(node) {
+            return Err(PeerError::Failed("read lost".into()));
+        }
         let replica = self.replica(node);
         if incarnation.is_some_and(|id| id != replica.incarnation()) {
             return Ok(Err(Refusal::WrongIncarnation));
@@ -120,7 +149,11 @@ impl LogPeer for Link {
     }
 
     fn recover_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
+        self.calls[2].fetch_add(1, Ordering::Relaxed);
         self.reach(node)?;
+        if self.failing_recovers.lock().unwrap().contains(node) {
+            return Err(PeerError::Failed("recover lost".into()));
+        }
         Ok(self.replica(node).recover_run(run))
     }
 }
