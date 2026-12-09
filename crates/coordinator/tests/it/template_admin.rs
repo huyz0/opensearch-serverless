@@ -41,9 +41,27 @@ fn aliases_replicas_and_bad_shapes_are_refused_not_stored() {
     // The strict behaviour, with the switch off (process-wide; nextest runs each test alone).
     oss_coordinator::indices::replicas::set_accepted(false);
     let index = |t: &str| format!(r#"{{"index_patterns":["a"],{t}}}"#);
+    assert!(
+        validate(
+            Kind::Index,
+            index(r#""template":{"aliases":{"x":{}}}"#).as_bytes()
+        )
+        .is_ok()
+    );
+    for bad in [
+        r#""template":{"aliases":{"x":{"filter":{"term":{"a":1}}}}}"#,
+        r#""template":{"aliases":{"{index}-x":{}}}"#,
+        r#""template":{"aliases":{"x*":{}}}"#,
+    ] {
+        assert_eq!(
+            refused(Kind::Index, &index(bad)),
+            (501, "unsupported_template"),
+            "{bad}"
+        );
+    }
     assert_eq!(
-        refused(Kind::Index, &index(r#""template":{"aliases":{"x":{}}}"#)),
-        (501, "unsupported_template")
+        refused(Kind::Index, &index(r#""template":{"aliases":{"x":1}}"#)),
+        (400, "illegal_argument_exception")
     );
     assert!(
         validate(

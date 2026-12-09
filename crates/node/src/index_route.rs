@@ -16,6 +16,7 @@ use oss_rest::{
 };
 use oss_writer::bucket::policy;
 
+mod aliases;
 mod auto;
 mod backing;
 mod caller;
@@ -76,6 +77,7 @@ pub struct IndexService {
     descriptors: DescriptorStore,
     clock: PitClock,
     buffer_bytes: usize,
+    alias_lease_millis: i64,
     join: Option<BucketJoin>,
     leave: Option<BucketLeave>,
     templates: Option<Arc<TemplateSets>>,
@@ -100,6 +102,7 @@ impl IndexService {
             descriptors,
             clock,
             buffer_bytes,
+            alias_lease_millis: 60_000,
             join: None,
             leave: None,
             templates: None,
@@ -399,11 +402,6 @@ fn cost_settings(
         }
     }
     Ok(out)
-}
-
-fn unsupported(reason: &str) -> RestError {
-    // ALLOC: error path; one message.
-    refuse(501, "unsupported_index_option", reason)
 }
 
 /// What a failed create answers.

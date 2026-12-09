@@ -90,7 +90,8 @@ fn aliases(members: &[(String, Json)]) -> Result<Aliases, Refusal> {
     for (name, given) in named {
         let options = match given {
             Json::Obj(options) => options.clone(),
-            _ => Vec::default(),
+            // ALLOC: one message, bounded by the alias name.
+            _ => return Err(malformed(format!("alias [{name}] must be an object"))),
         };
         if let Some(reason) = unsupported_alias_option(&options) {
             return Err(Refusal::new(501, "unsupported_alias_option", reason));
