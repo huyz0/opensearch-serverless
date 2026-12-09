@@ -25,7 +25,6 @@ const LATER: &[&str] = &[
     "ppl-stats-where-group",
     "ppl-stats-where-and",
     "ppl-span-alias",
-    "ppl-span-date",
     "ppl-span-float",
     "ppl-span-text",
     "ppl-span-zero",

@@ -182,7 +182,8 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                 .is_some_and(|o| o.desc);
             let order = if desc { "desc" } else { "asc" };
             if let Some((_, width)) = span {
-                if !matches!(
+                let date = f.sql_type() == "timestamp";
+                let number = matches!(
                     f.es_type.as_str(),
                     "byte"
                         | "short"
@@ -192,14 +193,30 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                         | "double"
                         | "half_float"
                         | "scaled_float"
-                ) {
-                    return Err(Error::unsupported(
-                        "span of a field that is not a number is not supported yet",
-                    ));
+                );
+                let kind = match width {
+                    crate::span::Width::Number(_) if number => "histogram",
+                    crate::span::Width::Fixed(..) | crate::span::Width::Calendar(_) if date => {
+                        "date_histogram"
+                    }
+                    _ => {
+                        return Err(Error::unsupported(
+                            "span takes a width on a number and a time unit on a date",
+                        ));
+                    }
+                };
+                let mut src = json!({"field": name, "missing_bucket": true,
+                    "missing_order": "first", "order": order});
+                match width {
+                    crate::span::Width::Number(n) => src["interval"] = json!(n),
+                    crate::span::Width::Fixed(..) => {
+                        src["fixed_interval"] = json!(width.interval())
+                    }
+                    crate::span::Width::Calendar(_) => {
+                        src["calendar_interval"] = json!(width.interval());
+                    }
                 }
-                sources.push(json!({g.clone(): {"histogram": {
-                    "field": name, "interval": width, "missing_bucket": true,
-                    "missing_order": "first", "order": order}}}));
+                sources.push(json!({g.clone(): {kind: src}}));
                 continue;
             }
             sources.push(json!({g.clone(): {"terms": {
@@ -326,7 +343,17 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
             .map(|c| match &c.source {
                 Source::Group(g) => {
                     let key = b.get("key").and_then(|k| k.get(g));
-                    if crate::span::parse(g).is_some() {
+                    if matches!(
+                        crate::span::parse(g),
+                        Some((
+                            _,
+                            crate::span::Width::Fixed(..) | crate::span::Width::Calendar(_)
+                        ))
+                    ) {
+                        key.and_then(Value::as_i64)
+                            .and_then(crate::span::timestamp)
+                            .map_or(Value::Null, Value::String)
+                    } else if crate::span::parse(g).is_some() {
                         // The type may already carry the plugin's name for it.
                         let whole = matches!(
                             c.ty.as_str(),
