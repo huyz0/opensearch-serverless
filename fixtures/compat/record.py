@@ -107,9 +107,15 @@ def record(base, path, server):
         return problems
     fixture["recorded_from"] = server
     keys = ["name", "description", "recorded_from", "cleanup", "steps"]
+    # A fixture written on one line (a large corpus, kept under the loader's size bound) stays on one line.
+    with open(path, encoding="utf-8") as f:
+        compact = f.read().count("\n") <= 1
     ordered = {k: fixture[k] for k in keys if k in fixture}
     with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(ordered, f, indent=2, ensure_ascii=False)
+        if compact:
+            json.dump(ordered, f, separators=(",", ":"), ensure_ascii=False)
+        else:
+            json.dump(ordered, f, indent=2, ensure_ascii=False)
         f.write("\n")
     return []
 
