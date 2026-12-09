@@ -23,12 +23,17 @@ use crate::writer::WriterRole;
 #[path = "security_mget.rs"]
 pub(crate) mod security;
 
+#[path = "get_version.rs"]
+mod version;
+
 /// What a get takes.
 const DOC_PARAMS: &[&str] = &[
     "realtime",
     "refresh",
     "routing",
     "preference",
+    "version",
+    "version_type",
     "_source",
     "_source_includes",
     "_source_excludes",
@@ -40,6 +45,8 @@ const SOURCE_PARAMS: &[&str] = &[
     "refresh",
     "routing",
     "preference",
+    "version",
+    "version_type",
     "_source",
     "_source_includes",
     "_source_excludes",
@@ -369,8 +376,10 @@ impl GetService {
         let realtime = flag(req, "realtime", true)?;
         let refresh = refresh(req.param("refresh").as_deref())?;
         let source = source_ask(req)?;
+        let versioned = version::VersionAsk::parse(req)?;
         let routing = req.param("routing");
         let (index, found) = self.fetch(&name, &id, routing.as_deref(), realtime, refresh)?;
+        versioned.check(&index, &id, routing.as_deref(), found.as_ref())?;
         match (api, found) {
             (Api::Doc, found) => {
                 let status = if found.is_some() { 200 } else { 404 };
