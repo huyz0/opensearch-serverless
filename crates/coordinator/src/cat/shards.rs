@@ -93,8 +93,8 @@ pub fn row(table: &mut Table<6>, index: &str, shard: u32) {
         // ALLOC: constant cells, the count and size until a read fills them.
         "p".to_owned(),
         "STARTED".to_owned(),
-        "null".to_owned(),
+        super::table::NULL.to_owned(),
         // ALLOC: the size's cell, as above.
-        "null".to_owned(),
+        super::table::NULL.to_owned(),
     ]);
 }

@@ -82,7 +82,7 @@ fn store_reads_each_shard_commit_only_when_drawn() {
         get(&r, "/_cat/shards/logs,torn?h=index,shard,store&bytes=b")
     });
     assert_eq!(reply.status, 200, "{}", reply.text());
-    assert_eq!(reply.text(), "logs 0 1000\nlogs 1 2048\ntorn 0 null\n");
+    assert_eq!(reply.text(), "logs 0 1000\nlogs 1 2048\ntorn 0 \n");
     assert!(asked.iter().all(|(op, _)| *op == S3Op::Get), "{asked:?}");
     budget::check(
         "cat.shards_store.requests",

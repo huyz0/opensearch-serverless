@@ -69,7 +69,7 @@ fn nodeattrs_answers_by_alias() {
     assert_eq!(v[0]["attr.value"], "az1", "{got}");
     assert_eq!(v[1]["nodeId"], "node-with-a-long-id", "the full id: {got}");
     assert!(
-        v[1]["pid"].is_null() || v[1]["pid"] == "null",
+        v[1]["pid"].is_null(),
         "another node's pid is not known: {got}"
     );
     assert_eq!(v[1]["attr.value"], "az2", "{got}");
