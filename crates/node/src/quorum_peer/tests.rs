@@ -144,3 +144,160 @@ fn peers_are_live_flagged_zoned_replicas_other_than_this_node() {
     assert_eq!(process_of("e1"), None, "revoked");
     assert_eq!(process_of("zz"), None);
 }
+
+mod reads {
+    use super::super::sealing::{replica_refusal, take_read};
+    use super::*;
+    use oss_mem::BudgetConfig;
+    use oss_quorum_log::ReadEnd;
+    use oss_transport::actions::quorum_log::{
+        LogRead, LogReadEnd, LogReadResponse, MAX_READ_ANSWER_BYTES,
+    };
+
+    const ID: [u8; 16] = [3; 16];
+
+    fn budget(transport: usize) -> MemoryBudget {
+        MemoryBudget::new(
+            &BudgetConfig::new(64 << 20)
+                .with_pool(Pool::Transport, transport)
+                .unwrap(),
+        )
+    }
+
+    fn range(from: u64, to: u64) -> ReadRange<'static> {
+        ReadRange {
+            writer: "w",
+            epoch: 1,
+            from,
+            to,
+            max_bytes: 1 << 20,
+        }
+    }
+
+    fn reply(entries: Vec<(u64, &[u8])>, end: LogReadEnd) -> Vec<u8> {
+        let answer = LogReadResponse(Ok(LogRead {
+            incarnation: ID,
+            entries,
+            end,
+        }));
+        let mut bytes = Vec::new();
+        answer
+            .write(&mut Output::new(&mut bytes, 64 << 20))
+            .unwrap();
+        bytes
+    }
+
+    fn take(
+        reply: &[u8],
+        range: &ReadRange<'_>,
+        incarnation: Option<[u8; 16]>,
+    ) -> Result<Result<ReadAnswer, Refusal>, PeerError> {
+        let mut out = b"old".to_vec();
+        take_read(reply, range, incarnation, &budget(1 << 20), &mut out)
+    }
+
+    #[test]
+    fn a_read_answer_fills_the_cleared_buffer_from_its_start() {
+        let bytes = reply(vec![(4, b"four"), (5, b"five")], LogReadEnd::Lacks(6));
+        let mut out = b"old".to_vec();
+        let answer = take_read(&bytes, &range(4, 9), Some(ID), &budget(1 << 20), &mut out)
+            .unwrap()
+            .unwrap();
+        assert_eq!(answer.entries, vec![(4, 0..4), (5, 4..8)]);
+        assert_eq!(answer.end, ReadEnd::Lacks(6));
+        assert_eq!(out, b"fourfive");
+    }
+
+    #[test]
+    fn an_answer_no_replica_gives_for_the_range_is_a_peer_error() {
+        let failed = |bytes: Vec<u8>, from, to, id| {
+            matches!(
+                take(&bytes, &range(from, to), id),
+                Err(PeerError::Failed(_))
+            )
+        };
+        let good = || reply(vec![(4, b"four")], LogReadEnd::More(5));
+        assert!(!failed(good(), 4, 9, Some(ID)), "the well-formed answer");
+        assert!(failed(good(), 3, 9, None), "not starting at from");
+        assert!(failed(good(), 4, 9, Some([9; 16])), "another incarnation");
+        assert!(
+            failed(
+                reply(vec![(4, b"a"), (6, b"b")], LogReadEnd::Done),
+                4,
+                6,
+                None
+            ),
+            "a gap"
+        );
+        assert!(
+            failed(
+                reply(vec![(4, b"a"), (5, b"b")], LogReadEnd::Done),
+                4,
+                4,
+                None
+            ),
+            "past to"
+        );
+        assert!(
+            failed(reply(vec![(4, b"a")], LogReadEnd::Done), 4, 5, None),
+            "done short of to"
+        );
+        assert!(
+            failed(reply(vec![(4, b"a")], LogReadEnd::Lacks(7)), 4, 9, None),
+            "lacks past the next"
+        );
+        assert!(
+            failed(reply(vec![(4, b"a")], LogReadEnd::More(4)), 4, 9, None),
+            "more at a returned ordinal"
+        );
+        assert!(
+            failed(reply(vec![(4, b"a")], LogReadEnd::More(5)), 4, 4, None),
+            "more past to"
+        );
+        assert!(
+            !failed(reply(Vec::new(), LogReadEnd::Lacks(4)), 4, 9, None),
+            "an epoch the replica lacks"
+        );
+        // Well formed, but larger than any replica answers.
+        let half = vec![b'x'; MAX_READ_ANSWER_BYTES / 2];
+        let huge = reply(vec![(4, &half), (5, &half)], LogReadEnd::Done);
+        let mut out = Vec::new();
+        let answer = take_read(&huge, &range(4, 5), None, &budget(64 << 20), &mut out);
+        assert!(
+            matches!(answer, Err(PeerError::Failed(_))),
+            "past the largest answer"
+        );
+        assert!(failed(b"\x07".to_vec(), 4, 9, None), "undecodable");
+    }
+
+    #[test]
+    fn entries_past_the_transport_pool_fail_and_leave_the_buffer() {
+        let bytes = reply(vec![(0, b"zero"), (1, b"one")], LogReadEnd::Done);
+        let mut out = b"old".to_vec();
+        let answer = take_read(&bytes, &range(0, 1), None, &budget(4), &mut out);
+        assert!(matches!(answer, Err(PeerError::Failed(_))), "{answer:?}");
+        assert_eq!(out, b"old");
+    }
+
+    #[test]
+    fn refusals_carry_through_and_a_starting_replica_is_a_peer_error() {
+        let refused = |failure| {
+            let mut bytes = Vec::new();
+            LogReadResponse(Err(failure))
+                .write(&mut Output::new(&mut bytes, 1 << 20))
+                .unwrap();
+            take(&bytes, &range(0, 1), None)
+        };
+        assert_eq!(refused(LogFailure::NotSealed), Ok(Err(Refusal::NotSealed)));
+        assert_eq!(
+            refused(LogFailure::Trimmed { trim: 2 }),
+            Ok(Err(Refusal::Trimmed { trim: 2 }))
+        );
+        assert_eq!(refused(LogFailure::Starting), Err(PeerError::Starting));
+        assert_eq!(refused(LogFailure::Off), Err(PeerError::Off));
+        assert_eq!(
+            replica_refusal(LogFailure::Starting),
+            Err(PeerError::Starting)
+        );
+    }
+}

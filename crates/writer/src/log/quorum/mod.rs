@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use oss_blob::StateStore;
 use oss_cluster::log_ensemble::EnsembleRead;
-use oss_quorum_log::{QuorumReplica, Run, RunAnswer};
+use oss_quorum_log::{QuorumReplica, ReadAnswer, ReadRange, Refusal, Run, RunAnswer, Sealed};
 
 use stats::Counters;
 use workers::Workers;
@@ -102,6 +102,46 @@ pub trait LogPeer: Send + Sync {
     ///
     /// When the call got no answer from the replica.
     fn append_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError>;
+
+    /// Seals `epoch` of `writer` at the peer's replica: its answer, or its
+    /// refusal. The request carries no incarnation; the caller compares
+    /// the answer's with the fragment's.
+    ///
+    /// # Errors
+    ///
+    /// When the call got no answer from the replica.
+    fn seal(
+        &self,
+        node: &str,
+        writer: &str,
+        epoch: u64,
+    ) -> Result<Result<Sealed, Refusal>, PeerError>;
+
+    /// Reads entries of a sealed epoch from the peer's replica into `out`,
+    /// refused unless its incarnation is `incarnation` when one is given:
+    /// each entry's ordinal and range in `out`, or the refusal. `out` is
+    /// cleared first, as the replica's own read does; once the call
+    /// returns, the caller accounts for the bytes it holds.
+    ///
+    /// # Errors
+    ///
+    /// When the call got no answer from the replica, or an answer no
+    /// replica gives for `range`.
+    fn read(
+        &self,
+        node: &str,
+        range: &ReadRange<'_>,
+        incarnation: Option<[u8; 16]>,
+        out: &mut Vec<u8>,
+    ) -> Result<Result<ReadAnswer, Refusal>, PeerError>;
+
+    /// Writes a run of recovered entries into a sealed epoch at the peer's
+    /// replica, accepted only where it holds nothing or identical bytes.
+    ///
+    /// # Errors
+    ///
+    /// When the call got no answer from the replica.
+    fn recover_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError>;
 }
 
 /// The live nodes that may hold the log, from the leases.

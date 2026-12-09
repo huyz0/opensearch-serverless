@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use oss_format::NodeLease;
 use oss_mem::{MemoryBudget, Pool};
-use oss_quorum_log::{Refusal, Run, RunAnswer};
+use oss_quorum_log::{ReadAnswer, ReadRange, Refusal, Run, RunAnswer, Sealed};
 use oss_transport::actions::quorum_log::{
     APPEND_ACTION, INCARNATION_ACTION, IncarnationRequest, IncarnationResponse, LogFailure,
     MAX_RUN_ENTRIES, MAX_WRITER_NAME, RunRequest, RunResponse,
@@ -19,6 +19,7 @@ use oss_transport::stream::{Input, Output, TaskId};
 use oss_writer::log::quorum::{LogPeer, PeerError};
 
 mod fleet;
+mod sealing;
 mod stats;
 
 pub use fleet::{LeaseClock, LeasePeers};
@@ -155,6 +156,41 @@ impl LogPeer for TransportLogPeer {
     }
 
     fn append_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
+        self.send_run(node, run, APPEND_ACTION)
+    }
+
+    fn seal(
+        &self,
+        node: &str,
+        writer: &str,
+        epoch: u64,
+    ) -> Result<Result<Sealed, Refusal>, PeerError> {
+        self.seal_call(node, writer, epoch)
+    }
+
+    fn read(
+        &self,
+        node: &str,
+        range: &ReadRange<'_>,
+        incarnation: Option<[u8; 16]>,
+        out: &mut Vec<u8>,
+    ) -> Result<Result<ReadAnswer, Refusal>, PeerError> {
+        self.read_call(node, range, incarnation, out)
+    }
+
+    fn recover_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
+        self.recover_call(node, run)
+    }
+}
+
+impl TransportLogPeer {
+    /// A run of appends or recovered entries, to `action`.
+    fn send_run(
+        &self,
+        node: &str,
+        run: &Run<'_>,
+        action: &'static str,
+    ) -> Result<RunAnswer, PeerError> {
         // A run past the wire's bounds is the writer's error, whichever
         // peer it goes to: refused as the replica would, never retried.
         let held: usize = run.frames.iter().map(|f| f.len()).sum();
@@ -182,7 +218,7 @@ impl LogPeer for TransportLogPeer {
         if ask.write(&mut Output::new(&mut message, size)).is_err() {
             return Ok(refused(Refusal::Invalid));
         }
-        let answer = self.call(node, APPEND_ACTION, &message, |reply| {
+        let answer = self.call(node, action, &message, |reply| {
             RunResponse::read(&mut Input::new(reply)).map_err(|_| failed("a malformed answer"))
         })?;
         answer_of(answer)

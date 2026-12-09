@@ -14,7 +14,9 @@ use oss_cluster::{LeaseConfig, LivenessOracle, Membership, SystemClock};
 use oss_format::ShardKey;
 use oss_meta::DeleteMode;
 use oss_node::writer::SplitContext;
-use oss_quorum_log::{FsDisk, QuorumReplica, Run, RunAnswer};
+use oss_quorum_log::{
+    FsDisk, QuorumReplica, ReadAnswer, ReadRange, Refusal as ReplicaRefusal, Run, RunAnswer, Sealed,
+};
 use oss_testkit::TempDir;
 use oss_writer::bulk::{IndexInfo, ItemResult};
 use oss_writer::log::quorum::{
@@ -43,16 +45,48 @@ impl LogPeer for Replicas {
     }
 
     fn append_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
+        Ok(self.reach(node)?.append_run(run))
+    }
+
+    fn seal(
+        &self,
+        node: &str,
+        writer: &str,
+        epoch: u64,
+    ) -> Result<Result<Sealed, ReplicaRefusal>, PeerError> {
+        Ok(self.reach(node)?.seal(writer, epoch))
+    }
+
+    fn read(
+        &self,
+        node: &str,
+        range: &ReadRange<'_>,
+        incarnation: Option<[u8; 16]>,
+        out: &mut Vec<u8>,
+    ) -> Result<Result<ReadAnswer, ReplicaRefusal>, PeerError> {
+        let replica = self.reach(node)?;
+        if incarnation.is_some_and(|id| id != replica.incarnation()) {
+            return Ok(Err(ReplicaRefusal::WrongIncarnation));
+        }
+        Ok(replica.read(range, out))
+    }
+
+    fn recover_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
+        Ok(self.reach(node)?.recover_run(run))
+    }
+}
+
+impl Replicas {
+    /// The replica of `node` as the transport would reach it: peers other
+    /// than node-1 fail while down and answer after the delay.
+    fn reach(&self, node: &str) -> Result<&QuorumReplica, PeerError> {
         if node != "node-1" {
             if !self.2.load(Ordering::SeqCst) {
                 return Err(PeerError::Failed("down".into()));
             }
             std::thread::sleep(self.1);
         }
-        self.0
-            .get(node)
-            .map(|r| r.append_run(run))
-            .ok_or(PeerError::Off)
+        self.0.get(node).map(|r| &**r).ok_or(PeerError::Off)
     }
 }
 

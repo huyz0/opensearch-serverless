@@ -957,6 +957,7 @@ src/role.rs	new		the roles a node binary can serve; moved from lib.rs
 src/quorum_log_setting.rs	new		quorum write log replica settings; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_peer.rs	new		the quorum log writer's signed transport calls to a peer's replica; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_peer/fleet.rs	new		the quorum log writer's peers and peer processes from this node's leases; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_peer/sealing.rs	new		a successor's seal, read and recover calls to a peer's quorum log replica; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_peer/stats.rs	new		the quorum log writer's counters joined to the replica's stats section; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_peer/tests.rs	new		unit tests of the quorum log transport peer's answer mapping and lease peers
 src/quorum_replica.rs	new		the quorum log replica slot and its stats; no Java counterpart (the Java shell logs to S3 only)

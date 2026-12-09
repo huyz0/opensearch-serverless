@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use oss_blob::{MemState, StateStore};
 use oss_cluster::log_ensemble::Ensembles;
-use oss_quorum_log::{Disk, DiskFile, FsDisk, QuorumReplica, ReadRange, Run, RunAnswer};
+use oss_quorum_log::{
+    Disk, DiskFile, FsDisk, QuorumReplica, ReadAnswer, ReadRange, Refusal, Run, RunAnswer, Sealed,
+};
 use oss_testkit::TempDir;
 use oss_writer::log::quorum::{
     Candidate, LogPeer, OwnCopy, PeerError, Peers, QuorumConfig, QuorumLog,
@@ -86,6 +88,51 @@ impl LogPeer for Link {
             Mode::Slow(wait) => {
                 std::thread::sleep(wait);
                 Ok(self.replica(node).append_run(run))
+            }
+            Mode::Down => Err(PeerError::Failed("down".into())),
+            Mode::Off => Err(PeerError::Off),
+        }
+    }
+
+    fn seal(
+        &self,
+        node: &str,
+        writer: &str,
+        epoch: u64,
+    ) -> Result<Result<Sealed, Refusal>, PeerError> {
+        self.reach(node)?;
+        Ok(self.replica(node).seal(writer, epoch))
+    }
+
+    fn read(
+        &self,
+        node: &str,
+        range: &ReadRange<'_>,
+        incarnation: Option<[u8; 16]>,
+        out: &mut Vec<u8>,
+    ) -> Result<Result<ReadAnswer, Refusal>, PeerError> {
+        self.reach(node)?;
+        let replica = self.replica(node);
+        if incarnation.is_some_and(|id| id != replica.incarnation()) {
+            return Ok(Err(Refusal::WrongIncarnation));
+        }
+        Ok(replica.read(range, out))
+    }
+
+    fn recover_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
+        self.reach(node)?;
+        Ok(self.replica(node).recover_run(run))
+    }
+}
+
+impl Link {
+    /// Waits or fails as `node`'s mode says, before a call reaches it.
+    fn reach(&self, node: &str) -> Result<(), PeerError> {
+        match self.mode(node) {
+            Mode::Up => Ok(()),
+            Mode::Slow(wait) => {
+                std::thread::sleep(wait);
+                Ok(())
             }
             Mode::Down => Err(PeerError::Failed("down".into())),
             Mode::Off => Err(PeerError::Off),

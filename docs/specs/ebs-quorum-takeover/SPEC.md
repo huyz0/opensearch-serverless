@@ -50,7 +50,7 @@ All epochs of the predecessor's register that are `open`, oldest first, each bef
 
 ### T6. Peers and calls
 
-`LogPeer` gains `seal(node, writer, epoch, incarnation)`, `read(node, range)` and `recover_run(node, run)`; `TransportLogPeer` implements them over the existing actions (bounded by the call timeout, answers reserved from the transport pool). The writer's own replica is called in process. Seals and recovers run on the takeover thread, never on the append workers.
+`LogPeer` gains `seal`, `read` and `recover_run` (signatures as built: see "Sub-slice 3a as built"); `TransportLogPeer` implements them over the existing actions (bounded by the call timeout, answers reserved from the transport pool). The writer's own replica is called in process. Seals and recovers run on the takeover thread, never on the append workers.
 
 ### T7. Cost and bounds
 
@@ -107,3 +107,12 @@ Two independent reviews (2026-12-09), both "accept with changes", agreeing on ev
   - AC-16: a register naming two fragments for an epoch fails the close (slice 4).
   - AC-17: a node with hybrid and `ebs` shards named in one batch gets one reader of each class (D8).
   - AC-18: empty epochs are closed `None` and pruned; `epochs_held` counts the rest (D5).
+  - AC-19: the transport peer's seal, read and recover carry the replica's answers unchanged: a seal's last, confirmed entry, start, trim and incarnation; a read's entries in the cleared buffer and its end (`Done`, `Lacks`, `More`); refusals (`NotSealed`, `WrongIncarnation`, `Mismatch`, `Fenced`, `Trimmed`) as refusals; a replica running no journal as `PeerError::Off`; a read answer no replica gives for the range (ordinals not consecutive from `from`, past `to`, an end not naming the next ordinal, another incarnation, past the largest answer) and entries past the transport pool fail the call (T6, sub-slice 3a).
+
+## Sub-slice 3a as built
+
+- `LogPeer` gains `seal(node, writer, epoch)`, `read(node, range, incarnation, out)` and `recover_run(node, run)`. The incarnation T6 put on the seal rides on the read instead: the seal answers the replica's incarnation, and the successor checks it (D1, AC-13); a read naming an incarnation is refused `WrongIncarnation` by a replica that restarted since.
+- `TransportLogPeer` (crates/node/src/quorum_peer/sealing.rs) sends them over the existing seal, read and recover actions with the call timeout. A read answer past the largest one (`MAX_READ_ANSWER_BYTES`) or shaped unlike any replica's (checked because recovery writes these bytes to other replicas by ordinal) fails the call; otherwise its entries' bytes are reserved from the transport pool and copied into the caller's buffer, cleared first as the replica's own read does. Once the call returns, the caller accounts for the buffer (3c's entry cache charges it). `Off` and `Starting` are peer errors, as on appends.
+- The in-process replica already had all three; the test doubles in crates/writer/tests/it/quorum_log/rig.rs and crates/node/tests/roles/writer_ebs.rs implement them for 3b, through the same reachability as appends (down, slow) and refusing a read naming another incarnation. Per-call counters for seals, reads and recovers come with 3b's tests that pin them.
+- Reviews (2, both read-only): a reply up to the client's 100 MiB frame could be copied past a fixed 16 MiB reservation, and the transport peer appended to the buffer while the replica clears it; both fixed as above. Answers are checked for shape; the doubles follow down and slow peers.
+- The transport peer tests moved to crates/node/tests/ebs_quorum_log_boot/peer.rs (the booted file was at 488 lines).
