@@ -29,6 +29,7 @@ mod parser_window;
 mod plan;
 mod plan_filter;
 mod plan_query;
+mod ppl_bin;
 mod ppl_describe;
 mod ppl_grok;
 mod ppl_join;

@@ -225,3 +225,12 @@ ppl-span-days|ppl|source=compat-sql | stats count() by span(joined, 7d)
 ppl-span-hours|ppl|source=compat-sql | stats count() by span(joined, 12h)
 ppl-span-day|ppl|source=compat-sql | stats count() as c by span(joined, 1d) | sort c
 ppl-span-year-city|ppl|source=compat-sql | stats count() by span(joined, 1y), city
+ppl-bin-alias|ppl|source=compat-sql | bin age span=10 as b | fields name, b
+ppl-bin-five|ppl|source=compat-sql | bin age span=5 | fields age
+ppl-bin-double|ppl|source=compat-sql | bin balance span=10 | fields balance
+ppl-bin-long|ppl|source=compat-sql | bin score span=10 | fields score
+ppl-bin-stats|ppl|source=compat-sql | bin age span=10 | stats count() by age
+ppl-bin-text|ppl|source=compat-sql | bin name span=10 | fields name
+ppl-bin-date|ppl|source=compat-sql | bin joined span=10 | fields joined
+ppl-bin-bins|ppl|source=compat-sql | bin age bins=3 | fields name, age
+ppl-bin-dec|ppl|source=compat-sql | bin score span=2.5 | fields score

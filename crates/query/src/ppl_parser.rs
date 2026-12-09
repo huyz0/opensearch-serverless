@@ -212,6 +212,15 @@ impl Parser {
                     }
                 }
             }
+            "bin" => {
+                self.bump();
+                let (name, expr) = self.ppl_bin()?;
+                let text = format!("bin {name}");
+                sel.items
+                    .push(Item::Expr(expr.clone(), Some(name.clone()), text.clone()));
+                evals.retain(|(e, ..)| *e != name);
+                evals.push((name, expr, text));
+            }
             "parse" | "grok" => {
                 let grok =
                     matches!(&self.peek(), Some(Kind::Word(w)) if w.eq_ignore_ascii_case("grok"));
@@ -321,6 +330,15 @@ impl Parser {
                     let Some(agg) = self.agg_call_ppl()? else {
                         return Err(self.ppl_error("Expecting an aggregate"));
                     };
+                    if agg
+                        .field
+                        .as_ref()
+                        .is_some_and(|f| evals.iter().any(|(e, ..)| e == f))
+                    {
+                        return Err(Error::unsupported(
+                            "stats over a column made by eval or bin",
+                        ));
+                    }
                     let alias = self.alias_for_item()?;
                     items.push(Item::Agg(agg, alias));
                     if !self.eat_sym(",") {
@@ -329,6 +347,9 @@ impl Parser {
                 }
                 if self.eat_word("by") {
                     sel.group = self.ppl_names()?;
+                    if sel.group.iter().any(|g| evals.iter().any(|(e, ..)| e == g)) {
+                        return Err(Error::unsupported("stats by a column made by eval or bin"));
+                    }
                     items.extend(sel.group.iter().map(|g| Item::Field(g.clone(), None)));
                 }
                 sel.items = items;
