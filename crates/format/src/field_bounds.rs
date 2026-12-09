@@ -16,6 +16,7 @@
 //! never narrows one.
 
 use crate::error::{FormatError, corrupt};
+use crate::geo_bounds::{self, GeoBound};
 use crate::json::{Reader, Token};
 use crate::json_write::push_string;
 
@@ -48,6 +49,7 @@ pub struct KeywordBound {
 pub struct FieldBounds {
     keywords: Vec<KeywordBound>,
     absent: Vec<String>,
+    geo: Vec<GeoBound>,
 }
 
 impl FieldBounds {
@@ -82,7 +84,34 @@ impl FieldBounds {
             spent = spent.saturating_add(json_len(a)).saturating_add(1);
             spent <= MAX_FIELD_BOUNDS_BYTES / 4
         });
-        Self { keywords, absent }
+        Self {
+            keywords,
+            absent,
+            geo: Vec::new(),
+        }
+    }
+
+    /// These bounds with the geo boxes `geo` (sorted, capped by [`geo_bounds::MAX_GEO_FIELDS`] and
+    /// [`geo_bounds::MAX_GEO_BYTES`], whole entries dropped past them).
+    #[must_use]
+    pub fn with_geo(mut self, geo: Vec<GeoBound>) -> Self {
+        self.geo = geo_bounds::normalise(geo);
+        self
+    }
+
+    /// Every geo box, in name order.
+    #[must_use]
+    pub fn geo(&self) -> &[GeoBound] {
+        &self.geo
+    }
+
+    /// The box of geo field `name`, if held.
+    #[must_use]
+    pub fn geo_bound(&self, name: &str) -> Option<&GeoBound> {
+        self.geo
+            .binary_search_by(|g| g.name.as_str().cmp(name))
+            .ok()
+            .and_then(|at| self.geo.get(at))
     }
 
     /// Every keyword bound, in name order.
@@ -117,7 +146,7 @@ impl FieldBounds {
     /// Whether there is nothing to write.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.keywords.is_empty() && self.absent.is_empty()
+        self.keywords.is_empty() && self.absent.is_empty() && self.geo.is_empty()
     }
 
     /// Bounds covering everything either covers: a keyword both bound, over
@@ -144,7 +173,11 @@ impl FieldBounds {
             .cloned()
             // ALLOC: one name both lack, at most MAX_ABSENT_FIELDS.
             .collect();
-        Self { keywords, absent }
+        Self {
+            keywords,
+            absent,
+            geo: geo_bounds::union(&self.geo, &other.geo),
+        }
     }
 
     /// Appends the `field_bounds` object.
@@ -168,7 +201,11 @@ impl FieldBounds {
             }
             push_string(out, a);
         }
-        out.extend_from_slice(b"]}");
+        out.push(b']');
+        if !self.geo.is_empty() {
+            geo_bounds::write(out, &self.geo);
+        }
+        out.push(b'}');
     }
 
     /// Reads the object, `json` positioned before its opening brace.
@@ -180,14 +217,17 @@ impl FieldBounds {
         let mut keywords = Vec::new();
         // ALLOC: one name an absent field, at most what `new` keeps.
         let mut absent = Vec::new();
+        // ALLOC: one entry a geo field, at most what `with_geo` keeps.
+        let mut geo = Vec::new();
         while let Some(key) = json.next_field()? {
             match key.as_ref() {
                 "keywords" if json.next_is_object() => read_keywords(json, &mut keywords)?,
                 "absent" => read_absent(json, &mut absent)?,
+                "geo" if json.next_is_object() => geo_bounds::read(json, &mut geo)?,
                 _ => json.skip_value()?,
             }
         }
-        Ok(Self::new(keywords, absent))
+        Ok(Self::new(keywords, absent).with_geo(geo))
     }
 }
 
