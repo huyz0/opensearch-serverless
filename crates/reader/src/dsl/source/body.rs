@@ -79,6 +79,9 @@ impl SearchSource {
         // The tokenizer refuses anything after the root value, so nothing
         // follows the main object here.
         source.apply_stored_fields()?;
+        if let Some(slice) = &source.slice {
+            source.query = Some(slice.narrow(source.query.take()));
+        }
         Ok(source)
     }
 }

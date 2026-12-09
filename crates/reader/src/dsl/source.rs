@@ -49,7 +49,6 @@ const OBJECT_KEYS: &[&str] = &[
     "suggest",
     "rescore",
     "ext",
-    "slice",
     "collapse",
     "search_pipeline",
     "derived",
@@ -136,6 +135,8 @@ pub struct SearchSource {
     pub collapse: Option<crate::dsl::collapse::Collapse>,
     /// `suggest`: the suggestions; none when the key is absent.
     pub suggest: Option<crate::dsl::suggest::Suggest>,
+    /// `slice`: the share of the documents the query is narrowed to; set once the body is parsed.
+    pub slice: Option<crate::dsl::slice::Slice>,
     /// `pit`: the point in time the search runs on.
     pub pit: Option<PitRef>,
     /// Set by a search pipeline's `truncate_hits`: the hits answered are
@@ -211,6 +212,7 @@ impl Default for SearchSource {
             rescore: Vec::new(),
             suggest: None,
             collapse: None,
+            slice: None,
             pit: None,
             response_size_cap: None,
             fusion: None,
@@ -359,6 +361,7 @@ impl SearchSource {
             "highlight" => self.highlight = Some(parse_highlight(p)?),
             "post_filter" => self.post_filter = Some(parse_inner(p)?),
             "pit" => self.pit = Some(parse_pit(p)?),
+            "slice" => self.slice = Some(crate::dsl::slice::parse(p)?),
             "script_fields" => self.script_fields = crate::fetch::script_fields::parse(p)?,
             "rescore" => self.rescore = crate::dsl::rescore::parse_object(p)?,
             "collapse" => self.collapse = Some(crate::dsl::collapse::parse(p)?),

@@ -106,7 +106,12 @@ fn filtered(cx: &QueryContext<'_>, entry: &Entry) -> Result<Filtered, Failure> {
 fn function(cx: &QueryContext<'_>, f: &Function) -> Result<Engine, Failure> {
     match f {
         Function::Script(script) => super::function_score_script::build(cx, script),
-        Function::Random { seed, field } => {
+        Function::Random {
+            seed,
+            field,
+            unsalted: true,
+        } => super::function_score_random::slice::build(cx, *seed, field.as_deref()),
+        Function::Random { seed, field, .. } => {
             super::function_score_random::build(cx, *seed, field.as_deref())
         }
         Function::FieldValue {

@@ -1,6 +1,8 @@
 //! `function_score`'s `random_score`: `RandomScoreFunctionBuilder.fromXContent`
 //! and `doToFunction` at OpenSearch 3.10.0, over the engine's random score.
 
+pub mod slice;
+
 use lucene_engine::function_score::{Function as Engine, Numeric, RandomField, mix};
 
 use crate::dsl::error::DslError;
@@ -29,7 +31,11 @@ pub fn parse(p: &mut Parser<'_>) -> Result<Function, DslError> {
             Some(_) => return Err(does_not_support(p, current)),
         }
     }
-    Ok(Function::Random { seed, field })
+    Ok(Function::Random {
+        seed,
+        field,
+        unsalted: false,
+    })
 }
 
 fn does_not_support(p: &Parser<'_>, name: &str) -> DslError {

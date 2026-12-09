@@ -375,7 +375,7 @@ fn a_zero_weight_and_a_zero_boost_are_served() {
 #[test]
 fn a_random_score_reads_its_seed_as_stock_does() {
     let seed = |body: &str| match parsed(body).0.functions.remove(0).function {
-        Some(Function::Random { seed, field }) => (seed, field),
+        Some(Function::Random { seed, field, .. }) => (seed, field),
         other => panic!("{other:?}"),
     };
     assert_eq!(seed(r#"{"random_score":{}}"#), (None, None));
