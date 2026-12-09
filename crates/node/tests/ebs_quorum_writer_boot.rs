@@ -130,10 +130,25 @@ fn number(text: &str, after: &str, field: &str) -> u64 {
 /// Seeds index `name` in the `ebs` storage mode: a create through the API
 /// answers 501 until the mode is lifted.
 fn seed_ebs(root: &Path, name: &str) {
+    seed_ebs_with(root, name, br#"{"index.serverless.storage.mode":"ebs"}"#);
+}
+
+/// [`seed_ebs`] that never publishes by age (`refresh_interval` -1): past
+/// the writer's first publish of the shard, a write stays unpublished until
+/// a refresh or a takeover's replay, however slow the machine.
+fn seed_ebs_unrefreshed(root: &Path, name: &str) {
+    seed_ebs_with(
+        root,
+        name,
+        br#"{"index.serverless.storage.mode":"ebs","index.refresh_interval":"-1"}"#,
+    );
+}
+
+fn seed_ebs_with(root: &Path, name: &str, settings: &'static [u8]) {
     let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(root).unwrap());
     let descriptors = DescriptorStore::new(store, "", DeleteMode::Tombstone).unwrap();
     let mut record = IndexRecord::new(name, "ebs-uuid-1", 1);
-    record.settings = br#"{"index.serverless.storage.mode":"ebs"}"#;
+    record.settings = settings;
     record.mapping = Some(std::borrow::Cow::Borrowed(MAPPING));
     descriptors
         .create(&record, 1, &mut vec![0u8; 1 << 16])
@@ -291,6 +306,11 @@ fn count(node: &Node, index: &str) -> Option<u64> {
 
 /// Whether shard 0 of `index` (uuid `uuid`) has a published commit.
 fn published(root: &Path, index: &str, uuid: &str) -> bool {
+    manifest(root, index, uuid).is_some()
+}
+
+/// The commit shard 0 of `index` (uuid `uuid`) last published, as bytes.
+fn manifest(root: &Path, index: &str, uuid: &str) -> Option<Vec<u8>> {
     let store = FsStore::new(root).unwrap();
     let at = oss_format::ShardRef {
         index,
@@ -298,10 +318,10 @@ fn published(root: &Path, index: &str, uuid: &str) -> bool {
         shard: 0,
     };
     let key = at.manifest_key("").unwrap();
-    store
-        .read_register(&key, &mut vec![0u8; 1 << 16])
-        .unwrap()
-        .is_some()
+    let mut buf = vec![0u8; 1 << 16];
+    let read = store.read_register(&key, &mut buf).unwrap()?;
+    buf.truncate(read.len);
+    Some(buf)
 }
 
 // docs/specs/ebs-quorum-takeover AC-8
@@ -311,7 +331,7 @@ fn a_killed_writers_acked_ebs_writes_are_replayed_by_its_successor() {
     let root = dir.path().join("store");
     std::fs::create_dir_all(&root).unwrap();
     seed(&root, "true");
-    seed_ebs(&root, "durable");
+    seed_ebs_unrefreshed(&root, "durable");
     let start_node = |i: usize, zone: usize| {
         let copies = dir.path().join(format!("copies-{i}"));
         node(&format!("n{i}"), &format!("az{zone}"), &root, &copies)
@@ -325,6 +345,13 @@ fn a_killed_writers_acked_ebs_writes_are_replayed_by_its_successor() {
     );
     let first = nodes[0].as_ref().expect("running");
     assert!(until(60, || bulk(first, "durable", "1").0), "never acked");
+    // A writer publishes a shard once after its first write; writes past
+    // that one stay unpublished (refresh_interval -1).
+    assert!(
+        until(30, || published(&root, "durable", "ebs-uuid-1")),
+        "the first write's publish"
+    );
+    let first_commit = manifest(&root, "durable", "ebs-uuid-1");
     for id in ["2", "3"] {
         let (acked, text) = bulk(first, "durable", id);
         assert!(acked, "{text}");
@@ -339,8 +366,9 @@ fn a_killed_writers_acked_ebs_writes_are_replayed_by_its_successor() {
     nodes[writer].take().expect("running").crash();
     let dead = format!("n{}", writer.saturating_add(1));
     assert!(
-        !published(&root, "durable", "ebs-uuid-1") && !s3_log_blobs(&root, &dead),
-        "nothing published nor in an S3 log: the writes are in the quorum log only"
+        manifest(&root, "durable", "ebs-uuid-1") == first_commit && !s3_log_blobs(&root, &dead),
+        "nothing published since the first write nor in an S3 log: writes 2 and 3 are in the \
+         quorum log only"
     );
     // A new node takes the dead writer's zone, so three zones hold replicas.
     let zone = writer.saturating_add(1);
@@ -358,7 +386,7 @@ fn a_killed_writers_acked_ebs_writes_are_replayed_by_its_successor() {
         nodes.iter().flatten().map(quorum_stats).collect::<Vec<_>>()
     );
     assert!(
-        published(&root, "durable", "ebs-uuid-1"),
+        manifest(&root, "durable", "ebs-uuid-1") != first_commit,
         "the replay was published"
     );
     assert!(
@@ -375,7 +403,7 @@ fn a_writer_restarted_in_place_serves_its_previous_processs_acked_writes() {
     let root = dir.path().join("store");
     std::fs::create_dir_all(&root).unwrap();
     seed(&root, "true");
-    seed_ebs(&root, "durable");
+    seed_ebs_unrefreshed(&root, "durable");
     let start_node = |i: usize| {
         let copies = dir.path().join(format!("copies-{i}"));
         node(&format!("n{i}"), &format!("az{i}"), &root, &copies)
@@ -389,6 +417,13 @@ fn a_writer_restarted_in_place_serves_its_previous_processs_acked_writes() {
     );
     let first = nodes[0].as_ref().expect("running");
     assert!(until(60, || bulk(first, "durable", "1").0), "never acked");
+    // A writer publishes a shard once after its first write; writes past
+    // that one stay unpublished (refresh_interval -1).
+    assert!(
+        until(30, || published(&root, "durable", "ebs-uuid-1")),
+        "the first write's publish"
+    );
+    let first_commit = manifest(&root, "durable", "ebs-uuid-1");
     for id in ["2", "3"] {
         let (acked, text) = bulk(first, "durable", id);
         assert!(acked, "{text}");
@@ -402,7 +437,10 @@ fn a_writer_restarted_in_place_serves_its_previous_processs_acked_writes() {
         .expect("a writer landed a window");
     nodes[writer].take().expect("running").crash();
     let id = format!("n{}", writer.saturating_add(1));
-    assert!(!published(&root, "durable", "ebs-uuid-1") && !s3_log_blobs(&root, &id));
+    assert!(
+        manifest(&root, "durable", "ebs-uuid-1") == first_commit && !s3_log_blobs(&root, &id),
+        "writes 2 and 3 are in the quorum log only"
+    );
     // The same node, its replica's journal and its zone, a new process.
     let again = start_node(writer.saturating_add(1));
     assert!(
@@ -412,7 +450,7 @@ fn a_writer_restarted_in_place_serves_its_previous_processs_acked_writes() {
         quorum_stats(&again)
     );
     assert!(
-        published(&root, "durable", "ebs-uuid-1"),
+        manifest(&root, "durable", "ebs-uuid-1") != first_commit,
         "the replay was published"
     );
     // The restarted process wrote the shard itself: it closed its
