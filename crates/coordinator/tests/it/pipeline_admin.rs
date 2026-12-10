@@ -11,7 +11,9 @@ fn refused(body: &str) -> (u16, &'static str, String) {
 fn a_pipeline_of_supported_processors_is_accepted() {
     let configs = [
         ("append", r#"{"field":"a","value":1}"#),
+        ("bytes", r#"{"field":"a"}"#),
         ("convert", r#"{"field":"a","type":"integer"}"#),
+        ("copy", r#"{"source_field":"a","target_field":"b"}"#),
         ("fail", r#"{"message":"m"}"#),
         ("grok", r#"{"field":"a","patterns":["%{WORD:w}"]}"#),
         ("gsub", r#"{"field":"a","pattern":"x","replacement":"y"}"#),
@@ -26,6 +28,7 @@ fn a_pipeline_of_supported_processors_is_accepted() {
         ("split", r#"{"field":"a","separator":","}"#),
         ("trim", r#"{"field":"a"}"#),
         ("uppercase", r#"{"field":"a"}"#),
+        ("sort", r#"{"field":"a"}"#),
         ("urldecode", r#"{"field":"a"}"#),
     ];
     assert_eq!(configs.len(), SUPPORTED.len());

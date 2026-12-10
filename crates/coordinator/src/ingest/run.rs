@@ -73,7 +73,7 @@ pub(super) fn put(doc: &mut Json, field: &str, value: Json) -> Result<(), String
     Ok(())
 }
 
-fn take(doc: &mut Json, field: &str) -> Option<Json> {
+pub(super) fn take(doc: &mut Json, field: &str) -> Option<Json> {
     let (parent, last) = match field.rsplit_once('.') {
         Some((parent, last)) => (find_mut(doc, parent)?, last),
         None => (doc, field),
@@ -120,6 +120,7 @@ fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
             *ignore_missing,
         ),
         Step::More(more) => super::more::run(more, doc),
+        Step::Shape(shape) => super::shape::run(shape, doc),
         Step::Date(date) => super::date::run(date, doc),
         Step::Grok(grok) => super::grok::run(grok, doc),
         Step::Script(script) => super::script::run_script(script, doc),
