@@ -111,6 +111,9 @@ pub fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Error> {
             .collect();
         out.push(row);
     }
+    if plan.reversed {
+        out.reverse();
+    }
     Ok(out)
 }
 

@@ -238,6 +238,7 @@ impl Parser {
                 flatten: Vec::new(),
                 windows: Vec::new(),
                 after: None,
+                reverse_page: false,
                 join: None,
             });
         }
@@ -279,6 +280,7 @@ impl Parser {
             flatten: Vec::new(),
             windows,
             after: None,
+            reverse_page: false,
             join: None,
         };
         if self.eat_word("where") {
