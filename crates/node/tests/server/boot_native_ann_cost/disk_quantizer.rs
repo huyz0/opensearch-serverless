@@ -57,7 +57,13 @@ fn every_disk_hnsw_quantizer_reopens_cold_and_searches_at_the_same_requests() {
     let stage = tier.path().display().to_string();
     let boot = |server: &S3Server| boot_with_staging(server, Some(&stage));
     publish_directly(&boot(&server));
-    let query = json!({"size": 10, "query": {"knn": {"v": {"vector": vector(19), "k": 10}}}});
+    // A wide beam: the graph of each index is built from whichever way the
+    // writer threads split the bulks, so a beam of 10 sometimes misses the
+    // vector itself on a one-bit quantizer; the beam reads no more objects
+    // (docs/specs/native-ann AC-10), so the requests compared are unchanged.
+    let query = json!({"size": 10, "query": {"knn": {"v": {
+        "vector": vector(19), "k": 10, "method_parameters": {"ef_search": 400}
+    }}}});
     let query = query.to_string();
     let mut seen: Vec<(String, Traffic, Traffic)> = Vec::new();
     for quantizer in [None, Some("bbq"), Some("nibble"), Some("int7")] {
