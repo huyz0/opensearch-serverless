@@ -121,13 +121,19 @@ fn link(addresses: &Addresses, who: &str) -> Arc<dyn Peer> {
 
 impl Cluster {
     fn new(tag: &str, settings: Settings) -> Self {
+        Self::with_spares(tag, settings, 0)
+    }
+
+    // Three voters running and `spares` more servers bound, not started.
+    fn with_spares(tag: &str, settings: Settings, spares: usize) -> Self {
+        let total = 3_usize.saturating_add(spares);
         let root =
             std::env::temp_dir().join(format!("oss-state-role-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let addresses: Addresses = Arc::new(Mutex::new(vec![None; 3]));
+        let addresses: Addresses = Arc::new(Mutex::new(vec![None; total]));
         let names: Vec<(NodeId, String)> = (0..3).map(|i| (i as NodeId, node_name(i))).collect();
         let mut members = Vec::new();
-        for i in 0..3 {
+        for i in 0..total {
             let slot = Arc::new(ServiceSlot::default());
             let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
             let mut config =
@@ -143,6 +149,7 @@ impl Cluster {
             let m = Members {
                 group: GROUP,
                 voters: names.clone(),
+                learned: slot.learned(),
             };
             let mut handlers = Handlers::new();
             handlers.insert(
@@ -181,8 +188,18 @@ impl Cluster {
         cluster
     }
 
+    // Starts a server that holds no configuration: it learns it from the
+    // group's leader, and takes the seeds' messages.
+    fn start_joiner(&mut self, i: usize) {
+        self.start_with(i, Vec::new());
+    }
+
     fn start(&mut self, i: usize) {
         let voters: Vec<NodeId> = self.names.iter().map(|(id, _)| *id).collect();
+        self.start_with(i, voters);
+    }
+
+    fn start_with(&mut self, i: usize, voters: Vec<NodeId>) {
         let cfg = Config {
             seed: 100_u64.saturating_add(i as u64),
             // A 16 MiB entry takes a disk a while to sync: the election
@@ -205,6 +222,7 @@ impl Cluster {
             link(&self.addresses, &identity(&node_name(i), &format!("e{i}"))),
             Duration::from_secs(10),
             256,
+            self.members[i].slot.learned(),
         )
         .expect("outbound");
         let service = Service::start(
@@ -235,7 +253,7 @@ impl Cluster {
     }
 
     fn leader(&self) -> Option<usize> {
-        (0..3).find(|i| self.status(*i).is_some_and(|s| s.leader))
+        (0..self.members.len()).find(|i| self.status(*i).is_some_and(|s| s.leader))
     }
 
     fn wait(&self, what: &str, mut done: impl FnMut(&Self) -> bool) {
@@ -266,7 +284,7 @@ impl Cluster {
 
 impl Drop for Cluster {
     fn drop(&mut self) {
-        for i in 0..3 {
+        for i in 0..self.members.len() {
             self.stop(i);
         }
         for m in &self.members {
@@ -377,3 +395,5 @@ fn a_stranger_and_a_wrong_group_are_refused_and_a_dead_group_is_an_error() {
     assert!(store.create("x", b"v").is_err());
     assert!(started.elapsed() < Duration::from_secs(3));
 }
+
+mod members;

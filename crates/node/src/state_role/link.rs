@@ -5,7 +5,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -148,24 +148,46 @@ const SMALL_MESSAGE: usize = 16 << 10;
 struct Lane {
     queue: Mutex<VecDeque<Vec<u8>>>,
     ready: Condvar,
+    closed: AtomicBool,
+}
+
+/// How long a removed replica keeps its sender, to hear its farewell.
+const REMOVED_KEEP: Duration = Duration::from_secs(60);
+
+/// The ids and node names the group's members have had: the transport
+/// accepts a replica message from any of them.
+pub type Learned = Arc<RwLock<Vec<(NodeId, String)>>>;
+
+struct Peers {
+    lanes: HashMap<NodeId, [Arc<Lane>; 2]>,
+    names: HashMap<NodeId, String>,
+    removed_at: HashMap<NodeId, Instant>,
+    joins: Vec<JoinHandle<()>>,
 }
 
 /// A replica's outbound messages: one bounded queue and one thread per
-/// peer, so a slow or dead peer costs only its own messages.
+/// peer, so a slow or dead peer costs only its own messages. The peers
+/// follow the group's configuration.
 pub struct ReplicaOutbound {
     // Per peer, a lane for small messages and one for big ones, so a vote
     // or a heartbeat never waits behind a batch of entries or a snapshot
     // piece (the network may reorder; Raft does not mind).
-    lanes: HashMap<NodeId, [Arc<Lane>; 2]>,
+    peers: RwLock<Peers>,
+    // Taken only to add or close a peer, never on the send path.
+    change: Mutex<()>,
+    group: u64,
+    link: Arc<dyn Peer>,
+    timeout: Duration,
     cap: usize,
+    learned: Learned,
     stop: Arc<AtomicBool>,
-    joins: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl ReplicaOutbound {
     /// Sends `group`'s messages to `peers` (`(voter id, node id)`) through
     /// `link`, each call waiting at most `timeout`, each peer's queue
-    /// holding at most `cap` messages.
+    /// holding at most `cap` messages. Members the group adds later are
+    /// started, and written to `learned` for the receiving side.
     ///
     /// # Errors
     /// A thread could not be spawned.
@@ -175,44 +197,124 @@ impl ReplicaOutbound {
         link: Arc<dyn Peer>,
         timeout: Duration,
         cap: usize,
+        learned: Learned,
     ) -> std::io::Result<Arc<Self>> {
-        let stop = Arc::new(AtomicBool::new(false));
-        let mut lanes = HashMap::new();
-        let mut joins = Vec::new();
+        let out = Arc::new(Self {
+            peers: RwLock::new(Peers {
+                lanes: HashMap::new(),
+                names: HashMap::new(),
+                removed_at: HashMap::new(),
+                joins: Vec::new(),
+            }),
+            change: Mutex::new(()),
+            group,
+            link,
+            timeout,
+            cap,
+            learned,
+            stop: Arc::new(AtomicBool::new(false)),
+        });
         for (id, node) in peers {
-            let pair = [0, 1].map(|_| {
-                Arc::new(Lane {
-                    queue: Mutex::new(VecDeque::new()),
-                    ready: Condvar::new(),
-                })
-            });
-            lanes.insert(id, pair.clone());
-            for (kind, lane) in pair.into_iter().enumerate() {
-                let (link, stop, node) = (Arc::clone(&link), Arc::clone(&stop), node.clone());
-                joins.push(
-                    thread::Builder::new()
-                        .name(format!("state-send-{id}-{kind}"))
-                        .spawn(move || {
-                            send_loop(group, &node, &lane, link.as_ref(), timeout, &stop);
-                        })?,
-                );
+            out.open(id, node)?;
+        }
+        Ok(out)
+    }
+
+    fn open(&self, id: NodeId, node: String) -> std::io::Result<()> {
+        let _held = self.change.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut p = self.peers.write().unwrap_or_else(PoisonError::into_inner);
+        p.removed_at.remove(&id);
+        p.names.insert(id, node.clone());
+        {
+            let mut learned = self.learned.write().unwrap_or_else(PoisonError::into_inner);
+            if !learned.iter().any(|(i, n)| *i == id && *n == node) {
+                // ALLOC: one entry per id the group ever held, at most a few dozen.
+                learned.push((id, node.clone()));
             }
         }
-        Ok(Arc::new(Self {
-            lanes,
-            cap,
-            stop,
-            joins: Mutex::new(joins),
-        }))
+        if p.lanes.contains_key(&id) {
+            return Ok(());
+        }
+        let pair = [0, 1].map(|_| {
+            Arc::new(Lane {
+                queue: Mutex::new(VecDeque::new()),
+                ready: Condvar::new(),
+                closed: AtomicBool::new(false),
+            })
+        });
+        for (kind, lane) in pair.iter().enumerate() {
+            let (link, stop, node, lane) = (
+                Arc::clone(&self.link),
+                Arc::clone(&self.stop),
+                node.clone(),
+                Arc::clone(lane),
+            );
+            let (group, timeout) = (self.group, self.timeout);
+            p.joins.push(
+                thread::Builder::new()
+                    .name(format!("state-send-{id}-{kind}"))
+                    .spawn(move || send_loop(group, &node, &lane, link.as_ref(), timeout, &stop))?,
+            );
+        }
+        p.lanes.insert(id, pair);
+        Ok(())
+    }
+
+    /// Follows a new configuration: senders for its voters and learners,
+    /// those of removed members closed after a while (they still hear the
+    /// farewell).
+    pub fn members(&self, members: &oss_state::members::Members, own: NodeId) {
+        let known = |id: NodeId| {
+            self.peers
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .names
+                .get(&id)
+                .cloned()
+                .or_else(|| members.names.get(&id).cloned())
+        };
+        for id in members.voters.iter().chain(&members.learners) {
+            if *id == own {
+                continue;
+            }
+            if let Some(node) = known(*id) {
+                let _ = self.open(*id, node);
+            }
+        }
+        let _held = self.change.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut p = self.peers.write().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        let mut gone = Vec::new();
+        for id in p.lanes.keys().copied().collect::<Vec<_>>() {
+            if members.contains(id) {
+                continue;
+            }
+            let since = *p.removed_at.entry(id).or_insert(now);
+            if now.saturating_duration_since(since) >= REMOVED_KEEP {
+                gone.push(id);
+            }
+        }
+        for id in gone {
+            if let Some(pair) = p.lanes.remove(&id) {
+                for lane in &pair {
+                    lane.closed.store(true, Ordering::SeqCst);
+                    lane.ready.notify_all();
+                }
+            }
+            p.removed_at.remove(&id);
+        }
     }
 
     /// Stops the threads.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
-        for lane in self.lanes.values().flatten() {
-            lane.ready.notify_all();
-        }
-        let joins = std::mem::take(&mut *self.joins.lock().unwrap_or_else(PoisonError::into_inner));
+        let joins = {
+            let mut p = self.peers.write().unwrap_or_else(PoisonError::into_inner);
+            for lane in p.lanes.values().flatten() {
+                lane.ready.notify_all();
+            }
+            std::mem::take(&mut p.joins)
+        };
         for j in joins {
             let _ = j.join();
         }
@@ -221,10 +323,13 @@ impl ReplicaOutbound {
 
 impl Outbound for ReplicaOutbound {
     fn send(&self, to: NodeId, body: Vec<u8>) {
-        let Some(pair) = self.lanes.get(&to) else {
-            return;
+        let lane = {
+            let p = self.peers.read().unwrap_or_else(PoisonError::into_inner);
+            let Some(pair) = p.lanes.get(&to) else {
+                return;
+            };
+            Arc::clone(&pair[usize::from(body.len() > SMALL_MESSAGE)])
         };
-        let lane = &pair[usize::from(body.len() > SMALL_MESSAGE)];
         let mut q = lane.queue.lock().unwrap_or_else(PoisonError::into_inner);
         // A full queue drops the oldest: the newest message supersedes it.
         if q.len() >= self.cap {
@@ -233,6 +338,10 @@ impl Outbound for ReplicaOutbound {
         q.push_back(body);
         drop(q);
         lane.ready.notify_one();
+    }
+
+    fn members(&self, members: &oss_state::members::Members, own: NodeId) {
+        ReplicaOutbound::members(self, members, own);
     }
 }
 
@@ -244,7 +353,7 @@ fn send_loop(
     timeout: Duration,
     stop: &AtomicBool,
 ) {
-    while !stop.load(Ordering::SeqCst) {
+    while !stop.load(Ordering::SeqCst) && !lane.closed.load(Ordering::SeqCst) {
         let next = {
             let mut q = lane.queue.lock().unwrap_or_else(PoisonError::into_inner);
             if q.is_empty() {

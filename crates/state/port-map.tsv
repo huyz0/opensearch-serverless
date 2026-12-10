@@ -32,3 +32,8 @@ src/host/restore.rs	new		no Java counterpart (the Java shell keeps registers in 
 src/store.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/raft/feed.rs	new		no Java counterpart (the Java shell polls registers in the object store)
 src/raft/feed_tests.rs	new		no Java counterpart (the Java shell polls registers in the object store)
+src/sim/config.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/sim/members.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+tests/members.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/members.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/raft/membership.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

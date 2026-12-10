@@ -23,6 +23,7 @@ fn meta(index: u64) -> Meta {
         index,
         term: 3,
         digest: 99,
+        members: oss_state::members::Members::bootstrap(&[1, 2, 3]),
     }
 }
 

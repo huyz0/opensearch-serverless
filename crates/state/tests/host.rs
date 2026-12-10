@@ -67,6 +67,7 @@ impl Group {
             match o {
                 Out::Send { to, msg } => self.wire.push_back((i as NodeId, to, msg)),
                 Out::Reply { req, reply } => self.replies.push((req, reply)),
+                Out::Members(_) | Out::Removed => {}
             }
         }
     }
@@ -259,16 +260,26 @@ fn a_directory_keeps_its_replica_and_member_list_and_a_batch_syncs_once() {
         disk.sync_count() - before
     );
     drop(h);
-    for (id, voters) in [(1, vec![0]), (0, vec![0, 1, 2])] {
-        let r = Host::open(
-            id,
-            voters,
-            Config::default(),
-            Settings::default(),
-            disk.clone(),
-        );
-        assert!(matches!(r, Err(HostError::Corrupt(_))));
-    }
+    // Another id is refused; another member list is not: the group changes
+    // its members, so the directory's own bootstrap list is the one used.
+    let r = Host::open(
+        1,
+        vec![0],
+        Config::default(),
+        Settings::default(),
+        disk.clone(),
+    );
+    assert!(matches!(r, Err(HostError::Corrupt(_))));
+    let other = Host::open(
+        0,
+        vec![0, 1, 2],
+        Config::default(),
+        Settings::default(),
+        disk.clone(),
+    )
+    .unwrap();
+    assert_eq!(other.raft().members().voters.len(), 1);
+    drop(other);
     Host::open(
         0,
         vec![0],

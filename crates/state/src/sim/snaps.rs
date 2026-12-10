@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use super::cluster::{Event, Node, Sim, SnapBug};
+use super::cluster::{Event, Node, Sim};
+use super::config::SnapBug;
 use crate::command::NodeId;
 use crate::raft::{Config, Input, Msg, Raft, SnapWrite};
 use crate::snapshot::{self, Meta};
@@ -68,7 +69,7 @@ impl Sim {
         let Some(raft) = node.raft.as_mut() else {
             return;
         };
-        let (index, term, digest) = raft.snapshot_point();
+        let (index, term, digest, members) = raft.snapshot_point();
         if node.snapping.is_some() || index < raft.snapshot_index().saturating_add(every) {
             return;
         }
@@ -76,6 +77,7 @@ impl Sim {
             index,
             term,
             digest,
+            members,
         };
         let mut failed = snapshot::write(node.disk.as_ref(), meta, raft.kv(), false).is_err();
         node.snapping = Some(index);
@@ -193,6 +195,7 @@ impl Sim {
                 term: l.meta.term,
                 digest: l.meta.digest,
                 kv: l.kv,
+                members: l.meta.members,
             },
         );
         let Some(node) = self.nodes.get_mut(id as usize) else {

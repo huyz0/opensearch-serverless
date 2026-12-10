@@ -10,6 +10,7 @@ pub mod disk;
 pub mod fsdisk;
 pub mod host;
 pub mod kv;
+pub mod members;
 mod opcodec;
 pub mod raft;
 #[cfg(any(test, feature = "sim"))]

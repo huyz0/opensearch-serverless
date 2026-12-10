@@ -9,14 +9,17 @@
 
 mod checks;
 mod cluster;
+mod config;
 mod disk;
 pub mod lin;
+mod members;
 pub mod rng;
 mod snaps;
 mod store;
 mod workload;
 
-pub use cluster::{Req, Sim, SimConfig, SnapBug};
+pub use cluster::{Req, Sim};
+pub use config::{SimConfig, SnapBug};
 pub use disk::SimDisk;
 pub use store::SimStore;
 pub use workload::Chaos;

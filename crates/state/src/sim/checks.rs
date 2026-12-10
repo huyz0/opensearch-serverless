@@ -58,6 +58,58 @@ impl Sim {
         self.violations.extend(found);
     }
 
+    /// Checks the configurations: a leader has at most one member change
+    /// above its commit, no leader was removed by a committed entry, and
+    /// replicas that both hold the log to a committed index agree on the
+    /// configuration there.
+    pub fn check_members(&mut self) {
+        let mut found = Vec::new();
+        let rafts: Vec<&crate::raft::Raft> =
+            self.nodes.iter().filter_map(|n| n.raft.as_ref()).collect();
+        for r in &rafts {
+            if r.breaches() > 0 {
+                found.push(format!("{} let a membership guard breach through", r.id()));
+            }
+            if *r.members() != r.config_from_log() {
+                found.push(format!(
+                    "{} runs a configuration its log does not make",
+                    r.id()
+                ));
+            }
+            if r.role() == Role::Leader {
+                if r.uncommitted_member_entries() > 1 {
+                    found.push(format!(
+                        "leader {} has two member changes in flight",
+                        r.id()
+                    ));
+                }
+                if r.snapshot_index() <= r.commit_index()
+                    && r.snapshot_members(r.commit_index())
+                        .removed
+                        .contains(&r.id())
+                {
+                    found.push(format!("{} leads after its removal committed", r.id()));
+                }
+            }
+        }
+        for (i, a) in rafts.iter().enumerate() {
+            for b in rafts.iter().skip(i.saturating_add(1)) {
+                let at = a.commit_index().min(b.commit_index());
+                if at >= a.snapshot_index() && at >= b.snapshot_index() && at > 0 {
+                    let (x, y) = (a.snapshot_members(at), b.snapshot_members(at));
+                    if x != y {
+                        found.push(format!(
+                            "{} and {} disagree on the configuration at {at}: {x:?} / {y:?}",
+                            a.id(),
+                            b.id()
+                        ));
+                    }
+                }
+            }
+        }
+        self.violations.extend(found);
+    }
+
     /// Checks the change feeds: each replica's changes rise in index, none
     /// is past what it applied, and every replica holding the change of an
     /// index holds the same one.

@@ -8,7 +8,8 @@ use oss_blob::register::{RegisterRead, SwapOutcome};
 use oss_blob::state::StateStore;
 use oss_blob::store::ListPage;
 
-use super::cluster::{Event, Req, Sim, SimConfig};
+use super::cluster::{Event, Req, Sim};
+use super::config::SimConfig;
 use crate::command::{Op, Query, Reply};
 
 const WAIT_TICKS: u64 = 400;

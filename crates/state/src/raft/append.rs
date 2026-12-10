@@ -2,7 +2,7 @@
 //! committing and applying.
 
 use super::{Raft, Role, inc};
-use crate::command::NodeId;
+use crate::command::{NodeId, Op};
 use crate::raft::types::{Bug, Entry, Msg};
 
 impl Raft {
@@ -55,6 +55,7 @@ impl Raft {
         let matching = prev_index.saturating_add(u64::try_from(entries.len()).unwrap_or(0));
         let mut fresh = Vec::new();
         let mut truncate_from = None;
+        let mut added = Vec::new();
         for entry in entries {
             if entry.index <= self.snap_index {
                 continue;
@@ -74,10 +75,15 @@ impl Raft {
                 )
                 .unwrap_or(0);
                 self.log.truncate(keep);
+                self.cut_member_entries(entry.index);
+            }
+            if matches!(entry.op, Op::Member(_)) {
+                added.push(entry.index);
             }
             self.log.push(entry.clone());
             fresh.push(entry);
         }
+        self.note_member_entries(added);
         if truncate_from.is_some() || !fresh.is_empty() {
             self.persist(false, truncate_from, fresh);
         }
@@ -107,6 +113,16 @@ impl Raft {
             self.matched.insert(from, matched);
             self.next.insert(from, next.max(inc(matched)));
             self.maybe_commit();
+            // A removed replica that has the removal and the commit that
+            // covers it has been told: one last append, then it is left.
+            if let Some((at, _)) = self.farewell.get(&from).copied()
+                && matched >= at
+                && self.commit >= at
+            {
+                self.send_append(from);
+                self.farewell.remove(&from);
+                return;
+            }
             if self
                 .next
                 .get(&from)
@@ -171,13 +187,25 @@ impl Raft {
         if self.role != Role::Leader {
             return;
         }
-        let mut matches: Vec<u64> = self.matched.values().copied().collect();
-        matches.push(self.stable);
+        let mut matches: Vec<u64> = self
+            .counted()
+            .iter()
+            .map(|v| {
+                if *v == self.id {
+                    self.stable
+                } else {
+                    self.matched.get(v).copied().unwrap_or(0)
+                }
+            })
+            .collect();
         matches.sort_unstable_by(|a, b| b.cmp(a));
         let Some(&q) = matches.get(self.quorum().saturating_sub(1)) else {
             return;
         };
         if q > self.commit && self.term_at(q) == Some(self.term) {
+            if self.voters_only_quorum_point() < q {
+                self.breaches = self.breaches.saturating_add(1);
+            }
             self.commit_to(q);
             self.broadcast_append();
         }
@@ -198,6 +226,7 @@ impl Raft {
                 .wrapping_mul(0x0100_0000_01b3)
                 ^ entry.index;
             let reply = self.kv.apply(&entry.op);
+            let removal = matches!(entry.op, Op::Member(_)).then(|| entry.op.clone());
             self.feed.note(
                 entry.index,
                 &entry.op,
@@ -207,6 +236,12 @@ impl Raft {
             if let Some((req, bytes)) = self.waiting.remove(&entry.index) {
                 self.uncommitted = self.uncommitted.saturating_sub(bytes);
                 self.respond(req, reply);
+            }
+            if let Some(op) = removal {
+                self.retire_if_removed(&op);
+                if self.retired {
+                    return;
+                }
             }
         }
         if self.role == Role::Leader {

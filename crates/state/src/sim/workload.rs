@@ -16,6 +16,9 @@ pub struct Chaos {
     pub crash: u64,
     /// Ticks a crashed replica stays down, from and to.
     pub down: (u64, u64),
+    /// Chance in a thousand each tick that the leader is asked for the
+    /// next member change.
+    pub member: u64,
     /// Chance in a thousand each tick that the partitions change.
     pub partition: u64,
 }
@@ -62,6 +65,9 @@ impl Sim {
     }
 
     fn chaos(&mut self, chaos: &Chaos) {
+        if self.rng.chance(chaos.member) {
+            self.member_step();
+        }
         if self.rng.chance(chaos.crash) {
             let id = self.random_node();
             let id = match self.leader() {

@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use crate::disk::{Disk, DiskFile};
 use crate::kv::Kv;
+use crate::members::Members;
 
-const MAGIC: &[u8; 4] = b"OSS1";
+const MAGIC: &[u8; 4] = b"OSS2";
 const KIND_HEADER: u8 = 10;
 const KIND_BATCH: u8 = 11;
 const KIND_TRAILER: u8 = 12;
@@ -21,7 +22,7 @@ const MAX_FRAME: usize = (16 << 20) + (1 << 20);
 pub const BATCH_BYTES: usize = 1 << 20;
 
 /// What a snapshot file records about itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Meta {
     /// The last log index it covers.
     pub index: u64,
@@ -29,6 +30,8 @@ pub struct Meta {
     pub term: u64,
     /// The digest of everything applied up to it.
     pub digest: u64,
+    /// The group's configuration as of that index.
+    pub members: Members,
 }
 
 /// A snapshot read back.
@@ -72,6 +75,13 @@ pub fn write(disk: &dyn Disk, meta: Meta, kv: &Kv, sync: bool) -> io::Result<()>
     for v in [meta.index, meta.term, meta.digest] {
         head.extend_from_slice(&v.to_le_bytes());
     }
+    let members = meta.members.encode();
+    head.extend_from_slice(
+        &u32::try_from(members.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
+    head.extend_from_slice(&members);
     frame(KIND_HEADER, &head, &mut buf);
     let (mut count, mut batch, mut batch_len) = (0u64, Vec::new(), 0usize);
     for (key, generation, value) in kv.iter() {
@@ -164,10 +174,13 @@ fn parse(file: &dyn DiskFile, max_bytes: usize, check_trailer: bool) -> Option<L
     if kind != KIND_HEADER || c.take(4)? != MAGIC {
         return None;
     }
+    let (index, term, digest) = (c.u64()?, c.u64()?, c.u64()?);
+    let members_len = c.u32()?;
     let meta = Meta {
-        index: c.u64()?,
-        term: c.u64()?,
-        digest: c.u64()?,
+        index,
+        term,
+        digest,
+        members: Members::decode(c.take(members_len)?)?,
     };
     let mut kv = Kv::new(max_bytes);
     let mut count = 0u64;

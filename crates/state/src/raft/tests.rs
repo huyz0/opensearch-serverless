@@ -458,6 +458,7 @@ fn a_follower_acks_where_it_wants_the_next_piece_and_a_snapshot_it_has_passed_is
             term: 1,
             digest: 5,
             kv: Kv::new(1 << 20),
+            members: crate::members::Members::bootstrap(&[0, 1, 2]),
         },
     );
     assert_eq!(r.snapshot_index(), 9);

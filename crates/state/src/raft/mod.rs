@@ -17,6 +17,7 @@
 mod append;
 mod election;
 mod feed;
+mod membership;
 mod reads;
 mod snapshot;
 mod types;
@@ -27,6 +28,7 @@ pub use types::{Action, Bug, Config, Entry, HardState, Input, Msg, Persist, Role
 
 use crate::command::{NodeId, Op, Query, Reply};
 use crate::kv::Kv;
+use crate::members::Members;
 
 /// A read waiting for the leader to prove it still leads.
 #[derive(Debug)]
@@ -41,7 +43,15 @@ struct Read {
 #[derive(Debug)]
 pub struct Raft {
     id: NodeId,
-    voters: Vec<NodeId>,
+    // The configuration in effect, the one at `snap_index` it is built on,
+    // the indices of the member entries held, and removed replicas still
+    // being told: (removal index, ticks left).
+    members: Members,
+    base: Members,
+    cfg_at: Vec<u64>,
+    breaches: u32,
+    farewell: BTreeMap<NodeId, (u64, u32)>,
+    retired: bool,
     cfg: Config,
     term: u64,
     vote: Option<NodeId>,
@@ -108,10 +118,21 @@ impl Raft {
     ) -> Self {
         voters.sort_unstable();
         voters.dedup();
+        let base = Members::bootstrap(&voters);
+        let cfg_at: Vec<u64> = log
+            .iter()
+            .filter(|e| matches!(e.op, Op::Member(_)))
+            .map(|e| e.index)
+            .collect();
         let stable = u64::try_from(log.len()).unwrap_or(u64::MAX);
         let mut raft = Self {
             id,
-            voters,
+            members: base.clone(),
+            base,
+            cfg_at,
+            breaches: 0,
+            farewell: BTreeMap::new(),
+            retired: false,
             kv: Kv::new(cfg.max_bytes),
             feed: feed::Feed::default(),
             rng: cfg.seed ^ id.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x2545_f491_4f6c_dd1d,
@@ -153,11 +174,16 @@ impl Raft {
             out: Vec::new(),
         };
         raft.reset_timer();
+        raft.recompute_members();
+        raft.out.clear();
         raft
     }
 
     /// Performs one input and returns what the host must do.
     pub fn step(&mut self, input: Input) -> Vec<Action> {
+        if self.retired {
+            return Vec::new();
+        }
         match input {
             Input::Tick => self.tick(),
             Input::Recv { from, msg } => self.recv(from, msg),
@@ -175,7 +201,8 @@ impl Raft {
                 term,
                 digest,
                 kv,
-            } => self.installed(index, term, digest, kv),
+                members,
+            } => self.installed(index, term, digest, kv, members),
         }
         std::mem::take(&mut self.out)
     }
@@ -244,15 +271,7 @@ impl Raft {
     }
 
     fn quorum(&self) -> usize {
-        (self.voters.len() / 2).saturating_add(1)
-    }
-
-    fn peers(&self) -> Vec<NodeId> {
-        self.voters
-            .iter()
-            .copied()
-            .filter(|v| *v != self.id)
-            .collect()
+        (self.members.voters.len() / 2).saturating_add(1)
     }
 
     fn term_at(&self, index: u64) -> Option<u64> {
@@ -411,8 +430,12 @@ impl Raft {
             index,
             op,
         };
+        let member = matches!(entry.op, Op::Member(_));
         self.log.push(entry.clone());
         self.persist(false, None, vec![entry]);
+        if member {
+            self.note_member_entries([index]);
+        }
         index
     }
 }

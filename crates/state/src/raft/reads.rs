@@ -16,6 +16,11 @@ impl Raft {
             self.respond(req, Reply::Refused(why));
             return;
         }
+        if let Op::Member(member) = &op
+            && self.propose_member(req, op.clone(), &member.clone())
+        {
+            return;
+        }
         let bytes = op.bytes();
         if self.uncommitted.saturating_add(bytes) > self.cfg.max_uncommitted_bytes {
             self.respond(req, Reply::Busy);
@@ -77,8 +82,13 @@ impl Raft {
         let quorum = self.quorum();
         let reads = std::mem::take(&mut self.reads);
         for read in reads {
-            let acks = self.acked.values().filter(|c| **c >= read.ctx).count();
-            let sure = acks.saturating_add(1) >= quorum || self.cfg.bug(Bug::ReadWithoutQuorum);
+            let counted = self.counted();
+            let acks = counted
+                .iter()
+                .filter(|v| **v != self.id && self.acked.get(v).is_some_and(|c| *c >= read.ctx))
+                .count()
+                .saturating_add(usize::from(counted.contains(&self.id)));
+            let sure = acks >= quorum || self.cfg.bug(Bug::ReadWithoutQuorum);
             if sure && self.applied >= read.index {
                 let reply = self.answer(&read.query);
                 self.respond(read.req, reply);

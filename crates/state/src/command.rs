@@ -41,6 +41,9 @@ pub enum Op {
         /// The generation the caller read.
         expected: u64,
     },
+    /// A change of the group's members (ADR 0905). It takes effect when
+    /// appended, not applied; applying it changes no register.
+    Member(crate::members::MemberOp),
 }
 
 impl Op {
@@ -53,6 +56,11 @@ impl Op {
                 key.len().saturating_add(value.len())
             }
             Self::Delete { key, .. } => key.len(),
+            Self::Member(crate::members::MemberOp::AddLearner { node, .. }) => node.len(),
+            Self::Member(crate::members::MemberOp::Bootstrap { voters }) => {
+                voters.len().saturating_mul(8)
+            }
+            Self::Member(_) => 0,
         };
         body.saturating_add(24)
     }
@@ -169,6 +177,18 @@ impl Op {
             } => mix(mix(mix(h, b"s"), key.as_bytes()), value) ^ rand ^ expected.rotate_left(7),
             Self::Delete { key, expected } => {
                 mix(mix(h, b"d"), key.as_bytes()) ^ expected.rotate_left(11)
+            }
+            Self::Member(crate::members::MemberOp::AddLearner { id, node }) => {
+                mix(mix(h, b"ma"), node.as_bytes()) ^ id.rotate_left(13)
+            }
+            Self::Member(crate::members::MemberOp::Bootstrap { voters }) => voters
+                .iter()
+                .fold(mix(h, b"mb"), |h, v| (h ^ v).wrapping_mul(0x0100_0000_01b3)),
+            Self::Member(crate::members::MemberOp::Promote { id }) => {
+                mix(h, b"mp") ^ id.rotate_left(13)
+            }
+            Self::Member(crate::members::MemberOp::Remove { id }) => {
+                mix(h, b"mr") ^ id.rotate_left(13)
             }
         }
     }

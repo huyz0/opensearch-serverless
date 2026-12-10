@@ -105,7 +105,7 @@ impl Kv {
     /// before it is proposed.
     pub fn check(op: &Op) -> Result<(), &'static str> {
         let (key, value) = match op {
-            Op::Noop => return Ok(()),
+            Op::Noop | Op::Member(_) => return Ok(()),
             Op::Create { key, value, .. } | Op::Swap { key, value, .. } => (key, Some(value)),
             Op::Delete { key, .. } => (key, None),
         };
@@ -124,7 +124,8 @@ impl Kv {
             return Reply::Refused(why);
         }
         match op {
-            Op::Noop => Reply::Done,
+            // A member change is the core's: it took effect when appended.
+            Op::Noop | Op::Member(_) => Reply::Done,
             Op::Create { key, value, rand } => {
                 if let Some((held, _)) = self.registers.get(key) {
                     return Reply::Swap(SwapOutcome::Conflict(Some(*held)));

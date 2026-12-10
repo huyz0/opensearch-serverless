@@ -7,6 +7,7 @@ use oss_state::{Bug, Op};
 fn chaos() -> Chaos {
     Chaos {
         crash: 6,
+        member: 0,
         down: (5, 60),
         partition: 15,
     }

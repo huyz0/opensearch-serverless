@@ -59,3 +59,7 @@ required-features = ["sim"]
 
 [lints]
 workspace = true
+
+[[test]]
+name = "members"
+required-features = ["sim"]

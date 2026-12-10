@@ -46,6 +46,7 @@ pub(super) fn register(
     let members = Members {
         group: GROUP,
         voters: state.voters.clone(),
+        learned: slot.learned(),
     };
     let cluster = |e: crate::handlers::Duplicate| BootError::Cluster(e.to_string());
     registry
@@ -150,8 +151,15 @@ pub(super) fn wire(
                 })
         }),
     ));
-    let out = ReplicaOutbound::start(GROUP, peers, link, WIRE_TIMEOUT, PEER_LANE_CAP)
-        .map_err(|e| fail("the state senders", &e))?;
+    let out = ReplicaOutbound::start(
+        GROUP,
+        peers,
+        link,
+        WIRE_TIMEOUT,
+        PEER_LANE_CAP,
+        slot.learned(),
+    )
+    .map_err(|e| fail("the state senders", &e))?;
     let service = Arc::new(
         Service::start(host, Arc::clone(&out) as _, state.resolved.service.clone())
             .map_err(|e| fail("the state driver", &e))?,

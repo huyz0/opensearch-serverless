@@ -2,6 +2,7 @@
 //! by the log and the wire.
 
 use crate::command::Op;
+use crate::members::MemberOp;
 
 pub(crate) fn put_str(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_le_bytes());
@@ -33,6 +34,30 @@ pub(crate) fn put_op(out: &mut Vec<u8>, op: &Op) {
             out.push(3);
             put_str(out, key.as_bytes());
             out.extend_from_slice(&expected.to_le_bytes());
+        }
+        Op::Member(MemberOp::AddLearner { id, node }) => {
+            out.push(4);
+            out.extend_from_slice(&id.to_le_bytes());
+            put_str(out, node.as_bytes());
+        }
+        Op::Member(MemberOp::Promote { id }) => {
+            out.push(5);
+            out.extend_from_slice(&id.to_le_bytes());
+        }
+        Op::Member(MemberOp::Remove { id }) => {
+            out.push(6);
+            out.extend_from_slice(&id.to_le_bytes());
+        }
+        Op::Member(MemberOp::Bootstrap { voters }) => {
+            out.push(7);
+            out.extend_from_slice(
+                &u32::try_from(voters.len())
+                    .unwrap_or(u32::MAX)
+                    .to_le_bytes(),
+            );
+            for v in voters {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
         }
     }
 }
@@ -76,6 +101,23 @@ pub(crate) fn get_op(c: &mut Cursor<'_>) -> Option<Op> {
             key: String::from_utf8(c.bytes()?.to_vec()).ok()?,
             expected: c.u64()?,
         },
+        4 => Op::Member(MemberOp::AddLearner {
+            id: c.u64()?,
+            node: String::from_utf8(c.bytes()?.to_vec()).ok()?,
+        }),
+        5 => Op::Member(MemberOp::Promote { id: c.u64()? }),
+        6 => Op::Member(MemberOp::Remove { id: c.u64()? }),
+        7 => {
+            let n = usize::try_from(u32::from_le_bytes(c.take(4)?.try_into().ok()?)).ok()?;
+            if n > c.0.len() / 8 {
+                return None;
+            }
+            let mut voters = Vec::with_capacity(n.min(16));
+            for _ in 0..n {
+                voters.push(c.u64()?);
+            }
+            Op::Member(MemberOp::Bootstrap { voters })
+        }
         _ => return None,
     })
 }

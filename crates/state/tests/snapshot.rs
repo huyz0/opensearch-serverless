@@ -6,6 +6,7 @@ use oss_state::sim::{Chaos, Sim, SimConfig, SnapBug};
 fn chaos() -> Chaos {
     Chaos {
         crash: 6,
+        member: 0,
         down: (5, 80),
         partition: 15,
     }

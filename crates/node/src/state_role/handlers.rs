@@ -23,8 +23,12 @@ use super::service::Service;
 pub struct Members {
     /// The group.
     pub group: u64,
-    /// `(voter id, node id)`.
+    /// `(voter id, node id)` at boot.
     pub voters: Vec<(NodeId, String)>,
+    /// Members the group added since, written by the sender as it learns
+    /// them; a replica removed later is still accepted (the group ignores
+    /// it, and its farewell must arrive).
+    pub learned: super::link::Learned,
 }
 
 impl Members {
@@ -33,7 +37,13 @@ impl Members {
     pub fn voter_of(&self, request: &Request<'_>) -> Option<NodeId> {
         let header = request.variable.header(MAC_HEADER)?;
         let node = sender_of(header)?.split('/').next()?;
-        self.voters
+        let found = self.voters.iter().find(|(_, n)| n == node);
+        if let Some((id, _)) = found {
+            return Some(*id);
+        }
+        self.learned
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .find(|(_, n)| n == node)
             .map(|(id, _)| *id)
@@ -43,17 +53,26 @@ impl Members {
 /// The service a node runs, or nothing while it starts, restarts after a
 /// disk failure, or is off.
 #[derive(Default)]
-pub struct ServiceSlot(RwLock<Option<Arc<Service>>>);
+pub struct ServiceSlot {
+    service: RwLock<Option<Arc<Service>>>,
+    learned: super::link::Learned,
+}
 
 impl ServiceSlot {
+    /// The members the group added since boot, shared with the sender.
+    #[must_use]
+    pub fn learned(&self) -> super::link::Learned {
+        Arc::clone(&self.learned)
+    }
+
     /// Sets the running service.
     pub fn set(&self, service: Arc<Service>) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(service);
+        *self.service.write().unwrap_or_else(PoisonError::into_inner) = Some(service);
     }
 
     /// Takes the service away.
     pub fn clear(&self) -> Option<Arc<Service>> {
-        self.0
+        self.service
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
@@ -61,11 +80,11 @@ impl ServiceSlot {
 
     /// The running service, if a live one is set.
     pub fn get(&self) -> Option<Arc<Service>> {
-        self.0
+        self.service
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .filter(|s| !s.failed())
+            .filter(|s| !s.failed() && !s.removed())
     }
 }
 

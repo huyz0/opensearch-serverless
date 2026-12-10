@@ -101,5 +101,11 @@ pub fn restore(
             .and_then(|()| wal.sync())
             .map_err(|e| RestoreError::Io(io::Error::other(format!("{e:?}"))))?;
     }
-    Ok(Raft::new(id, voters, cfg, hard, log).restore(idx, l.meta.term, l.meta.digest, l.kv))
+    Ok(Raft::new(id, voters, cfg, hard, log).restore(
+        idx,
+        l.meta.term,
+        l.meta.digest,
+        l.kv,
+        l.meta.members,
+    ))
 }

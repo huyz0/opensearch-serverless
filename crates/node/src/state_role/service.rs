@@ -18,6 +18,10 @@ use oss_state::{Input, Msg, NodeId, Reply};
 pub trait Outbound: Send + Sync {
     /// Sends `body` (the wire form of one message) to voter `to`.
     fn send(&self, to: NodeId, body: Vec<u8>);
+
+    /// The group's configuration changed (`own` is this replica's id): a
+    /// sender for each new peer.
+    fn members(&self, _members: &oss_state::members::Members, _own: NodeId) {}
 }
 
 /// How a service runs.
@@ -85,6 +89,7 @@ struct Shared {
     wake: Condvar,
     stop: AtomicBool,
     failed: AtomicBool,
+    removed: AtomicBool,
     settings: ServiceSettings,
 }
 
@@ -109,6 +114,7 @@ impl Service {
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
             failed: AtomicBool::new(false),
+            removed: AtomicBool::new(false),
             status: Default::default(),
             settings,
         });
@@ -126,7 +132,7 @@ impl Service {
     /// the service is finished (the message is dropped, as the network
     /// may).
     pub fn recv(&self, from: NodeId, msg: Msg) -> bool {
-        if self.failed() {
+        if self.failed() || self.removed() {
             return false;
         }
         let mut q = self
@@ -148,7 +154,7 @@ impl Service {
     /// so the caller tries another member. A write that is not answered in
     /// time is `Ambiguous`, a query `Busy`.
     pub fn call(&self, request: Request, wait: Duration) -> Reply {
-        if self.failed() {
+        if self.failed() || self.removed() {
             return Reply::NotLeader(None);
         }
         let write = matches!(request, Request::Op(_));
@@ -209,6 +215,12 @@ impl Service {
         self.shared.failed.load(Ordering::SeqCst)
     }
 
+    /// Whether this replica applied its own removal from the group and
+    /// stopped; its directory is marked and is not opened again.
+    pub fn removed(&self) -> bool {
+        self.shared.removed.load(Ordering::SeqCst)
+    }
+
     /// Stops the driver and waits for it.
     pub fn stop(&self) {
         self.shared.stop.store(true, Ordering::SeqCst);
@@ -237,6 +249,8 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
         .unwrap_or_else(Instant::now);
     let mut pending: HashMap<u64, (Arc<Slot>, Instant, bool)> = HashMap::new();
     let mut next_req = 1u64;
+    let own = host.raft().id();
+    out.members(host.raft().members(), own);
     while !shared.stop.load(Ordering::SeqCst) {
         let (peers, calls) = {
             let mut q = shared.queues.lock().unwrap_or_else(PoisonError::into_inner);
@@ -280,6 +294,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
             });
         }
         if !inputs.is_empty() {
+            let mut removed = false;
             match host.batch(inputs) {
                 Ok(outs) => {
                     for o in outs {
@@ -289,6 +304,11 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                                 let mut body = Vec::new();
                                 encode_msg(&msg, &mut body);
                                 out.send(to, body);
+                            }
+                            Out::Members(m) => out.members(&m, own),
+                            Out::Removed => {
+                                shared.removed.store(true, Ordering::SeqCst);
+                                removed = true;
                             }
                             Out::Reply { req, reply } => {
                                 if let Some((slot, _, _)) = pending.remove(&req) {
@@ -302,6 +322,10 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                     shared.failed.store(true, Ordering::SeqCst);
                     break;
                 }
+            }
+            if removed {
+                // This replica applied its own removal: it stops.
+                break;
             }
         }
         let raft = host.raft();

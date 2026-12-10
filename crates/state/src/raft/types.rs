@@ -31,6 +31,16 @@ pub enum Bug {
     UngatedReplies,
     /// A granted vote is never written to disk.
     ForgetVote,
+    /// A learner's acknowledgement counts toward a commit.
+    LearnersCount,
+    /// A second member change may start before the first committed.
+    TwoInFlight,
+    /// A member change may start before the leader committed in its term.
+    NoTermGuard,
+    /// A log cut does not take back the configuration of the entries it cut.
+    NoRevert,
+    /// A learner is promoted before it caught up.
+    PromoteEarly,
 }
 
 /// Timers, bounds and the seed of one replica.
@@ -268,6 +278,8 @@ pub enum Input {
         digest: u64,
         /// The registers.
         kv: Kv,
+        /// The configuration as of `index`.
+        members: crate::members::Members,
     },
 }
 
@@ -330,6 +342,11 @@ pub enum Action {
         /// Where to read.
         offset: u64,
     },
+    /// The configuration in effect changed: peers to start or stop.
+    Members(crate::members::Members),
+    /// This replica applied its own removal: it has stopped, and the host
+    /// should stop it and keep its directory.
+    Removed,
     /// Answer a client request.
     Respond {
         /// The request's id.

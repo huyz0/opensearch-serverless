@@ -31,6 +31,11 @@ pub enum Out {
         /// The message.
         msg: Msg,
     },
+    /// The group's configuration changed: its peers to start or stop.
+    Members(crate::members::Members),
+    /// This replica applied its own removal and has stopped; its directory
+    /// is marked and is not opened again.
+    Removed,
     /// Answer a client request.
     Reply {
         /// The request's id.
@@ -118,7 +123,7 @@ impl Host {
         settings: Settings,
         disk: Arc<dyn Disk>,
     ) -> Result<Self, HostError> {
-        check_identity(disk.as_ref(), id, &voters)?;
+        let voters = check_identity(disk.as_ref(), id, &voters)?;
         let mut settings = settings;
         settings.snapshot_chunk = settings.snapshot_chunk.clamp(1, crate::wire::MAX_WIRE / 2);
         let (mut wal, recovered) = Wal::open_with(disk.clone(), settings.segment_bytes)?;
@@ -184,6 +189,14 @@ impl Host {
                     match action {
                         Action::Send { to, msg } => out.push(Out::Send { to, msg }),
                         Action::Respond { req, reply } => out.push(Out::Reply { req, reply }),
+                        Action::Members(m) => out.push(Out::Members(m)),
+                        Action::Removed => {
+                            let file = self.disk.open(RETIRED, true)?;
+                            file.append(b"removed\n")?;
+                            file.sync()?;
+                            self.disk.sync_dir()?;
+                            out.push(Out::Removed);
+                        }
                         Action::ReadSnapshot {
                             to,
                             term,
@@ -246,12 +259,13 @@ impl Host {
             term: l.meta.term,
             digest: l.meta.digest,
             kv: l.kv,
+            members: l.meta.members,
         })
     }
 
     fn maybe_snapshot(&mut self) -> Result<(), HostError> {
         let every = self.settings.snapshot_every;
-        let (index, term, digest) = self.raft.snapshot_point();
+        let (index, term, digest, members) = self.raft.snapshot_point();
         // After an install the file for its index is already on disk.
         let covered = self.raft.snapshot_index();
         if covered > self.cut_at {
@@ -266,6 +280,7 @@ impl Host {
             index,
             term,
             digest,
+            members,
         };
         snapshot::write(self.disk.as_ref(), meta, self.raft.kv(), true)?;
         self.raft.compact(index);
@@ -284,7 +299,21 @@ const IDENTITY: &str = "identity";
 // identity, so an identity with no log is a directory that lost its log.
 // A fully wiped directory cannot be told from a first start here; the
 // node's marker outside the directory does that (ADR 0904 T6).
-fn check_identity(disk: &dyn Disk, id: NodeId, voters: &[NodeId]) -> Result<(), HostError> {
+//
+// The member list in the file is the bootstrap list: the group changes its
+// members later (ADR 0905), so a later start takes the list from the file,
+// and the caller's is used only for a new directory. Returns the list to
+// bootstrap from.
+fn check_identity(
+    disk: &dyn Disk,
+    id: NodeId,
+    voters: &[NodeId],
+) -> Result<Vec<NodeId>, HostError> {
+    if disk.names()?.iter().any(|n| n == RETIRED) {
+        return Err(HostError::Corrupt(
+            "this replica was removed from its group".into(),
+        ));
+    }
     let want = identity_text(id, voters);
     let names = disk.names()?;
     let has = |p: &str| names.iter().any(|n| n.starts_with(p));
@@ -303,15 +332,15 @@ fn check_identity(disk: &dyn Disk, id: NodeId, voters: &[NodeId]) -> Result<(), 
                 "a log with no identity file: not this replica's directory".into(),
             ))
         } else {
-            Ok(())
+            Ok(voters.to_vec())
         };
     }
     let file = disk.open(IDENTITY, false)?;
     let mut buf = vec![0; usize::try_from(file.len()?).unwrap_or(0).min(4_096)];
     file.read_at(0, &mut buf)?;
-    if buf == want.as_bytes() {
+    if let Some(held_voters) = parse_identity(&buf, id) {
         return if has("wal-") || has("snap-") {
-            Ok(())
+            Ok(held_voters)
         } else {
             Err(HostError::Corrupt(
                 "an identity file with no log: the directory lost its log".into(),
@@ -320,11 +349,29 @@ fn check_identity(disk: &dyn Disk, id: NodeId, voters: &[NodeId]) -> Result<(), 
     }
     if !data && want.as_bytes().starts_with(&buf) {
         // A first start that did not finish writing it.
-        return Ok(());
+        return Ok(voters.to_vec());
     }
     Err(HostError::Corrupt(format!(
         "this directory belongs to another replica or member list (wanted {want:?})"
     )))
+}
+
+const RETIRED: &str = "retired";
+
+// The bootstrap list of a complete identity file for replica `id`.
+fn parse_identity(buf: &[u8], id: NodeId) -> Option<Vec<NodeId>> {
+    let text = std::str::from_utf8(buf).ok()?.strip_suffix('\n')?;
+    let rest = text.strip_prefix("oss-state-identity 1 id=")?;
+    let (file_id, list) = rest.split_once(" voters=[")?;
+    if file_id.parse::<NodeId>().ok()? != id {
+        return None;
+    }
+    let list = list.strip_suffix(']')?;
+    list.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse::<NodeId>().ok())
+        .collect()
 }
 
 fn identity_text(id: NodeId, voters: &[NodeId]) -> String {

@@ -5,6 +5,7 @@
 use super::{Raft, Role, inc};
 use crate::command::NodeId;
 use crate::kv::Kv;
+use crate::members::Members;
 use crate::raft::types::{Action, Msg, SnapWrite};
 
 /// Heartbeats without an answer before a piece is sent again.
@@ -12,10 +13,17 @@ const SNAP_RESEND: u32 = 5;
 
 impl Raft {
     /// The point a snapshot would cover now: the applied index, the term
-    /// of that entry and the digest of everything applied.
-    pub fn snapshot_point(&self) -> (u64, u64, u64) {
+    /// of that entry, the digest of everything applied and the
+    /// configuration as of that index (never an uncommitted change above
+    /// it).
+    pub fn snapshot_point(&self) -> (u64, u64, u64, Members) {
         let term = self.term_at(self.applied).unwrap_or(self.snap_term);
-        (self.applied, term, self.digest)
+        (
+            self.applied,
+            term,
+            self.digest,
+            self.members_at(self.applied),
+        )
     }
 
     /// Drops the log up to `index` after the host made a snapshot of the
@@ -27,6 +35,9 @@ impl Raft {
         let Some(term) = self.term_at(index) else {
             return;
         };
+        // The base takes the member entries the log is about to lose.
+        self.base = self.members_at(index);
+        self.cfg_at.retain(|i| *i > index);
         let drop = usize::try_from(index.saturating_sub(self.snap_index)).unwrap_or(usize::MAX);
         self.log.drain(..drop.min(self.log.len()));
         self.snap_index = index;
@@ -37,7 +48,9 @@ impl Raft {
     /// Starts from a snapshot the host loaded: the registers at `index`.
     /// The log given to `new` must start at `index + 1`.
     #[must_use]
-    pub fn restore(mut self, index: u64, term: u64, digest: u64, kv: Kv) -> Self {
+    pub fn restore(mut self, index: u64, term: u64, digest: u64, kv: Kv, members: Members) -> Self {
+        self.base = members;
+        self.cfg_at.retain(|i| *i > index);
         self.snap_index = index;
         self.snap_term = term;
         self.commit = index;
@@ -46,6 +59,8 @@ impl Raft {
         self.kv = kv;
         self.feed = super::feed::Feed::starting_at(index);
         self.stable = self.last_index();
+        self.recompute_members();
+        self.out.clear();
         self
     }
 
@@ -185,7 +200,14 @@ impl Raft {
     }
 
     /// The host loaded the snapshot whose last piece was written.
-    pub(super) fn installed(&mut self, index: u64, term: u64, digest: u64, kv: Kv) {
+    pub(super) fn installed(
+        &mut self,
+        index: u64,
+        term: u64,
+        digest: u64,
+        kv: Kv,
+        members: Members,
+    ) {
         self.installing = None;
         let leader = self.leader;
         if index > self.applied {
@@ -203,12 +225,20 @@ impl Raft {
             }
             self.snap_index = index;
             self.snap_term = term;
+            self.base = members;
+            if keep {
+                self.cfg_at.retain(|i| *i > index);
+            } else {
+                self.cfg_at.clear();
+            }
+            self.recompute_members();
             self.kv = kv;
             self.feed = super::feed::Feed::starting_at(index);
             self.digest = digest;
             self.applied = index;
             self.commit = self.commit.max(index);
             self.commit_to(self.commit);
+            self.retire_if_removed_in_config();
         }
         if let Some(to) = leader {
             let t = self.term;

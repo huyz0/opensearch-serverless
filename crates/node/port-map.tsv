@@ -989,3 +989,4 @@ src/state_role/settings.rs	new		serverless.state.* settings
 src/state_role/tests.rs	new		3-node test over the real transport
 src/boot/config/local_copy/state_role.rs	new		the state role node configuration
 src/boot/copy_confirm/state_role.rs	new		the state role actions, lanes and driver at boot
+src/state_role/tests/members.rs	new		membership change over the real transport

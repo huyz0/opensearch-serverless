@@ -86,6 +86,7 @@ fn a_log_and_a_snapshot_survive_a_reopen_and_compaction() {
             index: 15,
             term: 1,
             digest: 4,
+            members: oss_state::members::Members::bootstrap(&[1]),
         },
         &kv,
         true,
