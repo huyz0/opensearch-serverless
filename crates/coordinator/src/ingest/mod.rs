@@ -50,6 +50,7 @@ pub const PROCESSORS: &[&str] = &[
     "date",
     "fail",
     "grok",
+    "gsub",
     "ip2geo",
     "join",
     "json",
@@ -60,6 +61,7 @@ pub const PROCESSORS: &[&str] = &[
     "split",
     "trim",
     "uppercase",
+    "urldecode",
 ];
 
 /// The deepest `on_failure` nesting.
@@ -79,6 +81,7 @@ mod compile;
 mod date;
 mod grok;
 mod grok_expand;
+mod gsub;
 mod more;
 mod run;
 pub(crate) mod script;
@@ -137,11 +140,13 @@ pub(super) enum Step {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) enum TextOp {
     Lower,
     Upper,
     Trim,
+    UrlDecode,
+    Gsub(gsub::Gsub),
 }
 
 #[derive(Debug, Clone, Copy)]

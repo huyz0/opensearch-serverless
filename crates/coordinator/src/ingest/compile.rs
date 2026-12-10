@@ -142,6 +142,40 @@ fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
                 },
             }
         }
+        "urldecode" | "gsub" => {
+            let own: &[&str] = if kind == "gsub" {
+                &[
+                    "field",
+                    "target_field",
+                    "ignore_missing",
+                    "pattern",
+                    "replacement",
+                ]
+            } else {
+                &["field", "target_field", "ignore_missing"]
+            };
+            allow(kind, config, own)?;
+            // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+            let field = required(kind, config, "field")?.to_owned();
+            let op = if kind == "gsub" {
+                let pattern = required(kind, config, "pattern")?;
+                let Some(replacement) = text(config, "replacement") else {
+                    // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                    return Err(format!(
+                        "[replacement] required property is missing for processor [{kind}]"
+                    ));
+                };
+                TextOp::Gsub(super::gsub::compile(pattern, replacement)?)
+            } else {
+                TextOp::UrlDecode
+            };
+            Step::Text {
+                target: text(config, "target_field").map_or_else(|| field.clone(), str::to_owned),
+                field,
+                ignore_missing: flag(config, "ignore_missing", false)?,
+                op,
+            }
+        }
         "append" => {
             allow(kind, config, &["field", "value", "allow_duplicates"])?;
             let values = match config.get("value") {
