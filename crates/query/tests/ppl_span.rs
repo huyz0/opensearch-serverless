@@ -127,3 +127,18 @@ fn a_timestamp_is_right_on_the_days_around_century_and_leap_boundaries() {
         );
     }
 }
+
+// AC-4
+#[test]
+fn a_named_span_names_its_column() {
+    for q in [
+        "source=t | stats count() as c by span(age, 10) as b, city",
+        "source=t | stats count() as c by city, span(age, 10) as b",
+    ] {
+        let p = planned(q).unwrap();
+        let names: Vec<&str> = p.columns().iter().map(|c| c.name()).collect();
+        assert!(names.contains(&"b") && !names.contains(&"span(age,10)"), "{q}: {names:?}");
+    }
+    let err = planned("source=t | stats count() by city as x").expect_err("alias on a plain field");
+    assert_eq!(err.status(), 400, "{err:?}");
+}

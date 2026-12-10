@@ -339,11 +339,12 @@ impl Parser {
                     }
                 }
                 if self.eat_word("by") {
-                    sel.group = self.ppl_names()?;
+                    let by = self.ppl_group_names()?;
+                    sel.group = by.iter().map(|(g, _)| g.clone()).collect();
                     if sel.group.iter().any(|g| evals.iter().any(|(e, ..)| e == g)) {
                         return Err(Error::unsupported("stats by a column made by eval or bin"));
                     }
-                    items.extend(sel.group.iter().map(|g| Item::Field(g.clone(), None)));
+                    items.extend(by.into_iter().map(|(g, a)| Item::Field(g, a)));
                 }
                 sel.items = items;
             }
@@ -431,29 +432,11 @@ impl Parser {
     }
 
     pub(crate) fn ppl_names(&mut self) -> Result<Vec<String>, Error> {
-        let first = match self.ppl_span()? {
-            Some(s) => s,
-            None => self.path()?,
-        };
-        let mut out = vec![first];
-        loop {
-            let comma = self.eat_sym(",");
-            if matches!(self.peek(), Some(Kind::Word(w)) if !comma && w.eq_ignore_ascii_case("by"))
-            {
-                break;
-            }
-            if matches!(self.peek(), Some(Kind::Word(_) | Kind::Quoted(_))) {
-                match self.ppl_span()? {
-                    Some(s) => out.push(s),
-                    None => out.push(self.path()?),
-                }
-            } else if comma {
-                return self.fail();
-            } else {
-                break;
-            }
-        }
-        Ok(out)
+        Ok(self
+            .ppl_group_names()?
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect())
     }
 
     /// An aggregate call where `count()` is `count(*)`.
