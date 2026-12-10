@@ -1,6 +1,8 @@
 //! The probes of the refresh-gate measurement: a JSON number, percentiles,
 //! this process's CPU, and the acknowledgements the writers saw.
 
+pub mod cells;
+
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
