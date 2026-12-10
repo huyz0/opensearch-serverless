@@ -26,11 +26,13 @@ use read::{int, lenient_true, roles, text};
 
 mod copies;
 mod disk;
+mod drain;
 mod epochs;
 mod read;
 
 pub use copies::{CopiesShort, MAX_SHORT_UUIDS};
 pub use disk::DiskClass;
+pub use drain::DrainPhase;
 
 const WHAT: &str = "node lease";
 
@@ -94,6 +96,9 @@ pub struct NodeLease {
     pub copies_short: Option<CopiesShort>,
     /// How full the node's disk is, for holder picks; `Ok` is not written.
     pub disk: DiskClass,
+    /// How far the node's evacuation is; `None` (not written) unless the
+    /// node drains.
+    pub drain: Option<DrainPhase>,
     /// The node serves an open quorum log replica, for writers picking
     /// peers; false is not written.
     pub quorum: bool,
@@ -140,6 +145,7 @@ impl NodeLease {
             node_log: Vec::new(),
             copies_short: None,
             disk: DiskClass::Ok,
+            drain: None,
             quorum: false,
             quorum_log: false,
         }
@@ -280,6 +286,7 @@ impl NodeLease {
             out.end_array();
         }
         disk::write(&mut out, self.disk);
+        drain::write(&mut out, self.drain);
         // Never cut: a dead node's quorum log is found by it alone.
         if self.quorum_log {
             out.bool_field("quorum_log", true);
@@ -340,11 +347,12 @@ struct Fields {
     node_log: Vec<NodeLogEpoch>,
     copies_short: Option<CopiesShort>,
     disk: DiskClass,
+    drain: Option<DrainPhase>,
     quorum: bool,
     quorum_log: bool,
 }
 
-const FIELDS: [&str; 20] = [
+const FIELDS: [&str; 21] = [
     "node_id",
     "ephemeral_id",
     "address",
@@ -365,6 +373,7 @@ const FIELDS: [&str; 20] = [
     "disk",
     "quorum",
     "quorum_log",
+    "drain",
 ];
 
 impl Fields {
@@ -389,6 +398,7 @@ impl Fields {
             node_log: Vec::new(),
             copies_short: None,
             disk: DiskClass::Ok,
+            drain: None,
             quorum: false,
             quorum_log: false,
         }
@@ -433,6 +443,7 @@ impl Fields {
             // Lenient, as the other Rust-only fields: only `true` counts.
             18 => self.quorum = lenient_true(json)?,
             19 => self.quorum_log = lenient_true(json)?,
+            20 => self.drain = drain::read(json)?,
             // Every position of FIELDS has its arm above.
             _ => return json.skip_value(),
         }
@@ -466,6 +477,7 @@ impl Fields {
             node_log: self.node_log,
             copies_short: self.copies_short,
             disk: self.disk,
+            drain: self.drain,
             quorum: self.quorum,
             quorum_log: self.quorum_log,
         };

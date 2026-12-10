@@ -38,6 +38,11 @@ pub trait Evacuate: Send + Sync {
     /// Stops the evacuation at its next step, and keeps it from starting
     /// later; the node calls it when it stops.
     fn stop(&self) {}
+    /// What the lease says of the evacuation while the node drains; `None`
+    /// when it says nothing.
+    fn lease_phase(&self) -> Option<oss_format::DrainPhase> {
+        None
+    }
 }
 
 /// A node's readiness, shared by its endpoints and its lease writer.
@@ -160,9 +165,16 @@ impl Readiness {
         self.ramp.store(permille.clamp(0, 1000), Ordering::Release);
     }
 
-    /// Takes the `search` role out of `lease` once the node drains, and
-    /// says since when a node that keeps it has held it, and its ramp.
+    /// Takes the `search` role out of `lease` once the node drains, says
+    /// how far its evacuation is, and says since when a node that keeps
+    /// the role has held it, and its ramp.
     pub fn stamp(&self, lease: &mut NodeLease) {
+        // Said only while draining, so other leases keep their bytes.
+        lease.drain = if self.draining.load(Ordering::Acquire) {
+            self.evacuation().and_then(|e| e.lease_phase())
+        } else {
+            None
+        };
         if self.stamps_ramp && self.ready() && lease.roles().iter().any(|r| r == ROLE_SEARCH) {
             let _ = self.search_since.compare_exchange(
                 0,

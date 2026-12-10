@@ -59,6 +59,8 @@ fn seed(root: &Path) {
                 ("serverless.copies.min", Some("2")),
                 ("serverless.copies.min_zones", Some("1")),
                 ("serverless.copies.confirm_timeout_millis", Some("2000")),
+                // Renewed every 2 s, so a lease says a drain's phase soon.
+                ("serverless.lease.ttl_millis", Some("6000")),
             ],
             &mut buf,
         )
@@ -81,6 +83,20 @@ fn recorded(root: &Path, id: &str) -> Vec<String> {
         .unwrap();
     found.sort();
     found
+}
+
+/// What node `id`'s lease says of its drain.
+fn lease_drain(root: &Path, id: &str) -> Option<oss_format::DrainPhase> {
+    use oss_blob::BlobStore;
+    let key = oss_format::lease_key("", id).ok()?;
+    let mut buf = vec![0u8; oss_format::MAX_LEASE_BYTES];
+    let read = FsStore::new(root)
+        .ok()?
+        .read_register(&key, &mut buf)
+        .ok()??;
+    oss_format::NodeLease::parse(buf.get(..read.len)?)
+        .ok()?
+        .drain
 }
 
 /// Asks `what` until it answers true, for at most `secs` seconds.
@@ -179,6 +195,12 @@ fn a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained() 
     std::thread::sleep(Duration::from_millis(1500));
     let waiting = support::request(first, "GET", "/_serverless/drain", None).text();
     assert!(waiting.contains(r#""phase":"barrier""#), "{waiting}");
+    assert!(
+        until(30, || lease_drain(&root, id)
+            == Some(oss_format::DrainPhase::Evacuating)),
+        "{:?}",
+        lease_drain(&root, id)
+    );
     assert!(pins(&copies[holder]), "still held");
 
     // The holder restarts on its disk: it holds the shard and has confirmed
@@ -194,6 +216,11 @@ fn a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained() 
         "the drain stopped with its node"
     );
     let again = node(id, &root, &copies[holder]);
+    assert_eq!(
+        lease_drain(&root, id),
+        None,
+        "a new process says nothing until asked"
+    );
     let status = || support::request(again.addr(), "GET", "/_serverless/drain", None).text();
     assert!(status().contains(r#""drained":false"#), "{}", status());
     let asked = support::request(again.addr(), "POST", "/_serverless/drain", None);
@@ -209,6 +236,14 @@ fn a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained() 
         status()
     );
     assert!(status().contains(r#""released":1"#), "{}", status());
+    // docs/specs/ebs-open-items AC-2: its lease says so within about two
+    // renewals (every 2 s here).
+    assert!(
+        until(30, || lease_drain(&root, id)
+            == Some(oss_format::DrainPhase::Drained)),
+        "{:?}",
+        lease_drain(&root, id)
+    );
 
     assert!(!pins(&copies[holder]), "the drained holder let its pins go");
     assert!(

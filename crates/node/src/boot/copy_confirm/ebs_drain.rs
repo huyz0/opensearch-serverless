@@ -20,9 +20,10 @@ use crate::boot::config::copy_gate::DEADLINE_MILLIS;
 use crate::boot::support::Held;
 use crate::copy_confirm::Activity;
 use crate::copy_gate::{CopyGates, GateConfig, Mode, TransportConfirmLink};
-use crate::ebs_drain::{DrainCommits, DrainConfig, Evacuation, HoldingsRecord, Seams};
+use crate::ebs_drain::{DrainCommits, DrainConfig, Evacuation, HoldingsRecord, Phase, Seams};
 use crate::lifecycle::Evacuate;
 use crate::local_copy::LocalCopies;
+use oss_format::DrainPhase;
 
 /// Shards one walk asks about at once until the register is read.
 pub(in crate::boot) const SHARDS: usize = crate::copy_tuning::DEFAULT_OUTGOING;
@@ -118,6 +119,27 @@ impl Evacuate for NodeDrain {
         if let Some(evacuation) = evacuation {
             begin(&evacuation);
         }
+    }
+
+    fn lease_phase(&self) -> Option<DrainPhase> {
+        let evacuation = {
+            let stage = self.lock();
+            if !stage.1 {
+                return None;
+            }
+            match &stage.0 {
+                Stage::Starting => return Some(DrainPhase::Evacuating),
+                // Holds nothing a writer counts.
+                Stage::NotOwner => return Some(DrainPhase::Drained),
+                Stage::Stopped => return None,
+                Stage::Ready(evacuation) => Arc::clone(evacuation),
+            }
+        };
+        Some(if evacuation.status().phase == Phase::Drained {
+            DrainPhase::Drained
+        } else {
+            DrainPhase::Evacuating
+        })
     }
 
     fn stop(&self) {
@@ -416,6 +438,37 @@ mod tests {
         assert!(
             !raced.start().expect("no thread"),
             "a stopped drain never spawns"
+        );
+    }
+
+    // docs/specs/ebs-open-items AC-2
+    #[test]
+    fn the_lease_phase_follows_the_drain_from_asked_to_drained() {
+        let drain = NodeDrain::new();
+        assert_eq!(drain.lease_phase(), None, "not asked");
+        drain.start();
+        assert_eq!(
+            drain.lease_phase(),
+            Some(DrainPhase::Evacuating),
+            "starting"
+        );
+        let evacuation = crate::ebs_drain::tests::nothing_held();
+        drain.install(Arc::clone(&evacuation));
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while evacuation.status().phase != Phase::Drained {
+            assert!(std::time::Instant::now() < end, "{:?}", evacuation.status());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(drain.lease_phase(), Some(DrainPhase::Drained));
+        drain.stop();
+        assert_eq!(drain.lease_phase(), None, "stopped");
+        let other = NodeDrain::new();
+        other.start();
+        other.not_owner();
+        assert_eq!(
+            other.lease_phase(),
+            Some(DrainPhase::Drained),
+            "holds nothing"
         );
     }
 }
