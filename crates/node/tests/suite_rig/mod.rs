@@ -5,6 +5,8 @@
 // Each test file uses part of the rig.
 #![allow(dead_code)]
 
+#[path = "emulated.rs"]
+mod emulated;
 #[path = "../support/mod.rs"]
 mod support;
 

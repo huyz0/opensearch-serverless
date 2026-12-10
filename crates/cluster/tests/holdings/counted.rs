@@ -30,6 +30,11 @@ pub struct Counted {
     /// A key, and the registers to write right after it is deleted.
     pub after_delete: Mutex<Option<AfterDelete>>,
     pub max_value: usize,
+    /// How long each read takes.
+    pub read_delay: Mutex<Option<std::time::Duration>>,
+    /// Reads running now, and the most at once.
+    pub reading: AtomicUsize,
+    pub most_reading: AtomicUsize,
 }
 
 impl Counted {
@@ -52,6 +57,9 @@ impl Counted {
             rewrite_after_read: Mutex::new(None),
             after_delete: Mutex::new(None),
             max_value,
+            read_delay: Mutex::new(None),
+            reading: AtomicUsize::new(0),
+            most_reading: AtomicUsize::new(0),
         })
     }
 
@@ -72,6 +80,16 @@ impl StateStore for Counted {
 
     fn read(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
         self.reads.fetch_add(1, Ordering::Relaxed);
+        let now = self
+            .reading
+            .fetch_add(1, Ordering::SeqCst)
+            .saturating_add(1);
+        self.most_reading.fetch_max(now, Ordering::SeqCst);
+        let delay = *self.read_delay.lock().unwrap();
+        if let Some(delay) = delay {
+            std::thread::sleep(delay);
+        }
+        self.reading.fetch_sub(1, Ordering::SeqCst);
         if let Some(e) = self.read_error.lock().unwrap().clone() {
             return Err(e);
         }

@@ -11,6 +11,7 @@ use oss_format::holdings_chunk_key;
 mod counted;
 mod fencing;
 mod named;
+mod parallel;
 mod pending;
 mod reconcile;
 

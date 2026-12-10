@@ -35,7 +35,7 @@ use crate::store::{
     BlobStore, ByteRange, CreateOutcome, GetOutcome, ListPage, ObjectMeta, check_buf, check_key,
     check_list,
 };
-use body::{span, stream};
+use body::{StreamRate, span, stream};
 use faults::{Decision, Faults, Latency, OpControl, SplitMix64};
 use hold::{Hold, Holds, Release};
 
@@ -87,6 +87,7 @@ pub struct Emulator {
     holds: Holds,
     meter: Meter,
     known: KnownVersions,
+    stream: StreamRate,
     keys: keys::KeyCounts,
 }
 
@@ -115,6 +116,7 @@ impl Emulator {
             meter: Meter::new(),
             known: KnownVersions::default(),
             keys: keys::KeyCounts::default(),
+            stream: StreamRate::default(),
         }
     }
 
@@ -123,6 +125,11 @@ impl Emulator {
         if let Some(c) = lock(&self.control).get_mut(op.index()) {
             c.latency = latency;
         }
+    }
+
+    /// Sets the most bytes a second one GET's body streams at; 0 lifts it.
+    pub fn set_stream_rate(&self, bytes_per_second: u64) {
+        self.stream.set(bytes_per_second);
     }
 
     /// Sets the random failure and throttle rates of kind `op`.
@@ -265,6 +272,7 @@ impl Emulator {
                 tag,
             })?;
             let mut sent = 0u64;
+            let streaming = std::time::Instant::now();
             for piece in body.chunks(buf.len()) {
                 let out = buf
                     .get_mut(..piece.len())
@@ -274,6 +282,7 @@ impl Emulator {
                 let n = u64::try_from(piece.len()).unwrap_or(u64::MAX);
                 self.meter.add_bytes_read(n);
                 sent = sent.saturating_add(n);
+                self.stream.wait(streaming, sent);
             }
             Ok(GetOutcome {
                 object_len: u64::try_from(data.len()).unwrap_or(u64::MAX),

@@ -27,6 +27,7 @@ use oss_format::{
 use crate::placement::murmur3;
 
 mod clear;
+mod each;
 pub mod pending;
 mod reconcile;
 
@@ -358,7 +359,7 @@ impl Holdings {
 
     /// Visits every shard `node`'s record names, by its name alone, for its
     /// repair: one read a chunk (two for a chunk past 64 KiB), no listing,
-    /// one buffer.
+    /// several reads at once, a buffer each, in the order the reads end.
     ///
     /// # Errors
     ///
@@ -370,17 +371,7 @@ impl Holdings {
         node: &str,
         visit: &mut dyn FnMut(&str),
     ) -> HoldingsResult<()> {
-        // ALLOC: one read buffer, at most the store's `max_value`.
-        let mut buf = Vec::new();
-        for chunk in 0..HOLDINGS_CHUNKS {
-            let key = holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused)?;
-            let current = load(state, &key, &mut buf)?;
-            decode(&current)?
-                .1
-                .into_iter()
-                .for_each(|line| visit(holding_key(line)));
-        }
-        Ok(())
+        Self::read_lines(state, base, node, &mut |key, _| visit(key))
     }
 
     /// Visits every line `node`'s record holds, as [`Holdings::read`]: each
@@ -398,7 +389,8 @@ impl Holdings {
         Self::read_lines_of(state, base, node, 0..HOLDINGS_CHUNKS, visit)
     }
 
-    /// [`Holdings::read_lines`] over `chunks` alone: one read a chunk.
+    /// [`Holdings::read_lines`] over `chunks` alone: one read a chunk,
+    /// several at once, visited in the order the reads end.
     ///
     /// # Errors
     ///
@@ -411,15 +403,17 @@ impl Holdings {
         chunks: impl IntoIterator<Item = usize>,
         visit: &mut dyn FnMut(&str, Option<&str>),
     ) -> HoldingsResult<()> {
-        // ALLOC: one read buffer, at most the store's `max_value`.
-        let mut buf = Vec::new();
-        for chunk in chunks {
-            let key = holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused)?;
-            let current = load(state, &key, &mut buf)?;
+        // ALLOC: one key a chunk, at most HOLDINGS_CHUNKS.
+        let keys = chunks
+            .into_iter()
+            .map(|chunk| holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused))
+            .collect::<HoldingsResult<Vec<String>>>()?;
+        each::read_each(state, &keys, &mut |_, current| {
             for line in decode(&current)?.1 {
                 visit(holding_key(line), holding_index(line));
             }
-        }
+            Ok(())
+        })?;
         Ok(())
     }
 }

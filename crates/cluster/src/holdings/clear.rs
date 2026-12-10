@@ -5,7 +5,8 @@ use oss_blob::StateStore;
 use oss_blob::register::ABSENT_GENERATION;
 use oss_format::{HOLDINGS_CHUNKS, holdings_chunk_key, holdings_owner_key};
 
-use super::{Holdings, HoldingsError, HoldingsResult, decode, load, read_owner};
+use super::each::read_each;
+use super::{Holdings, HoldingsError, HoldingsResult, decode, read_owner};
 
 impl Holdings {
     /// The process that owns `node`'s record, `None` when it has none: one
@@ -80,8 +81,6 @@ impl Holdings {
             cleared.live = true;
             return Ok(cleared);
         }
-        // ALLOC: one read buffer, at most the store's `max_value`.
-        let mut buf = Vec::new();
         let all: Vec<usize>;
         let chunks = match chunks {
             Some(chunks) => chunks,
@@ -91,12 +90,21 @@ impl Holdings {
                 &all
             }
         };
-        for &chunk in chunks {
-            let key = holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused)?;
-            let current = load(state, &key, &mut buf)?;
+        // ALLOC: one key a chunk, at most HOLDINGS_CHUNKS.
+        let keys = chunks
+            .iter()
+            .map(|&chunk| holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused))
+            .collect::<HoldingsResult<Vec<String>>>()?;
+        // The reads run several at once; each chunk is judged and deleted
+        // here, one after another, as its read ends.
+        let first_kept = kept.len();
+        read_each(state, &keys, &mut |at, current| {
             if current.generation == ABSENT_GENERATION {
-                continue;
+                return Ok(());
             }
+            let (Some(key), Some(&chunk)) = (keys.get(at), chunks.get(at)) else {
+                return Ok(());
+            };
             // Only `dead`'s own chunks: a process that claimed after the owner
             // register went may have taken a chunk over (its reconcile
             // rewrites every chunk another process wrote), and relies on it.
@@ -112,7 +120,7 @@ impl Holdings {
                 || (all && (writer == Some(dead) || read_owner(state, &owner_key)?.1.is_none()));
             if done
                 && state
-                    .delete(&key, current.generation)
+                    .delete(key, current.generation)
                     .map_err(HoldingsError::Store)?
             {
                 cleared.deleted = cleared.deleted.saturating_add(1);
@@ -121,6 +129,11 @@ impl Holdings {
                 // ALLOC: one number a chunk kept, at most HOLDINGS_CHUNKS.
                 kept.push(chunk);
             }
+            Ok(())
+        })?;
+        // In chunk order, whatever order the reads ended in.
+        if let Some(new) = kept.get_mut(first_kept..) {
+            new.sort_unstable();
         }
         Ok(cleared)
     }

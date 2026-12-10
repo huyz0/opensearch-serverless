@@ -79,6 +79,7 @@ fn recorded(root: &Path, id: &str) -> Vec<String> {
     let mut found = Vec::new();
     oss_cluster::holdings::Holdings::read(&state, "", id, &mut |s| found.push(s.to_owned()))
         .unwrap();
+    found.sort();
     found
 }
 
