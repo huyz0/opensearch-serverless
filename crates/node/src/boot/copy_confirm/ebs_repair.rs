@@ -10,7 +10,6 @@
 use std::sync::{Arc, OnceLock};
 
 use oss_blob::BlobStore;
-use oss_blob::state::BlobState;
 use oss_cluster::lease::{LeaseClock, Membership};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
@@ -35,10 +34,10 @@ pub(in crate::boot) fn start(
     config: &NodeConfig,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     (client, auth, live): (&Arc<Client>, &Arc<Authenticator>, Arc<Live>),
-    slot: &OnceLock<Arc<Repair>>,
+    (slot, state): (&OnceLock<Arc<Repair>>, &Arc<dyn oss_blob::StateStore>),
 ) -> Result<Renewal, BootError> {
     let fleet = || MembershipFleet::new(Arc::clone(membership), Arc::clone(store), &config.base);
-    let state = Arc::new(BlobState::new(Arc::clone(store)));
+    let state = Arc::clone(state);
     let records = || StoreRecords::new(Arc::clone(&state) as _, &config.base);
     let now = {
         let clock = Arc::clone(clock);

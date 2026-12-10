@@ -361,6 +361,10 @@ impl crate::assemble::Assembled {
                     crate::quorum_peer::section(replica, writer.quorum_log_stats())
                 }))
                 .with_tail(Box::new(move || tail_writer.tail_stats_json()))
+                .with_cost(crate::cost_stats::stats_section(
+                    Arc::clone(&self.cost),
+                    Arc::clone(&self.search),
+                ))
                 .with_copies(Box::new(move || {
                     copies_section(
                         role.gating_copy_gates().map(|g| g.stats_json()),

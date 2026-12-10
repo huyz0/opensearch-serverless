@@ -6,6 +6,9 @@
 
 #![cfg(all(feature = "reader", feature = "writer"))]
 
+#[path = "support/mod.rs"]
+mod support;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -215,6 +218,22 @@ fn a_confirmation_asked_of_a_holder_in_another_zone_costs_its_frame_bytes_betwee
     let (sent, received) = tap.bytes(ZonePath::CrossZone, Some(COPY_CONFIRM_ACTION));
     assert!(sent > 0 && received > 0, "{sent} {received}");
     assert_eq!(tap.bytes(ZonePath::CrossZone, None), (sent, received));
+    // docs/specs/ebs-cost-meter AC-7: the holder's record claim and its
+    // confirmations are state operations, counted in its node stats.
+    let stats = support::request(
+        holder.addr(),
+        "GET",
+        "/_nodes/_local/stats/serverless_cost",
+        None,
+    )
+    .text();
+    let body: serde_json::Value = serde_json::from_str(&stats).unwrap();
+    let cost = &body["nodes"].as_object().unwrap().values().next().unwrap()["serverless_cost"];
+    let ops = ["read", "swap", "create"]
+        .iter()
+        .map(|k| cost["state_ops"][k].as_u64().unwrap())
+        .fold(0, u64::saturating_add);
+    assert!(ops > 0, "{stats}");
     budget::check(
         "ebs.copy_confirm.ask.cross_zone_bytes",
         sent.saturating_add(received),

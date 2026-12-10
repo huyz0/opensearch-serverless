@@ -61,6 +61,7 @@ const METRICS: &[&str] = &[
     "native_allocator",
     "concurrency_limiter",
     "serverless_copies",
+    "serverless_cost",
     "serverless_quorum_log",
     "serverless_tail",
 ];
@@ -272,6 +273,11 @@ impl NodesService {
         {
             write!(out, ",\"serverless_copies\":{section}")?;
         }
+        if wants.has("serverless_cost")
+            && let Some(section) = self.cost.as_ref().and_then(|draw| draw())
+        {
+            write!(out, ",\"serverless_cost\":{section}")?;
+        }
         if wants.has("serverless_quorum_log")
             && let Some(section) = self.quorum_log.as_ref().and_then(|draw| draw())
         {
@@ -397,6 +403,13 @@ impl super::NodesService {
     #[must_use]
     pub fn with_tail(mut self, section: super::StatsSection) -> Self {
         self.tail = Some(section);
+        self
+    }
+
+    /// Draws the `serverless_cost` stats section with `section`.
+    #[must_use]
+    pub fn with_cost(mut self, section: super::StatsSection) -> Self {
+        self.cost = Some(section);
         self
     }
 

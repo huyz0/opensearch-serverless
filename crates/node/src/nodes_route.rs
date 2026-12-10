@@ -129,6 +129,8 @@ pub struct NodesService {
     copies: Option<StatsSection>,
     /// The `serverless_quorum_log` section, when this node runs a replica.
     quorum_log: Option<StatsSection>,
+    /// The `serverless_cost` section, on a booted node.
+    cost: Option<StatsSection>,
     /// The `serverless_tail` section, when this node keeps a tail.
     tail: Option<StatsSection>,
 }
@@ -155,6 +157,7 @@ impl NodesService {
             started: std::time::Instant::now(),
             copies: None,
             quorum_log: None,
+            cost: None,
             tail: None,
         }
     }

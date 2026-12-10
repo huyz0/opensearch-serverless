@@ -8,9 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use oss_blob::BlobStore;
 use oss_blob::StateStore;
-use oss_blob::state::BlobState;
 use oss_cluster::heads::ShardHeadStore;
 use oss_cluster::lease::{LeaseClock, Membership};
 use oss_quorum_log::QuorumReplica;
@@ -88,13 +86,14 @@ pub(super) fn install(
     parts: WriterParts,
     slot: &Arc<ReplicaSlot>,
     (role, budget): (&crate::writer::WriterRole, &oss_mem::MemoryBudget),
-    (config, store): (&NodeConfig, &Arc<dyn BlobStore>),
+    config: &NodeConfig,
     (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
     (client, auth, live): (
         &Arc<Client>,
         &Arc<Authenticator>,
         &Arc<oss_types::settings::Live>,
     ),
+    state: &Arc<dyn StateStore>,
 ) -> Result<Arc<NodeLogCommitter>, BootError> {
     let millis: PeerClock = {
         let clock = Arc::clone(clock);
@@ -108,7 +107,7 @@ pub(super) fn install(
         PEER_CALL_TIMEOUT,
         budget.clone(),
     ));
-    let state: Arc<dyn StateStore> = Arc::new(BlobState::new(Arc::clone(store)));
+    let state = Arc::clone(state);
     let log = QuorumLog::new(
         &config.node_id,
         &config.base,

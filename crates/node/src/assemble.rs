@@ -78,6 +78,8 @@ pub struct Assembled {
     pub(crate) gc: Arc<std::sync::OnceLock<GcStatsJson>>,
     /// The quorum log replica's slot, once boot registers it: for node stats.
     pub(crate) quorum_log: Arc<std::sync::OnceLock<Arc<crate::quorum_replica::ReplicaSlot>>>,
+    /// The node's cost counters, once boot makes them: for node stats.
+    pub(crate) cost: Arc<std::sync::OnceLock<Arc<crate::cost_stats::CostParts>>>,
 }
 
 /// Draws the per-node GC's stats as JSON.
@@ -476,5 +478,6 @@ pub fn assemble(
         repair: Arc::default(),
         gc: Arc::default(),
         quorum_log: Arc::default(),
+        cost: Arc::default(),
     })
 }

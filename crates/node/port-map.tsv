@@ -1009,3 +1009,5 @@ src/descriptor_routes_write_log_tests.rs	new		tests of the write-log routing of 
 src/cost_tap.rs	new		the bytes the node's transport client exchanges by zone path and action, lock-free, for the EBS cost meter (docs/specs/ebs-cost-meter)
 src/cost_tap_tests.rs	new		tests of the node's exchange counters
 src/local_copy/tests/disk_ops.rs	new		tests of the local copies' disk operation counts
+src/cost_stats.rs	new		the serverless_cost node stats section: state operations, transport bytes by zone path, disk operations; no Java counterpart
+src/cost_stats_tests.rs	new		tests of the serverless_cost section's shape

@@ -7,7 +7,6 @@
 use std::sync::{Arc, OnceLock};
 
 use oss_blob::BlobStore;
-use oss_blob::state::BlobState;
 use std::time::Duration;
 
 use oss_cluster::holdings::{Holdings, HoldingsError, Reconciled};
@@ -69,8 +68,9 @@ pub(super) fn register(
     registry: &mut crate::handlers::Registry,
     config: &NodeConfig,
     budget: &oss_mem::MemoryBudget,
+    cost: &crate::cost_stats::CostParts,
 ) -> Result<Slots, BootError> {
-    let quorum = quorum_log::register(registry, config, budget)?;
+    let quorum = quorum_log::register(registry, config, budget, cost.replica_disk())?;
     let state = state_role::register(registry, config)?;
     let cluster = |e: crate::handlers::Duplicate| BootError::Cluster(e.to_string());
     let serve = match config.peer_reads {
@@ -191,6 +191,7 @@ pub(super) fn wire(
     (membership, readiness, clock, (client, auth, live)): At<'_>,
 ) -> Result<Vec<super::renew::Renewal>, BootError> {
     assembled.quorum_log.set(Arc::clone(&slots.quorum)).ok();
+    let state = crate::cost_stats::state_of(assembled, store);
     let parts = slots
         .writer
         .lock()
@@ -201,15 +202,16 @@ pub(super) fn wire(
             parts,
             &slots.quorum,
             (&assembled.role, &assembled.budget),
-            (config, store),
+            config,
             (membership, clock),
             (client, auth, &live),
+            &state,
         )?),
         None => None,
     };
     // ALLOC: at most four guards, once a node. A Vec drops its items first
     // to last: the upkeep thread stops before the replica closer runs.
-    let mut guards: Vec<_> = quorum_log::upkeep(&slots.quorum, (config, store), committer)?
+    let mut guards: Vec<_> = quorum_log::upkeep(&slots.quorum, (config, &state), committer)?
         .into_iter()
         .collect();
     guards.extend(quorum_log::closer(&slots.quorum)?);
@@ -235,7 +237,7 @@ pub(super) fn wire(
         config,
         shared,
         (client, auth, Arc::clone(&live)),
-        &assembled.repair,
+        (&assembled.repair, &state),
     )?;
     // The per-node GC, filled once the holder's record is reconciled.
     let gc: Arc<OnceLock<Arc<crate::node_gc::Watch>>> = Arc::default();
@@ -290,7 +292,7 @@ fn holder(
     };
     // One owner register write a process start.
     let holdings = Holdings::claim(
-        Arc::new(BlobState::new(Arc::clone(store))),
+        crate::cost_stats::state_of(assembled, store),
         &config.base,
         &config.node_id,
         ephemeral,

@@ -390,3 +390,57 @@ fn an_append_to_a_replica_in_another_zone_costs_its_frame_bytes_between_zones() 
     assert_eq!(tap.bytes(ZonePath::CrossZone, None), (sent, received));
     assert!(tap.bytes(ZonePath::SameZone, Some(APPEND_ACTION)).0 > 1024);
 }
+
+/// The node's `serverless_cost` section.
+fn cost(node: &Node) -> serde_json::Value {
+    let stats = support::request(
+        node.addr(),
+        "GET",
+        "/_nodes/_local/stats/serverless_cost",
+        None,
+    );
+    let body: serde_json::Value = serde_json::from_str(&stats.text()).unwrap();
+    let nodes = body["nodes"].as_object().unwrap();
+    assert_eq!(nodes.len(), 1);
+    nodes.values().next().unwrap()["serverless_cost"].clone()
+}
+
+// docs/specs/ebs-cost-meter AC-7
+#[test]
+fn node_stats_show_the_cost_section_and_a_replicas_disk_counts_move_with_an_append() {
+    let dir = TempDir::new("quorum-boot-cost");
+    let root = dir.path().join("store");
+    seed(&root, "true");
+    let replica = node(&root, Some(&dir.path().join("copies")));
+    let caller = caller(&root, true);
+    let id = caller.opened(&replica);
+    let before = cost(&replica);
+    for family in ["state_ops", "transport", "disk"] {
+        assert!(before.get(family).is_some(), "{before}");
+    }
+    assert_eq!(before["state_ops"]["backend"], "object_store");
+    for path in ["same_zone", "cross_zone", "unknown"] {
+        assert!(before["transport"][path]["sent"].is_u64(), "{before}");
+    }
+    let disk =
+        |c: &serde_json::Value, part: &str, field: &str| c["disk"][part][field].as_u64().unwrap();
+    assert_eq!(
+        disk(&before, "local_copies", "pin_syncs"),
+        0,
+        "no shard held"
+    );
+    let appended = caller.append(&replica, id, 1, 0, vec![&[9u8; 512]]);
+    assert_eq!(appended.failure, None);
+    let after = cost(&replica);
+    let moved = |field: &str| {
+        disk(&after, "quorum_log", field).saturating_sub(disk(&before, "quorum_log", field))
+    };
+    assert!(moved("writes") >= 1, "{before}\n{after}");
+    assert!(moved("write_bytes") >= 512, "{before}\n{after}");
+    assert!(moved("syncs") >= 1, "{before}\n{after}");
+    assert!(
+        disk(&after, "quorum_log", "iops_pessimistic")
+            > disk(&after, "quorum_log", "iops_optimistic"),
+        "{after}"
+    );
+}

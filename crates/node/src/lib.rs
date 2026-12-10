@@ -82,6 +82,8 @@ pub(crate) mod core_settings;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod cost_header;
 #[cfg(all(feature = "reader", feature = "writer"))]
+pub mod cost_stats;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod cost_tap;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod create_settings;

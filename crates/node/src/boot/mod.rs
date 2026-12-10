@@ -162,7 +162,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late = transport::Late::default();
     let late_get = transport::Late::default();
     let late_slots = (late.slot(), late_get.slot());
-    let (client, _cost) = crate::cost_tap::client(config.zone.as_deref(), budget.clone());
+    let (client, tap) = crate::cost_tap::client(config.zone.as_deref(), budget.clone());
+    let cost = Arc::new(crate::cost_stats::CostParts::new(tap));
     let mut registry = Registry::new(Arc::clone(&auth));
     let push_slots = push_wiring::register(&mut registry)?;
     registry.add(BULK_ACTION, late).map_err(cluster)?;
@@ -174,7 +175,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let joined = join::register(&mut registry, &membership, (&client, &auth, config))?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
     let shard_action = search_shard::register(&mut registry, config)?;
-    let confirm = copy_confirm::register(&mut registry, config, &budget)?;
+    let confirm = copy_confirm::register(&mut registry, config, &budget, &cost)?;
     let mut handlers = registry.into_handlers();
     let tail_slots = tail::Slots::list(&mut handlers);
     let transport_server = TransportServer::bind(
@@ -355,6 +356,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .map(|a| crate::search_queue::install(a, config))
         .and_then(|a| usage_route::attach(a, usage, config, &clock, &budget))
         .map_err(BootError::Assemble)?;
+    assembled.cost.set(cost).ok();
     if let Some(buckets) = &buckets {
         buckets.register_open(&config.node_id, Arc::clone(&assembled.role));
     }
