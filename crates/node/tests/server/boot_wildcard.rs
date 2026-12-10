@@ -152,7 +152,6 @@ fn a_wildcard_field_is_refused_until_the_setting_is_on_then_searches_by_pattern(
             "/logs/_search",
             r#"{"aggs":{"a":{"terms":{"field":"line"}}}}"#,
         ),
-        ("POST", "/logs/_search", r#"{"docvalue_fields":["line"]}"#),
         (
             "POST",
             "/logs/_search",
@@ -162,6 +161,19 @@ fn a_wildcard_field_is_refused_until_the_setting_is_on_then_searches_by_pattern(
         let r = call(&node, method, path, Some(body));
         assert_eq!(r.status, 400, "{body}: {}", r.text());
     }
+    let r = call(
+        &node,
+        "POST",
+        "/logs/_search",
+        Some(r#"{"query":{"term":{"line":"POST /api/users 201"}},"docvalue_fields":["line"]}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(
+        r.text()
+            .contains(r#""fields":{"line":["POST /api/users 201"]}"#),
+        "{}",
+        r.text()
+    );
     assert_eq!(
         refused(
             &node,
