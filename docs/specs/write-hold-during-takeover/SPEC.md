@@ -35,6 +35,10 @@ None added. A pause reads no store. The one place a placement reads the store is
 
 - AC-11: healthy shards unaffected (`writes_to_healthy_shards_are_not_slowed_by_a_held_dead_owner`, `#[ignore]`, emulator, provisional): 4 clients writing to single-shard indices a survivor owns, beside a client whose shard owner was killed, hold 30 s. Healthy writes: 0 failures in both runs, p99 122 ms off and 126 ms on (744 and 732 writes). One run each.
 
+## Where an acknowledgement's time goes (2026-12-10, in-process nodes, emulator, provisional)
+
+`ack_breakdown.rs` (ignored, by hand): single-document bulks, one shard, three nodes, log window 100 ms. Sent to the owner: p50 116.6 ms, p99 125.6 ms. Sent to another node that forwards: p50 117.4 ms, p99 127.1 ms. The forward hop is under 1 ms on loopback; the rest is the window wait plus the log PUT. A real network adds the hop's round trip (about 1 ms in a zone, more across zones), so an owner-free ack could save at most that.
+
 ## Open
 
 - The fault run: error window and recovery time after a killed node, before and after.

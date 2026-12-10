@@ -58,7 +58,11 @@ impl Handler for HeartbeatHandler {
 /// node within seconds, not at the next period. A notice for an earlier
 /// process of this node does nothing. The notice is advisory: it decides
 /// when to read the leases, never what they say.
-pub struct DeadHandler(pub Arc<Membership>);
+pub struct DeadHandler(
+    pub Arc<Membership>,
+    /// The client whose calls to the process named are failed at once.
+    pub Option<Arc<oss_transport::client::Client>>,
+);
 
 impl DeadHandler {
     /// The action it answers.
@@ -77,8 +81,19 @@ impl Handler for DeadHandler {
             self.0.request_renewal();
         } else {
             // Another process was judged dead: the view that lists it is
-            // out of date, so it is read again at the next tick.
+            // out of date, so it is read again at the next tick, and the
+            // calls this node has waiting on it end now.
             self.0.request_refresh();
+            if let Some(client) = &self.1
+                && let Some(lease) = self
+                    .0
+                    .current()
+                    .iter()
+                    .find(|l| l.ephemeral_id == notice.ephemeral_id)
+                && let Ok(address) = lease.address.parse()
+            {
+                client.close_peer(address, &lease.ephemeral_id);
+            }
         }
         ProbeAnswer { answered: mine }
             .write(out)
@@ -247,7 +262,7 @@ mod tests {
         membership
             .renew(&NodeLease::new("n1", "en1", "127.0.0.1:9300", 0))
             .expect("renew");
-        let handler = DeadHandler(Arc::clone(&membership));
+        let handler = DeadHandler(Arc::clone(&membership), None);
         let tell = |ephemeral: &str| {
             let mut message = Vec::new();
             HeartbeatRequest {
@@ -298,7 +313,7 @@ mod tests {
         membership
             .renew(&NodeLease::new("n1", "en1", "127.0.0.1:9300", 0))
             .expect("renew");
-        let handler = DeadHandler(Arc::clone(&membership));
+        let handler = DeadHandler(Arc::clone(&membership), None);
         let variable = VariableHeader::default();
         let request = Request {
             action: DeadHandler::ACTION,
