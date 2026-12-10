@@ -1,0 +1,8 @@
+# Verified: model check of the quorum write log
+
+TLC2 Version 2026.12.06.053005 (rev ee917f6, the tla2tools.jar of the 1.8.0 pre-release), 4 workers, sandbox, 2026-12-10, on the spec as committed. Counts are distinct states.
+
+- AC-1: `docs/model/quorum-log/check.sh successors` ran 60 minutes and stopped by hand: 47,421,430 distinct states (160,805,388 generated) to depth 17, no violation of any of the eight invariants, 32,633,864 states still queued. Not exhaustive: the state space is too large for the sandbox.
+- AC-2: `docs/model/quorum-log/check.sh restart` (2 writer processes, 1 successor, 2 epochs of 2 entries) ran 25 minutes and stopped at its time limit: 31,530,593 distinct states (95,426,023 generated) to depth 16, no violation of any of the eight invariants, 22,379,129 states still queued. Not exhaustive.
+- AC-3: `docs/model/quorum-log/check.sh gap-safe`: complete, 324,212 distinct states, depth 27, no error. `docs/model/quorum-log/check.sh gap`: Replayable violated after 20 steps (trace in docs/model/quorum-log/README.md), sent to the EBS thread.
+- AC-4: `docs/model/quorum-log/check.sh` with each fault on the successors model (adopt_live on restart), all invariants: own_skips_floor, seal_no_floor, min_L and ignore_inc violate NoAckAboveL; ack_own_only violates Durable; seal_one and no_recover violate Replayable; trim_unpublished violates TrimPublished (and Durable when checked alone); forget_unpublished violates ForgetSafe; adopt_live violates Agreement, and with MAX_EPOCH=1 MAX_ORD=1 checked alone, PublishedRight and PublishedUnique. Each run stopped at its first violation within 330,000 distinct states, except the single-invariant adopt_live runs (6.1M and 3.5M).
