@@ -121,6 +121,7 @@ fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
         ),
         Step::More(more) => super::more::run(more, doc),
         Step::Shape(shape) => super::shape::run(shape, doc),
+        Step::Foreach(foreach) => super::foreach::run(foreach, doc, geo),
         Step::Dissect(dissect) => super::dissect::run(dissect, doc),
         Step::Csv(csv) => super::csv::run(csv, doc),
         Step::Kv(kv) => super::kv::run(kv, doc),

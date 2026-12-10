@@ -63,7 +63,7 @@ pub(super) fn list(value: &Json, depth: usize) -> Result<Vec<Processor>, String>
     items.iter().map(|i| processor(i, depth)).collect()
 }
 
-fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
+pub(super) fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
     let Json::Obj(members) = item else {
         // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
         return Err("a processor must be an object of one type".to_owned());
@@ -227,6 +227,7 @@ fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
             }
         }
         "copy" | "sort" | "bytes" => Step::Shape(super::shape::compile(kind, config)?),
+        "foreach" => Step::Foreach(super::foreach::compile(kind, config, depth)?),
         "dissect" => Step::Dissect(super::dissect::compile(kind, config)?),
         "csv" => Step::Csv(super::csv::compile(kind, config)?),
         "kv" => Step::Kv(super::kv::compile(kind, config)?),
