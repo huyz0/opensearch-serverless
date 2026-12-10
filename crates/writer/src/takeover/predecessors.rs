@@ -13,11 +13,17 @@ use crate::log::{NodeLogTakeover, TakeoverError};
 pub type PredecessorsFactory =
     Box<dyn Fn(&str) -> Result<Option<Arc<NodeLogTakeover>>, TakeoverError> + Send + Sync>;
 
-/// The predecessors a batch of takes shares: one [`NodeLogTakeover`] per
-/// node, and with it one fence and one lease read, however many of the
-/// shards taken name it.
+/// Reads the epochs a node's lease names now; `None` when it has no lease.
+pub type EpochReader =
+    Box<dyn Fn(&str) -> Result<Option<Vec<NodeLogEpoch>>, TakeoverError> + Send + Sync>;
+
+/// The predecessors the takes share: one [`NodeLogTakeover`] per node, and
+/// with it one fence and one lease read, however many of the shards taken
+/// name it; [`Predecessors::current`] checks a log made earlier against the
+/// lease again, once a take a writer.
 pub struct Predecessors {
     make: PredecessorsFactory,
+    epochs_now: Option<EpochReader>,
     made: Mutex<BTreeMap<String, Option<Arc<NodeLogTakeover>>>>,
 }
 
@@ -29,7 +35,51 @@ impl Predecessors {
             make,
             // ALLOC: one entry a node whose log the batch reads, a handful.
             made: Mutex::new(BTreeMap::new()),
+            epochs_now: None,
         }
+    }
+
+    /// Predecessors that can check a log made earlier against its node's
+    /// lease as it stands, through `read` ([`Predecessors::current`]).
+    #[must_use]
+    pub fn with_epochs(mut self, read: EpochReader) -> Self {
+        self.epochs_now = Some(read);
+        self
+    }
+
+    /// The log of `writer` as its lease names it at this moment: the one
+    /// made before when its lease names the same epochs, else a new one
+    /// that fences them. A take calls it once a writer, after it has won
+    /// the shard's head, so an epoch the node opened before the win is seen:
+    /// a node that died, returned under its id with new epochs and died
+    /// again is not read by the epochs it had when it was first taken from.
+    /// One register read when a log was made before, none when it is made
+    /// now (the factory reads the lease).
+    ///
+    /// # Errors
+    ///
+    /// As [`Predecessors::of`], or the lease not reading.
+    pub fn current(&self, writer: &str) -> Result<Option<Arc<NodeLogTakeover>>, TakeoverError> {
+        let known = {
+            let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+            made.get(writer).cloned()
+        };
+        let (Some(read), Some(known)) = (&self.epochs_now, known) else {
+            return self.of(writer);
+        };
+        let now = read(writer)?;
+        let same = match (&known, &now) {
+            (Some(log), Some(epochs)) => same_epochs(log.epochs(), epochs),
+            (None, None) => true,
+            // A lease that was gone and is back, or one that is gone now
+            // of a log made from it: made again from what is there.
+            (None, Some(_)) | (Some(_), None) => false,
+        };
+        if same {
+            return Ok(known);
+        }
+        self.forget(writer);
+        self.of(writer)
     }
 
     /// The log of `writer`, made on the first ask.
@@ -174,6 +224,35 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         p.forget("node-1");
         p.of("node-1").expect("made");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_log_is_checked_against_the_lease_and_made_again_when_it_names_new_epochs() {
+        use std::sync::Mutex;
+        let (p, calls) = counting(vec![epoch(1, 0)]);
+        let named = Arc::new(Mutex::new(vec![epoch(1, 0)]));
+        let reading = Arc::clone(&named);
+        let reads = Arc::new(AtomicU64::new(0));
+        let counted = Arc::clone(&reads);
+        let p = p.with_epochs(Box::new(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(reading.lock().expect("lock").clone()))
+        }));
+        let first = p.current("node-1").expect("made").expect("a log");
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            0,
+            "made now: the factory read the lease"
+        );
+        let again = p.current("node-1").expect("checked").expect("a log");
+        assert!(Arc::ptr_eq(&first, &again), "the same epochs: the same log");
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // The node returned and logged in new epochs.
+        *named.lock().expect("lock") = vec![epoch(1, 0), epoch(2, 0)];
+        let after = p.current("node-1").expect("made again").expect("a log");
+        assert!(!Arc::ptr_eq(&first, &after));
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 

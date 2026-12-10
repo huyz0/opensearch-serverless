@@ -133,7 +133,7 @@ pub fn adopt(
     // ALLOC: the writers a head names, at most MAX_WRITERS.
     let mut read: Vec<String> = Vec::new();
     for writer in &won.writers {
-        let Some(log) = predecessors.of(writer)? else {
+        let Some(log) = predecessors.current(writer)? else {
             continue;
         };
         log.for_each_record_above(shard, through, |record| {
