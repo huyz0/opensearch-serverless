@@ -132,10 +132,6 @@ fn what_a_window_does_not_serve_is_refused_by_name() {
         ),
         ("select rank() over () from t", "ORDER BY"),
         (
-            "select sum(age) over (order by age) from t",
-            "running frame",
-        ),
-        (
             "select rank() over (order by age, name) from t",
             "one field",
         ),
@@ -170,6 +166,14 @@ fn what_a_window_does_not_serve_is_refused_by_name() {
         (
             "select name, rank() over (order by age) from t having age > 1",
             "with a window function",
+        ),
+        (
+            "select sum(age) over (order by age rows between unbounded preceding and current row) from t",
+            "frame clause",
+        ),
+        (
+            "select sum(age) over (order by age range between unbounded preceding and current row) from t",
+            "frame clause",
         ),
         ("select sum(name) over () from t", "numeric"),
         ("select rank() over (order by bio) from t", "bio"),
@@ -219,4 +223,66 @@ fn column_types_are_as_recorded() {
     assert_eq!(ty("avg(age)"), "double");
     assert_eq!(ty("min(age)"), "integer");
     assert_eq!(ty("max(age)"), "integer");
+}
+
+// docs/specs/sql-window AC-8
+#[test]
+fn an_aggregate_with_an_order_runs_over_the_rows_so_far_and_the_ties_of_this_one() {
+    let col = |sql: &str| -> Vec<Value> {
+        rows(sql, &docs())
+            .into_iter()
+            .map(|r| r[1].clone())
+            .collect()
+    };
+    // The fake page is in the order the search would give: city, then age.
+    assert_eq!(
+        col("select name, sum(age) over (partition by city order by age) from t"),
+        [json!(60), json!(60), json!(100), Value::Null, json!(5)]
+    );
+    assert_eq!(
+        col("select name, count(*) over (partition by city order by age) from t"),
+        [json!(2), json!(2), json!(3), json!(1), json!(2)]
+    );
+    assert_eq!(
+        col("select name, count(age) over (partition by city order by age) from t"),
+        [json!(2), json!(2), json!(3), json!(0), json!(1)]
+    );
+    assert_eq!(
+        col("select name, avg(age) over (partition by city order by age) from t"),
+        [
+            json!(30.0),
+            json!(30.0),
+            json!(100.0 / 3.0),
+            Value::Null,
+            json!(5.0)
+        ]
+    );
+    assert_eq!(
+        col("select name, min(age) over (partition by city order by age) from t"),
+        [json!(30), json!(30), json!(30), Value::Null, json!(5)]
+    );
+    assert_eq!(
+        col("select name, max(age) over (partition by city order by age) from t"),
+        [json!(30), json!(30), json!(40), Value::Null, json!(5)]
+    );
+    // With no partition the whole page is one run.
+    assert_eq!(
+        col("select name, count(*) over (order by city) from t"),
+        [json!(3), json!(3), json!(3), json!(5), json!(5)]
+    );
+}
+
+// docs/specs/sql-window AC-8
+#[test]
+fn a_running_window_sorts_the_search_like_a_ranking_one() {
+    let p = planned(
+        "select name, sum(age) over (partition by city order by age desc) from t",
+        200,
+    )
+    .unwrap();
+    let sort = p.body()["sort"].to_string();
+    assert!(
+        sort.contains("\"desc\"") && sort.contains("_last"),
+        "{sort}"
+    );
 }
