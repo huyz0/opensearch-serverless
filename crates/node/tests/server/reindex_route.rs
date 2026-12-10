@@ -4,9 +4,11 @@
 // ARITH: offsets into a reply are small; an overflow panics the test.
 #![allow(clippy::arithmetic_side_effects)]
 
-use super::by_query_rig::{Rig, call, put, rig, source_of};
+use super::by_query_rig::{Rig, call, put, rig, rig_reindex, source_of};
 use crate::support;
+use oss_blob::BlobStore as _;
 use oss_coordinator::docs::by_query::Hit;
+use oss_node::by_query::ReindexSettings;
 
 fn reindex_body(extra: &str) -> String {
     format!(
@@ -207,4 +209,107 @@ fn a_reindex_this_node_cannot_serve_is_refused() {
         );
     }
     oss_reader::painless_switch::set_native_compile(false);
+}
+
+/// Copies `n` documents through a rig reading `settings`; the answer and the
+/// log PUTs the copy made. With a `slot`, the limiter's one slot is held from
+/// after the documents are written until the given time has passed (for
+/// good with none).
+fn copy_all(
+    n: usize,
+    settings: ReindexSettings,
+    slot: Option<(
+        oss_writer::admission::WriteLimiter,
+        Option<std::time::Duration>,
+    )>,
+) -> (Rig, support::Reply, u64) {
+    let r = rig_reindex(settings, slot.as_ref().map(|(l, _)| l.clone()));
+    let hits: Vec<Hit> = (0..n).map(|i| put(&r, &format!("d{i}"))).collect();
+    *r.matches.hits.lock().unwrap() = hits;
+    let mut release = None;
+    let mut kept = None;
+    if let Some((limiter, after)) = slot {
+        let held = limiter.admit(0).expect("the one slot");
+        match after {
+            Some(after) => {
+                release = Some(std::thread::spawn(move || {
+                    std::thread::sleep(after);
+                    drop(held);
+                }));
+            }
+            None => kept = Some(held),
+        }
+    }
+    let before = r.store.meter().count(oss_blob::S3Op::Put);
+    let reply = call(&r, "POST", "/_reindex", Some(&reindex_body("")));
+    let puts = r.store.meter().count(oss_blob::S3Op::Put) - before;
+    if let Some(release) = release {
+        release.join().expect("ends");
+    }
+    drop(kept);
+    (r, reply, puts)
+}
+// docs/specs/node-reindex AC-6
+#[test]
+fn hits_are_written_in_bulks_not_one_at_a_time() {
+    let one = ReindexSettings {
+        bulk_docs: 1,
+        ..ReindexSettings::default()
+    };
+    let many = ReindexSettings {
+        bulk_docs: 100,
+        ..ReindexSettings::default()
+    };
+    let (_r, reply, single_puts) = copy_all(250, one, None);
+    assert!(reply.text().contains(r#""total":250"#), "{}", reply.text());
+    assert!(single_puts >= 250, "one write each: {single_puts} PUTs");
+    let (r, reply, batched_puts) = copy_all(250, many, None);
+    let text = reply.text();
+    assert!(
+        text.contains(r#""total":250,"updated":0,"created":250"#),
+        "{text}"
+    );
+    assert!(
+        batched_puts * 20 <= single_puts,
+        "250 hits in bulks of 100 took {batched_puts} PUTs against {single_puts}"
+    );
+    for id in ["d0", "d99", "d100", "d249"] {
+        assert!(dest_of(&r, id).contains(r#""found":true"#), "{id}");
+    }
+}
+
+// docs/specs/node-reindex AC-7
+#[test]
+fn items_the_node_refuses_with_a_429_are_retried_and_counted() {
+    // A limiter of one slot, held from outside while the copy starts: every
+    // write is refused until the slot is given back.
+    let limiter = oss_writer::admission::WriteLimiter::new(60_000, 600_000, 1, 1);
+    let settings = ReindexSettings {
+        bulk_docs: 50,
+        max_retries: 11,
+        backoff_millis: 20,
+    };
+    let after = Some(std::time::Duration::from_millis(300));
+    let (r, reply, _) = copy_all(20, settings, Some((limiter, after)));
+    let text = reply.text();
+    assert_eq!(reply.status, 200, "{text}");
+    assert!(
+        text.contains(r#""total":20,"updated":0,"created":20"#),
+        "{text}"
+    );
+    assert!(!text.contains(r#""retries":{"bulk":0"#), "retried: {text}");
+    assert!(dest_of(&r, "d19").contains(r#""found":true"#));
+}
+
+// docs/specs/node-reindex AC-7
+#[test]
+fn with_no_retries_a_refusal_fails_the_reindex_with_its_429() {
+    let limiter = oss_writer::admission::WriteLimiter::new(60_000, 600_000, 1, 1);
+    let settings = ReindexSettings {
+        bulk_docs: 50,
+        max_retries: 0,
+        backoff_millis: 20,
+    };
+    let (_r, reply, _) = copy_all(5, settings, Some((limiter, None)));
+    assert_eq!(reply.status, 429, "{}", reply.text());
 }
