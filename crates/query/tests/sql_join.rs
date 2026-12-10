@@ -98,8 +98,8 @@ fn what_a_join_does_not_serve_is_refused_by_name() {
             "function",
         ),
         (
-            "select a.name from l a join r b on a.k = b.k order by b.n",
-            "selected columns",
+            "select a.name from l a join r b on a.k = b.k order by n",
+            "written with its table name",
         ),
         (
             "select a.name, b.n from l a join r b on a.k = b.k order by a.name, b.n",
@@ -223,6 +223,27 @@ fn where_conditions_go_to_the_search_of_their_side() {
     assert!(plain.left_body().get("query").is_some());
     // a condition on a field neither mapping has is the planner's error
     assert!(run("select a.name from l a join r b on a.k = b.k where b.zz = 1").is_err());
+}
+
+// docs/specs/sql-join AC-10
+#[test]
+fn a_column_the_select_list_leaves_out_still_orders_the_rows_and_is_not_answered() {
+    let (names, rows) =
+        run("select a.name from l a join r b on a.k = b.k order by b.n desc").unwrap();
+    assert_eq!(names, ["a.name"]);
+    assert_eq!(
+        rows,
+        [vec![json!("bob")], vec![json!("bob")], vec![json!("ann")]]
+    );
+    let (names, rows) =
+        run("select b.n from l a join r b on a.k = b.k order by a.name desc").unwrap();
+    assert_eq!(names, ["b.n"]);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[2], vec![json!(10)]);
+    // a left join: the unmatched row sorts first ascending by the right column, and the row has one cell
+    let (_, rows) =
+        run("select a.name from l a left join r b on a.k = b.k order by b.n asc limit 2").unwrap();
+    assert_eq!(rows, [vec![json!("cy")], vec![json!("ann")]]);
 }
 
 // docs/specs/sql-join AC-10
