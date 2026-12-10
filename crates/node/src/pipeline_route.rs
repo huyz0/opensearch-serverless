@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
-use oss_coordinator::ingest::Pipeline;
+use oss_coordinator::ingest::{Pipeline, Pipelines};
 use oss_coordinator::pipeline_admin::{concrete_id, render, select, validate};
 use oss_coordinator::pipeline_simulate::{self, read};
 use oss_format::{DocKind, MAX_DOC_BYTES};
@@ -68,9 +68,12 @@ impl PipelineService {
             return Err(refuse(400, "missing_body", "a simulation body is required"));
         }
         let simulation = read(&body, id.is_some()).map_err(refused)?;
-        let compiled = match (&id, &simulation.pipeline) {
+        match (&id, &simulation.pipeline) {
             (_, Some(definition)) => {
-                Pipeline::compile(definition).map_err(|e| refuse(400, "invalid_pipeline", e))?
+                let pipeline = Pipeline::compile(definition)
+                    .map_err(|e| refuse(400, "invalid_pipeline", e))?;
+                let answer = pipeline_simulate::render(&pipeline, &simulation.docs);
+                resp.send(200, JSON, answer.as_bytes())
             }
             (Some(id), None) => {
                 req.body().reserve(self.buffer_bytes.saturating_mul(2))?;
@@ -81,22 +84,21 @@ impl PipelineService {
                     .docs
                     .snapshot(&self.cache, &mut marker, &mut doc)
                     .map_err(|e| failed(&e))?;
-                let definition = snapshot.get(id).ok_or_else(|| {
+                let stored = crate::ingest_run::SnapshotPipelines::new(snapshot);
+                let Some(found) = stored.get(id) else {
                     // ALLOC: error path; one message.
-                    refuse(
+                    return Err(refuse(
                         404,
                         "resource_not_found_exception",
                         format!("pipeline [{id}] is missing"),
-                    )
-                })?;
-                Pipeline::compile(definition).map_err(|e| refuse(500, "pipeline_failure", e))?
+                    ));
+                };
+                let pipeline = found.map_err(|e| refuse(500, "pipeline_failure", e))?;
+                let answer = pipeline_simulate::render_in(&pipeline, &simulation.docs, &stored, id);
+                resp.send(200, JSON, answer.as_bytes())
             }
-            (None, None) => {
-                return Err(refuse(400, "illegal_argument_exception", "no pipeline"));
-            }
-        };
-        let answer = pipeline_simulate::render(&compiled, &simulation.docs);
-        resp.send(200, JSON, answer.as_bytes())
+            (None, None) => Err(refuse(400, "illegal_argument_exception", "no pipeline")),
+        }
     }
 
     fn handle(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {

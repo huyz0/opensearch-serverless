@@ -2,15 +2,20 @@ use oss_doc::mapping::json::{Json, java_double};
 
 use super::{GeoAnswer, GeoLookup, Processor, Step, TextOp, Type};
 
-pub(super) fn run_all(
-    processors: &[Processor],
-    doc: &mut Json,
-    geo: &dyn GeoLookup,
-) -> Result<(), String> {
+/// What one document's run reads besides the document: address lookups, the
+/// stored pipelines a `pipeline` processor may name, and the pipelines being
+/// run (the one that called the others last).
+pub(super) struct Cx<'a> {
+    pub(super) geo: &'a dyn GeoLookup,
+    pub(super) pipelines: &'a dyn super::Pipelines,
+    pub(super) stack: std::cell::RefCell<Vec<String>>,
+}
+
+pub(super) fn run_all(processors: &[Processor], doc: &mut Json, cx: &Cx<'_>) -> Result<(), String> {
     for p in processors {
-        if let Err(reason) = step(&p.step, doc, geo) {
+        if let Err(reason) = step(&p.step, doc, cx) {
             if !p.on_failure.is_empty() {
-                run_all(&p.on_failure, doc, geo)?;
+                run_all(&p.on_failure, doc, cx)?;
             } else if !p.ignore_failure {
                 return Err(reason);
             }
@@ -102,7 +107,7 @@ pub(super) fn kind(v: &Json) -> &'static str {
     }
 }
 
-fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
+fn step(s: &Step, doc: &mut Json, cx: &Cx<'_>) -> Result<(), String> {
     match s {
         Step::Ip2Geo {
             field,
@@ -112,7 +117,7 @@ fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
             ignore_missing,
         } => ip2geo(
             doc,
-            geo,
+            cx.geo,
             field,
             target,
             datasource,
@@ -121,7 +126,8 @@ fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
         ),
         Step::More(more) => super::more::run(more, doc),
         Step::Shape(shape) => super::shape::run(shape, doc),
-        Step::Foreach(foreach) => super::foreach::run(foreach, doc, geo),
+        Step::Foreach(foreach) => super::foreach::run(foreach, doc, cx),
+        Step::Pipeline(nested) => super::nested::run(nested, doc, cx),
         Step::Dissect(dissect) => super::dissect::run(dissect, doc),
         Step::Csv(csv) => super::csv::run(csv, doc),
         Step::Kv(kv) => super::kv::run(kv, doc),

@@ -7,10 +7,10 @@
 //! the pipelines compiled from it, so a bulk costs one read, not one an item.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use oss_blob::BlobStore;
-use oss_coordinator::ingest::{GeoLookup, Pipeline};
+use oss_coordinator::ingest::{GeoLookup, Pipeline, Pipelines};
 use oss_format::DocKind;
 use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_meta::{DocSet, DocSetCache, DocSnapshot, MetaError};
@@ -124,8 +124,7 @@ impl IngestPipelines {
             budget: None,
             held: None,
             snapshot: None,
-            // ALLOC: one entry a pipeline the request names.
-            compiled: HashMap::new(),
+            pipelines: None,
             geo: self.geo.as_ref().map(|g| g.request()),
         }
     }
@@ -143,13 +142,53 @@ impl IngestPipelines {
     }
 }
 
+/// What a name resolved to: nothing stored, a pipeline, or why it does not compile.
+type Compiled = Option<Result<Arc<Pipeline>, String>>;
+
+/// The stored pipelines of one snapshot, compiled on first use, for the
+/// `pipeline` processor and for the pipelines a request names.
+pub struct SnapshotPipelines {
+    snapshot: Arc<DocSnapshot>,
+    compiled: Mutex<HashMap<String, Compiled>>,
+}
+
+impl SnapshotPipelines {
+    /// The pipelines of `snapshot`.
+    pub fn new(snapshot: Arc<DocSnapshot>) -> Self {
+        Self {
+            snapshot,
+            // ALLOC: one entry a pipeline the request runs.
+            compiled: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl Pipelines for SnapshotPipelines {
+    fn get(&self, name: &str) -> Option<Result<Arc<Pipeline>, String>> {
+        let mut compiled = self
+            .compiled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !compiled.contains_key(name) {
+            let made = self
+                .snapshot
+                .get(name)
+                // ALLOC: one pipeline, compiled once a request.
+                .map(|definition| Pipeline::compile(definition).map(Arc::new));
+            // ALLOC: one entry a pipeline the request runs.
+            compiled.insert(name.to_owned(), made);
+        }
+        compiled.get(name).cloned().flatten()
+    }
+}
+
 /// One request's pipelines.
 pub struct Run<'a> {
     set: &'a IngestPipelines,
     budget: Option<MemoryBudget>,
     held: Option<Reservation>,
     snapshot: Option<Arc<DocSnapshot>>,
-    compiled: HashMap<String, Option<Result<Pipeline, String>>>,
+    pipelines: Option<SnapshotPipelines>,
     geo: Option<Box<dyn RequestLookup>>,
 }
 
@@ -193,20 +232,24 @@ impl Run<'_> {
 
 impl Ingest for Run<'_> {
     fn run(&mut self, id: &str, source: &[u8]) -> Result<Vec<u8>, IngestError> {
-        if !self.compiled.contains_key(id) {
+        if self.pipelines.is_none() {
             let snapshot = self.snapshot()?;
-            let made = snapshot.get(id).map(Pipeline::compile);
-            // ALLOC: one entry a pipeline the request names.
-            self.compiled.insert(id.to_owned(), made);
+            self.pipelines = Some(SnapshotPipelines::new(snapshot));
         }
-        match self.compiled.get(id) {
-            Some(Some(Ok(pipeline))) => match &self.geo {
-                Some(geo) => pipeline.run_with(source, geo.as_ref()),
-                None => pipeline.run(source),
-            }
-            .map_err(IngestError::Failed),
-            Some(Some(Err(reason))) => Err(IngestError::Failed(reason.clone())),
-            _ => Err(IngestError::Missing),
+        let Some(pipelines) = &self.pipelines else {
+            return Err(IngestError::Missing);
+        };
+        match pipelines.get(id) {
+            Some(Ok(pipeline)) => pipeline
+                .run_in(
+                    source,
+                    self.geo.as_deref().map(|g| g as &dyn GeoLookup),
+                    pipelines,
+                    id,
+                )
+                .map_err(IngestError::Failed),
+            Some(Err(reason)) => Err(IngestError::Failed(reason)),
+            None => Err(IngestError::Missing),
         }
     }
 }

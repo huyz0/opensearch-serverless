@@ -6,8 +6,8 @@
 use oss_doc::mapping::json::Json;
 
 use super::compile::{allow, flag, processor, required};
-use super::run::{find, kind, missing, run_all};
-use super::{GeoLookup, MAX_DEPTH, Processor};
+use super::run::{Cx, find, kind, missing, run_all};
+use super::{MAX_DEPTH, Processor};
 
 /// A compiled `foreach`.
 #[derive(Debug, Clone)]
@@ -79,7 +79,7 @@ fn take_meta(doc: &mut Json) -> Option<Json> {
     Some(members.remove(at).1)
 }
 
-pub(super) fn run(f: &Foreach, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
+pub(super) fn run(f: &Foreach, doc: &mut Json, cx: &Cx<'_>) -> Result<(), String> {
     let path = &f.field;
     let items = match find(doc, path) {
         None if f.ignore_missing => return Ok(()),
@@ -98,7 +98,7 @@ pub(super) fn run(f: &Foreach, doc: &mut Json, geo: &dyn GeoLookup) -> Result<()
         }
     };
     let saved = take_meta(doc);
-    let result = each(f, doc, geo, items);
+    let result = each(f, doc, cx, items);
     take_meta(doc);
     if let (Some(meta), Json::Obj(members)) = (saved, &mut *doc) {
         // ALLOC: the member that was there before, put back.
@@ -108,12 +108,7 @@ pub(super) fn run(f: &Foreach, doc: &mut Json, geo: &dyn GeoLookup) -> Result<()
     super::run::put(doc, path, Json::Arr(rewritten))
 }
 
-fn each(
-    f: &Foreach,
-    doc: &mut Json,
-    geo: &dyn GeoLookup,
-    items: Vec<Json>,
-) -> Result<Vec<Json>, String> {
+fn each(f: &Foreach, doc: &mut Json, cx: &Cx<'_>, items: Vec<Json>) -> Result<Vec<Json>, String> {
     // ALLOC: one element a list item, at most the list.
     let mut out = Vec::with_capacity(items.len());
     for item in items {
@@ -122,7 +117,7 @@ fn each(
             let meta = Json::Obj(vec![(VALUE.to_owned(), item)]);
             members.push((META.to_owned(), meta));
         }
-        let run = run_all(std::slice::from_ref(&*f.inner), doc, geo);
+        let run = run_all(std::slice::from_ref(&*f.inner), doc, cx);
         let value = value_slot(doc).map(|v| std::mem::replace(v, Json::Null));
         take_meta(doc);
         run?;

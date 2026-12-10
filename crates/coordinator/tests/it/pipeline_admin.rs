@@ -32,6 +32,7 @@ fn a_pipeline_of_supported_processors_is_accepted() {
             "foreach",
             r#"{"field":"a","processor":{"trim":{"field":"_ingest._value"}}}"#,
         ),
+        ("pipeline", r#"{"name":"other"}"#),
         ("split", r#"{"field":"a","separator":","}"#),
         ("trim", r#"{"field":"a"}"#),
         ("uppercase", r#"{"field":"a"}"#),
