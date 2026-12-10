@@ -61,6 +61,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         wildcard::SETTINGS,
         #[cfg(feature = "coordinator")]
         replicas::SETTINGS,
+        #[cfg(all(feature = "writer", feature = "coordinator"))]
+        crate::by_query::reindex_settings::SETTINGS,
         crate::geospatial_setting::SETTINGS,
         crate::page_cache_setting::SETTINGS,
         crate::security_setting::SETTINGS,
