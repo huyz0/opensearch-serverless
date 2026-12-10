@@ -110,6 +110,16 @@ fn a_wildcard_field_is_refused_until_the_setting_is_on_then_searches_by_pattern(
     assert_eq!(count(&node, &q("prefix", "GET /")), 2);
     assert_eq!(count(&node, &q("regexp", ".*(users|Login).*")), 3);
     assert_eq!(count(&node, &q("regexp", ".*")), 6);
+    // A regexp reads its operators under its `flags`: `@` is any string only with ANYSTRING.
+    let flagged = |flags: &str| {
+        count(
+            &node,
+            &format!(r#"{{"regexp":{{"line":{{"value":"GET@","flags":"{flags}"}}}}}}"#),
+        )
+    };
+    assert_eq!(flagged("ALL"), 2);
+    assert_eq!(flagged("ANYSTRING"), 2);
+    assert_eq!(flagged("NONE"), 0);
     assert_eq!(
         count(
             &node,

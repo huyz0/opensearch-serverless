@@ -605,3 +605,4 @@ src/dsl/queries/wildcard_field.rs	port	server/src/main/java/org/opensearch/index
 src/dsl/slice.rs	port	server/src/main/java/org/opensearch/search/slice/SliceBuilder.java@3.10.0	fromXContent and its setters checks; the filter as a bool of two random-score bounds
 src/dsl/slice_tests.rs	new		tests of slice.rs
 src/dsl/queries/function_score_random/slice.rs	port	server/src/main/java/org/opensearch/search/slice/SliceBuilder.java@3.10.0	toFilter field checks, answered with the unsalted random function
+src/dsl/queries/regexp_flags.rs	port	server/src/main/java/org/opensearch/index/query/RegexpFlag.java@3.10.0	RegexpFlag.resolveValue and the regexp clause of RegexpQueryBuilder.doToQuery

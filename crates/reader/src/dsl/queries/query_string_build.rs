@@ -438,7 +438,7 @@ impl Overrides for Leaves<'_, '_> {
                         Failure::plain("illegal_argument_exception", e.to_string())
                     })?;
                 }
-                build::regexp_clause(self.cx, f, &pattern)
+                super::regexp_flags::clause(self.cx, f, &pattern, lucene_codecs::regexp::ALL)
             })())
         })
     }
