@@ -97,6 +97,26 @@ pub const HANDED_TIMEOUT: Duration = Duration::from_secs(1);
 /// The size a prepare request is encoded into at first: names and numbers.
 const PREPARE_HINT_BYTES: usize = 256;
 
+thread_local! {
+    static CAP: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `send` with every forwarded bulk it makes on this thread waiting no
+/// longer than `limit`: a group placed again inside a hold window must not
+/// run past the window's end.
+pub fn capped<T>(limit: Duration, send: impl FnOnce() -> T) -> T {
+    let before = CAP.with(|c| c.replace(Some(limit)));
+    let out = send();
+    CAP.with(|c| c.set(before));
+    out
+}
+
+/// The wait for an owner: `timeout`, cut to the cap [`capped`] set.
+fn wait_for(timeout: Duration) -> Duration {
+    CAP.with(|c| c.get())
+        .map_or(timeout, |cap| cap.min(timeout))
+}
+
 /// Sends bulks to shard owners over the transport client, signed.
 pub struct BulkForwarder<L> {
     client: Arc<Client>,
@@ -151,7 +171,7 @@ impl<L: Leases> BulkForwarder<L> {
             &self.auth,
             BULK_ACTION,
             (&lease, address),
-            self.timeout,
+            wait_for(self.timeout),
             request.encoded_size_hint(),
             |out| request.write(out),
         ) {
@@ -222,5 +242,21 @@ impl<L: Leases> BulkForwarder<L> {
             |out| request.write(out),
         )?;
         HandedResponse::read(&mut Input::new(answer.message())).map_err(|_| ForwardError::BadAnswer)
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::*;
+
+    #[test]
+    fn a_cap_cuts_the_wait_inside_its_scope_only() {
+        let full = Duration::from_secs(30);
+        assert_eq!(wait_for(full), full);
+        let cut = capped(Duration::from_secs(2), || wait_for(full));
+        assert_eq!(cut, Duration::from_secs(2));
+        let longer = capped(Duration::from_secs(90), || wait_for(full));
+        assert_eq!(longer, full, "a cap never lengthens the wait");
+        assert_eq!(wait_for(full), full, "and is gone after");
     }
 }

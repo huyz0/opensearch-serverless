@@ -101,14 +101,16 @@ impl WriterRole {
         shard: u32,
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
-        self.forward_from(std::time::Instant::now(), node, index, shard, group)
+        self.forward_from(&super::hold::BulkHold::start(), node, index, shard, group)
     }
 
     /// [`Self::forward`] with the hold window counted from `started`, the
     /// start of the bulk, so groups sent in later waves share its one window.
+    /// A group stops waiting once `peer`, the client of the bulk, has gone:
+    /// nobody is left to read the answer.
     pub(crate) fn forward_from(
         &self,
-        started: std::time::Instant,
+        bulk: &super::hold::BulkHold,
         node: &str,
         index: &IndexInfo,
         shard: u32,
@@ -121,12 +123,12 @@ impl WriterRole {
         }
         // A group past the node's cap fails at once, as it did without the
         // hold: a held group pins a request thread.
-        let Some(_place) = self.hold.enter() else {
+        let Some(_place) = self.hold.enter_for(bulk) else {
             return results;
         };
         // The window counts from the first send; one that cannot be added is
         // no window.
-        let Some(until) = started.checked_add(window) else {
+        let Some(until) = bulk.started.checked_add(window) else {
             return results;
         };
         let mut last = node.to_owned();
@@ -136,14 +138,21 @@ impl WriterRole {
             if left.is_zero() {
                 break;
             }
+            if bulk.client_gone() {
+                break;
+            }
             self.hold.sleep(super::hold::pause(attempt).min(left));
-            if self.hold.stopped() {
+            if self.hold.stopped() || bulk.client_gone() {
                 break;
             }
             attempt = attempt.saturating_add(1);
             results = match self.routes.owner(index, shard) {
                 Owner::Node(next) => {
-                    let sent = self.forward_once(&next, index, shard, group);
+                    // A resend waits no longer than what is left of the window.
+                    let left = until.saturating_duration_since(std::time::Instant::now());
+                    let sent = crate::forward::capped(left.max(super::hold::MIN_RESEND), || {
+                        self.forward_once(&next, index, shard, group)
+                    });
                     last = next;
                     sent
                 }

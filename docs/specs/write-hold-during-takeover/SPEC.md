@@ -34,6 +34,9 @@ None added. A pause reads no store. The one place a placement reads the store is
 - AC-10: one window per bulk. `Target::dispatch` counts the window from the start of the bulk (`forward_from`), so groups sent in a later fan-out wave share it instead of each starting a new one. Not tested end to end with more groups than threads; the unit tests cover the sleep only.
 
 - AC-11: healthy shards unaffected (`writes_to_healthy_shards_are_not_slowed_by_a_held_dead_owner`, `#[ignore]`, emulator, provisional): 4 clients writing to single-shard indices a survivor owns, beside a client whose shard owner was killed, hold 30 s. Healthy writes: 0 failures in both runs, p99 122 ms off and 126 ms on (744 and 732 writes). One run each.
+- AC-12: a held group stops waiting once the client of the bulk has closed its connection (`oss_rest::peer`: the connection loop notes its stream on the serving thread, one duplicated descriptor a connection; the bulk takes it before fanning out and a held group peeks it, no store request, before each pause). Test `a_held_group_stops_waiting_once_the_client_has_gone` (window 10 s, ends under 500 ms, asked once). Behind the HTTP/2 edge the upstream loopback connection decides: a client abort shows only if the edge closes it.
+- AC-13: one bulk holds at most half the node's `serverless.write.hold_max_groups` places (at least one), so a wide bulk to a dead owner cannot fail every other bulk at once (`BulkHold`, unit test `one_bulk_holds_at_most_half_the_places_and_gives_them_back`).
+- AC-14: a group placed again inside the window waits for its answer no longer than what is left of the window (at least 250 ms): `forward::capped` cuts the wait of every forwarded bulk made on the thread. Test `a_cap_cuts_the_wait_inside_its_scope_only`. The first send keeps the full forward timeout.
 
 ## Where an acknowledgement's time goes (2026-12-10, in-process nodes, emulator, provisional)
 
