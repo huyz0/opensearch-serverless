@@ -7,7 +7,7 @@
 use std::io::{self, Write};
 
 use lucene_search::index_searcher::IndexSearcher;
-use lucene_search::{BooleanQuery, Clause, DisjunctionMaxQuery, Explanation};
+use lucene_search::{BooleanQuery, Clause, DisjunctionMaxQuery, Explanation, TermInSetQuery};
 use oss_rest::write_json_str;
 
 use crate::search::Hit;
@@ -72,7 +72,35 @@ pub(crate) fn rewritten(query: &BooleanQuery) -> BooleanQuery {
         // ALLOC: one clause a clause of the query, bounded by its recording.
         *list = list.iter().map(clause).collect();
     }
+    for list in [&mut q.filter, &mut q.must_not] {
+        let taken = std::mem::take(list);
+        // ALLOC: one clause a filter or must-not clause, bounded by the query's recording.
+        *list = taken.into_iter().map(as_set_of_one).collect();
+    }
     q
+}
+
+/// A keyword term query (a constant score over a term) in a filter or
+/// must-not position as a one-term set. The engine's rewrite unwraps a
+/// constant-scored term there, as Lucene's does, and then explains a bare
+/// term with its scoring detail; OpenSearch's keyword term query is not a
+/// plain term, so its explanation is the flat one a set of terms has. The
+/// term is listed twice, which no `terms` query of one value produces, so
+/// [`one_term`] can tell the two apart in the explanation's names.
+fn as_set_of_one(c: Clause) -> Clause {
+    match c {
+        Clause::ConstantScore(cs) => match *cs.inner {
+            // ALLOC: one set of one term a keyword term, bounded by the query's recording.
+            Clause::Term(t) => {
+                Clause::TermInSet(TermInSetQuery::new(t.field, [t.term.clone(), t.term]))
+            }
+            // ALLOC: one box a constant score kept, bounded by the query's recording.
+            inner => Clause::ConstantScore(Box::new(lucene_search::ConstantScoreQuery::new(
+                inner, cs.score,
+            ))),
+        },
+        other => other,
+    }
 }
 
 /// The explanation of document `doc` for `query`, as a hit's is given.
@@ -155,35 +183,49 @@ fn as_opensearch_names_it(e: &Explanation) -> Explanation {
     }
     let required = out.description == "match on required clause, product of:";
     if let Some(clause) = out.details.get_mut(1).filter(|_| required)
-        && let Some(inner) = clause
-            .description
-            .strip_prefix("ConstantScore(")
-            .and_then(|d| d.strip_suffix(')'))
+        && let Some(inner) = one_term(&clause.description)
     {
-        // ALLOC: one name, the description's own length.
-        clause.description = inner.to_owned();
+        clause.description = inner;
     }
     // A filter clause that does not match: the clause and the reason it gives
     // name the unwrapped term query too.
     let failed = out
         .description
-        .strip_prefix("no match on required clause (ConstantScore(")
-        .and_then(|d| d.strip_suffix("))"))
-        .map(str::to_owned);
+        .strip_prefix("no match on required clause (")
+        .and_then(|d| d.strip_suffix(')'))
+        .and_then(|d| {
+            d.strip_prefix("ConstantScore(")
+                .and_then(|c| c.strip_suffix(')'))
+                .map(str::to_owned)
+                .or_else(|| one_term(d))
+        });
     if let Some(inner) = failed {
         // ALLOC: one name, the description's own length.
         out.description = format!("no match on required clause ({inner})");
         if let Some(reason) = out.details.first_mut()
-            && let Some(rest) = reason
-                .description
+            && let Some((name, id)) = reason.description.split_once(" doesn't match id ")
+            && let Some(term) = name
                 .strip_prefix("ConstantScore(")
-                .and_then(|d| d.split_once(") doesn't match id "))
+                .and_then(|c| c.strip_suffix(')'))
+                .map(str::to_owned)
+                .or_else(|| one_term(name))
         {
             // ALLOC: one name, the description's own length.
-            reason.description = format!("{} doesn't match id {}", rest.0, rest.1);
+            reason.description = format!("{term} doesn't match id {id}");
         }
     }
     out
+}
+
+/// `field:(term term)`, the name of the set [`as_set_of_one`] makes, as the
+/// term query `field:term`. A set of one value, `field:(term)`, is a real
+/// `terms` query and keeps its name.
+fn one_term(description: &str) -> Option<String> {
+    let (field, rest) = description.split_once(":(")?;
+    let both = rest.strip_suffix(')')?;
+    let (a, b) = both.split_once(' ')?;
+    // ALLOC: one name, the description's own length.
+    (a == b).then(|| format!("{field}:{a}"))
 }
 
 /// Writes `,"_explanation":{...}` for one hit: the value as Java prints the
