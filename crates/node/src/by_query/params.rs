@@ -39,6 +39,8 @@ pub(super) struct Params {
     pub reindex: Option<ReindexTarget>,
     /// `wait_for_completion=false`: run as a task.
     pub background: bool,
+    /// `routing` of a delete or update by query: the shards its search visits.
+    pub routing: Option<String>,
 }
 
 /// Which request is read.
@@ -169,6 +171,7 @@ impl Params {
             script,
             reindex: None,
             background,
+            routing: req.param("routing").map(std::borrow::Cow::into_owned), // ALLOC: one small string.
         })
     }
 
@@ -236,6 +239,7 @@ impl Params {
                 create,
             }),
             background,
+            routing: None,
         })
     }
 }

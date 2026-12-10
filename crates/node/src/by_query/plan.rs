@@ -57,7 +57,7 @@ impl ByQueryService {
             background: params.background,
             job: Box::new(move |cancel, progress| {
                 let started = Instant::now();
-                let shards: Vec<u32> = info.live_shards();
+                let shards: Vec<u32> = super::uri_query::shards(&info, params.routing.as_deref());
                 let source = QuerySource {
                     matches: &*me.matches,
                     budget: &me.budget,
@@ -105,7 +105,7 @@ impl ByQueryService {
                 let Some(script) = params.script.as_ref() else {
                     return Err(RestError::illegal_argument("[script] is required"));
                 };
-                let shards: Vec<u32> = info.live_shards();
+                let shards: Vec<u32> = super::uri_query::shards(&info, params.routing.as_deref());
                 let source = QuerySource {
                     matches: &*me.matches,
                     budget: &me.budget,

@@ -78,10 +78,43 @@ fn size_is_max_docs_and_the_scroll_parameters_change_nothing() {
             "/docs/_delete_by_query?expand_wildcards=all",
             "expand_wildcards",
         ),
-        ("/docs/_delete_by_query?routing=r", "unrecognized parameter"),
+        (
+            "/docs/_delete_by_query?preference=_local",
+            "unrecognized parameter",
+        ),
     ] {
         let bad = call(&r, "POST", target, Some(QUERY));
         assert_eq!(bad.status, 400, "{target}: {}", bad.text());
         assert!(bad.text().contains(word), "{target}: {}", bad.text());
     }
+}
+
+// docs/specs/node-delete-by-query AC-8
+#[test]
+fn routing_is_accepted_by_a_delete_and_an_update_by_query() {
+    let r = rig();
+    let hits: Vec<Hit> = ["a", "b"].iter().map(|id| put(&r, id)).collect();
+    *r.matches.hits.lock().unwrap() = hits;
+    let reply = call(
+        &r,
+        "POST",
+        "/docs/_delete_by_query?routing=a,b",
+        Some(QUERY),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert!(reply.text().contains(r#""deleted":2"#), "{}", reply.text());
+    assert!(
+        r.matches.queries.lock().unwrap().len() == 1,
+        "the one routed shard was searched"
+    );
+    let reindex = call(
+        &r,
+        "POST",
+        "/_reindex?routing=a",
+        Some(r#"{"source":{"index":"docs"},"dest":{"index":"dest"}}"#),
+    );
+    assert_eq!(
+        reindex.status, 400,
+        "a reindex's routing is a different thing"
+    );
 }
