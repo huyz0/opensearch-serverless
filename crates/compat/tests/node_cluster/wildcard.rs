@@ -35,7 +35,7 @@ fn replay_wildcard(name: &str) -> Vec<String> {
 /// A step listed here must still differ (the list is a ratchet: fixing a
 /// difference means deleting its row); every other step must match.
 const KNOWN_GAPS: &[(&str, &str)] = &[
-    // Stock's reported total drops the empty value across segments (it lists 9,897 hits under a total of 9,896).
+    // ACCEPTED: stock's reported total drops the empty value across segments (it lists 9,897 hits under a total of 9,896).
     ("search-wildcard.json", "wildcard: star only"),
     ("search-wildcard.json", "wildcard: three stars"),
     ("search-wildcard.json", "wildcard case-insensitive: ci star"),
@@ -44,12 +44,7 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("search-other.json", "regexp: dot star"),
     ("search-other.json", "regexp: any string"),
     ("search-other.json", "exists"),
-    // Stock never matches an empty term or pattern (wildcard, term, terms); ours matches it.
-    ("search-wildcard.json", "wildcard: empty pattern"),
-    ("search-other.json", "term: empty"),
-    ("search-other.json", "terms: empty string only"),
-    ("search-other.json", "terms: with empty"),
-    // Case folding of characters whose lower case differs in length (İ, Kelvin sign): ours is a superset.
+    // ACCEPTED: case folding of characters whose lower case differs in length (İ, Kelvin sign): ours is a superset.
     (
         "search-wildcard.json",
         "wildcard case-insensitive: ci istanbul",
@@ -58,11 +53,12 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "search-wildcard.json",
         "wildcard case-insensitive: ci kelvin",
     ),
-    // Not served: regexp flags and max_determinized_states, query_string on a wildcard field.
+    // TO CLOSE (every field type refuses them): regexp flags and max_determinized_states.
     ("search-other.json", "regexp with flags NONE"),
     ("search-other.json", "regexp max_determinized_states"),
+    // ACCEPTED: query_string on the field finds the lines; stock finds none (it does not take the wildcard path).
     ("search-other.json", "query_string"),
-    // Refused here, served by stock: aggregations, docvalue_fields, multi-value arrays, doc_values:false, normalizer.
+    // TO CLOSE: refused here, served by stock: aggregations, docvalue_fields, multi-value arrays, doc_values:false, normalizer.
     ("refusals.json", "terms aggregation"),
     ("refusals.json", "cardinality aggregation"),
     ("refusals.json", "docvalue_fields"),
@@ -71,12 +67,11 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("mapping.json", "second-value: star"),
     ("mapping.json", "doc-values-false: create"),
     ("mapping.json", "normalizer: create"),
-    // Error type and reason differ for refusals, field_caps reports aggregatable false, _mapping omits doc_values.
+    // ACCEPTED: stock answers range and sort with its own placeholder error (TODO, a 500 for sort), ours is a 400 that names the field.
+    // TO CLOSE with aggregations: field_caps reports aggregatable false.
     ("refusals.json", "range"),
-    ("refusals.json", "fuzzy"),
     ("refusals.json", "sort"),
     ("refusals.json", "field_caps"),
-    ("refusals.json", "get mapping"),
 ];
 
 #[test]
