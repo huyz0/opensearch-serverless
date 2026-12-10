@@ -113,8 +113,8 @@ impl Params {
             .is_some_and(|v| v == "false");
         let slices = match req.param("slices").as_deref() {
             None | Some("1") => 1,
-            Some("auto") if mode == Mode::Reindex => 0,
-            Some(n) if mode == Mode::Reindex => match n.parse::<usize>() {
+            Some("auto") => 0,
+            Some(n) => match n.parse::<usize>() {
                 Ok(n) if n >= 1 => n,
                 // ALLOC: error path; one message.
                 _ => {
@@ -123,7 +123,6 @@ impl Params {
                     )));
                 }
             },
-            Some(_) => return Err(unsupported("slices other than 1")),
         };
         if req.param("requests_per_second").is_some_and(|v| v != "-1") {
             return Err(unsupported("throttling"));
@@ -157,6 +156,11 @@ impl Params {
                 }
             },
         };
+        // `sort` only chooses which documents `max_docs` keeps: with no limit it
+        // changes nothing a client can see, and with one it is refused.
+        if req.param("sort").is_some() && max_docs != u64::MAX {
+            return Err(unsupported("sort with max_docs"));
+        }
         let refresh = refresh(req.param("refresh").as_deref())?;
         if mode == Mode::Reindex {
             let mut params = Self::reindex(

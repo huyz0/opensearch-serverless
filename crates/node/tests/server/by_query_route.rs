@@ -84,10 +84,16 @@ fn a_request_this_node_cannot_serve_is_refused() {
         ),
         ("/docs/_delete_by_query?max_docs=-1", QUERY, 400, "max_docs"),
         (
-            "/docs/_delete_by_query?slices=2",
+            "/docs/_delete_by_query?sort=n:asc&max_docs=1",
             QUERY,
             400,
             "not supported",
+        ),
+        (
+            "/docs/_delete_by_query?slices=0",
+            QUERY,
+            400,
+            "[slices] must be at least 1",
         ),
     ] {
         let reply = call(&r, "POST", target, Some(body));
@@ -191,7 +197,7 @@ fn an_update_by_query_this_node_cannot_serve_is_refused() {
         ),
         ("/docs/_update_by_query", match_all, "[script] is required"),
         (
-            "/docs/_update_by_query?slices=2",
+            "/docs/_update_by_query?sort=n&size=1",
             update_query("1"),
             "not supported",
         ),
@@ -223,4 +229,33 @@ fn an_update_by_query_this_node_cannot_serve_is_refused() {
         );
     }
     oss_reader::painless_switch::set_native_compile(false);
+}
+
+// docs/specs/by-query-search-params AC-1
+#[test]
+fn slices_preference_and_an_unlimited_sort_change_nothing_a_client_sees() {
+    for params in [
+        "slices=2",
+        "slices=auto",
+        "preference=_local",
+        "sort=n:asc",
+        "slices=3&preference=_primary&sort=n",
+    ] {
+        let r = rig();
+        let hits: Vec<Hit> = ["a", "b"].iter().map(|id| put(&r, id)).collect();
+        *r.matches.hits.lock().unwrap() = hits;
+        let reply = call(
+            &r,
+            "POST",
+            &format!("/docs/_delete_by_query?{params}"),
+            Some(QUERY),
+        );
+        assert_eq!(reply.status, 200, "{params}: {}", reply.text());
+        assert!(
+            reply.text().contains(r#""deleted":2"#),
+            "{params}: {}",
+            reply.text()
+        );
+        assert!(gone(&r, "a") && gone(&r, "b"), "{params}");
+    }
 }

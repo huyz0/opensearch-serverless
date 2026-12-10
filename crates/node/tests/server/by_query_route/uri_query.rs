@@ -79,7 +79,7 @@ fn size_is_max_docs_and_the_scroll_parameters_change_nothing() {
             "expand_wildcards",
         ),
         (
-            "/docs/_delete_by_query?preference=_local",
+            "/docs/_delete_by_query?not_a_parameter=1",
             "unrecognized parameter",
         ),
     ] {
