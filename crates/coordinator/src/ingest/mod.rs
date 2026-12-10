@@ -51,6 +51,7 @@ pub const PROCESSORS: &[&str] = &[
     "copy",
     "csv",
     "date",
+    "dissect",
     "fail",
     "grok",
     "gsub",
@@ -85,6 +86,7 @@ pub struct Pipeline {
 mod compile;
 mod csv;
 mod date;
+mod dissect;
 mod grok;
 mod grok_expand;
 mod gsub;
@@ -138,6 +140,7 @@ pub(super) enum Step {
     Script(script::Script),
     More(more::More),
     Date(date::Date),
+    Dissect(dissect::Dissect),
     Grok(grok::Grok),
     Csv(csv::Csv),
     Shape(shape::Shape),
