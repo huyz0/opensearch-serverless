@@ -220,7 +220,8 @@ impl CopyGates {
             out,
             "{{\"mode\":\"{}\",\"commits\":{},\"calls\":{},\"enough\":{},\"short\":{},\"stale\":{},\
              \"resent_whole\":{},\"busy\":{},\"substitutes\":{},\"infeasible\":{},\
-             \"observed_short\":{},\"released\":{},\"confirm_time_in_millis\":{},\"short_shards\":{},\
+             \"observed_short\":{},\"released\":{},\"spares\":{},\"spares_confirmed\":{},\"spares_skipped\":{},\
+             \"confirm_time_in_millis\":{},\"short_shards\":{},\
              \"short_shards_capped\":{},\"short_names\":[",
             match self.config().mode {
                 Mode::Off => "off",
@@ -238,6 +239,9 @@ impl CopyGates {
             s.infeasible.load(Relaxed),
             s.observed_short.load(Relaxed),
             s.released.load(Relaxed),
+            s.spares.load(Relaxed),
+            s.spares_confirmed.load(Relaxed),
+            s.spares_skipped.load(Relaxed),
             s.micros.load(Relaxed) / 1_000,
             short.shards,
             short.capped,

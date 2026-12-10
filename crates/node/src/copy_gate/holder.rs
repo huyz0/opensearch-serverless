@@ -43,6 +43,9 @@ struct Sent {
     resent: bool,
     /// A drain's or a repair's ask.
     bulk: bool,
+    /// A spare's ask: bounded by the node's spare budget, it takes no call
+    /// slot, so it never makes a counted ask wait.
+    spare: bool,
 }
 
 /// How one pass over the parts ended.
@@ -105,13 +108,24 @@ impl ShardGate {
 
     /// Remembers what `node` confirmed, within the bound.
     pub(super) fn remember(&self, node: &str, held: Remembered) {
+        let config = self.gates.config();
         let most = self
-            .rule(&self.gates.config())
+            .rule(&config)
             .max_asked()
+            .saturating_add(config.spare)
             .saturating_mul(2);
         let mut state = self.state();
+        // A late answer (a spare's) never replaces a newer commit's.
+        if state
+            .remembered
+            .iter()
+            .any(|(n, r)| n == node && r.key > held.key)
+        {
+            return;
+        }
         state.remembered.retain(|(n, _)| n != node);
-        // ALLOC: one entry a holder, at most twice the rule's asked.
+        // ALLOC: one entry a holder, at most twice the rule's asked and
+        // the spares.
         state.remembered.push((node.to_owned(), held));
         let over = state.remembered.len().saturating_sub(most);
         state.remembered.drain(..over);
@@ -125,6 +139,18 @@ impl ShardGate {
         key: Key,
         all: &Arc<[CopyFile]>,
         window: Window,
+    ) -> Answer {
+        self.ask_as(holder, key, all, window, false)
+    }
+
+    /// [`Self::ask`], as a spare's ask when `spare`.
+    pub(super) fn ask_as(
+        &self,
+        holder: &NodeLease,
+        key: Key,
+        all: &Arc<[CopyFile]>,
+        window: Window,
+        spare: bool,
     ) -> Answer {
         let remembered = self.remembered(&holder.node_id);
         let mut send = plan(remembered.as_ref(), &holder.ephemeral_id, key, all);
@@ -142,6 +168,7 @@ impl ShardGate {
                 slot_by: window.round,
                 resent,
                 bulk: window.bulk,
+                spare,
             };
             match self.pass(holder, key, files, &sent) {
                 Pass::Done(Answer::Confirmed(ephemeral)) => {
@@ -181,6 +208,7 @@ impl ShardGate {
             slot_by,
             resent,
             bulk,
+            spare,
         } = *sent;
         let mut parts = split_files(files);
         if parts.is_empty() {
@@ -194,8 +222,13 @@ impl ShardGate {
             let mut request = request(self, key, base, part);
             // A slot is waited for no longer than the round's timeout, so a
             // big list does not keep other shards waiting longer than that.
-            let Some(_slot) = self.gates.slots.take(slot_by.min(deadline)) else {
-                return Pass::Done(Answer::Busy);
+            let _slot = if spare {
+                None
+            } else {
+                let Some(slot) = self.gates.slots.take(slot_by.min(deadline)) else {
+                    return Pass::Done(Answer::Busy);
+                };
+                Some(slot)
             };
             match self.call(holder, &mut request, deadline, bulk) {
                 Ok(CopyConfirmResponse::Confirmed { ephemeral_id }) => match &answered {

@@ -168,6 +168,7 @@ pub(in crate::boot) fn parts(
             rule,
             deadline: budget,
             rate: crate::copy_tuning::DEFAULT_RECOVERY,
+            spare: 0,
         },
     );
     let descriptors = DescriptorStore::new(

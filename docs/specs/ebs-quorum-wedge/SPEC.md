@@ -46,5 +46,5 @@ Entry 3 was never acked: an ack needs the own copy and one peer, and neither pee
 - The jump goes to the trim of an answered holder of `L` whose run starts at its trim (`start <= trim`); a holder whose run starts above its trim (a seeded replacement) proves nothing about the entries between and gives no jump: the close fails. A replica filled empty now carries the holder's trim, so it qualifies; none filled by the older empty-target path are deployed (`ebs` answers 501).
 - A replica raising its trim frees the slots below it before placing the entry, so a jump over a long gap costs no slot per skipped entry.
 - `Closed.jumped` counts replicas holding part of the epoch that jumped; a replica holding nothing of it also starts at the trim and is not counted.
-- AC-6 is pending on the model branch.
+- AC-6 is done on the model branch (commit f97d467b).
 

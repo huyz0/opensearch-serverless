@@ -310,6 +310,7 @@ fn drain_over(
         rule: CopyRule::new(rule.0, rule.1).expect("rule"),
         deadline: Duration::from_secs(10),
         rate: 0,
+        spare: 0,
     };
     let gates = CopyGates::with_clock(
         "d",

@@ -162,6 +162,7 @@ fn wire_copy_gates(
                 rule: oss_cluster::copies::CopyRule::default(),
                 deadline: Duration::from_millis(DEFAULT_DEADLINE_MILLIS),
                 rate: crate::copy_tuning::DEFAULT_RECOVERY,
+                spare: 0,
             },
             |gate| GateConfig {
                 mode: if gate.enforce {
@@ -172,6 +173,7 @@ fn wire_copy_gates(
                 rule: gate.rule,
                 deadline: Duration::from_millis(gate.deadline_millis),
                 rate: crate::copy_tuning::DEFAULT_RECOVERY,
+                spare: 0,
             },
         ),
     );
