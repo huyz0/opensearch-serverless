@@ -350,6 +350,7 @@ impl crate::assemble::Assembled {
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
         let (role, repair) = (Arc::clone(&self.role), Arc::clone(&self.repair));
+        let gc = Arc::clone(&self.gc);
         let search = Arc::clone(&self.search);
         let (quorum, writer) = (Arc::clone(&self.quorum_log), Arc::clone(&self.role));
         let tail_writer = Arc::clone(&self.role);
@@ -365,6 +366,7 @@ impl crate::assemble::Assembled {
                         role.gating_copy_gates().map(|g| g.stats_json()),
                         &[
                             ("repair", repair.get().map(|r| r.stats().json())),
+                            ("gc", gc.get().map(|draw| draw())),
                             (
                                 "peer_reads",
                                 search
@@ -402,7 +404,8 @@ impl crate::assemble::Assembled {
 /// each of `parts` that is there under its name: the repair's under
 /// `repair` (docs/specs/ebs-repair AC-6), the peer copies' under
 /// `peer_reads` (docs/specs/ebs-peer-reads AC-7), the sheds' under `shed`
-/// (docs/specs/ebs-disk-shed AC-8).
+/// (docs/specs/ebs-disk-shed AC-8), the per-node GC's under `gc`
+/// (docs/specs/ebs-node-gc).
 #[cfg(feature = "reader")]
 fn copies_section(gates: Option<String>, parts: &[(&str, Option<String>)]) -> Option<String> {
     let mut there = parts

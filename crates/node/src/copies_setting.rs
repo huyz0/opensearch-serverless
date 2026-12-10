@@ -191,6 +191,19 @@ pub const SHED_IDLE_MILLIS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// `serverless.copies.gc.interval_millis`: how often a holder reads the
+/// change stripes of the indexes it holds and lets go of deleted indexes'
+/// shards; 0 turns it off (docs/specs/ebs-node-gc).
+pub const GC_INTERVAL_MILLIS: LongSetting = LongSetting::new(
+    "serverless.copies.gc.interval_millis",
+    300_000,
+    0,
+    86_400_000,
+    Scope::Node,
+    "How often, in milliseconds, a holder checks whether indexes it holds copies of were deleted; 0 turns it off; under 10000 reads as 10000.",
+)
+.dynamic();
+
 /// `serverless.copies.repair`: `off` (a lost holder's record is cleared
 /// after the grace, nothing copied) or `hybrid` (its recorded shards are
 /// copied up to the rule on live holders first, the object store counted
@@ -297,6 +310,7 @@ pub static SETTINGS: &[&Setting] = &[
     CONFIRM_TIMEOUT_MILLIS.setting(),
     SHED_IDLE_ENABLED.setting(),
     SHED_IDLE_MILLIS.setting(),
+    GC_INTERVAL_MILLIS.setting(),
     REPAIR.setting(),
     REPAIR_GIVE_UP_MILLIS.setting(),
     PEER_READS.setting(),

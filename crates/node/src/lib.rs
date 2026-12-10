@@ -24,6 +24,8 @@ mod assemble_publishing;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod assemble_reader_store;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod assemble_running;
+#[cfg(all(feature = "reader", feature = "writer"))]
 mod assemble_writer;
 #[cfg(feature = "reader")]
 pub mod async_search;
@@ -233,6 +235,8 @@ pub mod nested_setting;
 pub mod newest;
 #[cfg(feature = "reader")]
 pub mod newest_ask;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod node_gc;
 #[cfg(feature = "writer")]
 pub mod nodes_route;
 #[cfg(all(feature = "reader", feature = "writer"))]

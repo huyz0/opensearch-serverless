@@ -4,7 +4,7 @@
 //! once the node holds its lease answers with a holder over the reader's
 //! local copies and this node's holdings record, claimed for this process.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use oss_blob::BlobStore;
 use oss_blob::state::BlobState;
@@ -236,13 +236,27 @@ pub(super) fn wire(
         (client, auth, Arc::clone(&live)),
         &assembled.repair,
     )?;
+    // The per-node GC, filled once the holder's record is reconciled.
+    let gc: Arc<OnceLock<Arc<crate::node_gc::Watch>>> = Arc::default();
+    let (watching, settings) = (Arc::clone(&gc), Arc::clone(&live));
+    let collecting = super::renew::Renewal::spawn_named("ebs-gc", GC_TICK, move || {
+        if let Some(watch) = watching.get() {
+            watch.tick(
+                crate::node_gc::interval(&*settings.current()),
+                std::time::Instant::now(),
+            );
+        }
+    })
+    .map_err(|e| BootError::Cluster(format!("the ebs gc thread: {e}")))?;
     holder(
         slot,
         assembled,
         (config, ephemeral, store),
         (membership, readiness, clock, (client, auth, live)),
+        &gc,
     )?;
     guards.push(repairing);
+    guards.push(collecting);
     Ok(guards)
 }
 
@@ -252,6 +266,7 @@ fn holder(
     assembled: &crate::assemble::Assembled,
     (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
     (membership, readiness, clock, (client, auth, live)): At<'_>,
+    gc: &Arc<OnceLock<Arc<crate::node_gc::Watch>>>,
 ) -> Result<(), BootError> {
     let Some(copies) = assembled.search.local_copies() else {
         // The holder switch is the cluster's: a node that keeps no copies
@@ -280,6 +295,13 @@ fn holder(
     let parts =
         ebs_drain::parts(config, store, membership, (client, auth)).map_err(BootError::Cluster)?;
     let deleted = ebs_drain::deleted_check(config, store).map_err(BootError::Cluster)?;
+    let collect = (
+        oss_meta::ChangeStripes::new(Arc::clone(store), &config.base)
+            .map_err(|e| BootError::Cluster(format!("the gc's change stripes: {e}")))?,
+        ebs_drain::deleted_check(config, store).map_err(BootError::Cluster)?,
+        Arc::clone(gc),
+        Arc::clone(&assembled.gc),
+    );
     // A drain asked before the record is reconciled answers `starting`,
     // and starts once the evacuation is built.
     let drain = ebs_drain::NodeDrain::new();
@@ -316,12 +338,28 @@ fn holder(
             );
             slot.set(Arc::new(ConfirmHandler::new(Some(Arc::new(holder)))))
                 .ok();
+            let (stripes, looks, gc, stats) = collect;
+            let watch = Arc::new(crate::node_gc::Watch::new(
+                Box::new(stripes),
+                Box::new(looks),
+                Arc::clone(&copies) as Arc<dyn crate::node_gc::Held>,
+                Arc::clone(&holdings) as Arc<dyn crate::node_gc::Record>,
+            ));
+            // The marks first: a delete after the start's look-up began is
+            // seen at the first pass.
+            watch.mark();
             ebs_drain::release_deleted(&deleted, &copies, &holdings);
+            let drawn = Arc::clone(&watch);
+            stats.set(Box::new(move || drawn.stats().json())).ok();
+            gc.set(watch).ok();
             ebs_drain::install(&drain, parts, copies, activity, holdings, live);
         })
         .map_err(|e| BootError::Cluster(format!("the holdings reconcile thread: {e}")))?;
     Ok(())
 }
+
+/// How often the GC thread asks whether a pass is due.
+const GC_TICK: Duration = Duration::from_secs(10);
 
 /// How long the reconcile waits before trying again, at first and at most.
 const RETRY_FIRST: Duration = Duration::from_secs(1);

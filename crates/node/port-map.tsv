@@ -295,6 +295,7 @@ src/usage_extensions.rs	new		what each tenant's extension module calls cost, in 
 src/boot/edge.rs	new		starts the HTTP/2 front beside the HTTP/1.1 server; the Java transports serve HTTP/2 themselves
 src/boot/config/edge.rs	new		OSS_EDGE_* settings of the HTTP/2 front
 src/metadata_block.rs	new		the index.blocks.metadata check shared by the settings, alias and delete routes
+src/assemble_running.rs	new		the Running struct, moved out of assemble.rs for its size
 src/assemble_writer.rs	new		the Writer struct, moved out of assemble.rs for its size
 src/search_pipeline_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SearchPipelineHandler.java	put, get and delete routes over the document set; the stored pipeline a search names is read here
 src/search_pipeline_run.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SearchPlanner.java	the search_pipeline parameter: pipeline_missing, _none, the request side before the search
@@ -884,6 +885,9 @@ src/copy_confirm/tests/answering.rs	new		the copy confirm test that a shard is a
 src/copy_confirm/tests/flags.rs	new		tests of a confirm ask's deadline (expired asks copy nothing) and bulk mark (copied as the bulk class)
 src/copy_confirm/tests/batch.rs	new		the copy confirm tests of group commit, names refused before a copy and record errors
 src/copy_gate.rs	new		the writer's copy gate: holders asked before a commit swap (docs/specs/ebs-copy-confirm)
+src/node_gc.rs	new		a running holder lets go of deleted indexes' shards through the change stripes and prunes its holdings record (docs/specs/ebs-node-gc)
+src/node_gc/stats.rs	new		the per-node GC's counters and their JSON, split from node_gc.rs for its size
+src/node_gc_tests.rs	new		tests of the per-node GC over fakes
 src/ebs_drain.rs	new		a draining holder's evacuation of its held shards in EBS mode: barrier, asks, register re-read, release
 src/ebs_drain/seams.rs	new		what a drain runs over and reports: its seams and status
 src/ebs_drain/tests.rs	new		the drain's test fakes: held shards, registers, the record and a scripted link
