@@ -373,6 +373,7 @@ pub(crate) fn nothing_held() -> Arc<Evacuation> {
 }
 
 mod asks;
+mod pause;
 mod start;
 mod walks;
 mod wiring;

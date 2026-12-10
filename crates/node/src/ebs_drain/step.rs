@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use oss_blob::register::ABSENT_GENERATION;
 use oss_cluster::copies::WriterCopy;
 use oss_transport::actions::copy_confirm::CopyFile;
 use oss_writer::publish::GateVerdict;
@@ -21,7 +22,8 @@ pub type ToKeep<'a> = &'a dyn Fn((u64, u64), &Arc<[CopyFile]>) -> Vec<Kept>;
 /// How a shard's step ended when it did not wait.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// The index is gone, is another index, or lacks the shard.
+    /// The index is gone, is another index, or lacks the shard; or the
+    /// shard has published nothing and no set kept may publish.
     Gone,
     /// Holders keep the commit the register names, and the register did
     /// not move while they were asked.
@@ -72,10 +74,16 @@ pub fn keep_up(
             } => (term, generation, files),
         };
         let mut stale = false;
+        let mut asked = false;
         for (key, files) in to_keep((term, generation), &files) {
             if stopped() {
                 return Err(Waiting::Error);
             }
+            // The absent register's own list is empty: nothing to keep.
+            if generation == ABSENT_GENERATION && files.is_empty() {
+                continue;
+            }
+            asked = true;
             match shard.gate.keep(shard.writer, key, &files, shard.budget) {
                 GateVerdict::Enough => {}
                 GateVerdict::Stale => {
@@ -84,6 +92,11 @@ pub fn keep_up(
                 }
                 GateVerdict::Short => return Err(Waiting::Fleet),
             }
+        }
+        if !asked && generation == ABSENT_GENERATION {
+            // Nothing published and nothing kept that may publish: no ask
+            // to hold, so no second look.
+            return Ok(Step::Gone);
         }
         let again = commits.look(shard.index, shard.uuid, shard.number);
         let moved = !matches!(

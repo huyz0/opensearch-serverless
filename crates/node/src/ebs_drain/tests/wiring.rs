@@ -66,7 +66,17 @@ fn ac11_a_look_reads_the_descriptor_and_the_register_and_tells_the_cases_apart()
     assert_eq!(look("u1", 0), Look::Gone, "no index");
     create(&s3, &IndexRecord::new("logs", "u1", 2));
     assert_eq!(look("u1", 2), Look::Gone, "a shard the index lacks");
-    assert_eq!(look("u1", 0), Look::Gone, "no register");
+    // docs/specs/ebs-open-items AC-1: nothing published yet is a commit
+    // at the absent generation with no files, not a gone shard.
+    assert_eq!(
+        look("u1", 0),
+        Look::Commit {
+            term: 0,
+            generation: 0,
+            files: Arc::from(Vec::new()),
+        },
+        "no register"
+    );
     register(&s3, "u1", 0, &manifest(&["_1.si", "_0.si"]));
     // An old index's register under its own uuid: the name is another
     // index now, so the shard is gone.

@@ -249,8 +249,16 @@ impl DrainCommits {
         };
         let read = match self.store.read_register(&key, buf) {
             Ok(Some(read)) => read,
-            // The descriptor names the shard and its register is gone.
-            Ok(None) => return Look::Gone,
+            // The descriptor names the shard and nothing is published yet:
+            // a writer's first commit is gated over the absent generation,
+            // so sets kept there must still be asked of others.
+            Ok(None) => {
+                return Look::Commit {
+                    term: 0,
+                    generation: oss_blob::register::ABSENT_GENERATION,
+                    files: Arc::from(Vec::new()),
+                };
+            }
             Err(_) => return Look::Wait(Waiting::Error),
         };
         let Ok(manifest) = CommitManifest::parse(buf.get(..read.len).unwrap_or_default()) else {
