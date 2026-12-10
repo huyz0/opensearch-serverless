@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use oss_format::NodeLogEpoch;
 
@@ -13,13 +14,22 @@ use crate::log::{NodeLogTakeover, TakeoverError};
 pub type PredecessorsFactory =
     Box<dyn Fn(&str) -> Result<Option<Arc<NodeLogTakeover>>, TakeoverError> + Send + Sync>;
 
+/// A node's log and when it was made; none when the node has no lease.
+type Made = (Instant, Option<Arc<NodeLogTakeover>>);
+
 /// The predecessors a batch of takes shares: one [`NodeLogTakeover`] per
 /// node, and with it one fence and one lease read, however many of the
 /// shards taken name it.
 pub struct Predecessors {
     make: PredecessorsFactory,
-    made: Mutex<BTreeMap<String, Option<Arc<NodeLogTakeover>>>>,
+    made: Mutex<BTreeMap<String, Made>>,
+    reuse: Duration,
 }
+
+/// How long a log made for a node is shared by the takes that name it. A
+/// node that wrote into later epochs since (it died and came back under its
+/// id, or it let go of a shard and opened it again) is read afresh after it.
+const REUSE: Duration = Duration::from_secs(10);
 
 impl Predecessors {
     /// Predecessors made by `make`.
@@ -29,7 +39,15 @@ impl Predecessors {
             make,
             // ALLOC: one entry a node whose log the batch reads, a handful.
             made: Mutex::new(BTreeMap::new()),
+            reuse: REUSE,
         }
+    }
+
+    /// The same, sharing a log made for a node for `reuse` instead of the default.
+    #[must_use]
+    pub fn with_reuse(mut self, reuse: Duration) -> Self {
+        self.reuse = reuse;
+        self
     }
 
     /// The log of `writer`, made on the first ask.
@@ -39,12 +57,14 @@ impl Predecessors {
     /// When the factory fails; the next ask tries again.
     pub fn of(&self, writer: &str) -> Result<Option<Arc<NodeLogTakeover>>, TakeoverError> {
         let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(known) = made.get(writer) {
+        if let Some((at, known)) = made.get(writer)
+            && at.elapsed() < self.reuse
+        {
             return Ok(known.clone());
         }
         let log = (self.make)(writer)?;
         // ALLOC: the node's name, once a batch.
-        made.insert(writer.to_owned(), log.clone());
+        made.insert(writer.to_owned(), (Instant::now(), log.clone()));
         Ok(log)
     }
 
@@ -64,7 +84,7 @@ impl Predecessors {
         let stale = {
             let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
             made.get(writer)
-                .and_then(Option::as_ref)
+                .and_then(|(_, log)| log.as_ref())
                 .is_some_and(|log| !same_epochs(log.epochs(), epochs))
         };
         if stale {
@@ -174,6 +194,18 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         p.forget("node-1");
         p.of("node-1").expect("made");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_log_is_made_again_once_its_reuse_time_has_passed() {
+        let (p, calls) = counting(vec![epoch(1, 0)]);
+        let p = p.with_reuse(Duration::from_millis(30));
+        p.of("node-1").expect("made");
+        p.of("node-1").expect("shared");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        std::thread::sleep(Duration::from_millis(60));
+        p.of("node-1").expect("made again");
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 

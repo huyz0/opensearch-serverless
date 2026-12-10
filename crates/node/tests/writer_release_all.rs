@@ -108,13 +108,12 @@ fn a_publish_racing_the_release_neither_panics_nor_wedges_the_shard() {
     }
 }
 
-/// Found by the racing test: in this rig a write acknowledged after the
-/// first reopen (the node's own epoch is fenced by it) is not replayed by
-/// the next reopen, and the next write reuses its sequence number. It
-/// happens after a failed put too, so it is not the release this change adds.
-/// Open: find out whether the rig or the same-node reopen is at fault.
+/// Found by the racing test: a write acknowledged after the first reopen
+/// (which fences the node's own epoch, so the log rolls to the next) was not
+/// replayed by the next reopen and its sequence number was reused: the node's
+/// own log was read once, by its epochs then, and kept. It also happened after
+/// a failed put, so it was not the release this change adds.
 #[test]
-#[ignore = "open finding: an acknowledged write after an epoch roll is not replayed by the next same-node reopen"]
 fn a_write_acknowledged_after_an_epoch_roll_survives_the_next_reopen() {
     let (_c, one) = writer();
     one.role.release_all();
@@ -128,4 +127,20 @@ fn a_write_acknowledged_after_an_epoch_roll_survives_the_next_reopen() {
         got.is_some_and(|g| g.is_some()),
         "the acknowledged write is still there"
     );
+}
+
+#[test]
+fn a_write_acknowledged_after_a_failed_put_survives_the_next_failed_put() {
+    use oss_blob::S3Op;
+    let (c, one) = writer();
+    for round in 0..4 {
+        let id = format!("q{round}");
+        let landed = (0..4).any(|_| matches!(write(&one.role, &id), ItemResult::Written { .. }));
+        assert!(landed, "{id} wrote");
+        // A failed put releases the shard like any failed write.
+        c.store.fail_next(S3Op::Put, 1);
+        let _ = write(&one.role, "doomed");
+        let got = (0..4).find_map(|_| one.role.get(&info(), 0, &id, true).ok());
+        assert!(got.is_some_and(|g| g.is_some()), "{id} is still there");
+    }
 }
