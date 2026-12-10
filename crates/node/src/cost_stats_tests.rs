@@ -1,0 +1,84 @@
+//! The `serverless_cost` section's shape (`#[cfg(test)]` only).
+
+use std::sync::Arc;
+
+use super::{CostParts, zeros};
+use oss_quorum_log::{CountingDisk, Disk, FsDisk};
+
+use crate::cost_tap::CostTap;
+
+fn parse(json: &str) -> serde_json::Value {
+    serde_json::from_str(json).unwrap()
+}
+
+// docs/specs/ebs-cost-meter AC-7
+#[test]
+fn zeros_carry_every_family_and_field() {
+    let z = parse(&zeros());
+    assert_eq!(z["state_ops"]["backend"], "object_store");
+    assert_eq!(z["state_ops"]["swap"], 0);
+    assert_eq!(z["transport"]["cross_zone"]["sent"], 0);
+    for part in ["quorum_log", "local_copies"] {
+        assert_eq!(z["disk"][part]["iops_pessimistic"], 0, "{z}");
+    }
+    assert_eq!(z["disk"]["local_copies"]["pin_syncs"], 0);
+}
+
+// docs/specs/ebs-cost-meter AC-7
+#[test]
+fn each_count_lands_under_its_own_name() {
+    let parts = CostParts::new(Arc::new(CostTap::new(Some("a"))));
+    let copies = oss_blob::fs::DiskCount {
+        writes: 1,
+        write_bytes: 2,
+        write_ios: 3,
+        reads: 4,
+        read_bytes: 5,
+        read_ios: 6,
+        syncs: 7,
+        dir_syncs: 8,
+    };
+    let j = parse(&parts.json(Some((copies, 9))));
+    let c = &j["disk"]["local_copies"];
+    let got: Vec<u64> = [
+        "writes",
+        "write_bytes",
+        "reads",
+        "read_bytes",
+        "syncs",
+        "dir_syncs",
+        "pin_syncs",
+    ]
+    .iter()
+    .map(|k| c[k].as_u64().unwrap())
+    .collect();
+    assert_eq!(got, [1, 2, 4, 5, 7, 8, 9]);
+    // I/Os 3 + 6, plus a write a pin append; then a sync each: 7 + 8 + 9.
+    assert_eq!(c["iops_optimistic"], 18);
+    assert_eq!(c["iops_pessimistic"], 18 + 7 + 8 + 9);
+    let dir = oss_testkit::TempDir::new("cost-stats");
+    let disk = CountingDisk::new(
+        Box::new(FsDisk::new(dir.path()).unwrap()),
+        parts.replica_disk(),
+    );
+    let file = disk.open("j", true).unwrap();
+    file.append(&[1; 10]).unwrap();
+    file.sync().unwrap();
+    file.read_at(0, &mut [0; 3]).unwrap();
+    disk.sync_dir().unwrap();
+    let q = &parse(&parts.json(None))["disk"]["quorum_log"];
+    let got: Vec<u64> = [
+        "writes",
+        "write_bytes",
+        "reads",
+        "read_bytes",
+        "syncs",
+        "dir_syncs",
+        "iops_optimistic",
+        "iops_pessimistic",
+    ]
+    .iter()
+    .map(|k| q[k].as_u64().unwrap())
+    .collect();
+    assert_eq!(got, [1, 10, 1, 3, 1, 1, 2, 4]);
+}

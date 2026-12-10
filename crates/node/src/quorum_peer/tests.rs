@@ -90,6 +90,7 @@ fn a_lease_names_its_process_when_its_address_parses() {
             node_id: "n2".into(),
             ephemeral_id: "e2".into(),
             address: "127.0.0.1:9300".parse().unwrap(),
+            zone: None,
         })
     );
     lease.address = "nowhere".into();

@@ -101,6 +101,7 @@ fn info() -> IndexInfo {
         ebs: false,
         default_pipeline: None,
         final_pipeline: None,
+        merge: Default::default(),
     }
 }
 

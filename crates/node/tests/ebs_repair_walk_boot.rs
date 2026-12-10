@@ -227,7 +227,12 @@ fn a_holder_restarted_after_its_index_was_deleted_lets_its_copies_go() {
     let other = nodes[1 - holder].addr();
     let deleted = support::request(other, "DELETE", "/logs", None);
     assert_eq!(deleted.status, 200, "{}", deleted.text());
-    assert!(pins(&copies[holder]), "a running holder hears of no delete");
+    // Its GC reads the stripes again only an interval (5 minutes) after
+    // its start.
+    assert!(
+        pins(&copies[holder]),
+        "not yet heard of at a running holder"
+    );
     drop(nodes.remove(holder));
     let again = node(id, &root, &copies[holder]);
     assert!(

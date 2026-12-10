@@ -228,26 +228,42 @@ fn after_a_shed_an_increment_needs_the_whole_list_and_a_whole_copy_confirms() {
     assert!(holds(&copies, "i/0"));
 }
 
-// docs/specs/ebs-repair-walk AC-7
+// docs/specs/ebs-repair-walk AC-7, docs/specs/ebs-node-gc AC-2
 #[test]
-fn a_deleted_indexs_shard_is_let_go_unless_it_was_answered_since_start() {
+fn a_deleted_indexs_shard_is_let_go_unless_answered_since_the_look_up() {
     let dir = TempDir::new("release-unanswered");
     let s3 = s3();
     let copies = start(&dir, &s3, 1 << 20, 100);
     hold(&copies, "b/0", &[file("pack/p", 0, 3_000)]);
     hold(&copies, "c/0", &[file("pack/p", 10_000, 1_000)]);
+    let looked = Instant::now();
     copies.begin("b/0");
-    assert!(!copies.release_unanswered("b/0"), "being answered");
+    assert!(copies.holds("b/0"));
+    assert!(
+        !copies.release_untouched_since("b/0", looked),
+        "being answered"
+    );
     copies.end("b/0");
-    assert!(!copies.release_unanswered("b/0"), "answered since start");
+    assert!(
+        !copies.release_untouched_since("b/0", looked),
+        "answered after the look-up"
+    );
     assert!(holds(&copies, "b/0"));
     assert!(on_disk(&dir, "pack/p", 0, 3_000));
-    assert!(copies.release_unanswered("c/0"));
-    assert!(!holds(&copies, "c/0"));
+    assert!(copies.release_untouched_since("c/0", looked));
+    assert!(!holds(&copies, "c/0") && !copies.holds("c/0"));
     assert!(!on_disk(&dir, "pack/p", 10_000, 1_000), "its files go too");
     assert!(holds(&copies, "b/0"), "others stay");
     assert!(
-        copies.release_unanswered("x/0"),
+        copies.release_untouched_since("x/0", looked),
         "nothing held: nothing to do"
     );
+    // A confirmation begun before its pins holds the shard's line.
+    copies.begin("z/0");
+    assert!(copies.holds("z/0"), "being answered, not yet pinned");
+    copies.end("z/0");
+    assert!(!copies.holds("z/0"));
+    // On a running node: answered before a later look-up, let go.
+    assert!(copies.release_untouched_since("b/0", Instant::now()));
+    assert!(!holds(&copies, "b/0") && !copies.holds("b/0"));
 }

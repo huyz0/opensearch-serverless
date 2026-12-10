@@ -43,10 +43,27 @@ pub struct IndexInfo {
     /// index in the `ebs` storage mode always enforces): how its writer's
     /// copy gate treats its commits in place of the cluster's mode.
     pub copy_gate: Option<IndexGate>,
-    /// Whether `index.serverless.storage.mode` names anything but `hybrid`
-    /// (an unreadable value counts): its writes go to the node's quorum
-    /// write log, never to S3 (docs/specs/ebs-quorum-writer).
+    /// Whether its writes go to the node's quorum write log, never to the S3
+    /// log: `index.serverless.storage.mode` names anything but `hybrid` (an
+    /// unreadable value counts; docs/specs/ebs-quorum-writer), or
+    /// `index.serverless.write_log` is `quorum` (docs/specs/hybrid-quorum-log).
     pub ebs: bool,
+    /// Its own merge policy (`index.merge.policy.*`), each value in place of
+    /// the node's when set.
+    pub merge: IndexMergePolicy,
+}
+
+/// One index's own merge policy, read from `index.merge.policy.*`: each
+/// value set takes the place of the node's `serverless.writer.merge.*`, as
+/// the node bounds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IndexMergePolicy {
+    /// `index.merge.policy.segments_per_tier`, a fraction rounded down.
+    pub segments_per_tier: Option<u64>,
+    /// `index.merge.policy.max_merge_at_once`.
+    pub max_merge_at_once: Option<u64>,
+    /// `index.merge.policy.max_merged_segment`, in bytes.
+    pub max_merged_segment_bytes: Option<u64>,
 }
 
 /// How one index's commits are gated on copies, in place of the cluster's
@@ -123,6 +140,7 @@ mod routing_tests {
             spare: None,
             copy_gate: None,
             ebs: false,
+            merge: IndexMergePolicy::default(),
         }
     }
 

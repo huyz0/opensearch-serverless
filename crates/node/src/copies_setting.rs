@@ -191,6 +191,33 @@ pub const SHED_IDLE_MILLIS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// `serverless.copies.gc.interval_millis`: how often a holder reads the
+/// change stripes of the indexes it holds and lets go of deleted indexes'
+/// shards; 0 turns it off (docs/specs/ebs-node-gc).
+pub const GC_INTERVAL_MILLIS: LongSetting = LongSetting::new(
+    "serverless.copies.gc.interval_millis",
+    300_000,
+    0,
+    86_400_000,
+    Scope::Node,
+    "How often, in milliseconds, a holder checks whether indexes it holds copies of were deleted; 0 turns it off; under 10000 reads as 10000.",
+)
+.dynamic();
+
+/// `serverless.copies.scrub.bytes_per_second`: how fast a holder re-reads
+/// the files it keeps pinned to check them against their footers; 0 turns
+/// the scrub off (docs/specs/ebs-scrub). Plain bytes, like the copies'
+/// other numbers.
+pub const SCRUB_BYTES_PER_SECOND: LongSetting = LongSetting::new(
+    "serverless.copies.scrub.bytes_per_second",
+    0,
+    0,
+    1 << 30,
+    Scope::Node,
+    "How many bytes a second a holder re-reads of the files it keeps pinned to check their checksums; 0 turns the scrub off.",
+)
+.dynamic();
+
 /// `serverless.copies.repair`: `off` (a lost holder's record is cleared
 /// after the grace, nothing copied) or `hybrid` (its recorded shards are
 /// copied up to the rule on live holders first, the object store counted
@@ -268,6 +295,20 @@ pub const STORAGE_MODE: ChoiceSetting = ChoiceSetting::new(
     "Where this index's acknowledged writes are kept: hybrid (the object store) or ebs (node disks, not yet accepted). Set at create only.",
 );
 
+/// `index.serverless.write_log`: the log a `hybrid` index's writes are
+/// acknowledged on: `s3` (the node's S3 write log) or `quorum` (the node's
+/// quorum write log, on its replica and peers in two other zones; the
+/// object store still keeps every published write). Final: set at create
+/// only, so all of a shard's writers log alike (docs/specs/hybrid-quorum-log).
+pub const WRITE_LOG: ChoiceSetting = ChoiceSetting::new(
+    "index.serverless.write_log",
+    "s3",
+    &["s3", "quorum"],
+    Scope::Index,
+    "The log this index's writes are acknowledged on: s3 (the node's S3 write log) or quorum \
+     (the node's quorum write log across zones). Set at create only.",
+);
+
 /// `index.serverless.copies.publish_gate`: this index's gate mode in place
 /// of [`PUBLISH_GATE`]; unset follows the cluster.
 pub const INDEX_PUBLISH_GATE: ChoiceSetting = ChoiceSetting::new(
@@ -297,11 +338,14 @@ pub static SETTINGS: &[&Setting] = &[
     CONFIRM_TIMEOUT_MILLIS.setting(),
     SHED_IDLE_ENABLED.setting(),
     SHED_IDLE_MILLIS.setting(),
+    GC_INTERVAL_MILLIS.setting(),
+    SCRUB_BYTES_PER_SECOND.setting(),
     REPAIR.setting(),
     REPAIR_GIVE_UP_MILLIS.setting(),
     PEER_READS.setting(),
     PEER_READ_WORKERS.setting(),
     PEER_READ_QUEUE.setting(),
     STORAGE_MODE.setting(),
+    WRITE_LOG.setting(),
     INDEX_PUBLISH_GATE.setting(),
 ];

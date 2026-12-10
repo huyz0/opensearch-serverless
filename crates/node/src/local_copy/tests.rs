@@ -14,6 +14,7 @@ use super::{LocalCopies, Settings};
 
 mod checksums;
 mod classes;
+mod disk_ops;
 mod evict;
 mod held;
 mod holder_room;
@@ -23,6 +24,9 @@ mod peers;
 mod pin_named;
 mod pin_restart;
 mod read_through;
+mod scrub;
+mod scrub_repair;
+mod scrub_run;
 mod shed;
 
 const WAIT: Duration = Duration::from_secs(10);

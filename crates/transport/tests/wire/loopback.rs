@@ -258,6 +258,7 @@ fn a_closed_port_is_refused() {
     let peer = PeerId {
         address,
         ephemeral_id: None,
+        zone: None,
     };
     assert!(matches!(
         echo(&client, &peer, b"x", false),
@@ -274,6 +275,7 @@ fn another_process_at_the_address_is_the_wrong_peer() {
     let peer = PeerId {
         address: server.address(),
         ephemeral_id: Some("eph-old".into()),
+        zone: None,
     };
     assert!(matches!(
         echo(&client, &peer, b"x", false),
@@ -283,6 +285,7 @@ fn another_process_at_the_address_is_the_wrong_peer() {
     let any = PeerId {
         address: server.address(),
         ephemeral_id: None,
+        zone: None,
     };
     assert_eq!(echo(&client, &any, b"x", false).unwrap(), b"x");
 }
@@ -341,6 +344,7 @@ fn a_pooled_socket_to_another_process_is_closed_not_reused() {
     let moved = PeerId {
         address: server.address(),
         ephemeral_id: Some("eph-2".into()),
+        zone: None,
     };
     assert!(matches!(
         echo(&client, &moved, b"x", false),

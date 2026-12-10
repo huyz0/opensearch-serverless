@@ -31,6 +31,7 @@ impl Target for Accept {
             ebs: false,
             default_pipeline: None,
             final_pipeline: None,
+            merge: Default::default(),
         })
     }
 

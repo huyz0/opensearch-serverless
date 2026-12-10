@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use oss_blob::emulator::http::S3Server;
 use oss_blob::state::conformance::{check, check_shared, check_size_bound};
+use oss_blob::state::{MeteredState, StateCounts};
 use oss_blob::{
     BlobState, BlobStore, Credentials, Emulator, FsStore, MemState, Meter, S3Config, S3Op, S3Store,
     StateStore, SwapOutcome,
@@ -62,6 +63,18 @@ fn mem_state_passes() {
     check(&state, "conf/").unwrap();
     check_size_bound(&state, "conf/").unwrap();
     assert_eq!(state.bytes(), 0);
+}
+
+// docs/specs/ebs-cost-meter AC-1
+#[test]
+fn metered_state_over_a_shared_store_passes() {
+    let inner: Arc<dyn StateStore> = Arc::new(MemState::new(64 << 20));
+    let counts = Arc::new(StateCounts::new("memory"));
+    let metered = || MeteredState::new(Arc::clone(&inner), Arc::clone(&counts));
+    check(&metered(), "conf/").unwrap();
+    check_size_bound(&metered(), "conf/").unwrap();
+    check_shared(&metered(), &metered(), "conf/").unwrap();
+    assert!(counts.total() > 0);
 }
 
 fn counted<T>(meter: &Meter, work: impl FnOnce() -> T) -> (T, Vec<(S3Op, u64)>) {

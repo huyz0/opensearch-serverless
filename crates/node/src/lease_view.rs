@@ -137,6 +137,8 @@ impl ViewSource for TransportViewSource {
             address,
             // ALLOC: one ephemeral id a call.
             ephemeral_id: Some(lease.ephemeral_id.clone()),
+            // ALLOC: the peer's zone, one short name a call.
+            zone: lease.zone().map(std::sync::Arc::from),
         };
         let call = Call {
             action: VIEW_ACTION,

@@ -30,7 +30,7 @@ mod soft;
 
 pub use flush::{FlushCredit, FlushGate};
 pub use get::Fetched;
-pub use merge::{MergeGate, MergeGuard, MergeSettings};
+pub use merge::{MergeGate, MergeGuard, MergeSettings, MergeSource};
 use soft::soft_delete;
 
 use super::lookup;

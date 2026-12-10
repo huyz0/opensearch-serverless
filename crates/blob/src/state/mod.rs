@@ -7,7 +7,8 @@
 //! delete and a re-create, and a listing walks keys in byte order.
 //! [`BlobState`] adapts any [`crate::BlobStore`] one call to one call;
 //! [`MemState`] keeps registers in memory for tests and simulation.
-//! [`conformance`] checks a backend against these guarantees.
+//! [`conformance`] checks a backend against these guarantees, and
+//! [`MeteredState`] counts any backend's calls by kind.
 //!
 //! [ADR 0900]: ../../../../docs/adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md
 //! [ADR 0007]: ../../../../docs/adr/0007-registers.md
@@ -16,9 +17,11 @@ mod blob;
 #[cfg(feature = "conformance")]
 pub mod conformance;
 mod mem;
+mod metered;
 
 pub use blob::BlobState;
 pub use mem::{ENTRY_OVERHEAD, MemState};
+pub use metered::{MeteredState, StateCounts, StateOp};
 
 use crate::error::BlobResult;
 use crate::register::{MAX_REGISTER_VALUE, RegisterRead, SwapOutcome};

@@ -11,7 +11,7 @@
 //! never cut short (a pin set that does not fit is refused), and at most a
 //! share of the bound in all.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// One named extent: its blob key (shared), offset and length.
@@ -38,6 +38,8 @@ pub(super) struct Named {
     order: BTreeMap<u64, String>,
     /// By blob key, then `(offset, len)`: how many shards name the extent.
     refs: HashMap<Arc<str>, BTreeMap<(u64, u64), u32>>,
+    /// The same for the held shards' pins alone: what the scrub reads.
+    pinned: HashMap<Arc<str>, BTreeMap<(u64, u64), u32>>,
     /// Extents the shards name, counted once a shard.
     count: usize,
     /// Of `count`, those the held shards' pins name.
@@ -60,6 +62,7 @@ impl Named {
             shards: HashMap::new(),
             order: BTreeMap::new(),
             refs: HashMap::new(),
+            pinned: HashMap::new(),
             count: 0,
             held: 0,
             max,
@@ -120,6 +123,16 @@ impl Named {
         self.count = self.count.saturating_add(runs.len());
         if is_held(shard) {
             self.held = self.held.saturating_add(runs.len());
+            for (key, offset, len) in &runs {
+                // ALLOC: one entry a pinned extent, bounded by `max`.
+                let count = self
+                    .pinned
+                    .entry(Arc::clone(key))
+                    .or_default()
+                    .entry((*offset, *len))
+                    .or_insert(0);
+                *count = count.saturating_add(1);
+            }
         }
         // ALLOC: one shard name and its place in the order, bounded by `max`
         // shards with an extent each.
@@ -131,6 +144,7 @@ impl Named {
                 self.count = self.count.saturating_sub(old.len());
                 if is_held(shard) {
                     self.held = self.held.saturating_sub(old.len());
+                    self.unpin(&old);
                 }
                 self.unref(old)
             }
@@ -167,6 +181,7 @@ impl Named {
         self.count = self.count.saturating_sub(runs.len());
         if is_held(shard) {
             self.held = self.held.saturating_sub(runs.len());
+            self.unpin(&runs);
         }
         Some(self.unref(runs))
     }
@@ -205,6 +220,38 @@ impl Named {
         self.refs
             .get_key_value(key)
             .map_or_else(|| Arc::from(key), |(k, _)| Arc::clone(k))
+    }
+
+    /// The extents held shards pin wholly within `len` bytes from `offset`
+    /// of `key`, `(offset, len)`, each once; empty ones left out.
+    pub(super) fn pinned_in(&self, key: &str, offset: u64, len: u64) -> BTreeSet<(u64, u64)> {
+        let end = offset.saturating_add(len);
+        self.pinned.get(key).map_or_else(BTreeSet::new, |runs| {
+            runs.range((offset, 0)..(end, 0))
+                .map(|(run, _)| *run)
+                .filter(|&(o, l)| l > 0 && o.saturating_add(l) <= end)
+                // ALLOC: one entry a pinned file in the range, at most its files.
+                .collect()
+        })
+    }
+
+    /// Drops one pin reference to each of `runs`.
+    fn unpin(&mut self, runs: &[Run]) {
+        for (key, offset, len) in runs {
+            let Some(by_key) = self.pinned.get_mut(&**key) else {
+                continue;
+            };
+            match by_key.get_mut(&(*offset, *len)) {
+                Some(count) if *count > 1 => *count = count.saturating_sub(1),
+                Some(_) => {
+                    by_key.remove(&(*offset, *len));
+                }
+                None => {}
+            }
+            if by_key.is_empty() {
+                self.pinned.remove(&**key);
+            }
+        }
     }
 
     /// Drops one reference to each of `runs`; returns those left with none.
@@ -246,6 +293,50 @@ mod tests {
 
     fn keys(runs: &[Run]) -> Vec<(&str, u64, u64)> {
         runs.iter().map(|(k, o, l)| (&**k, *o, *l)).collect()
+    }
+
+    // docs/specs/ebs-scrub: the scrub reads the pins' own index by key.
+    #[test]
+    fn the_pins_index_names_what_held_shards_pin_and_nothing_a_reader_names() {
+        let mut named = Named::new(100);
+        let held = held_name("i/0");
+        named.name("r/0", &[("p", 0, 10), ("p", 10, 5)]);
+        assert!(named.pinned_in("p", 0, 100).is_empty(), "a reader's");
+        named.pin(&held, &[("p", 0, 10), ("p", 20, 5), ("q", 0, 1)], 100);
+        named.pin(&held_name("k/0"), &[("p", 0, 10)], 100);
+        assert_eq!(
+            named.pinned_in("p", 0, 25),
+            BTreeSet::from([(0, 10), (20, 5)])
+        );
+        assert_eq!(
+            named.pinned_in("p", 0, 24),
+            BTreeSet::from([(0, 10)]),
+            "wholly inside only"
+        );
+        assert_eq!(
+            named.pinned_in("p", 1, 30),
+            BTreeSet::from([(20, 5)]),
+            "one starting before the range left out"
+        );
+        named.pin(&held_name("z/0"), &[("e", 4, 0)], 100);
+        assert!(
+            named.pinned_in("e", 0, 10).is_empty(),
+            "an empty one left out"
+        );
+        named.pin(&held_name("z/0"), &[], 100);
+        // A newer pinned set, then the shard let go: only what is left.
+        named.pin(&held, &[("p", 20, 5)], 100);
+        assert_eq!(
+            named.pinned_in("p", 0, 25),
+            BTreeSet::from([(0, 10), (20, 5)]),
+            "the other shard still pins (0, 10)"
+        );
+        named.pin(&held_name("k/0"), &[], 100);
+        assert_eq!(named.pinned_in("p", 0, 25), BTreeSet::from([(20, 5)]));
+        named.pin(&held, &[], 100);
+        assert!(named.pinned_in("p", 0, 100).is_empty());
+        assert!(named.pinned_in("q", 0, 1).is_empty());
+        assert!(named.pinned.is_empty(), "no entry left behind");
     }
 
     #[test]

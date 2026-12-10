@@ -40,6 +40,11 @@ pub(super) struct Holders {
 }
 
 impl Holders {
+    /// The copier of drains', repairs' and the scrub's copies.
+    pub(super) fn bulk(&self) -> &RelayCopier {
+        &self.bulk
+    }
+
     /// Copiers from `source` into `extents`, each a class of `pace`.
     pub(super) fn new(
         source: &Arc<dyn BlobStore>,

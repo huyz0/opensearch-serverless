@@ -11,6 +11,8 @@ use crate::boot::config::NodeConfig;
 
 #[path = "persisted_bulk_tests.rs"]
 mod bulk;
+#[path = "persisted_merge_tests.rs"]
+mod merge;
 
 struct Held(BTreeMap<&'static str, &'static str>);
 

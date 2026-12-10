@@ -34,9 +34,13 @@ pub struct MergeSettings {
     pub max_merged_segment_bytes: u64,
 }
 
+/// Where a shard reads its merge settings, each time it considers a merge,
+/// so a change reaches a shard already open.
+pub type MergeSource = Arc<dyn Fn() -> MergeSettings + Send + Sync>;
+
 /// A shard's merge settings and the gate it asks.
 pub(super) struct Merging {
-    settings: MergeSettings,
+    source: MergeSource,
     gate: Arc<dyn MergeGate>,
 }
 
@@ -81,8 +85,15 @@ impl<'d> Shard<'d> {
     /// Merges this shard's small segments after each refresh, when `gate`
     /// allows it.
     #[must_use]
-    pub fn with_merging(mut self, settings: MergeSettings, gate: Arc<dyn MergeGate>) -> Self {
-        self.merging = Some(Merging { settings, gate });
+    pub fn with_merging(self, settings: MergeSettings, gate: Arc<dyn MergeGate>) -> Self {
+        self.with_merging_from(Arc::new(move || settings.clone()), gate)
+    }
+
+    /// Merges this shard's small segments after each refresh, when `gate`
+    /// allows it, under the settings `source` gives at that refresh.
+    #[must_use]
+    pub fn with_merging_from(mut self, source: MergeSource, gate: Arc<dyn MergeGate>) -> Self {
+        self.merging = Some(Merging { source, gate });
         self
     }
 
@@ -95,18 +106,19 @@ impl<'d> Shard<'d> {
         let Some(merging) = &self.merging else {
             return Ok(false);
         };
+        let settings = (merging.source)();
         let before = self.writer.segment_infos().segments.len();
-        if before <= merging.settings.segments_per_tier {
+        if before <= settings.segments_per_tier {
             return Ok(false);
         }
         let native = native_bytes_per_doc(self.mapping.root());
         let ordinary_guard = if native == 0 {
-            let (mergeable, held) = self.mergeable()?;
-            if mergeable <= merging.settings.segments_per_tier {
+            let (mergeable, held) = self.mergeable(settings.max_merged_segment_bytes / 2)?;
+            if mergeable <= settings.segments_per_tier {
                 return Ok(false);
             }
             let peak = held
-                .min(merging.settings.max_merged_segment_bytes)
+                .min(settings.max_merged_segment_bytes)
                 .saturating_mul(2);
             let Some(guard) = merging.gate.try_start(peak) else {
                 return Ok(false);
@@ -117,9 +129,9 @@ impl<'d> Shard<'d> {
         };
         #[allow(clippy::cast_precision_loss)]
         let config = MergePolicyConfig {
-            segments_per_tier: merging.settings.segments_per_tier as f64,
-            max_merge_at_once: merging.settings.max_merge_at_once,
-            max_merged_segment_size: merging.settings.max_merged_segment_bytes,
+            segments_per_tier: settings.segments_per_tier as f64,
+            max_merge_at_once: settings.max_merge_at_once,
+            max_merged_segment_size: settings.max_merged_segment_bytes,
             ..MergePolicyConfig::default()
         };
         self.writer.set_merge_policy(Some(config));
@@ -142,12 +154,9 @@ impl<'d> Shard<'d> {
         Ok(self.writer.segment_infos().segments.len() < before)
     }
 
-    /// How many segments are under half the merge cap, and their bytes.
-    fn mergeable(&self) -> Result<(usize, u64), String> {
-        let limit = self
-            .merging
-            .as_ref()
-            .map_or(0, |m| m.settings.max_merged_segment_bytes / 2);
+    /// How many segments are under `limit` (half the merge cap), and their
+    /// bytes.
+    fn mergeable(&self, limit: u64) -> Result<(usize, u64), String> {
         let (mut count, mut total) = (0usize, 0u64);
         for info in &self.writer.segment_infos().segments {
             let mut bytes = 0u64;

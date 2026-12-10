@@ -7,7 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 
 use super::path::{RESERVED_DIR, STAGED_PREFIX, check_fs_key, io_error, resolve, staged_name};
-use super::{FsStore, create_dirs, discard, sync_dir};
+use super::{FsStore, create_dirs, discard};
 use crate::error::{BlobError, BlobResult};
 use crate::op::S3Op;
 use crate::store::CreateOutcome;
@@ -47,6 +47,7 @@ impl FsStore {
                 .open(&staged)
                 .map_err(|e| io_error(&e))
                 .and_then(|file| {
+                    self.disk.wrote(len);
                     let mut capped = Capped { file, left: len };
                     fill(&mut capped)?;
                     let file = capped.file;
@@ -56,6 +57,7 @@ impl FsStore {
                             "streamed body differs from its declared length",
                         ));
                     }
+                    self.disk.synced();
                     file.sync_all().map_err(|e| io_error(&e))
                 });
             if let Err(e) = written {
@@ -70,7 +72,7 @@ impl FsStore {
                 }
                 return Err(io_error(&e));
             }
-            sync_dir(parent)?;
+            self.publish_dir(parent)?;
             self.meter.add_bytes_written(len);
             Ok(CreateOutcome::Created)
         })?;
@@ -129,11 +131,12 @@ impl FsStore {
     pub fn sync(&self, key: &str) -> BlobResult<()> {
         check_fs_key(key)?;
         let path = resolve(&self.root, key);
+        self.disk.synced();
         File::open(&path)
             .and_then(|f| f.sync_all())
             .map_err(|e| io_error(&e))?;
         match path.parent() {
-            Some(dir) => sync_dir(dir),
+            Some(dir) => self.publish_dir(dir),
             None => Ok(()),
         }
     }

@@ -17,7 +17,7 @@ const CHECKSUM: u64 = 8;
 const MAGIC: [u8; 4] = [0xC0, 0x28, 0x93, 0xE8];
 
 /// A running check of the files that make up one run, in order.
-pub(super) struct RunCheck<'a> {
+pub struct RunCheck<'a> {
     files: &'a [u64],
     /// The file being fed and how many of its bytes were fed.
     at: usize,
@@ -34,7 +34,7 @@ impl<'a> RunCheck<'a> {
     ///
     /// [`BlobError::InvalidArgument`] when the lengths do not add up to
     /// `len`; [`BlobError::Corrupt`] for a file shorter than a footer.
-    pub(super) fn new(files: &'a [u64], len: u64) -> BlobResult<Self> {
+    pub fn new(files: &'a [u64], len: u64) -> BlobResult<Self> {
         let total = files
             .iter()
             .try_fold(0_u64, |sum, file| sum.checked_add(*file));
@@ -70,7 +70,7 @@ impl<'a> RunCheck<'a> {
     ///
     /// [`BlobError::Corrupt`] once a file's footer does not match its
     /// bytes, or for bytes past the run's end.
-    pub(super) fn feed(&mut self, mut chunk: &[u8]) -> BlobResult<()> {
+    pub fn feed(&mut self, mut chunk: &[u8]) -> BlobResult<()> {
         while !chunk.is_empty() {
             let Some(&len) = self.files.get(self.at) else {
                 return Err(BlobError::Corrupt("bytes past the run's end"));
@@ -156,7 +156,7 @@ impl<'a> RunCheck<'a> {
     /// # Errors
     ///
     /// [`BlobError::Corrupt`] when bytes of the run were never fed.
-    pub(super) fn finish(&self) -> BlobResult<()> {
+    pub fn finish(&self) -> BlobResult<()> {
         if self.at < self.files.len() {
             return Err(BlobError::Corrupt("a run cut short"));
         }

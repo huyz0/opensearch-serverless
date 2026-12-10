@@ -168,7 +168,7 @@ impl WriterRole {
             ),
             (opening.modules, models),
             now_millis,
-            self.merging_for_open(),
+            self.merging_for_open(&index.name, &index.uuid),
             fill,
         )?;
         if index.ebs {

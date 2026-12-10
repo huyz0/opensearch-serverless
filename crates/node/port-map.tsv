@@ -295,6 +295,7 @@ src/usage_extensions.rs	new		what each tenant's extension module calls cost, in 
 src/boot/edge.rs	new		starts the HTTP/2 front beside the HTTP/1.1 server; the Java transports serve HTTP/2 themselves
 src/boot/config/edge.rs	new		OSS_EDGE_* settings of the HTTP/2 front
 src/metadata_block.rs	new		the index.blocks.metadata check shared by the settings, alias and delete routes
+src/assemble_running.rs	new		the Running struct, moved out of assemble.rs for its size
 src/assemble_writer.rs	new		the Writer struct, moved out of assemble.rs for its size
 src/search_pipeline_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SearchPipelineHandler.java	put, get and delete routes over the document set; the stored pipeline a search names is read here
 src/search_pipeline_run.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SearchPlanner.java	the search_pipeline parameter: pipeline_missing, _none, the request side before the search
@@ -874,6 +875,9 @@ src/boot/config/orphans.rs	new		the OSS_ORPHAN_SLICE_* settings of the janitor's
 src/local_copy/named.rs	new		which extents the opened shards name, to find garbage and the shard to give up first
 src/local_copy/evict.rs	new		lets go of held extents no open shard names, and makes room from the shard opened longest ago
 src/local_copy/tests/evict.rs	new		the local copy tests of letting go of extents and making room
+src/local_copy/tests/scrub_repair.rs	new		tests of the scrub's copy-first repair of a bad pinned file
+src/local_copy/tests/scrub.rs	new		tests of the scrub's walk over a holder's pinned files
+src/local_copy/tests/scrub_run.rs	new		tests of the scrub's pace and cursor file
 src/local_copy/tests/checksums.rs	new		tests of copies checked against each file's own footer
 src/local_copy/tests/classes.rs	new		tests that a bulk holder copy is capped at the recovery rate and a writer's is not
 src/copy_confirm.rs	new		the holder side of copy confirmations: copy, record in holdings, then confirm
@@ -884,6 +888,9 @@ src/copy_confirm/tests/answering.rs	new		the copy confirm test that a shard is a
 src/copy_confirm/tests/flags.rs	new		tests of a confirm ask's deadline (expired asks copy nothing) and bulk mark (copied as the bulk class)
 src/copy_confirm/tests/batch.rs	new		the copy confirm tests of group commit, names refused before a copy and record errors
 src/copy_gate.rs	new		the writer's copy gate: holders asked before a commit swap (docs/specs/ebs-copy-confirm)
+src/node_gc.rs	new		a running holder lets go of deleted indexes' shards through the change stripes and prunes its holdings record (docs/specs/ebs-node-gc)
+src/node_gc/stats.rs	new		the per-node GC's counters and their JSON, split from node_gc.rs for its size
+src/node_gc_tests.rs	new		tests of the per-node GC over fakes
 src/ebs_drain.rs	new		a draining holder's evacuation of its held shards in EBS mode: barrier, asks, register re-read, release
 src/ebs_drain/seams.rs	new		what a drain runs over and reports: its seams and status
 src/ebs_drain/tests.rs	new		the drain's test fakes: held shards, registers, the record and a scripted link
@@ -934,6 +941,10 @@ src/local_copy/held.rs	new		a held shard's pinned copies in EBS mode: pinned bef
 src/local_copy/answer.rs	new		the holder's answer to a confirmation with the publish or the bulk class's copier
 src/local_copy/claim.rs	new		one copy of an extent in flight: a claim taken before copying, let go with waiters woken (moved out of held.rs)
 src/local_copy/let_go.rs	new		a writer's release: every set below a generation dropped, logged and fsynced before deletes
+src/local_copy/scrub_repair.rs	new		the scrub's repair: good files split out of a bad run, the bad one copied again, then the run swapped out; failed copies retried on a backoff
+src/local_copy/scrub.rs	new		the checksum scrub's walk: pinned files inside each held run re-read and checked against their footers
+src/local_copy/scrub_run.rs	new		the checksum scrub's pace over ticks and its advisory cursor file
+src/boot/copy_confirm/scrub.rs	new		the holder's scrub thread, its rate read from the persisted setting at each tick
 src/local_copy/shed.rs	new		shedding one idle held shard: the one freeing the most, never one being answered, pin log removed before deletes
 src/local_copy/held_runs.rs	new		a held shard's files joined into runs read with one GET each
 src/local_copy/disk_use.rs	new		what a holder measures for its disk class: filesystem room and the pins' share of the local copies' bounds
@@ -993,3 +1004,15 @@ src/state_role/tests/members.rs	new		membership change over the real transport
 src/copy_gate/cooling.rs	new		holders cooling down after a refusal, per shard gate
 src/copy_gate/spare.rs	new		warm spares: holders asked besides the counted ones, best effort, not waited for
 src/copy_gate/tests/spares.rs	new		tests; no Java counterpart (the Java shell has no copy gate)
+src/write_log.rs	new		which log an index acknowledges writes on (s3 or quorum), read from its descriptor settings
+src/descriptor_routes_write_log_tests.rs	new		tests of the write-log routing of descriptor_routes
+src/cost_tap.rs	new		the bytes the node's transport client exchanges by zone path and action, lock-free, for the EBS cost meter (docs/specs/ebs-cost-meter)
+src/cost_tap_tests.rs	new		tests of the node's exchange counters
+src/local_copy/tests/disk_ops.rs	new		tests of the local copies' disk operation counts
+src/cost_stats.rs	new		the serverless_cost node stats section: state operations, transport bytes by zone path, disk operations; no Java counterpart
+src/cost_stats_tests.rs	new		tests of the serverless_cost section's shape
+src/boot/persisted_merge_tests.rs	new		tests that the node merge settings are read from the register at start
+src/index_merge.rs	new		stock per-index merge policy keys: checks and the policy read from the descriptor
+src/index_merge_tests.rs	new		tests of the per-index merge policy keys
+src/descriptor_routes_tests.rs	new		tests of the descriptor routes, moved out of descriptor_routes.rs
+src/create_settings_tests.rs	new		tests of the create settings, moved out of create_settings.rs

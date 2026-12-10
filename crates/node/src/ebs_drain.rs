@@ -30,7 +30,7 @@ mod wiring;
 
 pub use seams::{Commits, DrainStatus, Held, Look, Phase, Quiet, Record, Waiting};
 pub use step::{Kept, Shard, Step, ToKeep, keep_up};
-pub use wiring::{DrainCommits, HoldingsRecord};
+pub use wiring::{DrainCommits, HoldingsRecord, Looks};
 
 /// The room left for a writer's swap after the last confirmation its gate
 /// may count.

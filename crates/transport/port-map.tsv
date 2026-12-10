@@ -63,3 +63,5 @@ src/actions/quorum_log/read.rs	new		the quorum log read of a sealed epoch and it
 src/actions/quorum_log/tests.rs	new		the quorum log wire tests
 src/actions/state.rs	new		the state role's replica and client-call frames between Rust nodes (docs/specs/ebs-state-role, ADR 0904); Java answers these actions with an unknown-action refusal
 src/actions/state_tests.rs	new		the state frame tests
+src/client/tap.rs	new		the client's exchange tap: request and answer frame bytes by peer zone and action, for the EBS cost meter
+src/client/peer.rs	new		PeerId and Call, split from client/mod.rs for its size

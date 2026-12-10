@@ -1,7 +1,7 @@
 //! The composition root of a node with the reader and writer roles: their
 //! services and routes on one router, and the timers, over one shared store.
 
-use std::net::{SocketAddr, TcpListener};
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,6 +30,7 @@ use crate::writer::{JanitorTimer, PublishTimer, WriterRole};
 
 pub use crate::assemble_config::Config;
 pub use crate::assemble_error::AssembleError;
+pub use crate::assemble_running::Running;
 pub use crate::assemble_writer::{Drain, Writer};
 
 /// A node built and not yet listening.
@@ -73,35 +74,16 @@ pub struct Assembled {
     pub(crate) schedules: Arc<crate::plugins::PluginSchedules>,
     /// The repair of lost holders, once a holder starts it: for node stats.
     pub(crate) repair: Arc<std::sync::OnceLock<Arc<crate::ebs_repair::Repair>>>,
+    /// The per-node GC's stats, once a holder starts it: for node stats.
+    pub(crate) gc: Arc<std::sync::OnceLock<GcStatsJson>>,
     /// The quorum log replica's slot, once boot registers it: for node stats.
     pub(crate) quorum_log: Arc<std::sync::OnceLock<Arc<crate::quorum_replica::ReplicaSlot>>>,
+    /// The node's cost counters, once boot makes them: for node stats.
+    pub(crate) cost: Arc<std::sync::OnceLock<Arc<crate::cost_stats::CostParts>>>,
 }
 
-/// A node listening.
-pub struct Running {
-    pub(crate) server: Server,
-    /// The search service every `_search` goes through.
-    pub search: Arc<SearchService<Shared>>,
-    /// The role the write routes write through.
-    pub role: Arc<WriterRole>,
-    _timer: PublishTimer,
-    _janitor: JanitorTimer,
-    _drain: Drain,
-    _tail: Option<TailNode>,
-    _cache_records: Option<oss_mem::Reservation>,
-}
-
-impl Running {
-    /// What the tail overlay holds, when it is on.
-    pub fn tail(&self) -> Option<&TailNode> {
-        self._tail.as_ref()
-    }
-
-    /// The address the node listens on.
-    pub fn addr(&self) -> SocketAddr {
-        self.server.local_addr()
-    }
-}
+/// Draws the per-node GC's stats as JSON.
+pub(crate) type GcStatsJson = Box<dyn Fn() -> String + Send + Sync>;
 
 impl Assembled {
     /// The router this node serves, for a listing of its routes.
@@ -165,7 +147,7 @@ impl Assembled {
             _timer: self.timer,
             _janitor: self.janitor,
             _drain: self.drain,
-            _tail: self.tail,
+            tail: self.tail,
             _cache_records: self.cache_records,
         })
     }
@@ -494,6 +476,8 @@ pub fn assemble(
         budget: budget.clone(),
         cache_records,
         repair: Arc::default(),
+        gc: Arc::default(),
         quorum_log: Arc::default(),
+        cost: Arc::default(),
     })
 }

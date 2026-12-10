@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use oss_blob::state::{MeteredState, StateCounts};
 use oss_blob::{MemState, StateStore};
 use oss_cluster::log_ensemble::Ensembles;
 use oss_quorum_log::{
@@ -258,6 +259,8 @@ pub(super) struct Rig {
     pub(super) fleet: Arc<Mutex<Fleet>>,
     pub(super) own: Arc<Mutex<Option<Arc<QuorumReplica>>>>,
     pub(super) state: Arc<MemState>,
+    /// The log's state operations, counted (reads through `state` are not).
+    pub(super) counts: Arc<StateCounts>,
     /// The next sync of the writer's own disk sleeps this many ms.
     pub(super) stall: Arc<AtomicU64>,
     pub(super) log: QuorumLog,
@@ -317,10 +320,14 @@ pub(super) fn rig(config: QuorumConfig) -> Rig {
         ],
     }));
     let state = Arc::new(MemState::new(1 << 20));
+    let counts = Arc::new(StateCounts::new("memory"));
     let log = QuorumLog::new(
         "w",
         "t/",
-        Arc::clone(&state) as Arc<dyn StateStore>,
+        Arc::new(MeteredState::new(
+            Arc::clone(&state) as Arc<dyn StateStore>,
+            Arc::clone(&counts),
+        )),
         Box::new(FleetRef(Arc::clone(&fleet))),
         Arc::clone(&link) as Arc<dyn LogPeer>,
         Box::new(Own(Arc::clone(&own))),
@@ -332,6 +339,7 @@ pub(super) fn rig(config: QuorumConfig) -> Rig {
         fleet,
         own,
         state,
+        counts,
         stall,
         log,
     }

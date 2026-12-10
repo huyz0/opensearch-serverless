@@ -6,6 +6,9 @@
 
 #![cfg(all(feature = "reader", feature = "writer"))]
 
+#[path = "support/mod.rs"]
+mod support;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,7 +18,8 @@ use oss_cluster::lease::SystemClock;
 use oss_cluster::transport_secret::TransportSecretStore;
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::boot::{Node, NodeConfig, start};
-use oss_testkit::TempDir;
+use oss_node::cost_tap::{CostTap, Path as ZonePath};
+use oss_testkit::{TempDir, budget};
 use oss_transport::actions::copy_confirm::{
     COPY_CONFIRM_ACTION, CopyConfirmRequest, CopyConfirmResponse, Refusal,
 };
@@ -75,6 +79,17 @@ fn node(root: &Path, copies: &Path, confirm: &str) -> Result<Node, oss_node::boo
 
 /// Sends `request` to `node`, signed with the cluster's transport secret.
 fn confirm(node: &Node, root: &Path, request: &CopyConfirmRequest) -> CopyConfirmResponse {
+    confirm_tapped(node, root, request, None)
+}
+
+/// [`confirm`] over a client whose exchanges `tap` counts, the holder in
+/// `zone`.
+fn confirm_tapped(
+    node: &Node,
+    root: &Path,
+    request: &CopyConfirmRequest,
+    tap: Option<(Arc<CostTap>, &str)>,
+) -> CopyConfirmResponse {
     let store = Arc::new(FsStore::new(root).unwrap());
     let secrets = TransportSecretStore::new(store, "", Arc::new(SystemClock))
         .unwrap()
@@ -95,6 +110,10 @@ fn confirm(node: &Node, root: &Path, request: &CopyConfirmRequest) -> CopyConfir
             .unwrap(),
     );
     let client = Client::new(ClientConfig::default(), budget);
+    let zone = tap.map(|(tap, zone)| {
+        assert!(client.set_tap(tap));
+        Arc::from(zone)
+    });
     let mut message = Vec::new();
     request
         .write(&mut Output::new(&mut message, 1 << 20))
@@ -111,6 +130,7 @@ fn confirm(node: &Node, root: &Path, request: &CopyConfirmRequest) -> CopyConfir
     let peer = PeerId {
         address: node.transport_addr(),
         ephemeral_id: Some(node.ephemeral_id().to_owned()),
+        zone,
     };
     let call = Call {
         action: COPY_CONFIRM_ACTION,
@@ -177,6 +197,48 @@ fn on_the_holder_confirms_and_a_duplicate_process_leaves_it_owning_its_record() 
     // not taken the record away.
     assert!(node(&root, &dir.path().join("copies-b"), "true").is_err());
     assert_eq!(confirm(&a, &root, &request("u2")), confirmed);
+}
+
+#[test]
+fn a_confirmation_asked_of_a_holder_in_another_zone_costs_its_frame_bytes_between_zones() {
+    let dir = TempDir::new("ebs-confirm-zones");
+    let root = dir.path().join("store");
+    let holder = node(&root, &dir.path().join("copies"), "true").expect("starts");
+    let confirmed = CopyConfirmResponse::Confirmed {
+        ephemeral_id: holder.ephemeral_id().to_owned(),
+    };
+    // Untapped until the holder answers, so no refusal is counted.
+    assert_eq!(confirm(&holder, &root, &request("u1")), confirmed);
+    let tap = Arc::new(CostTap::new(Some("a")));
+    let asked = Some((tap.clone(), "b"));
+    assert_eq!(
+        confirm_tapped(&holder, &root, &request("u2"), asked),
+        confirmed
+    );
+    let (sent, received) = tap.bytes(ZonePath::CrossZone, Some(COPY_CONFIRM_ACTION));
+    assert!(sent > 0 && received > 0, "{sent} {received}");
+    assert_eq!(tap.bytes(ZonePath::CrossZone, None), (sent, received));
+    // docs/specs/ebs-cost-meter AC-7: the holder's record claim and its
+    // confirmations are state operations, counted in its node stats.
+    let stats = support::request(
+        holder.addr(),
+        "GET",
+        "/_nodes/_local/stats/serverless_cost",
+        None,
+    )
+    .text();
+    let body: serde_json::Value = serde_json::from_str(&stats).unwrap();
+    let cost = &body["nodes"].as_object().unwrap().values().next().unwrap()["serverless_cost"];
+    let ops = ["read", "swap", "create"]
+        .iter()
+        .map(|k| cost["state_ops"][k].as_u64().unwrap())
+        .fold(0, u64::saturating_add);
+    assert!(ops > 0, "{stats}");
+    budget::check(
+        "ebs.copy_confirm.ask.cross_zone_bytes",
+        sent.saturating_add(received),
+        "one signed confirmation of a shard with no files, asked by a node in zone a of a holder in zone b",
+    );
 }
 
 /// The shards node `n1`'s holdings record names.

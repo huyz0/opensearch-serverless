@@ -107,6 +107,7 @@ fn lease_of(addresses: &Addresses) -> Box<LeaseOf> {
             node_id: node.to_owned(),
             ephemeral_id: format!("e{i}"),
             address,
+            zone: None,
         })
     })
 }

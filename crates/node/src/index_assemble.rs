@@ -75,6 +75,7 @@ pub(crate) fn index_service(
             .with_nested_gate(Arc::clone(&config.live.nested))
             .with_geo(config.geo)
             .with_pipelines(config.ingest_pipelines)
+            .with_quorum_writes(config.quorum_writes)
             .with_search_pipelines_gate(Arc::clone(&config.live.search_pipelines)),
     ))
 }

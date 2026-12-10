@@ -43,6 +43,8 @@ pub struct PeerProcess {
     pub ephemeral_id: String,
     /// Its transport address.
     pub address: SocketAddr,
+    /// The zone its lease declares, when it declares one.
+    pub zone: Option<std::sync::Arc<str>>,
 }
 
 impl PeerProcess {
@@ -55,6 +57,8 @@ impl PeerProcess {
             // ALLOC: the ids, one lookup.
             ephemeral_id: lease.ephemeral_id.clone(),
             address: lease.address.parse().ok()?,
+            // ALLOC: the zone's name, one lookup.
+            zone: lease.zone().map(std::sync::Arc::from),
         })
     }
 }
@@ -117,6 +121,7 @@ impl TransportLogPeer {
         let peer = PeerId {
             address: lease.address,
             ephemeral_id: Some(lease.ephemeral_id),
+            zone: lease.zone.clone(),
         };
         let call = Call {
             action,

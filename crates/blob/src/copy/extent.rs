@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::ops::Bound;
 use std::sync::{PoisonError, RwLock};
 
 use super::Blob;
@@ -192,6 +193,28 @@ impl Extents {
             .max_by_key(|&(offset, run)| offset.saturating_add(run))
     }
 
+    /// The held extent after `after` in key, then offset, then length
+    /// order (the first one for `None`), as `(key, offset, len)`: a walk
+    /// over the index that resumes after an extent gone meanwhile.
+    #[must_use]
+    pub fn next_after(&self, after: Option<(&str, u64, u64)>) -> Option<(String, u64, u64)> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        let from = after.map_or(Bound::Unbounded, |(key, ..)| Bound::Included(key));
+        for (key, runs) in held.runs.range::<str, _>((from, Bound::Unbounded)) {
+            let next = match after {
+                Some((at, offset, len)) if at == key.as_str() => {
+                    runs.iter().find(|run| **run > (offset, len))
+                }
+                _ => runs.first(),
+            };
+            if let Some(&(offset, len)) = next {
+                // ALLOC: one key a step of the walk.
+                return Some((key.clone(), offset, len));
+            }
+        }
+        None
+    }
+
     /// Forgets the one extent `len` bytes from `offset` of `key`.
     pub fn release(&self, key: &str, offset: u64, len: u64) {
         let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
@@ -298,146 +321,5 @@ impl Extents {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_local_key_names_the_run() {
-        assert_eq!(local_key("packs/n/e=1/2", 17, 300), "packs/n/e=1/2#17:300");
-    }
-
-    #[test]
-    fn touching_and_overlapping_ranges_merge_and_gaps_and_keys_do_not() {
-        let files = [
-            ("p", 100, 50),
-            ("p", 0, 40),
-            ("p", 40, 20),  // touches the first: 0..60
-            ("p", 150, 10), // touches 100..150: 100..160
-            ("p", 120, 5),  // inside 100..160
-            ("s", 0, 0),    // empty: dropped
-            ("s", 0, 9),
-            ("q", 60, 1), // another key, same offsets
-        ];
-        let extents = plan(&mut files.into_iter());
-        let got: Vec<_> = extents.iter().map(|b| (b.key, b.offset, b.len)).collect();
-        assert_eq!(
-            got,
-            [("p", 0, 60), ("p", 100, 60), ("q", 60, 1), ("s", 0, 9)]
-        );
-    }
-
-    // docs/specs/ebs-extent-checksums AC-5
-    #[test]
-    fn runs_join_touching_files_only_and_keep_each_files_length() {
-        let files = [
-            ("p", 100, 50),
-            ("p", 0, 40),
-            ("p", 40, 20),  // touches the first: 0..60
-            ("p", 40, 20),  // listed twice: once
-            ("p", 150, 10), // touches 100..150: 100..160
-            ("p", 120, 5),  // inside 100..150 but no file: apart
-            ("s", 0, 0),    // empty: dropped
-            ("s", 0, 9),
-        ];
-        let runs = plan_runs(&mut files.into_iter());
-        let got: Vec<_> = runs
-            .iter()
-            .map(|r| (r.key, r.offset, r.len, r.files.clone()))
-            .collect();
-        assert_eq!(
-            got,
-            [
-                ("p", 0, 60, vec![40, 20]),
-                ("p", 100, 60, vec![50, 10]),
-                ("p", 120, 5, vec![5]),
-                ("s", 0, 9, vec![9]),
-            ]
-        );
-        let blob = runs[0].blob();
-        assert_eq!((blob.offset, blob.len, blob.files), (0, 60, &[40, 20][..]));
-    }
-
-    #[test]
-    fn a_held_extent_covers_ranges_inside_it_only() {
-        let extents = Extents::new(4);
-        extents.hold("k", 100, 50).unwrap();
-        extents.hold("k", 0, 10).unwrap();
-        extents.hold("k", 0, 10).unwrap();
-        assert_eq!(extents.len(), 2);
-        assert_eq!(extents.covering("k", 100, 50), Some((100, 50)));
-        assert_eq!(extents.covering("k", 120, 30), Some((100, 50)));
-        assert_eq!(extents.covering("k", 140, 0), Some((100, 50)));
-        assert_eq!(extents.covering("k", 140, 11), None, "crosses the end");
-        assert_eq!(extents.covering("k", 90, 20), None, "starts before");
-        assert_eq!(extents.covering("k", 150, 0), None, "a point past the end");
-        assert_eq!(extents.covering("k", 5, 5), Some((0, 10)));
-        assert_eq!(extents.covering("other", 0, 1), None);
-        // Of two runs holding a start, the one running furthest answers.
-        extents.hold("k", 100, 80).unwrap();
-        assert_eq!(extents.covering("k", 120, 0), Some((100, 80)));
-        assert_eq!(extents.covering("k", 160, 15), Some((100, 80)));
-    }
-
-    #[test]
-    fn empty_and_overflowing_extents_are_not_held_and_release_frees_one() {
-        let extents = Extents::new(4);
-        extents.hold("k", 5, 0).unwrap();
-        assert!(extents.is_empty());
-        assert!(matches!(
-            extents.hold("k", u64::MAX, 2),
-            Err(BlobError::InvalidArgument(_))
-        ));
-        extents.hold("k", 0, 10).unwrap();
-        extents.hold("k", 20, 10).unwrap();
-        extents.release("k", 0, 10);
-        extents.release("k", 0, 10);
-        extents.release("none", 0, 1);
-        assert_eq!(extents.len(), 1);
-        assert_eq!(extents.covering("k", 0, 1), None);
-        extents.release("k", 20, 10);
-        assert!(extents.is_empty());
-    }
-
-    #[test]
-    fn the_bound_refuses_and_dropping_frees() {
-        let extents = Extents::new(2);
-        extents.hold("a", 0, 1).unwrap();
-        extents.hold("b", 0, 1).unwrap();
-        assert_eq!(extents.hold("c", 0, 1), Err(BlobError::CapacityExceeded));
-        assert!(!extents.room_for(0));
-        assert_eq!(extents.drop_key("a"), [(0, 1)]);
-        assert!(extents.drop_key("a").is_empty());
-        extents.hold("c", 0, 1).unwrap();
-        let mut gone = Vec::new();
-        extents.retain(&|key, _, _| key == "c", &mut |key, o, l| {
-            gone.push((key.to_owned(), o, l))
-        });
-        assert_eq!(gone, [("b".to_owned(), 0, 1)]);
-        assert_eq!(extents.len(), 1);
-        assert!(!extents.is_empty());
-        extents.retain(&|_, _, _| false, &mut |_, _, _| {});
-        assert!(extents.is_empty());
-    }
-
-    #[test]
-    fn the_byte_bound_refuses_and_every_way_of_forgetting_frees_bytes() {
-        let extents = Extents::new(10).with_max_bytes(100);
-        extents.hold("a", 0, 60).unwrap();
-        assert!(extents.room_for(40) && !extents.room_for(41));
-        assert_eq!((extents.max_bytes(), extents.max_len()), (100, 10));
-        assert_eq!(extents.runs_of("a"), [(0, 60)]);
-        assert!(extents.runs_of("none").is_empty());
-        assert_eq!(extents.hold("b", 0, 41), Err(BlobError::CapacityExceeded));
-        extents.hold("b", 0, 40).unwrap();
-        extents.hold("b", 0, 40).unwrap();
-        assert_eq!(extents.bytes(), 100);
-        extents.release("b", 0, 40);
-        extents.release("b", 0, 40);
-        assert_eq!(extents.bytes(), 60);
-        extents.hold("c", 5, 30).unwrap();
-        extents.drop_key("a");
-        assert_eq!(extents.bytes(), 30);
-        extents.retain(&|_, _, _| false, &mut |_, _, _| {});
-        assert_eq!((extents.bytes(), extents.len()), (0, 0));
-    }
-}
+#[path = "extent_tests.rs"]
+mod tests;

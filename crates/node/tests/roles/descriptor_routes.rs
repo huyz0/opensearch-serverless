@@ -57,6 +57,7 @@ fn an_index_created_without_settings_has_the_routing_defaults() {
             ebs: false,
             default_pipeline: None,
             final_pipeline: None,
+            merge: Default::default(),
         }
     );
 }

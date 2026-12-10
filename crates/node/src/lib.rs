@@ -24,6 +24,8 @@ mod assemble_publishing;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod assemble_reader_store;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod assemble_running;
+#[cfg(all(feature = "reader", feature = "writer"))]
 mod assemble_writer;
 #[cfg(feature = "reader")]
 pub mod async_search;
@@ -79,6 +81,10 @@ pub mod copy_tuning;
 pub(crate) mod core_settings;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod cost_header;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod cost_stats;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod cost_tap;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod create_settings;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
@@ -138,6 +144,8 @@ mod index_assemble;
 pub mod index_cache;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_delete;
+#[cfg(feature = "writer")]
+pub(crate) mod index_merge;
 #[cfg(feature = "writer")]
 mod index_recovery;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
@@ -233,6 +241,8 @@ pub mod nested_setting;
 pub mod newest;
 #[cfg(feature = "reader")]
 pub mod newest_ask;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod node_gc;
 #[cfg(feature = "writer")]
 pub mod nodes_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -462,6 +472,8 @@ pub mod warm_pressure;
 pub mod warm_rate;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod warm_setting;
+#[cfg(feature = "writer")]
+pub(crate) mod write_log;
 #[cfg(feature = "writer")]
 pub mod writer;
 

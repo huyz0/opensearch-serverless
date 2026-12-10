@@ -98,10 +98,12 @@ impl LocalCopies {
     }
 
     /// Lets every pin of `shard` go unless a confirmation of it is being
-    /// answered or was answered since start: whether it was let go (or held
-    /// nothing). Its index is gone
-    /// (docs/specs/ebs-repair-walk, W5).
-    pub fn release_unanswered(&self, shard: &str) -> bool {
+    /// answered or was answered at or after `looked`, when its index was
+    /// looked up and found gone: whether it was let go (or held nothing).
+    /// A confirmation answered after the look-up may be of a newer index
+    /// under the shard's name (docs/specs/ebs-repair-walk W5,
+    /// docs/specs/ebs-node-gc).
+    pub fn release_untouched_since(&self, shard: &str, looked: Instant) -> bool {
         let mut named = self
             .shared
             .named
@@ -117,12 +119,22 @@ impl LocalCopies {
         }
         match pins.by_shard.get(shard) {
             None => return true,
-            // Answered since start: a writer asked for it after the index
-            // was looked up.
-            Some(held) if held.touched.is_some() => return false,
+            // A writer asked for it after the index was looked up.
+            Some(held) if held.touched.is_some_and(|t| t >= looked) => return false,
             Some(_) => {}
         }
         self.let_go_locked(&mut named, &mut pins, shard)
+    }
+
+    /// Whether `shard` has pins or a confirmation of it is being answered:
+    /// a record line naming it stays (docs/specs/ebs-node-gc).
+    pub fn holds(&self, shard: &str) -> bool {
+        let pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        pins.by_shard.contains_key(shard) || pins.answering.contains_key(shard)
     }
 
     /// Lets `shard`'s pins and the files only they name go, under both

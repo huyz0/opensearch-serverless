@@ -26,6 +26,8 @@ pub struct PeerProcess {
     pub ephemeral_id: String,
     /// Its transport address.
     pub address: SocketAddr,
+    /// The zone its lease declares, when it declares one.
+    pub zone: Option<std::sync::Arc<str>>,
 }
 
 /// The live process of a node, by id. It answers from memory.
@@ -111,6 +113,7 @@ impl Peer for TransportLink {
         let peer = PeerId {
             address: lease.address,
             ephemeral_id: Some(lease.ephemeral_id),
+            zone: lease.zone.clone(),
         };
         let call = Call {
             action,

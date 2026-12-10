@@ -47,7 +47,6 @@ use oss_mem::MemoryBudget;
 use oss_meta::{ChangeStripes, DeleteMode, DescriptorStore};
 use oss_transport::actions::{read::GET_ACTION, write::BULK_ACTION};
 use oss_transport::auth::{AuthConfig, Authenticator};
-use oss_transport::client::{Client, ClientConfig};
 use oss_transport::server::Server as TransportServer;
 use oss_writer::log::{LeaseKeeper, NodeLogCommitter, NodeLogStore};
 
@@ -163,7 +162,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late = transport::Late::default();
     let late_get = transport::Late::default();
     let late_slots = (late.slot(), late_get.slot());
-    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let (client, tap) = crate::cost_tap::client(config.zone.as_deref(), budget.clone());
+    let cost = Arc::new(crate::cost_stats::CostParts::new(tap));
     let mut registry = Registry::new(Arc::clone(&auth));
     let push_slots = push_wiring::register(&mut registry)?;
     registry.add(BULK_ACTION, late).map_err(cluster)?;
@@ -175,7 +175,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let joined = join::register(&mut registry, &membership, (&client, &auth, config))?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
     let shard_action = search_shard::register(&mut registry, config)?;
-    let confirm = copy_confirm::register(&mut registry, config, &budget)?;
+    let confirm = copy_confirm::register(&mut registry, config, &budget, &cost)?;
     let mut handlers = registry.into_handlers();
     let tail_slots = tail::Slots::list(&mut handlers);
     let transport_server = TransportServer::bind(
@@ -317,6 +317,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         address_bytes(&config.node_id),
     );
     config::apply::apply(config, &mut node_config);
+    node_config.quorum_writes = config.quorum_log.is_some_and(|q| q.writes);
     // The secret the front and the server share when client certificates are verified.
     let edge_secret = config
         .edge
@@ -355,6 +356,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .map(|a| crate::search_queue::install(a, config))
         .and_then(|a| usage_route::attach(a, usage, config, &clock, &budget))
         .map_err(BootError::Assemble)?;
+    assembled.cost.set(cost).ok();
     if let Some(buckets) = &buckets {
         buckets.register_open(&config.node_id, Arc::clone(&assembled.role));
     }

@@ -29,7 +29,7 @@ mod janitor_timer;
 mod lease;
 mod limit;
 mod logged;
-mod merging;
+pub(crate) mod merging;
 #[cfg(feature = "reader")]
 mod percolator_check;
 mod prepare;

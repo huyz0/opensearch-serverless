@@ -70,6 +70,8 @@ impl ConfirmLink for TransportConfirmLink {
             address,
             // ALLOC: one ephemeral id a call.
             ephemeral_id: Some(holder.ephemeral_id.clone()),
+            // ALLOC: the peer's zone, one short name a call.
+            zone: holder.zone().map(std::sync::Arc::from),
         };
         let call = Call {
             action: COPY_CONFIRM_ACTION,

@@ -79,6 +79,7 @@ impl Local {
             ebs: false,
             default_pipeline: None,
             final_pipeline: None,
+            merge: Default::default(),
         };
         let shards = (0..shards)
             .map(|_| {

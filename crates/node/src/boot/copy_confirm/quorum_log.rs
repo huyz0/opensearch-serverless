@@ -30,6 +30,7 @@ pub(super) fn register(
     registry: &mut crate::handlers::Registry,
     config: &NodeConfig,
     budget: &MemoryBudget,
+    counts: Arc<oss_quorum_log::DiskCounts>,
 ) -> Result<Arc<ReplicaSlot>, BootError> {
     let run = config.quorum_log.zip(config.local_copy.as_ref());
     let slot = match run {
@@ -50,7 +51,7 @@ pub(super) fn register(
         };
         start_open(
             Arc::clone(&slot),
-            Box::new(move || open(&dir, limits)),
+            Box::new(move || open(&dir, limits, &counts)),
             OpenRetry::default(),
         )
         .map_err(|e| BootError::Cluster(format!("the quorum log opener: {e}")))?;
@@ -58,9 +59,14 @@ pub(super) fn register(
     Ok(slot)
 }
 
-fn open(dir: &Path, limits: Limits) -> Result<QuorumReplica, OpenError> {
+fn open(
+    dir: &Path,
+    limits: Limits,
+    counts: &Arc<oss_quorum_log::DiskCounts>,
+) -> Result<QuorumReplica, OpenError> {
     let disk = FsDisk::new(dir).map_err(OpenError::Io)?;
-    QuorumReplica::open_with(Box::new(disk), limits)
+    let counted = oss_quorum_log::CountingDisk::new(Box::new(disk), Arc::clone(counts));
+    QuorumReplica::open_with(Box::new(counted), limits)
 }
 
 /// Warns when the local copies and the journal together may outgrow the
@@ -107,14 +113,13 @@ pub(super) fn closer(slot: &Arc<ReplicaSlot>) -> Result<Option<Renewal>, BootErr
 /// running no replica.
 pub(super) fn upkeep(
     slot: &Arc<ReplicaSlot>,
-    (config, store): (&NodeConfig, &Arc<dyn oss_blob::BlobStore>),
+    (config, state): (&NodeConfig, &Arc<dyn oss_blob::StateStore>),
     committer: Option<Arc<oss_writer::log::NodeLogCommitter>>,
 ) -> Result<Option<Renewal>, BootError> {
     if !slot.runs() {
         return Ok(None);
     }
-    let state: Arc<dyn oss_blob::StateStore> =
-        Arc::new(oss_blob::state::BlobState::new(Arc::clone(store)));
+    let state = Arc::clone(state);
     let own = committer.map(|c| Box::new(move || c.quorum_upkeep()) as OwnUpkeep);
     let upkeep = Upkeep::new(
         Arc::clone(slot),

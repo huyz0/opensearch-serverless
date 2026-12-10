@@ -31,11 +31,16 @@ mod named;
 mod peers;
 mod pin_log;
 mod rebuild;
+mod scrub;
 mod worker;
 
 pub use peers::{
     FIRST_BYTE, LARGE_READ, MAX_ASKED, MAX_READ_THROUGH, MIN_PEER_RATE, MISSES_MAX, NoPeer, Peer,
     PeerSource, PeerStats, READ_DEADLINE, ReadPeers, ReadStats,
+};
+pub use scrub::{
+    Cursor, Found, REPAIRS_PER_TICK, RETRY_FIRST, RETRY_MAX, Repair, SAVE_AFTER, ScrubRun,
+    ScrubStats, Step,
 };
 
 #[cfg(test)]
@@ -51,10 +56,11 @@ const SUBDIR: &str = "extents";
 /// a blob there), its entries in what the open shards name (a shared key
 /// pointer in the shard's list and a run in the key's count map), and a
 /// share of the held shards' pin entries (a shared key pointer and a run in
-/// a set, at most `max_extents` * 70% of them), with the maps' overhead and
-/// a share of a key of at most 1,024 bytes. Bounded by `max_extents`;
-/// reserved from `open_indexes` for each.
-pub const EXTENT_BYTES: usize = 400;
+/// a set, and a run in the pins' own count map the scrub reads, at most
+/// `max_extents` * 70% of them, amortised over several extents a key), with the maps' overhead and a share of a
+/// key of at most 1,024 bytes. Bounded by `max_extents`; reserved from
+/// `open_indexes` for each.
+pub const EXTENT_BYTES: usize = 440;
 
 /// Failed extents remembered, so an open does not queue them again.
 const FAILED_MAX: usize = 10_000;
@@ -172,6 +178,7 @@ struct Shared {
     peers: peers::PeerReads,
     /// The watermarks a holder's confirmations are checked against.
     disk: disk_use::Disk,
+    scrub: scrub::ScrubStats,
     /// Unit tests over plain bytes only: footers not checked.
     #[cfg(test)]
     unchecked: AtomicBool,

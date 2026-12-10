@@ -29,6 +29,7 @@ pub(super) fn crig(q: oss_writer::log::quorum::QuorumConfig, c: CommitterConfig)
         fleet,
         own,
         state,
+        counts,
         stall,
         log,
     } = rig(q);
@@ -51,6 +52,7 @@ pub(super) fn crig(q: oss_writer::log::quorum::QuorumConfig, c: CommitterConfig)
             fleet,
             own,
             state,
+            counts,
             stall,
             log: reader,
         },

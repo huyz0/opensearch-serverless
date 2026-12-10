@@ -28,6 +28,17 @@ pub(super) struct Disk {
 }
 
 impl LocalCopies {
+    /// What the copies' directory has asked of its disk for extent files
+    /// (docs/specs/ebs-cost-meter): copies and scrub repairs written and
+    /// synced, ranges read for searches, peers and the scrub (so the
+    /// scrub's own byte count is a part of these reads, never added to
+    /// them). The pin logs' syncs are in
+    /// [`Stats::pin_syncs`](super::Stats::pin_syncs).
+    #[must_use]
+    pub fn disk_ops(&self) -> oss_blob::fs::DiskCount {
+        self.local.disk()
+    }
+
     /// The disk's use now: one statvfs, and the pins' counts kept as they
     /// change, so no walk under the pins' lock.
     #[must_use]

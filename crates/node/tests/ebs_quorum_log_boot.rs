@@ -19,7 +19,8 @@ use oss_cluster::lease::SystemClock;
 use oss_cluster::transport_secret::TransportSecretStore;
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::boot::{Node, start};
-use oss_testkit::TempDir;
+use oss_node::cost_tap::{CostTap, Path as ZonePath};
+use oss_testkit::{TempDir, budget};
 use oss_transport::actions::quorum_log::{
     APPEND_ACTION, INCARNATION_ACTION, IncarnationRequest, IncarnationResponse, LogFailure,
     LogReadEnd, LogReadRequest, LogReadResponse, READ_ACTION, RECOVER_ACTION, RunRequest,
@@ -98,6 +99,8 @@ fn node(root: &Path, copies: Option<&Path>) -> Node {
 struct Caller {
     auth: Option<Authenticator>,
     client: Client,
+    /// The zone the replica is called in.
+    zone: Option<Arc<str>>,
 }
 
 fn caller(root: &Path, signed: bool) -> Caller {
@@ -123,6 +126,7 @@ fn caller(root: &Path, signed: bool) -> Caller {
     Caller {
         auth: signed.then_some(auth),
         client: Client::new(ClientConfig::default(), budget),
+        zone: None,
     }
 }
 
@@ -149,6 +153,7 @@ impl Caller {
         let peer = PeerId {
             address: node.transport_addr(),
             ephemeral_id: Some(node.ephemeral_id().to_owned()),
+            zone: self.zone.clone(),
         };
         let call = Call {
             action,
@@ -354,3 +359,88 @@ fn on_a_booted_replica_answers_keeps_its_floor_and_incarnation_and_shows_its_sta
 
 #[path = "ebs_quorum_log_boot/peer.rs"]
 mod peer;
+
+#[test]
+fn an_append_to_a_replica_in_another_zone_costs_its_frame_bytes_between_zones() {
+    let dir = TempDir::new("quorum-boot-zones");
+    let root = dir.path().join("store");
+    seed(&root, "true");
+    let replica = node(&root, Some(&dir.path().join("copies")));
+    let mut caller = caller(&root, true);
+    caller.zone = Some(Arc::from("b"));
+    let id = caller.opened(&replica);
+    let tap = Arc::new(CostTap::new(Some("a")));
+    assert!(caller.client.set_tap(tap.clone()));
+    let frame = [7_u8; 1024];
+    let appended = caller.append(&replica, id, 1, 0, vec![&frame, &frame, &frame, &frame]);
+    assert_eq!(appended.failure, None);
+    let (sent, received) = tap.bytes(ZonePath::CrossZone, Some(APPEND_ACTION));
+    assert!(sent > 4_096 && received > 0, "{sent} {received}");
+    assert_eq!(tap.bytes(ZonePath::CrossZone, None), (sent, received));
+    assert_eq!(tap.bytes(ZonePath::SameZone, None), (0, 0));
+    budget::check(
+        "ebs.quorum_log.append.cross_zone_bytes",
+        sent.saturating_add(received),
+        "one signed append of four 1 KiB frames from a writer in zone a to a replica in zone b",
+    );
+    // The same call to a replica in the writer's own zone crosses nothing.
+    caller.zone = Some(Arc::from("a"));
+    let again = caller.append(&replica, id, 1, 4, vec![&frame]);
+    assert_eq!(again.failure, None);
+    assert_eq!(tap.bytes(ZonePath::CrossZone, None), (sent, received));
+    assert!(tap.bytes(ZonePath::SameZone, Some(APPEND_ACTION)).0 > 1024);
+}
+
+/// The node's `serverless_cost` section.
+fn cost(node: &Node) -> serde_json::Value {
+    let stats = support::request(
+        node.addr(),
+        "GET",
+        "/_nodes/_local/stats/serverless_cost",
+        None,
+    );
+    let body: serde_json::Value = serde_json::from_str(&stats.text()).unwrap();
+    let nodes = body["nodes"].as_object().unwrap();
+    assert_eq!(nodes.len(), 1);
+    nodes.values().next().unwrap()["serverless_cost"].clone()
+}
+
+// docs/specs/ebs-cost-meter AC-7
+#[test]
+fn node_stats_show_the_cost_section_and_a_replicas_disk_counts_move_with_an_append() {
+    let dir = TempDir::new("quorum-boot-cost");
+    let root = dir.path().join("store");
+    seed(&root, "true");
+    let replica = node(&root, Some(&dir.path().join("copies")));
+    let caller = caller(&root, true);
+    let id = caller.opened(&replica);
+    let before = cost(&replica);
+    for family in ["state_ops", "transport", "disk"] {
+        assert!(before.get(family).is_some(), "{before}");
+    }
+    assert_eq!(before["state_ops"]["backend"], "object_store");
+    for path in ["same_zone", "cross_zone", "unknown"] {
+        assert!(before["transport"][path]["sent"].is_u64(), "{before}");
+    }
+    let disk =
+        |c: &serde_json::Value, part: &str, field: &str| c["disk"][part][field].as_u64().unwrap();
+    assert_eq!(
+        disk(&before, "local_copies", "pin_syncs"),
+        0,
+        "no shard held"
+    );
+    let appended = caller.append(&replica, id, 1, 0, vec![&[9u8; 512]]);
+    assert_eq!(appended.failure, None);
+    let after = cost(&replica);
+    let moved = |field: &str| {
+        disk(&after, "quorum_log", field).saturating_sub(disk(&before, "quorum_log", field))
+    };
+    assert!(moved("writes") >= 1, "{before}\n{after}");
+    assert!(moved("write_bytes") >= 512, "{before}\n{after}");
+    assert!(moved("syncs") >= 1, "{before}\n{after}");
+    assert!(
+        disk(&after, "quorum_log", "iops_pessimistic")
+            > disk(&after, "quorum_log", "iops_optimistic"),
+        "{after}"
+    );
+}

@@ -25,3 +25,5 @@ src/replica/forget.rs	new		drops epochs a writer's register no longer lists; no 
 src/tests/forget.rs	new		tests; no Java counterpart (the Java shell logs to S3 only)
 src/codec/tests.rs	new		tests; no Java counterpart (the Java shell logs to S3 only)
 src/tests/jump.rs	new		tests; no Java counterpart (the Java shell logs to S3 only)
+src/counting.rs	new		counts the disk operations of a journal for the EBS cost meter
+src/counting_tests.rs	new		its tests

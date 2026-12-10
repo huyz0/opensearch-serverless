@@ -12,6 +12,7 @@ mod descriptor_routes;
 mod exit_gate;
 mod forward;
 mod index_cache;
+mod index_info;
 mod manifest_docs;
 mod orphan_timer;
 mod owner_cache;

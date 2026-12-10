@@ -107,6 +107,7 @@ fn call(port: u16, ephemeral_id: &str) {
     let peer = PeerId {
         address: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
         ephemeral_id: Some(ephemeral_id.into()),
+        zone: None,
     };
     let request = |action: &'static str, compress: bool, text: &str| {
         let call = Call {

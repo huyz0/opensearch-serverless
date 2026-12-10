@@ -22,6 +22,7 @@ fn log_peer_in(
         node_id: "n1".to_owned(),
         ephemeral_id: node.ephemeral_id().to_owned(),
         address: node.transport_addr(),
+        zone: None,
     };
     oss_node::quorum_peer::TransportLogPeer::new(
         Arc::new(caller.client),
@@ -264,6 +265,7 @@ fn a_peer_that_never_answers_fails_the_run_within_the_timeout() {
         node_id: "n1".to_owned(),
         ephemeral_id: "e1".to_owned(),
         address,
+        zone: None,
     };
     let peer = oss_node::quorum_peer::TransportLogPeer::new(
         Arc::new(caller.client),

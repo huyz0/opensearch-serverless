@@ -41,6 +41,7 @@ impl Target for Known {
             ebs: false,
             default_pipeline: None,
             final_pipeline: None,
+            merge: Default::default(),
         })
     }
 

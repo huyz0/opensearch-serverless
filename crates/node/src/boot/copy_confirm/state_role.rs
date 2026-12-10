@@ -152,6 +152,8 @@ pub(super) fn wire(
                         node_id: l.node_id.clone(),
                         ephemeral_id: l.ephemeral_id.clone(),
                         address: l.address.parse().ok()?,
+                        // ALLOC: the zone's name, one lookup.
+                        zone: l.zone().map(std::sync::Arc::from),
                     })
                 })
         }),

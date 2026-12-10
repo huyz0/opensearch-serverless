@@ -56,6 +56,8 @@ pub struct LiveWriter {
     pub address: SocketAddr,
     /// Which process it is.
     pub ephemeral_id: String,
+    /// The zone its lease declares, when it declares one.
+    pub zone: Option<std::sync::Arc<str>>,
 }
 
 /// The nodes the leases this node holds show live.
@@ -109,6 +111,7 @@ impl<L: LiveWriters> NewestSource for TransportNewestAsk<L> {
         let peer = PeerId {
             address: live.address,
             ephemeral_id: Some(live.ephemeral_id),
+            zone: live.zone.clone(),
         };
         let call = Call {
             action: NEWEST_ACTION,
