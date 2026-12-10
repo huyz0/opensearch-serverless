@@ -13,6 +13,7 @@ use super::rebuild::parse;
 use super::{LocalCopies, Settings};
 
 mod checksums;
+mod classes;
 mod evict;
 mod held;
 mod holder_room;

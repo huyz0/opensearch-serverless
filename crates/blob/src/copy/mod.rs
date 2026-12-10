@@ -12,12 +12,14 @@
 //!
 //! [ADR 0900]: ../../../../docs/adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md
 
+mod classes;
 mod extent;
 mod footer;
 mod local_first;
 mod pace;
 mod relay;
 
+pub use classes::{BULK_FLOOR_PARTS, Class, ClassPace, TwoClassPace};
 pub use extent::{Extents, Run, local_key, plan, plan_runs};
 #[cfg(any(test, feature = "emulator"))]
 pub use footer::lucene_file;

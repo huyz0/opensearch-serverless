@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use oss_blob::copy::BULK_FLOOR_PARTS;
 use oss_transport::actions::copy_confirm::CopyFile;
 
 use crate::copies_setting::MAX_CONFIRM_TIMEOUT_MILLIS;
@@ -42,9 +43,19 @@ impl Window {
         }
     }
 
-    /// `self` for a drain's or a repair's ask.
+    /// `self` for a drain's or a repair's ask, whose bytes the holder may
+    /// move at only its bulk floor while writers' copies run: a quarter of
+    /// the pace (docs/specs/ebs-recopy-time).
     pub(crate) fn bulk(self) -> Self {
-        Self { bulk: true, ..self }
+        let rate = match self.rate {
+            0 => 0,
+            rate => rate.checked_div(BULK_FLOOR_PARTS).unwrap_or(0).max(1),
+        };
+        Self {
+            bulk: true,
+            rate,
+            ..self
+        }
     }
 
     /// The deadline of a holder sent `files`: the round's, plus the
@@ -120,6 +131,19 @@ mod tests {
         assert_eq!(unpaced.for_bytes(u64::MAX), at + Duration::from_secs(10));
         let small = Window::new(at, Duration::from_secs(10), Duration::from_secs(1), MIB);
         assert_eq!(small.for_bytes(10 * MIB), at + Duration::from_secs(10));
+    }
+
+    // docs/specs/ebs-recopy-time
+    #[test]
+    fn a_bulk_ask_is_waited_for_at_the_bulk_floor() {
+        let at = Instant::now();
+        let bulk = Window::new(at, Duration::from_secs(10), CAP, 128 * MIB).bulk();
+        assert!(bulk.bulk);
+        assert_eq!(bulk.for_bytes(32 * MIB), at + Duration::from_secs(11));
+        let unpaced = Window::new(at, Duration::from_secs(10), CAP, 0).bulk();
+        assert_eq!(unpaced.for_bytes(u64::MAX), at + Duration::from_secs(10));
+        let slow = Window::new(at, Duration::from_secs(10), CAP, 3).bulk();
+        assert_eq!(slow.rate, 1, "a slow pace stays paced");
     }
 
     #[test]

@@ -58,6 +58,22 @@ pub trait CopyFiles: Send + Sync {
         files: &[CopyFile],
     ) -> Result<(), CopyFailure>;
 
+    /// [`CopyFiles::copy`] for a drain's or a repair's ask, which may be
+    /// paced behind writers' asks.
+    ///
+    /// # Errors
+    ///
+    /// As [`CopyFiles::copy`].
+    fn copy_bulk(
+        &self,
+        shard: (&str, Option<&str>),
+        key: CommitKey,
+        shape: Files,
+        files: &[CopyFile],
+    ) -> Result<(), CopyFailure> {
+        self.copy(shard, key, shape, files)
+    }
+
     /// Lets go of every set `shard` keeps below `generation`: the writer
     /// published its commit over `generation` without this node.
     ///
@@ -205,15 +221,19 @@ impl Holder {
         let shape = ask.base.map_or(Files::Whole, |(term, generation)| {
             Files::Over(CommitKey { term, generation })
         });
-        self.copier
-            .copy((&shard, ask.index_name.as_deref()), key, shape, &ask.files)
-            .map_err(|e| match e {
-                CopyFailure::NoRoom => Refusal::NoRoom,
-                CopyFailure::Busy => Refusal::Busy,
-                CopyFailure::Failed => Refusal::CopyFailed,
-                CopyFailure::Stale => Refusal::Stale,
-                CopyFailure::NeedWhole => Refusal::NeedWhole,
-            })?;
+        let named = (shard.as_str(), ask.index_name.as_deref());
+        let copied = if ask.bulk {
+            self.copier.copy_bulk(named, key, shape, &ask.files)
+        } else {
+            self.copier.copy(named, key, shape, &ask.files)
+        };
+        copied.map_err(|e| match e {
+            CopyFailure::NoRoom => Refusal::NoRoom,
+            CopyFailure::Busy => Refusal::Busy,
+            CopyFailure::Failed => Refusal::CopyFailed,
+            CopyFailure::Stale => Refusal::Stale,
+            CopyFailure::NeedWhole => Refusal::NeedWhole,
+        })?;
         // Named once the writer says which index: a repair walk reads the
         // index by its name (docs/specs/ebs-repair-walk).
         match self

@@ -16,7 +16,7 @@ use oss_transport::version::WireVersion;
 
 mod answering;
 mod batch;
-mod expired;
+mod flags;
 use super::{Activity, ConfirmHandler, CopyFailure, CopyFiles, GroupRecord, Holder, HolderState};
 
 /// A `MemState` that counts swaps and can hold its next swap until let go.

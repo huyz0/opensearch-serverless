@@ -10,7 +10,9 @@ use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
 use oss_blob::ShardCopier;
-use oss_blob::copy::local_key;
+use oss_blob::copy::{
+    Class, ClassPace, Extents, RelayCopier, SystemClock, TwoClassPace, local_key,
+};
 use oss_blob::{BlobError, BlobStore};
 use oss_cluster::pins::{CommitKey, Files, PinRefusal, ShardPins};
 use oss_transport::actions::copy_confirm::CopyFile;
@@ -18,14 +20,43 @@ use oss_transport::actions::copy_confirm::CopyFile;
 use super::named::{Run, held_name};
 use super::pin_log::{LogState, Op, Pending, PinFiles};
 use super::{LocalCopies, Owned, Shared, evict, held_runs, worker};
-use crate::copy_confirm::{CopyFailure, CopyFiles};
+use crate::copy_confirm::CopyFailure;
 
+#[path = "answer.rs"]
+mod answer;
 #[path = "claim.rs"]
 mod claim;
 #[path = "let_go.rs"]
 mod let_go;
 #[path = "shed.rs"]
 mod shed;
+
+/// The holder's two copiers, one a class of the holder pace.
+pub(super) struct Holders {
+    /// Writers' asks.
+    publish: RelayCopier,
+    /// Drains' and repairs' asks.
+    bulk: RelayCopier,
+}
+
+impl Holders {
+    /// Copiers from `source` into `extents`, each a class of `pace`.
+    pub(super) fn new(
+        source: &Arc<dyn BlobStore>,
+        pace: &Arc<TwoClassPace<SystemClock>>,
+        extents: &Arc<Extents>,
+    ) -> Self {
+        let class = |class| {
+            let paced = ClassPace::new(Arc::clone(pace), class);
+            // ALLOC: two copiers a node, at start.
+            RelayCopier::new(Arc::clone(source), Arc::new(paced)).with_extents(Arc::clone(extents))
+        };
+        Self {
+            publish: class(Class::Publish),
+            bulk: class(Class::Bulk),
+        }
+    }
+}
 
 /// The buffer one holder copy streams through.
 const COPY_BUFFER: usize = 64 << 10;
@@ -283,6 +314,7 @@ impl LocalCopies {
     /// create, or synced at start.
     fn copy_pinned(
         &self,
+        copier: &RelayCopier,
         (shard, commit): (&str, CommitKey),
         (extent, files): (&Owned, &[u64]),
         buf: &mut [u8],
@@ -302,11 +334,11 @@ impl LocalCopies {
         }
         // Its Lucene files, each checked against its own footer.
         let blob = [self.shared.blob(extent, files)];
-        let mut copied = self.full(self.holder.copy(&blob, &self.local, buf), *len);
+        let mut copied = self.full(copier.copy(&blob, &self.local, buf), *len);
         if copied == Err(BlobError::CapacityExceeded)
             && evict::make_room(&name, *len, (&self.local, &self.extents), &self.shared)
         {
-            copied = self.full(self.holder.copy(&blob, &self.local, buf), *len);
+            copied = self.full(copier.copy(&blob, &self.local, buf), *len);
         }
         match copied {
             Ok(report) => {
@@ -444,55 +476,5 @@ impl LocalCopies {
         let unnamed = named.pin(&name, &[], usize::MAX).unwrap_or_default();
         let names = evict::let_go(&named, &unnamed, &self.extents);
         evict::delete_all(&self.local, &names, &self.shared);
-    }
-}
-
-impl CopyFiles for LocalCopies {
-    fn copy(
-        &self,
-        (shard, index): (&str, Option<&str>),
-        key: CommitKey,
-        shape: Files,
-        files: &[CopyFile],
-    ) -> Result<(), CopyFailure> {
-        if self.past_flood() {
-            // No GET and no pin changed (docs/specs/ebs-disk-weights).
-            self.shared.refused.fetch_add(1, Ordering::Relaxed);
-            return Err(CopyFailure::NoRoom);
-        }
-        // Every extent the commit's set holds: an increment's base too, so
-        // a base whose copy never finished is copied now.
-        let (set, pending) = self.pin((shard, index), key, shape, files)?;
-        if let Some(pending) = pending
-            && self.pin_files.sync(pending).is_err()
-        {
-            self.stale(shard);
-            self.shared.failed.fetch_add(1, Ordering::Relaxed);
-            return Err(CopyFailure::Failed);
-        }
-        // ALLOC: one copy buffer a confirmation in flight, bounded by the
-        // threads that answer them.
-        let mut buf = vec![0u8; COPY_BUFFER];
-        // Touching files not on disk yet, one GET a run.
-        for (run, files) in held_runs::runs(&self.not_on_disk(&set)) {
-            self.copy_pinned((shard, key), (&run, &files), &mut buf)?;
-        }
-        if self.kept(shard, key, &set) {
-            Ok(())
-        } else {
-            Err(CopyFailure::Busy)
-        }
-    }
-
-    fn release(&self, shard: &str, generation: u64) -> Result<(), CopyFailure> {
-        self.drop_below(shard, generation)
-    }
-
-    fn begin(&self, shard: &str) {
-        self.begin_answer(shard);
-    }
-
-    fn end(&self, shard: &str) {
-        self.end_answer(shard);
     }
 }

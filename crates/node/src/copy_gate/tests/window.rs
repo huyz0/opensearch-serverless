@@ -238,7 +238,8 @@ fn a_drains_ask_is_extended_the_same_way_within_the_cap() {
         deadlines[0].1,
         before,
         until,
-        budget + Duration::from_secs(3),
+        // At the bulk floor, a quarter of the pace (docs/specs/ebs-recopy-time).
+        budget + Duration::from_secs(12),
     );
     let huge: Arc<[CopyFile]> = vec![CopyFile {
         key: "k/_1.cfs".to_owned(),

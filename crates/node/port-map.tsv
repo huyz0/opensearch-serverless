@@ -875,12 +875,13 @@ src/local_copy/named.rs	new		which extents the opened shards name, to find garba
 src/local_copy/evict.rs	new		lets go of held extents no open shard names, and makes room from the shard opened longest ago
 src/local_copy/tests/evict.rs	new		the local copy tests of letting go of extents and making room
 src/local_copy/tests/checksums.rs	new		tests of copies checked against each file's own footer
+src/local_copy/tests/classes.rs	new		tests that a bulk holder copy is capped at the recovery rate and a writer's is not
 src/copy_confirm.rs	new		the holder side of copy confirmations: copy, record in holdings, then confirm
 src/copy_confirm/activity.rs	new		the holder's confirmations in flight and the last one given, for a drain's barrier
 src/copy_confirm/group.rs	new		group commit of holdings adds from concurrent confirmations
 src/copy_confirm/tests.rs	new		the copy confirm holder and handler tests and their fakes
 src/copy_confirm/tests/answering.rs	new		the copy confirm test that a shard is answering from before its copy until after its record write
-src/copy_confirm/tests/expired.rs	new		tests that a confirm ask waiting past its deadline copies nothing and is refused
+src/copy_confirm/tests/flags.rs	new		tests of a confirm ask's deadline (expired asks copy nothing) and bulk mark (copied as the bulk class)
 src/copy_confirm/tests/batch.rs	new		the copy confirm tests of group commit, names refused before a copy and record errors
 src/copy_gate.rs	new		the writer's copy gate: holders asked before a commit swap (docs/specs/ebs-copy-confirm)
 src/ebs_drain.rs	new		a draining holder's evacuation of its held shards in EBS mode: barrier, asks, register re-read, release
@@ -928,6 +929,7 @@ src/copy_gate/tests/release.rs	new		tests of the gate's releases after a swap
 src/copy_gate/tests/shorts.rs	new		tests of the short shards a writer's gates keep
 src/writer/publishing/copy_gates_tests.rs	new		publishing after copies: no publish before the gates, readiness from the fleet
 src/local_copy/held.rs	new		a held shard's pinned copies in EBS mode: pinned before copying, fsynced, never evicted
+src/local_copy/answer.rs	new		the holder's answer to a confirmation with the publish or the bulk class's copier
 src/local_copy/claim.rs	new		one copy of an extent in flight: a claim taken before copying, let go with waiters woken (moved out of held.rs)
 src/local_copy/let_go.rs	new		a writer's release: every set below a generation dropped, logged and fsynced before deletes
 src/local_copy/shed.rs	new		shedding one idle held shard: the one freeing the most, never one being answered, pin log removed before deletes

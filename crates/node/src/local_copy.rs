@@ -17,7 +17,9 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use oss_blob::copy::{Blob, Extents, Pace, RatePace, RelayCopier, SystemClock, plan_runs};
+use oss_blob::copy::{
+    Blob, Extents, Pace, RatePace, RelayCopier, SystemClock, TwoClassPace, plan_runs,
+};
 use oss_blob::{BlobStore, FsStore};
 use oss_mem::{MemoryBudget, Pool, Reservation};
 
@@ -222,11 +224,12 @@ pub struct LocalCopies {
     extents: Arc<Extents>,
     queue: Mutex<Option<SyncSender<Batch>>>,
     worker: Mutex<Option<JoinHandle<()>>>,
-    /// The copier a held shard's confirmations copy with, paced apart from
-    /// the worker's.
-    holder: RelayCopier,
-    /// The holder copier's pace, set while the node runs.
-    holder_pace: Arc<RatePace<SystemClock>>,
+    /// The copiers a held shard's confirmations copy with, paced apart
+    /// from the worker's.
+    holders: held::Holders,
+    /// The holder copiers' pace, one rate for both classes, set while the
+    /// node runs.
+    holder_pace: Arc<TwoClassPace<SystemClock>>,
     /// The worker's pace, when [`Self::start`] made it.
     reader_pace: std::sync::OnceLock<Arc<RatePace<SystemClock>>>,
     /// The held shards' pin logs.
@@ -292,15 +295,12 @@ impl LocalCopies {
             pin_log::PinFiles::new(pins_dir).map_err(|e| format!("{pins_shown}: {e}"))?;
         let torn = held::restore(&pin_files, &shared).map_err(|e| format!("{pins_shown}: {e}"))?;
         shared.torn_pins.fetch_add(torn, Ordering::Relaxed);
-        let holder_pace = Arc::new(RatePace::new(
+        let holder_pace = Arc::new(TwoClassPace::new(
+            settings.bytes_per_second,
             settings.bytes_per_second,
             SystemClock::default(),
         ));
-        let holder = RelayCopier::new(
-            Arc::clone(&source),
-            Arc::clone(&holder_pace) as Arc<dyn Pace>,
-        )
-        .with_extents(Arc::clone(&extents));
+        let holders = held::Holders::new(&source, &holder_pace, &extents);
         shared
             .peers
             .set_parts(Arc::clone(&pace), Arc::clone(&extents));
@@ -317,7 +317,7 @@ impl LocalCopies {
             extents,
             queue: Mutex::new(Some(tx)),
             worker: Mutex::new(Some(worker)),
-            holder,
+            holders,
             holder_pace,
             reader_pace: std::sync::OnceLock::new(),
             pin_files,
@@ -328,12 +328,14 @@ impl LocalCopies {
 
     /// Puts the rates in force (docs/specs/ebs-settings AC-6): `reader` for
     /// the shards this node opens, `holder` for the copies it keeps for
-    /// others; 0 paces nothing.
+    /// others; 0 paces nothing. Drains' and repairs' copies share `holder`
+    /// behind writers' with a floor, and are also capped at `reader`, the
+    /// recovery rate (docs/specs/ebs-recopy-time).
     pub fn set_rates(&self, reader: u64, holder: u64) {
         if let Some(pace) = self.reader_pace.get() {
             pace.set_rate(reader);
         }
-        self.holder_pace.set_rate(holder);
+        self.holder_pace.set_rates(holder, reader);
     }
 
     /// The rates in force: the worker's (`None` when given its own pace)
