@@ -361,8 +361,7 @@ fn descriptor_info(
         min_copies: min_copies(&settings),
         spare: count(&settings, &crate::copies_setting::INDEX_SPARE),
         copy_gate: copy_gate(&settings),
-        // Unparseable settings count as quorum-logged too, as the opener
-        // reads them.
+        // Unparseable settings count as quorum-logged, as the opener reads them.
         ebs: crate::write_log::storage_quorum_logged(record.settings),
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),

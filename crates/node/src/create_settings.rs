@@ -55,7 +55,7 @@ pub(crate) const COPIES_PUBLISH_GATE: &str = "index.serverless.copies.publish_ga
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 14] = [
+const READ: [&str; 15] = [
     KNN,
     KNN_EF_SEARCH,
     PERCOLATOR_UNMAPPED_AS_TEXT,
@@ -475,14 +475,6 @@ mod tests {
         let bad = checked(&given(&[(STORAGE_MODE, "tape")]), 1, false, false).expect_err("tape");
         assert_eq!(bad.status(), 400);
         assert!(is_static(STORAGE_MODE), "set at create only");
-        // docs/specs/hybrid-quorum-log AC-1
-        for log in ["s3", "quorum"] {
-            let kept = checked(&given(&[(WRITE_LOG, log)]), 1, false, false).expect(log);
-            assert_eq!(kept, vec![(WRITE_LOG.to_owned(), log.to_owned())]);
-        }
-        let tape = checked(&given(&[(WRITE_LOG, "tape")]), 1, false, false).expect_err("tape");
-        assert_eq!(tape.status(), 400);
-        assert!(is_static(WRITE_LOG), "set at create only");
         for mode in ["off", "observe", "enforce"] {
             assert!(
                 checked(&given(&[(COPIES_PUBLISH_GATE, mode)]), 1, false, false).is_ok(),

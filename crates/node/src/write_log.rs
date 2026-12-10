@@ -63,4 +63,18 @@ mod tests {
         assert!(refuse_quorum_log(&quorum, true).is_ok());
         assert!(refuse_quorum_log(&[(key, "s3".to_owned())], false).is_ok());
     }
+
+    // docs/specs/hybrid-quorum-log AC-1
+    #[test]
+    fn the_write_log_takes_s3_or_quorum_at_create_only() {
+        use crate::create_settings::{WRITE_LOG, checked, is_static};
+        let given = |v: &str| vec![(WRITE_LOG.to_owned(), Some(v.to_owned()))];
+        for log in ["s3", "quorum"] {
+            let kept = checked(&given(log), 1, false, false).expect(log);
+            assert_eq!(kept, vec![(WRITE_LOG.to_owned(), log.to_owned())]);
+        }
+        let tape = checked(&given("tape"), 1, false, false).expect_err("tape");
+        assert_eq!(tape.status(), 400);
+        assert!(is_static(WRITE_LOG), "set at create only");
+    }
 }
