@@ -58,10 +58,12 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("search-other.json", "regexp max_determinized_states"),
     // ACCEPTED: query_string on the field finds the lines; stock finds none (it does not take the wildcard path).
     ("search-other.json", "query_string"),
-    // TO CLOSE: refused here, served by stock: aggregations, docvalue_fields, multi-value arrays, doc_values:false, normalizer.
+    // TO CLOSE needs a format change in lucene-rust (a second value per document), or an analyzer chain (normalizer),
+    // or a doc-values-free trigram index (doc_values:false): arrays, doc_values:false, normalizer.
+    // ACCEPTED: stock's terms aggregation on the field reports bucket counts beyond the document count
+    // (sum_other_doc_count 42,980 over 2,000 documents), so it is refused here with the cardinality aggregation.
     ("refusals.json", "terms aggregation"),
     ("refusals.json", "cardinality aggregation"),
-    ("refusals.json", "docvalue_fields"),
     ("mapping.json", "second-value: bulk"),
     ("mapping.json", "second-value: all"),
     ("mapping.json", "second-value: star"),

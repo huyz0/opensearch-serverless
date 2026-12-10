@@ -3,6 +3,7 @@
 
 pub mod docvalue_fields;
 mod docvalue_format;
+mod docvalue_terms;
 pub mod explain;
 pub mod highlight;
 pub mod highlight_parse;
