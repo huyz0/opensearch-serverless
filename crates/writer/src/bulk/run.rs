@@ -12,7 +12,7 @@ use crate::index::validation_failed;
 
 use super::action::{Action, Kind};
 use super::ids::IdGenerator;
-use super::ingest::{Ingest, IngestError};
+use super::ingest::{Ingest, IngestError, dropped};
 use super::reader::Op;
 use super::response::{Item, ItemResult};
 use super::target::{GroupJob, Owner, Planned, Target};
@@ -407,6 +407,7 @@ impl<'t, T: Target> Bulk<'t, T> {
                         IngestError::Rejected(reason) => {
                             fail(429, Exception::new("rejected_execution_exception", reason))
                         }
+                        IngestError::Dropped => dropped(&mut item, a.id.is_some()),
                     };
                     return (item, None);
                 }

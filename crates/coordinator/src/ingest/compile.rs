@@ -227,6 +227,10 @@ pub(super) fn processor(item: &Json, depth: usize) -> Result<Processor, String> 
             }
         }
         "copy" | "sort" | "bytes" => Step::Shape(super::shape::compile(kind, config)?),
+        "drop" => {
+            allow(kind, config, &[])?;
+            Step::Drop
+        }
         "pipeline" => Step::Pipeline(super::nested::compile(kind, config)?),
         "foreach" => Step::Foreach(super::foreach::compile(kind, config, depth)?),
         "dissect" => Step::Dissect(super::dissect::compile(kind, config)?),

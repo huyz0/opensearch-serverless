@@ -121,6 +121,9 @@ fn each(f: &Foreach, doc: &mut Json, cx: &Cx<'_>, items: Vec<Json>) -> Result<Ve
         let value = value_slot(doc).map(|v| std::mem::replace(v, Json::Null));
         take_meta(doc);
         run?;
+        if cx.dropped.get() {
+            break;
+        }
         out.push(value.unwrap_or(Json::Null));
     }
     Ok(out)

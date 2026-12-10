@@ -52,6 +52,7 @@ pub const PROCESSORS: &[&str] = &[
     "csv",
     "date",
     "dissect",
+    "drop",
     "fail",
     "foreach",
     "grok",
@@ -71,6 +72,10 @@ pub const PROCESSORS: &[&str] = &[
     "uppercase",
     "urldecode",
 ];
+
+/// The text of the error `run`, `run_with` and `run_in` answer for a document a
+/// `drop` processor ended: not a failure, a document that is not indexed.
+pub const DROPPED: &str = "the pipeline dropped the document";
 
 /// The deepest `on_failure` nesting.
 const MAX_DEPTH: usize = 8;
@@ -160,6 +165,8 @@ pub(super) enum Step {
         to: Type,
     },
     Script(script::Script),
+    /// Ends the document's run: it is not indexed.
+    Drop,
     More(more::More),
     Date(date::Date),
     Dissect(dissect::Dissect),
@@ -254,8 +261,13 @@ impl Pipeline {
             pipelines: &NoPipelines,
             // ALLOC: empty until a pipeline processor pushes, at most the nesting bound.
             stack: std::cell::RefCell::new(Vec::new()),
+            dropped: std::cell::Cell::new(false),
         };
         self.apply(&mut doc, &cx)?;
+        if cx.dropped.get() {
+            // ALLOC: one short message, only for a dropped document.
+            return Err(DROPPED.to_owned());
+        }
         Ok(doc.to_json().into_bytes())
     }
 
@@ -284,8 +296,13 @@ impl Pipeline {
             pipelines,
             // ALLOC: one entry a pipeline being run, at most the nesting bound.
             stack: std::cell::RefCell::new(vec![own.to_owned()]),
+            dropped: std::cell::Cell::new(false),
         };
         self.apply(&mut doc, &cx)?;
+        if cx.dropped.get() {
+            // ALLOC: one short message, only for a dropped document.
+            return Err(DROPPED.to_owned());
+        }
         Ok(doc.to_json().into_bytes())
     }
 
