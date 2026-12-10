@@ -71,7 +71,7 @@ struct Cell {
     load: bool,
 }
 
-const CELLS: [Cell; 3] = [
+const CELLS: [Cell; 4] = [
     Cell {
         shards: 24,
         shard_bytes: 1 << 20,
@@ -86,6 +86,13 @@ const CELLS: [Cell; 3] = [
         shards: 8,
         shard_bytes: 24 << 20,
         load: false,
+    },
+    // More repair copies over the repair than a holder's lane workers
+    // (docs/specs/ebs-recopy-time AC-6).
+    Cell {
+        shards: 96,
+        shard_bytes: 1 << 20,
+        load: true,
     },
 ];
 
