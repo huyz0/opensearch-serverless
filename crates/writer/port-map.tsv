@@ -120,3 +120,4 @@ src/index/shard/retention.rs	port	server/src/main/java/org/opensearch/index/engi
 src/index/shard/knn_mode.rs	new		selects exact vector storage for a shard from its index setting
 src/index/shard/partition.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@429b4cbc	the partition a write belongs to in a context-aware index: the grouping field value, else the default
 src/index/shard/builders.rs	new		the options a shard is built with that reach its indexer, split out of shard.rs
+src/admission/limiter/tests.rs	new		the limiter's admission, cuts, growth and refusals, tests only
