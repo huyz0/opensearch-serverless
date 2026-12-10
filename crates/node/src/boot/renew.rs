@@ -201,6 +201,18 @@ pub(super) fn report<E: std::fmt::Display>(renewed: Result<(), E>) {
     }
 }
 
+/// Lets go of every shard the node holds once a renewal found its lease
+/// revoked: a peer judged the process dead and may hold the shards by now,
+/// so nothing is served from an engine the new owner has moved past. The
+/// log is durable; the next request reopens a shard or is sent where it
+/// lives. Costs no request.
+pub(super) fn fence(membership: &oss_cluster::lease::Membership, role: &crate::writer::WriterRole) {
+    if membership.take_revoked() {
+        let held = role.release_all();
+        eprintln!("lease revoked: released {held} shards");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

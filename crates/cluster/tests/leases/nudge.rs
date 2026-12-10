@@ -35,7 +35,10 @@ fn a_renewal_that_finds_the_lease_revoked_asks_for_the_next_one_at_once() {
         node.take_renewal_request(),
         "the revoked node renews again at the next tick"
     );
+    assert!(node.take_revoked(), "and lets go of its shards, once");
+    assert!(!node.take_revoked(), "taken once");
     node.renew(&mine).unwrap();
+    assert!(!node.take_revoked(), "a healthy renewal marks nothing");
     assert!(!fleet.lease("n1").unwrap().revoked, "and is back");
 }
 
