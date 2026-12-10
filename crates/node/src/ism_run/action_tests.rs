@@ -24,6 +24,13 @@ impl Backend for Asked {
     fn set_read_only(&self, _: &str, _: bool) -> Result<(), String> {
         Ok(())
     }
+    fn set_closed(&self, index: &str, closed: bool) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("closed {closed} {index}"));
+        Ok(())
+    }
     fn set_replicas(&self, _: &str, _: u32) -> Result<(), String> {
         Ok(())
     }
@@ -212,5 +219,23 @@ fn force_merge_and_index_priority_complete_as_skipped_without_a_backend_call() {
             "{}",
             s.record["info"]
         );
+    }
+}
+
+// docs/specs/index-close-open AC-6: close and open ask the backend to set and lift the blocks, and the default backend fails the step.
+#[test]
+fn close_and_open_set_and_lift_the_blocks_and_a_backend_without_them_fails_the_step() {
+    for (action, step, asked) in [
+        ("close", "attempt_close", "closed true logs-1"),
+        ("open", "attempt_open", "closed false logs-1"),
+    ] {
+        let p = policy(json!({ action: {} }));
+        let backend = Asked::default();
+        let s = evaluate(&started(), &p, 2000, &backend);
+        assert_eq!(*backend.0.lock().unwrap(), [asked]);
+        assert_eq!(s.record["step"]["name"], step);
+        assert_eq!(s.record["step"]["step_status"], "completed");
+        let s = evaluate(&started(), &p, 2000, &Unsupported);
+        assert_eq!(s.record["step"]["step_status"], "failed", "{action}");
     }
 }

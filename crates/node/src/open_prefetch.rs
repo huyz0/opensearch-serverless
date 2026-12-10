@@ -103,7 +103,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     /// `setting` resolved outside any index, as [`Self::node_bool`].
-    #[cfg(feature = "coordinator")]
     pub(crate) fn node_int(&self, setting: &oss_types::settings::IntSetting) -> i32 {
         let none = BTreeMap::new();
         let (cluster, node) = match self.layers.get() {

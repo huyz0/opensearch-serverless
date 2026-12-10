@@ -13,7 +13,16 @@ pub(super) struct Cx<'a> {
 
 pub(super) fn run_all(processors: &[Processor], doc: &mut Json, cx: &Cx<'_>) -> Result<(), String> {
     for p in processors {
-        if let Err(reason) = step(&p.step, doc, cx) {
+        let ran = match &p.cond {
+            // ALLOC: one document's working copy; bounded by the source (at most the body limit).
+            Some(cond) => cond
+                .eval(&super::script::to_constant(doc))
+                // ALLOC: error path; one message.
+                .map_err(|e| format!("script_exception: {e}"))
+                .and_then(|yes| if yes { step(&p.step, doc, cx) } else { Ok(()) }),
+            None => step(&p.step, doc, cx),
+        };
+        if let Err(reason) = ran {
             if !p.on_failure.is_empty() {
                 run_all(&p.on_failure, doc, cx)?;
             } else if !p.ignore_failure {

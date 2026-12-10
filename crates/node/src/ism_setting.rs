@@ -59,6 +59,34 @@ pub const ISM_NOOP_ACTIONS: BoolSetting = BoolSetting::new(
 )
 .dynamic();
 
+/// `serverless.ism.actions.close_open`: whether a policy may carry the `close`
+/// and `open` actions. `close` sets `index.blocks.read` and `index.blocks.write`, `open` lifts
+/// both: searches, counts and gets by id then answer 403 `cluster_block_exception`, and a write
+/// is refused, where stock answers `index_closed_exception`. A reader holding the shard open
+/// stops answering within `serverless.search.read_block_recheck_millis`; at 0 there it only
+/// stops at its next open. Dynamic.
+pub const ISM_CLOSE_OPEN: BoolSetting = BoolSetting::new(
+    "serverless.ism.actions.close_open",
+    true,
+    Scope::Node,
+    "Accept the close and open actions in a policy and run them as read and write blocks, \
+     instead of refusing the policy.",
+)
+.dynamic();
+
+static CLOSE_OPEN_ACCEPTED: AtomicBool = AtomicBool::new(true);
+
+/// Sets whether `close` and `open` are accepted in a policy.
+pub fn set_close_open_accepted(on: bool) {
+    CLOSE_OPEN_ACCEPTED.store(on, Ordering::Relaxed);
+}
+
+/// Whether `close` and `open` are accepted in a policy.
+#[must_use]
+pub fn close_open_accepted() -> bool {
+    CLOSE_OPEN_ACCEPTED.load(Ordering::Relaxed)
+}
+
 static NOOP_ACCEPTED: AtomicBool = AtomicBool::new(true);
 
 /// Sets whether `force_merge` and `index_priority` are accepted in a policy.
@@ -75,6 +103,7 @@ pub fn noop_accepted() -> bool {
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     ISM_NOOP_ACTIONS.setting(),
+    ISM_CLOSE_OPEN.setting(),
     ISM_ENABLED.setting(),
     ISM_HISTORY.setting(),
     ISM_ACTION_TIMEOUT_MS.setting(),

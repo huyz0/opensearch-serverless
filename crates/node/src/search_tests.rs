@@ -5,14 +5,12 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-use std::thread;
+use std::{sync::Arc, thread};
 
 use lucene_store::page_cache::{PageCache, PageCacheConfig};
 use oss_blob::{BlobStore, Emulator, PooledStore, S3Op, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_reader::ShardFiles;
-use oss_reader::open_cost::open_bytes;
+use oss_reader::{ShardFiles, open_cost::open_bytes};
 use oss_testkit::index::{Spec, blobs};
 
 use super::open_shard::{closing_makes_room, never_fits};
@@ -242,6 +240,7 @@ fn concurrent_first_searches_open_once_and_close_nothing_else() {
         source: None,
         epoch: std::time::Instant::now(),
         unpublished: false,
+        checked: std::sync::atomic::AtomicU64::new(0),
     })));
     for w in workers {
         assert!(w.join().expect("worker"));
@@ -379,6 +378,7 @@ fn a_push_while_a_shard_opens_is_not_lost_to_that_open() {
             source: None,
             epoch: std::time::Instant::now(),
             unpublished: false,
+            checked: std::sync::atomic::AtomicU64::new(0),
         }),
         |held| service.still_current(INDEXES[1], 0, held),
     );
@@ -492,6 +492,7 @@ fn an_open_of_the_commit_pushed_while_it_ran_is_kept() {
             source: None,
             epoch: std::time::Instant::now(),
             unpublished: false,
+            checked: std::sync::atomic::AtomicU64::new(0),
         }),
         |held| service.still_current(INDEXES[1], 0, held),
     ));

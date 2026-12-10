@@ -57,6 +57,7 @@ mod prune_geo;
 mod prune_kept;
 mod query_string_dashboards;
 mod rank_eval;
+mod read_block_recheck;
 mod rescore;
 mod script_fields;
 mod script_sort;

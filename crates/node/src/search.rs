@@ -65,6 +65,8 @@ pub(crate) struct Held<S: BlobStore + 'static> {
     /// landed: a search of it is answered only under a tail the writer
     /// confirmed as complete.
     pub(crate) unpublished: bool,
+    /// When, in milliseconds since the service started, the descriptor last allowed a read.
+    pub(crate) checked: std::sync::atomic::AtomicU64,
 }
 
 /// Serves searches of the indexes under one deployment base.
@@ -372,6 +374,8 @@ mod plan;
 #[cfg(feature = "coordinator")]
 #[path = "search_prune.rs"]
 pub mod prune;
+#[path = "search_recheck.rs"]
+pub mod recheck;
 #[cfg(feature = "coordinator")]
 pub use {coordinate::ShardError, plan::LayoutSource};
 #[path = "open_prefetch.rs"]

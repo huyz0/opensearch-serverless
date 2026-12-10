@@ -216,6 +216,9 @@ pub(crate) struct Join {
     pub(crate) right_filter: Option<Pred>,
     /// A SQL `ORDER BY` of one kept column: its position and whether descending.
     pub(crate) sort: Option<(usize, bool)>,
+    /// The last of `out` is a column the `ORDER BY` reads that the select list does not name:
+    /// kept for the sort, dropped from the answer.
+    pub(crate) hidden: bool,
 }
 
 /// What a window looks over.

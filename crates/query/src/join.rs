@@ -37,6 +37,8 @@ pub struct JoinPlan {
     left_capped: bool,
     after: Option<(u64, u64)>,
     sort: Option<(usize, bool)>,
+    /// How many leading columns the answer keeps; a column read only for the sort follows them.
+    visible: usize,
 }
 
 /// Plans a `join` or `lookup`: the left search, the right search, and the output columns.
@@ -155,7 +157,9 @@ pub fn plan_join(
             body
         }
     };
+    let visible = columns.len().saturating_sub(usize::from(join.hidden));
     let mut out = planned.clone();
+    columns.truncate(visible);
     out.columns = columns;
     out.shape = Shape::Hits;
     Ok(JoinPlan {
@@ -170,6 +174,7 @@ pub fn plan_join(
         left_capped,
         after,
         sort: join.sort,
+        visible,
     })
 }
 
@@ -278,6 +283,9 @@ impl JoinPlan {
             let from = usize::try_from(from).unwrap_or(usize::MAX);
             let n = usize::try_from(n).unwrap_or(usize::MAX);
             out = out.into_iter().skip(from).take(n).collect();
+        }
+        for row in &mut out {
+            row.truncate(self.visible);
         }
         Ok(out)
     }

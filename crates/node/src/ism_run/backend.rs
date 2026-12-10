@@ -11,6 +11,15 @@ pub trait Backend: Send + Sync {
     /// The reason the block could not be set.
     fn set_read_only(&self, index: &str, on: bool) -> Result<(), String>;
 
+    /// Blocks reads and writes of `index` (`closed`) or lifts both blocks.
+    ///
+    /// # Errors
+    ///
+    /// The reason the blocks could not be set.
+    fn set_closed(&self, _index: &str, _closed: bool) -> Result<(), String> {
+        Err("the node cannot close or open an index yet".to_owned())
+    }
+
     /// Sets `index.number_of_replicas` of `index` to `n`.
     ///
     /// # Errors

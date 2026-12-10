@@ -78,13 +78,24 @@ impl Parser {
             (None, None)
         };
         let mut sort = None;
+        let mut hidden = false;
         if self.eat_word("order") {
             self.expect_word("by")?;
             let path = self.path()?;
             let key = Self::qualified(&path, &names).map(|(side, rest)| (Some(side), rest));
-            let at = key.and_then(|k| out.iter().position(|o| *o == k)).ok_or_else(|| {
-                Error::unsupported("a joined ORDER BY names one of the selected columns, written with its table name")
+            let key = key.ok_or_else(|| {
+                Error::unsupported("a joined ORDER BY names a column written with its table name")
             })?;
+            let at = match out.iter().position(|o| *o == key) {
+                Some(at) => at,
+                None => {
+                    // A column the select list leaves out is read for the sort and dropped.
+                    out.push(key);
+                    labels.push(path);
+                    hidden = true;
+                    out.len().saturating_sub(1)
+                }
+            };
             let desc = if self.eat_word("desc") {
                 true
             } else {
@@ -148,6 +159,7 @@ impl Parser {
                 labels: Some(labels),
                 right_filter,
                 sort,
+                hidden,
             })),
         })
     }
