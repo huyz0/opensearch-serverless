@@ -179,7 +179,8 @@ pub(super) fn refresh(
     (source, max_age_millis): &ViewPlan,
     due: bool,
 ) -> Option<oss_cluster::lease::Refreshed> {
-    if !due {
+    // A peer's dead notice asks for a refresh before the period is up.
+    if !(due || membership.take_refresh_request()) {
         return None;
     }
     match source {

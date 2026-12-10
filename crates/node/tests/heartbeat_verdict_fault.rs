@@ -95,8 +95,9 @@ fn seen_after(mode: &str, give_up: Duration) -> Option<Duration> {
         wait_ready(&victim);
         (0..WATCHERS).all(|s| cluster.nodes_seen(s) as usize == total)
     });
-    // Pings run, and the heartbeat role is on every lease, before the stop.
-    std::thread::sleep(Duration::from_secs(20));
+    // The heartbeat role is on every lease and in every watcher's view, and pings
+    // have run a while, before the stop: two lease times.
+    std::thread::sleep(Duration::from_secs(80));
     victim.signal("STOP");
     let stopped = Instant::now();
     let mut seen = None;

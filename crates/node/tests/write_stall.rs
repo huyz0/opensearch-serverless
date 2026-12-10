@@ -121,8 +121,9 @@ fn stall(mode: &str, signal: &str, give_up: Duration) -> (Option<Duration>, u32)
             .iter()
             .all(|s| cluster.nodes_seen(*s) as usize == total)
     });
-    // Pings run, and the heartbeat role is on every lease, before the stop.
-    std::thread::sleep(Duration::from_secs(20));
+    // The heartbeat role is on every lease and in every watcher's view, and
+    // pings have run a while, before the stop: two lease times.
+    std::thread::sleep(Duration::from_secs(80));
     victim.signal(signal);
     let stopped = Instant::now();
     // A probe is a write sent at its time; one blocked on a frozen owner
@@ -165,8 +166,9 @@ fn stall(mode: &str, signal: &str, give_up: Duration) -> (Option<Duration>, u32)
                 }
             });
             eprintln!(
-                "  {at:?}: survivors see {} nodes, head owner {:?}",
+                "  {at:?}: survivors see {} nodes, lease revoked {:?}, head owner {:?}",
                 cluster.nodes_seen(slots[0]),
+                cluster.lease_revoked("p1"),
                 cluster.owner_id("logs", 0)
             );
             std::thread::sleep(Duration::from_secs(1));

@@ -36,6 +36,10 @@ pub trait Ping: Send + Sync {
         Probe::Unreachable
     }
 
+    /// Tells the peer `peer` that a verdict declared the process `dead`
+    /// names dead, so it reads the fleet's leases again at once.
+    fn tell_dead_to(&self, _peer: &NodeLease, _dead: &NodeLease) {}
+
     /// Tells the process `lease` names that a verdict declared it dead; one
     /// message, no answer is waited on past the ping's timeout.
     fn notify_dead(&self, _lease: &NodeLease) {}
@@ -128,6 +132,20 @@ impl Ping for Wire {
         .write(&mut Output::new(&mut message, MAX_PING_BYTES));
         if written.is_ok() {
             let _ = self.call(lease, DEAD_ACTION, &message, NOTICE_TIMEOUT, |_| Some(()));
+        }
+    }
+
+    fn tell_dead_to(&self, peer: &NodeLease, dead: &NodeLease) {
+        // ALLOC: one notice, at most MAX_PING_BYTES.
+        let mut message = Vec::new();
+        let written = HeartbeatRequest {
+            // ALLOC: this node's id and the dead process's id, a message.
+            from: self.node_id.clone(),
+            ephemeral_id: dead.ephemeral_id.clone(),
+        }
+        .write(&mut Output::new(&mut message, MAX_PING_BYTES));
+        if written.is_ok() {
+            let _ = self.call(peer, DEAD_ACTION, &message, NOTICE_TIMEOUT, |_| Some(()));
         }
     }
 
