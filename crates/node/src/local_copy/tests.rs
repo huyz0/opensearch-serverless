@@ -23,6 +23,7 @@ mod peers;
 mod pin_named;
 mod pin_restart;
 mod read_through;
+mod scrub;
 mod shed;
 
 const WAIT: Duration = Duration::from_secs(10);

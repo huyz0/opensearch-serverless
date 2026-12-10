@@ -21,6 +21,7 @@ mod relay;
 
 pub use classes::{BULK_FLOOR_PARTS, Class, ClassPace, TwoClassPace};
 pub use extent::{Extents, Run, local_key, plan, plan_runs};
+pub use footer::RunCheck;
 #[cfg(any(test, feature = "emulator"))]
 pub use footer::lucene_file;
 pub use local_first::LocalFirst;

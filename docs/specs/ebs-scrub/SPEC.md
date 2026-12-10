@@ -55,6 +55,10 @@ Two reviews agreed on S1, S3, S4 and S7, and both found the draft's peer and cla
 - **S6** adds `read_errors` (an I/O error is treated like a mismatch), `missing` (a file the index holds that is absent or short: released and copied again), `skipped` (a run let go or copied while read) and an `unrepaired_now` gauge, in a module of their own.
 - **S7** as drafted; a narrower run hidden behind a wider one is reached by the index walk.
 
+## As built
+
+- **SC-i: the walk, the check and the counters.** `Extents::next_after` walks the extent index in key, offset, length order and resumes after a run gone meanwhile; `RunCheck` is public. `LocalCopies::scrub_step(cursor, pace, buf)` (crates/node/src/local_copy/scrub.rs) checks the next held run: it finds the files held shards pin wholly inside it under the pins lock, drops the lock, charges the pace each file and reads it at its own offset in the run's local file, and answers `Clean`, `Skipped` (the run left the index while read), `Bad` with `Corrupt`, `ReadError` or `Missing` (the file absent or short while the index holds the run), or `Ended`. It acts on nothing yet; SC-ii repairs. Counters in `ScrubStats` (runs, files, bytes, corrupt, read_errors, missing, skipped, cycles), drawn in node stats in SC-iii. The pace is the caller's: AC-5's rate and setting come with the thread in SC-iii. Each pinned file is its own read (not one read a run as S1 said), so a `Bad` names the file; a joined run of many small files costs that many opens. Known before SC-iii runs it in a loop (code review): finding a run's pinned files scans every held shard's sets under the pins lock, so a cycle costs about runs x held shards look-ups and each step holds up confirmations; SC-iii adds a per-key index of held pins first. A run released and held again identically between the read and the index check reads as `Bad`; SC-ii's re-read under the run's claim rules that out before any repair.
+
 ## Acceptance criteria
 
 - AC-1: a pinned run whose files match their footers is read and counted as scrubbed; nothing is copied or removed; reader-only runs are not read.

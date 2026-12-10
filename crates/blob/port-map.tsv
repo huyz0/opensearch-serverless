@@ -60,6 +60,7 @@ src/copy/relay.rs	new		RelayCopier: copy blobs from any BlobStore through the ca
 src/copy/local_first.rs	new		LocalFirst: serve GETs of copied blobs from local disk, everything else from the remote store
 src/copy/pace.rs	new		Pace and RatePace: bound the bytes a copy moves per second, on an injected clock
 src/copy/classes.rs	new		TwoClassPace: one holder rate shared by writers' copies first and drains' and repairs' with a floor
+src/copy/extent_tests.rs	new		tests of extent planning and the held-run index, split from extent.rs for its size
 src/copy/classes_tests.rs	new		tests of the two-class pace on a fake clock
 src/copy/footer.rs	new		the check of each copied Lucene file against its own footer CRC, file by file as a run streams; ports CodecUtil.checkFooter's rule
 src/fs/streamed.rs	new		FsStore::create_streamed: a conditional create whose body the caller pushes, for copies from another store

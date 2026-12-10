@@ -31,12 +31,14 @@ mod named;
 mod peers;
 mod pin_log;
 mod rebuild;
+mod scrub;
 mod worker;
 
 pub use peers::{
     FIRST_BYTE, LARGE_READ, MAX_ASKED, MAX_READ_THROUGH, MIN_PEER_RATE, MISSES_MAX, NoPeer, Peer,
     PeerSource, PeerStats, READ_DEADLINE, ReadPeers, ReadStats,
 };
+pub use scrub::{Cursor, Found, ScrubStats, Step};
 
 #[cfg(test)]
 mod tests;
@@ -172,6 +174,7 @@ struct Shared {
     peers: peers::PeerReads,
     /// The watermarks a holder's confirmations are checked against.
     disk: disk_use::Disk,
+    scrub: scrub::ScrubStats,
     /// Unit tests over plain bytes only: footers not checked.
     #[cfg(test)]
     unchecked: AtomicBool,
