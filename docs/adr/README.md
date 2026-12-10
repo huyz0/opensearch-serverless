@@ -146,3 +146,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0902](0902-the-state-role-is-a-raft-group-of-registers.md) | The state role is a Raft group of registers, hand-written sans-IO and held to a simulation | Accepted (feature/ebs-mode) |
 | [0903](0903-the-state-role-persists-a-wal-and-snapshots.md) | The state role keeps registers in memory, behind a write-ahead log and snapshots | Accepted (feature/ebs-mode) |
 | [0904](0904-the-state-role-speaks-over-the-transport.md) | The state role speaks over the transport: opaque actions, a driver thread, a deadline-bound client | Accepted (feature/ebs-mode) |
+| [0905](0905-the-state-group-changes-its-members-one-server-at-a-time.md) | The state group changes its members one server at a time: config entries, learners, no reused ids | Accepted (feature/ebs-mode) |
