@@ -129,6 +129,10 @@ fn sort_orders_each_kind_both_ways() {
         .unwrap(),
         r#"{"a":[2,1],"s":[1,2]}"#
     );
+    assert_eq!(
+        one(&sort(r#","order":"asc""#), r#"{"a":[2,1]}"#).unwrap(),
+        r#"{"a":[1,2]}"#
+    );
     let refusal = refused(&sort(r#","order":"up""#));
     assert!(
         refusal.contains("Sort direction [up] not recognized"),
