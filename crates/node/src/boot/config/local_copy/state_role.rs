@@ -16,15 +16,20 @@ pub struct StateConfig {
     pub resolved: Resolved,
     /// The replica's directory.
     pub dir: PathBuf,
-    /// The group's voters, `(voter id, node id)`.
+    /// The group's voters, `(voter id, node id)`; for a joiner, the
+    /// members it was pointed at.
     pub voters: Vec<(NodeId, String)>,
     /// This node's voter id.
     pub me: NodeId,
+    /// Whether this replica joins a running group: it starts with no
+    /// configuration and takes it from the leader.
+    pub joiner: bool,
 }
 
 impl PartialEq for StateConfig {
     fn eq(&self, other: &Self) -> bool {
-        (&self.dir, &self.voters, self.me) == (&other.dir, &other.voters, other.me)
+        (&self.dir, &self.voters, self.me, self.joiner)
+            == (&other.dir, &other.voters, other.me, other.joiner)
     }
 }
 impl Eq for StateConfig {}
@@ -54,13 +59,36 @@ pub(in crate::boot) fn read(
     if !resolved.enabled {
         return Ok(None);
     }
-    let voters = settings::parse_voters(&or(settings::VOTERS.setting().key, ""))
-        .map_err(|e| format!("{}: {e}", settings::VOTERS.setting().key))?;
-    let me = voters
-        .iter()
-        .find(|(_, n)| n == node_id)
-        .map(|(id, _)| *id)
-        .ok_or_else(|| format!("node [{node_id}] is not in serverless.state.voters"))?;
+    let (join, voters_text) = (
+        or(settings::JOIN.setting().key, ""),
+        or(settings::VOTERS.setting().key, ""),
+    );
+    let joiner = !join.is_empty();
+    if joiner && !voters_text.is_empty() {
+        return Err("serverless.state.join and serverless.state.voters are exclusive".to_owned());
+    }
+    let (voters, me) = if joiner {
+        let seeds = settings::parse_seeds(&join)
+            .map_err(|e| format!("{}: {e}", settings::JOIN.setting().key))?;
+        let me: NodeId = or(settings::ID.setting().key, "0")
+            .parse()
+            .map_err(|_| "serverless.state.id is not a number".to_owned())?;
+        if me == 0 || seeds.iter().any(|(id, n)| *id == me || n == node_id) {
+            return Err(
+                "a joiner needs a non-zero serverless.state.id that no seed holds".to_owned(),
+            );
+        }
+        (seeds, me)
+    } else {
+        let voters = settings::parse_voters(&voters_text)
+            .map_err(|e| format!("{}: {e}", settings::VOTERS.setting().key))?;
+        let me = voters
+            .iter()
+            .find(|(_, n)| n == node_id)
+            .map(|(id, _)| *id)
+            .ok_or_else(|| format!("node [{node_id}] is not in serverless.state.voters"))?;
+        (voters, me)
+    };
     let dir = match or(settings::DIR.setting().key, "").as_str() {
         "" => match or("OSS_LOCAL_COPY_DIR", "").as_str() {
             "" => {
@@ -78,6 +106,7 @@ pub(in crate::boot) fn read(
         dir,
         voters,
         me,
+        joiner,
     }))
 }
 
@@ -106,6 +135,25 @@ mod tests {
         let c = read_with(&ON, "b").unwrap().unwrap();
         assert_eq!((c.me, c.voters.len()), (2, 3));
         assert_eq!(c.dir, PathBuf::from("/tmp/s"));
+    }
+
+    #[test]
+    fn a_joiner_takes_seeds_and_its_own_id_and_never_both_lists() {
+        let join = [
+            ("serverless.state.enabled", "true"),
+            ("serverless.state.join", "1=a,2=b,3=c"),
+            ("serverless.state.id", "4"),
+            ("serverless.state.dir", "/tmp/s"),
+        ];
+        let c = read_with(&join, "d").unwrap().unwrap();
+        assert_eq!((c.me, c.voters.len(), c.joiner), (4, 3, true));
+        let mut both = join.to_vec();
+        both.push(("serverless.state.voters", "1=a,2=b,3=c"));
+        assert!(read_with(&both, "d").is_err());
+        let mut taken = join.to_vec();
+        taken[2] = ("serverless.state.id", "2");
+        assert!(read_with(&taken, "d").is_err());
+        assert!(read_with(&join[..2], "d").is_err());
     }
 
     #[test]

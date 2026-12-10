@@ -120,7 +120,12 @@ pub(super) fn wire(
         .ok_or_else(|| BootError::Cluster("the state role is off".to_owned()))?;
     let fail = |what: &str, e: &dyn std::fmt::Display| BootError::Cluster(format!("{what}: {e}"));
     let disk = open_dir(state).map_err(|e| fail("the state directory", &e))?;
-    let voters: Vec<NodeId> = state.voters.iter().map(|(id, _)| *id).collect();
+    // A joiner starts with no configuration; its leader sends it.
+    let voters: Vec<NodeId> = if state.joiner {
+        Vec::new()
+    } else {
+        state.voters.iter().map(|(id, _)| *id).collect()
+    };
     let mut cfg = state.resolved.config.clone();
     cfg.seed = seed(&config.node_id);
     let host = Host::open(state.me, voters, cfg, state.resolved.host.clone(), disk)
@@ -242,6 +247,7 @@ mod tests {
             dir: dir.to_owned(),
             voters: vec![(1, "a".into())],
             me: 1,
+            joiner: false,
         }
     }
 

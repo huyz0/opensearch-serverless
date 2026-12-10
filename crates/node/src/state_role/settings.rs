@@ -100,6 +100,26 @@ pub const VOTERS: StrSetting = StrSetting::new(
      node must be one of them.",
 );
 
+/// `serverless.state.join`: the members a new replica joins.
+pub const JOIN: StrSetting = StrSetting::new(
+    "serverless.state.join",
+    "",
+    Scope::Node,
+    "Set on a new state node instead of `serverless.state.voters`: the group's current members as \
+     `id=node_id` pairs. The node starts with no configuration, never campaigns, and learns the \
+     group from its leader once an operator adds it as a learner under `serverless.state.id`.",
+);
+/// `serverless.state.id`: the id a joining replica takes.
+pub const ID: LongSetting = LongSetting::new(
+    "serverless.state.id",
+    0,
+    0,
+    1_000_000,
+    Scope::Node,
+    "The numeric id of a joining state replica; never one the group has used. Needed with \
+     `serverless.state.join`.",
+);
+
 /// Every state setting, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     ENABLED.setting(),
@@ -112,6 +132,8 @@ pub static SETTINGS: &[&Setting] = &[
     CLIENT_QUEUE.setting(),
     DIR.setting(),
     VOTERS.setting(),
+    JOIN.setting(),
+    ID.setting(),
 ];
 
 /// The voters of `text` (`id=node_id,...`).
@@ -120,6 +142,28 @@ pub static SETTINGS: &[&Setting] = &[
 /// A pair that does not parse, a repeated id or node, an id of 0, or a
 /// count other than 1, 3 or 5.
 pub fn parse_voters(text: &str) -> Result<Vec<(NodeId, String)>, String> {
+    let out = parse_pairs(text)?;
+    if ![1, 3, 5].contains(&out.len()) {
+        return Err(format!("{} voters; the group needs 1, 3 or 5", out.len()));
+    }
+    Ok(out)
+}
+
+/// The members of `text` (`id=node_id,...`) a joiner is pointed at: one to
+/// seven.
+///
+/// # Errors
+/// A pair that does not parse, a repeat, an id of 0, or a count outside 1
+/// to 7.
+pub fn parse_seeds(text: &str) -> Result<Vec<(NodeId, String)>, String> {
+    let out = parse_pairs(text)?;
+    if !(1..=7).contains(&out.len()) {
+        return Err(format!("{} seeds; 1 to 7 are allowed", out.len()));
+    }
+    Ok(out)
+}
+
+fn parse_pairs(text: &str) -> Result<Vec<(NodeId, String)>, String> {
     let mut out: Vec<(NodeId, String)> = Vec::new();
     for pair in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let (id, node) = pair
@@ -140,9 +184,6 @@ pub fn parse_voters(text: &str) -> Result<Vec<(NodeId, String)>, String> {
         }
         // ALLOC: one entry a voter, once at start.
         out.push((id, node.to_owned()));
-    }
-    if ![1, 3, 5].contains(&out.len()) {
-        return Err(format!("{} voters; the group needs 1, 3 or 5", out.len()));
     }
     Ok(out)
 }
