@@ -400,7 +400,7 @@ impl Dissect {
         let mut delimiter = first_delimiter.as_bytes();
         let mut i = lead;
         let mut value_start = lead;
-        while i < input.len() {
+        while input.get(i).is_some() {
             if !delimiter.is_empty() && at_delimiter(input, i, delimiter) {
                 found.add(key, text_of(input.get(value_start..i).unwrap_or(&[])));
                 i = i.saturating_add(delimiter.len());

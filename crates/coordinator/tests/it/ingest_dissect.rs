@@ -113,6 +113,11 @@ fn append_keys_join_in_order_with_the_separator() {
         dissect("%{+a} %{a}", &sep(","), "x y").unwrap(),
         r#"{,"a":"x,y"}"#
     );
+    // A plain append sorts before a numbered one (its order starts far below zero).
+    assert_eq!(
+        dissect("%{+a/1} %{+a}", &sep(","), "x y").unwrap(),
+        r#"{,"a":"y,x"}"#
+    );
     assert_eq!(
         dissect("%{+a/1->} %{+a/2}", "", "x    y").unwrap(),
         r#"{,"a":"xy"}"#
