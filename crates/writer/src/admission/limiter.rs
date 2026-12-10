@@ -86,7 +86,8 @@ struct Inner {
 
 impl State {
     /// How long the oldest write in the log and the oldest queued behind a
-    /// pipeline have waited at `now`, in nanoseconds.
+    /// pipeline have waited at `now`, in nanoseconds. A scan of at most the
+    /// limit (1,024 by default) entries under the lock.
     fn oldest_waits(&self, now: u64) -> (u64, u64) {
         let (mut logged, mut queued) = (now, now);
         for w in self.waiting.values() {

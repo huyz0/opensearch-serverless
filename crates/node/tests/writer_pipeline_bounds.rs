@@ -217,3 +217,47 @@ fn a_body_larger_than_its_share_is_applied_in_slices_within_the_budget() {
     );
     assert_eq!(budget.in_use(), (0, 0), "all given back");
 }
+
+// AC-21
+#[test]
+fn groups_queued_behind_a_full_pipeline_are_not_a_slow_store_to_the_write_limit() {
+    let (c, one) = rig(2);
+    c.store.set_latency(S3Op::Put, Latency::default());
+    // Each window takes 300 ms, under the 500 ms target; the groups behind
+    // the first windows wait longer than that for their turn.
+    let limiter = oss_writer::admission::WriteLimiter::new(500, 60_000, 1, 10);
+    assert!(one.role.set_write_limiter(limiter.clone()));
+    let holds = c.store.hold_next(S3Op::Put, 8);
+    let mut writes = Vec::new();
+    for id in ["a", "b", "c", "d", "e", "f", "h", "i"] {
+        writes.push(spawn_write(&one, id));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for hold in &holds[..3] {
+        assert!(hold.wait_arrived(WAIT), "a window was sent");
+        std::thread::sleep(Duration::from_millis(300));
+        hold.release(Release::Land);
+    }
+    // 900 ms in: the last groups have queued longer than the target, and
+    // the windows now in the log have waited under it.
+    let g = spawn_write(&one, "g");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(limiter.stats().limit, 10, "{:?}", limiter.stats());
+    // A window the store then holds for over the target is a slow store:
+    // the groups it holds were queued, and are the store's now.
+    assert!(holds[3].wait_arrived(WAIT), "a later window was sent");
+    std::thread::sleep(Duration::from_millis(700));
+    let last = spawn_write(&one, "j");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(limiter.stats().limit < 10, "{:?}", limiter.stats());
+    for hold in &holds[3..] {
+        let _ = hold.wait_arrived(Duration::from_millis(1_500));
+        hold.release(Release::Land);
+    }
+    for w in writes.into_iter().chain([g]) {
+        let r = w.join().expect("ends");
+        assert!(landed(&r), "{r:?}");
+    }
+    // The probe may be refused: the store is slow now, and the limit says so.
+    let _ = last.join().expect("ends");
+}
