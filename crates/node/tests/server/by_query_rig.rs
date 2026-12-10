@@ -275,7 +275,12 @@ pub(crate) fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> s
 
 /// Indexes `id`, and answers the hit a search would have seen.
 pub(crate) fn put(r: &Rig, id: &str) -> Hit {
-    let reply = call(r, "PUT", &format!("/docs/_doc/{id}"), Some(r#"{"n":1}"#));
+    put_body(r, id, r#"{"n":1}"#)
+}
+
+/// Writes `body` as `id` of the source index and returns its hit.
+pub(crate) fn put_body(r: &Rig, id: &str, body: &str) -> Hit {
+    let reply = call(r, "PUT", &format!("/docs/_doc/{id}"), Some(body));
     assert!(
         reply.status == 200 || reply.status == 201,
         "{}",
