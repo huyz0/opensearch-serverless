@@ -12,11 +12,10 @@
 use std::sync::Arc;
 
 use oss_blob::register::ABSENT_GENERATION;
-use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource, SwapOutcome};
+use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource};
 use oss_format::{DocKind, DocSetMarker, MAX_DOC_NAME_BYTES, doc_content_key, doc_set_marker_key};
 
 use crate::error::MetaError;
-use crate::pit::new_id;
 
 /// How many times a change reads the marker and swaps before giving up to
 /// contention, as the Java's.
@@ -24,6 +23,11 @@ const ATTEMPTS: u32 = 10;
 
 mod fenced;
 pub use fenced::Token;
+
+mod put;
+
+mod unnamed;
+pub(crate) use unnamed::{Swapped, Unnamed};
 
 mod update;
 
@@ -255,112 +259,6 @@ impl DocSet {
         }
     }
 
-    /// Stores `source` as `name`, replacing a document of that name unless
-    /// `require_absent`. The bytes first under a new key, then one swap of
-    /// the marker naming them; the replaced bytes go afterwards unless
-    /// another name reads them. A lost swap reads the marker and tries again,
-    /// up to 10 attempts, writing the bytes once.
-    ///
-    /// # Errors
-    ///
-    /// [`MetaError::InvalidDocName`]; [`MetaError::InvalidArgument`] for a
-    /// document over its kind's [`DocKind::max_doc_bytes`]; [`MetaError::AlreadyExists`] under
-    /// `require_absent`; [`MetaError::TooManyDocs`] for a new name in a full
-    /// set; [`MetaError::Contended`]; [`MetaError::Format`];
-    /// [`MetaError::Blob`].
-    pub fn put(
-        &self,
-        name: &str,
-        source: &[u8],
-        require_absent: bool,
-        marker_buf: &mut [u8],
-    ) -> Result<(), MetaError> {
-        self.put_counted(name, source, require_absent, marker_buf)
-            .map(|_| ())
-    }
-
-    /// As [`DocSet::put`], telling the change count after it and whether it
-    /// replaced a document.
-    ///
-    /// # Errors
-    ///
-    /// As [`DocSet::put`], and [`MetaError::NoSuchSet`] for a set made by
-    /// [`DocSet::new_created`] that was never created.
-    pub fn put_counted(
-        &self,
-        name: &str,
-        source: &[u8],
-        require_absent: bool,
-        marker_buf: &mut [u8],
-    ) -> Result<Put, MetaError> {
-        validate_doc_name(name, self.kind)?;
-        if source.len() > self.kind.max_doc_bytes() {
-            return Err(MetaError::InvalidArgument(
-                "a document is over its size bound",
-            ));
-        }
-        let mut content: Option<String> = None;
-        for _ in 0..ATTEMPTS {
-            let read = self.read(marker_buf);
-            let Read {
-                mut marker,
-                generation,
-            } = match read {
-                Ok(read) => read,
-                Err(e) => {
-                    self.drop_unnamed(content.as_deref());
-                    return Err(e);
-                }
-            };
-            let exists = marker.content(name).is_some();
-            let refusal = if require_absent && exists {
-                Some(MetaError::AlreadyExists)
-            } else if !exists && marker.entries.len() >= self.kind.max_docs() {
-                Some(MetaError::TooManyDocs)
-            } else {
-                None
-            };
-            if let Some(refusal) = refusal {
-                self.drop_unnamed(content.as_deref());
-                return Err(refusal);
-            }
-            let fresh = match &content {
-                Some(id) => id.clone(),
-                None => {
-                    let id = new_id()?;
-                    self.write_content(&id, source)?;
-                    content = Some(id.clone());
-                    id
-                }
-            };
-            let previous = marker.content(name).map(str::to_owned);
-            let replaced = previous.is_some();
-            marker.insert(name, &fresh);
-            marker.version = marker.version.saturating_add(1);
-            let swapped = match self.swap(&marker, generation) {
-                Ok(swapped) => swapped,
-                Err(e) => {
-                    self.drop_unnamed(content.as_deref());
-                    return Err(e);
-                }
-            };
-            if swapped {
-                if let Some(old) = previous
-                    && old != fresh
-                    && !marker.shares(&old)
-                {
-                    self.drop_content(&old);
-                }
-                return Ok(Put {
-                    version: marker.version,
-                    replaced,
-                });
-            }
-        }
-        self.drop_unnamed(content.as_deref());
-        Err(MetaError::Contended)
-    }
-
     /// Removes the document `name`: one swap of the marker, then its bytes
     /// unless another name reads them. Returns whether there was one.
     ///
@@ -391,6 +289,16 @@ impl DocSet {
     }
 
     fn swap(&self, marker: &DocSetMarker<'_>, generation: u64) -> Result<bool, MetaError> {
+        Ok(self.swap_outcome(marker, generation)? == Swapped::Applied)
+    }
+
+    /// Swaps the marker in, telling a refusal that may hide an applied
+    /// write apart from a definite one. An `Err` may also have applied.
+    pub(crate) fn swap_outcome(
+        &self,
+        marker: &DocSetMarker<'_>,
+        generation: u64,
+    ) -> Result<Swapped, MetaError> {
         // ALLOC: one marker's worth, the most a set can write, per attempt.
         let mut buf = vec![0u8; oss_format::MAX_DOC_SET_MARKER_BYTES];
         let len = marker.write(&mut buf)?;
@@ -401,7 +309,7 @@ impl DocSet {
             self.store
                 .swap_register(&self.marker_key, generation, value)?
         };
-        Ok(matches!(outcome, SwapOutcome::Applied(_)))
+        Ok(outcome.into())
     }
 
     fn write_content(&self, id: &str, source: &[u8]) -> Result<(), MetaError> {
@@ -420,9 +328,29 @@ impl DocSet {
         }
     }
 
-    fn drop_unnamed(&self, id: Option<&str>) {
-        if let Some(id) = id {
-            self.drop_content(id);
+    /// Deletes the bytes `written` names unless `marker`, read after every
+    /// swap of them, names them: a swap whose answer was lost may have
+    /// applied, so only a marker read since tells.
+    pub(crate) fn drop_unless_named(&self, written: &mut Unnamed, marker: &DocSetMarker<'_>) {
+        if let Some(id) = written.take_unless(|id| marker.shares(id)) {
+            self.drop_content(&id);
+        }
+    }
+
+    /// Deletes the bytes `written` names unless a swap naming them may have
+    /// applied and the marker, read again, names them. A failed read keeps
+    /// them: storage only, an unnamed blob is never read.
+    pub(crate) fn settle(&self, written: &mut Unnamed) {
+        if !written.maybe_named() {
+            if let Some(id) = written.take() {
+                self.drop_content(&id);
+            }
+            return;
+        }
+        // ALLOC: one marker's worth, only after a swap whose answer was lost.
+        let mut buf = vec![0u8; oss_format::MAX_DOC_SET_MARKER_BYTES];
+        if let Ok(read) = self.read(&mut buf) {
+            self.drop_unless_named(written, &read.marker);
         }
     }
 }

@@ -2,7 +2,7 @@
 
 use oss_format::MAX_DOCS;
 
-use super::{ATTEMPTS, DocSet, Read, validate_doc_name};
+use super::{ATTEMPTS, DocSet, Read, Swapped, Unnamed, validate_doc_name};
 use crate::error::MetaError;
 use crate::pit::new_id;
 
@@ -30,12 +30,20 @@ impl DocSet {
         rebuild: &mut dyn FnMut(Option<&[u8]>) -> Rebuilt,
     ) -> Result<(), MetaError> {
         validate_doc_name(name, self.kind)?;
-        let mut written: Option<String> = None;
+        let mut written = Unnamed::default();
         for _ in 0..ATTEMPTS {
             let Read {
                 mut marker,
                 generation,
-            } = self.read(marker_buf)?;
+            } = self
+                .read(marker_buf)
+                .inspect_err(|_| self.settle(&mut written))?;
+            if written.landed(marker.content(name)) {
+                return Ok(());
+            }
+            // The bytes of a lost attempt are not what this one rebuilds;
+            // they go unless the marker names them.
+            self.drop_unless_named(&mut written, &marker);
             let previous = marker.content(name).map(str::to_owned);
             let current = match &previous {
                 Some(content) => match self.read_content(content, body_buf)? {
@@ -47,29 +55,26 @@ impl DocSet {
             };
             let old = current.and_then(|len| body_buf.get(..len));
             let Some(new) = rebuild(old)? else {
-                self.drop_unnamed(written.as_deref());
                 return Ok(());
             };
             if new.len() > self.kind.max_doc_bytes() {
-                self.drop_unnamed(written.as_deref());
                 return Err(MetaError::InvalidArgument(
                     "a document is over its size bound",
                 ));
             }
             if previous.is_none() && marker.entries.len() >= MAX_DOCS {
-                self.drop_unnamed(written.as_deref());
                 return Err(MetaError::TooManyDocs);
             }
-            // The bytes of a lost attempt are not what this one rebuilt.
-            self.drop_unnamed(written.take().as_deref());
             let fresh = new_id()?;
             self.write_content(&fresh, &new)?;
-            written = Some(fresh.clone());
+            written.set(fresh.clone());
             marker.insert(name, &fresh);
             marker.version = marker.version.saturating_add(1);
-            if self.swap(&marker, generation).inspect_err(|_| {
-                self.drop_unnamed(Some(&fresh));
-            })? {
+            let swapped = self.swap_outcome(&marker, generation);
+            written.sent(&swapped);
+            // An `Err` may have applied: settle reads before deleting.
+            let swapped = swapped.inspect_err(|_| self.settle(&mut written))?;
+            if swapped == Swapped::Applied {
                 if let Some(old) = previous
                     && !marker.shares(&old)
                 {
@@ -78,7 +83,7 @@ impl DocSet {
                 return Ok(());
             }
         }
-        self.drop_unnamed(written.as_deref());
+        self.settle(&mut written);
         Err(MetaError::Contended)
     }
 }

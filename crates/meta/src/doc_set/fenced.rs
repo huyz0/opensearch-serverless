@@ -1,7 +1,7 @@
 //! A change fenced on the document it read: it lands only over the very
 //! bytes the caller saw.
 
-use super::{ATTEMPTS, DocSet, Read, validate_doc_name};
+use super::{ATTEMPTS, DocSet, Read, Swapped, Unnamed, validate_doc_name};
 use crate::error::MetaError;
 use crate::pit::new_id;
 
@@ -61,33 +61,39 @@ impl DocSet {
                 "a document is over its size bound",
             ));
         }
-        let mut written: Option<String> = None;
+        let mut written = Unnamed::default();
         for _ in 0..ATTEMPTS {
             let Read {
                 mut marker,
                 generation,
-            } = self.read(marker_buf).inspect_err(|_| {
-                self.drop_unnamed(written.as_deref());
-            })?;
+            } = self
+                .read(marker_buf)
+                .inspect_err(|_| self.settle(&mut written))?;
+            if written.landed(marker.content(name)) {
+                return Ok(true);
+            }
             let previous = marker.content(name).map(str::to_owned);
             if previous.as_deref() != Some(read.0.as_str()) {
-                self.drop_unnamed(written.as_deref());
+                self.drop_unless_named(&mut written, &marker);
                 return Ok(false);
             }
-            let fresh = match &written {
-                Some(id) => id.clone(),
+            let fresh = match written.id() {
+                // ALLOC: one content id, a few dozen bytes, once an attempt.
+                Some(id) => id.to_owned(),
                 None => {
                     let id = new_id()?;
                     self.write_content(&id, source)?;
-                    written = Some(id.clone());
+                    written.set(id.clone());
                     id
                 }
             };
             marker.insert(name, &fresh);
             marker.version = marker.version.saturating_add(1);
-            if self.swap(&marker, generation).inspect_err(|_| {
-                self.drop_unnamed(Some(&fresh));
-            })? {
+            let swapped = self.swap_outcome(&marker, generation);
+            written.sent(&swapped);
+            // An `Err` may have applied: settle reads before deleting.
+            let swapped = swapped.inspect_err(|_| self.settle(&mut written))?;
+            if swapped == Swapped::Applied {
                 if let Some(old) = previous
                     && !marker.shares(&old)
                 {
@@ -96,7 +102,7 @@ impl DocSet {
                 return Ok(true);
             }
         }
-        self.drop_unnamed(written.as_deref());
+        self.settle(&mut written);
         Err(MetaError::Contended)
     }
 }

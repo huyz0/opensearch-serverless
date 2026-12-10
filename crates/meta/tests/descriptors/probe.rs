@@ -31,6 +31,12 @@ pub(crate) enum Quirk {
     /// The first n register swaps and creates answer a conflict, as if
     /// another writer moved the register each time.
     ConflictSwaps(u32),
+    /// The n-th register swap or create (counting from 1) applies and then
+    /// answers `Unavailable`, as a write whose response was lost.
+    LoseSwap(u32),
+    /// The n-th register swap or create applies and then answers
+    /// `Conflict(None)`, as a lost response whose retry was refused.
+    LoseSwapAsConflict(u32),
     /// None: the store behaves, and only a hook runs.
     Plain,
 }
@@ -88,10 +94,17 @@ impl Quirky {
         self.hook_at.store(at, Ordering::SeqCst);
     }
 
-    /// Whether this register swap or create is one the quirk refuses.
-    fn conflicts(&self) -> bool {
+    /// Counts a register swap or create: whether the quirk refuses it, and
+    /// what to answer instead once it applied, if anything.
+    fn swap_quirk(&self) -> (bool, Option<BlobResult<SwapOutcome>>) {
         let n = self.swaps.fetch_add(1, Ordering::SeqCst) + 1;
-        matches!(self.quirk, Quirk::ConflictSwaps(first) if n <= first)
+        let refuse = matches!(self.quirk, Quirk::ConflictSwaps(first) if n <= first);
+        let lost = match self.quirk {
+            Quirk::LoseSwap(at) if at == n => Some(Err(BlobError::Unavailable)),
+            Quirk::LoseSwapAsConflict(at) if at == n => Some(Ok(SwapOutcome::Conflict(None))),
+            _ => None,
+        };
+        (refuse, lost)
     }
 
     fn request(&self) -> BlobResult<()> {
@@ -174,17 +187,21 @@ impl BlobStore for Quirky {
     }
     fn swap_register(&self, key: &str, expected: u64, value: &[u8]) -> BlobResult<SwapOutcome> {
         self.request()?;
-        if self.conflicts() {
+        let (refuse, lost) = self.swap_quirk();
+        if refuse {
             return Ok(SwapOutcome::Conflict(None));
         }
-        self.inner.swap_register(key, expected, value)
+        let applied = self.inner.swap_register(key, expected, value);
+        lost.unwrap_or(applied)
     }
     fn create_register(&self, key: &str, value: &[u8]) -> BlobResult<SwapOutcome> {
         self.request()?;
-        if self.quirk == Quirk::RefuseCreates || self.conflicts() {
+        let (refuse, lost) = self.swap_quirk();
+        if self.quirk == Quirk::RefuseCreates || refuse {
             return Ok(SwapOutcome::Conflict(None));
         }
-        self.inner.create_register(key, value)
+        let applied = self.inner.create_register(key, value);
+        lost.unwrap_or(applied)
     }
     fn delete_register(&self, key: &str, expected: u64) -> BlobResult<bool> {
         self.request()?;
