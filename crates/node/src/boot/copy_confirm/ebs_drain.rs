@@ -20,7 +20,7 @@ use crate::boot::config::copy_gate::DEADLINE_MILLIS;
 use crate::boot::support::Held;
 use crate::copy_confirm::Activity;
 use crate::copy_gate::{CopyGates, GateConfig, Mode, TransportConfirmLink};
-use crate::ebs_drain::{DrainCommits, DrainConfig, Evacuation, HoldingsRecord, Record as _, Seams};
+use crate::ebs_drain::{DrainCommits, DrainConfig, Evacuation, HoldingsRecord, Seams};
 use crate::lifecycle::Evacuate;
 use crate::local_copy::LocalCopies;
 
@@ -209,29 +209,31 @@ pub(in crate::boot) fn deleted_check(
 }
 
 /// Lets go of the held shards whose index is gone, unless a confirmation
-/// of one is being answered, and takes their names off `holdings`: one
-/// descriptor read an index held. Returns how many were let go.
+/// of one is being answered or was answered since the look-up, and takes
+/// the lines of every shard no longer held off `holdings`, deciding each
+/// under the record's lock so a confirmation that adds its line meanwhile
+/// keeps it: one descriptor read an index held. Returns how many were let
+/// go.
 pub(in crate::boot) fn release_deleted(
     commits: &DrainCommits,
     copies: &LocalCopies,
     holdings: &Arc<Holdings>,
 ) -> usize {
+    let looked = std::time::Instant::now();
     let released: Vec<String> = commits
-        .gone_of(&copies.held_shards())
+        .looks(&copies.held_shards())
+        .gone
         .into_iter()
-        .filter(|shard| copies.release_unanswered(shard))
+        .filter(|shard| copies.release_untouched_since(shard, looked))
         // ALLOC: one name a shard let go, once a holder's start.
         .collect();
     if released.is_empty() {
         return 0;
     }
-    let record = HoldingsRecord(Arc::clone(holdings));
-    // A name left in the record says only that this node may hold it.
-    for left in (0..3).rev() {
-        if record.reconcile(&released) || left == 0 {
-            break;
-        }
-        std::thread::sleep(Duration::from_secs(1));
+    // A name left in the record says only that this node may hold it; the
+    // next prune takes it off.
+    if let Err(e) = holdings.prune(&|shard| copies.holds(shard)) {
+        eprintln!("ebs: the holdings record keeps names it could drop: {e}");
     }
     eprintln!(
         "ebs: let go of {} held shard(s) of deleted indices",

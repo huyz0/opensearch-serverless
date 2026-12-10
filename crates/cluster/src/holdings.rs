@@ -29,6 +29,7 @@ use crate::placement::murmur3;
 mod clear;
 mod each;
 pub mod pending;
+mod prune;
 mod reconcile;
 
 pub use clear::Cleared;

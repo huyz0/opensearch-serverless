@@ -13,6 +13,7 @@ mod fencing;
 mod named;
 mod parallel;
 mod pending;
+mod prune;
 mod reconcile;
 
 use counted::Counted;

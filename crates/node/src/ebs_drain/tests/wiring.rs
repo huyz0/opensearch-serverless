@@ -334,13 +334,14 @@ fn the_start_check_finds_shards_of_gone_indices_with_one_read_an_index() {
         named("u5/0", None),
     ];
     let before = s3.meter().count(S3Op::Get);
-    let gone = commits(&s3).gone_of(&held);
-    assert_eq!(gone, ["u1/7", "u2/0", "u3/0", "u3/1", "u4/0"]);
+    let looks = commits(&s3).looks(&held);
+    assert_eq!(looks.gone, ["u1/7", "u2/0", "u3/0", "u3/1", "u4/0"]);
+    assert_eq!((looks.unnamed, looks.failed.len()), (1, 0));
     assert_eq!(s3.meter().count(S3Op::Get) - before, 3, "one read an index");
     assert_eq!(s3.meter().count(S3Op::List), 0);
 }
 
-// docs/specs/ebs-repair-walk AC-7
+// docs/specs/ebs-repair-walk AC-7, docs/specs/ebs-node-gc AC-8 and AC-10
 #[test]
 fn the_start_check_keeps_what_it_cannot_decide_or_an_index_still_uses() {
     let s3 = store();
@@ -386,8 +387,13 @@ fn the_start_check_keeps_what_it_cannot_decide_or_an_index_still_uses() {
         named("u4/0".to_owned(), "restoring"),
     ];
     s3.fail_next(S3Op::Get, 1);
-    let gone = commits(&s3).gone_of(&held);
-    assert_eq!(gone, ["u1/900"], "a failed read keeps its index's shards");
-    let gone = commits(&s3).gone_of(&held);
+    let looks = commits(&s3).looks(&held);
+    assert_eq!(
+        looks.gone,
+        ["u1/900"],
+        "a failed read keeps its index's shards"
+    );
+    assert_eq!(looks.failed, ["u9/0"], "and says so");
+    let gone = commits(&s3).looks(&held).gone;
     assert_eq!(gone, ["u9/0", "u1/900"], "read at the next start");
 }
