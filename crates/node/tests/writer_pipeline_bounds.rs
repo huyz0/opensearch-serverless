@@ -223,9 +223,10 @@ fn a_body_larger_than_its_share_is_applied_in_slices_within_the_budget() {
 fn groups_queued_behind_a_full_pipeline_are_not_a_slow_store_to_the_write_limit() {
     let (c, one) = rig(2);
     c.store.set_latency(S3Op::Put, Latency::default());
-    // Each window takes 300 ms, under the 500 ms target; the groups behind
+    // Each window takes 700 ms, under the 1.5 s target (wide margins: a
+    // busy runner stalls threads for hundreds of milliseconds); the groups behind
     // the first windows wait longer than that for their turn.
-    let limiter = oss_writer::admission::WriteLimiter::new(500, 60_000, 1, 10);
+    let limiter = oss_writer::admission::WriteLimiter::new(1_500, 60_000, 1, 10);
     assert!(one.role.set_write_limiter(limiter.clone()));
     let holds = c.store.hold_next(S3Op::Put, 8);
     let mut writes = Vec::new();
@@ -235,10 +236,10 @@ fn groups_queued_behind_a_full_pipeline_are_not_a_slow_store_to_the_write_limit(
     }
     for hold in &holds[..3] {
         assert!(hold.wait_arrived(WAIT), "a window was sent");
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(700));
         hold.release(Release::Land);
     }
-    // 900 ms in: the last groups have queued longer than the target, and
+    // 2.1 s in: the last groups have queued longer than the target, and
     // the windows now in the log have waited under it.
     let g = spawn_write(&one, "g");
     std::thread::sleep(Duration::from_millis(100));
@@ -246,7 +247,7 @@ fn groups_queued_behind_a_full_pipeline_are_not_a_slow_store_to_the_write_limit(
     // A window the store then holds for over the target is a slow store:
     // the groups it holds were queued, and are the store's now.
     assert!(holds[3].wait_arrived(WAIT), "a later window was sent");
-    std::thread::sleep(Duration::from_millis(700));
+    std::thread::sleep(Duration::from_millis(1_800));
     let last = spawn_write(&one, "j");
     std::thread::sleep(Duration::from_millis(100));
     assert!(limiter.stats().limit < 10, "{:?}", limiter.stats());
