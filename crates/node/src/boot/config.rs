@@ -69,8 +69,7 @@ pub struct NodeConfig {
     pub janitor_every_millis: u64,
     /// `serverless.janitor.dry_run`: count what the janitor would delete and delete nothing. Off by default.
     pub janitor_dry_run: bool,
-    /// `serverless.buckets.enabled`: own and publish a shard whose index
-    /// descriptor names a bucket through the bucket. Off by default.
+    /// `serverless.buckets.enabled`: publish a bucket-named index's shards through the bucket. Off by default.
     pub buckets_enabled: bool,
     /// Whether a node serves index templates and ingest pipelines.
     pub authoring: authoring::AuthoringConfig,
@@ -90,14 +89,11 @@ pub struct NodeConfig {
     pub drain_settle_millis: u64,
     /// `serverless.activation.hibernate_after_millis`; 0 never hibernates.
     pub hibernate_after_millis: u64,
-    /// `serverless.search.commit_push.enabled`: push a published commit to the
-    /// shard's other readers. On, but off by default with the tail overlay on
-    /// (the overlay serves freshness, and the push made its readers reopen cold).
+    /// `serverless.search.commit_push.enabled`: push a published commit to the shard's other readers; off by default with the tail overlay on.
     pub commit_push: bool,
     /// `serverless.activation.give_back_after_millis`; 0 never gives back.
     pub give_back_after_millis: u64,
-    /// `OSS_RETIRE_TIMEOUT_MS`: how long a node told to stop spends publishing
-    /// its shards and giving their heads back; 0 skips it (the lease takes them).
+    /// `OSS_RETIRE_TIMEOUT_MS`: how long a stopping node spends publishing shards and giving heads back; 0 skips it.
     pub retire_timeout_millis: u64,
     /// `serverless.activation.max_shards`; 0 is no cap.
     pub max_shards: usize,
@@ -197,6 +193,8 @@ pub struct NodeConfig {
     pub peer_reads: Option<crate::local_copy::ConfirmLane>,
     /// The quorum log replica this node runs (none without local copies).
     pub quorum_log: Option<crate::quorum_log_setting::QuorumConfig>,
+    /// The state role's replica (`serverless.state.*`); none when off.
+    pub state_role: Option<local_copy::state_role::StateConfig>,
     /// `OSS_NODE_ATTR_ZONE` (stock's `node.attr.zone`): the zone the lease names.
     pub zone: Option<String>,
     /// `OSS_EBS_PUBLISH_AFTER_COPIES` and its rule: the writer's copy gate; none is off.
@@ -261,6 +259,7 @@ impl NodeConfig {
                 .unwrap_or_else(|| default.to_owned())
         };
         let node_id = required("OSS_NODE_ID")?;
+        let state_role = local_copy::state_role::read(&or, &node_id)?;
         let store = StoreChoice::read(&required)?;
         let base = or("OSS_BASE", "");
         if !base.is_empty() && !base.ends_with('/') {
@@ -414,6 +413,7 @@ impl NodeConfig {
             local_copy: local_copy::read(&or, &bounded)?,
             peer_reads: local_copy::serving(&or, &bounded)?,
             quorum_log: local_copy::quorum(&or, &bounded)?,
+            state_role,
             zone: roles::zone(&get),
             publish_after_copies: copy_gate::read(&or, &bounded)?,
             resident_page_bytes: page_cache::read_resident(&bounded)?,

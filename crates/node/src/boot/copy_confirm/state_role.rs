@@ -1,0 +1,267 @@
+//! The state role's replica on this node (ADR 0904, docs/specs/ebs-state-role
+//! AC-26): with `serverless.state.enabled` on, its two actions are
+//! registered, each on a lane of its own, and the group's replica starts
+//! once the node holds a lease so peers can be found. Off, neither action
+//! exists and nothing runs.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use oss_cluster::lease::{LeaseClock, Membership};
+use oss_state::NodeId;
+use oss_state::fsdisk::FsDisk;
+use oss_state::host::Host;
+use oss_transport::actions::state::{ACTIONS, CALL_ACTION, REPLICA_ACTION};
+use oss_transport::auth::Authenticator;
+use oss_transport::client::Client;
+use oss_transport::server::{Lane, ServerConfig};
+
+use crate::boot::BootError;
+use crate::boot::config::NodeConfig;
+use crate::boot::config::local_copy::state_role::StateConfig;
+use crate::boot::renew::Renewal;
+use crate::state_role::{
+    CallHandler, Members, PeerProcess, ReplicaHandler, ReplicaOutbound, Service, ServiceSlot,
+    TransportLink,
+};
+
+/// The group the one replica set runs (ranges come later).
+const GROUP: u64 = 1;
+
+/// How long a replica message or a client call may take on the wire.
+const WIRE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Messages a peer's send lane holds before dropping the oldest.
+const PEER_LANE_CAP: usize = 256;
+
+/// Registers the actions over a slot, when the role is on.
+pub(super) fn register(
+    registry: &mut crate::handlers::Registry,
+    config: &NodeConfig,
+) -> Result<Option<Arc<ServiceSlot>>, BootError> {
+    let Some(state) = config.state_role.as_ref() else {
+        return Ok(None);
+    };
+    let slot = Arc::new(ServiceSlot::default());
+    let members = Members {
+        group: GROUP,
+        voters: state.voters.clone(),
+    };
+    let cluster = |e: crate::handlers::Duplicate| BootError::Cluster(e.to_string());
+    registry
+        .add(
+            REPLICA_ACTION,
+            ReplicaHandler::new(members, Arc::clone(&slot)),
+        )
+        .map_err(cluster)?;
+    registry
+        .add(
+            CALL_ACTION,
+            CallHandler::new(GROUP, call_wait(), Arc::clone(&slot)),
+        )
+        .map_err(cluster)?;
+    Ok(Some(slot))
+}
+
+/// How long a call waits for the driver: no longer than a client attempt.
+fn call_wait() -> Duration {
+    crate::state_role::ClientSettings::default().attempt
+}
+
+/// `transport` with a lane for each action, when the role is on.
+pub(super) fn with_lane(config: &NodeConfig, mut transport: ServerConfig) -> ServerConfig {
+    let Some(state) = config.state_role.as_ref() else {
+        return transport;
+    };
+    debug_assert_eq!(ACTIONS.len(), 2);
+    let service = &state.resolved.service;
+    let peers = state.voters.len();
+    for (action, workers, queue) in [
+        (
+            REPLICA_ACTION,
+            peers.saturating_mul(2).max(2),
+            service.peer_queue,
+        ),
+        (CALL_ACTION, 8, service.client_queue),
+    ] {
+        transport.lanes.push(Lane {
+            // ALLOC: one action name, once a node.
+            actions: vec![action.to_owned()],
+            workers,
+            queue,
+            header: None,
+        });
+    }
+    transport
+}
+
+/// A guard that stops the service and its senders when the node stops.
+struct Running {
+    service: Arc<Service>,
+    out: Arc<ReplicaOutbound>,
+}
+
+/// Opens the replica's directory and starts its driver and senders, then
+/// sets the service in `slot`. The returned guard stops them on drop.
+///
+/// # Errors
+/// The directory cannot be opened, is not this voter's, or a thread cannot
+/// start.
+pub(super) fn wire(
+    slot: &Arc<ServiceSlot>,
+    config: &NodeConfig,
+    (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
+    (client, auth): (&Arc<Client>, &Arc<Authenticator>),
+) -> Result<Renewal, BootError> {
+    let state = config
+        .state_role
+        .as_ref()
+        .ok_or_else(|| BootError::Cluster("the state role is off".to_owned()))?;
+    let fail = |what: &str, e: &dyn std::fmt::Display| BootError::Cluster(format!("{what}: {e}"));
+    let disk = open_dir(state).map_err(|e| fail("the state directory", &e))?;
+    let voters: Vec<NodeId> = state.voters.iter().map(|(id, _)| *id).collect();
+    let mut cfg = state.resolved.config.clone();
+    cfg.seed = seed(&config.node_id);
+    let host = Host::open(state.me, voters, cfg, state.resolved.host.clone(), disk)
+        .map_err(|e| fail("the state replica", &format!("{e:?}")))?;
+    mark(state).map_err(|e| fail("the state marker", &e))?;
+    let peers: Vec<(NodeId, String)> = state
+        .voters
+        .iter()
+        .filter(|(id, _)| *id != state.me)
+        .cloned()
+        .collect();
+    let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
+    let link = Arc::new(TransportLink::new(
+        Arc::clone(client),
+        Arc::clone(auth),
+        Box::new(move |node: &str| {
+            let now = clock.now_millis();
+            members
+                .current()
+                .iter()
+                .find(|l| l.node_id == node && !l.revoked && l.expires_at_millis > now)
+                .and_then(|l| {
+                    Some(PeerProcess {
+                        node_id: l.node_id.clone(),
+                        ephemeral_id: l.ephemeral_id.clone(),
+                        address: l.address.parse().ok()?,
+                    })
+                })
+        }),
+    ));
+    let out = ReplicaOutbound::start(GROUP, peers, link, WIRE_TIMEOUT, PEER_LANE_CAP)
+        .map_err(|e| fail("the state senders", &e))?;
+    let service = Arc::new(
+        Service::start(host, Arc::clone(&out) as _, state.resolved.service.clone())
+            .map_err(|e| fail("the state driver", &e))?,
+    );
+    slot.set(Arc::clone(&service));
+    let running = Running { service, out };
+    let slot = Arc::clone(slot);
+    // A guard that does nothing until the node stops: then the slot is
+    // emptied first, so no call reaches a stopping driver.
+    Renewal::spawn_closing(
+        "state-role-close",
+        Duration::from_secs(3600),
+        || {},
+        move || {
+            slot.clear();
+            running.service.stop();
+            running.out.stop();
+        },
+    )
+    .map_err(|e| fail("the state closer", &e))
+}
+
+/// The directory, with the wiped-voter check (ADR 0904 T6): a marker beside
+/// the directory, not in it, says this voter has run here; a directory
+/// with no identity file (empty, gone, or only a lock file or a volume's
+/// `lost+found`) while the marker stands is refused, because a voter that
+/// forgot its log could vote twice in a term. The marker must live on a
+/// filesystem as durable as the directory's volume.
+fn open_dir(state: &StateConfig) -> std::io::Result<Arc<FsDisk>> {
+    let marker = marker_of(&state.dir);
+    if marker.exists() && !state.dir.join("identity").exists() {
+        return Err(std::io::Error::other(format!(
+            "{} was a replica's directory and holds no replica now: restore it, or remove {} to bring a new voter in by hand",
+            state.dir.display(),
+            marker.display()
+        )));
+    }
+    std::fs::create_dir_all(&state.dir)?;
+    FsDisk::open(&state.dir)
+}
+
+/// Records that this voter has run here: written once the host opened (so
+/// its identity file exists), synced, and its directory synced.
+fn mark(state: &StateConfig) -> std::io::Result<()> {
+    let marker = marker_of(&state.dir);
+    if marker.exists() {
+        return Ok(());
+    }
+    let file = std::fs::File::create(&marker)?;
+    std::io::Write::write_all(&mut &file, format!("voter {}\n", state.me).as_bytes())?;
+    file.sync_all()?;
+    match marker.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => std::fs::File::open(parent)?.sync_all(),
+        _ => Ok(()),
+    }
+}
+
+/// `<dir>.opened`, beside the directory.
+fn marker_of(dir: &std::path::Path) -> std::path::PathBuf {
+    let mut name = dir.as_os_str().to_owned();
+    name.push(".opened");
+    name.into()
+}
+
+/// A seed for the election jitter that differs between nodes.
+fn seed(node_id: &str) -> u64 {
+    node_id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state_role::settings;
+
+    fn state(dir: &std::path::Path) -> StateConfig {
+        StateConfig {
+            resolved: settings::read(&oss_types::settings::Empty).unwrap(),
+            dir: dir.to_owned(),
+            voters: vec![(1, "a".into())],
+            me: 1,
+        }
+    }
+
+    #[test]
+    fn a_directory_that_lost_its_replica_after_it_was_used_is_refused() {
+        let tmp = std::env::temp_dir().join(format!("oss-state-boot-{}", std::process::id()));
+        std::fs::remove_dir_all(&tmp).ok();
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = tmp.join("state");
+        let s = state(&dir);
+        // Before any use there is no marker, so anything goes.
+        drop(open_dir(&s).unwrap());
+        std::fs::write(dir.join("identity"), "x").unwrap();
+        mark(&s).unwrap();
+        drop(open_dir(&s).unwrap());
+        // Wiped but for the lock file and a volume's lost+found.
+        std::fs::remove_file(dir.join("identity")).unwrap();
+        std::fs::create_dir_all(dir.join("lost+found")).unwrap();
+        assert!(open_dir(&s).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(open_dir(&s).is_err());
+        std::fs::remove_file(marker_of(&dir)).unwrap();
+        assert!(open_dir(&s).is_ok());
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn seeds_differ_by_node() {
+        assert_ne!(seed("a"), seed("b"));
+    }
+}

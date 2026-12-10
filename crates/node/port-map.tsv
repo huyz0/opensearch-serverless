@@ -987,3 +987,5 @@ src/state_role/link.rs	new		signed peer calls and per-peer send lanes
 src/state_role/client.rs	new		StateStore client over the actions
 src/state_role/settings.rs	new		serverless.state.* settings
 src/state_role/tests.rs	new		3-node test over the real transport
+src/boot/config/local_copy/state_role.rs	new		the state role node configuration
+src/boot/copy_confirm/state_role.rs	new		the state role actions, lanes and driver at boot

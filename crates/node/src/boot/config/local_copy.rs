@@ -12,6 +12,8 @@ use crate::quorum_log_setting as q;
 /// The most bytes the copies may be given: 1 PiB.
 const MAX_BYTES: u64 = 1 << 50;
 
+pub(in crate::boot) mod state_role;
+
 /// Reads the copies through `or` (key, default) and `bounded`:
 /// `OSS_LOCAL_COPY_DIR` (empty for none) needs `OSS_LOCAL_COPY_BYTES` of at
 /// least 1 MiB and is refused beside `OSS_PAGE_CACHE_DIR`, which would keep

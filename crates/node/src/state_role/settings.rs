@@ -3,8 +3,9 @@
 
 use std::time::Duration;
 
-use oss_state::Config;
 use oss_state::host::Settings as HostSettings;
+use oss_state::{Config, NodeId};
+use oss_types::settings::StrSetting;
 use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting, SettingError, Source};
 
 use super::ServiceSettings;
@@ -81,6 +82,24 @@ pub const CLIENT_QUEUE: LongSetting = LongSetting::new(
     "Client calls a state driver holds before answering busy.",
 );
 
+/// `serverless.state.dir`: where the replica keeps its log and snapshots.
+pub const DIR: StrSetting = StrSetting::new(
+    "serverless.state.dir",
+    "",
+    Scope::Node,
+    "The directory of a state replica's log and snapshots; empty uses `state/` under the local \
+     copy directory. It must be a volume that survives the node.",
+);
+/// `serverless.state.voters`: the group's members, fixed at bootstrap.
+pub const VOTERS: StrSetting = StrSetting::new(
+    "serverless.state.voters",
+    "",
+    Scope::Node,
+    "The state group's voters as `id=node_id` pairs, comma separated, such as \
+     `1=state-a,2=state-b,3=state-c`: one, three or five, the same on every member, and this \
+     node must be one of them.",
+);
+
 /// Every state setting, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     ENABLED.setting(),
@@ -91,7 +110,42 @@ pub static SETTINGS: &[&Setting] = &[
     SNAPSHOT_CHUNK_BYTES.setting(),
     PEER_QUEUE.setting(),
     CLIENT_QUEUE.setting(),
+    DIR.setting(),
+    VOTERS.setting(),
 ];
+
+/// The voters of `text` (`id=node_id,...`).
+///
+/// # Errors
+/// A pair that does not parse, a repeated id or node, an id of 0, or a
+/// count other than 1, 3 or 5.
+pub fn parse_voters(text: &str) -> Result<Vec<(NodeId, String)>, String> {
+    let mut out: Vec<(NodeId, String)> = Vec::new();
+    for pair in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (id, node) = pair
+            .split_once('=')
+            .ok_or_else(|| format!("[{pair}] is not id=node_id"))?;
+        let id: NodeId = id
+            .trim()
+            .parse()
+            .map_err(|_| format!("[{id}] is not a number"))?;
+        let node = node.trim();
+        if id == 0 || node.is_empty() || node.contains('/') {
+            return Err(format!(
+                "[{pair}] needs a non-zero id and a node id without '/'"
+            ));
+        }
+        if out.iter().any(|(i, n)| *i == id || n == node) {
+            return Err(format!("[{pair}] repeats a voter"));
+        }
+        // ALLOC: one entry a voter, once at start.
+        out.push((id, node.to_owned()));
+    }
+    if ![1, 3, 5].contains(&out.len()) {
+        return Err(format!("{} voters; the group needs 1, 3 or 5", out.len()));
+    }
+    Ok(out)
+}
 
 /// What a replica runs with, from the settings.
 #[derive(Clone, Debug)]
@@ -168,6 +222,23 @@ mod tests {
             ("serverless.state.enabled", "true"),
         ];
         assert!(read(&ok).unwrap().enabled);
+    }
+
+    #[test]
+    fn voters_parse_and_bad_lists_are_refused() {
+        let v = parse_voters("1=a, 2=b,3=c").unwrap();
+        assert_eq!(v[1], (2, "b".to_owned()));
+        for bad in [
+            "",
+            "1=a,2=b",
+            "1=a,1=b,3=c",
+            "0=a,2=b,3=c",
+            "1=a,2=a,3=c",
+            "x=a,2=b,3=c",
+            "1=a/b,2=b,3=c",
+        ] {
+            assert!(parse_voters(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

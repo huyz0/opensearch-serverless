@@ -30,6 +30,7 @@ mod ebs_repair;
 mod peer_reads;
 mod quorum_log;
 mod quorum_writer;
+mod state_role;
 
 pub(super) use quorum_writer::WriterParts;
 
@@ -44,6 +45,7 @@ pub(super) struct Slots {
     confirm: Option<Arc<Slot>>,
     serve: Option<Arc<Slot>>,
     quorum: Arc<crate::quorum_replica::ReplicaSlot>,
+    state: Option<Arc<crate::state_role::ServiceSlot>>,
     /// The quorum log writer's parts, until [`wire`] installs it.
     writer: std::sync::Mutex<Option<WriterParts>>,
 }
@@ -68,6 +70,7 @@ pub(super) fn register(
     budget: &oss_mem::MemoryBudget,
 ) -> Result<Slots, BootError> {
     let quorum = quorum_log::register(registry, config, budget)?;
+    let state = state_role::register(registry, config)?;
     let cluster = |e: crate::handlers::Duplicate| BootError::Cluster(e.to_string());
     let serve = match config.peer_reads {
         Some(_) => {
@@ -86,6 +89,7 @@ pub(super) fn register(
             confirm: None,
             serve,
             quorum,
+            state,
             writer: std::sync::Mutex::default(),
         });
     }
@@ -96,6 +100,7 @@ pub(super) fn register(
         confirm: Some(slot),
         serve,
         quorum,
+        state,
         writer: std::sync::Mutex::default(),
     })
 }
@@ -103,7 +108,7 @@ pub(super) fn register(
 /// `transport` with the confirmations' lane, when the switch is on, and the
 /// peer reads' lane, when the node keeps local copies.
 pub(super) fn with_lane(config: &NodeConfig, transport: ServerConfig) -> ServerConfig {
-    let mut transport = quorum_log::with_lane(config, transport);
+    let mut transport = state_role::with_lane(config, quorum_log::with_lane(config, transport));
     if let Some(lane) = config.peer_reads {
         transport.lanes.push(Lane {
             // ALLOC: one action name, once a node.
@@ -207,6 +212,14 @@ pub(super) fn wire(
         .into_iter()
         .collect();
     guards.extend(quorum_log::closer(&slots.quorum)?);
+    if let Some(state) = slots.state.as_ref() {
+        guards.push(state_role::wire(
+            state,
+            config,
+            (membership, clock),
+            (client, auth),
+        )?);
+    }
     peer_reads::install(
         assembled,
         (config, slots.serve.as_ref()),

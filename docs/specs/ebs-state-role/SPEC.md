@@ -40,6 +40,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-23: Three replicas on real signed transport servers and real directories serve the register conformance kit through the `StateStore` client, including a 16 MiB value, with no S3 request.
 - AC-24: Stopping the leader elects another; sixty further writes, a snapshot, and a restarted member catching up by snapshot lose nothing; a caller that is not a voter or names another group is refused, and a group with every member down is an error inside the client's deadline.
 - AC-25: The role's settings (`serverless.state.*`) are persisted node settings, the role is off by default, out-of-range values and a heartbeat over half the election timeout are refused.
+- AC-26: A node boots the role only when `serverless.state.enabled` is on: the two actions, each on a lane of its own, then exist and a voter that is the only member elects itself and serves a write and a read over the signed transport, from its directory after a restart; with the role off the actions are unknown. The voter list must have 1, 3 or 5 distinct members including this node. A directory holding no identity file (empty, gone, or only a lock file or `lost+found`) while the marker beside it, on a filesystem as durable as the directory's volume, (`<dir>.opened`) stands is refused at start.
 
 ## Test plan
 
@@ -54,6 +55,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-21: `crates/state/tests/wire.rs` and the simulation in AC-20.
 - AC-22: `crates/state/tests/fsdisk.rs` and `crates/state/tests/host.rs`.
 - AC-23 to AC-25: `crates/node/src/state_role/tests.rs` and `settings.rs`.
+- AC-26: `crates/node/tests/ebs_state_role_boot.rs`, `crates/node/src/boot/config/state_role.rs`, `crates/node/src/boot/copy_confirm/state_role.rs`.
 - AC-15: `crates/state/tests/sim.rs` (rough runs use 2 KiB segments and 0.3 percent failing syncs; `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`).
 - AC-9, AC-11: `one_seed_makes_one_run`, `the_crate_makes_no_object_store_request`.
 
