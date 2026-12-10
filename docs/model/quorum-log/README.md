@@ -7,7 +7,7 @@
 - **Register:** per epoch `none`, `open(set, incarnations)`, `closed(L)`, `gone`. An open is one CAS, allowed only once every earlier epoch is closed (as `open_epoch` closes them first). One fragment an epoch: in-epoch ensemble change is not built, and a roll is "end the epoch, open the next on another set".
 - **Replicas** (`decide.rs`): incarnation, seal floor, highest epoch, dropped (forgotten) epochs; per epoch `start`, `last`, `lac`, `trim` and the entries. Appends and recovers name the incarnation the register recorded; appends are refused at or below the floor or below the highest epoch, recovers only on a sealed epoch; contiguous runs, identical bytes on retry, entries below the trim dropped. A seal raises the floor and answers `last` (at least `trim - 1`), `lac`, `start`, `trim` and the incarnation.
 - **Writer processes** of the node, several at once (a restart in place, a zombie): write, append to the own copy and the peers (an answer may be lost; a peer gets the newest frame from memory and earlier ones only while the own copy still holds them, as plan.rs reads them back from the own journal), ack the contiguous prefix on the own copy plus one peer, publish the acked prefix (trim rides later appends at the publish point), end the epoch (roll), open the next.
-- **Closers** (successors on other nodes, and processes between epochs): seal, decide `L` = highest `last` of any 2 answers with matching incarnations, recover each target from its own `last + 1` (or, holding nothing, from the base of any holder of `L`, since the code picks one by answer order) reading from an answer that covers the entry, skip a target whose next entry is at or below the confirmed entry and covered by no answer (D2), close by CAS (a loser takes the register's `L`), retry from a fresh seal.
+- **Closers** (successors on other nodes, and processes between epochs): seal, decide `L` = highest `last` of any 2 answers with matching incarnations, recover each target from its own `last + 1` (or, holding nothing, from the base of any holder of `L`, since the code picks one by answer order, taking that base as its trim) reading from an answer that covers the entry, fill a target whose next entry no answer covers by a jump from the source's base `T` (a recover run starting at `T` and carrying trim `T`, taken only on a sealed epoch, dropping what lies below; [ebs-quorum-wedge](https://github.com/huyz0/opensearch-serverless/blob/feature/ebs-mode/docs/specs/ebs-quorum-wedge/SPEC.md)), close by CAS (a loser takes the register's `L`), retry from a fresh seal.
 - **Replay** of any entry up to `L` of a closed epoch from any replica whose incarnation matches. **Forget** is modelled by its result, not by the code's judgement: a closed epoch leaves the register only once every entry up to `L` is published, then each replica drops it and refuses it from then on. **Wipe:** a lost volume comes back empty with a new incarnation.
 
 A step is one replica decision or one register CAS, atomic as the replica's lock and the register's conditional write make them; a crash is a process that stops taking steps. Two simplifications: an open reads the incarnations inside its register write (the code reads them earlier, or a roll's prepared set up to `roll_after` old; a stale one only makes appends refused), and a recovery's read and recover are one step (two calls in the code; harmless with fixed bytes).
@@ -60,12 +60,14 @@ Neither full model finishes in the sandbox: `successors` reached 47.4M distinct 
 | `trim_unpublished` | trim at the acked point instead of the published one | `TrimPublished` (and `Durable` when checked alone) |
 | `forget_unpublished` | forget a closed epoch before it is published | `ForgetSafe` |
 | `adopt_live` | a restarted process appends into its predecessor's open epoch | `Agreement`; checked alone at 1 epoch of 1 entry, `PublishedRight` and `PublishedUnique` |
+| `skip_target` | the D2 skip the jump replaced (`gap` model) | `Replayable` |
+| `jump_trim_L` | a jump from `L` instead of the source's base, past unpublished entries (`gap` model with `MAX_ORD=4`) | `TrimPublished` |
 
-Rules with no fault: the open's "every earlier epoch closed" guard, a replica refusing a forgotten epoch, and the skip rule's "at or below the confirmed entry" guard. The last cannot fire in these bounds: a holder's base is at most its `lac + 1`, so every entry above the confirmed one is covered by the holder of `L`; it can only matter once a recovered replica (whose `lac` is 0) answers a later close.
+Rules with no fault: the open's "every earlier epoch closed" guard and a replica refusing a forgotten epoch.
 
-## Finding: a one-copy close wedges the takeover after one more lost volume
+## Finding: a one-copy close wedged the takeover after one more lost volume
 
-`check.sh gap` reports `Replayable` violated after 20 steps (the known D2 gap, `closed_one_copy`), with no acked entry lost:
+Fixed in the model by the jump ([ebs-quorum-wedge](https://github.com/huyz0/opensearch-serverless/blob/feature/ebs-mode/docs/specs/ebs-quorum-wedge/SPEC.md)): `check.sh gap` now completes with no violation, and `check.sh gap skip_target` brings the trace back. Before the jump, `check.sh gap` reported `Replayable` violated after 20 steps (the known D2 gap, `closed_one_copy`), with no acked entry lost:
 
 1. The writer appends entry 1 to `r1` (own), `r2` and the slower `r3`, then entry 2 to `r1` and `r2`; it acks 2 and publishes 1 and 2.
 2. It appends 3 to `r1` with lac 2 and trim 3: `r1` holds only 3 (`last` 3, `trim` 3).
@@ -75,4 +77,6 @@ Rules with no fault: the open's "every earlier epoch closed" guard, a replica re
 6. `r3` needs entry 2: at or below the confirmed entry and covered by no answer (`r1`'s base is 3), so `r3` is skipped; `closed(3)` lands. Entry 3, never acked, was on `r1` alone and `r2` never got it.
 7. Replay of `[trim, 3]` finds no replica serving entry 3 (`TakeoverError::Quorum`), and `L` never changes, so the takeover of the node's shards never finishes.
 
-Losing the volume after the close instead ends the same way: entry 3 is on `r1` alone either way. `check.sh gap-safe` finds no violation of the other invariants in that model.
+With the jump, step 6 fills `r3` from `r1`'s base 3 instead, which needs a read from `r1`: after step 4 the read fails (new incarnation), the close cannot land, and a fresh seal counts `r2` instead (the `gap` model has no retries, so there the close never lands; the full models retry); with the volume lost after the close, `r3` holds entry 3.
+
+Before the jump, losing the volume after the close instead ended the same way: entry 3 was on `r1` alone either way.

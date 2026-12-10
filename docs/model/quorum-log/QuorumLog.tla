@@ -292,16 +292,51 @@ Recover(a, e, t, s, h) ==
             /\ \/ o <= tep.last /\ tep.log[o] = v
                \/ o = tep.last + 1
        ELSE TRUE
-    /\ rep' = [rep EXCEPT ![t].ep[e] = IF tep.held /\ o <= tep.last THEN tep ELSE Hold(tep, o, v, o)]
+    \* A target that held nothing starts at the holder's base and takes it as
+    \* its trim too (ebs-quorum-wedge), so reads below it answer Trimmed.
+    /\ rep' = [rep EXCEPT ![t].ep[e] = IF tep.held /\ o <= tep.last THEN tep
+                                       ELSE IF tep.held THEN Hold(tep, o, v, o)
+                                       ELSE Raise(Hold(tep, o, v, o), 0, o)]
     /\ cl' = [cl EXCEPT ![a][e].done[t] = o]
     /\ UNCHANGED <<reg, wp, acked, published, wipes>>
 
-\* An entry at or below the confirmed one that no answer covers: published,
-\* or on a replica that did not answer; the target is skipped.
+\* A target whose next entry no answer covers is filled by a jump
+\* (ebs-quorum-wedge): a recover run from source s's base T, carrying trim T.
+\* The target takes it only on a sealed epoch with first = trim, raises its
+\* trim to T, drops what lies below and holds entry T. Planted fault
+\* jump_trim_L jumps from L instead, past entries nobody published.
+Jump(a, e, t, s) ==
+    LET c == cl[a][e]
+        o == c.done[t] + 1
+        T == IF Bug = "jump_trim_L" THEN c.L ELSE Base(c.ans[s])
+        v == rep[s].ep[e].log[T]
+        tep == rep[t].ep[e]
+    IN
+    /\ Bug # "skip_target"
+    /\ CanClose(a)
+    /\ c.q # {} /\ ~c.fin
+    /\ t \in c.q /\ s \in c.q
+    /\ c.done[t] > 0 /\ c.done[t] < c.L
+    /\ ~\E x \in c.q : Covers(c.ans[x], o)
+    /\ T > o
+    /\ Covers(c.ans[s], T)
+    /\ rep[s].inc = c.ans[s].inc
+    /\ Holds(s, e, T)
+    /\ rep[t].inc = reg[e].inc[t]
+    /\ e \notin rep[t].dropped
+    /\ rep[t].floor >= e \/ Bug = "seal_no_floor"
+    /\ tep.held => (tep.trim <= T /\ T > tep.last + 1)
+    /\ rep' = [rep EXCEPT ![t].ep[e] = Raise(Hold(tep, T, v, T), 0, T)]
+    /\ cl' = [cl EXCEPT ![a][e].done[t] = T]
+    /\ UNCHANGED <<reg, wp, acked, published, wipes>>
+
+\* Planted fault skip_target: the D2 skip the jump replaced. An entry at or
+\* below the confirmed one that no answer covers skips the target.
 Skip(a, e, t, h) ==
     LET c == cl[a][e]
         o == NextOrd(a, e, t, h)
     IN
+    /\ Bug = "skip_target"
     /\ CanClose(a)
     /\ c.q # {} /\ ~c.fin
     /\ t \in c.q /\ h \in Holders(a, e)
@@ -379,6 +414,7 @@ Next ==
           \/ \E r \in R : Seal(a, e, r)
           \/ \E Q \in SUBSET R : Decide(a, e, Q)
           \/ \E t, h \in R : Skip(a, e, t, h) \/ \E s \in R : Recover(a, e, t, s, h)
+          \/ \E t, s \in R : Jump(a, e, t, s)
     \/ \E e \in Epochs :
           \/ Forget(e)
           \/ \E r \in R : ReplicaForget(r, e)
