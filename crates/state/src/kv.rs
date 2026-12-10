@@ -55,6 +55,52 @@ impl Kv {
         self.registers.is_empty()
     }
 
+    /// Every register in key order: key, generation, value.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, u64, &[u8])> {
+        self.registers
+            .iter()
+            .map(|(k, (g, v))| (k.as_str(), *g, v.as_slice()))
+    }
+
+    /// A hash of every register, so a simulation can compare replicas'
+    /// state at one index.
+    pub fn fingerprint(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        let mut mix = |bytes: &[u8]| {
+            for b in bytes {
+                h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        for (k, g, v) in self.iter() {
+            mix(k.as_bytes());
+            mix(&g.to_le_bytes());
+            mix(v);
+            mix(&[0xff]);
+        }
+        h
+    }
+
+    /// Stores a register as a snapshot holds it; false if it would break
+    /// the byte bound.
+    pub fn load(&mut self, key: &str, generation: u64, value: &[u8]) -> bool {
+        let old = self
+            .registers
+            .get(key)
+            .map_or(0, |(_, v)| charge(key, v.len()));
+        let after = self
+            .bytes
+            .saturating_sub(old)
+            .saturating_add(charge(key, value.len()));
+        if after > self.max_bytes {
+            return false;
+        }
+        // ALLOC: key and value, bounded by `max_bytes`.
+        self.registers
+            .insert(key.to_owned(), (generation, value.to_vec()));
+        self.bytes = after;
+        true
+    }
+
     /// Whether `op` passes the checks every replica makes the same way
     /// before it is proposed.
     pub fn check(op: &Op) -> Result<(), &'static str> {

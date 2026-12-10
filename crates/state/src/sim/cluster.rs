@@ -37,6 +37,25 @@ pub struct SimConfig {
     pub sync_fail: u64,
     /// A fault to plant in every replica's log.
     pub wal_bug: crate::wal::WalBug,
+    /// A snapshot is taken when this many entries were applied since the
+    /// last (0 for never).
+    pub snapshot_every: u64,
+    /// Bytes of a snapshot file sent in one message.
+    pub snapshot_chunk: usize,
+    /// A fault to plant in the host's snapshot handling.
+    pub snap_bug: SnapBug,
+}
+
+/// A deliberately planted fault in how the host handles snapshots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SnapBug {
+    /// The real behaviour.
+    #[default]
+    None,
+    /// The log is cut before the snapshot is durable.
+    CompactBeforeDurable,
+    /// A snapshot file with no trailer is loaded.
+    TrustTornSnapshot,
 }
 
 impl SimConfig {
@@ -58,6 +77,9 @@ impl SimConfig {
             segment_bytes: 64 << 20,
             sync_fail: 0,
             wal_bug: crate::wal::WalBug::None,
+            snapshot_every: 0,
+            snapshot_chunk: 1 << 20,
+            snap_bug: SnapBug::None,
         }
     }
 }
@@ -72,12 +94,37 @@ pub enum Req {
 }
 
 pub(super) enum Event {
-    Tick { node: NodeId, epoch: u64 },
-    Deliver { to: NodeId, from: NodeId, msg: Msg },
-    SyncDone { node: NodeId, epoch: u64, seq: u64 },
-    Restart { node: NodeId },
-    Request { node: NodeId, req: u64, body: Req },
-    Reply { req: u64, reply: Reply },
+    Tick {
+        node: NodeId,
+        epoch: u64,
+    },
+    Deliver {
+        to: NodeId,
+        from: NodeId,
+        msg: Msg,
+    },
+    SyncDone {
+        node: NodeId,
+        epoch: u64,
+        seq: u64,
+    },
+    SnapDone {
+        node: NodeId,
+        epoch: u64,
+        index: u64,
+    },
+    Restart {
+        node: NodeId,
+    },
+    Request {
+        node: NodeId,
+        req: u64,
+        body: Req,
+    },
+    Reply {
+        req: u64,
+        reply: Reply,
+    },
 }
 
 pub(super) struct Node {
@@ -86,6 +133,8 @@ pub(super) struct Node {
     pub(super) wal: Option<Wal>,
     pub(super) epoch: u64,
     pub(super) period: u64,
+    /// The index of a snapshot written and not yet durable.
+    pub(super) snapping: Option<u64>,
 }
 
 /// A cluster under simulation.
@@ -98,8 +147,11 @@ pub struct Sim {
     queue: BTreeMap<(u64, u64), Event>,
     pub(super) nodes: Vec<Node>,
     pub(super) blocked: BTreeSet<(NodeId, NodeId)>,
-    leaders: BTreeMap<u64, NodeId>,
-    applied: BTreeMap<u64, u64>,
+    pub(super) leaders: BTreeMap<u64, NodeId>,
+    pub(super) applied: BTreeMap<u64, u64>,
+    pub(super) state_at: BTreeMap<u64, u64>,
+    pub(super) taken: u64,
+    pub(super) installed: u64,
     pub(super) violations: Vec<String>,
     pub(super) history: BTreeMap<String, Vec<HistOp>>,
     pub(super) answers: BTreeMap<u64, Reply>,
@@ -121,6 +173,9 @@ impl Sim {
             blocked: BTreeSet::new(),
             leaders: BTreeMap::new(),
             applied: BTreeMap::new(),
+            state_at: BTreeMap::new(),
+            taken: 0,
+            installed: 0,
             violations: Vec::new(),
             history: BTreeMap::new(),
             answers: BTreeMap::new(),
@@ -137,6 +192,7 @@ impl Sim {
                 wal: None,
                 epoch: 0,
                 period: 1,
+                snapping: None,
             });
         }
         let sync_fail = sim.cfg.sync_fail;
@@ -184,7 +240,24 @@ impl Sim {
         let mut wal = wal;
         wal.plant(self.cfg.wal_bug);
         node.wal = Some(wal);
-        node.raft = Some(Raft::new(id, voters, cfg, recovered.hard, recovered.log));
+        node.snapping = None;
+        let begin = super::snaps::Start {
+            id,
+            voters,
+            cfg,
+            bug: self.cfg.snap_bug,
+            state_at: &self.state_at,
+        };
+        let raft = match super::snaps::restore(node, begin, recovered, &mut self.violations) {
+            Ok(r) => r,
+            Err(true) => {
+                let d = self.rng.range(5, 40);
+                self.schedule(d, Event::Restart { node: id });
+                return;
+            }
+            Err(false) => return,
+        };
+        node.raft = Some(raft);
         let epoch = node.epoch;
         self.schedule(period, Event::Tick { node: id, epoch });
     }
@@ -206,7 +279,7 @@ impl Sim {
     }
 
     /// A replica whose disk failed stops, and starts again later.
-    fn fail_stop(&mut self, id: NodeId) {
+    pub(super) fn fail_stop(&mut self, id: NodeId) {
         self.crash(id);
         let d = self.rng.range(5, 40);
         self.schedule(d, Event::Restart { node: id });
@@ -221,6 +294,12 @@ impl Sim {
         {
             self.start(id);
         }
+    }
+
+    /// Snapshots made durable so far, and snapshots installed from a
+    /// leader.
+    pub fn snapshots(&self) -> (u64, u64) {
+        (self.taken, self.installed)
     }
 
     /// Whether replica `id` is up.
@@ -274,7 +353,7 @@ impl Sim {
         self.rng.range(lo, hi)
     }
 
-    fn step(&mut self, id: NodeId, input: Input) {
+    pub(super) fn step(&mut self, id: NodeId, input: Input) {
         let Some(raft) = self
             .nodes
             .get_mut(id as usize)
@@ -284,12 +363,28 @@ impl Sim {
         };
         let actions = raft.step(input);
         self.check(id);
+        self.maybe_snapshot(id);
         let epoch = self.nodes.get(id as usize).map_or(0, |n| n.epoch);
         for action in actions {
             match action {
                 Action::Send { to, msg } => self.net_send(id, to, msg),
+                Action::ReadSnapshot {
+                    to,
+                    term,
+                    index,
+                    snap_term,
+                    offset,
+                } => {
+                    self.send_snapshot_chunk(id, to, (term, index, snap_term), offset);
+                }
                 Action::Persist(p) => {
                     let seq = p.seq;
+                    let snap = p.snapshot.clone();
+                    if let Some(w) = &snap
+                        && !self.write_snapshot_piece(id, w)
+                    {
+                        return;
+                    }
                     let wrote = self
                         .nodes
                         .get_mut(id as usize)
@@ -309,6 +404,11 @@ impl Sim {
                             seq,
                         },
                     );
+                    if let Some(w) = snap
+                        && w.done
+                    {
+                        self.finish_snapshot_install(id, w.index);
+                    }
                 }
                 Action::Respond { req, reply } => {
                     if self.rng.chance(self.cfg.drop) {
@@ -319,32 +419,6 @@ impl Sim {
                 }
             }
         }
-    }
-
-    /// The safety checks that need no history: one leader a term, and every
-    /// replica applying the same entries.
-    fn check(&mut self, id: NodeId) {
-        let Some(raft) = self.nodes.get(id as usize).and_then(|n| n.raft.as_ref()) else {
-            return;
-        };
-        let mut found = Vec::new();
-        if raft.role() == Role::Leader {
-            let prior = *self.leaders.entry(raft.term()).or_insert(id);
-            if prior != id {
-                found.push(format!(
-                    "two leaders in term {}: {prior} and {id}",
-                    raft.term()
-                ));
-            }
-        }
-        let (idx, digest) = (raft.applied_index(), raft.digest());
-        if idx > 0 {
-            let seen = *self.applied.entry(idx).or_insert(digest);
-            if seen != digest {
-                found.push(format!("replicas applied different entries at index {idx}"));
-            }
-        }
-        self.violations.extend(found);
     }
 
     /// Sends a request straight to replica `node` and runs the simulation
@@ -360,37 +434,6 @@ impl Sim {
             }
         }
         None
-    }
-
-    /// Checks log matching across the live replicas.
-    pub fn check_logs(&mut self) {
-        let logs: Vec<(NodeId, Vec<(u64, u64)>)> = self
-            .nodes
-            .iter()
-            .filter_map(|n| n.raft.as_ref())
-            .map(|r| {
-                let v = (1..=r.last_index())
-                    .filter_map(|i| r.entry(i).map(|e| (e.term, e.op.fingerprint())))
-                    .collect();
-                (r.id(), v)
-            })
-            .collect();
-        for (i, (a, la)) in logs.iter().enumerate() {
-            for (b, lb) in logs.iter().skip(i.saturating_add(1)) {
-                // The last index where terms agree must agree on the whole prefix.
-                let agree = la.iter().zip(lb).rposition(|(x, y)| x.0 == y.0);
-                if let Some(at) = agree
-                    && la
-                        .iter()
-                        .zip(lb)
-                        .take(at.saturating_add(1))
-                        .any(|(x, y)| x != y)
-                {
-                    self.violations
-                        .push(format!("logs of {a} and {b} diverge below index {at}"));
-                }
-            }
-        }
     }
 
     /// Runs one tick of virtual time: every event due now, then the clock.
@@ -435,6 +478,7 @@ impl Sim {
                 }
                 self.step(node, Input::Synced { seq });
             }
+            Event::SnapDone { node, epoch, index } => self.snapshot_durable(node, epoch, index),
             Event::Restart { node } => self.restart(node),
             Event::Request { node, req, body } => match body {
                 Req::Op(op) => self.step(node, Input::Propose { req, op }),

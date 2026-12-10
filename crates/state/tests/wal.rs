@@ -23,6 +23,8 @@ fn persist(seq: u64, hard: Option<HardState>, trunc: Option<u64>, append: Vec<En
         hard,
         truncate_from: trunc,
         append,
+        rebase: None,
+        snapshot: None,
     }
 }
 
@@ -89,10 +91,12 @@ fn a_bad_frame_before_the_logs_end_refuses_to_start() {
     wal.sync().unwrap();
     let first = disk.names().unwrap().into_iter().min().unwrap();
     disk.corrupt(&first, 20);
-    assert!(matches!(
-        Wal::open_with(disk, 200),
-        Err(WalError::Corrupt(_))
-    ));
+    let r = Wal::open_with(disk, 200);
+    assert!(
+        matches!(r, Err(WalError::Corrupt(_))),
+        "{:?}",
+        r.map(|_| ())
+    );
 }
 
 #[test]
@@ -257,4 +261,162 @@ fn a_vote_changed_within_a_term_and_a_truncate_of_everything_are_corrupt() {
         disk.sync_dir().unwrap();
         assert!(matches!(Wal::open(disk), Err(WalError::Corrupt(_))));
     }
+}
+
+fn rebase(at: u64) -> Persist {
+    Persist {
+        rebase: Some(at),
+        ..persist(0, None, None, Vec::new())
+    }
+}
+
+#[test]
+fn compacting_deletes_old_segments_and_recovery_starts_after_them() {
+    let disk = SimDisk::new(21);
+    let (mut wal, _) = Wal::open_with(disk.clone(), 300).unwrap();
+    for i in 1..=30 {
+        wal.write(&persist(i, None, None, vec![entry(i, 1)]))
+            .unwrap();
+    }
+    wal.sync().unwrap();
+    let before = disk.sizes().len();
+    assert!(before > 3, "{before}");
+    wal.compact_to(20).unwrap();
+    let after = disk.sizes().len();
+    assert!(after < before, "{after} < {before}");
+    // Nothing past the snapshot goes: every entry above 20 is still there.
+    drop(wal);
+    let (mut wal, rec) = Wal::open_with(disk.clone(), 300).unwrap();
+    assert!(rec.base <= 20, "{}", rec.base);
+    assert_eq!(rec.log.first().map(|e| e.index), Some(rec.base + 1));
+    assert_eq!(rec.log.last().map(|e| e.index), Some(30));
+    // The log goes on from where it was.
+    wal.write(&persist(31, None, None, vec![entry(31, 1)]))
+        .unwrap();
+    wal.sync().unwrap();
+    let (_, rec) = Wal::open_with(disk, 300).unwrap();
+    assert_eq!(rec.log.last().map(|e| e.index), Some(31));
+}
+
+#[test]
+fn a_rebase_drops_every_entry_and_the_log_continues_after_it() {
+    let disk = SimDisk::new(22);
+    let (mut wal, _) = Wal::open(disk.clone()).unwrap();
+    wal.write(&persist(
+        1,
+        None,
+        None,
+        (1..=5).map(|i| entry(i, 1)).collect(),
+    ))
+    .unwrap();
+    wal.write(&rebase(40)).unwrap();
+    wal.write(&persist(2, None, None, vec![entry(41, 2)]))
+        .unwrap();
+    wal.sync().unwrap();
+    let (_, rec) = Wal::open(disk).unwrap();
+    assert_eq!((rec.base, rec.log.len()), (40, 1));
+    assert_eq!(rec.log[0], entry(41, 2));
+}
+
+#[test]
+fn a_cut_below_a_segment_start_is_taken_but_below_a_snapshot_is_corrupt() {
+    // The oldest segment left starts at 5; the cut at 4 replaced entries
+    // that lived in a deleted segment.
+    let soft = SimDisk::new(23);
+    let file = soft.open("wal-00000000000000000002", true).unwrap();
+    let mut buf = Vec::new();
+    for r in [
+        Record::Hard(HardState {
+            term: 1,
+            vote: None,
+        }),
+        Record::Start(5),
+        Record::Entry(entry(6, 1)),
+        Record::Truncate(4),
+        Record::Entry(entry(4, 2)),
+    ] {
+        encode(&r, &mut buf);
+    }
+    file.append(&buf).unwrap();
+    file.sync().unwrap();
+    soft.sync_dir().unwrap();
+    let (_, rec) = Wal::open(soft).unwrap();
+    assert_eq!((rec.base, rec.log.len()), (3, 1));
+
+    let hard = SimDisk::new(24);
+    let file = hard.open("wal-00000000000000000001", true).unwrap();
+    let mut buf = Vec::new();
+    for r in [Record::Rebase(5), Record::Truncate(4)] {
+        encode(&r, &mut buf);
+    }
+    file.append(&buf).unwrap();
+    file.sync().unwrap();
+    hard.sync_dir().unwrap();
+    assert!(matches!(Wal::open(hard), Err(WalError::Corrupt(_))));
+}
+
+#[test]
+fn a_segment_that_does_not_start_where_the_last_ended_is_corrupt() {
+    let disk = SimDisk::new(25);
+    for (name, records) in [
+        (
+            "wal-00000000000000000001",
+            vec![Record::Entry(entry(1, 1)), Record::Entry(entry(2, 1))],
+        ),
+        (
+            "wal-00000000000000000002",
+            vec![
+                Record::Hard(HardState {
+                    term: 1,
+                    vote: None,
+                }),
+                Record::Start(7),
+            ],
+        ),
+    ] {
+        let file = disk.open(name, true).unwrap();
+        let mut buf = Vec::new();
+        for r in &records {
+            encode(r, &mut buf);
+        }
+        file.append(&buf).unwrap();
+        file.sync().unwrap();
+    }
+    disk.sync_dir().unwrap();
+    assert!(matches!(Wal::open(disk), Err(WalError::Corrupt(_))));
+}
+
+#[test]
+fn start_and_rebase_records_round_trip() {
+    for r in [Record::Start(9), Record::Rebase(12)] {
+        let mut buf = Vec::new();
+        encode(&r, &mut buf);
+        assert_eq!(decode(&buf[8..]), Some(r));
+    }
+}
+
+#[test]
+fn a_newest_segment_that_lost_its_start_gets_a_fresh_one_so_old_ones_can_go() {
+    let disk = SimDisk::new(26);
+    let (mut wal, _) = Wal::open_with(disk.clone(), 100).unwrap();
+    wal.write(&persist(1, None, None, vec![entry(1, 1), entry(2, 1)]))
+        .unwrap();
+    wal.write(&persist(2, None, None, vec![entry(3, 1)]))
+        .unwrap();
+    wal.sync().unwrap();
+    drop(wal);
+    // A crash left the newest segment with nothing in it.
+    let newest = disk.names().unwrap().into_iter().max().unwrap();
+    disk.open(&newest, false).unwrap().truncate(0).unwrap();
+    let (mut wal, rec) = Wal::open_with(disk.clone(), 100).unwrap();
+    let kept = rec.log.len() as u64;
+    wal.write(&persist(3, None, None, vec![entry(kept + 1, 1)]))
+        .unwrap();
+    wal.sync().unwrap();
+    // Everything before is covered by a snapshot: the old segments go.
+    wal.compact_to(kept).unwrap();
+    drop(wal);
+    let (_, rec) = Wal::open_with(disk, 100).unwrap();
+    assert_eq!(rec.base, kept);
+    assert_eq!(rec.log.first().map(|e| e.index), Some(kept + 1));
 }

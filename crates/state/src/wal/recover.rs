@@ -10,8 +10,20 @@ use crate::wal::codec::{HEADER, MAX_FRAME, Record, decode, header};
 pub struct Recovered {
     /// The latest hard state.
     pub hard: HardState,
-    /// The entries, from index 1.
+    /// The index before the first entry kept (0 for a log from the start).
+    pub base: u64,
+    /// The entries, from index `base + 1`.
     pub log: Vec<Entry>,
+    /// Segments before the last, oldest first, with the log's last index
+    /// when each ended.
+    pub(super) sealed: Vec<(String, u64)>,
+    // Whether the last segment opens with a start record (or is the first).
+    pub(super) anchored: bool,
+    starts: u64,
+    // Whether the next record is the oldest segment's first.
+    opening: bool,
+    // Whether `base` came from a segment's start, not a snapshot.
+    soft: bool,
     pub(super) last_segment: Option<(String, u64, u64)>,
 }
 
@@ -34,22 +46,58 @@ fn apply(state: &mut Recovered, record: Record) -> bool {
             }
             state.hard = h;
         }
-        Record::Truncate(0) => return false,
         Record::Truncate(from) => {
-            let keep = usize::try_from(from.saturating_sub(1)).unwrap_or(0);
+            if from == 0 {
+                return false;
+            }
+            if from <= state.base {
+                // Only a start taken from an older segment's end may sit
+                // above a cut: that segment was deleted once a snapshot
+                // covered the entries that replaced the cut ones.
+                if !state.soft {
+                    return false;
+                }
+                state.log.clear();
+                state.base = from.saturating_sub(1);
+            }
+            let keep =
+                usize::try_from(from.saturating_sub(1).saturating_sub(state.base)).unwrap_or(0);
             state.log.truncate(keep);
+            state.opening = false;
+        }
+        Record::Start(at) => {
+            state.starts = state.starts.saturating_add(1);
+            if state.opening {
+                // The oldest segment left: the log begins after it.
+                state.base = at;
+                state.soft = true;
+                state.opening = false;
+            } else if at != state.last() {
+                return false;
+            }
+        }
+        Record::Rebase(at) => {
+            state.log.clear();
+            state.base = at;
+            state.soft = false;
+            state.opening = false;
         }
         Record::Entry(e) => {
-            let next = u64::try_from(state.log.len())
-                .unwrap_or(u64::MAX)
-                .saturating_add(1);
-            if e.index != next {
+            state.opening = false;
+            if e.index != state.last().saturating_add(1) {
                 return false;
             }
             state.log.push(e);
         }
     }
     true
+}
+
+impl Recovered {
+    fn last(&self) -> u64 {
+        self.base
+            .saturating_add(u64::try_from(self.log.len()).unwrap_or(u64::MAX))
+    }
 }
 
 // Whether a whole, CRC-correct frame starts at `at`.
@@ -119,11 +167,16 @@ pub(super) fn recover(disk: &dyn Disk) -> Result<Recovered, WalError> {
         .filter(|n| n.starts_with("wal-"))
         .collect();
     names.sort();
-    let mut state = Recovered::default();
+    let mut state = Recovered {
+        opening: true,
+        anchored: true,
+        ..Recovered::default()
+    };
     let count = names.len();
     for (i, name) in names.into_iter().enumerate() {
         let file = disk.open(&name, false)?;
         let last = i.saturating_add(1) == count;
+        let starts = state.starts;
         let cut = scan(file.as_ref(), &mut state)?;
         if let Some(at) = cut {
             if !last {
@@ -132,11 +185,16 @@ pub(super) fn recover(disk: &dyn Disk) -> Result<Recovered, WalError> {
             file.truncate(at)?;
             file.sync()?;
         }
+        if !last {
+            let end = state.last();
+            state.sealed.push((name.clone(), end));
+        }
         if last {
             let segment = name
                 .trim_start_matches("wal-")
                 .parse::<u64>()
                 .map_err(|_| WalError::Corrupt("a segment with a bad name"))?;
+            state.anchored = segment == 1 || state.starts > starts;
             state.last_segment = Some((name, file.len()?, segment));
         }
     }

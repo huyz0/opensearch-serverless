@@ -30,6 +30,11 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-13: Bytes written but not synced may be lost at a crash, and a torn last frame is cut off at the next start; the log then goes on from the cut.
 - AC-14: A bad frame before the log's end, an entry whose index does not follow, and a hard state going back in term make the replica refuse to start; a failed sync is an error the host treats as fatal (the replica stops and restarts).
 - AC-15: Under the rough simulation with small segments and failing syncs, nothing in AC-1 and AC-2 breaks; with a sync that does not sync, a new segment not made durable, or a truncation never written, the simulation finds a violation.
+- AC-16: A snapshot file holds the registers at an applied index and is a snapshot only if it ends in a valid trailer; a torn, garbage or oversized file is ignored and the newest valid one is used; pieces copy a file and a piece that does not continue it is refused.
+- AC-17: Once a snapshot is durable the replica drops the log it covers (in memory and whole segments on disk); a restarted replica loads its newest snapshot, keeps the log after it when the entry at the snapshot matches, and otherwise rebases the log on the snapshot. Compacting before the snapshot is durable, or trusting a file with no trailer, makes the simulation find a violation.
+- AC-18: A follower behind the leader's log floor is sent the snapshot in bounded pieces, resumes at the offset it reports, installs it, and goes on from there; replicas hold equal registers at equal indices.
+- AC-19: The segment files keep enough to recover after old ones are deleted: each opens with the log's last index, a cut below the oldest segment's start is taken as replacing deleted entries, a cut below a snapshot rebase is corruption, and a newest segment that lost its start is replaced by a fresh one.
+- AC-20: Under the rough simulation with small segments, frequent snapshots, small pieces, crashes, partitions and failing syncs, nothing in AC-1 and AC-2 breaks and snapshots are installed from leaders.
 
 ## Test plan
 
@@ -39,6 +44,8 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-6: `crates/state/tests/conformance.rs`.
 - AC-7, AC-8, AC-10: unit tests in `crates/state/src/raft/tests.rs` and `crates/state/src/kv/tests.rs`.
 - AC-12 to AC-14: `crates/state/tests/wal.rs`.
+- AC-16: `crates/state/tests/snapfile.rs`.
+- AC-17 to AC-20: `crates/state/tests/snapshot.rs` and `crates/state/tests/wal.rs`.
 - AC-15: `crates/state/tests/sim.rs` (rough runs use 2 KiB segments and 0.3 percent failing syncs; `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`).
 - AC-9, AC-11: `one_seed_makes_one_run`, `the_crate_makes_no_object_store_request`.
 

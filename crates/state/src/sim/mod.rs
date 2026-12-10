@@ -7,14 +7,16 @@
 //! partitions (whole and one-way), crashes that keep a random prefix of
 //! unsynced writes, restarts, and replicas ticking at different rates.
 
+mod checks;
 mod cluster;
 mod disk;
 pub mod lin;
 pub mod rng;
+mod snaps;
 mod store;
 mod workload;
 
-pub use cluster::{Req, Sim, SimConfig};
+pub use cluster::{Req, Sim, SimConfig, SnapBug};
 pub use disk::SimDisk;
 pub use store::SimStore;
 pub use workload::Chaos;

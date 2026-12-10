@@ -61,6 +61,8 @@ pub struct Wal {
     file: Arc<dyn DiskFile>,
     len: u64,
     segment: u64,
+    last: u64,
+    sealed: Vec<(String, u64)>,
     hard: HardState,
     segment_limit: u64,
     dirty: bool,
@@ -100,6 +102,10 @@ impl Wal {
             file,
             len,
             segment,
+            last: recovered
+                .base
+                .saturating_add(u64::try_from(recovered.log.len()).unwrap_or(u64::MAX)),
+            sealed: recovered.sealed.clone(),
             hard: recovered.hard,
             segment_limit,
             dirty: false,
@@ -107,6 +113,16 @@ impl Wal {
             #[cfg(any(test, feature = "sim"))]
             bug: WalBug::None,
         };
+        let mut wal = wal;
+        if !recovered.anchored {
+            // A crash lost the start of the newest segment: begin a new
+            // one so older segments can be deleted later.
+            let last = recovered
+                .base
+                .saturating_add(u64::try_from(recovered.log.len()).unwrap_or(u64::MAX));
+            wal.roll(last)?;
+            wal.sync_inner()?;
+        }
         Ok((wal, recovered))
     }
 
@@ -154,6 +170,7 @@ impl Wal {
     }
 
     fn write_inner(&mut self, persist: &Persist) -> Result<(), WalError> {
+        let before = self.last;
         let mut buf = Vec::new();
         if let Some(h) = persist.hard {
             self.hard = h;
@@ -165,20 +182,58 @@ impl Wal {
         {
             encode(&Record::Truncate(from), &mut buf);
         }
+        if let Some(at) = persist.rebase {
+            encode(&Record::Rebase(at), &mut buf);
+            self.last = at;
+        }
+        if let Some(from) = persist.truncate_from {
+            self.last = self.last.min(from.saturating_sub(1));
+        }
         for e in &persist.append {
             encode(&Record::Entry(e.clone()), &mut buf);
+            self.last = e.index;
         }
         if buf.is_empty() {
             return Ok(());
         }
         if self.len >= self.segment_limit {
-            self.roll()?;
+            self.roll(before)?;
         }
         self.file.append(&buf)?;
         self.len = self
             .len
             .saturating_add(u64::try_from(buf.len()).unwrap_or(0));
         self.dirty = true;
+        Ok(())
+    }
+
+    /// Deletes the oldest segments whose entries all lie at or before
+    /// `index`, which a durable snapshot now covers. The newest segment is
+    /// never deleted.
+    ///
+    /// # Errors
+    /// The disk failed.
+    pub fn compact_to(&mut self, index: u64) -> Result<(), WalError> {
+        self.check()?;
+        let done = self.compact_inner(index);
+        self.latch(done)
+    }
+
+    fn compact_inner(&mut self, index: u64) -> Result<(), WalError> {
+        // The newest segment holds the hard state the older ones also hold.
+        self.sync_inner()?;
+        let mut gone = 0usize;
+        for (name, end) in &self.sealed {
+            if *end > index {
+                break;
+            }
+            self.disk.remove(name)?;
+            gone = gone.saturating_add(1);
+        }
+        if gone > 0 {
+            self.sealed.drain(..gone);
+            self.disk.sync_dir()?;
+        }
         Ok(())
     }
 
@@ -207,8 +262,10 @@ impl Wal {
     // The old segment is synced and the new one's creation made durable
     // before anything is written to it; it opens with the hard state so no
     // later cut of the log's front can lose the vote.
-    fn roll(&mut self) -> Result<(), WalError> {
+    fn roll(&mut self, last: u64) -> Result<(), WalError> {
         self.file.sync()?;
+        let old = segment_name(self.segment);
+        self.sealed.push((old, last));
         self.segment = self.segment.saturating_add(1);
         let file = self.disk.open(&segment_name(self.segment), true)?;
         if !self.bug(WalBug::NoDirSyncOnRoll) {
@@ -216,6 +273,7 @@ impl Wal {
         }
         let mut buf = Vec::new();
         encode(&Record::Hard(self.hard), &mut buf);
+        encode(&Record::Start(last), &mut buf);
         file.append(&buf)?;
         self.len = u64::try_from(buf.len()).unwrap_or(0);
         self.file = file;

@@ -24,7 +24,10 @@ impl Raft {
         self.leader = Some(from);
         self.elapsed = 0;
         let term = self.term;
-        if prev_index > self.last_index() || self.term_at(prev_index) != Some(prev_term) {
+        let covered = prev_index < self.snap_index;
+        if prev_index > self.last_index()
+            || (!covered && self.term_at(prev_index) != Some(prev_term))
+        {
             let mut hint = prev_index.saturating_sub(1).min(self.last_index());
             while hint > 0 && self.term_at(hint).is_some_and(|t| t > prev_term) {
                 hint = hint.saturating_sub(1);
@@ -42,16 +45,20 @@ impl Raft {
         }
         // A committed entry never changes: a leader that says otherwise is
         // not one. Checked before anything is taken from the batch.
-        if entries
-            .iter()
-            .any(|e| e.index <= self.commit && self.term_at(e.index) != Some(e.term))
-        {
+        if entries.iter().any(|e| {
+            e.index > self.snap_index
+                && e.index <= self.commit
+                && self.term_at(e.index) != Some(e.term)
+        }) {
             return;
         }
         let matching = prev_index.saturating_add(u64::try_from(entries.len()).unwrap_or(0));
         let mut fresh = Vec::new();
         let mut truncate_from = None;
         for entry in entries {
+            if entry.index <= self.snap_index {
+                continue;
+            }
             if truncate_from.is_none() && entry.index <= self.last_index() {
                 if self.term_at(entry.index) == Some(entry.term) {
                     continue;
@@ -60,7 +67,12 @@ impl Raft {
                     continue;
                 }
                 truncate_from = Some(entry.index);
-                let keep = usize::try_from(entry.index.saturating_sub(1)).unwrap_or(0);
+                let keep = usize::try_from(
+                    entry
+                        .index
+                        .saturating_sub(self.snap_index.saturating_add(1)),
+                )
+                .unwrap_or(0);
                 self.log.truncate(keep);
             }
             self.log.push(entry.clone());
@@ -118,9 +130,14 @@ impl Raft {
 
     pub(super) fn send_append(&mut self, peer: NodeId) {
         let next = *self.next.get(&peer).unwrap_or(&1);
+        if next <= self.snap_index {
+            self.resend_snapshot(peer);
+            return;
+        }
         let prev_index = next.saturating_sub(1);
         let prev_term = self.term_at(prev_index).unwrap_or(0);
-        let from = usize::try_from(prev_index).unwrap_or(usize::MAX);
+        let from =
+            usize::try_from(prev_index.saturating_sub(self.snap_index)).unwrap_or(usize::MAX);
         let mut entries = Vec::new();
         let mut bytes = 0usize;
         for e in self.log.iter().skip(from) {

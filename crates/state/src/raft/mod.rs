@@ -17,11 +17,12 @@
 mod append;
 mod election;
 mod reads;
+mod snapshot;
 mod types;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-pub use types::{Action, Bug, Config, Entry, HardState, Input, Msg, Persist, Role};
+pub use types::{Action, Bug, Config, Entry, HardState, Input, Msg, Persist, Role, SnapWrite};
 
 use crate::command::{NodeId, Op, Query, Reply};
 use crate::kv::Kv;
@@ -45,7 +46,16 @@ pub struct Raft {
     vote: Option<NodeId>,
     role: Role,
     leader: Option<NodeId>,
+    // The entries after `snap_index`, which the host holds as a snapshot.
     log: Vec<Entry>,
+    snap_index: u64,
+    snap_term: u64,
+    // A snapshot being received: its index and the offset wanted next.
+    incoming: Option<(u64, u64)>,
+    installing: Option<u64>,
+    snap_wait: BTreeMap<NodeId, u32>,
+    // Per follower, the offset of the snapshot piece asked for next.
+    snap_out: BTreeMap<NodeId, u64>,
     commit: u64,
     applied: u64,
     kv: Kv,
@@ -108,6 +118,12 @@ impl Raft {
             role: Role::Follower,
             leader: None,
             log,
+            snap_index: 0,
+            snap_term: 0,
+            incoming: None,
+            installing: None,
+            snap_wait: BTreeMap::new(),
+            snap_out: BTreeMap::new(),
             commit: 0,
             applied: 0,
             digest: 0,
@@ -145,6 +161,18 @@ impl Raft {
             Input::Propose { req, op } => self.propose(req, op),
             Input::Read { req, query } => self.read(req, query),
             Input::Synced { seq } => self.on_synced(seq),
+            Input::InstallFailed { index } => {
+                if self.installing == Some(index) {
+                    self.installing = None;
+                    self.incoming = None;
+                }
+            }
+            Input::Installed {
+                index,
+                term,
+                digest,
+                kv,
+            } => self.installed(index, term, digest, kv),
         }
         std::mem::take(&mut self.out)
     }
@@ -171,7 +199,13 @@ impl Raft {
 
     /// The highest log index.
     pub fn last_index(&self) -> u64 {
-        u64::try_from(self.log.len()).unwrap_or(u64::MAX)
+        self.snap_index
+            .saturating_add(u64::try_from(self.log.len()).unwrap_or(u64::MAX))
+    }
+
+    /// The last index a snapshot covers; the log holds what follows.
+    pub fn snapshot_index(&self) -> u64 {
+        self.snap_index
     }
 
     /// The highest committed index known here.
@@ -202,7 +236,7 @@ impl Raft {
 
     /// The entry at `index`, if held.
     pub fn entry(&self, index: u64) -> Option<&Entry> {
-        let at = usize::try_from(index.checked_sub(1)?).ok()?;
+        let at = usize::try_from(index.checked_sub(self.snap_index.saturating_add(1))?).ok()?;
         self.log.get(at)
     }
 
@@ -219,14 +253,14 @@ impl Raft {
     }
 
     fn term_at(&self, index: u64) -> Option<u64> {
-        if index == 0 {
-            return Some(0);
+        if index == self.snap_index {
+            return Some(self.snap_term);
         }
         self.entry(index).map(|e| e.term)
     }
 
     fn last_term(&self) -> u64 {
-        self.log.last().map_or(0, |e| e.term)
+        self.log.last().map_or(self.snap_term, |e| e.term)
     }
 
     fn rand(&mut self) -> u64 {
@@ -267,7 +301,18 @@ impl Raft {
     }
 
     fn persist(&mut self, hard: bool, truncate_from: Option<u64>, append: Vec<Entry>) {
-        if let Some(from) = truncate_from {
+        self.persist_with(hard, truncate_from, append, None, None);
+    }
+
+    fn persist_with(
+        &mut self,
+        hard: bool,
+        truncate_from: Option<u64>,
+        append: Vec<Entry>,
+        rebase: Option<u64>,
+        snapshot: Option<SnapWrite>,
+    ) {
+        if let Some(from) = truncate_from.or(rebase.map(|r| r.saturating_add(1))) {
             let keep = from.saturating_sub(1);
             self.stable = self.stable.min(keep);
             for mark in &mut self.marks {
@@ -285,6 +330,8 @@ impl Raft {
             hard,
             truncate_from,
             append,
+            rebase,
+            snapshot,
         }));
     }
 
@@ -345,6 +392,10 @@ impl Raft {
             self.fail_waiting();
         }
         self.role = Role::Follower;
+        self.snap_out.clear();
+        self.snap_wait.clear();
+        self.incoming = None;
+        self.installing = None;
         self.leader = leader;
         self.votes.clear();
         self.reset_timer();

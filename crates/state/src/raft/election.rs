@@ -133,7 +133,9 @@ impl Raft {
                     }
                     self.become_follower(term, None);
                 }
-                Msg::Append { .. } => self.become_follower(term, Some(from)),
+                Msg::Append { .. } | Msg::SnapChunk { .. } => {
+                    self.become_follower(term, Some(from));
+                }
                 _ => self.become_follower(term, None),
             }
         } else if term < self.term {
@@ -191,6 +193,20 @@ impl Raft {
                 ctx,
                 ..
             } => self.on_append_reply(from, success, index, ctx),
+            Msg::SnapChunk {
+                index,
+                snap_term,
+                offset,
+                data,
+                done,
+                ..
+            } => self.on_snap_chunk(from, index, snap_term, offset, data, done),
+            Msg::SnapAck {
+                index,
+                offset,
+                done,
+                ..
+            } => self.on_snap_ack(from, index, offset, done),
         }
     }
 

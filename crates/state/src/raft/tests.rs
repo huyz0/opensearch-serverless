@@ -322,3 +322,157 @@ fn reads_past_the_pending_cap_answer_busy() {
     let acts = r.step(Input::Read { req: 2, query: q });
     assert!(matches!(reply(&acts, 2), Some(Reply::Busy)));
 }
+
+fn chunk(term: u64, index: u64, offset: u64, done: bool) -> Msg {
+    Msg::SnapChunk {
+        term,
+        index,
+        snap_term: 1,
+        offset,
+        data: vec![7; 10],
+        done,
+    }
+}
+
+fn follower() -> Raft {
+    Raft::new(
+        1,
+        vec![0, 1, 2],
+        Config::default(),
+        HardState {
+            term: 2,
+            vote: None,
+        },
+        Vec::new(),
+    )
+}
+
+fn writes(actions: &[Action]) -> usize {
+    actions
+        .iter()
+        .filter(|a| matches!(a, Action::Persist(p) if p.snapshot.is_some()))
+        .count()
+}
+
+#[test]
+fn a_late_piece_while_the_snapshot_loads_changes_nothing_and_a_failed_load_restarts() {
+    let mut r = follower();
+    let from = 0;
+    assert_eq!(
+        writes(&sync_all(
+            &mut r,
+            Input::Recv {
+                from,
+                msg: chunk(2, 9, 0, false)
+            }
+        )),
+        1
+    );
+    assert_eq!(
+        writes(&sync_all(
+            &mut r,
+            Input::Recv {
+                from,
+                msg: chunk(2, 9, 10, true)
+            }
+        )),
+        1
+    );
+    // A repeat of the last piece is ignored: no write, no answer.
+    let acts = sync_all(
+        &mut r,
+        Input::Recv {
+            from,
+            msg: chunk(2, 9, 10, true),
+        },
+    );
+    assert!(acts.is_empty(), "{acts:?}");
+    // The file did not load: the next piece may start again.
+    sync_all(&mut r, Input::InstallFailed { index: 9 });
+    let acts = sync_all(
+        &mut r,
+        Input::Recv {
+            from,
+            msg: chunk(2, 9, 10, true),
+        },
+    );
+    assert!(acts.iter().any(|a| matches!(
+        a,
+        Action::Send {
+            msg: Msg::SnapAck {
+                offset: 0,
+                done: false,
+                ..
+            },
+            ..
+        }
+    )));
+    // A failure for another index does nothing.
+    sync_all(&mut r, Input::InstallFailed { index: 3 });
+}
+
+#[test]
+fn a_follower_acks_where_it_wants_the_next_piece_and_a_snapshot_it_has_passed_is_done() {
+    let mut r = follower();
+    let acts = sync_all(
+        &mut r,
+        Input::Recv {
+            from: 0,
+            msg: chunk(2, 9, 5, false),
+        },
+    );
+    assert!(acts.iter().any(|a| matches!(
+        a,
+        Action::Send {
+            msg: Msg::SnapAck {
+                offset: 0,
+                done: false,
+                ..
+            },
+            ..
+        }
+    )));
+    let acts = sync_all(
+        &mut r,
+        Input::Recv {
+            from: 0,
+            msg: chunk(2, 9, 0, false),
+        },
+    );
+    assert!(acts.iter().any(|a| matches!(
+        a,
+        Action::Send {
+            msg: Msg::SnapAck {
+                offset: 10,
+                done: false,
+                ..
+            },
+            ..
+        }
+    )));
+    // Installed: later pieces of the same snapshot are answered as done.
+    sync_all(
+        &mut r,
+        Input::Installed {
+            index: 9,
+            term: 1,
+            digest: 5,
+            kv: Kv::new(1 << 20),
+        },
+    );
+    assert_eq!(r.snapshot_index(), 9);
+    let acts = sync_all(
+        &mut r,
+        Input::Recv {
+            from: 0,
+            msg: chunk(2, 9, 0, false),
+        },
+    );
+    assert!(acts.iter().any(|a| matches!(
+        a,
+        Action::Send {
+            msg: Msg::SnapAck { done: true, .. },
+            ..
+        }
+    )));
+}

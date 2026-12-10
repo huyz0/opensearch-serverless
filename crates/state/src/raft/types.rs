@@ -1,6 +1,7 @@
 //! The vocabulary between a [`super::Raft`] and its host.
 
 use crate::command::{NodeId, Op, Query, Reply};
+use crate::kv::Kv;
 
 /// Where a replica stands in its term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +158,33 @@ pub enum Msg {
         /// Echoed back, to prove leadership to a read.
         ctx: u64,
     },
+    /// A piece of the snapshot file covering the log up to `index`, for a
+    /// follower that fell behind the leader's log.
+    SnapChunk {
+        /// The leader's term.
+        term: u64,
+        /// The last log index the snapshot covers.
+        index: u64,
+        /// The term of that entry.
+        snap_term: u64,
+        /// Where in the file `data` starts.
+        offset: u64,
+        /// The bytes.
+        data: Vec<u8>,
+        /// Whether `data` ends the file.
+        done: bool,
+    },
+    /// The answer to a [`Msg::SnapChunk`]: where the next piece must start.
+    SnapAck {
+        /// The replier's term.
+        term: u64,
+        /// The snapshot's last log index.
+        index: u64,
+        /// The offset the follower wants next.
+        offset: u64,
+        /// Whether the whole snapshot is installed.
+        done: bool,
+    },
     /// The answer to a [`Msg::Append`].
     AppendReply {
         /// The replier's term.
@@ -179,6 +207,8 @@ impl Msg {
             | Self::Vote { term, .. }
             | Self::VoteReply { term, .. }
             | Self::Append { term, .. }
+            | Self::SnapChunk { term, .. }
+            | Self::SnapAck { term, .. }
             | Self::AppendReply { term, .. } => *term,
         }
     }
@@ -215,6 +245,24 @@ pub enum Input {
         /// The latest synced persist.
         seq: u64,
     },
+    /// The snapshot whose last piece was written did not load: the next
+    /// piece may start the transfer again.
+    InstallFailed {
+        /// The last log index the snapshot covers.
+        index: u64,
+    },
+    /// The host finished writing and loading the snapshot a leader sent:
+    /// its registers, as of `index`.
+    Installed {
+        /// The last log index the snapshot covers.
+        index: u64,
+        /// The term of that entry.
+        term: u64,
+        /// The digest of everything applied up to it.
+        digest: u64,
+        /// The registers.
+        kv: Kv,
+    },
 }
 
 /// One write the host makes to stable storage, in order with the others.
@@ -228,6 +276,25 @@ pub struct Persist {
     pub truncate_from: Option<u64>,
     /// Then append these.
     pub append: Vec<Entry>,
+    /// The log now starts after this index: every entry is dropped and the
+    /// next one is `rebase + 1`.
+    pub rebase: Option<u64>,
+    /// A piece of a snapshot a leader sent, to write to disk.
+    pub snapshot: Option<SnapWrite>,
+}
+
+/// One piece of an incoming snapshot file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnapWrite {
+    /// The last log index the snapshot covers.
+    pub index: u64,
+    /// Where in the file the bytes go (0 starts the file afresh).
+    pub offset: u64,
+    /// The bytes.
+    pub data: Vec<u8>,
+    /// Whether this is the last piece: the host then checks the file,
+    /// loads it and answers with [`Input::Installed`].
+    pub done: bool,
 }
 
 /// What the host must do.
@@ -242,6 +309,21 @@ pub enum Action {
     },
     /// Write to stable storage, then answer with [`Input::Synced`].
     Persist(Persist),
+    /// Read the next piece of the durable snapshot covering `index`
+    /// starting at `offset`, and send it to `to` as a [`Msg::SnapChunk`]
+    /// in `term` with the given `snap_term`.
+    ReadSnapshot {
+        /// The follower.
+        to: NodeId,
+        /// The leader's term.
+        term: u64,
+        /// The snapshot's last log index.
+        index: u64,
+        /// The term of that entry.
+        snap_term: u64,
+        /// Where to read.
+        offset: u64,
+    },
     /// Answer a client request.
     Respond {
         /// The request's id.

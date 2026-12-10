@@ -12,6 +12,8 @@ pub(super) const HEADER: usize = 8;
 const KIND_HARD: u8 = 1;
 const KIND_ENTRY: u8 = 2;
 const KIND_TRUNCATE: u8 = 3;
+const KIND_START: u8 = 4;
+const KIND_REBASE: u8 = 5;
 
 /// One record of the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +24,13 @@ pub enum Record {
     Entry(Entry),
     /// Every entry at or after this index is gone.
     Truncate(u64),
+    /// A segment's first record after the hard state: the log's last index
+    /// when it began. Entries up to it live in earlier segments, or in the
+    /// snapshot if those were deleted.
+    Start(u64),
+    /// Every entry is gone and the next one is this index plus one: a
+    /// snapshot replaced the log.
+    Rebase(u64),
 }
 
 fn put_str(out: &mut Vec<u8>, bytes: &[u8]) {
@@ -43,6 +52,14 @@ pub fn encode(record: &Record, out: &mut Vec<u8>) {
         Record::Truncate(from) => {
             out.push(KIND_TRUNCATE);
             out.extend_from_slice(&from.to_le_bytes());
+        }
+        Record::Start(at) => {
+            out.push(KIND_START);
+            out.extend_from_slice(&at.to_le_bytes());
+        }
+        Record::Rebase(at) => {
+            out.push(KIND_REBASE);
+            out.extend_from_slice(&at.to_le_bytes());
         }
         Record::Entry(e) => {
             out.push(KIND_ENTRY);
@@ -130,6 +147,8 @@ pub fn decode(body: &[u8]) -> Option<Record> {
             })
         }
         KIND_TRUNCATE => Record::Truncate(c.u64()?),
+        KIND_START => Record::Start(c.u64()?),
+        KIND_REBASE => Record::Rebase(c.u64()?),
         KIND_ENTRY => {
             let term = c.u64()?;
             let index = c.u64()?;

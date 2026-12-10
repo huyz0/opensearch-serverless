@@ -11,8 +11,9 @@ pub mod kv;
 pub mod raft;
 #[cfg(any(test, feature = "sim"))]
 pub mod sim;
+pub mod snapshot;
 pub mod wal;
 
 pub use command::{NodeId, Op, Query, Reply};
 pub use kv::Kv;
-pub use raft::{Action, Bug, Config, Entry, HardState, Input, Msg, Persist, Raft, Role};
+pub use raft::{Action, Bug, Config, Entry, HardState, Input, Msg, Persist, Raft, Role, SnapWrite};
