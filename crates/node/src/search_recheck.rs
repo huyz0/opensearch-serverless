@@ -61,7 +61,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
         {
             return Ok(held);
         }
-        match oss_reader::read_descriptor(&self.store, &self.base, index) {
+        let read = {
+            let _timed = oss_blob::cost::timed(oss_blob::cost::Part::Recheck);
+            oss_reader::read_descriptor(&self.store, &self.base, index)
+        };
+        match read {
             Err(
                 e @ (ReaderError::ReadBlocked(_) | ReaderError::Deleted | ReaderError::Restoring),
             ) => {

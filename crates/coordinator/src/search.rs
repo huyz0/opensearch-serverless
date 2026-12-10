@@ -175,7 +175,10 @@ fn search_scoped<T: Shards>(
 ) -> Result<Vec<u8>, SearchFailure<T::Error>> {
     // ALLOC: bounded by the shards, the page or the request's aggregations.
     let numbers: Vec<usize> = (0..shards).collect();
-    let outcomes = fanout::run(p.concurrency, &numbers, |&shard| t.query(shard));
+    let outcomes = {
+        let _fan_out = oss_blob::cost::fan_out();
+        fanout::run(p.concurrency, &numbers, |&shard| t.query(shard))
+    };
     // ALLOC: one slot a shard.
     let mut queries: Vec<Option<T::Query>> = Vec::with_capacity(shards);
     // ALLOC: one entry a failed shard.

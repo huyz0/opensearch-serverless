@@ -454,7 +454,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         index_map: None,
         remote: facts.map(|f| f.addr),
     };
-    let began = shared.router.observe_start();
+    let began = shared.router.observe_start(&req);
     let handled = panic::catch_unwind(AssertUnwindSafe(|| {
         shared.router.run_hook(&mut req)?;
         if let Some(tap) = shared.router.tap_for(&req) {

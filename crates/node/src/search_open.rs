@@ -111,6 +111,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             }
         }
         let lead = Lead::new(&self.open, &key);
+        // The rest of this function is a cold open, for the request that led it.
+        let _opening = oss_blob::cost::timed(oss_blob::cost::Part::Open);
         let found = self.find_commit(index, shard, ahead);
         // A kept shape is dropped when the index is gone, has fewer shards,
         // or was made again under another uuid.

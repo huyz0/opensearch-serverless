@@ -8,16 +8,76 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use crate::op::{PriceClass, S3Op};
 use crate::usage::ONE_REQUEST;
 
-/// The store requests and body bytes made for one request.
-#[derive(Debug, Default)]
+/// A part of a request whose thread time is added up, whichever threads
+/// spend it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Inside a store call: the wait for the object store, or for the local
+    /// disk store.
+    Store,
+    /// Inside one shard's query, from its open to its answer, rendering
+    /// excluded.
+    Shard,
+    /// Opening a shard that was not held: its commit, its files, its
+    /// prefetch.
+    Open,
+    /// Reading the descriptor again to see whether a held shard may still
+    /// answer.
+    Recheck,
+}
+
+impl Part {
+    /// Every part, in slot order.
+    pub const ALL: [Part; 4] = [Part::Store, Part::Shard, Part::Open, Part::Recheck];
+
+    fn slot(self) -> usize {
+        match self {
+            Part::Store => 0,
+            Part::Shard => 1,
+            Part::Open => 2,
+            Part::Recheck => 3,
+        }
+    }
+}
+
+/// The store requests and body bytes made for one request, and where its
+/// time went.
+#[derive(Debug)]
 pub struct RequestCost {
     requests: [AtomicU64; S3Op::ALL.len()],
     bytes_read: AtomicU64,
     bytes_written: AtomicU64,
+    began: Instant,
+    /// Nanoseconds from `began` to the first fan-out, plus one; 0 until one
+    /// started.
+    first_fan_out: AtomicU64,
+    /// Thread nanoseconds in store calls when the first fan-out started.
+    store_before_fan_out: AtomicU64,
+    /// Nanoseconds the fan-outs took, added up.
+    fan_out_nanos: AtomicU64,
+    part_nanos: [AtomicU64; Part::ALL.len()],
+    part_calls: [AtomicU64; Part::ALL.len()],
+}
+
+impl Default for RequestCost {
+    fn default() -> Self {
+        Self {
+            requests: std::array::from_fn(|_| AtomicU64::new(0)),
+            bytes_read: AtomicU64::new(0),
+            bytes_written: AtomicU64::new(0),
+            began: Instant::now(),
+            first_fan_out: AtomicU64::new(0),
+            store_before_fan_out: AtomicU64::new(0),
+            fan_out_nanos: AtomicU64::new(0),
+            part_nanos: std::array::from_fn(|_| AtomicU64::new(0)),
+            part_calls: std::array::from_fn(|_| AtomicU64::new(0)),
+        }
+    }
 }
 
 impl RequestCost {
@@ -39,6 +99,48 @@ impl RequestCost {
             .saturating_add(ONE_REQUEST / 2)
             .checked_div(ONE_REQUEST)
             .unwrap_or(0)
+    }
+
+    /// Nanoseconds since the request began.
+    pub fn elapsed_nanos(&self) -> u64 {
+        nanos(self.began.elapsed())
+    }
+
+    /// Nanoseconds from the request's start to its first fan-out over
+    /// shards; none if it made no fan-out.
+    pub fn coordinate_nanos(&self) -> Option<u64> {
+        self.first_fan_out.load(Ordering::Relaxed).checked_sub(1)
+    }
+
+    /// Thread nanoseconds in store calls before the first fan-out: the part
+    /// of the coordination spent waiting for the store.
+    pub fn coordinate_store_nanos(&self) -> u64 {
+        self.store_before_fan_out.load(Ordering::Relaxed)
+    }
+
+    /// Nanoseconds the request's fan-outs took, added up: the wait for the
+    /// slowest shard of each.
+    pub fn fan_out_nanos(&self) -> u64 {
+        self.fan_out_nanos.load(Ordering::Relaxed)
+    }
+
+    /// Thread nanoseconds spent in `part`, over every thread that worked
+    /// for the request.
+    pub fn part_nanos(&self, part: Part) -> u64 {
+        self.part_nanos[part.slot()].load(Ordering::Relaxed)
+    }
+
+    /// How many times `part` was entered.
+    pub fn part_calls(&self, part: Part) -> u64 {
+        self.part_calls[part.slot()].load(Ordering::Relaxed)
+    }
+
+    /// Whether the request read from the store: a read that reached it
+    /// rather than a cache.
+    pub fn read_store(&self) -> bool {
+        [S3Op::Get, S3Op::GetRange, S3Op::Head]
+            .iter()
+            .any(|op| self.milli_requests(*op) > 0)
     }
 
     /// Body bytes read.
@@ -174,6 +276,61 @@ fn for_each(n: u64, add: impl Fn(&RequestCost, u64)) {
     });
 }
 
+fn nanos(d: std::time::Duration) -> u64 {
+    u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// Adds the time since its creation to a part of the request on drop.
+#[must_use = "the time is added when the timer drops"]
+pub struct Timer(Option<(Arc<RequestCost>, Part, Instant)>);
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        if let Some((cost, part, began)) = self.0.take() {
+            cost.part_nanos[part.slot()].fetch_add(nanos(began.elapsed()), Ordering::Relaxed);
+            cost.part_calls[part.slot()].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Times `part` on this thread until the timer drops; nothing when the
+/// thread works for no single request.
+pub fn timed(part: Part) -> Timer {
+    Timer(capture().map(|cost| (cost, part, Instant::now())))
+}
+
+/// Marks a fan-out over shards until the guard drops: the time before the
+/// first one is the request's coordination, the time inside each the wait
+/// for its slowest shard.
+#[must_use = "the fan-out ends when the guard drops"]
+pub struct FanOut(Option<(Arc<RequestCost>, Instant)>);
+
+impl Drop for FanOut {
+    fn drop(&mut self) {
+        if let Some((cost, began)) = self.0.take() {
+            cost.fan_out_nanos
+                .fetch_add(nanos(began.elapsed()), Ordering::Relaxed);
+        }
+    }
+}
+
+/// Starts a fan-out on this thread's request, if it has one.
+pub fn fan_out() -> FanOut {
+    FanOut(capture().map(|cost| {
+        let at = cost.elapsed_nanos().saturating_add(1);
+        // Only the first fan-out sets the coordination time.
+        if cost
+            .first_fan_out
+            .compare_exchange(0, at, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
+            cost.store_before_fan_out
+                .store(cost.part_nanos(Part::Store), Ordering::Relaxed);
+        }
+        (cost, Instant::now())
+    }))
+}
+
 /// Adds one request of `op` to this thread's scope.
 pub(crate) fn add_request(op: S3Op) {
     for_each(ONE_REQUEST, |c, n| {
@@ -198,6 +355,46 @@ pub(crate) fn add_bytes_written(n: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_reports_where_its_time_went() {
+        let cost = RequestCost::new();
+        let _g = enter(Some(Arc::clone(&cost)));
+        assert_eq!(cost.coordinate_nanos(), None);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        drop(timed(Part::Store));
+        {
+            let _fan = fan_out();
+            let request = capture();
+            std::thread::spawn(move || {
+                let _there = enter(request);
+                let _t = timed(Part::Shard);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            })
+            .join()
+            .unwrap();
+        }
+        // The second fan-out does not move the coordination time.
+        let first = cost.coordinate_nanos().unwrap();
+        drop(fan_out());
+        assert_eq!(cost.coordinate_nanos(), Some(first));
+        assert!(first >= 3_000_000, "{first}");
+        assert!(cost.fan_out_nanos() >= 2_000_000);
+        assert!(cost.part_nanos(Part::Shard) >= 2_000_000);
+        assert_eq!(cost.part_calls(Part::Shard), 1);
+        assert_eq!(cost.part_calls(Part::Open), 0);
+        assert!(cost.coordinate_store_nanos() < 1_000_000);
+        assert!(!cost.read_store());
+        add_request(S3Op::GetRange);
+        assert!(cost.read_store());
+    }
+
+    #[test]
+    fn a_thread_with_no_request_times_nothing() {
+        assert!(capture().is_none());
+        drop(timed(Part::Store));
+        drop(fan_out());
+    }
 
     // docs/specs/request-cost-scope AC-6
     #[test]

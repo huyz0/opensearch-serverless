@@ -107,6 +107,7 @@ impl<S: BlobStore + 'static> Shards for Local<'_, S> {
     }
 
     fn query(&self, shard: usize) -> Result<ShardQuery<S>, ShardError> {
+        let _shard = oss_blob::cost::timed(oss_blob::cost::Part::Shard);
         if self.stop.is_some_and(|stop| stop()) {
             return Err(ShardError(cancelled()));
         }

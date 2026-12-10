@@ -28,6 +28,9 @@ Cluster status is not here (a gauge would need the cluster's heads read on every
 - AC-5: a node with no ledger does not register the route; the route is admin-only under the security rules.
 - AC-6: a scrape makes no blob request.
 - AC-7: the process, host and uptime families are present, finite, and the uptime is the clock minus the start; on Linux the resident memory and open descriptors are above zero.
+- AC-8: a search or get is told apart by where its data came from: `memory` (no store read), `store` (a held shard read the store) or `cold_open` (the request opened a shard), in `oss_request_source_total`.
+- AC-9: a search that fanned out over shards adds its coordination (before the fan-out), shard wait (the fan-out) and reduce (after) to `oss_request_phase_seconds` for its source, and the part of the coordination spent in store calls to `oss_request_coordinate_store_seconds_total`; one that did not fan out adds none.
+- AC-10: the thread time spent in store calls, in a shard, in opening one and in rechecking one, and the store reads and bytes, are added per kind and source, from the request's own tally; a request that asked for the cost header reads the same tally.
 
 ## Test plan
 
@@ -35,11 +38,14 @@ Cluster status is not here (a gauge would need the cluster's heads read on every
 - AC-4: the same file with and without the gate.
 - AC-5: the authz table test (every registered route has a row) and a boot test.
 - AC-6: the ledger's total before and after a scrape.
+- AC-8, AC-9: `a_cold_then_a_warm_search_are_told_apart` (`crates/node/tests/search_time_split.rs`, a booted node on the emulator) and the renderer's unit tests in `crates/node/src/request_breakdown.rs`.
+- AC-10: the tally's unit tests in `crates/blob/src/cost.rs` and `a_get_that_never_fanned_out_has_no_phases_but_has_its_parts`.
+- Evidence, not a gate: `search_time_split.rs`'s ignored measurements.
 - AC-7: `the_process_and_host_gauges_come_from_this_node` and a unit test of the renderer in `crates/node/src/process_metrics.rs`.
 
 ## S3 request budget
 
-Unchanged: a scrape reads memory only. No timer, no background job.
+Unchanged: a scrape reads memory only. No timer, no background job. A search or get adds no store request: it keeps one small counter set for its life, two clock readings around each store call and each shard query, and a few relaxed adds when it ends.
 
 ## Switch
 

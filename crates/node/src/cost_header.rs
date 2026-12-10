@@ -26,7 +26,9 @@ impl NodeCostScope {
 
 impl CostScope for NodeCostScope {
     fn begin(&self) -> Arc<dyn CostSession> {
-        let counters = RequestCost::new();
+        // The request's own tally if it has one, so a header and the node's
+        // breakdown read the same counts.
+        let counters = cost::capture().unwrap_or_default();
         let guard = cost::enter(Some(Arc::clone(&counters)));
         // ALLOC: one session a request that asked, freed with its response.
         Arc::new(Session {
