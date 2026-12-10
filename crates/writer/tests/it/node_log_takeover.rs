@@ -298,3 +298,27 @@ fn a_lease_that_keeps_deleting_past_the_fence_fails_the_takeover() {
         "nothing cached: the next call tries again"
     );
 }
+
+/// An epoch the lease names only when it is read again was opened after the
+/// first read, and nothing fenced it: the takeover fails instead of going on
+/// without it, and caches nothing.
+#[test]
+fn an_epoch_the_reread_lease_names_that_was_not_fenced_fails_the_takeover() {
+    let r = rig(window(0));
+    commit(&r, 1, "a", 0).expect("lands");
+    let lease = r.committer.positions();
+    let mut grown = lease.clone();
+    grown.push(NodeLogEpoch {
+        epoch: 99,
+        trim: 0,
+        landed: 0,
+    });
+    let reread: Box<dyn LeaseReader> =
+        Box::new(move || -> Result<Vec<NodeLogEpoch>, Refusal> { Ok(grown.clone()) });
+    let takeover = NodeLogTakeover::rereading(r.log.clone(), lease, "node-2", 2, reread);
+    assert!(matches!(takeover.ends(), Err(TakeoverError::StillMoving)));
+    assert!(
+        matches!(takeover.ends(), Err(TakeoverError::StillMoving)),
+        "nothing cached"
+    );
+}
