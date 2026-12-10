@@ -372,6 +372,47 @@ pub(crate) fn nothing_held() -> Arc<Evacuation> {
     run.drain
 }
 
+/// A drain sleeping on its thread over one held shard whose index cannot
+/// be read: it walks and waits until stopped. Returns a count of its
+/// looks too.
+pub(crate) fn waiting_on_the_thread() -> (Arc<Evacuation>, Box<dyn Fn() -> usize>) {
+    let held = FakeHeld::with(&[("u1/0", Some("logs"))]);
+    let commits = FakeCommits::with(&[("u1", vec![Look::Wait(Waiting::Error)])]);
+    let config = GateConfig {
+        mode: Mode::Enforce,
+        rule: CopyRule::new(2, 2).expect("rule"),
+        deadline: Duration::from_secs(10),
+        rate: 0,
+        spare: 0,
+    };
+    let gates = CopyGates::with_clock(
+        "d",
+        "",
+        Arc::new(Fixed(fleet())) as Arc<dyn Leases>,
+        Link::confirming() as Arc<dyn ConfirmLink>,
+        config,
+        Box::new(|| NOW),
+    );
+    let drain = Evacuation::new(
+        Seams {
+            held: held as Arc<dyn Held>,
+            quiet: FakeQuiet::quiet(),
+            commits: Arc::clone(&commits) as Arc<dyn Commits>,
+            record: Arc::<FakeRecord>::default() as Arc<dyn Record>,
+            gates,
+        },
+        DrainConfig {
+            shards: 8,
+            budget: Duration::from_secs(10),
+            regional: true,
+        },
+    );
+    (
+        drain,
+        Box::new(move || commits.reads.load(Ordering::SeqCst)),
+    )
+}
+
 mod asks;
 mod pause;
 mod start;

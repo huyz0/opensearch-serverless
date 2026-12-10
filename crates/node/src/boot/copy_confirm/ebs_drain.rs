@@ -36,6 +36,8 @@ enum Stage {
     NotOwner,
     /// Built.
     Ready(Arc<Evacuation>),
+    /// The node stopped: no evacuation starts any more.
+    Stopped,
 }
 
 /// The node's drain: the evacuation once built, and whether a drain was
@@ -54,9 +56,13 @@ impl NodeDrain {
     }
 
     /// Installs `evacuation`, starting it when a drain was asked already.
+    /// After the node stopped, nothing starts.
     pub(in crate::boot) fn install(&self, evacuation: Arc<Evacuation>) {
         let asked = {
             let mut stage = self.lock();
+            if matches!(stage.0, Stage::Stopped) {
+                return;
+            }
             stage.0 = Stage::Ready(Arc::clone(&evacuation));
             stage.1
         };
@@ -68,7 +74,10 @@ impl NodeDrain {
     /// Notes that this process never evacuates: another owns the record,
     /// and it confirms nothing, so nothing counts a copy of its.
     pub(in crate::boot) fn not_owner(&self) {
-        self.lock().0 = Stage::NotOwner;
+        let mut stage = self.lock();
+        if !matches!(stage.0, Stage::Stopped) {
+            stage.0 = Stage::NotOwner;
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, (Stage, bool)> {
@@ -81,7 +90,7 @@ impl NodeDrain {
         let stage = self.lock();
         let built = match &stage.0 {
             Stage::Starting => None,
-            Stage::NotOwner => Some(None),
+            Stage::NotOwner | Stage::Stopped => Some(None),
             Stage::Ready(evacuation) => Some(Some(Arc::clone(evacuation))),
         };
         (built, stage.1)
@@ -103,7 +112,7 @@ impl Evacuate for NodeDrain {
             stage.1 = true;
             match &stage.0 {
                 Stage::Ready(evacuation) => Some(Arc::clone(evacuation)),
-                Stage::Starting | Stage::NotOwner => None,
+                Stage::Starting | Stage::NotOwner | Stage::Stopped => None,
             }
         };
         if let Some(evacuation) = evacuation {
@@ -111,7 +120,17 @@ impl Evacuate for NodeDrain {
         }
     }
 
+    fn stop(&self) {
+        let was = std::mem::replace(&mut self.lock().0, Stage::Stopped);
+        if let Stage::Ready(evacuation) = was {
+            evacuation.stop();
+        }
+    }
+
     fn status(&self, settled: bool) -> String {
+        if matches!(self.lock().0, Stage::Stopped) {
+            return r#"{"drained":false,"evacuates":true,"phase":"stopped"}"#.to_owned();
+        }
         match self.ready() {
             (Some(Some(evacuation)), asked) => {
                 if asked {
@@ -343,5 +362,60 @@ mod tests {
         drain.install(crate::ebs_drain::tests::nothing_held());
         std::thread::sleep(Duration::from_millis(50));
         assert!(drain.status(true).contains(r#""phase":"idle""#));
+    }
+    // docs/specs/ebs-open-items AC-3
+    #[test]
+    fn a_stopped_node_stops_its_running_drain_and_starts_none_later() {
+        use crate::ebs_drain::Phase;
+        use crate::ebs_drain::tests::waiting_on_the_thread;
+
+        // Running, waiting between walks on the condvar: stopping wakes it
+        // and it asks nothing more.
+        let drain = NodeDrain::new();
+        drain.start();
+        let (evacuation, looks) = waiting_on_the_thread();
+        drain.install(Arc::clone(&evacuation));
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while looks() == 0 {
+            assert!(std::time::Instant::now() < end, "never looked");
+            std::thread::yield_now();
+        }
+        drain.stop();
+        let end = std::time::Instant::now() + Duration::from_millis(500);
+        while evacuation.status().phase != Phase::Stopped {
+            assert!(
+                std::time::Instant::now() < end,
+                "not woken: {:?}",
+                evacuation.status()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let seen = looks();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(looks(), seen, "no look after the stop");
+        assert!(drain.status(true).contains(r#""phase":"stopped""#));
+
+        // Installed after the node stopped (the record reconciled late):
+        // never started, even when a drain was asked.
+        let drain = NodeDrain::new();
+        drain.start();
+        drain.stop();
+        let late = crate::ebs_drain::tests::nothing_held();
+        drain.install(Arc::clone(&late));
+        drain.not_owner();
+        assert!(
+            late.start().expect("a thread"),
+            "the install did not start it"
+        );
+        late.stop();
+        assert!(drain.status(true).contains(r#""phase":"stopped""#));
+        // Stopped between an install and its start (a stop racing a drain
+        // request): no thread is spawned.
+        let raced = crate::ebs_drain::tests::nothing_held();
+        raced.stop();
+        assert!(
+            !raced.start().expect("no thread"),
+            "a stopped drain never spawns"
+        );
     }
 }

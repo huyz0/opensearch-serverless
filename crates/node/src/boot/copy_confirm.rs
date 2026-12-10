@@ -26,6 +26,7 @@ use crate::local_copy::ConfirmLane;
 
 mod ebs_drain;
 mod ebs_repair;
+mod gc_tick;
 mod peer_reads;
 mod quorum_log;
 mod quorum_writer;
@@ -241,16 +242,8 @@ pub(super) fn wire(
     )?;
     // The per-node GC, filled once the holder's record is reconciled.
     let gc: Arc<OnceLock<Arc<crate::node_gc::Watch>>> = Arc::default();
-    let (watching, settings) = (Arc::clone(&gc), Arc::clone(&live));
-    let collecting = super::renew::Renewal::spawn_named("ebs-gc", GC_TICK, move || {
-        if let Some(watch) = watching.get() {
-            watch.tick(
-                crate::node_gc::interval(&*settings.current()),
-                std::time::Instant::now(),
-            );
-        }
-    })
-    .map_err(|e| BootError::Cluster(format!("the ebs gc thread: {e}")))?;
+    let collecting = gc_tick::start(&gc, &live, readiness)
+        .map_err(|e| BootError::Cluster(format!("the ebs gc thread: {e}")))?;
     // The checksum scrub of what the holder pins, off at rate 0.
     let scrubbing = match (assembled.search.local_copies(), &config.local_copy) {
         (Some(copies), Some(local)) => Some(scrub::start(
@@ -370,9 +363,6 @@ fn holder(
         .map_err(|e| BootError::Cluster(format!("the holdings reconcile thread: {e}")))?;
     Ok(())
 }
-
-/// How often the GC thread asks whether a pass is due.
-const GC_TICK: Duration = Duration::from_secs(10);
 
 /// How long the reconcile waits before trying again, at first and at most.
 const RETRY_FIRST: Duration = Duration::from_secs(1);

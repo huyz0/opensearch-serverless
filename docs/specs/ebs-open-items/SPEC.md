@@ -49,3 +49,8 @@ Two independent reviews read the code; both chose (a) for every item, with the c
 - AC-4: `GET _nodes/stats` on a holder that answered confirmations shows `holder` and `local`, and a test checks them against the confirmations (each outcome, expired included), runs and bytes it sent. No module goes past 500 lines.
 - AC-5: no request added: existing request budgets unchanged, and the absent-register look reads what it read before.
 - AC-6: ebs-drain's "Not in 3b" sentence on the pause is rewritten to say what closes it.
+
+## As built
+
+- OI-i: the absent-register look (`ebs_drain/wiring.rs`) and `keep_up`'s skip of its empty list, with no second look when nothing was asked (the code review's catch: one look, as before).
+- OI-ii: `Evacuate::stop` (default nothing); `NodeDrain` gains a `Stopped` stage that `install`, `not_owner` and `start` respect; the node's `ebs-gc` renewal stops the drain when it is dropped with the node (`Renewal::spawn_closing`), so no field is added to `Node` (moved to `boot/copy_confirm/gc_tick.rs`; a panicking GC pass is caught so the thread whose close stops the drain lives on; the stop can wait behind one GC pass in progress, joined before the drop returns). `Evacuation::start` spawns nothing once stopped, so a stop racing a drain request leaves no thread.

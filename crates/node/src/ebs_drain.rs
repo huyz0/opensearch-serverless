@@ -187,13 +187,14 @@ impl Evacuation {
     }
 
     /// Runs the drain on a thread of its own, once: whether this call
-    /// started it (false when an earlier one did).
+    /// started it (false when an earlier one did, or it was stopped).
     ///
     /// # Errors
     ///
     /// The thread cannot start; a later call tries again.
     pub fn start(self: &Arc<Self>) -> std::io::Result<bool> {
-        if self.started.swap(true, Ordering::AcqRel) {
+        // A drain stopped first never spawns its thread.
+        if self.stopped.load(Ordering::Acquire) || self.started.swap(true, Ordering::AcqRel) {
             return Ok(false);
         }
         let drain = Arc::clone(self);

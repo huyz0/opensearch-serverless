@@ -99,6 +99,21 @@ fn until(secs: u64, mut what: impl FnMut() -> bool) -> bool {
     }
 }
 
+/// This process's threads named `ebs-drain`.
+fn drain_threads() -> usize {
+    std::fs::read_dir("/proc/self/task")
+        .map(|tasks| {
+            tasks
+                .flatten()
+                .filter(|t| {
+                    std::fs::read_to_string(t.path().join("comm"))
+                        .is_ok_and(|name| name.trim() == "ebs-drain")
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 // docs/specs/ebs-drain AC-12
 #[test]
 fn a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained() {
@@ -168,7 +183,16 @@ fn a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained() 
 
     // The holder restarts on its disk: it holds the shard and has confirmed
     // nothing in this process, so its barrier passes at once.
+    // docs/specs/ebs-open-items AC-3: dropping the node stops its drain,
+    // which was waiting out the barrier on its thread.
+    // Threads are counted through /proc, so on Linux only.
+    let linux = cfg!(target_os = "linux");
+    assert!(!linux || drain_threads() == 1, "the waiting drain runs");
     drop(nodes.remove(holder));
+    assert!(
+        !linux || until(5, || drain_threads() == 0),
+        "the drain stopped with its node"
+    );
     let again = node(id, &root, &copies[holder]);
     let status = || support::request(again.addr(), "GET", "/_serverless/drain", None).text();
     assert!(status().contains(r#""drained":false"#), "{}", status());

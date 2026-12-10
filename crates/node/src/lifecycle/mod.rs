@@ -35,6 +35,9 @@ pub trait Evacuate: Send + Sync {
     /// is held any more and `settled` (the drain's settle has passed since
     /// draining started, so the lease no longer says `search`).
     fn status(&self, settled: bool) -> String;
+    /// Stops the evacuation at its next step, and keeps it from starting
+    /// later; the node calls it when it stops.
+    fn stop(&self) {}
 }
 
 /// A node's readiness, shared by its endpoints and its lease writer.
