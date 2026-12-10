@@ -1,0 +1,1 @@
+source=compat-sql | stats count() as c by city | where c > 2 and city = 'z' or c < 2

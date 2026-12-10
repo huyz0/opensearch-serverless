@@ -241,3 +241,6 @@ ppl-stats-where-or|ppl|source=compat-sql | stats count() as c by city | where c 
 ppl-stats-where-or-agg|ppl|source=compat-sql | stats count() as c, avg(age) as a by city | where c > 1 or a > 30
 ppl-stats-where-or-none|ppl|source=compat-sql | stats count() as c by city | where c > 5 or city = 'nope'
 ppl-stats-where-or-mixed|ppl|source=compat-sql | stats count() as c by city | where c > 1 or city = 'y' and c < 5
+ppl-stats-where-or-and2|ppl|source=compat-sql | stats count() as c by city | where c > 2 and city = 'z' or c < 2
+ppl-stats-where-and-or|ppl|source=compat-sql | stats count() as c by city | where c > 1 and c < 3 or city = 'z'
+ppl-stats-where-or-and3|ppl|source=compat-sql | stats count() as c, avg(age) as a by city | where c > 2 or a > 40 and city = 'z' or city = 'y'
