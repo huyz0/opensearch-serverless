@@ -37,11 +37,23 @@ pub const RETRY_BACKOFF_MILLIS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.reindex.max_slices`: the most walks one reindex runs at once.
+pub const MAX_SLICES: IntSetting = IntSetting::new(
+    "serverless.reindex.max_slices",
+    8,
+    1,
+    32,
+    Scope::Node,
+    "The most source shards one reindex copies at once (its `slices`, which `auto` sets to this or the shard count, whichever is smaller); a request above it is refused. Each slice holds up to one page and one bulk of source in memory. Read when a reindex starts.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     BULK_DOCS.setting(),
     MAX_RETRIES.setting(),
     RETRY_BACKOFF_MILLIS.setting(),
+    MAX_SLICES.setting(),
 ];
 
 /// What a reindex reads when it starts.
@@ -53,6 +65,8 @@ pub struct ReindexSettings {
     pub max_retries: u32,
     /// The first wait, milliseconds.
     pub backoff_millis: u64,
+    /// The most slices a reindex may run, at least 1.
+    pub max_slices: usize,
 }
 
 impl Default for ReindexSettings {
@@ -61,6 +75,7 @@ impl Default for ReindexSettings {
             bulk_docs: 500,
             max_retries: 11,
             backoff_millis: 500,
+            max_slices: 8,
         }
     }
 }
@@ -76,6 +91,7 @@ pub fn following<S: oss_blob::BlobStore + 'static>(
         bulk_docs: usize::try_from(search.node_int(&BULK_DOCS)).unwrap_or(1),
         max_retries: u32::try_from(search.node_int(&MAX_RETRIES)).unwrap_or(0),
         backoff_millis: u64::try_from(search.node_int(&RETRY_BACKOFF_MILLIS)).unwrap_or(500),
+        max_slices: usize::try_from(search.node_int(&MAX_SLICES)).unwrap_or(1),
     })
 }
 

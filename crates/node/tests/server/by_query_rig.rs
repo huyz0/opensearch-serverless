@@ -43,20 +43,16 @@ impl ShardAdmission for Admit {
 
 /// Two indexes, `docs` and `dest`, of one shard each held here; any other
 /// name is unknown.
-struct Local;
+struct Local(u32);
 
-fn info() -> IndexInfo {
-    info_of("docs")
-}
-
-fn info_of(name: &str) -> IndexInfo {
+fn info_shards(name: &str, shards: u32) -> IndexInfo {
     IndexInfo {
         name: name.into(),
         uuid: format!("{name}-uuid"),
-        shards: 1,
+        shards,
         layout: None,
         partition_size: 1,
-        routing_shards: 1,
+        routing_shards: shards,
         routing_required: false,
         write_block: Default::default(),
         split_max_bytes: None,
@@ -67,7 +63,7 @@ fn info_of(name: &str) -> IndexInfo {
 
 impl Routes for Local {
     fn index(&self, name: &str) -> Option<IndexInfo> {
-        (name == "docs" || name == "dest").then(|| info_of(name))
+        (name == "docs" || name == "dest").then(|| info_shards(name, self.0))
     }
 
     fn owner(&self, _: &IndexInfo, _: u32) -> Owner {
@@ -83,6 +79,15 @@ impl Routes for Local {
 #[derive(Default)]
 pub(crate) struct Matches {
     pub(crate) hits: Mutex<Vec<Hit>>,
+    /// When set, a shard's search sees only its own hits; the `hits` otherwise.
+    pub(crate) by_shard: Mutex<Option<std::collections::HashMap<u32, Vec<Hit>>>>,
+    /// The shards searched, in the order first asked; and the most walks in
+    /// a search at once.
+    pub(crate) searched: Mutex<Vec<u32>>,
+    /// Each page search takes this long, counting how many run at once.
+    pub(crate) page_delay: Mutex<Duration>,
+    active: std::sync::atomic::AtomicUsize,
+    pub(crate) most_active: std::sync::atomic::AtomicUsize,
     pub(crate) queries: Mutex<Vec<String>>,
     gate: Mutex<MatchGate>,
     opened: Condvar,
@@ -119,8 +124,17 @@ impl Matches {
     }
 }
 
+impl Matches {
+    fn hits_of(&self, shard: u32) -> Vec<Hit> {
+        match self.by_shard.lock().unwrap().as_ref() {
+            Some(map) => map.get(&shard).cloned().unwrap_or_default(),
+            None => self.hits.lock().unwrap().clone(),
+        }
+    }
+}
+
 impl ShardMatches for Matches {
-    fn newest(&self, _: &str, _: u32, query: &str) -> Result<Option<i64>, RestError> {
+    fn newest(&self, _: &str, shard: u32, query: &str) -> Result<Option<i64>, RestError> {
         let mut closed = self.gate.lock().unwrap();
         closed.entered = true;
         self.opened.notify_all();
@@ -129,22 +143,27 @@ impl ShardMatches for Matches {
         }
         drop(closed);
         self.queries.lock().unwrap().push(query.to_owned());
-        Ok(self.hits.lock().unwrap().iter().map(|h| h.seq_no).max())
+        self.searched.lock().unwrap().push(shard);
+        Ok(self.hits_of(shard).iter().map(|h| h.seq_no).max())
     }
 
     fn page(
         &self,
         _: &str,
-        _: u32,
+        shard: u32,
         _: &str,
         up_to: i64,
         after: Option<i64>,
         size: usize,
     ) -> Result<Vec<Hit>, RestError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let delay = *self.page_delay.lock().unwrap();
+        let now = self.active.fetch_add(1, SeqCst) + 1;
+        self.most_active.fetch_max(now, SeqCst);
+        std::thread::sleep(delay);
+        self.active.fetch_sub(1, SeqCst);
         let mut hits: Vec<Hit> = self
-            .hits
-            .lock()
-            .unwrap()
+            .hits_of(shard)
             .iter()
             .filter(|h| h.seq_no <= up_to && after.is_none_or(|a| h.seq_no > a))
             .cloned()
@@ -199,6 +218,32 @@ fn build_with(
     settings: Option<oss_node::by_query::ReindexSettings>,
     limiter: Option<oss_writer::admission::WriteLimiter>,
 ) -> Rig {
+    build_sharded(node, scripts, (settings, limiter), 1)
+}
+
+/// A rig whose two indexes hold `shards` shards each.
+pub(crate) fn rig_sliced(settings: oss_node::by_query::ReindexSettings, shards: u32) -> Rig {
+    build_sharded("node-1", None, (Some(settings), None), shards)
+}
+
+/// The shard of the rig's `docs` index that holds `id`.
+pub(crate) fn shard_of(id: &str, shards: u32) -> u32 {
+    info_shards("docs", shards)
+        .routing()
+        .expect("routing")
+        .shard_for(id, None)
+        .expect("a shard")
+}
+
+fn build_sharded(
+    node: &str,
+    scripts: Option<Arc<dyn oss_reader::stored_scripts::StoredScripts>>,
+    (settings, limiter): (
+        Option<oss_node::by_query::ReindexSettings>,
+        Option<oss_writer::admission::WriteLimiter>,
+    ),
+    shards: u32,
+) -> Rig {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let log =
         NodeLogStore::new(Arc::clone(&store) as Arc<dyn BlobStore>, "", "node-1").expect("names");
@@ -212,24 +257,21 @@ fn build_with(
             ..CommitterConfig::default()
         },
     ));
-    let role = Arc::new(WriterRole::new(committer, Arc::new(Local)));
+    let role = Arc::new(WriterRole::new(committer, Arc::new(Local(shards))));
     if let Some(limiter) = limiter {
         assert!(role.set_write_limiter(limiter));
     }
-    role.open_shard(
-        &info(),
-        0,
-        3,
-        Mapping::parse(br#"{"properties":{"n":{"type":"integer"}}}"#).expect("mapping"),
-    )
-    .expect("opens");
-    role.open_shard(
-        &info_of("dest"),
-        0,
-        3,
-        Mapping::parse(br#"{"properties":{"n":{"type":"integer"}}}"#).expect("mapping"),
-    )
-    .expect("opens");
+    for name in ["docs", "dest"] {
+        for shard in 0..shards {
+            role.open_shard(
+                &info_shards(name, shards),
+                shard,
+                3,
+                Mapping::parse(br#"{"properties":{"n":{"type":"integer"}}}"#).expect("mapping"),
+            )
+            .expect("opens");
+        }
+    }
     let budget = MemoryBudget::new(&support::budget_config());
     let matches = Arc::new(Matches::default());
     let docs = Arc::new(DocService::new(Arc::clone(&role), [0; 6]));

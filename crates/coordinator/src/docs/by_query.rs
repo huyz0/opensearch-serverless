@@ -51,6 +51,36 @@ pub struct Walk {
     pub batches: u32,
 }
 
+impl Walk {
+    /// A walk that has seen nothing.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            visited: 0,
+            changed: 0,
+            noops: 0,
+            conflicts: 0,
+            aborted_on: None,
+            conflict: None,
+            batches: 0,
+        }
+    }
+
+    /// Adds the counts of `other` (a walk of other shards run beside this
+    /// one); the conflict this walk aborted on stays, else `other`'s is taken.
+    pub fn absorb(&mut self, other: &Walk) {
+        self.visited = self.visited.saturating_add(other.visited);
+        self.changed = self.changed.saturating_add(other.changed);
+        self.noops = self.noops.saturating_add(other.noops);
+        self.conflicts = self.conflicts.saturating_add(other.conflicts);
+        self.batches = self.batches.saturating_add(other.batches);
+        if self.aborted_on.is_none() {
+            self.aborted_on.clone_from(&other.aborted_on);
+            self.conflict.clone_from(&other.conflict);
+        }
+    }
+}
+
 /// What a walk's observer is told: the counts so far and how the changed
 /// documents split into `(updated, created, deleted)`.
 pub type Observer<'a> = dyn FnMut(&Walk, (u64, u64, u64)) + 'a;
