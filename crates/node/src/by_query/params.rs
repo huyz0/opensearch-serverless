@@ -41,6 +41,8 @@ pub(super) struct Params {
     pub background: bool,
     /// `routing` of a delete or update by query: the shards its search visits.
     pub routing: Option<String>,
+    /// A reindex's `slices`: how many walks run at once; 0 is `auto`.
+    pub slices: usize,
 }
 
 /// Which request is read.
@@ -109,9 +111,20 @@ impl Params {
         let background = req
             .param("wait_for_completion")
             .is_some_and(|v| v == "false");
-        if req.param("slices").is_some_and(|v| v != "1") {
-            return Err(unsupported("slices other than 1"));
-        }
+        let slices = match req.param("slices").as_deref() {
+            None | Some("1") => 1,
+            Some("auto") if mode == Mode::Reindex => 0,
+            Some(n) if mode == Mode::Reindex => match n.parse::<usize>() {
+                Ok(n) if n >= 1 => n,
+                // ALLOC: error path; one message.
+                _ => {
+                    return Err(bad(format!(
+                        "[slices] must be at least 1 or \"auto\", found [{n}]"
+                    )));
+                }
+            },
+            Some(_) => return Err(unsupported("slices other than 1")),
+        };
         if req.param("requests_per_second").is_some_and(|v| v != "-1") {
             return Err(unsupported("throttling"));
         }
@@ -146,11 +159,13 @@ impl Params {
         };
         let refresh = refresh(req.param("refresh").as_deref())?;
         if mode == Mode::Reindex {
-            return Self::reindex(
+            let mut params = Self::reindex(
                 &value,
                 (abort_on_conflict, max_docs, refresh, background),
                 scripts,
-            );
+            )?;
+            params.slices = slices;
+            return Ok(params);
         }
         let query = match value.get("query") {
             _ if uri_query.is_some() => uri_query.unwrap_or_default(),
@@ -172,6 +187,7 @@ impl Params {
             reindex: None,
             background,
             routing: req.param("routing").map(std::borrow::Cow::into_owned), // ALLOC: one small string.
+            slices: 1,
         })
     }
 
@@ -240,6 +256,7 @@ impl Params {
             }),
             background,
             routing: None,
+            slices: 1,
         })
     }
 }

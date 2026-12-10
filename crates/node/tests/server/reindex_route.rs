@@ -220,7 +220,12 @@ fn a_reindex_this_node_cannot_serve_is_refused() {
             "index",
         ),
         ("/_reindex", "[]".into(), 400, "object"),
-        ("/_reindex?slices=2", reindex_body(""), 400, "not supported"),
+        (
+            "/_reindex?slices=0",
+            reindex_body(""),
+            400,
+            "[slices] must be at least 1",
+        ),
     ];
     for (target, body, status, word) in cases {
         let reply = call(&r, "POST", target, Some(&body));
@@ -324,6 +329,7 @@ fn items_the_node_refuses_with_a_429_are_retried_and_counted() {
         bulk_docs: 50,
         max_retries: 11,
         backoff_millis: 20,
+        max_slices: 8,
     };
     let after = Some(std::time::Duration::from_millis(300));
     let (r, reply, _) = copy_all(20, settings, Some((limiter, after)));
@@ -345,6 +351,7 @@ fn with_no_retries_a_refusal_fails_the_reindex_with_its_429() {
         bulk_docs: 50,
         max_retries: 0,
         backoff_millis: 20,
+        max_slices: 8,
     };
     let (_r, reply, _) = copy_all(5, settings, Some((limiter, None)));
     assert_eq!(reply.status, 429, "{}", reply.text());

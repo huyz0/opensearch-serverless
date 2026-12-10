@@ -412,3 +412,28 @@ fn a_page_answer_that_conflicts_aborts_the_walk_at_that_hit_when_asked_to() {
     assert_eq!(out.aborted_on.as_deref(), Some("c"));
     assert_eq!((out.visited, out.changed, out.conflicts), (3, 2, 1));
 }
+
+#[test]
+fn walks_of_other_shards_add_up_and_keep_the_first_abort() {
+    let mut a = oss_coordinator::docs::by_query::Walk::empty();
+    a.visited = 3;
+    a.changed = 2;
+    a.noops = 1;
+    a.batches = 1;
+    let mut b = oss_coordinator::docs::by_query::Walk::empty();
+    b.visited = 4;
+    b.changed = 1;
+    b.conflicts = 1;
+    b.batches = 2;
+    b.aborted_on = Some("x".into());
+    b.conflict = Some("clash".into());
+    let mut c = b.clone();
+    c.aborted_on = Some("y".into());
+    a.absorb(&b);
+    a.absorb(&c);
+    assert_eq!(
+        (a.visited, a.changed, a.noops, a.conflicts, a.batches),
+        (11, 4, 1, 2, 5)
+    );
+    assert_eq!(a.aborted_on.as_deref(), Some("x"), "the first abort stays");
+}

@@ -13,6 +13,7 @@ mod plan;
 mod reindex;
 pub mod reindex_settings;
 mod response;
+mod sliced;
 mod task_cancel_route;
 mod task_forward;
 mod tasks;

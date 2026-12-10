@@ -152,6 +152,14 @@ impl ByQueryService {
         let dest_info = target_role
             .index(&target.dest)
             .ok_or_else(|| missing(&target.dest))?;
+        let most = (self.reindex_settings)().max_slices;
+        if params.slices > most {
+            return Err(RestError::illegal_argument(format!(
+                // ALLOC: error path; one message.
+                "[slices] {} is above serverless.reindex.max_slices [{most}]",
+                params.slices
+            )));
+        }
         let description = format!(
             "reindex from [{}] to [{}][_doc]",
             target.source, target.dest
@@ -174,25 +182,59 @@ impl ByQueryService {
                     query: &params.query,
                     cancel,
                 };
-                let mut ids = IdGenerator::new(0, me.address);
-                let mut change = ReindexChange::new(
-                    &me.role,
-                    (&source_info, &dest_info),
-                    target.create,
-                    params.script.as_ref(),
-                    &mut ids,
-                    now_millis(),
-                    ((me.reindex_settings)(), cancel),
-                );
-                let outcome: Walk = walk_observed(
-                    &source,
-                    &shards,
-                    (params.max_docs, params.refresh, params.abort_on_conflict),
-                    &mut change,
-                    &mut |counts, split| progress.set(counts, split),
-                )?;
-                let counts = (change.created, change.updated, change.deleted);
-                let retries = change.retries;
+                let settings = (me.reindex_settings)();
+                let wanted = if params.slices == 0 {
+                    settings.max_slices
+                } else {
+                    params.slices
+                };
+                // A `max_docs` bound is one count across the shards, so it
+                // keeps the single walk.
+                let workers = if params.max_docs == u64::MAX {
+                    wanted.min(shards.len()).max(1)
+                } else {
+                    1
+                };
+                let (outcome, counts, retries) = if workers > 1 {
+                    let run = super::sliced::Run {
+                        source: &source,
+                        shards: &shards,
+                        flags: (params.refresh, params.abort_on_conflict),
+                        role: &me.role,
+                        infos: (&source_info, &dest_info),
+                        create: target.create,
+                        script: params.script.as_ref(),
+                        settings,
+                        address: me.address,
+                        cancel,
+                        progress,
+                    };
+                    let done = run.run(workers)?;
+                    (done.walk, done.counts, done.retries)
+                } else {
+                    let mut ids = IdGenerator::new(0, me.address);
+                    let mut change = ReindexChange::new(
+                        &me.role,
+                        (&source_info, &dest_info),
+                        target.create,
+                        params.script.as_ref(),
+                        &mut ids,
+                        now_millis(),
+                        (settings, cancel),
+                    );
+                    let outcome: Walk = walk_observed(
+                        &source,
+                        &shards,
+                        (params.max_docs, params.refresh, params.abort_on_conflict),
+                        &mut change,
+                        &mut |counts, split| progress.set(counts, split),
+                    )?;
+                    (
+                        outcome,
+                        (change.created, change.updated, change.deleted),
+                        change.retries,
+                    )
+                };
                 Ok(response::mark_cancelled(
                     cancel,
                     response::render_reindex(
