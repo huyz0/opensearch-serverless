@@ -53,8 +53,11 @@ pub struct LivenessOracle {
 /// How long, on the lease clock, an `is_revoked` answer serves the takes that follow it. A node
 /// that un-revokes itself meanwhile costs a refused take that retries.
 const REVOKED_MEMO_MILLIS: i64 = 1_000;
-/// The most processes the memo keeps; past it the oldest answers go.
-const REVOKED_MEMO_MAX: usize = 1_024;
+
+/// Whether an answer read at `at` still serves at `now`.
+fn fresh(at: i64, now: i64) -> bool {
+    now.saturating_sub(at) < REVOKED_MEMO_MILLIS
+}
 
 /// Ends a revocation when dropped, so one that panics answers no and never
 /// leaves the others waiting.
@@ -79,7 +82,7 @@ impl LivenessOracle {
             membership,
             // ALLOC: one entry a revocation in flight, at most the takeovers running.
             flights: Mutex::new(HashMap::new()),
-            // ALLOC: one entry a process asked about, at most REVOKED_MEMO_MAX.
+            // ALLOC: one entry a process asked about in the last second.
             revoked: Mutex::new(HashMap::new()),
         }
     }
@@ -110,7 +113,7 @@ impl LivenessOracle {
         let key = format!("{node_id}#{}", ephemeral_id.unwrap_or(""));
         let now = self.membership.clock.now_millis();
         if let Some((at, answer)) = lock(&self.revoked).get(&key).copied()
-            && now.saturating_sub(at) < REVOKED_MEMO_MILLIS
+            && fresh(at, now)
         {
             return answer;
         }
@@ -121,12 +124,9 @@ impl LivenessOracle {
             Ok(None) | Err(_) => false,
         };
         let mut memo = lock(&self.revoked);
-        if memo.len() >= REVOKED_MEMO_MAX {
-            memo.retain(|_, (at, _)| now.saturating_sub(*at) < REVOKED_MEMO_MILLIS);
-            if memo.len() >= REVOKED_MEMO_MAX {
-                memo.clear();
-            }
-        }
+        // What is still served is all that is kept: at most one entry for each
+        // process asked about in the last second.
+        memo.retain(|_, (at, _)| fresh(*at, now));
         memo.insert(key, (now, answer));
         answer
     }

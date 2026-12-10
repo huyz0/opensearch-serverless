@@ -103,3 +103,44 @@ fn many_refused_takes_of_one_owners_shards_read_its_lease_once() {
         "five heads and one lease"
     );
 }
+
+#[test]
+fn a_revoked_answer_is_remembered_for_a_second_and_read_again_at_the_second() {
+    let fleet = Fleet::new();
+    let owner = lease("n1");
+    fleet.node().renew(&owner).unwrap();
+    let oracle = LivenessOracle::new(Arc::new(fleet.node()));
+    assert!(!oracle.is_revoked("n1", Some("en1")));
+    fleet.node().revoke_dead("n1", &owner.ephemeral_id);
+    let gets = fleet.count(S3Op::Get);
+    fleet.clock.advance(999);
+    assert!(
+        !oracle.is_revoked("n1", Some("en1")),
+        "still the first answer"
+    );
+    assert_eq!(fleet.count(S3Op::Get), gets, "no read inside the second");
+    fleet.clock.advance(1);
+    assert!(
+        oracle.is_revoked("n1", Some("en1")),
+        "read again at the second"
+    );
+    assert_eq!(fleet.count(S3Op::Get) - gets, 1);
+}
+
+#[test]
+fn an_absent_lease_is_not_revoked_and_a_later_process_is() {
+    let fleet = Fleet::new();
+    let oracle = LivenessOracle::new(Arc::new(fleet.node()));
+    assert!(!oracle.is_revoked("ghost", Some("e")), "absent");
+    assert!(!oracle.is_revoked("ghost", None), "absent, any process");
+    fleet.node().renew(&lease("n1")).unwrap();
+    assert!(!oracle.is_revoked("n1", None), "live, any process");
+    assert!(
+        !oracle.is_revoked("n1", Some("en1")),
+        "live, the same process"
+    );
+    assert!(
+        oracle.is_revoked("n1", Some("older")),
+        "a later process holds it"
+    );
+}
