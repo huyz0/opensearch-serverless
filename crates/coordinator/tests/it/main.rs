@@ -22,6 +22,7 @@ mod ingest_dissect;
 mod ingest_geo;
 mod ingest_grok;
 mod ingest_gsub;
+mod ingest_kv;
 mod ingest_shape;
 mod ingest_strings;
 mod keyword_terms_reduce;
