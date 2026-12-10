@@ -120,6 +120,40 @@ fn a_read_of_an_unchanged_set_is_one_get_and_nothing_is_listed() {
 
 const UPPER: &str = r#"{"processors":[{"uppercase":{"field":"a"}}]}"#;
 
+// docs/specs/ingest-pipeline AC-1, AC-2
+#[test]
+fn a_stored_pipeline_that_calls_another_is_simulated_with_it() {
+    let r = rig();
+    assert_eq!(
+        call(&r, "PUT", "/_ingest/pipeline/up", Some(UPPER)).status,
+        200
+    );
+    let docs = r#""docs":[{"_source":{"a":"x"}}]"#;
+    let calls = r#"{"processors":[{"pipeline":{"name":"up"}}]}"#;
+    assert_eq!(
+        call(&r, "PUT", "/_ingest/pipeline/calls", Some(calls)).status,
+        200
+    );
+    let nested = call(
+        &r,
+        "POST",
+        "/_ingest/pipeline/calls/_simulate",
+        Some(&format!("{{{docs}}}")),
+    );
+    assert!(text(&nested).contains(r#""a":"X""#), "{}", text(&nested));
+    let inline_calls = call(
+        &r,
+        "POST",
+        "/_ingest/pipeline/_simulate",
+        Some(&format!(r#"{{"pipeline":{calls},{docs}}}"#)),
+    );
+    assert!(
+        text(&inline_calls).contains("non-existent pipeline [up]"),
+        "{}",
+        text(&inline_calls)
+    );
+}
+
 // docs/specs/pipeline-simulate AC-3
 #[test]
 fn a_pipeline_is_simulated_inline_and_by_id_without_storing_anything() {

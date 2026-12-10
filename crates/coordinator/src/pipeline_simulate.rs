@@ -112,13 +112,30 @@ pub fn read(body: &[u8], stored: bool) -> Result<Simulation, Refusal> {
 /// The answer of running `pipeline` over each of `docs`.
 #[must_use]
 pub fn render(pipeline: &Pipeline, docs: &[SimDoc]) -> String {
+    render_with(docs, |source| pipeline.run(source))
+}
+
+/// The answer of running `pipeline`, stored under `own`, over each of `docs`,
+/// where a `pipeline` processor runs the stored pipelines `pipelines` has.
+#[must_use]
+pub fn render_in(
+    pipeline: &Pipeline,
+    docs: &[SimDoc],
+    pipelines: &dyn crate::ingest::Pipelines,
+    own: &str,
+) -> String {
+    render_with(docs, |source| pipeline.run_in(source, None, pipelines, own))
+}
+
+/// The answer of `run` over each of `docs`.
+fn render_with(docs: &[SimDoc], run: impl Fn(&[u8]) -> Result<Vec<u8>, String>) -> String {
     // ALLOC: one answer, bounded by MAX_DOCS documents of the body's size.
     let mut out = String::from("{\"docs\":[");
     for (at, doc) in docs.iter().enumerate() {
         if at > 0 {
             out.push(',');
         }
-        match pipeline.run(&doc.source) {
+        match run(&doc.source) {
             Ok(made) => {
                 out.push_str("{\"doc\":{\"_index\":");
                 write_str(&mut out, &doc.index);

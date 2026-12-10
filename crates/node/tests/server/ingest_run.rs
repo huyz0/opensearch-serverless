@@ -71,3 +71,32 @@ fn a_stored_pipeline_that_does_not_compile_fails_the_item() {
     // Asked again, it fails the same way from what the run kept.
     assert!(matches!(run.run("old", b"{}"), Err(IngestError::Failed(_))));
 }
+
+// docs/specs/ingest-pipeline AC-1, AC-3
+#[test]
+fn a_pipeline_processor_runs_the_stored_pipeline_named_from_the_same_snapshot() {
+    let (set, docs) = setup();
+    put(
+        &docs,
+        "outer",
+        r#"{"processors":[{"pipeline":{"name":"inner"}},{"set":{"field":"c","value":3}}]}"#,
+    );
+    put(
+        &docs,
+        "inner",
+        r#"{"processors":[{"set":{"field":"b","value":2}}]}"#,
+    );
+    put(
+        &docs,
+        "loop",
+        r#"{"processors":[{"pipeline":{"name":"loop"}}]}"#,
+    );
+    let mut run = set.run();
+    assert_eq!(run.run("outer", b"{}").unwrap(), br#"{"b":2,"c":3}"#);
+    // A second item reuses what the run compiled.
+    assert_eq!(run.run("outer", b"{}").unwrap(), br#"{"b":2,"c":3}"#);
+    let Err(IngestError::Failed(reason)) = run.run("loop", b"{}") else {
+        panic!("a pipeline that calls itself fails");
+    };
+    assert_eq!(reason, "Cycle detected for pipeline: loop");
+}

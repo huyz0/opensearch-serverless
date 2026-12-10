@@ -61,6 +61,7 @@ pub const PROCESSORS: &[&str] = &[
     "json",
     "kv",
     "lowercase",
+    "pipeline",
     "remove",
     "rename",
     "set",
@@ -76,6 +77,22 @@ const MAX_DEPTH: usize = 8;
 
 /// Options every processor takes.
 const COMMON: &[&str] = &["tag", "description", "ignore_failure", "on_failure"];
+
+/// The stored pipelines a `pipeline` processor may run.
+pub trait Pipelines {
+    /// The pipeline stored under `name`: `None` when there is none, and the
+    /// reason when it cannot be compiled.
+    fn get(&self, name: &str) -> Option<Result<std::sync::Arc<Pipeline>, String>>;
+}
+
+/// No stored pipelines: a `pipeline` processor finds none.
+struct NoPipelines;
+
+impl Pipelines for NoPipelines {
+    fn get(&self, _name: &str) -> Option<Result<std::sync::Arc<Pipeline>, String>> {
+        None
+    }
+}
 
 /// A compiled pipeline.
 #[derive(Debug, Clone)]
@@ -94,6 +111,7 @@ mod grok_expand;
 mod gsub;
 mod kv;
 mod more;
+mod nested;
 mod run;
 pub(crate) mod script;
 mod shape;
@@ -144,6 +162,7 @@ pub(super) enum Step {
     Date(date::Date),
     Dissect(dissect::Dissect),
     Foreach(foreach::Foreach),
+    Pipeline(nested::Nested),
     Grok(grok::Grok),
     Csv(csv::Csv),
     Shape(shape::Shape),
@@ -228,12 +247,55 @@ impl Pipeline {
             // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
             return Err("the document source is not a JSON object".to_owned());
         };
-        if let Err(reason) = run::run_all(&self.processors, &mut doc, geo) {
+        let cx = run::Cx {
+            geo,
+            pipelines: &NoPipelines,
+            // ALLOC: empty until a pipeline processor pushes, at most the nesting bound.
+            stack: std::cell::RefCell::new(Vec::new()),
+        };
+        self.apply(&mut doc, &cx)?;
+        Ok(doc.to_json().into_bytes())
+    }
+
+    /// Runs the pipeline as [`Pipeline::run_with`] does, and lets a `pipeline`
+    /// processor run the stored pipelines `pipelines` answers for. `own` is
+    /// the id this pipeline is stored under, so one that calls itself is a
+    /// cycle at once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Pipeline::run`], and the cycle, depth and missing-pipeline errors
+    /// of the `pipeline` processor.
+    pub fn run_in(
+        &self,
+        source: &[u8],
+        geo: Option<&dyn GeoLookup>,
+        pipelines: &dyn Pipelines,
+        own: &str,
+    ) -> Result<Vec<u8>, String> {
+        let Ok(mut doc @ Json::Obj(_)) = parse(source) else {
+            // ALLOC: error path; one message.
+            return Err("the document source is not a JSON object".to_owned());
+        };
+        let cx = run::Cx {
+            geo: geo.unwrap_or(&NoGeo),
+            pipelines,
+            // ALLOC: one entry a pipeline being run, at most the nesting bound.
+            stack: std::cell::RefCell::new(vec![own.to_owned()]),
+        };
+        self.apply(&mut doc, &cx)?;
+        Ok(doc.to_json().into_bytes())
+    }
+
+    /// Runs the pipeline over a parsed document: the processors, then the
+    /// pipeline's own `on_failure` if one failed.
+    pub(in crate::ingest) fn apply(&self, doc: &mut Json, cx: &run::Cx<'_>) -> Result<(), String> {
+        if let Err(reason) = run::run_all(&self.processors, doc, cx) {
             if self.on_failure.is_empty() {
                 return Err(reason);
             }
-            run::run_all(&self.on_failure, &mut doc, geo)?;
+            run::run_all(&self.on_failure, doc, cx)?;
         }
-        Ok(doc.to_json().into_bytes())
+        Ok(())
     }
 }
