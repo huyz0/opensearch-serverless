@@ -284,12 +284,19 @@ impl ClusterService {
             held.retain(|(key, _)| !hidden_key(key));
         }
         // A node with the plugin gates also declares the plugin's settings.
-        let plugin = if defaults && self.gates.is_some() {
-            crate::cluster_plugin_defaults::ism_defaults(&held)
+        let shown_defaults = if defaults {
+            let plugin = if self.gates.is_some() {
+                crate::cluster_plugin_defaults::ism_defaults(&held)
+            } else {
+                Vec::new()
+            };
+            let all = self.defaults(&held, plugin);
+            req.body().reserve(all.len().saturating_mul(160))?;
+            Some(all)
         } else {
-            Vec::new()
+            None
         };
-        let body = settings_body_with(&held, flat, defaults.then_some(plugin.as_slice()));
+        let body = settings_body_with(&held, flat, shown_defaults.as_deref());
         resp.send(200, JSON, body.as_bytes())
     }
 
