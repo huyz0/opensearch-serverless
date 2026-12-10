@@ -97,6 +97,32 @@ pub const INDEX_MIN_COPIES: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.copies.spare`: warm spares a commit asks besides the copies
+/// it needs, best effort (docs/specs/ebs-recopy-time).
+pub const SPARE: IntSetting = IntSetting::new(
+    "serverless.copies.spare",
+    0,
+    0,
+    2,
+    Scope::Node,
+    "Warm spares a commit asks besides the copies it needs, best effort: a spare's answer \
+     never holds a publish back, and a zone lost later leaves the shard at its copies.",
+)
+.dynamic();
+
+/// `index.serverless.copies.spare`: one index's own spare count, in place of
+/// [`SPARE`].
+pub const INDEX_SPARE: IntSetting = IntSetting::new(
+    "index.serverless.copies.spare",
+    0,
+    0,
+    2,
+    Scope::Index,
+    "Warm spares this index's commits ask besides the copies they need, best effort; \
+     the cluster's serverless.copies.spare when unset.",
+)
+.dynamic();
+
 /// `serverless.copies.max`: the most copies any index's count is taken at.
 pub const MAX_COPIES: IntSetting = IntSetting::new(
     "serverless.copies.max",
@@ -265,6 +291,8 @@ pub static SETTINGS: &[&Setting] = &[
     MIN_COPIES.setting(),
     INDEX_MIN_COPIES.setting(),
     MAX_COPIES.setting(),
+    SPARE.setting(),
+    INDEX_SPARE.setting(),
     MIN_ZONES.setting(),
     CONFIRM_TIMEOUT_MILLIS.setting(),
     SHED_IDLE_ENABLED.setting(),

@@ -62,6 +62,7 @@ fn gates(fleet: &Arc<Fleet>) -> Arc<CopyGates> {
             rule: CopyRule::new(2, 2).expect("rule"),
             deadline: Duration::from_secs(1),
             rate: 0,
+            spare: 0,
         },
         Box::new(|| NOW),
     )

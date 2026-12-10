@@ -22,6 +22,7 @@ fn paced(link: &Arc<Scripted>, copies: usize, rate: u64) -> (Arc<CopyGates>, Arc
         rule: CopyRule::new(copies, copies).expect("rule"),
         deadline: TIMEOUT,
         rate,
+        spare: 0,
     });
     (gates, leases)
 }
@@ -172,6 +173,7 @@ fn a_call_waits_for_a_slot_no_longer_than_the_rounds_timeout() {
         rule: CopyRule::new(2, 2).expect("rule"),
         deadline: Duration::from_millis(100),
         rate: MIB,
+        spare: 0,
     });
     let gate = gates.for_shard("logs", "u1", 0);
     let far = Instant::now() + BUDGET;

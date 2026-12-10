@@ -30,6 +30,9 @@ pub struct GateConfig {
     /// The holders' copy pace, bytes a second, 0 unpaced: a holder sent
     /// more bytes is waited for longer (docs/specs/ebs-confirm-timeout).
     pub rate: u64,
+    /// Warm spares a commit asks besides the holders the rule counts, best
+    /// effort, at most [`super::MAX_SPARES`].
+    pub spare: usize,
 }
 
 /// What the gates did, since the node started.
@@ -61,6 +64,13 @@ pub struct GateStats {
     /// Asks sent again without the deadline and the bulk mark to a holder
     /// that could not read them (docs/specs/ebs-recopy-time).
     pub older_asks: AtomicU64,
+    /// Spares asked (docs/specs/ebs-recopy-time).
+    pub spares: AtomicU64,
+    /// Spares that confirmed.
+    pub spares_confirmed: AtomicU64,
+    /// Spares not asked: the node's spare budget was spent, or no thread
+    /// started.
+    pub spares_skipped: AtomicU64,
     /// Microseconds spent confirming, summed.
     pub micros: AtomicU64,
 }
@@ -73,7 +83,9 @@ impl GateConfig {
     /// which reads a refused value as its default, as the holder does.
     #[must_use]
     pub fn followed(self, source: &dyn oss_types::settings::Source) -> Self {
-        use crate::copies_setting::{CONFIRM_TIMEOUT_MILLIS, MIN_COPIES, MIN_ZONES, PUBLISH_GATE};
+        use crate::copies_setting::{
+            CONFIRM_TIMEOUT_MILLIS, MIN_COPIES, MIN_ZONES, PUBLISH_GATE, SPARE,
+        };
         let mode = match PUBLISH_GATE.get(source) {
             Ok("off") => Mode::Off,
             Ok("observe") => Mode::Observe,
@@ -99,11 +111,17 @@ impl GateConfig {
             .map_or(self.deadline, Duration::from_millis);
         // The holders' pace, read as they read it.
         let rate = crate::copy_tuning::Tuning::read(source).replication;
+        let spare = SPARE
+            .get(source)
+            .ok()
+            .and_then(|n| usize::try_from(n).ok())
+            .map_or(self.spare, |n| n.min(super::MAX_SPARES));
         Self {
             mode,
             rule,
             deadline,
             rate,
+            spare,
         }
     }
 }
@@ -120,6 +138,7 @@ mod tests {
             rule: CopyRule::new(2, 2).expect("rule"),
             deadline: Duration::from_secs(10),
             rate: 0,
+            spare: 0,
         }
     }
 

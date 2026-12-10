@@ -209,6 +209,7 @@ fn ac9_a_stop_wakes_a_drain_sleeping_on_the_thread() {
         rule: CopyRule::new(2, 2).expect("rule"),
         deadline: Duration::from_secs(10),
         rate: 0,
+        spare: 0,
     };
     let link = Link::confirming();
     let gates = CopyGates::with_clock(

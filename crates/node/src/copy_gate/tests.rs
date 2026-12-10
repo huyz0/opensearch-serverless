@@ -127,6 +127,7 @@ fn gates(leases: Vec<NodeLease>, link: &Arc<Scripted>, mode: Mode) -> (Arc<CopyG
         rule: CopyRule::new(2, 2).expect("rule"),
         deadline: LONG,
         rate: 0,
+        spare: 0,
     };
     let gates = CopyGates::with_clock(
         "w",
@@ -448,6 +449,7 @@ mod increments;
 mod release;
 mod rules;
 mod shorts;
+mod spares;
 mod window;
 mod wire;
 

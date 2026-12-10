@@ -990,3 +990,6 @@ src/state_role/tests.rs	new		3-node test over the real transport
 src/boot/config/local_copy/state_role.rs	new		the state role node configuration
 src/boot/copy_confirm/state_role.rs	new		the state role actions, lanes and driver at boot
 src/state_role/tests/members.rs	new		membership change over the real transport
+src/copy_gate/cooling.rs	new		holders cooling down after a refusal, per shard gate
+src/copy_gate/spare.rs	new		warm spares: holders asked besides the counted ones, best effort, not waited for
+src/copy_gate/tests/spares.rs	new		tests; no Java counterpart (the Java shell has no copy gate)

@@ -8,7 +8,7 @@
 //! only the extents it adds.
 
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use oss_cluster::copies::{Confirmation, CopyRule, WriterCopy, enough_with, holders_to_ask_with};
@@ -20,6 +20,7 @@ use oss_writer::publish::{CopyGate, GateCommit, GateVerdict};
 use crate::push_link::Leases;
 
 mod config;
+mod cooling;
 mod holder;
 mod link;
 mod older;
@@ -28,6 +29,7 @@ mod release;
 mod rule;
 mod short;
 mod slots;
+mod spare;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -36,6 +38,7 @@ pub use config::{GateConfig, GateStats, Mode};
 pub use link::TransportConfirmLink;
 pub use rule::{IndexCopies, Shape};
 pub use short::{MAX_SHORT, ShortNow, UNOPENED};
+pub use spare::{IndexSpares, MAX_SPARES};
 pub use window::CAP;
 
 use holder::Answer;
@@ -95,6 +98,8 @@ pub struct CopyGates {
     rules: rule::Rules,
     shorts: short::Shorts,
     older: older::Older,
+    /// Spare asks out across the node, at most [`spare::SPARES_IN_FLIGHT`].
+    spares_out: std::sync::atomic::AtomicUsize,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -142,6 +147,7 @@ impl CopyGates {
             rules: rule::Rules::default(),
             shorts: short::Shorts::default(),
             older: older::Older::default(),
+            spares_out: std::sync::atomic::AtomicUsize::new(0),
             clock,
         })
     }
@@ -150,7 +156,8 @@ impl CopyGates {
     #[must_use]
     pub fn for_shard(self: &Arc<Self>, index: &str, uuid: &str, shard: u32) -> Arc<ShardGate> {
         // ALLOC: one gate a shard publisher.
-        Arc::new(ShardGate {
+        Arc::new_cyclic(|me| ShardGate {
+            me: Weak::clone(me),
             gates: Arc::clone(self),
             index: index.to_owned(),
             uuid: uuid.to_owned(),
@@ -200,10 +207,14 @@ struct State {
     backoff: Option<(Instant, Duration)>,
     /// The commit last asked about and every holder asked for it.
     asked: Option<(plan::Key, Vec<String>)>,
+    /// Spares with an ask still out, at most the spare count.
+    spares: Vec<String>,
 }
 
 /// One shard's gate.
 pub struct ShardGate {
+    /// This gate, for a spare's ask that outlives the round.
+    me: Weak<ShardGate>,
     gates: Arc<CopyGates>,
     index: String,
     uuid: String,
@@ -237,25 +248,6 @@ impl ShardGate {
         oss_cluster::copies::ranked(key, rule, writer, (leases, &self.gates.node_id), now_millis)
     }
 
-    /// The holders cooling down now.
-    fn cooling(&self, now: Instant) -> Vec<String> {
-        let mut state = self.state();
-        state.cooling.retain(|(_, until)| *until > now);
-        // ALLOC: at most the holders that refused within the cooldown.
-        state.cooling.iter().map(|(n, _)| n.clone()).collect()
-    }
-
-    fn cool(&self, node: &str) {
-        let until = Instant::now().checked_add(COOLDOWN);
-        let mut state = self.state();
-        state.cooling.retain(|(n, _)| n != node);
-        if let Some(until) = until {
-            // ALLOC: one entry a holder refusing within the cooldown, at
-            // most the ranking's few.
-            state.cooling.push((node.to_owned(), until));
-        }
-    }
-
     /// The holders the rule asks over `leases` besides `writer`'s copy,
     /// skipping `excluded`.
     fn to_ask<'a>(
@@ -272,7 +264,12 @@ impl ShardGate {
         holders_to_ask_with(rule, writer, ranked, &excluded, leases, now_millis)
     }
 
-    fn decide(&self, rule: CopyRule, commit: &GateCommit<'_>, window: Window) -> GateVerdict {
+    fn decide(
+        &self,
+        (rule, spare): (CopyRule, usize),
+        commit: &GateCommit<'_>,
+        window: Window,
+    ) -> GateVerdict {
         let g = &self.gates;
         let shard = ShardRef {
             index: &self.index,
@@ -283,7 +280,14 @@ impl ShardGate {
             return GateVerdict::Short;
         };
         let writer = WriterCopy::Node(&g.node_id);
-        self.decide_files(rule, writer, (commit.term, commit.generation), &all, window)
+        self.decide_files(
+            rule,
+            writer,
+            (commit.term, commit.generation),
+            &all,
+            window,
+            spare,
+        )
     }
 
     /// Asks holders to keep the commit at `key` whose extents are `all`,
@@ -297,6 +301,7 @@ impl ShardGate {
         key: plan::Key,
         all: &Arc<[CopyFile]>,
         window: Window,
+        spare: usize,
     ) -> GateVerdict {
         let g = &self.gates;
         let leases = g.leases.current();
@@ -316,6 +321,9 @@ impl ShardGate {
                 break;
             }
             self.note_asked(key, ask.iter().map(|l| l.node_id.as_str()));
+            if round == 0 {
+                self.spares_for(spare, key, (&ranked, &ask, &excluded), &leases, all, window);
+            }
             if round > 0 {
                 g.stats
                     .substitutes
@@ -389,7 +397,7 @@ impl ShardGate {
     ) -> GateVerdict {
         let config = self.gates.config();
         let window = Window::new(Instant::now(), budget.min(CAP), CAP, config.rate).bulk();
-        self.decide_files(self.rule(&config), writer, key, files, window)
+        self.decide_files(self.rule(&config), writer, key, files, window, 0)
     }
 
     /// Settles the shard's backoff after `verdict`.
@@ -463,7 +471,7 @@ impl CopyGate for ShardGate {
             budget.min(CAP),
             config.rate,
         );
-        let verdict = self.decide(self.rule(&config), commit, window);
+        let verdict = self.decide((self.rule(&config), self.spare(&config)), commit, window);
         g.stats.micros.fetch_add(
             u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
             Ordering::Relaxed,

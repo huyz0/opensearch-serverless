@@ -4,7 +4,9 @@
 //! cell by its row from `RECOPY_MEASURE_ONLY`, each cell
 //! `RECOPY_MEASURE_REPEAT` times; `RECOPY_MEASURE_STREAM_MIB` sets the
 //! stream rate in MiB/s instead of `STREAM_RATE`, and
-//! `RECOPY_MEASURE_BULK_WORKERS` the holders' bulk lane workers).
+//! `RECOPY_MEASURE_BULK_WORKERS` the holders' bulk lane workers). Row 4 sets
+//! one warm spare on the index and counts the shards the lost zone leaves
+//! with no holder (docs/specs/ebs-recopy-time AC-8).
 //!
 //! Six nodes in three zones over the S3 emulator behind its HTTP front end
 //! with the Java shell's latency profile, a GET's body streamed at
@@ -30,13 +32,16 @@ mod suite_rig;
 #[path = "refresh_gate_rig/mod.rs"]
 mod probe;
 
+mod recopy_rig;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use oss_blob::S3Op;
-use probe::{ms, number, percentile};
+use probe::{ms, percentile};
+use recopy_rig::{answered, bare_after, copies_stats, doc, du, summed};
 use suite_rig::{Cluster, request, wait_for};
 
 /// A holder's pace, bytes a second (`indices.replication.max_bytes_per_sec`).
@@ -64,30 +69,34 @@ const NODES: [(&str, &str); 6] = [
     ("n6", "az3"),
 ];
 
-/// One row: shards of an index each, their bytes, and whether a writer
-/// publishes meanwhile.
+/// One row: shards of an index each, their bytes, whether a writer
+/// publishes meanwhile, and the warm spares the index asks.
 #[derive(Clone, Copy)]
 struct Cell {
     shards: usize,
     shard_bytes: usize,
     load: bool,
+    spare: usize,
 }
 
-const CELLS: [Cell; 4] = [
+const CELLS: [Cell; 5] = [
     Cell {
         shards: 24,
         shard_bytes: 1 << 20,
         load: true,
+        spare: 0,
     },
     Cell {
         shards: 8,
         shard_bytes: 24 << 20,
         load: true,
+        spare: 0,
     },
     Cell {
         shards: 8,
         shard_bytes: 24 << 20,
         load: false,
+        spare: 0,
     },
     // More repair copies over the repair than a holder's lane workers
     // (docs/specs/ebs-recopy-time AC-6).
@@ -95,12 +104,25 @@ const CELLS: [Cell; 4] = [
         shards: 96,
         shard_bytes: 1 << 20,
         load: true,
+        spare: 0,
+    },
+    // Row 0 with one warm spare set by the index, the cluster's at 0
+    // (docs/specs/ebs-recopy-time AC-8).
+    Cell {
+        shards: 24,
+        shard_bytes: 1 << 20,
+        load: true,
+        spare: 1,
     },
 ];
 
 /// What a cell measured.
 #[derive(Default)]
 struct Figures {
+    held: usize,
+    bare: usize,
+    spares: u64,
+    spares_confirmed: u64,
     lost_bytes: u64,
     first_pending: Duration,
     repaired: Option<Duration>,
@@ -158,41 +180,17 @@ fn fleet(dir: &Path) -> Cluster {
     cluster
 }
 
-/// Bytes of the files under `dir`, recursively.
-fn du(dir: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    entries
-        .flatten()
-        .map(|e| match e.metadata() {
-            Ok(m) if m.is_dir() => du(&e.path()),
-            Ok(m) => m.len(),
-            Err(_) => 0,
-        })
-        .sum()
-}
-
-/// A document of `bytes` hexadecimal characters drawn from `seed`: little
-/// for a codec to compress beyond half.
-fn doc(seed: &mut u64, bytes: usize) -> String {
-    let mut out = String::with_capacity(bytes + 16);
-    out.push_str("{\"t\":\"");
-    while out.len() < bytes {
-        *seed ^= *seed << 13;
-        *seed ^= *seed >> 7;
-        *seed ^= *seed << 17;
-        out.push_str(&format!("{:016x}", *seed));
-    }
-    out.push_str("\"}");
-    out
-}
-
 /// Fills `index`'s `shard` count of shards with about `bytes` each and
 /// publishes them through the gate.
 fn fill(cluster: &Cluster, index: &str, cell: Cell) {
+    // The spare count is the index's own, read from the writer's cache.
+    let spare = if cell.spare > 0 {
+        format!(r#","index.serverless.copies.spare":"{}""#, cell.spare)
+    } else {
+        String::new()
+    };
     let create = format!(
-        r#"{{"settings":{{"number_of_shards":{},"refresh_interval":"-1","index.unassigned.node_left.delayed_timeout":"{GRACE}"}}}}"#,
+        r#"{{"settings":{{"number_of_shards":{},"refresh_interval":"-1","index.unassigned.node_left.delayed_timeout":"{GRACE}"{spare}}}}}"#,
         cell.shards
     );
     let made = cluster.call(0, "PUT", &format!("/{index}"), Some(&create));
@@ -235,31 +233,6 @@ fn fill(cluster: &Cluster, index: &str, cell: Cell) {
     });
 }
 
-/// `check`'s answer, or `false` when its request found no reply within the
-/// client's 30 s read timeout (a fill's refresh through the gate can take
-/// longer at the pace), so the wait asks again.
-fn answered(check: impl FnOnce() -> bool) -> bool {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).unwrap_or(false)
-}
-
-/// The `serverless_copies` stats of every live node, joined.
-fn copies_stats(cluster: &Cluster) -> Vec<String> {
-    cluster
-        .live()
-        .into_iter()
-        .map(|s| {
-            cluster
-                .call(s, "GET", "/_nodes/_local/stats/serverless_copies", None)
-                .text()
-        })
-        .collect()
-}
-
-/// The sum over `stats` of the first `field` after `after`.
-fn summed(stats: &[String], after: &str, field: &str) -> u64 {
-    stats.iter().filter_map(|t| number(t, after, field)).sum()
-}
-
 /// One active-index publish through the gate on the node at `addr`: a
 /// write, then a refresh that publishes (`owner` visibility); its time,
 /// `None` when refused.
@@ -281,6 +254,20 @@ fn measure(i: usize, cell: Cell) -> Figures {
     let dir = oss_testkit::TempDir::new(&format!("ebs-recopy-{i}"));
     let mut cluster = fleet(dir.path());
     fill(&cluster, "cold", cell);
+    // Spares answer after the round: wait for those asked to confirm, at
+    // most 60 s (an ask a newer commit replaced never confirms, so the cap
+    // is what ends the wait when any did not).
+    let asked = Instant::now();
+    let (mut spares, mut confirmed) = (0, 0);
+    while asked.elapsed() < Duration::from_secs(60) {
+        let stats = copies_stats(&cluster);
+        spares = summed(&stats, "", "spares");
+        confirmed = summed(&stats, "", "spares_confirmed");
+        if confirmed >= spares {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
     let made = cluster.call(
         0,
         "PUT",
@@ -303,7 +290,12 @@ fn measure(i: usize, cell: Cell) -> Figures {
     let killed: Vec<usize> = (0..NODES.len())
         .filter(|s| NODES[*s].1 == lost_zone)
         .collect();
+    let (held, bare) = bare_after(&cluster, &NODES, "cold", lost_zone);
     let mut f = Figures {
+        held,
+        bare,
+        spares,
+        spares_confirmed: confirmed,
         lost_bytes: killed
             .iter()
             .map(|s| du(&dir.path().join(NODES[*s].0).join("extents")))
@@ -414,10 +406,15 @@ fn print(cell: Cell, run: usize, f: &Figures) {
     let floor = f.lost_bytes as f64 / (4.0 * PACE as f64);
     let repaired = f.repaired.map_or(f64::NAN, |d| d.as_secs_f64());
     println!(
-        "| {} x {} MiB | {} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {} | {} / {} | {:.1} | {} / {} | {} | {:.0} / {:.0} ({}) | {:.0} / {:.0} ({}) | {} |",
+        "| {} x {} MiB | {} | {} | {} / {} | {} / {} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {} | {} / {} | {:.1} | {} / {} | {} | {:.0} / {:.0} ({}) | {:.0} / {:.0} ({}) | {} |",
         cell.shards,
         cell.shard_bytes >> 20,
         if cell.load { "on" } else { "off" },
+        cell.spare,
+        f.spares,
+        f.spares_confirmed,
+        f.bare,
+        f.held,
         run,
         f.lost_bytes as f64 / f64::from(1 << 20),
         f.first_pending.as_secs_f64(),
@@ -467,9 +464,9 @@ fn a_lost_zones_copies_come_back() {
         TTL_MS
     );
     println!(
-        "| shards | load | run | lost MiB | pending at s | repaired at s | floor s | ratio | range GETs | GETs / DELETEs | MiB read | busy / whole resent | walk copied | publish before p50 / p99 ms (n) | during p50 / p99 ms (n) | publish failed |"
+        "| shards | load | spare | spares asked / confirmed | shards left bare / held | run | lost MiB | pending at s | repaired at s | floor s | ratio | range GETs | GETs / DELETEs | MiB read | busy / whole resent | walk copied | publish before p50 / p99 ms (n) | during p50 / p99 ms (n) | publish failed |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for (i, cell) in CELLS.iter().enumerate() {
         if only.is_some_and(|o| o != i) {
             continue;

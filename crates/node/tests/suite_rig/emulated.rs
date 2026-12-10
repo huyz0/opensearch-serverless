@@ -1,6 +1,6 @@
 //! What the rig reads from or sets on its emulated store beyond requests:
-//! a GET's stream rate and the pending repairs register; and a kill that
-//! does not wait for the node's threads.
+//! a GET's stream rate, the pending repairs register and holdings records;
+//! and a kill that //! does not wait for the node's threads.
 
 use super::{Backing, Cluster};
 
@@ -31,6 +31,36 @@ impl Cluster {
             .into_iter()
             .map(|e| e.node_id)
             .collect()
+    }
+
+    /// The lines of node `node`'s holdings record, each a shard name and
+    /// its index's when recorded, read from the emulated store (one metered
+    /// GET a chunk).
+    pub fn holdings(&self, node: &str) -> Vec<(String, Option<String>)> {
+        use oss_blob::BlobStore;
+        let Backing::Emulated(server) = &self._backing else {
+            panic!("the record is read from the emulator");
+        };
+        let mut buf = vec![0u8; 1 << 20];
+        let mut lines = Vec::new();
+        for chunk in 0..oss_format::HOLDINGS_CHUNKS {
+            let key = oss_format::holdings_chunk_key("", node, chunk).expect("a key");
+            let Some(read) = server
+                .store()
+                .read_register(&key, &mut buf)
+                .expect("a chunk read")
+            else {
+                continue;
+            };
+            let decoded = oss_format::decode_holdings_chunk(&buf[..read.len]).expect("a chunk");
+            for line in decoded.shards {
+                lines.push((
+                    oss_format::holding_key(line).to_owned(),
+                    oss_format::holding_index(line).map(str::to_owned),
+                ));
+            }
+        }
+        lines
     }
 
     /// Kills the node in `slot` as [`Cluster::kill`] does, on a thread of

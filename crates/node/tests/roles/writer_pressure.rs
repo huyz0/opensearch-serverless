@@ -398,6 +398,7 @@ fn under_enforce_with_copies_short_a_pressed_flush_stays_staged_and_waits_out_th
             rule: CopyRule::new(2, 2).expect("rule"),
             deadline: Duration::from_millis(200),
             rate: 0,
+            spare: 0,
         },
         Box::new(|| NOW),
     );

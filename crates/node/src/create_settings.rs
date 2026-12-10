@@ -37,6 +37,10 @@ pub(crate) const PERCOLATOR_UNMAPPED_AS_TEXT: &str = "index.percolator.map_unmap
 /// EBS mode (docs/specs/ebs-settings).
 pub(crate) const COPIES_MIN: &str = "index.serverless.copies.min";
 
+/// `index.serverless.copies.spare`: the warm spares an index's commits ask
+/// (docs/specs/ebs-recopy-time).
+pub(crate) const COPIES_SPARE: &str = "index.serverless.copies.spare";
+
 /// `index.serverless.storage.mode`: hybrid or ebs, final
 /// (docs/specs/ebs-opt-in).
 pub(crate) const STORAGE_MODE: &str = "index.serverless.storage.mode";
@@ -47,7 +51,7 @@ pub(crate) const COPIES_PUBLISH_GATE: &str = "index.serverless.copies.publish_ga
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 13] = [
+const READ: [&str; 14] = [
     KNN,
     KNN_EF_SEARCH,
     PERCOLATOR_UNMAPPED_AS_TEXT,
@@ -59,6 +63,7 @@ const READ: [&str; 13] = [
     SEARCH_DEFAULT_PIPELINE,
     SPLIT_MAX_UNIT_BYTES,
     COPIES_MIN,
+    COPIES_SPARE,
     STORAGE_MODE,
     COPIES_PUBLISH_GATE,
 ];
@@ -213,6 +218,11 @@ pub(crate) fn checked(
             }
             COPIES_MIN => {
                 if let Err(e) = crate::copies_setting::INDEX_MIN_COPIES.parse(value) {
+                    return Err(bad(e.message));
+                }
+            }
+            COPIES_SPARE => {
+                if let Err(e) = crate::copies_setting::INDEX_SPARE.parse(value) {
                     return Err(bad(e.message));
                 }
             }
@@ -463,6 +473,10 @@ mod tests {
         let bad = checked(&given(&[(COPIES_PUBLISH_GATE, "on")]), 1, false, false).expect_err("on");
         assert_eq!(bad.status(), 400);
         assert!(!is_static(COPIES_PUBLISH_GATE), "dynamic");
+        assert!(checked(&given(&[(COPIES_SPARE, "2")]), 1, false, false).is_ok());
+        let bad = checked(&given(&[(COPIES_SPARE, "3")]), 1, false, false).expect_err("3");
+        assert_eq!(bad.status(), 400);
+        assert!(!is_static(COPIES_SPARE), "dynamic");
         assert!(
             refuse_others(&given(&[("index.remote_store.enabled", "false")]), |_| {
                 false
