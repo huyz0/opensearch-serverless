@@ -29,7 +29,7 @@
             {
               "name": "OpenSearchIndexScan",
               "description": {
-                "request": "OpenSearchQueryRequest(indexName=compat-sql, sourceBuilder={\"from\":0,\"size\":10000,\"timeout\":\"1m\",\"sort\":[{\"age\":{\"order\":\"asc\",\"missing\":\"_first\"}}]}, pitId=w5u9QQEKY29tcGF0LXNxbBZpZWtuX0kzWlFDNklCckpZYVQ5UUNBABZhd25VcUk1NVJKQ1Y5TTRhREExRUhnAAAAAAAAAAJzFkd6TFhieXdEU0NXcjJGeFIwbWREeXcBFmlla25fSTNaUUM2SUJySllhVDlRQ0EAAA==, cursorKeepAlive=1m, searchAfter=null, searchResponse=null)"
+                "request": "OpenSearchQueryRequest(indexName=compat-sql, sourceBuilder={\"from\":0,\"size\":10000,\"timeout\":\"1m\",\"sort\":[{\"age\":{\"order\":\"asc\",\"missing\":\"_first\"}}]}, pitId=w5u9QQEKY29tcGF0LXNxbBZ1U1o0ZGh4bFJJcTFaTXlJQURDcXpnABZhd25VcUk1NVJKQ1Y5TTRhREExRUhnAAAAAAAAAAKEFkxLMDdXQ3B6UlBXNXQ0bmxZZXJ2RmcBFnVTWjRkaHhsUklxMVpNeUlBRENxemcAAA==, cursorKeepAlive=1m, searchAfter=null, searchResponse=null)"
               },
               "children": []
             }
