@@ -18,6 +18,7 @@ OpenSearch compatibility and [settings-registry](../settings-registry/SPEC.md), 
 - AC-2: a good value of a registered setting and a removal of one answer 200 with no `Warning` header.
 - AC-3: a key nothing reads (`serverless.typo`, `plugins.alerting.enabled`) is stored and answered with a `Warning` of the `299 - "..."` form naming each key.
 - AC-4: the refresh visibility in force is the register's `serverless.refresh_visibility` when it names a mode, else its `serverless.search.refresh_visibility`, else the node's.
+- AC-5: a `transient` section is stored as persistent settings (alone or beside `persistent`), validated like them, and the answer carries a `Warning: 299` saying so; a key in both sections is 400; GET lists the key under `persistent` and `transient` stays `{}`.
 
 ## Test plan
 

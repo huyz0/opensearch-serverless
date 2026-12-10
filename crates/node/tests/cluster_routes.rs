@@ -79,16 +79,16 @@ fn a_refused_update_answers_the_coordinators_words_and_writes_nothing() {
             "a settings update needs a 'persistent' object",
         ),
         (
-            Some(r#"{"transient":{"a":"b"}}"#),
+            Some(r#"{"transient":{}}"#),
             400,
             "illegal_argument_exception",
             "a settings update needs a 'persistent' object",
         ),
         (
-            Some(r#"{"persistent":{"a":"b"},"transient":{"c":"d"}}"#),
-            501,
-            "status_exception",
-            "transient settings are not supported; use persistent",
+            Some(r#"{"persistent":{"a":"b"},"transient":{"a":"d"}}"#),
+            400,
+            "illegal_argument_exception",
+            "[a] is set in both persistent and transient",
         ),
         (
             Some(r#"{"persistent":{"a":["b"]}}"#),
@@ -463,4 +463,23 @@ fn a_caller_who_is_not_the_administrator_is_not_shown_the_security_settings() {
     let shown = get(&other, "/_cluster/settings?flat_settings=true").text();
     assert!(!shown.contains("bind_dn"), "{shown}");
     assert!(shown.contains("serverless.bucket"), "{shown}");
+}
+
+// docs/specs/cluster-settings-registry AC-5
+#[test]
+fn a_transient_setting_is_stored_as_persistent_with_a_warning() {
+    let r = rig();
+    let reply = call(
+        &r,
+        "PUT",
+        "/_cluster/settings?flat_settings=true",
+        Some(r#"{"transient":{"serverless.bucket":"off"}}"#),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let warning = reply.header("warning").expect("a warning");
+    assert!(warning.contains("stored as persistent"), "{warning}");
+    assert_eq!(
+        get(&r, "/_cluster/settings?flat_settings=true").text(),
+        r#"{"persistent":{"serverless.bucket":"off"},"transient":{}}"#
+    );
 }
