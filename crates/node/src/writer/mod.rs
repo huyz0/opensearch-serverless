@@ -73,7 +73,7 @@ use std::time::Instant;
 
 use apply_group::{Applied, apply_group};
 use oss_format::WalRecord;
-use oss_writer::admission::WriteLimiter;
+use oss_writer::admission::{Permit, WriteLimiter};
 use oss_writer::bulk::{IndexInfo, Planned};
 use oss_writer::index::{Refused, Written};
 use oss_writer::log::NodeLogCommitter;
@@ -381,13 +381,12 @@ impl WriterRole {
         shard: u32,
         group: &[Planned<'_>],
     ) -> Vec<Result<Written, Failure>> {
-        // Held to the end: the slot is given back once the group's records
-        // have landed or failed.
-        let _admitted = match self.admit_group(&index.name, group.len()) {
+        // Held to the end: given back once the group's records landed or failed.
+        let admitted = match self.admit_group(&index.name, group.len()) {
             Ok(permit) => permit,
             Err(refused) => return refused,
         };
-        self.group_admitted(slot, index, shard, group)
+        self.group_admitted(slot, index, shard, group, admitted.as_ref())
     }
 
     /// Applies an admitted group to the opened `slot` of the shard.
@@ -397,6 +396,7 @@ impl WriterRole {
         index: &IndexInfo,
         shard: u32,
         group: &[Planned<'_>],
+        permit: Option<&Permit>,
     ) -> Vec<Result<Written, Failure>> {
         if let Some(fenced) = &self.incarnation {
             match fenced.ensure(&index.name, &index.uuid) {
@@ -430,7 +430,7 @@ impl WriterRole {
             }
         }
         if self.pipeline_depth.load(Ordering::Relaxed) > 1 {
-            return self.group_pipelined(&slot, index, shard, group);
+            return self.group_pipelined(&slot, index, shard, group, permit);
         }
         let held = Arc::clone(&slot);
         // A caller that wants the shard quiet (a move, a sleep, a refresh)

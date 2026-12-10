@@ -9,6 +9,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use oss_writer::admission::Permit;
 use oss_writer::bulk::{IndexInfo, Planned};
 use oss_writer::index::Written;
 use oss_writer::log::Staged;
@@ -72,6 +73,7 @@ impl WriterRole {
         index: &IndexInfo,
         shard: u32,
         group: &[Planned<'_>],
+        permit: Option<&Permit>,
     ) -> Vec<Result<Written, Failure>> {
         let pipe = lock(held).pipeline();
         let depth = self.pipeline_depth.load(Ordering::Relaxed);
@@ -96,6 +98,10 @@ impl WriterRole {
             }
             if pipe.must_wait(depth) {
                 drop(slot);
+                // The wait is the shard's pipeline, not the store.
+                if let Some(p) = permit {
+                    p.queued();
+                }
                 pipe.wait_ready(depth);
                 continue;
             }
@@ -115,6 +121,9 @@ impl WriterRole {
             .and_then(|o| o.as_ref().ok())
             .map_or(0, |w| w.seq_no);
         let appended_at = self.limiter_now();
+        if let Some(p) = permit {
+            p.staged(appended_at);
+        }
         // The descriptor holds the fields the group added before its records
         // are staged, so a reader never finds a document whose field it
         // cannot map.
