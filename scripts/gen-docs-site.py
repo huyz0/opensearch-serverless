@@ -623,7 +623,7 @@ def plugin_page(specs, found):
 def summary():
     s = ["# Summary", "", "[Overview](site/overview.md)", "",
          "# Get started", "",
-         "- [Quickstart](site/quickstart.md)", "- [Writes, visibility and durability](site/concepts.md)", "- [FAQ](site/faq.md)", "",
+         "- [Quickstart](site/quickstart.md)", "- [Writes, visibility and durability](site/concepts.md)", "- [FAQ](site/faq.md)", "- [Known gaps](site/known-gaps.md)", "",
          "# Design", "",
          "- [From requirements to design](site/design/requirements.md)",
          "- [Cost and durability](site/design/cost-and-durability.md)",
