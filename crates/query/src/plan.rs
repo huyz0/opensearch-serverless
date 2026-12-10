@@ -34,10 +34,10 @@ pub(crate) enum Shape {
     Window(crate::window::Spec),
     /// One row of constants: a `SELECT` with no `FROM`, answered without a search.
     Const,
-    /// Rows from aggregations: whether a composite pages them, and the `HAVING` to apply.
+    /// Rows from aggregations: whether a composite pages them, and the `HAVING` to apply: a row stays when every group has a term that holds.
     Aggs {
         grouped: bool,
-        having: Vec<(usize, crate::ast::CmpOp, crate::ast::Lit)>,
+        having: Vec<Vec<(usize, crate::ast::CmpOp, crate::ast::Lit)>>,
         /// Columns to order the bucket rows by when the order is not on group keys.
         sort: Vec<(usize, bool)>,
         offset: usize,

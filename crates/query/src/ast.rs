@@ -164,6 +164,8 @@ pub struct Select {
     pub(crate) distinct: bool,
     pub(crate) group: Vec<String>,
     pub(crate) having: Vec<Having>,
+    /// A PPL `where` after `stats` of comparisons joined by `or`: a group row stays when any holds.
+    pub(crate) having_or: Vec<Having>,
     pub(crate) order: Vec<Order>,
     pub(crate) limit: Option<u64>,
     pub(crate) offset: u64,

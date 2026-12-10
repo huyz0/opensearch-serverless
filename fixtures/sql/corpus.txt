@@ -237,3 +237,7 @@ ppl-bin-dec|ppl|source=compat-sql | bin score span=2.5 | fields score
 ppl-stats-where-two|ppl|source=compat-sql | stats count() as c by city | where c > 1 | where c < 100
 ppl-stats-where-gand|ppl|source=compat-sql | stats count() as c by city | where city = 'x' and c > 1
 ppl-stats-where-gnot|ppl|source=compat-sql | stats count() as c by city | where city != 'x' and c >= 1
+ppl-stats-where-or|ppl|source=compat-sql | stats count() as c by city | where c > 1 or city = 'y'
+ppl-stats-where-or-agg|ppl|source=compat-sql | stats count() as c, avg(age) as a by city | where c > 1 or a > 30
+ppl-stats-where-or-none|ppl|source=compat-sql | stats count() as c by city | where c > 5 or city = 'nope'
+ppl-stats-where-or-mixed|ppl|source=compat-sql | stats count() as c by city | where c > 1 or city = 'y' and c < 5
