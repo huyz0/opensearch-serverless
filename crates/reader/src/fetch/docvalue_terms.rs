@@ -8,15 +8,21 @@ use lucene_search::reader::doc_values::{get_binary, get_sorted_set};
 
 use super::docvalue_fields::Value;
 
-/// The one binary value of `field` in `doc`, none when the document has no value.
+/// The binary values of `field` in `doc` (a wildcard field's joined values, one each), none when the document has no value.
 pub(crate) fn binary(segment: &SegmentReader, field: &str, doc: i32) -> io::Result<Vec<Value>> {
     let mut dv = get_binary(segment, field).map_err(io::Error::other)?;
     if !dv.advance_exact(doc).map_err(io::Error::other)? {
         // ALLOC: empty.
         return Ok(Vec::new());
     }
-    // ALLOC: one value, at most a wildcard value's length.
-    Ok(vec![Value::Term(dv.binary_value().to_vec())])
+    // A document with several values holds them joined: one answer each.
+    Ok(dv
+        .binary_value()
+        .split(|&b| b == lucene_codecs::substring::VALUE_SEPARATOR)
+        // ALLOC: one term a value, together at most a wildcard value's length.
+        .map(|v| Value::Term(v.to_vec()))
+        // ALLOC: the values of one document, as above.
+        .collect())
 }
 
 pub(crate) fn terms(segment: &SegmentReader, field: &str, doc: i32) -> io::Result<Vec<Value>> {
