@@ -1,7 +1,8 @@
 //! A shard's refresh and the files of its last commit.
 
 use super::{
-    HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, Shard, TRANSLOG_UUID_KEY, message,
+    HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY,
+    Shard, TRANSLOG_UUID_KEY, message,
 };
 
 impl Shard<'_> {
@@ -35,6 +36,15 @@ impl Shard<'_> {
                 // ALLOC: a key's text, twice on a shard's first commit.
                 data.push((key.to_owned(), id));
             }
+        }
+        // This node takes no auto-generated ids, so a commit with none says -1,
+        // as `Store.createEmpty` does; a Java engine's own value is kept.
+        if !data
+            .iter()
+            .any(|(k, _)| k == MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY)
+        {
+            // ALLOC: a key's text and "-1", once on a shard's first commit.
+            data.push((MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY.to_owned(), "-1".to_owned()));
         }
         // ALLOC: two entries of commit user data a refresh.
         data.push((LOCAL_CHECKPOINT_KEY.to_owned(), seq.clone()));
