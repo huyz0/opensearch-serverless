@@ -20,6 +20,7 @@ mod ingest;
 mod ingest_csv;
 mod ingest_date;
 mod ingest_dissect;
+mod ingest_foreach;
 mod ingest_geo;
 mod ingest_grok;
 mod ingest_gsub;
