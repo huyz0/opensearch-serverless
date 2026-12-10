@@ -76,7 +76,7 @@ pub const PROCESSORS: &[&str] = &[
 const MAX_DEPTH: usize = 8;
 
 /// Options every processor takes.
-const COMMON: &[&str] = &["tag", "description", "ignore_failure", "on_failure"];
+const COMMON: &[&str] = &["tag", "description", "ignore_failure", "on_failure", "if"];
 
 /// The stored pipelines a `pipeline` processor may run.
 pub trait Pipelines {
@@ -119,6 +119,8 @@ mod shape;
 #[derive(Debug, Clone)]
 pub(super) struct Processor {
     pub(super) step: Step,
+    /// The `if` condition; the processor runs only when it answers true.
+    pub(super) cond: Option<lucene_painless::ingest::Condition>,
     pub(super) ignore_failure: bool,
     pub(super) on_failure: Vec<Processor>,
 }

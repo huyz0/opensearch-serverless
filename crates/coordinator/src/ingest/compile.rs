@@ -310,7 +310,45 @@ pub(super) fn processor(item: &Json, depth: usize) -> Result<Processor, String> 
     };
     Ok(Processor {
         step,
+        cond: condition(config)?,
         ignore_failure: flag(config, "ignore_failure", false)?,
         on_failure,
     })
+}
+
+/// The `if` of a processor: Painless source (a string, or an object with
+/// `source`, `lang` and `params`), checked now; refused when scripts are off.
+fn condition(config: &Json) -> Result<Option<lucene_painless::ingest::Condition>, String> {
+    let Some(raw) = config.get("if") else {
+        return Ok(None);
+    };
+    if !oss_reader::painless_switch::native_compile() {
+        // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+        return Err("processor option [if] needs painless scripts, which are off".to_owned());
+    }
+    let (source, params) = match raw {
+        // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+        Json::Str(s) => (s.as_str(), Json::Obj(Vec::new())),
+        Json::Obj(_) => {
+            allow("if", raw, &["source", "lang", "params"])?;
+            if !matches!(text(raw, "lang"), None | Some("painless")) {
+                // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                return Err("[if] runs only lang [painless]".to_owned());
+            }
+            let params = match raw.get("params") {
+                // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                None => Json::Obj(Vec::new()),
+                Some(p @ Json::Obj(_)) => p.clone(),
+                // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                Some(_) => return Err("[if] [params] must be an object".to_owned()),
+            };
+            (required("if", raw, "source")?, params)
+        }
+        // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+        _ => return Err("[if] must be a script source or an object".to_owned()),
+    };
+    lucene_painless::ingest::Condition::compile(source, &super::script::to_constant(&params))
+        .map(Some)
+        // ALLOC: error path; one message.
+        .map_err(|e| format!("[if] script_exception: {e}"))
 }
