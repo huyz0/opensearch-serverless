@@ -25,6 +25,7 @@ mod pin_restart;
 mod read_through;
 mod scrub;
 mod scrub_repair;
+mod scrub_run;
 mod shed;
 
 const WAIT: Duration = Duration::from_secs(10);

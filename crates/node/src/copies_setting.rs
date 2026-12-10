@@ -204,6 +204,20 @@ pub const GC_INTERVAL_MILLIS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// `serverless.copies.scrub.bytes_per_second`: how fast a holder re-reads
+/// the files it keeps pinned to check them against their footers; 0 turns
+/// the scrub off (docs/specs/ebs-scrub). Plain bytes, like the copies'
+/// other numbers.
+pub const SCRUB_BYTES_PER_SECOND: LongSetting = LongSetting::new(
+    "serverless.copies.scrub.bytes_per_second",
+    0,
+    0,
+    1 << 30,
+    Scope::Node,
+    "How many bytes a second a holder re-reads of the files it keeps pinned to check their checksums; 0 turns the scrub off.",
+)
+.dynamic();
+
 /// `serverless.copies.repair`: `off` (a lost holder's record is cleared
 /// after the grace, nothing copied) or `hybrid` (its recorded shards are
 /// copied up to the rule on live holders first, the object store counted
@@ -325,6 +339,7 @@ pub static SETTINGS: &[&Setting] = &[
     SHED_IDLE_ENABLED.setting(),
     SHED_IDLE_MILLIS.setting(),
     GC_INTERVAL_MILLIS.setting(),
+    SCRUB_BYTES_PER_SECOND.setting(),
     REPAIR.setting(),
     REPAIR_GIVE_UP_MILLIS.setting(),
     PEER_READS.setting(),

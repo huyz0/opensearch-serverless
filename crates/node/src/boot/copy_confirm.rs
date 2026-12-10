@@ -30,6 +30,7 @@ mod ebs_repair;
 mod peer_reads;
 mod quorum_log;
 mod quorum_writer;
+mod scrub;
 mod state_role;
 
 pub(super) use quorum_writer::WriterParts;
@@ -248,6 +249,15 @@ pub(super) fn wire(
         }
     })
     .map_err(|e| BootError::Cluster(format!("the ebs gc thread: {e}")))?;
+    // The checksum scrub of what the holder pins, off at rate 0.
+    let scrubbing = match (assembled.search.local_copies(), &config.local_copy) {
+        (Some(copies), Some(local)) => Some(scrub::start(
+            Arc::clone(copies),
+            &local.dir,
+            Arc::clone(&live),
+        )?),
+        _ => None,
+    };
     holder(
         slot,
         assembled,
@@ -257,6 +267,7 @@ pub(super) fn wire(
     )?;
     guards.push(repairing);
     guards.push(collecting);
+    guards.extend(scrubbing);
     Ok(guards)
 }
 

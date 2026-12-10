@@ -368,6 +368,16 @@ impl crate::assemble::Assembled {
                             ("repair", repair.get().map(|r| r.stats().json())),
                             ("gc", gc.get().map(|draw| draw())),
                             (
+                                "scrub",
+                                search
+                                    .local_copies()
+                                    .map(|c| c.scrub_stats())
+                                    .filter(|s| {
+                                        s.cycles.load(std::sync::atomic::Ordering::Relaxed) > 0
+                                    })
+                                    .map(|s| s.json()),
+                            ),
+                            (
                                 "peer_reads",
                                 search
                                     .local_copies()

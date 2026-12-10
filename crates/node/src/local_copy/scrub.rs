@@ -15,7 +15,10 @@ use super::LocalCopies;
 
 #[path = "scrub_repair.rs"]
 mod repair;
+#[path = "scrub_run.rs"]
+mod run;
 pub use repair::{RETRY_FIRST, RETRY_MAX, Repair};
+pub use run::{REPAIRS_PER_TICK, SAVE_AFTER, ScrubRun};
 
 /// Where a walk stands: the last run it checked, `(key, offset, len)`.
 pub type Cursor = (String, u64, u64);
@@ -126,13 +129,17 @@ impl LocalCopies {
 
     /// Checks the next held run after `cursor` and moves the cursor to it,
     /// charging `pace` each file's bytes before reading them through
-    /// `buf`. At the end of the index the cursor goes back to `None`.
+    /// `buf`. At the end of the index the cursor goes back to `None`, and a
+    /// cycle is counted if the walk moved.
     pub fn scrub_step(&self, cursor: &mut Option<Cursor>, pace: &dyn Pace, buf: &mut [u8]) -> Step {
         let stats = &self.shared.scrub;
         let after = cursor.as_ref().map(|(k, o, l)| (k.as_str(), *o, *l));
         let Some((key, offset, len)) = self.extents.next_after(after) else {
-            *cursor = None;
-            stats.cycles.fetch_add(1, Relaxed);
+            // A cycle is counted only when it read something: a walk over
+            // an empty index is no cycle.
+            if cursor.take().is_some() {
+                stats.cycles.fetch_add(1, Relaxed);
+            }
             return Step::Ended;
         };
         let files = self.pinned_in(&key, offset, len);
