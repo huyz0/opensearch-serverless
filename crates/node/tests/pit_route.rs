@@ -122,7 +122,11 @@ fn what_cannot_be_frozen_is_refused_with_the_javas_status() {
             501,
             "unsupported_point_in_time",
         ),
-        ("/two/_search/point_in_time", 501, "alias of several indices"),
+        (
+            "/two/_search/point_in_time",
+            501,
+            "alias of several indices",
+        ),
         (
             "/logs/_search/point_in_time?routing=x",
             501,
