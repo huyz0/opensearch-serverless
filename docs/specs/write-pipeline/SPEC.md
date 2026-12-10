@@ -37,10 +37,11 @@ A write group held its shard's slot lock across the wait for the node log, so tw
 - AC-18: at depth 64, sixty-four bulks sharing one bulk budget never hold more bytes than the budget, each lands, and all is given back.
 - AC-19: a body larger than the share it holds (about 250 KiB of items against a 64 KiB slice) is applied in slices, each its own group and window, none holding more than the share.
 - AC-20: the default depth is 64, so a shard takes more than 8 groups a window: 1,000 documents a second (100 bulks of 10) into one shard on one node over the emulator with the Java shell's latency are all acknowledged (at 8 about 575 a second were and the rest were refused with 429), at the same PUT rate.
+- AC-21: a write queued behind its shard's pipeline is not read as a slow store: its wait never cuts the write limit, and a queue older than the budget refuses new writes beyond the minimum with a reason that names the queue, not the object store.
 
 ## Test plan
 
-`crates/writer/tests/it/node_log_staged.rs` (AC-1), `crates/node/tests/writer_pipeline.rs` (AC-2 to AC-6, AC-9 to AC-14) and `crates/node/tests/writer_pipeline_bounds.rs` (AC-17 to AC-19), `crates/node/tests/log_overload_repro.rs` (AC-20, a measurement run by hand, and the default pinned by `persisted_knob_tests.rs`), `crates/node/tests/server/boot_write_concurrency.rs` (AC-7, AC-8, a booted node over a file store).
+`crates/writer/tests/it/node_log_staged.rs` (AC-1), `crates/node/tests/writer_pipeline.rs` (AC-2 to AC-6, AC-9 to AC-14) and `crates/node/tests/writer_pipeline_bounds.rs` (AC-17 to AC-19), `crates/writer/src/admission/limiter.rs` (AC-21), `crates/node/tests/log_overload_repro.rs` (AC-20, a measurement run by hand, and the default pinned by `persisted_knob_tests.rs`), `crates/node/tests/server/boot_write_concurrency.rs` (AC-7, AC-8, a booted node over a file store).
 
 ## S3 request budget
 
