@@ -91,6 +91,7 @@ impl Parser {
             distinct: false,
             group: Vec::new(),
             having: Vec::new(),
+            having_or: Vec::new(),
             order: Vec::new(),
             limit: None,
             offset: 0,

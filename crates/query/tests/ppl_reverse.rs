@@ -149,20 +149,15 @@ fn where_after_stats_keeps_the_buckets_that_pass() {
 
 #[test]
 fn where_after_stats_refuses_what_it_cannot_compare() {
-    for (q, said) in [
-        (
-            "source=t | stats count() as c by city | where c > null",
-            "comparisons of an aggregate or a group field",
-        ),
-        (
-            "source=t | stats count() as c by city | where c > 1 or c < 5",
-            "comparisons of an aggregate or a group field",
-        ),
-    ] {
-        let err = body(q).map(|_| ()).unwrap_err();
-        assert_eq!(err.status(), 400, "{q}");
-        assert!(err.details().contains(said), "{q}: {}", err.details());
-    }
+    let q = "source=t | stats count() as c by city | where c > null";
+    let err = body(q).map(|_| ()).unwrap_err();
+    assert_eq!(err.status(), 400, "{q}");
+    assert!(
+        err.details()
+            .contains("comparisons of an aggregate or a group field"),
+        "{q}: {}",
+        err.details()
+    );
     let ok = body("source=t | stats count() as c by city | where c > 1 | sort c");
     assert!(ok.is_ok());
 }
