@@ -391,3 +391,43 @@ fn a_document_with_several_values_matches_on_each_one_and_never_across_two() {
     let body = serde_json::json!({"n": 9, "line": [big]}).to_string();
     assert_eq!(call(&node, "PUT", "/logs/_doc/9", Some(&body)).status, 201);
 }
+
+/// Not a check: writes a store with a wildcard index and a keyword index for the Java shell's own
+/// open to read (docs/adr/0204). `OSS_XSTORE=<dir> cargo test ... write_a_store_for_the_java_shell -- --ignored`.
+#[test]
+#[ignore = "writes a store for the Java shell; needs OSS_XSTORE"]
+fn write_a_store_for_the_java_shell() {
+    let root = std::path::PathBuf::from(std::env::var("OSS_XSTORE").expect("OSS_XSTORE"));
+    std::fs::create_dir_all(&root).expect("dir");
+    let node = start(&config(&root)).expect("starts");
+    let r = call(
+        &node,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"serverless.wildcard.enabled":true}}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_for("the type is accepted", || {
+        call(&node, "PUT", "/logs", Some(MAPPING)).status == 200
+    });
+    let plain = r#"{"mappings":{"properties":{"line":{"type":"keyword"},"n":{"type":"integer"}}}}"#;
+    assert_eq!(call(&node, "PUT", "/plain", Some(plain)).status, 200);
+    for index in ["logs", "plain"] {
+        let mut bulk = String::new();
+        for (i, line) in LINES.iter().enumerate() {
+            bulk.push_str(&format!("{{\"index\":{{\"_id\":\"{i}\"}}}}\n"));
+            bulk.push_str(&serde_json::json!({"line": line, "n": i}).to_string());
+            bulk.push('\n');
+        }
+        let r = call(
+            &node,
+            "POST",
+            &format!("/{index}/_bulk?refresh=true"),
+            Some(&bulk),
+        );
+        assert_eq!(r.status, 200, "{}", r.text());
+        let r = call(&node, "POST", &format!("/{index}/_flush?force=true"), None);
+        println!("flush {index}: {} {}", r.status, r.text());
+    }
+    std::thread::sleep(Duration::from_secs(3));
+}
