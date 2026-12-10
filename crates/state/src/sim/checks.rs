@@ -8,6 +8,23 @@ use crate::command::NodeId;
 use crate::raft::Role;
 
 impl Sim {
+    /// A message after crossing the wire form, as it will on a network; a
+    /// message that does not decode back is a violation.
+    pub(super) fn over_the_wire(
+        &mut self,
+        from: NodeId,
+        msg: crate::raft::Msg,
+    ) -> Option<crate::raft::Msg> {
+        let mut bytes = Vec::new();
+        crate::wire::encode_msg(&msg, &mut bytes);
+        let back = crate::wire::decode_msg(&bytes);
+        if back.is_none() {
+            self.violations
+                .push(format!("a message from {from} did not decode: {msg:?}"));
+        }
+        back
+    }
+
     /// The safety checks that need no history: one leader a term, and every
     /// replica applying the same entries.
     pub(super) fn check(&mut self, id: NodeId) {

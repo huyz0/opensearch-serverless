@@ -24,3 +24,8 @@ src/snapshot.rs	new		no Java counterpart (the Java shell keeps registers in the 
 src/raft/snapshot.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/sim/snaps.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/sim/checks.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/fsdisk.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/opcodec.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/wire.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/host/mod.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/host/restore.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

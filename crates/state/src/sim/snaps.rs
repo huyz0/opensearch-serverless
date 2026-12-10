@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use super::cluster::{Event, Node, Sim, SnapBug};
 use crate::command::NodeId;
-use crate::raft::{Config, Input, Msg, Persist, Raft, SnapWrite};
+use crate::raft::{Config, Input, Msg, Raft, SnapWrite};
 use crate::snapshot::{self, Meta};
 use crate::wal::Recovered;
 
@@ -35,68 +35,23 @@ pub(super) fn restore(
         state_at,
     } = start;
     let disk = node.disk.clone();
-    let loaded = snapshot::load_with(
-        disk.as_ref(),
-        cfg.max_bytes,
-        bug != SnapBug::TrustTornSnapshot,
-    )
-    .map_err(|_| true)?;
-    let Recovered {
-        hard,
-        base,
-        mut log,
-        ..
-    } = recovered;
-    let Some(l) = loaded else {
-        if base > 0 {
-            violations.push(format!(
-                "replica {id} lost its snapshot: its log starts after {base}"
-            ));
-            return Err(false);
-        }
-        return Ok(Raft::new(id, voters, cfg, hard, log));
+    let wal = node.wal.as_mut().ok_or(true)?;
+    let known = |i: u64| state_at.get(&i).copied();
+    let begin = crate::host::Start {
+        id,
+        voters,
+        cfg,
+        trust_torn: bug == SnapBug::TrustTornSnapshot,
+        known_state: &known,
     };
-    let idx = l.meta.index;
-    if base > idx {
-        violations.push(format!(
-            "replica {id} has a log from {base} but a snapshot only at {idx}"
-        ));
-        return Err(false);
-    }
-    if state_at
-        .get(&idx)
-        .is_some_and(|fp| *fp != l.kv.fingerprint())
-    {
-        violations.push(format!(
-            "replica {id} loaded a snapshot at {idx} that differs from the state applied there"
-        ));
-        return Err(false);
-    }
-    let last = base.saturating_add(u64::try_from(log.len()).unwrap_or(u64::MAX));
-    let held = idx == base
-        || (idx <= last
-            && usize::try_from(idx.saturating_sub(base).saturating_sub(1))
-                .ok()
-                .and_then(|at| log.get(at))
-                .is_some_and(|e| e.term == l.meta.term));
-    if held {
-        log.retain(|e| e.index > idx);
-    } else {
-        log.clear();
-        let wal = node.wal.as_mut().ok_or(true)?;
-        let rebase = Persist {
-            seq: 0,
-            hard: None,
-            truncate_from: None,
-            append: Vec::new(),
-            rebase: Some(idx),
-            snapshot: None,
-        };
-        if wal.write(&rebase).is_err() || wal.sync().is_err() {
-            return Err(true);
+    match crate::host::restore(disk.as_ref(), wal, begin, recovered) {
+        Ok(r) => Ok(r),
+        Err(crate::host::RestoreError::Io(_)) => Err(true),
+        Err(crate::host::RestoreError::Finding(why)) => {
+            violations.push(why);
+            Err(false)
         }
     }
-    Ok(Raft::new(id, voters, cfg, hard, log).restore(idx, l.meta.term, l.meta.digest, l.kv))
 }
 
 impl Sim {

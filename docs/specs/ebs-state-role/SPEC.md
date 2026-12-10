@@ -35,6 +35,8 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-18: A follower behind the leader's log floor is sent the snapshot in bounded pieces, resumes at the offset it reports, installs it, and goes on from there; replicas hold equal registers at equal indices.
 - AC-19: The segment files keep enough to recover after old ones are deleted: each opens with the log's last index, a cut below the oldest segment's start is taken as replacing deleted entries, a cut below a snapshot rebase is corruption, and a newest segment that lost its start is replaced by a fresh one.
 - AC-20: Under the rough simulation with small segments, frequent snapshots, small pieces, crashes, partitions and failing syncs, nothing in AC-1 and AC-2 breaks and snapshots are installed from leaders.
+- AC-21: Every replica message, client request and reply has one byte form; every encoded value decodes to itself, no strict prefix or extension of one decodes, counts larger than the bytes left, unknown kinds, bad booleans, invalid UTF-8 and oversize input decode to nothing, random bytes never panic, and the simulation sends every message through that form.
+- AC-22: A replica runs against a real directory: the file disk appends, reads, truncates, syncs and refuses names that are not plain files; a host elects, replicates, restarts from its disk, and catches a lagging replica up by snapshot; one batch of inputs costs one sync round; a failed disk finishes the host; a directory keeps its replica id and member list and refuses a log with no identity file.
 
 ## Test plan
 
@@ -46,6 +48,8 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-12 to AC-14: `crates/state/tests/wal.rs`.
 - AC-16: `crates/state/tests/snapfile.rs`.
 - AC-17 to AC-20: `crates/state/tests/snapshot.rs` and `crates/state/tests/wal.rs`.
+- AC-21: `crates/state/tests/wire.rs` and the simulation in AC-20.
+- AC-22: `crates/state/tests/fsdisk.rs` and `crates/state/tests/host.rs`.
 - AC-15: `crates/state/tests/sim.rs` (rough runs use 2 KiB segments and 0.3 percent failing syncs; `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`).
 - AC-9, AC-11: `one_seed_makes_one_run`, `the_crate_makes_no_object_store_request`.
 

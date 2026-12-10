@@ -7,12 +7,16 @@
 
 pub mod command;
 pub mod disk;
+pub mod fsdisk;
+pub mod host;
 pub mod kv;
+mod opcodec;
 pub mod raft;
 #[cfg(any(test, feature = "sim"))]
 pub mod sim;
 pub mod snapshot;
 pub mod wal;
+pub mod wire;
 
 pub use command::{NodeId, Op, Query, Reply};
 pub use kv::Kv;

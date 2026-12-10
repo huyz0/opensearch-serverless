@@ -34,6 +34,18 @@ name = "snapfile"
 required-features = ["sim"]
 
 [[test]]
+name = "wire"
+required-features = ["sim"]
+
+[[test]]
+name = "fsdisk"
+required-features = ["sim"]
+
+[[test]]
+name = "host"
+required-features = ["sim"]
+
+[[test]]
 name = "wal"
 required-features = ["sim"]
 

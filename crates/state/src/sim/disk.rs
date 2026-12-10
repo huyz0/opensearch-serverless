@@ -17,6 +17,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Faults {
     rng: Rng,
     sync_fail: u64,
+    syncs: u64,
 }
 
 #[derive(Default)]
@@ -61,6 +62,9 @@ impl DiskFile for SimFile {
         }
         let mut c = lock(&self.content);
         c.synced = c.data.len();
+        drop(c);
+        let mut f = lock(&self.faults);
+        f.syncs = f.syncs.saturating_add(1);
         Ok(())
     }
 
@@ -94,6 +98,7 @@ impl SimDisk {
                 durable: BTreeSet::new(),
             }),
             faults: Arc::new(Mutex::new(Faults {
+                syncs: 0,
                 rng: Rng::new(seed),
                 sync_fail: 0,
             })),
@@ -153,6 +158,11 @@ impl SimDisk {
         {
             *b ^= 0xff;
         }
+    }
+
+    /// How many file syncs succeeded so far, for tests.
+    pub fn sync_count(&self) -> u64 {
+        lock(&self.faults).syncs
     }
 
     /// The size of every file, for tests.

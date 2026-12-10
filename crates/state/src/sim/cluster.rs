@@ -330,6 +330,9 @@ impl Sim {
     }
 
     pub(super) fn net_send(&mut self, from: NodeId, to: NodeId, msg: Msg) {
+        let Some(msg) = self.over_the_wire(from, msg) else {
+            return;
+        };
         if self.blocked.contains(&(from, to)) || self.rng.chance(self.cfg.drop) {
             return;
         }
