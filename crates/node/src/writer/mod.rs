@@ -64,6 +64,7 @@ mod target;
 pub(crate) mod tenancy;
 mod tenant_hooks;
 mod tombstone_pass;
+mod validity;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -174,7 +175,6 @@ pub struct WriterRole {
     growth: OnceLock<oss_writer::mapping_growth::MappingGrowth>,
     /// Told the bucket group of each index a shard of is opened.
     tenant: tenant_hooks::TenantHooks,
-    /// Told of every commit a publish stages.
     commits: OnceLock<Arc<dyn CommitSink>>,
     /// The owner's count watches of the shards held here.
     count_watch: OnceLock<Arc<crate::ism_watch::CountWatch>>,
@@ -191,16 +191,15 @@ pub struct WriterRole {
     /// The live node whose head holds a shard this node was asked to write.
     redirects: Mutex<Redirects>,
     hold: hold::WriteHold,
+    validity: validity::Validity,
     hibernation: hibernate::Hibernation,
     /// Shards handed back to the node placement names.
     hand_back: hand_back::HandBack,
     /// Retired units whose writes go to their halves here, for a window.
     splits: split::Forwards,
     prepared: prepare::Prepared,
-    /// The most shards held, when set.
     cap: OnceLock<ShardCap>,
     counters: capacity::Counters,
-    /// How many groups of one shard may wait on the log together.
     pipeline_depth: AtomicUsize,
     /// The threads bulk slices have added to apply their groups together.
     fanout_threads: AtomicUsize,
@@ -246,6 +245,7 @@ impl WriterRole {
             // ALLOC: one entry a shard another node holds that this node was asked to write.
             redirects: Mutex::new(HashMap::new()),
             hold: hold::WriteHold::default(),
+            validity: validity::Validity::default(),
             hibernation: hibernate::Hibernation::default(),
             hand_back: hand_back::HandBack::default(),
             splits: split::Forwards::default(),

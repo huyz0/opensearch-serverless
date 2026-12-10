@@ -417,6 +417,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let posting = Arc::clone(&mailbox);
     let renewing = Arc::clone(&membership);
     let fencing = Arc::clone(&role);
+    renew::stand_for_lease(&role, &membership, &clock);
     let proactive = reaping::takeover(config, &membership, role, Arc::clone(&predecessors));
     let taking_clock = Arc::clone(&clock);
     let mut cadence = Cadence::new(config.renew_every(), config.refresh_every(), Instant::now());

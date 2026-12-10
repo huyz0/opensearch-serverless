@@ -62,6 +62,11 @@ impl WriterRole {
         id: &str,
         realtime: bool,
     ) -> Result<Option<Fetched>, String> {
+        if !self.lease_standing() {
+            return Err(
+                "this node's lease has run out; it holds no shard until it renews".to_owned(),
+            );
+        }
         let Some(slot) = self.slot(&index.uuid, shard) else {
             return self.get_unopened(index, shard, id, realtime);
         };
