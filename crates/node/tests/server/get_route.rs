@@ -59,6 +59,7 @@ fn info(name: &str, shards: u32, routing_required: bool) -> IndexInfo {
         ebs: false,
         default_pipeline: None,
         final_pipeline: None,
+        merge: Default::default(),
     }
 }
 

@@ -1,0 +1,75 @@
+//! Tests of the descriptor routes.
+
+use super::*;
+use oss_blob::{BlobStore, Emulator};
+use oss_format::{IndexRecord, mark_restoring};
+use oss_meta::DeleteMode;
+
+#[test]
+fn an_index_a_restore_has_not_finished_takes_no_write() {
+    let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+    let descriptors = DescriptorStore::new(store, "", DeleteMode::Conditional).unwrap();
+    let whole = IndexRecord::new("whole", "u1", 1);
+    descriptors.create(&whole, 1, &mut vec![0u8; 4096]).unwrap();
+    let marked = mark_restoring(None).unwrap();
+    let mut half = IndexRecord::new("half", "u2", 1);
+    half.settings = &marked;
+    descriptors.create(&half, 1, &mut vec![0u8; 4096]).unwrap();
+    let routes = DescriptorRoutes::new(descriptors, 4096);
+    assert!(routes.index("whole").is_some());
+    assert!(routes.index("half").is_none());
+}
+
+#[test]
+fn refresh_visibility_and_search_effort_read_the_same_descriptor() {
+    let mut record = IndexRecord::new("hidden", "u1", 2);
+    record.mapping = Some(r#"{"_routing":{"required":true}}"#.into());
+    record.settings = br#"{"index.hidden":true,"index.knn.algo_param.ef_search":"128"}"#;
+
+    let (routing, effort) = info(&record).expect("document routing");
+    assert!(routing.routing_required);
+    assert_eq!(effort, Some(128));
+    let (refresh, hidden) = refresh_info(&record).expect("refresh routing");
+    assert!(hidden);
+    assert!(!refresh.routing_required);
+    assert_eq!(routing.uuid, refresh.uuid);
+    assert_eq!(routing.shards, refresh.shards);
+
+    record.settings = br#"{"index.hidden":false,"index.knn.algo_param.ef_search":"2147483648"}"#;
+    assert_eq!(info(&record).expect("document routing").1, None);
+    assert!(!refresh_info(&record).expect("refresh routing").1);
+    record.settings = br#"{"index":{"serverless":{"copies":{"spare":"2","min":"3"}}}}"#;
+    let (spared, _) = info(&record).expect("document routing");
+    assert_eq!((spared.spare, spared.min_copies), (Some(2), Some(3)));
+    record.settings = br#"{"index.serverless.copies.spare":"3"}"#;
+    assert_eq!(info(&record).expect("document routing").0.spare, None);
+}
+
+// docs/specs/ebs-merge-copies AC-2
+#[test]
+fn an_indexs_merge_policy_is_read_flat_or_nested() {
+    let mut record = IndexRecord::new("logs", "u1", 1);
+    assert_eq!(
+        info(&record).expect("routing").0.merge,
+        oss_writer::bulk::IndexMergePolicy::default()
+    );
+    record.settings = br#"{"index.merge.policy.segments_per_tier":"4","index.merge.policy.max_merged_segment":"1gb"}"#;
+    let flat = info(&record).expect("routing").0.merge;
+    assert_eq!(
+        (flat.segments_per_tier, flat.max_merged_segment_bytes),
+        (Some(4), Some(1 << 30))
+    );
+    record.settings = br#"{"index":{"merge":{"policy":{"max_merge_at_once":"3"}}}}"#;
+    assert_eq!(
+        info(&record).expect("routing").0.merge.max_merge_at_once,
+        Some(3)
+    );
+    // A create stores a number as a number.
+    record.settings =
+        br#"{"index.merge.policy.max_merge_at_once":2,"index.merge.policy.segments_per_tier":2.5}"#;
+    let numbers = info(&record).expect("routing").0.merge;
+    assert_eq!(
+        (numbers.max_merge_at_once, numbers.segments_per_tier),
+        (Some(2), Some(2))
+    );
+}

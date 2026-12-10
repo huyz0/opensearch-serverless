@@ -1012,3 +1012,7 @@ src/local_copy/tests/disk_ops.rs	new		tests of the local copies' disk operation 
 src/cost_stats.rs	new		the serverless_cost node stats section: state operations, transport bytes by zone path, disk operations; no Java counterpart
 src/cost_stats_tests.rs	new		tests of the serverless_cost section's shape
 src/boot/persisted_merge_tests.rs	new		tests that the node merge settings are read from the register at start
+src/index_merge.rs	new		stock per-index merge policy keys: checks and the policy read from the descriptor
+src/index_merge_tests.rs	new		tests of the per-index merge policy keys
+src/descriptor_routes_tests.rs	new		tests of the descriptor routes, moved out of descriptor_routes.rs
+src/create_settings_tests.rs	new		tests of the create settings, moved out of create_settings.rs

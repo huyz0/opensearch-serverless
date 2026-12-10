@@ -145,6 +145,8 @@ pub mod index_cache;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_delete;
 #[cfg(feature = "writer")]
+pub(crate) mod index_merge;
+#[cfg(feature = "writer")]
 mod index_recovery;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_route;

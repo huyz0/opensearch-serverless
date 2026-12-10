@@ -83,6 +83,7 @@ impl Target for Count {
             ebs: false,
             default_pipeline: None,
             final_pipeline: None,
+            merge: Default::default(),
         })
     }
 
