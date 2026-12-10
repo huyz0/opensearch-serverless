@@ -14,7 +14,7 @@ use oss_writer::bulk::{
 };
 use oss_writer::index::{Expect, MATCH_ANY, VersionType};
 
-use crate::bulk_route::refresh;
+use crate::bulk_route::{refresh, waits};
 use crate::doc_route::{DocService, now_millis, number};
 use crate::get_route::index_not_found;
 use crate::id_lanes::IdLanes;
@@ -124,6 +124,7 @@ impl UpdateService {
     fn handle(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let name = req.path_param("index").unwrap_or_default().into_owned();
         let id = req.path_param("id").unwrap_or_default().into_owned();
+        let wait_for = waits(req.param("refresh").as_deref());
         let refresh = refresh(req.param("refresh").as_deref())?;
         crate::doc_route::write_params::check_ack(req)?;
         let routing = req.param("routing").map(|v| v.into_owned());
@@ -216,7 +217,8 @@ impl UpdateService {
             };
             let mut target = RoleTarget::new(&self.role);
             let mut ids = self.ids.generator();
-            let mut run = Bulk::new(&mut target, &mut ids, now_millis(), refresh);
+            let mut run =
+                Bulk::new(&mut target, &mut ids, now_millis(), refresh).with_wait_for(wait_for);
             run.slice(&[Op { action, source }])?;
             let mut items = run.finish()?;
             let Some(item) = items.pop() else {

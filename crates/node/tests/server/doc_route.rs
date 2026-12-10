@@ -228,6 +228,18 @@ fn refresh_and_if_seq_no_follow_their_parameters() {
     assert!(text.contains(r#""forced_refresh":true"#), "{text}");
     let text = call(&r, "PUT", "/docs/_doc/2?refresh=false", Some(r#"{"n":1}"#)).text();
     assert!(!text.contains("forced_refresh"), "{text}");
+    let waited = call(
+        &r,
+        "PUT",
+        "/docs/_doc/5?refresh=wait_for",
+        Some(r#"{"n":1}"#),
+    );
+    assert_eq!(waited.status, 201, "{}", waited.text());
+    assert!(
+        !waited.text().contains("forced_refresh"),
+        "{}",
+        waited.text()
+    );
     let bad = call(&r, "PUT", "/docs/_doc/3?refresh=maybe", Some(r#"{"n":1}"#));
     assert_eq!(bad.status, 400, "{}", bad.text());
     let stale = call(

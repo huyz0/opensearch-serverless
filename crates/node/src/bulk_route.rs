@@ -105,6 +105,11 @@ fn now_millis() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// `?refresh=wait_for`, which refreshes as `true` does but is not a forced refresh.
+pub(crate) fn waits(value: Option<&str>) -> bool {
+    value == Some("wait_for")
+}
+
 /// `?refresh`: whether the shards written are refreshed before the answer.
 pub(crate) fn refresh(value: Option<&str>) -> Result<bool, RestError> {
     match value {
@@ -229,6 +234,7 @@ impl BulkService {
             require_alias: req.param("require_alias").is_some_and(|v| v == "true"),
             index_map: req.index_map(),
         };
+        let wait_for = waits(req.param("refresh").as_deref());
         let refresh = refresh(req.param("refresh").as_deref())?;
         crate::doc_route::write_params::check_ack(req)?;
         check_source(req)?;
@@ -259,8 +265,9 @@ impl BulkService {
             .as_ref()
             .map(|set| set.run_in(req.body().budget()));
         let mut updates = RoleUpdates::new(&self.role, self.scripts.as_deref());
-        let mut run =
-            Bulk::new(&mut target, &mut ids, now_millis(), refresh).with_updates(&mut updates);
+        let mut run = Bulk::new(&mut target, &mut ids, now_millis(), refresh)
+            .with_wait_for(wait_for)
+            .with_updates(&mut updates);
         if let Some(pipelines) = pipelines.as_mut() {
             run = run.with_ingest(pipelines);
         }

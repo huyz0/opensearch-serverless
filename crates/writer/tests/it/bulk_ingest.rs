@@ -15,6 +15,7 @@ use serde_json::Value;
 #[derive(Default)]
 struct Records {
     applied: Vec<(String, String)>,
+    refreshed: usize,
 }
 
 impl Target for Records {
@@ -53,6 +54,7 @@ impl Target for Records {
     }
 
     fn refresh(&mut self, _: &IndexInfo, _: u32) -> Result<(), String> {
+        self.refreshed = self.refreshed.saturating_add(1);
         Ok(())
     }
 
@@ -202,4 +204,42 @@ fn a_dropped_item_answers_noop_at_version_minus_three_and_is_not_applied() {
         );
     }
     assert_eq!(items[2]["index"]["result"], "created");
+}
+
+#[test]
+fn wait_for_refreshes_the_shard_but_is_not_a_forced_refresh() {
+    for (wait_for, forced) in [(false, true), (true, false)] {
+        let budget = BulkBudget::new(1 << 20, 2);
+        let config = StreamConfig {
+            slice_bytes: 64,
+            max_wait: Duration::from_secs(5),
+        };
+        let mut target = Records::default();
+        let mut ids = IdGenerator::new(0, [0; 6]);
+        let mut buffer = [0u8; 16];
+        let items = {
+            let mut bulk = Bulk::new(&mut target, &mut ids, 1, true).with_wait_for(wait_for);
+            stream(
+                &mut "{\"index\":{\"_id\":\"1\"}}\n{\"a\":1}\n".as_bytes(),
+                &mut buffer,
+                &Defaults {
+                    index: Some("i".into()),
+                    ..Defaults::default()
+                },
+                &budget,
+                config,
+                &mut bulk,
+            )
+            .unwrap();
+            bulk.finish().unwrap()
+        };
+        assert_eq!(
+            target.refreshed, 1,
+            "wait_for={wait_for} refreshes the shard"
+        );
+        let ItemResult::Written { forced_refresh, .. } = &items[0].result else {
+            panic!("written");
+        };
+        assert_eq!(*forced_refresh, forced, "wait_for={wait_for}");
+    }
 }
