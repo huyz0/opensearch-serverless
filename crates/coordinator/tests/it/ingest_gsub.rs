@@ -92,6 +92,22 @@ fn gsub_refuses_a_pattern_java_would_run_differently() {
     assert!(refused(&gsub(&long, "-", "")).contains("at most"));
 }
 
+// AC-3
+#[test]
+fn the_pattern_and_replacement_bounds_are_exact_and_independent() {
+    let at = "a".repeat(4096);
+    let over = "a".repeat(4097);
+    for (pattern, replacement, ok) in [
+        (&at[..], "-", true),
+        (&over[..], "-", false),
+        ("a", &at[..], true),
+        ("a", &over[..], false),
+    ] {
+        let body = format!(r#"{{"processors":[{}]}}"#, gsub(pattern, replacement, ""));
+        assert_eq!(Pipeline::compile(body.as_bytes()).is_ok(), ok);
+    }
+}
+
 // AC-4
 #[test]
 fn urldecode_decodes_plus_percent_and_utf8() {
