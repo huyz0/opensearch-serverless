@@ -20,3 +20,19 @@ impl Membership {
         self.renew_soon.swap(false, Ordering::AcqRel)
     }
 }
+
+impl Membership {
+    /// Asks for a fleet refresh at the next tick: a peer said a verdict
+    /// declared a node dead, so the view that still lists it is out of date.
+    /// One flag, no request; the refresh it brings is the one the node would
+    /// make at its next period, earlier.
+    pub fn request_refresh(&self) {
+        self.refresh_soon.store(true, Ordering::Release);
+    }
+
+    /// Whether a refresh was asked for since the last call, and clears the
+    /// ask.
+    pub fn take_refresh_request(&self) -> bool {
+        self.refresh_soon.swap(false, Ordering::AcqRel)
+    }
+}

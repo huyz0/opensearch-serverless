@@ -36,6 +36,13 @@ pub trait Ping: Send + Sync {
         Probe::Unreachable
     }
 
+    /// Ends the calls waiting on the process `lease` names: it was judged dead.
+    fn end_calls_to(&self, _lease: &NodeLease) {}
+
+    /// Tells the peer `peer` that a verdict declared the process `dead`
+    /// names dead, so it reads the fleet's leases again at once.
+    fn tell_dead_to(&self, _peer: &NodeLease, _dead: &NodeLease) {}
+
     /// Tells the process `lease` names that a verdict declared it dead; one
     /// message, no answer is waited on past the ping's timeout.
     fn notify_dead(&self, _lease: &NodeLease) {}
@@ -128,6 +135,26 @@ impl Ping for Wire {
         .write(&mut Output::new(&mut message, MAX_PING_BYTES));
         if written.is_ok() {
             let _ = self.call(lease, DEAD_ACTION, &message, NOTICE_TIMEOUT, |_| Some(()));
+        }
+    }
+
+    fn end_calls_to(&self, lease: &NodeLease) {
+        if let Ok(address) = lease.address.parse() {
+            self.client.close_peer(address, &lease.ephemeral_id);
+        }
+    }
+
+    fn tell_dead_to(&self, peer: &NodeLease, dead: &NodeLease) {
+        // ALLOC: one notice, at most MAX_PING_BYTES.
+        let mut message = Vec::new();
+        let written = HeartbeatRequest {
+            // ALLOC: this node's id and the dead process's id, a message.
+            from: self.node_id.clone(),
+            ephemeral_id: dead.ephemeral_id.clone(),
+        }
+        .write(&mut Output::new(&mut message, MAX_PING_BYTES));
+        if written.is_ok() {
+            let _ = self.call(peer, DEAD_ACTION, &message, NOTICE_TIMEOUT, |_| Some(()));
         }
     }
 
@@ -339,7 +366,11 @@ mod tests {
     #[test]
     fn a_dead_notice_over_a_real_socket_reaches_the_process_named_and_no_other() {
         let own = membership(("n0", "e0"), None);
-        let server = serve(("n0", "e0"), DEAD_ACTION, DeadHandler(Arc::clone(&own)));
+        let server = serve(
+            ("n0", "e0"),
+            DEAD_ACTION,
+            DeadHandler(Arc::clone(&own), None),
+        );
         let address = server.address().to_string();
         wire().notify_dead(&NodeLease::new("n0", "an-earlier-process", &address, 0));
         assert!(!own.take_renewal_request(), "another process is not told");

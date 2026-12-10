@@ -59,6 +59,7 @@ pub struct Membership {
     own_expires: AtomicI64,
     /// Set when this node should renew its lease at the next tick.
     pub(super) renew_soon: AtomicBool,
+    pub(super) refresh_soon: AtomicBool,
     /// The lifetime stamped on this node's lease when longer than the lease time, else 0.
     pub(super) stamp_millis: AtomicI64,
     /// The lifetime the last renewal stamped, 0 before the first.
@@ -124,6 +125,7 @@ impl Membership {
             own_lease: Mutex::new(None),
             own_expires: AtomicI64::new(0),
             renew_soon: AtomicBool::new(false),
+            refresh_soon: AtomicBool::new(false),
             stamp_millis: AtomicI64::new(0),
             stamped_millis: AtomicI64::new(0),
             advertise_heartbeat: AtomicBool::new(false),

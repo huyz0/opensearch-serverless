@@ -32,6 +32,7 @@ use crate::node::DiscoveryNode;
 use crate::stream::{Input, Output, TaskId};
 use crate::version::WireVersion;
 
+mod close;
 mod socket;
 
 use socket::{classify, connect_error, dropped, io_error, remaining, route, send_and_wait};

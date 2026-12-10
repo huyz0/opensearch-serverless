@@ -367,6 +367,21 @@ impl Cluster {
         head.owner_node_id.map(|id| id.to_string())
     }
 
+    /// Whether the lease of `node_id` is marked revoked, read from the
+    /// emulated store; `None` when it is absent.
+    #[allow(dead_code)]
+    pub fn lease_revoked(&self, node_id: &str) -> Option<bool> {
+        use oss_blob::BlobStore;
+        let Backing::Emulated(server) = &self._backing else {
+            panic!("the lease is read from the emulator");
+        };
+        let key = format!("cluster/members/lease-{node_id}");
+        let mut buf = vec![0u8; 1 << 16];
+        let read = server.store().read_register(&key, &mut buf).ok()??;
+        let lease = oss_format::NodeLease::parse(buf.get(..read.len)?).ok()?;
+        Some(lease.revoked)
+    }
+
     /// The slot of the live node that owns `index`'s managed-index runs: the
     /// rendezvous winner on its name among the nodes that run.
     #[allow(dead_code)]

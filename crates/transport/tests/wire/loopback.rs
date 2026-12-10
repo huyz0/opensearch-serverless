@@ -416,3 +416,43 @@ fn a_stopping_server_answers_the_request_it_has_taken_before_closing() {
     drop(server);
     call.join().unwrap().expect("answered, not cut off");
 }
+
+#[test]
+fn closing_a_peer_fails_the_calls_waiting_on_it_at_once_and_only_that_process() {
+    let budget = budget();
+    let server = serve(
+        config(),
+        &budget,
+        handlers(vec![("test:slow", Arc::new(Slow(Duration::from_secs(5))))]),
+    );
+    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let peer = peer(&server);
+    let waiting = {
+        let (client, peer) = (Arc::clone(&client), peer.clone());
+        thread::spawn(move || {
+            let began = Instant::now();
+            let result = client.call(&peer, call("test:slow", false, 20_000), |_| Ok(()));
+            (result.is_err(), began.elapsed())
+        })
+    };
+    assert!(
+        eventually(|| server.in_flight() == 1),
+        "the call is waiting"
+    );
+    // Another process at the address is left alone.
+    client.close_peer(peer.address, "another-process");
+    thread::sleep(Duration::from_millis(200));
+    assert!(
+        !waiting.is_finished(),
+        "a socket to another process stays open"
+    );
+    client.close_peer(peer.address, "eph-1");
+    let (failed, took) = waiting.join().unwrap();
+    assert!(failed, "the waiting call fails");
+    assert!(
+        took < Duration::from_secs(4),
+        "at once, not at its deadline: {took:?}"
+    );
+    // The next call opens a fresh socket and is answered.
+    assert_eq!(echo(&client, &peer, b"again", false).unwrap(), b"again");
+}

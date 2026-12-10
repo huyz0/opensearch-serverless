@@ -51,10 +51,18 @@ impl Handler for HeartbeatHandler {
     }
 }
 
-/// Hears that a verdict declared this node dead and asks for a renewal at
-/// the next tick (`internal:serverless/lease/dead`). It checks the process
-/// named, so a notice meant for an earlier process of the node does nothing.
-pub struct DeadHandler(pub Arc<Membership>);
+/// Hears that a verdict declared a process dead (`internal:serverless/lease/dead`).
+/// A notice naming this process asks for a renewal at the next tick, so a
+/// node that is alive after all renews at once. One naming another process
+/// asks for a fleet refresh at the next tick, so the view drops the dead
+/// node within seconds, not at the next period. A notice for an earlier
+/// process of this node does nothing. The notice is advisory: it decides
+/// when to read the leases, never what they say.
+pub struct DeadHandler(
+    pub Arc<Membership>,
+    /// The client whose calls to the process named are failed at once.
+    pub Option<Arc<oss_transport::client::Client>>,
+);
 
 impl DeadHandler {
     /// The action it answers.
@@ -71,6 +79,21 @@ impl Handler for DeadHandler {
             .is_some_and(|own| own.ephemeral_id == notice.ephemeral_id);
         if mine {
             self.0.request_renewal();
+        } else {
+            // Another process was judged dead: the view that lists it is
+            // out of date, so it is read again at the next tick, and the
+            // calls this node has waiting on it end now.
+            self.0.request_refresh();
+            if let Some(client) = &self.1
+                && let Some(lease) = self
+                    .0
+                    .current()
+                    .iter()
+                    .find(|l| l.ephemeral_id == notice.ephemeral_id)
+                && let Ok(address) = lease.address.parse()
+            {
+                client.close_peer(address, &lease.ephemeral_id);
+            }
         }
         ProbeAnswer { answered: mine }
             .write(out)
@@ -239,7 +262,7 @@ mod tests {
         membership
             .renew(&NodeLease::new("n1", "en1", "127.0.0.1:9300", 0))
             .expect("renew");
-        let handler = DeadHandler(Arc::clone(&membership));
+        let handler = DeadHandler(Arc::clone(&membership), None);
         let tell = |ephemeral: &str| {
             let mut message = Vec::new();
             HeartbeatRequest {
@@ -266,12 +289,21 @@ mod tests {
         assert!(!tell("an-earlier-process"));
         assert!(
             !membership.take_renewal_request(),
-            "a notice for another process is ignored"
+            "a notice for another process asks for no renewal"
         );
+        assert!(
+            membership.take_refresh_request(),
+            "but for a read of the fleet"
+        );
+        assert!(!membership.take_refresh_request(), "once");
         assert!(tell("en1"));
         assert!(
             membership.take_renewal_request(),
             "the renewal is asked for"
+        );
+        assert!(
+            !membership.take_refresh_request(),
+            "a notice for this process asks for no refresh"
         );
     }
 
@@ -281,7 +313,7 @@ mod tests {
         membership
             .renew(&NodeLease::new("n1", "en1", "127.0.0.1:9300", 0))
             .expect("renew");
-        let handler = DeadHandler(Arc::clone(&membership));
+        let handler = DeadHandler(Arc::clone(&membership), None);
         let variable = VariableHeader::default();
         let request = Request {
             action: DeadHandler::ACTION,

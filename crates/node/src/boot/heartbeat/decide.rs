@@ -97,6 +97,26 @@ pub struct Judge {
     origin: Instant,
 }
 
+/// The most peers told at once.
+const TELL_WIDTH: usize = 8;
+
+/// Tells every live peer but this node and the dead one that `dead` was
+/// judged dead, `TELL_WIDTH` at a time: one small message each, once a
+/// verdict, and the verdicts are capped a minute.
+fn tell_peers(ping: &dyn Ping, live: &[NodeLease], me: &str, dead: &NodeLease) {
+    let peers: Vec<&NodeLease> = live // ALLOC: the live peers, at most max_members.
+        .iter()
+        .filter(|l| l.node_id != me && l.node_id != dead.node_id)
+        .collect();
+    for chunk in peers.chunks(TELL_WIDTH) {
+        std::thread::scope(|scope| {
+            for peer in chunk {
+                scope.spawn(move || ping.tell_dead_to(peer, dead));
+            }
+        });
+    }
+}
+
 impl Judge {
     /// A judge revoking through `membership`.
     pub fn new(membership: Arc<Membership>) -> Self {
@@ -154,6 +174,8 @@ impl Judge {
                 recorded.push(id.clone()); // ALLOC: one id a verdict.
                 // A node that is alive after all renews at once on this.
                 ping.notify_dead(suspect);
+                ping.end_calls_to(suspect);
+                tell_peers(ping, &live, me, suspect);
             }
         }
         recorded
@@ -176,6 +198,10 @@ mod tests {
         dead: HashSet<String>,
         blind: bool,
         told: Mutex<Vec<String>>,
+        /// The peers told that a process was dead.
+        peers_told: Mutex<Vec<String>>,
+        /// The processes whose waiting calls were ended.
+        ended: Mutex<Vec<String>>,
     }
 
     impl Ping for Fake {
@@ -194,6 +220,17 @@ mod tests {
             self.told.lock().unwrap().push(lease.node_id.clone());
         }
 
+        fn end_calls_to(&self, lease: &NodeLease) {
+            self.ended.lock().unwrap().push(lease.node_id.clone());
+        }
+
+        fn tell_dead_to(&self, peer: &NodeLease, dead: &NodeLease) {
+            self.peers_told
+                .lock()
+                .unwrap()
+                .push(format!("{}:{}", peer.node_id, dead.node_id));
+        }
+
         fn probe(&self, via: &NodeLease, target: &NodeLease) -> Probe {
             if self.dead.contains(&via.node_id) {
                 Probe::Unreachable
@@ -210,6 +247,8 @@ mod tests {
             dead: ids.iter().map(|i| (*i).to_owned()).collect(),
             blind: false,
             told: Mutex::default(),
+            peers_told: Mutex::default(),
+            ended: Mutex::default(),
         }
     }
 
@@ -326,6 +365,25 @@ mod tests {
             vec!["n3"],
             "the dead is told once"
         );
+        let mut peers = fleet.peers_told.lock().unwrap().clone();
+        peers.sort();
+        let mut want: Vec<String> = (0..30)
+            .map(|i| format!("n{i}"))
+            .filter(|id| *id != "n3" && *id != me)
+            .map(|id| format!("{id}:n3"))
+            .collect();
+        want.sort();
+        assert_eq!(
+            peers, want,
+            "every live peer but the observer and the dead is told, once"
+        );
+        assert!(blind.peers_told.lock().unwrap().is_empty());
+        assert_eq!(
+            *fleet.ended.lock().unwrap(),
+            vec!["n3"],
+            "the calls waiting on the dead are ended, and only on a verdict"
+        );
+        assert!(blind.ended.lock().unwrap().is_empty());
     }
 
     #[test]
