@@ -194,7 +194,11 @@ def mapping_cases():
         for qn, body in queries:
             b = dict(body)
             b.update({"_source": False, "sort": [{"n": "asc"}] if "sort" not in b else b["sort"], "size": 50, "track_total_hits": True})
-            steps.append({"name": tag + ": " + qn, "request": {"method": "POST", "path": "/%s/_search" % idx, "body": b}, "normalise": norm})
+            n = norm
+            if tag == "doc-values-false" and qn == "docvalue_fields":
+                # stock fails the search: an error body has no `took`, and carries generated ids
+                n = [{"pointer": "/body/error/failed_shards/0/node", "reason": "a generated id"}]
+            steps.append({"name": tag + ": " + qn, "request": {"method": "POST", "path": "/%s/_search" % idx, "body": b}, "normalise": n})
         return idx, steps
     cases = []
     cases.append(case("ignore-above", {"properties": {"line": {"type": "wildcard", "ignore_above": 5}, "n": {"type": "integer"}}},
@@ -216,9 +220,18 @@ def mapping_cases():
     cases.append(case("copy-to", {"properties": {"line": {"type": "wildcard", "copy_to": "all"}, "all": {"type": "keyword"}, "n": {"type": "integer"}}},
                       [{"n": 0, "line": "copied"}],
                       [("copied", {"query": {"term": {"all": "copied"}}})]))
-    cases.append(case("doc-values-false", {"properties": {"line": {"type": "wildcard", "doc_values": False}}}, None, []))
+    cases.append(case("doc-values-false", {"properties": {"line": {"type": "wildcard", "doc_values": False}, "n": {"type": "integer"}}},
+                      [{"n": 0, "line": "Hello World"}, {"n": 1, "line": "hello there"}],
+                      [("term", {"query": {"term": {"line": "Hello World"}}}), ("wildcard", {"query": {"wildcard": {"line": "*World"}}}),
+                       ("order matters", {"query": {"wildcard": {"line": "*World*Hello*"}}}), ("regexp", {"query": {"regexp": {"line": ".*llo.*"}}}),
+                       ("exists", {"query": {"exists": {"field": "line"}}}), ("docvalue_fields", {"query": {"match_all": {}}, "docvalue_fields": ["line"]})]))
     cases.append(case("unknown-parameter", {"properties": {"line": {"type": "wildcard", "analyzer": "standard"}}}, None, []))
-    cases.append(case("normalizer", {"properties": {"line": {"type": "wildcard", "normalizer": "lowercase"}}}, None, []))
+    cases.append(case("normalizer", {"properties": {"line": {"type": "wildcard", "normalizer": "lowercase"}, "n": {"type": "integer"}}},
+                      [{"n": 0, "line": "Hello World"}, {"n": 1, "line": ["Zed", "ALPHA"]}, {"n": 2, "line": "\u0130stanbul"}],
+                      [("term", {"query": {"term": {"line": "HELLO WORLD"}}}), ("terms", {"query": {"terms": {"line": ["ZED"]}}}), ("terms lower", {"query": {"terms": {"line": ["zed"]}}}),
+                       ("wildcard", {"query": {"wildcard": {"line": "HELLO*"}}}), ("prefix", {"query": {"prefix": {"line": "AL"}}}),
+                       ("regexp", {"query": {"regexp": {"line": "[A-Z]+ .*"}}}), ("match", {"query": {"match": {"line": "ALPHA"}}}),
+                       ("dotted I", {"query": {"wildcard": {"line": "i*"}}}), ("docvalue_fields", {"query": {"match_all": {}}, "docvalue_fields": ["line"]})]))
     cases.append(case("index-false", {"properties": {"line": {"type": "wildcard", "index": False}}}, None, []))
     return cases
 

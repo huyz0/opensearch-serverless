@@ -399,7 +399,8 @@ fn exists_one(cx: &QueryContext<'_>, field: &str) -> Result<Clause, Failure> {
         // ALLOC: error path; one message.
         return Err(unsupported(&format!("an exists query on {what} [{field}]")));
     }
-    let inner = if f.doc_values || f.ty == FieldType::Text {
+    // A `wildcard` field keeps its doc values whatever `doc_values` says.
+    let inner = if f.doc_values || matches!(f.ty, FieldType::Text | FieldType::Wildcard) {
         Clause::Exists(FieldExistsQuery::new(field))
     } else {
         Clause::Term(TermQuery::new("_field_names", field.as_bytes()))
