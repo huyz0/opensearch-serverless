@@ -141,11 +141,13 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
 /// The settings read once at start by their own key, that no environment
 /// variable ever set.
 #[must_use]
-pub fn at_start() -> [&'static Setting; 7] {
+pub fn at_start() -> [&'static Setting; 9] {
     use crate::quorum_log_setting as quorum;
     [
         crate::copies_setting::PEER_READ_WORKERS.setting(),
         crate::copies_setting::PEER_READ_QUEUE.setting(),
+        crate::copies_setting::CONFIRM_BULK_WORKERS.setting(),
+        crate::copies_setting::CONFIRM_BULK_QUEUE.setting(),
         quorum::REPLICA_ENABLED.setting(),
         quorum::REPLICA_WORKERS.setting(),
         quorum::REPLICA_QUEUE.setting(),

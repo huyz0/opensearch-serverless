@@ -22,6 +22,7 @@ fn a_full_lane_refuses_its_actions_and_the_shared_workers_still_serve() {
         actions: vec!["test:hold".to_owned()],
         workers: 1,
         queue: 1,
+        header: None,
     }];
     let server = serve(
         config,
@@ -69,8 +70,13 @@ fn an_action_in_two_lanes_or_an_empty_lane_is_refused_at_bind() {
         actions: vec!["test:hold".to_owned()],
         workers: 1,
         queue,
+        header: None,
     };
-    for lanes in [vec![lane(1), lane(1)], vec![lane(0)]] {
+    let bulk = || Lane {
+        header: Some(("lane".to_owned(), "bulk".to_owned())),
+        ..lane(1)
+    };
+    for lanes in [vec![lane(1), lane(1)], vec![lane(0)], vec![bulk(), bulk()]] {
         let mut config = config();
         config.lanes = lanes;
         let bound = oss_transport::server::Server::bind(
@@ -111,6 +117,7 @@ fn a_handler_learns_how_long_its_request_waited_for_a_worker() {
         actions: vec!["test:waited".to_owned()],
         workers: 1,
         queue: 4,
+        header: None,
     }];
     let handler = Arc::new(Waited(
         std::sync::Mutex::new(Vec::new()),
@@ -151,4 +158,88 @@ fn a_handler_learns_how_long_its_request_waited_for_a_worker() {
         "{waited:?}"
     );
     assert_eq!(oss_transport::server::waited(), std::time::Duration::ZERO);
+}
+
+/// Counts each request, then holds it until let go.
+struct Held(
+    Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    Arc<AtomicUsize>,
+);
+
+impl oss_transport::server::Handler for Held {
+    fn handle(
+        &self,
+        _: &oss_transport::server::Request<'_>,
+        _: &mut oss_transport::stream::Output<'_>,
+    ) -> Result<(), oss_transport::exception::RemoteException> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        let (open, wake) = &*self.0;
+        let mut open = open.lock().unwrap();
+        while !*open {
+            open = wake.wait(open).unwrap();
+        }
+        Ok(())
+    }
+}
+
+// docs/specs/ebs-recopy-time AC-5: a lane taking an action's requests that
+// carry a header leaves its other requests to the action's own lane, so a
+// full lane of either kind does not stop the other.
+#[test]
+fn a_header_lane_takes_its_requests_while_the_actions_own_lane_is_full() {
+    let budget = budget();
+    let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut config = config();
+    let lane = |header: Option<(String, String)>| Lane {
+        actions: vec!["test:hold".to_owned()],
+        workers: 1,
+        queue: 1,
+        header,
+    };
+    config.lanes = vec![
+        lane(None),
+        lane(Some(("lane".to_owned(), "bulk".to_owned()))),
+    ];
+    let server = serve(
+        config,
+        &budget,
+        handlers(vec![(
+            "test:hold",
+            Arc::new(Held(Arc::clone(&gate), Arc::clone(&started))),
+        )]),
+    );
+    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let peer = peer(&server);
+    let headers: &'static [(String, String)] =
+        Box::leak(vec![("lane".to_owned(), "bulk".to_owned())].into_boxed_slice());
+    let spawn = |bulk: bool| {
+        let (client, peer) = (Arc::clone(&client), peer.clone());
+        thread::spawn(move || {
+            let mut call = call("test:hold", false, 10_000);
+            if bulk {
+                call.headers = headers;
+            }
+            client.call(&peer, call, |_| Ok(())).map(|_| ())
+        })
+    };
+    // The action's own lane: one running, one queued.
+    let plain = [spawn(false), spawn(false)];
+    assert!(eventually(
+        || started.load(Ordering::SeqCst) == 1 && server.in_flight() == 2
+    ));
+    // A request with the header still starts at once on its own lane.
+    let bulk = spawn(true);
+    assert!(eventually(|| started.load(Ordering::SeqCst) == 2));
+    // The action's own lane is still full.
+    match client.call(&peer, call("test:hold", false, 5_000), |_| Ok(())) {
+        Err(CallError::Remote(e)) => assert_eq!(e.http_status(), 429),
+        other => panic!("{other:?}"),
+    }
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    for call in plain.into_iter().chain([bulk]) {
+        call.join().unwrap().unwrap();
+    }
+    assert_eq!(started.load(Ordering::SeqCst), 3);
 }

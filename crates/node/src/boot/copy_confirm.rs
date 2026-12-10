@@ -13,7 +13,7 @@ use std::time::Duration;
 use oss_cluster::holdings::{Holdings, HoldingsError, Reconciled};
 use oss_cluster::lease::{LeaseClock, Membership};
 use oss_transport::actions::blob::BLOB_READ_ACTION;
-use oss_transport::actions::copy_confirm::COPY_CONFIRM_ACTION;
+use oss_transport::actions::copy_confirm::{BULK_LANE_HEADER, COPY_CONFIRM_ACTION};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 use oss_transport::server::{Lane, ServerConfig};
@@ -110,6 +110,7 @@ pub(super) fn with_lane(config: &NodeConfig, transport: ServerConfig) -> ServerC
             actions: vec![BLOB_READ_ACTION.to_owned()],
             workers: lane.workers,
             queue: lane.queue,
+            header: None,
         });
     }
     if let Some(lane) = lane(config) {
@@ -118,6 +119,17 @@ pub(super) fn with_lane(config: &NodeConfig, transport: ServerConfig) -> ServerC
             actions: vec![COPY_CONFIRM_ACTION.to_owned()],
             workers: lane.workers,
             queue: lane.queue,
+            header: None,
+        });
+    }
+    if let Some(lane) = config.local_copy.as_ref().and_then(|c| c.confirm_bulk) {
+        let (key, value) = BULK_LANE_HEADER;
+        transport.lanes.push(Lane {
+            // ALLOC: one action name and one header, once a node.
+            actions: vec![COPY_CONFIRM_ACTION.to_owned()],
+            workers: lane.workers,
+            queue: lane.queue,
+            header: Some((key.to_owned(), value.to_owned())),
         });
     }
     transport
@@ -362,6 +374,7 @@ mod tests {
             actions: vec![BLOB_READ_ACTION.to_owned()],
             workers: 2,
             queue: 32,
+            header: None,
         }
     }
 
@@ -381,7 +394,16 @@ mod tests {
                     actions: vec![COPY_CONFIRM_ACTION.to_owned()],
                     workers: 3,
                     queue: 7,
-                }
+                    header: None,
+                },
+                // Drains' and repairs' asks, at the settings' defaults
+                // (docs/specs/ebs-recopy-time).
+                Lane {
+                    actions: vec![COPY_CONFIRM_ACTION.to_owned()],
+                    workers: 2,
+                    queue: 64,
+                    header: Some((BULK_LANE_HEADER.0.to_owned(), BULK_LANE_HEADER.1.to_owned())),
+                },
             ]
         );
     }

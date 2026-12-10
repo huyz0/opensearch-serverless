@@ -9,6 +9,9 @@ use oss_types::settings::Source;
 use super::{moved, node_config, over, refusals, warnings};
 use crate::boot::config::NodeConfig;
 
+#[path = "persisted_bulk_tests.rs"]
+mod bulk;
+
 struct Held(BTreeMap<&'static str, &'static str>);
 
 impl Source for Held {

@@ -37,6 +37,28 @@ pub const CONFIRM_QUEUE: IntSetting = IntSetting::new(
     "Requests queued on the holder's copy confirm lane before it answers busy; read at start.",
 );
 
+/// `serverless.copies.confirm.bulk_workers`: the workers of the holder's
+/// lane for drains' and repairs' asks, apart from writers'. Read at start.
+pub const CONFIRM_BULK_WORKERS: IntSetting = IntSetting::new(
+    "serverless.copies.confirm.bulk_workers",
+    2,
+    1,
+    64,
+    Scope::Node,
+    "Workers of the holder's lane for drains' and repairs' copy asks; read at start.",
+);
+
+/// `serverless.copies.confirm.bulk_queue`: the holder's bulk lane's queue;
+/// a request past it is refused busy. Read at start.
+pub const CONFIRM_BULK_QUEUE: IntSetting = IntSetting::new(
+    "serverless.copies.confirm.bulk_queue",
+    64,
+    1,
+    4_096,
+    Scope::Node,
+    "Drains' and repairs' copy asks queued on the holder's bulk lane before it answers busy; read at start.",
+);
+
 /// `serverless.copies.publish_gate` (was `OSS_EBS_PUBLISH_AFTER_COPIES`):
 /// `off`, `observe` (ask, count, publish anyway) or `enforce` (publish only
 /// with enough copies). Every writer follows each change; one started with
@@ -237,6 +259,8 @@ pub static SETTINGS: &[&Setting] = &[
     HOLDER_ENABLED.setting(),
     CONFIRM_WORKERS.setting(),
     CONFIRM_QUEUE.setting(),
+    CONFIRM_BULK_WORKERS.setting(),
+    CONFIRM_BULK_QUEUE.setting(),
     PUBLISH_GATE.setting(),
     MIN_COPIES.setting(),
     INDEX_MIN_COPIES.setting(),

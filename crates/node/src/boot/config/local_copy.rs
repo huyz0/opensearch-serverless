@@ -53,6 +53,14 @@ pub(in crate::boot) fn read(
         // `indices.recovery.max_bytes_per_sec` in the register sets it while
         // the node runs (crate::copy_tuning); this is its default.
         bytes_per_second: crate::copy_tuning::DEFAULT_RECOVERY,
+        confirm_bulk: match confirm {
+            Some(_) => Some(lane_of(
+                bounded,
+                crate::copies_setting::CONFIRM_BULK_WORKERS.setting(),
+                crate::copies_setting::CONFIRM_BULK_QUEUE.setting(),
+            )?),
+            None => None,
+        },
         confirm,
     }))
 }
@@ -90,8 +98,22 @@ pub(in crate::boot) fn serving(
     if or("OSS_LOCAL_COPY_DIR", "").is_empty() {
         return Ok(None);
     }
-    // The lookup already answers these from the register, checked by their
-    // settings, or by their defaults; the bounds are the settings' own.
+    lane_of(
+        bounded,
+        crate::copies_setting::PEER_READ_WORKERS.setting(),
+        crate::copies_setting::PEER_READ_QUEUE.setting(),
+    )
+    .map(Some)
+}
+
+/// A lane of the `workers` and `queue` settings, read from the register at
+/// start: the lookup answers them checked by their settings, or by their
+/// defaults; the bounds are the settings' own.
+fn lane_of(
+    bounded: Bounded<'_>,
+    workers: &oss_types::settings::Setting,
+    queue: &oss_types::settings::Setting,
+) -> Result<ConfirmLane, String> {
     let read = |setting: &oss_types::settings::Setting| -> Result<usize, String> {
         let oss_types::settings::Kind::Int { default, min, max } = setting.kind else {
             return Err(format!("[{}] is not a number setting", setting.key));
@@ -101,10 +123,10 @@ pub(in crate::boot) fn serving(
         let value = bounded(setting.key, &default.to_string(), low, high)?;
         Ok(usize::try_from(value).unwrap_or(1))
     };
-    Ok(Some(ConfirmLane {
-        workers: read(crate::copies_setting::PEER_READ_WORKERS.setting())?,
-        queue: read(crate::copies_setting::PEER_READ_QUEUE.setting())?,
-    }))
+    Ok(ConfirmLane {
+        workers: read(workers)?,
+        queue: read(queue)?,
+    })
 }
 
 /// `serverless.wal.node_log.quorum.replica.enabled` and its lane and size,
@@ -177,6 +199,7 @@ mod tests {
                 max_extents: 100_000,
                 bytes_per_second: 128 << 20,
                 confirm: None,
+                confirm_bulk: None,
             }))
         );
         let mut set = ON.to_vec();

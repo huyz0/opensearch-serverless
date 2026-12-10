@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use oss_format::NodeLease;
 use oss_transport::actions::copy_confirm::{
-    COPY_CONFIRM_ACTION, CopyConfirmRequest, CopyConfirmResponse, MALFORMED_CONFIRM,
+    BULK_LANE_HEADER, COPY_CONFIRM_ACTION, CopyConfirmRequest, CopyConfirmResponse,
+    MALFORMED_CONFIRM,
 };
 use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
 use oss_transport::client::{Call, CallError, Client, PeerId};
@@ -46,17 +47,25 @@ impl ConfirmLink for TransportConfirmLink {
         request
             .write(&mut Output::new(&mut message, MAX_CONFIRM_MESSAGE))
             .map_err(|_| LinkError::Lost)?;
+        // A bulk ask waits on the holder's bulk lane: the header is signed.
+        let (lane, bulk) = BULK_LANE_HEADER;
+        // ALLOC: one header a bulk ask.
+        let mut signed: Vec<(String, String)> = Vec::with_capacity(2);
+        if request.bulk {
+            signed.push((lane.to_owned(), bulk.to_owned()));
+        }
         let mac = self
             .auth
             .sign(
                 COPY_CONFIRM_ACTION,
                 &message,
                 &identity(&holder.node_id, &holder.ephemeral_id),
-                &[],
+                &signed,
             )
             .ok_or(LinkError::Lost)?;
+        let mut headers = signed;
         // ALLOC: the MAC header, one entry.
-        let headers = [(MAC_HEADER.to_owned(), mac)];
+        headers.push((MAC_HEADER.to_owned(), mac));
         let peer = PeerId {
             address,
             // ALLOC: one ephemeral id a call.

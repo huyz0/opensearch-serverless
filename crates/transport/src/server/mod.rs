@@ -30,6 +30,7 @@ use crate::node::DiscoveryNode;
 use crate::stream::Output;
 use crate::version::WireVersion;
 
+mod lanes;
 mod reply;
 
 pub use reply::waited;
@@ -68,6 +69,10 @@ pub struct Lane {
     pub workers: usize,
     /// Its requests that may wait for a worker.
     pub queue: usize,
+    /// When set, only requests of its actions carrying this request header
+    /// with this value; the rest go to the lane serving the action without
+    /// one, or to the shared workers. The header is signed as any other.
+    pub header: Option<(String, String)>,
 }
 
 /// The largest frame a server reads or writes unless configured otherwise.
@@ -126,9 +131,8 @@ pub type Handlers = HashMap<String, Arc<dyn Handler>>;
 struct Shared {
     config: ServerConfig,
     handlers: Handlers,
-    /// The lane each lane action is queued on, as an index past the shared
-    /// queue's 0.
-    lane_of: HashMap<String, usize>,
+    /// The lane each request is queued on.
+    lanes: lanes::Lanes,
     reader: FrameReader,
     /// The pool a large answer's copies are reserved from.
     budget: MemoryBudget,
@@ -208,30 +212,11 @@ impl Server {
         let address = listener.local_addr()?;
         let budget_for_answers = budget.clone();
         let reader = FrameReader::new(budget, config.max_frame_bytes);
-        // ALLOC: one entry an action a lane serves, set at start.
-        let mut lane_of = HashMap::new();
-        for (i, lane) in config.lanes.iter().enumerate() {
-            if lane.queue == 0 || lane.workers == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "a transport lane needs a worker and a queue",
-                ));
-            }
-            for action in &lane.actions {
-                if lane_of
-                    .insert(action.clone(), i.saturating_add(1))
-                    .is_some()
-                {
-                    // ALLOC: one message, refusing to start.
-                    let message = format!("{action} is in two transport lanes");
-                    return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
-                }
-            }
-        }
+        let lanes = lanes::Lanes::new(&config.lanes)?;
         let shared = Arc::new(Shared {
             config,
             handlers,
-            lane_of,
+            lanes,
             reader,
             budget: budget_for_answers,
             channels: AtomicUsize::new(0),
@@ -431,7 +416,7 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender
                 );
                 // ALLOC: one action name per request refused for a full queue.
                 let action = frame.variable.action.clone();
-                let lane = shared.lane_of.get(&action).copied().unwrap_or(0);
+                let lane = shared.lanes.of(&action, &frame.variable);
                 let Some(queue) = jobs.get(lane) else {
                     return;
                 };

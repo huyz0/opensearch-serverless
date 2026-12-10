@@ -75,6 +75,9 @@ pub struct Settings {
     pub bytes_per_second: u64,
     /// EBS mode: answers copy confirmations on a lane of its own; `None` off.
     pub confirm: Option<ConfirmLane>,
+    /// The lane drains' and repairs' confirmations run on; `None` with
+    /// confirmations off.
+    pub confirm_bulk: Option<ConfirmLane>,
 }
 
 /// The transport lane copy confirmations run on (`OSS_EBS_COPY_CONFIRM_*`).

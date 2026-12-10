@@ -33,7 +33,7 @@ mod search_shard;
 mod support;
 mod tail;
 mod tasks;
-mod transport;
+pub(crate) mod transport;
 
 use std::time::{Duration, Instant};
 use std::{net::TcpListener, sync::Arc};

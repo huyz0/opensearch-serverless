@@ -449,6 +449,7 @@ mod release;
 mod rules;
 mod shorts;
 mod window;
+mod wire;
 
 // docs/specs/ebs-disk-weights AC-7
 #[test]

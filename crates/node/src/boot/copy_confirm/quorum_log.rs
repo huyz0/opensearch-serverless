@@ -136,6 +136,7 @@ pub(super) fn with_lane(config: &NodeConfig, mut transport: ServerConfig) -> Ser
             actions: ACTIONS.iter().map(|a| (*a).to_owned()).collect(),
             workers: quorum.workers,
             queue: quorum.queue,
+            header: None,
         });
     }
     transport

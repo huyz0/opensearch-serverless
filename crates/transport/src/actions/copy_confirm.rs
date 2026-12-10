@@ -41,6 +41,10 @@ pub const MAX_CONFIRM_UUID_BYTES: usize = 64;
 /// The longest index name a request names.
 pub const MAX_CONFIRM_NAME_BYTES: usize = 255;
 
+/// The request header, and its value, a request with the bulk mark is sent
+/// with, so a holder queues it on its bulk lane before reading it.
+pub const BULK_LANE_HEADER: (&str, &str) = ("_serverless_copy_lane", "bulk");
+
 /// The message of the failure a holder answers a request it cannot read,
 /// among them one carrying a flag it does not know: an asker that sent the
 /// deadline or the bulk mark asks again without them.

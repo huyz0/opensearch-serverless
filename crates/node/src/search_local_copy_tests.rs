@@ -59,6 +59,7 @@ fn an_opened_shard_is_copied_and_a_cold_reopen_reads_no_file_bytes_from_s3() {
             max_extents: 10_000,
             bytes_per_second: 1 << 30,
             confirm: None,
+            confirm_bulk: None,
         },
         Arc::clone(&s3) as Arc<dyn BlobStore>,
         Arc::new(NoPace),
