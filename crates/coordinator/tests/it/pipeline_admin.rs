@@ -28,6 +28,7 @@ fn a_pipeline_of_supported_processors_is_accepted() {
         ("set", r#"{"field":"a","value":1}"#),
         ("date", r#"{"field":"a","formats":["ISO8601"]}"#),
         ("dissect", r#"{"field":"a","pattern":"%{b}"}"#),
+        ("drop", "{}"),
         (
             "foreach",
             r#"{"field":"a","processor":{"trim":{"field":"_ingest._value"}}}"#,
