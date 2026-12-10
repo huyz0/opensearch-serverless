@@ -105,10 +105,16 @@ thread_local! {
 /// longer than `limit`: a group placed again inside a hold window must not
 /// run past the window's end.
 pub fn capped<T>(limit: Duration, send: impl FnOnce() -> T) -> T {
-    let before = CAP.with(|c| c.replace(Some(limit)));
-    let out = send();
-    CAP.with(|c| c.set(before));
-    out
+    /// Restores the earlier cap when the send ends, a panic included: the
+    /// thread is a pooled worker that serves the next request.
+    struct Restore(Option<Duration>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CAP.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(CAP.with(|c| c.replace(Some(limit))));
+    send()
 }
 
 /// The wait for an owner: `timeout`, cut to the cap [`capped`] set.
@@ -258,5 +264,8 @@ mod cap_tests {
         let longer = capped(Duration::from_secs(90), || wait_for(full));
         assert_eq!(longer, full, "a cap never lengthens the wait");
         assert_eq!(wait_for(full), full, "and is gone after");
+        let panicked = std::panic::catch_unwind(|| capped(Duration::from_secs(1), || panic!("x")));
+        assert!(panicked.is_err());
+        assert_eq!(wait_for(full), full, "and after a panic");
     }
 }

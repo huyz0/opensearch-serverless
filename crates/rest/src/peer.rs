@@ -15,7 +15,11 @@ thread_local! {
     static CURRENT: RefCell<Option<Peer>> = const { RefCell::new(None) };
 }
 
-/// The connection the request being served came in on.
+/// The connection the request being served came in on. A peek flips the
+/// shared socket to non-blocking and back, so [`Peer::gone`] is only to be
+/// called while the serving thread waits on the handler and neither reads
+/// nor writes the stream. A client that half-closes (sends, then shuts its
+/// writing end, still reading) counts as gone.
 #[derive(Clone, Debug)]
 pub struct Peer(Arc<Held>);
 
