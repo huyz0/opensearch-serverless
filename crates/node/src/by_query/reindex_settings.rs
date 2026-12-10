@@ -67,6 +67,7 @@ impl Default for ReindexSettings {
 
 /// A reader of the settings as the cluster register and this node hold them,
 /// asked each time a reindex starts.
+#[cfg(feature = "reader")]
 pub fn following<S: oss_blob::BlobStore + 'static>(
     search: &std::sync::Arc<crate::search::SearchService<S>>,
 ) -> super::ReindexSettingsFn {
