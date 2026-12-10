@@ -10,7 +10,7 @@ use oss_blob::register::{RegisterRead, SwapOutcome};
 use oss_blob::state::StateStore;
 use oss_blob::store::ListPage;
 
-use crate::command::{Op, Query, Reply};
+use crate::command::{Change, Op, Query, Reply};
 use crate::wire::Request;
 
 /// How requests reach the group. An implementation finds the leader and
@@ -46,6 +46,46 @@ impl<E: Exchange> GroupStore<E> {
             Some(Reply::Refused(why)) if why.contains("full") => Err(BlobError::CapacityExceeded),
             Some(Reply::Refused(why)) => Err(BlobError::InvalidArgument(why)),
             Some(reply) => Ok(reply),
+        }
+    }
+
+    /// The changes to registers under `prefix` after apply index `after`
+    /// (0 for none seen), at most `max`, with the token to ask with next;
+    /// `None` when `after` is older than the changes the group keeps, and
+    /// the caller takes [`GroupStore::head`], lists the registers again and
+    /// resumes from that head.
+    ///
+    /// # Errors
+    /// The group did not answer, or answered something else.
+    pub fn changes(
+        &self,
+        after: u64,
+        prefix: &str,
+        max: usize,
+    ) -> BlobResult<Option<(Vec<Change>, u64)>> {
+        let ask = Request::Query(Query::Changes {
+            after,
+            prefix: prefix.to_owned(),
+            max,
+        });
+        match self.ask(&ask)? {
+            Reply::Changes { events, token } => Ok(Some((events, token))),
+            Reply::TooOld => Ok(None),
+            _ => Err(BlobError::Unavailable),
+        }
+    }
+
+    /// The apply index the group is at now. A reader that lists the
+    /// registers (after a `None` from [`GroupStore::changes`], or at start)
+    /// takes this first and resumes from it: what the list already holds
+    /// comes again as changes, to be applied by generation.
+    ///
+    /// # Errors
+    /// The group did not answer, or answered something else.
+    pub fn head(&self) -> BlobResult<u64> {
+        match self.changes(0, "", 0)? {
+            Some((_, token)) => Ok(token),
+            None => Err(BlobError::Unavailable),
         }
     }
 

@@ -491,6 +491,7 @@ impl Sim {
         }
         if self.events.is_multiple_of(64) {
             self.check_logs();
+            self.check_feeds();
         }
     }
 }

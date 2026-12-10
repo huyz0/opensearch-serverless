@@ -4,7 +4,7 @@
 use super::*;
 use crate::command::Reply;
 
-fn single() -> Raft {
+pub(super) fn single() -> Raft {
     let mut r = Raft::new(
         0,
         vec![0],
@@ -19,7 +19,7 @@ fn single() -> Raft {
 }
 
 // Feeds `input`, then answers every persist the way a disk would.
-fn sync_all(r: &mut Raft, input: Input) -> Vec<Action> {
+pub(super) fn sync_all(r: &mut Raft, input: Input) -> Vec<Action> {
     let mut seen = Vec::new();
     let mut next = Some(input);
     while let Some(i) = next.take() {
@@ -34,7 +34,7 @@ fn sync_all(r: &mut Raft, input: Input) -> Vec<Action> {
     seen
 }
 
-fn reply(actions: &[Action], want: u64) -> Option<Reply> {
+pub(super) fn reply(actions: &[Action], want: u64) -> Option<Reply> {
     actions.iter().find_map(|a| match a {
         Action::Respond { req, reply } if *req == want => Some(reply.clone()),
         _ => None,

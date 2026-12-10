@@ -8,7 +8,7 @@
 
 use oss_blob::register::SwapOutcome;
 
-use crate::command::{Op, Query, Reply};
+use crate::command::{Change, Op, Query, Reply};
 use crate::opcodec::{Cursor, get_op, put_op, put_str};
 use crate::raft::{Entry, Msg};
 
@@ -256,6 +256,12 @@ pub fn encode_request(request: &Request, out: &mut Vec<u8>) {
             put_str(out, start_after.as_deref().unwrap_or("").as_bytes());
             put_u64(out, u64::try_from(*max).unwrap_or(u64::MAX));
         }
+        Request::Query(Query::Changes { after, prefix, max }) => {
+            out.push(4);
+            put_u64(out, *after);
+            put_str(out, prefix.as_bytes());
+            put_u64(out, u64::try_from(*max).unwrap_or(u64::MAX));
+        }
     }
 }
 
@@ -281,6 +287,11 @@ pub fn decode_request(bytes: &[u8]) -> Option<Request> {
                 max,
             })
         }
+        4 => Request::Query(Query::Changes {
+            after: c.u64()?,
+            prefix: get_string(&mut c)?,
+            max: usize::try_from(c.u64()?).ok()?,
+        }),
         _ => return None,
     };
     finish(&c, request)
@@ -334,6 +345,22 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
         }
         Reply::Busy => out.push(9),
         Reply::Ambiguous => out.push(10),
+        Reply::Changes { events, token } => {
+            out.push(11);
+            put_u64(out, *token);
+            out.extend_from_slice(
+                &u32::try_from(events.len())
+                    .unwrap_or(u32::MAX)
+                    .to_le_bytes(),
+            );
+            for e in events {
+                put_u64(out, e.index);
+                put_str(out, e.key.as_bytes());
+                put_bool(out, e.generation.is_some());
+                put_u64(out, e.generation.unwrap_or(0));
+            }
+        }
+        Reply::TooOld => out.push(12),
     }
 }
 
@@ -384,6 +411,28 @@ pub fn decode_reply(bytes: &[u8]) -> Option<Reply> {
         }
         9 => Reply::Busy,
         10 => Reply::Ambiguous,
+        11 => {
+            let token = c.u64()?;
+            let n = usize::try_from(u32::from_le_bytes(c.take(4)?.try_into().ok()?)).ok()?;
+            // A change takes at least 21 bytes with its lengths.
+            if n > c.0.len() / 21 {
+                return None;
+            }
+            let mut events = Vec::with_capacity(n.min(1_024));
+            for _ in 0..n {
+                let index = c.u64()?;
+                let key = get_string(&mut c)?;
+                let has = get_bool(&mut c)?;
+                let g = c.u64()?;
+                events.push(Change {
+                    index,
+                    key,
+                    generation: has.then_some(g),
+                });
+            }
+            Reply::Changes { events, token }
+        }
+        12 => Reply::TooOld,
         _ => return None,
     };
     finish(&c, reply)

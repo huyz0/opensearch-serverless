@@ -58,6 +58,33 @@ impl Sim {
         self.violations.extend(found);
     }
 
+    /// Checks the change feeds: each replica's changes rise in index, none
+    /// is past what it applied, and every replica holding the change of an
+    /// index holds the same one.
+    pub fn check_feeds(&mut self) {
+        let mut seen: BTreeMap<u64, (String, Option<u64>)> = BTreeMap::new();
+        let mut found = Vec::new();
+        for raft in self.nodes.iter().filter_map(|n| n.raft.as_ref()) {
+            let mut last = 0;
+            for c in raft.feed_events() {
+                if c.index <= last || c.index > raft.applied_index() {
+                    found.push(format!(
+                        "feed of {} holds index {} after {last}, applied {}",
+                        raft.id(),
+                        c.index,
+                        raft.applied_index()
+                    ));
+                }
+                last = c.index;
+                let held = (c.key, c.generation);
+                if seen.entry(c.index).or_insert_with(|| held.clone()) != &held {
+                    found.push(format!("replicas disagree on the change at index {last}"));
+                }
+            }
+        }
+        self.violations.extend(found);
+    }
+
     /// Checks log matching across the live replicas, over the indices
     /// both still hold.
     pub fn check_logs(&mut self) {

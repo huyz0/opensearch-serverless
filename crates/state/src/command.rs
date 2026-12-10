@@ -76,6 +76,28 @@ pub enum Query {
         /// The page size.
         max: usize,
     },
+    /// What changed after apply index `after`, for keys with `prefix`: at
+    /// most `max` changes, in log order.
+    Changes {
+        /// The resume token: the apply index already seen (0 for none).
+        after: u64,
+        /// The key prefix.
+        prefix: String,
+        /// The most changes to return.
+        max: usize,
+    },
+}
+
+/// One register's change as applied: the entry's log index and the
+/// generation the register holds now, or `None` when it was deleted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    /// The index of the entry that changed it.
+    pub index: u64,
+    /// The register's key.
+    pub key: String,
+    /// Its generation after the change; `None` for a delete.
+    pub generation: Option<u64>,
 }
 
 /// The answer to one request.
@@ -97,6 +119,18 @@ pub enum Reply {
         /// Whether more keys match after the last.
         truncated: bool,
     },
+    /// The changes after a resume token, and the token to ask with next:
+    /// the last change's index when the page is full, else the apply index
+    /// the answer is current to.
+    Changes {
+        /// The changes, in log order.
+        events: Vec<Change>,
+        /// Where to resume.
+        token: u64,
+    },
+    /// The resume token is older than the changes kept: take the feed's head
+    /// (a `max` of 0), list the registers again and resume from that head.
+    TooOld,
     /// The write was refused by a check that is the same on every replica
     /// (a bad key or value, a full store, a generation out of range).
     Refused(&'static str),

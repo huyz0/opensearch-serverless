@@ -19,6 +19,6 @@ pub mod store;
 pub mod wal;
 pub mod wire;
 
-pub use command::{NodeId, Op, Query, Reply};
+pub use command::{Change, NodeId, Op, Query, Reply};
 pub use kv::Kv;
 pub use raft::{Action, Bug, Config, Entry, HardState, Input, Msg, Persist, Raft, Role, SnapWrite};

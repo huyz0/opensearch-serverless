@@ -8,7 +8,7 @@ use oss_state::wire::{
     MAX_WIRE, Request, decode_msg, decode_reply, decode_request, encode_msg, encode_reply,
     encode_request,
 };
-use oss_state::{Entry, Msg, Op, Query, Reply};
+use oss_state::{Change, Entry, Msg, Op, Query, Reply};
 
 fn ops() -> Vec<Op> {
     vec![
@@ -112,6 +112,11 @@ fn requests() -> Vec<Request> {
         start_after: Some("p/a".into()),
         max: 1,
     }));
+    v.push(Request::Query(Query::Changes {
+        after: 7,
+        prefix: "p/".into(),
+        max: 100,
+    }));
     v
 }
 
@@ -138,6 +143,26 @@ fn replies() -> Vec<Reply> {
         Reply::NotLeader(None),
         Reply::Busy,
         Reply::Ambiguous,
+        Reply::TooOld,
+        Reply::Changes {
+            events: vec![
+                Change {
+                    index: 4,
+                    key: "a".into(),
+                    generation: Some(9),
+                },
+                Change {
+                    index: 6,
+                    key: "b".into(),
+                    generation: None,
+                },
+            ],
+            token: 6,
+        },
+        Reply::Changes {
+            events: Vec::new(),
+            token: 12,
+        },
     ]
 }
 

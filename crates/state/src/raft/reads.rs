@@ -80,7 +80,7 @@ impl Raft {
             let acks = self.acked.values().filter(|c| **c >= read.ctx).count();
             let sure = acks.saturating_add(1) >= quorum || self.cfg.bug(Bug::ReadWithoutQuorum);
             if sure && self.applied >= read.index {
-                let reply = self.kv.query(&read.query);
+                let reply = self.answer(&read.query);
                 self.respond(read.req, reply);
             } else {
                 self.reads.push(read);

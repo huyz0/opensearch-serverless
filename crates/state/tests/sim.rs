@@ -31,6 +31,7 @@ fn run(cfg: SimConfig, ticks: u64, chaos: &Chaos) -> (Sim, Result<(), String>) {
     sim.run(ticks, 6, chaos);
     sim.settle(2_000);
     sim.check_logs();
+    sim.check_feeds();
     let verdict = sim.verdict();
     (sim, verdict)
 }

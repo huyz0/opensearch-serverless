@@ -16,6 +16,7 @@
 
 mod append;
 mod election;
+mod feed;
 mod reads;
 mod snapshot;
 mod types;
@@ -59,6 +60,7 @@ pub struct Raft {
     commit: u64,
     applied: u64,
     kv: Kv,
+    feed: feed::Feed,
     digest: u64,
     // Durability: `stable` is the last index known synced; persists are
     // numbered, `issued` is the latest and `synced` the latest answered.
@@ -111,6 +113,7 @@ impl Raft {
             id,
             voters,
             kv: Kv::new(cfg.max_bytes),
+            feed: feed::Feed::default(),
             rng: cfg.seed ^ id.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x2545_f491_4f6c_dd1d,
             cfg,
             term: hard.term,
@@ -414,5 +417,7 @@ impl Raft {
     }
 }
 
+#[cfg(test)]
+mod feed_tests;
 #[cfg(test)]
 mod tests;

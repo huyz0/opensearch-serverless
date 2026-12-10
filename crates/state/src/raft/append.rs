@@ -198,6 +198,12 @@ impl Raft {
                 .wrapping_mul(0x0100_0000_01b3)
                 ^ entry.index;
             let reply = self.kv.apply(&entry.op);
+            self.feed.note(
+                entry.index,
+                &entry.op,
+                &reply,
+                (self.cfg.feed_events, self.cfg.feed_bytes),
+            );
             if let Some((req, bytes)) = self.waiting.remove(&entry.index) {
                 self.uncommitted = self.uncommitted.saturating_sub(bytes);
                 self.respond(req, reply);

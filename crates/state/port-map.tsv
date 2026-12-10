@@ -30,3 +30,5 @@ src/wire.rs	new		no Java counterpart (the Java shell keeps registers in the obje
 src/host/mod.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/host/restore.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/store.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/raft/feed.rs	new		no Java counterpart (the Java shell polls registers in the object store)
+src/raft/feed_tests.rs	new		no Java counterpart (the Java shell polls registers in the object store)

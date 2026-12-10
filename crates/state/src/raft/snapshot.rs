@@ -44,6 +44,7 @@ impl Raft {
         self.applied = index;
         self.digest = digest;
         self.kv = kv;
+        self.feed = super::feed::Feed::starting_at(index);
         self.stable = self.last_index();
         self
     }
@@ -203,6 +204,7 @@ impl Raft {
             self.snap_index = index;
             self.snap_term = term;
             self.kv = kv;
+            self.feed = super::feed::Feed::starting_at(index);
             self.digest = digest;
             self.applied = index;
             self.commit = self.commit.max(index);

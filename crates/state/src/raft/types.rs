@@ -50,6 +50,10 @@ pub struct Config {
     /// Most reads a leader holds at once (waiting for a quorum round or
     /// for its term's first commit) before answering `Busy`.
     pub max_pending_reads: usize,
+    /// Most changes the feed keeps for readers resuming.
+    pub feed_events: usize,
+    /// Most bytes of keys the feed keeps.
+    pub feed_bytes: usize,
     /// Most bytes of registers the state machine holds.
     pub max_bytes: usize,
     /// Seeds the election jitter; the host gives each group its own.
@@ -68,6 +72,8 @@ impl Default for Config {
             max_batch_bytes: 1 << 20,
             max_uncommitted_bytes: 64 << 20,
             max_pending_reads: 4096,
+            feed_events: 100_000,
+            feed_bytes: 16 << 20,
             max_bytes: 1 << 30,
             seed: 1,
             #[cfg(any(test, feature = "sim"))]

@@ -249,7 +249,7 @@ impl Cluster {
         panic!("timed out waiting for {what}");
     }
 
-    fn client(&self) -> impl StateStore + 'static {
+    fn client(&self) -> oss_state::store::GroupStore<Group> {
         let settings = ClientSettings {
             deadline: Duration::from_secs(20),
             attempt: Duration::from_secs(10),
@@ -291,6 +291,14 @@ fn the_register_seam_conformance_kit_passes_over_the_real_transport() {
     check(&store, "conf/").unwrap();
     check_shared(&store, &store, "conf2/").unwrap();
     check_size_bound(&store, "conf3/").unwrap();
+    // The feed over the transport: what the kit wrote is in it, in order.
+    let (events, token) = store.changes(0, "conf/", 10_000).unwrap().expect("kept");
+    assert!(!events.is_empty());
+    assert!(events.windows(2).all(|w| w[0].index < w[1].index));
+    assert!(events.iter().all(|c| c.key.starts_with("conf/")));
+    let (more, _) = store.changes(token, "conf/", 10).unwrap().expect("kept");
+    assert_eq!(store.head().unwrap(), token);
+    assert!(more.is_empty());
 }
 
 #[test]

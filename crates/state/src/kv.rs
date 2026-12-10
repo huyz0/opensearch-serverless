@@ -194,6 +194,8 @@ impl Kv {
                 start_after,
                 max,
             } => self.page(prefix, start_after.as_deref(), *max),
+            // The registers do not hold the feed; the replica answers it.
+            Query::Changes { .. } => Reply::Refused("the feed is the replica's"),
         }
     }
 

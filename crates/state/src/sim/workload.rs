@@ -249,7 +249,12 @@ impl Sim {
                 let d = self.client_delay().saturating_add(2);
                 self.schedule(d, Event::Request { node, req, body });
             }
-            Reply::Busy | Reply::Refused(_) | Reply::Done | Reply::Page { .. } => {
+            Reply::Busy
+            | Reply::Refused(_)
+            | Reply::Done
+            | Reply::Page { .. }
+            | Reply::Changes { .. }
+            | Reply::TooOld => {
                 if let Some(p) = self.pending.remove(&req) {
                     self.drop_op(&p);
                 }
