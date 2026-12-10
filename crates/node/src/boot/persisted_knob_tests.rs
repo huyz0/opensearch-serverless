@@ -123,7 +123,7 @@ fn the_warm_write_and_merge_knobs_come_from_the_register_and_their_variables_are
         none.page_cache.expect("tier").warm.is_none(),
         "warm defaults off"
     );
-    assert_eq!(none.write_pipeline_depth, 8);
+    assert_eq!(none.write_pipeline_depth, 64);
     assert_eq!(none.write_limit.max_in_flight, 1024);
     assert!(none.merge.enabled, "merging defaults on");
     let warned = warnings(&env(&pairs), &held);

@@ -41,6 +41,21 @@ pub(crate) fn build(
     value: &str,
     insensitive: bool,
 ) -> Result<Clause, Failure> {
+    build_with_flags(field, op, value, insensitive, lucene_codecs::regexp::ALL)
+}
+
+/// A `regexp` of `value` on `field`, its operators read under `flags`.
+pub(crate) fn build_regexp(field: &str, value: &str, flags: u32) -> Result<Clause, Failure> {
+    build_with_flags(field, Op::Regexp, value, false, flags)
+}
+
+fn build_with_flags(
+    field: &str,
+    op: Op,
+    value: &str,
+    insensitive: bool,
+    flags: u32,
+) -> Result<Clause, Failure> {
     let pattern = if op == Op::Prefix {
         // ALLOC: one pattern a query, bounded by the request body.
         format!("{value}*")
@@ -66,10 +81,12 @@ pub(crate) fn build(
     if everything {
         return Ok(constant(Clause::Exists(FieldExistsQuery::new(field))));
     }
-    let q = SubstringQuery::new(field, kind, pattern, insensitive).map_err(|e| {
-        // ALLOC: error path; one message.
-        Failure::plain("illegal_argument_exception", e.to_string())
-    })?;
+    let q = SubstringQuery::with_regexp_flags(field, kind, pattern, insensitive, flags).map_err(
+        |e| {
+            // ALLOC: error path; one message.
+            Failure::plain("illegal_argument_exception", e.to_string())
+        },
+    )?;
     let q = match oss_doc::substring_reserve::query() {
         Some(reserve) => q.with_reserve(reserve),
         None => q,

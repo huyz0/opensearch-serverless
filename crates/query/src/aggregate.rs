@@ -254,7 +254,24 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                 h.target
             )));
         };
-        having.push((c, h.op, h.lit.clone()));
+        having.push(vec![(c, h.op, h.lit.clone())]);
+    }
+    if !sel.having_or.is_empty() {
+        let mut any = Vec::new();
+        for h in &sel.having_or {
+            let hit = columns.iter().position(|c| {
+                matches!(c.source, Source::Agg(_) | Source::Group(_))
+                    && (c.name == h.target || c.alias.as_deref() == Some(&h.target))
+            });
+            let Some(c) = hit else {
+                return Err(Error::semantic(format!(
+                    "[{}] must name an aggregate or a group field of the select list",
+                    h.target
+                )));
+            };
+            any.push((c, h.op, h.lit.clone()));
+        }
+        having.push(any);
     }
     Ok(Plan {
         body: Value::Object(body),
@@ -269,6 +286,7 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                 .map_or(size_limit, |n| usize::try_from(n).unwrap_or(usize::MAX)),
         },
         ppl: false,
+        reversed: false,
     })
 }
 
@@ -292,6 +310,16 @@ fn typed(ty: &str, v: Option<&Value>) -> Value {
 }
 
 fn passes(v: &Value, op: CmpOp, lit: &Lit) -> bool {
+    if let (Value::String(a), Lit::Str(b)) = (v, lit) {
+        return match op {
+            CmpOp::Eq => a == b,
+            CmpOp::Ne => a != b,
+            CmpOp::Lt => a < b,
+            CmpOp::Le => a <= b,
+            CmpOp::Gt => a > b,
+            CmpOp::Ge => a >= b,
+        };
+    }
     let (Some(a), Lit::Int(_) | Lit::Float(_)) = (v.as_f64(), lit) else {
         return false;
     };
@@ -390,10 +418,10 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
                 _ => Value::Null,
             })
             .collect();
-        if having
-            .iter()
-            .any(|(at, op, lit)| !row.get(*at).is_some_and(|v| passes(v, *op, lit)))
-        {
+        if having.iter().any(|any| {
+            !any.iter()
+                .any(|(at, op, lit)| row.get(*at).is_some_and(|v| passes(v, *op, lit)))
+        }) {
             continue;
         }
         out.push(row);

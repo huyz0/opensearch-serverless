@@ -53,9 +53,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "search-wildcard.json",
         "wildcard case-insensitive: ci kelvin",
     ),
-    // TO CLOSE (every field type refuses them): regexp flags and max_determinized_states.
-    ("search-other.json", "regexp with flags NONE"),
-    ("search-other.json", "regexp max_determinized_states"),
     // ACCEPTED: query_string on the field finds the lines; stock finds none (it does not take the wildcard path).
     ("search-other.json", "query_string"),
     // TO CLOSE: a normalizer needs an analyzer chain at index and query time (parked); doc_values:false needs a

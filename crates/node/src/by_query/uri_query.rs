@@ -4,7 +4,8 @@
 //! (`RestActions.urlParamsToQueryBuilder`) that replaces the body's query, and
 //! `size` is `max_docs`. The others stock reads for the scroll it runs
 //! (`scroll`, `request_cache`, `stats`, ...) have nothing to do here and are
-//! only accepted.
+//! only accepted. `routing` narrows the shards the search visits (see
+//! [`shards`]).
 
 use oss_doc::mapping::json::Json;
 use oss_rest::{Request, RestError};
@@ -35,6 +36,7 @@ pub(super) const PARAMS: &[&str] = &[
     "ignore_throttled",
     "stats",
     "search_timeout",
+    "routing",
 ];
 
 fn boolean(req: &Request<'_>, name: &str) -> Result<Option<bool>, RestError> {
@@ -112,4 +114,75 @@ pub(super) fn check_no_effect(req: &Request<'_>) -> Result<(), RestError> {
         )));
     }
     Ok(())
+}
+
+/// The shards a delete or update by query visits: every live one of `info`,
+/// or, with `routing` values, only the shards those values route to
+/// (`OperationRouting.searchShards`; an index whose routing cannot tell visits
+/// them all).
+pub(super) fn shards(info: &oss_writer::bulk::IndexInfo, routing: Option<&str>) -> Vec<u32> {
+    let values = oss_cluster::routing::search_routings(routing);
+    if values.is_empty() {
+        return info.live_shards();
+    }
+    info.routing()
+        .ok()
+        .and_then(|r| r.shards_for_search(&values))
+        // ALLOC: one number per shard routed to, at most the index's.
+        .map_or_else(|| info.live_shards(), |set| set.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oss_writer::bulk::IndexInfo;
+
+    fn info(shards: u32, partition_size: u32) -> IndexInfo {
+        IndexInfo {
+            name: "i".into(),
+            uuid: "u".into(),
+            shards,
+            layout: None,
+            partition_size,
+            routing_shards: shards,
+            routing_required: false,
+            default_pipeline: None,
+            final_pipeline: None,
+            write_block: Default::default(),
+            split_max_bytes: None,
+        }
+    }
+
+    fn routed(info: &IndexInfo, value: &str) -> u32 {
+        info.routing()
+            .expect("routes")
+            .shard_for(value, Some(value))
+            .expect("shard")
+    }
+
+    #[test]
+    fn no_routing_visits_every_shard() {
+        let i = info(8, 1);
+        let all: Vec<u32> = (0..8).collect();
+        assert_eq!(shards(&i, None), all);
+        assert_eq!(shards(&i, Some("")), all);
+        assert_eq!(shards(&i, Some(",,")), all);
+    }
+
+    #[test]
+    fn routing_values_visit_the_shards_they_route_to() {
+        let i = info(8, 1);
+        let mut want = vec![routed(&i, "a"), routed(&i, "b")];
+        want.sort_unstable();
+        want.dedup();
+        assert_eq!(shards(&i, Some("a")), vec![routed(&i, "a")]);
+        assert_eq!(shards(&i, Some("a,b,a")), want);
+        assert!(shards(&i, Some("a")).len() < 8);
+    }
+
+    #[test]
+    fn a_routing_partition_visits_every_shard() {
+        let i = info(8, 2);
+        assert_eq!(shards(&i, Some("a")), (0..8).collect::<Vec<u32>>());
+    }
 }

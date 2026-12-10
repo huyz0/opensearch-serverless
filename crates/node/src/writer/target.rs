@@ -11,12 +11,18 @@ use super::{Failure, WriterRole, fanout};
 pub struct RoleTarget<'r> {
     role: &'r WriterRole,
     auto: Option<&'r crate::doc_route::auto_create::RequestCreate>,
+    /// What every slice of the request shares while groups are held.
+    bulk: super::hold::BulkHold,
 }
 
 impl<'r> RoleTarget<'r> {
     /// A target over `role`.
     pub fn new(role: &'r WriterRole) -> Self {
-        Self { role, auto: None }
+        Self {
+            role,
+            auto: None,
+            bulk: super::hold::BulkHold::start(),
+        }
     }
 
     /// The same, making an index a write names that is not there, as `auto` allows.
@@ -87,7 +93,9 @@ impl Target for RoleTarget<'_> {
     /// the jobs.
     fn dispatch(&mut self, jobs: &[GroupJob<'_>]) -> Vec<Vec<ItemResult>> {
         let role = self.role;
-        let started = std::time::Instant::now();
+        // The request's hold: one window, one client, and one share of the
+        // node's places for all of its slices.
+        let bulk = &self.bulk;
         // Only a local group takes the limiter's room; a forwarded one is
         // admitted on the node that owns it.
         let forwarded = jobs
@@ -109,9 +117,7 @@ impl Target for RoleTarget<'_> {
                     let _pass = gate.enter();
                     role.apply_entered(job.index, job.shard, job.group)
                 }
-                Owner::Node(node) => {
-                    role.forward_from(started, node, job.index, job.shard, job.group)
-                }
+                Owner::Node(node) => role.forward_from(bulk, node, job.index, job.shard, job.group),
             },
         )
     }

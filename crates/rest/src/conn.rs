@@ -107,6 +107,7 @@ fn serve_requests(
     replay: Option<Replay>,
 ) -> Option<ParkTicket> {
     let _ = stream.set_nodelay(true);
+    let _peer = crate::peer::enter(stream);
     let c = &shared.config;
     let timed = Timed::new(stream, c.slow_grace, c.min_transfer_rate);
     let Worker {

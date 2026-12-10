@@ -5,7 +5,8 @@
 ## Acceptance criteria
 
 - AC-1: a `where` after `stats` that compares an alias, an aggregate call or the plugin's name for a bare count (`` `count()` ``) with a number keeps the buckets that pass; a later `sort` still applies.
-- AC-2: a `where` after `stats` that is anything else (an `or`, a null, a test of a field that is neither an aggregate nor a group field) is a 400 naming the limit.
+- AC-2: a `where` after `stats` that is anything else (a null, `and` and `or` in one where, a test of a field that is neither an aggregate nor a group field) is a 400 naming the limit.
 - AC-4: comparisons joined by `and`, in one `where` or in several, must all hold: two comparisons of aggregates cut the buckets together.
 - AC-5: a test of a field the rows are grouped by, written in the same chain, filters the rows before they are grouped (the search's query holds it), which keeps the same groups whole as stock does.
 - AC-3: a HAVING names its column by position, so a PPL alias or the rewritten `count()` name selects the same column the plan reads.
+- AC-6: comparisons joined by `or` in one `where` after `stats`, each of an aggregate or a group field, keep a group row when any holds; a group-field test is a test of the row here, not a filter of the search. A second `where` with `or`, a null, and `and` beside `or` are 400s that name the limit.

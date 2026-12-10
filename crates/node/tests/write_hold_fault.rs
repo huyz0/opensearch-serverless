@@ -14,7 +14,18 @@ use std::time::{Duration, Instant};
 
 use suite_rig::{Cluster, wait_for};
 
-const TTL_MS: u64 = 3_000;
+/// The lease time: 3 s by default, `WRITE_HOLD_TTL_MS` for a production-timing run.
+fn ttl_ms() -> u64 {
+    std::env::var("WRITE_HOLD_TTL_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3_000)
+}
+
+/// The hold window of the "on" runs: 30 s by default, `WRITE_HOLD_MILLIS` to change it.
+fn hold_millis() -> String {
+    std::env::var("WRITE_HOLD_MILLIS").unwrap_or_else(|_| "30000".to_owned())
+}
 const SHARDS: u32 = 6;
 /// How long the client writes after the kill.
 const WATCH: Duration = Duration::from_secs(30);
@@ -33,14 +44,14 @@ struct Seen {
 }
 
 fn cluster() -> Option<Cluster> {
-    let mut cluster = Cluster::new(TTL_MS, 4, false)?;
+    let mut cluster = Cluster::new(ttl_ms(), 4, false)?;
     for id in ["n1", "n2", "n3"] {
         cluster.add(id);
     }
     wait_for("every node sees three", 30, || {
         (0..3).all(|s| cluster.nodes_seen(s) == 3)
     });
-    std::thread::sleep(Duration::from_millis(TTL_MS));
+    std::thread::sleep(Duration::from_millis(ttl_ms()));
     Some(cluster)
 }
 
@@ -97,8 +108,8 @@ fn a_killed_owner_with_the_hold_off_and_on() {
     let Some(off_cluster) = cluster() else { return };
     let off = run(off_cluster, None);
     eprintln!("hold off: {off:?}");
-    let on = run(cluster().expect("cluster"), Some("30000"));
-    eprintln!("hold 30 s: {on:?}");
+    let on = run(cluster().expect("cluster"), Some(hold_millis().as_str()));
+    eprintln!("hold {} ms: {on:?}", hold_millis());
     assert!(on.failed <= off.failed, "the hold must not add errors");
     // A held group is placed again from memory: the run costs what a run without the hold does,
     // within the noise of its background renewals.
@@ -220,8 +231,8 @@ fn writes_to_healthy_shards_are_not_slowed_by_a_held_dead_owner() {
     let Some(off_cluster) = cluster() else { return };
     let off = run_busy(off_cluster, None);
     eprintln!("hold off: {off:?}");
-    let on = run_busy(cluster().expect("cluster"), Some("30000"));
-    eprintln!("hold 30 s: {on:?}");
+    let on = run_busy(cluster().expect("cluster"), Some(hold_millis().as_str()));
+    eprintln!("hold {} ms: {on:?}", hold_millis());
     assert!(
         on.attempts > 100 && off.attempts > 100,
         "the clients barely wrote"

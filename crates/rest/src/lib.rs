@@ -32,6 +32,7 @@ mod namespace;
 pub mod ndjson;
 mod params;
 mod parked;
+pub mod peer;
 mod preface;
 mod proxy_claims;
 mod query;

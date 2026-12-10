@@ -114,7 +114,7 @@ fn answer(stream: &TcpStream, bytes: &[u8]) {
 
 /// Whether the peer has closed: a non-blocking peek reads end of stream or
 /// an error. Bytes pending are not a close.
-fn peer_closed(stream: &TcpStream) -> bool {
+pub(crate) fn peer_closed(stream: &TcpStream) -> bool {
     if stream.set_nonblocking(true).is_err() {
         return true;
     }

@@ -46,7 +46,9 @@ impl GeoLookup for NoGeo {
 /// The processors a pipeline may name.
 pub const PROCESSORS: &[&str] = &[
     "append",
+    "bytes",
     "convert",
+    "copy",
     "date",
     "fail",
     "grok",
@@ -58,6 +60,7 @@ pub const PROCESSORS: &[&str] = &[
     "remove",
     "rename",
     "set",
+    "sort",
     "split",
     "trim",
     "uppercase",
@@ -85,6 +88,7 @@ mod gsub;
 mod more;
 mod run;
 pub(crate) mod script;
+mod shape;
 
 #[derive(Debug, Clone)]
 pub(super) struct Processor {
@@ -131,6 +135,7 @@ pub(super) enum Step {
     More(more::More),
     Date(date::Date),
     Grok(grok::Grok),
+    Shape(shape::Shape),
     Ip2Geo {
         field: String,
         target: String,
