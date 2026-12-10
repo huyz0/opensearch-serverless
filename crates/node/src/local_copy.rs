@@ -38,7 +38,7 @@ pub use peers::{
     FIRST_BYTE, LARGE_READ, MAX_ASKED, MAX_READ_THROUGH, MIN_PEER_RATE, MISSES_MAX, NoPeer, Peer,
     PeerSource, PeerStats, READ_DEADLINE, ReadPeers, ReadStats,
 };
-pub use scrub::{Cursor, Found, ScrubStats, Step};
+pub use scrub::{Cursor, Found, RETRY_FIRST, RETRY_MAX, Repair, ScrubStats, Step};
 
 #[cfg(test)]
 mod tests;

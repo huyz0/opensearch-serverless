@@ -875,6 +875,7 @@ src/boot/config/orphans.rs	new		the OSS_ORPHAN_SLICE_* settings of the janitor's
 src/local_copy/named.rs	new		which extents the opened shards name, to find garbage and the shard to give up first
 src/local_copy/evict.rs	new		lets go of held extents no open shard names, and makes room from the shard opened longest ago
 src/local_copy/tests/evict.rs	new		the local copy tests of letting go of extents and making room
+src/local_copy/tests/scrub_repair.rs	new		tests of the scrub's copy-first repair of a bad pinned file
 src/local_copy/tests/scrub.rs	new		tests of the scrub's walk over a holder's pinned files
 src/local_copy/tests/checksums.rs	new		tests of copies checked against each file's own footer
 src/local_copy/tests/classes.rs	new		tests that a bulk holder copy is capped at the recovery rate and a writer's is not
@@ -939,6 +940,7 @@ src/local_copy/held.rs	new		a held shard's pinned copies in EBS mode: pinned bef
 src/local_copy/answer.rs	new		the holder's answer to a confirmation with the publish or the bulk class's copier
 src/local_copy/claim.rs	new		one copy of an extent in flight: a claim taken before copying, let go with waiters woken (moved out of held.rs)
 src/local_copy/let_go.rs	new		a writer's release: every set below a generation dropped, logged and fsynced before deletes
+src/local_copy/scrub_repair.rs	new		the scrub's repair: good files split out of a bad run, the bad one copied again, then the run swapped out; failed copies retried on a backoff
 src/local_copy/scrub.rs	new		the checksum scrub's walk: pinned files inside each held run re-read and checked against their footers
 src/local_copy/shed.rs	new		shedding one idle held shard: the one freeing the most, never one being answered, pin log removed before deletes
 src/local_copy/held_runs.rs	new		a held shard's files joined into runs read with one GET each

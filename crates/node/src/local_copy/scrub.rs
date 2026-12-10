@@ -13,6 +13,10 @@ use oss_blob::{BlobError, BlobStore, ByteRange};
 
 use super::LocalCopies;
 
+#[path = "scrub_repair.rs"]
+mod repair;
+pub use repair::{RETRY_FIRST, RETRY_MAX, Repair};
+
 /// Where a walk stands: the last run it checked, `(key, offset, len)`.
 pub type Cursor = (String, u64, u64);
 
@@ -66,19 +70,36 @@ pub struct ScrubStats {
     pub read_errors: AtomicU64,
     /// Files whose run the index holds with the local file absent or short.
     pub missing: AtomicU64,
-    /// Runs that went while read.
+    /// Runs that went while read, and repairs that kept the run (a split
+    /// that failed, or a good file not held alone at the swap).
     pub skipped: AtomicU64,
+    /// Bad files read good again under the run's claim: a racing write.
+    pub raced: AtomicU64,
     /// Walks finished.
     pub cycles: AtomicU64,
+    /// Good files of a bad run written to their own local keys.
+    pub split: AtomicU64,
+    /// Bad or missing files copied again.
+    pub repaired: AtomicU64,
+    /// Repair copies that failed, each retried later.
+    pub unrepaired: AtomicU64,
+    retries: repair::Retries,
 }
 
 impl ScrubStats {
+    /// Failed repair copies waiting to be tried again now.
+    #[must_use]
+    pub fn unrepaired_now(&self) -> usize {
+        self.retries.len()
+    }
+
     /// The `scrub` part of the `serverless_copies` stats section, as JSON.
     #[must_use]
     pub fn json(&self) -> String {
         format!(
             "{{\"runs\":{},\"files\":{},\"bytes\":{},\"corrupt\":{},\"read_errors\":{},\
-             \"missing\":{},\"skipped\":{},\"cycles\":{}}}",
+             \"missing\":{},\"skipped\":{},\"cycles\":{},\"split\":{},\"repaired\":{},\
+             \"unrepaired\":{},\"unrepaired_now\":{},\"raced\":{}}}",
             self.runs.load(Relaxed),
             self.files.load(Relaxed),
             self.bytes.load(Relaxed),
@@ -87,6 +108,11 @@ impl ScrubStats {
             self.missing.load(Relaxed),
             self.skipped.load(Relaxed),
             self.cycles.load(Relaxed),
+            self.split.load(Relaxed),
+            self.repaired.load(Relaxed),
+            self.unrepaired.load(Relaxed),
+            self.unrepaired_now(),
+            self.raced.load(Relaxed),
         )
     }
 }

@@ -17,16 +17,16 @@ use crate::copy_confirm::CopyFiles;
 use crate::local_copy::scrub::check_file;
 use crate::local_copy::{Cursor, Found, LocalCopies, Step};
 
-const KEY: CommitKey = CommitKey {
+pub(super) const KEY: CommitKey = CommitKey {
     term: 1,
     generation: 5,
 };
 
 /// Charges counted, and a hook run at the first charge.
 #[derive(Default)]
-struct Counted {
-    charged: Mutex<Vec<u64>>,
-    at_first: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+pub(super) struct Counted {
+    pub(super) charged: Mutex<Vec<u64>>,
+    pub(super) at_first: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Pace for Counted {
@@ -38,19 +38,24 @@ impl Pace for Counted {
     }
 }
 
-struct Rig {
-    dir: TempDir,
-    s3: Arc<Emulator>,
-    copies: Arc<LocalCopies>,
+pub(super) struct Rig {
+    pub(super) dir: TempDir,
+    pub(super) s3: Arc<Emulator>,
+    pub(super) copies: Arc<LocalCopies>,
     /// The two pinned files of `pack/q`, back to back after an unpinned
     /// one: one local run from `at`.
-    lens: [u64; 2],
-    at: u64,
+    pub(super) lens: [u64; 2],
+    pub(super) at: u64,
 }
 
 /// A holder pinning two touching files of `pack/q` for shard `i/0`, and a
 /// reader holding `seg/r`, which no shard pins.
-fn rig() -> Rig {
+pub(super) fn rig() -> Rig {
+    rig_with(1 << 20)
+}
+
+/// As [`rig`], with the extent index bound to `bytes`.
+pub(super) fn rig_with(bytes: u64) -> Rig {
     let a = lucene_file(b"segment info of a small segment");
     let b = lucene_file(&[3_u8; 5_000]);
     let lens = [a.len() as u64, b.len() as u64];
@@ -65,7 +70,7 @@ fn rig() -> Rig {
     let other = lucene_file(b"a reader's file");
     put("seg/r", &other);
     let dir = TempDir::new("scrub");
-    let copies = start_checked(&dir, Arc::clone(&s3) as Arc<dyn BlobStore>, 1 << 20, 100);
+    let copies = start_checked(&dir, Arc::clone(&s3) as Arc<dyn BlobStore>, bytes, 100);
     let files = [(at, lens[0]), (at + lens[0], lens[1])].map(|(offset, len)| CopyFile {
         key: "pack/q".to_owned(),
         offset,
@@ -90,11 +95,11 @@ fn rig() -> Rig {
 }
 
 impl Rig {
-    fn total(&self) -> u64 {
+    pub(super) fn total(&self) -> u64 {
         self.lens[0] + self.lens[1]
     }
 
-    fn walk(&self, pace: &dyn Pace) -> Vec<Step> {
+    pub(super) fn walk(&self, pace: &dyn Pace) -> Vec<Step> {
         let mut cursor: Option<Cursor> = None;
         let mut steps = Vec::new();
         let mut buf = vec![0u8; 4096];
@@ -109,7 +114,7 @@ impl Rig {
     }
 
     /// Replaces the local run's file with `bytes`.
-    fn overwrite(&self, bytes: &[u8]) {
+    pub(super) fn overwrite(&self, bytes: &[u8]) {
         FsStore::new(extents_dir(&self.dir))
             .unwrap()
             .put(
@@ -120,7 +125,7 @@ impl Rig {
             .unwrap();
     }
 
-    fn local_bytes(&self) -> Vec<u8> {
+    pub(super) fn local_bytes(&self) -> Vec<u8> {
         super::read(
             &FsStore::new(extents_dir(&self.dir)).unwrap(),
             &local_key("pack/q", self.at, self.total()),
