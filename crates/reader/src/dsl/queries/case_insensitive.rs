@@ -105,7 +105,12 @@ pub fn build(
         };
         if op == Op::Regexp {
             // The length bound a plain regexp has.
-            crate::dsl::queries::build::regexp_clause(cx, field, value)?;
+            crate::dsl::queries::regexp_flags::clause(
+                cx,
+                field,
+                value,
+                lucene_codecs::regexp::ALL,
+            )?;
         }
         return wildcard(field, op, value, true);
     }
@@ -134,7 +139,12 @@ pub fn build(
         Kind::Regexp => {
             // The length bound, a missing field and a field of another type
             // answer as a plain regexp does.
-            let plain = crate::dsl::queries::build::regexp_clause(cx, field, value)?;
+            let plain = crate::dsl::queries::regexp_flags::clause(
+                cx,
+                field,
+                value,
+                lucene_codecs::regexp::ALL,
+            )?;
             if matches!(plain, Clause::MatchNoDocs(_)) {
                 return Ok(plain);
             }

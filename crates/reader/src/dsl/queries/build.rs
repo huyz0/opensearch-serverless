@@ -12,7 +12,7 @@ use lucene_search::function::FunctionScoreQuery;
 use lucene_search::query::FieldExistsQuery;
 use lucene_search::{
     BooleanQuery, Clause, ConstantScoreQuery, DisjunctionMaxQuery, FuzzyQuery, PrefixQuery,
-    RegexpQuery, TermInSetQuery, TermQuery, WildcardQuery,
+    TermInSetQuery, TermQuery, WildcardQuery,
 };
 
 use crate::dsl::bool_query::MAX_CLAUSES;
@@ -40,9 +40,14 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
             not_on_a_pin(cx, "wildcard", field)?;
             wildcard_clause(cx, field, value)
         }
-        More::Regexp { field, value, .. } => {
+        More::Regexp {
+            field,
+            value,
+            flags,
+            ..
+        } => {
             not_on_a_pin(cx, "regexp", field)?;
-            regexp_clause(cx, field, value)
+            super::regexp_flags::clause(cx, field, value, *flags)
         }
         More::Fuzzy {
             field,
@@ -194,32 +199,6 @@ pub(crate) fn wildcard_clause(
     }
     string_query(cx, "wildcard", field, || {
         Clause::Wildcard(WildcardQuery::new(field, pattern.as_bytes()))
-    })
-}
-
-/// `regexpQuery` on one field, refused past `index.max_regex_length`.
-pub(crate) fn regexp_clause(
-    cx: &QueryContext<'_>,
-    field: &str,
-    value: &str,
-) -> Result<Clause, Failure> {
-    if value.chars().count() > MAX_REGEX_LENGTH && cx.mapping.get(field).is_some() {
-        return Err(Failure::plain(
-            "illegal_argument_exception",
-            // ALLOC: error path; one message.
-            format!(
-                "The length of regex [{}] used in the Regexp Query request has exceeded the \
-                 allowed maximum of [{MAX_REGEX_LENGTH}]. This maximum can be set by \
-                 changing the [index.max_regex_length] index level setting.",
-                value.chars().count()
-            ),
-        ));
-    }
-    if wildcard_field::is_wildcard(cx, field)? {
-        return wildcard_field::build(field, wildcard_field::Op::Regexp, value, false);
-    }
-    string_query(cx, "regexp", field, || {
-        Clause::Regexp(RegexpQuery::new(field, value))
     })
 }
 
