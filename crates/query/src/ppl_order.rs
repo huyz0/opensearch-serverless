@@ -13,6 +13,11 @@ impl Parser {
         sel: &mut Select,
         renames: &[(String, String)],
     ) -> Result<(), Error> {
+        if sel.reverse_page {
+            return Err(Error::unsupported(
+                "a head or sort after a reverse of a head is not supported",
+            ));
+        }
         loop {
             let desc = self.eat_sym("-");
             if !desc {
@@ -39,9 +44,14 @@ impl Parser {
         if sel.order.is_empty() {
             return Ok(());
         }
+        if sel.limit.is_some() && sel.join.is_none() && sel.windows.is_empty() {
+            // The plugin turns around the rows the head kept.
+            sel.reverse_page = !sel.reverse_page;
+            return Ok(());
+        }
         if sel.limit.is_some() {
             return Err(Error::unsupported(
-                "reverse after a sort and a head is not supported",
+                "reverse after a sort and a head is not supported beside a join or a window",
             ));
         }
         for o in &mut sel.order {
@@ -52,6 +62,11 @@ impl Parser {
 
     /// `head n [from m]`, after the command word.
     pub(crate) fn ppl_head(&mut self, sel: &mut Select) -> Result<(), Error> {
+        if sel.reverse_page {
+            return Err(Error::unsupported(
+                "a head or sort after a reverse of a head is not supported",
+            ));
+        }
         let n = if matches!(self.peek(), Some(Kind::Int(_))) {
             self.uint()?
         } else {

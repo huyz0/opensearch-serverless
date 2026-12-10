@@ -99,5 +99,6 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                 .map_or(size_limit, |n| usize::try_from(n).unwrap_or(usize::MAX)),
         },
         ppl: false,
+        reversed: false,
     })
 }

@@ -135,6 +135,7 @@ impl Parser {
             flatten: Vec::new(),
             windows: Vec::new(),
             after: None,
+            reverse_page: false,
             join: Some(Box::new(Join {
                 index: right,
                 lookup: false,

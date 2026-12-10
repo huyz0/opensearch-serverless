@@ -177,6 +177,8 @@ pub struct Select {
     pub(crate) windows: Vec<Window>,
     /// The `head` that follows a window command: the rows kept, as `(offset, count)`.
     pub(crate) after: Option<(u64, u64)>,
+    /// A PPL `reverse` after a sort and a `head`: the rows the head kept, turned around.
+    pub(crate) reverse_page: bool,
     /// A PPL `join` or `lookup` of a second index, computed in memory over one page a side.
     pub(crate) join: Option<Box<Join>>,
 }

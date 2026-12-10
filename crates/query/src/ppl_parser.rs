@@ -99,6 +99,7 @@ impl Parser {
             flatten: Vec::new(),
             windows: Vec::new(),
             after: None,
+            reverse_page: false,
             join: None,
         };
         let mut renames: Vec<(String, String)> = Vec::new();

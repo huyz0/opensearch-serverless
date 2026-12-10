@@ -82,6 +82,8 @@ pub struct Plan {
     pub(crate) columns: Vec<Column>,
     pub(crate) shape: Shape,
     pub(crate) ppl: bool,
+    /// The rows of one page come back last first (a PPL `reverse` after a `head`).
+    pub(crate) reversed: bool,
 }
 
 impl Plan {
@@ -183,6 +185,14 @@ pub fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
     match sel.dialect {
         Dialect::Sql => plan_sql(sel, mapping, size_limit),
         Dialect::Ppl => plan_sql(sel, mapping, size_limit)
+            .and_then(|p| {
+                if sel.reverse_page && !matches!(p.shape, Shape::Hits) {
+                    return Err(Error::unsupported(
+                        "reverse after a sort and a head is not supported beside stats, dedup or a window",
+                    ));
+                }
+                Ok(p)
+            })
             .map(ppl_names)
             .map_err(Error::into_ppl),
     }
@@ -238,6 +248,7 @@ fn plan_const(sel: &Select) -> Result<Plan, Error> {
         columns,
         shape: Shape::Const,
         ppl: false,
+        reversed: false,
     })
 }
 
@@ -435,6 +446,7 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
         columns,
         shape: windowed.map_or(Shape::Hits, Shape::Window),
         ppl: false,
+        reversed: sel.reverse_page,
     })
 }
 
