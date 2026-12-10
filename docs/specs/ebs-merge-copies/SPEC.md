@@ -52,3 +52,7 @@ Decided 2026-12-10 by two independent design reviews, which agreed on M1 (amende
 - MC-i: the M1 measurement and RESULTS.md (AC-1).
 - MC-ii: node merge settings persisted (AC-3), then the per-index keys with the resolver (AC-2).
 - MC-iii: the M3 trigger cell; M3 (b) only if it shows the rise (AC-4).
+
+## As built
+
+- MC-i: `crates/writer/tests/merge_measure.rs`, numbers in [RESULTS.md](RESULTS.md). Copies cost 2.3 to 9.3 bytes a byte ingested, mostly merges; a higher tier cuts copy bytes (-18 to -54% at 32/32) but raises files at rest and, with updates, PUTs and GETs (one live-docs blob a touched segment each publish); a 512 MiB cap costs 28 to 50% more copies than 64 MiB. M2 (c)'s revisit condition is not met, so no storage-mode default changes.
