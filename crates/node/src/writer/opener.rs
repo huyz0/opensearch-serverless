@@ -349,7 +349,7 @@ impl HeadOpener {
         // had then; the node has written into later ones since, and a shard it
         // lets go of and opens again must replay them too.
         if let Some(takeover) = &self.takeover
-            && head.writers.iter().any(|w| *w == self.node_id)
+            && head.writers.contains(&self.node_id)
         {
             takeover.predecessors.forget(&self.node_id);
         }
