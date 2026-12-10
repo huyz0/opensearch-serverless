@@ -58,6 +58,7 @@ src/refresh_route.rs	new		the _refresh route over the writer role's shards; the 
 src/refresh_route/root.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestRefreshAction.java@3.10.0	bounded deployment descriptor selection before refreshing shard owners
 src/refresh_route/root/options.rs	port	server/src/main/java/org/opensearch/action/support/IndicesOptions.java@3.10.0	refresh index expansion flags and missing selector errors
 tests/server/get_route/root_refresh.rs	new		root Refresh wire fixtures
+tests/server/get_route/read_block.rs	new		a get and multi get of a read-blocked index are forbidden (docs/specs/index-close-open)
 src/refresh_route/broadcast.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportBroadcastReplicationAction.java@3.10.0	refresh shard success and failure counts, grouped diagnostics and availability
 src/maintenance_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestFlushAction.java@3.10.0	the paths and parameters of RestFlushAction, RestForceMergeAction and RestClearIndicesCacheAction and the _shards answer; nothing is done (an acked write is durable, merges run after each commit, no cache is stale)
 src/resolve_route.rs	port	server/src/main/java/org/opensearch/action/admin/indices/resolve/ResolveIndexAction.java@3.10.0	the answer's indices, aliases and data_streams, each sorted by name; names read as _cat/indices reads them (a list or one trailing-* prefix), attributes always open, no remote clusters
@@ -893,6 +894,8 @@ src/security_tenant/hook.rs	new		per-request tenant namespace hook and saved-obj
 src/security_tenant/namespace.rs	new		tenant index name derivation as the security plugin names tenant indices (ADR 0180)
 tests/server/security_tenant_isolation.rs	new		tenant isolation, collision and warm-cost tests
 src/ism_route/noop.rs	new		force_merge and index_priority accepted in a policy and skipped at run (docs/specs/ism-noop-actions)
+src/search_recheck.rs	new		a held shard reads its index's descriptor again once an interval has passed, so a read block, a delete or a restore stops it answering (docs/specs/index-close-open)
+tests/it/read_block_recheck.rs	new		a held shard stops answering within the recheck interval of a read block (docs/specs/index-close-open)
 tests/server/boot_knn_half_float.rs	new		half_float k-NN vectors stored as half floats (docs/specs/knn-half-float)
 src/admin_assemble/security.rs	new		the security routes and request guards a node assembles
 src/security_route/stored.rs	new		securityconfig as stored configuration: GET, PUT and PATCH, the password rule and disabled endpoints

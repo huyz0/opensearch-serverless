@@ -1,5 +1,4 @@
-//! The node writer role on the emulator: a write is applied, staged in the
-//! node's one log, and only then acknowledged.
+//! The node writer role on the emulator: applied, staged in the node's one log, then acked.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -108,6 +107,7 @@ pub(super) fn info(name: &str, shards: u32) -> IndexInfo {
         routing_shards: shards,
         routing_required: false,
         write_block: Default::default(),
+        read_block: false,
         split_max_bytes: None,
         default_pipeline: None,
         final_pipeline: None,

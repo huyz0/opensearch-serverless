@@ -149,6 +149,7 @@ mod tests {
             default_pipeline: None,
             final_pipeline: None,
             write_block: Default::default(),
+            read_block: false,
             split_max_bytes: None,
         }
     }

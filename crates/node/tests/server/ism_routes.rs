@@ -95,8 +95,8 @@ fn an_invalid_policy_is_refused_naming_what_is_wrong() {
             "valid default state",
         ),
         (
-            with(POLICY, "{\"read_only\":{}}", "{\"close\":{}}"),
-            "close",
+            with(POLICY, "{\"read_only\":{}}", "{\"close\":{\"x\":1}}"),
+            "close has no [x]",
         ),
         (
             with(

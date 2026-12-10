@@ -31,7 +31,7 @@ fn action_refusal(name: &str) -> String {
     let why = match name {
         "force_merge" => "no native merge request exists",
         "index_priority" => "the setting has no effect on this node",
-        "close" | "open" => "an index is never closed or opened here",
+        "close" | "open" => "the setting serverless.ism.actions.close_open is off",
         "allocation" => "the setting has no effect on this node",
         "shrink" => "an index has no replicas or node placement to change here",
         "rollup" | "transform" => "rollup and transform jobs are not ported",
@@ -88,7 +88,9 @@ fn action(a: &Value, state: &str) -> Result<(), String> {
             "an action of state [{state}] names exactly one action"
         ));
     };
-    if !ACTIONS.contains(&name.as_str()) && !super::noop::accepts(name) {
+    let closes =
+        matches!(name.as_str(), "close" | "open") && crate::ism_setting::close_open_accepted();
+    if !ACTIONS.contains(&name.as_str()) && !closes && !super::noop::accepts(name) {
         return Err(action_refusal(name));
     }
     let body = object(&m[name], name)?;
@@ -113,6 +115,11 @@ fn action(a: &Value, state: &str) -> Result<(), String> {
             string(body, "snapshot", "snapshot")?;
         }
         "force_merge" | "index_priority" | "allocation" => super::noop::check(name, body)?,
+        "close" | "open" => {
+            if let Some(other) = body.keys().next() {
+                return Err(format!("{name} has no [{other}]"));
+            }
+        }
         "replica_count" => {
             if body.get("number_of_replicas").and_then(Value::as_i64) != Some(0) {
                 return Err("replica_count accepts only [number_of_replicas] 0 here".to_owned());

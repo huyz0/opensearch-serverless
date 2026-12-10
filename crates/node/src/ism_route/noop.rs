@@ -76,7 +76,7 @@ mod tests {
 
     // docs/specs/ism-noop-actions AC-1, AC-2: both modes of the switch.
     #[test]
-    fn force_merge_and_index_priority_follow_the_switch_and_close_never_does() {
+    fn force_merge_and_index_priority_follow_the_switch() {
         // One test holds both values: the switch is process-wide.
         crate::ism_setting::set_noop_accepted(true);
         for good in [
@@ -108,8 +108,6 @@ mod tests {
             ),
             (r#"{"allocation":{"require":"a"}}"#, "must be an object"),
             (r#"{"allocation":{"foo":{}}}"#, "Invalid field: [foo]"),
-            (r#"{"close":{}}"#, "close"),
-            (r#"{"open":{}}"#, "open"),
         ] {
             let err = checked("p", &put(bad), 0).unwrap_err();
             assert!(err.contains(word), "{bad}: {err}");
@@ -124,5 +122,27 @@ mod tests {
             assert!(err.contains("is not supported"), "{err}");
         }
         crate::ism_setting::set_noop_accepted(true);
+    }
+
+    // docs/specs/index-close-open AC-7: close and open follow their own switch and take no keys.
+    #[test]
+    fn close_and_open_follow_their_own_switch_and_take_no_keys() {
+        crate::ism_setting::set_close_open_accepted(true);
+        for good in [r#"{"close":{}}"#, r#"{"open":{}}"#] {
+            assert!(checked("p", &put(good), 0).is_ok(), "{good}");
+        }
+        for (bad, word) in [
+            (r#"{"close":{"x":1}}"#, "close has no [x]"),
+            (r#"{"open":{"x":1}}"#, "open has no [x]"),
+        ] {
+            let err = checked("p", &put(bad), 0).unwrap_err();
+            assert!(err.contains(word), "{bad}: {err}");
+        }
+        crate::ism_setting::set_close_open_accepted(false);
+        for name in [r#"{"close":{}}"#, r#"{"open":{}}"#] {
+            let err = checked("p", &put(name), 0).unwrap_err();
+            assert!(err.contains("serverless.ism.actions.close_open"), "{err}");
+        }
+        crate::ism_setting::set_close_open_accepted(true);
     }
 }
