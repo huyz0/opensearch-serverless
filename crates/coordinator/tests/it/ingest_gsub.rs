@@ -79,6 +79,30 @@ fn a_replacement_fault_is_raised_when_a_match_is_replaced() {
     }
 }
 
+// AC-2
+#[test]
+fn a_named_reference_stops_at_a_non_alphanumeric_and_numbers_follow_the_groups() {
+    let p = gsub("(x)", "${a-b}", "");
+    assert_eq!(
+        one(&p, r#"{"s":"x"}"#).unwrap_err(),
+        "named capturing group is missing trailing '}'"
+    );
+    // Eleven groups: `$11` is group 11, not group 1 then `1`.
+    let p = gsub("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)", "$11", "");
+    assert_eq!(one(&p, r#"{"s":"abcdefghijk"}"#).unwrap(), r#"{"s":"k"}"#);
+}
+
+// AC-2
+#[test]
+fn the_replaced_text_is_cut_off_just_past_eight_mebibytes() {
+    let fill = "b".repeat(4096);
+    let p = gsub("a", &fill, "");
+    let at = format!(r#"{{"s":"{}"}}"#, "a".repeat(2048));
+    assert_eq!(one(&p, &at).unwrap().len(), (8 << 20) + 8);
+    let over = format!(r#"{{"s":"{}"}}"#, "a".repeat(2049));
+    assert!(one(&p, &over).unwrap_err().contains("over"));
+}
+
 // AC-3
 #[test]
 fn gsub_refuses_a_pattern_java_would_run_differently() {
