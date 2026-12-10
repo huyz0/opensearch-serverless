@@ -227,6 +227,7 @@ fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
             }
         }
         "copy" | "sort" | "bytes" => Step::Shape(super::shape::compile(kind, config)?),
+        "dissect" => Step::Dissect(super::dissect::compile(kind, config)?),
         "date" => Step::Date(super::date::compile(config)?),
         "grok" => Step::Grok(super::grok::compile(config)?),
         "split" | "join" | "json" | "fail" => Step::More(super::more::compile(kind, config)?),
