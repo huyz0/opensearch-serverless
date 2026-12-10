@@ -20,6 +20,7 @@ mod ingest;
 mod ingest_date;
 mod ingest_geo;
 mod ingest_grok;
+mod ingest_gsub;
 mod ingest_strings;
 mod keyword_terms_reduce;
 mod mapping_update;

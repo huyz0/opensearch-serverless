@@ -14,6 +14,7 @@ fn a_pipeline_of_supported_processors_is_accepted() {
         ("convert", r#"{"field":"a","type":"integer"}"#),
         ("fail", r#"{"message":"m"}"#),
         ("grok", r#"{"field":"a","patterns":["%{WORD:w}"]}"#),
+        ("gsub", r#"{"field":"a","pattern":"x","replacement":"y"}"#),
         ("ip2geo", r#"{"field":"a","datasource":"geo"}"#),
         ("join", r#"{"field":"a","separator":","}"#),
         ("json", r#"{"field":"a"}"#),
@@ -25,6 +26,7 @@ fn a_pipeline_of_supported_processors_is_accepted() {
         ("split", r#"{"field":"a","separator":","}"#),
         ("trim", r#"{"field":"a"}"#),
         ("uppercase", r#"{"field":"a"}"#),
+        ("urldecode", r#"{"field":"a"}"#),
     ];
     assert_eq!(configs.len(), SUPPORTED.len());
     for (name, config) in configs {

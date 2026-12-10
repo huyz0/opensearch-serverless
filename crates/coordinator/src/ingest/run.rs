@@ -193,6 +193,8 @@ fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
                 TextOp::Upper => s.to_uppercase(),
                 // ALLOC: one document's working copy or one message; bounded by the source (at most the body limit).
                 TextOp::Trim => s.trim().to_owned(),
+                TextOp::UrlDecode => super::gsub::url_decode(s)?,
+                TextOp::Gsub(gsub) => gsub.apply(s)?,
             };
             put(doc, target, Json::Str(out))
         }
