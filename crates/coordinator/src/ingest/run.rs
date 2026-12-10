@@ -9,6 +9,9 @@ pub(super) struct Cx<'a> {
     pub(super) geo: &'a dyn GeoLookup,
     pub(super) pipelines: &'a dyn super::Pipelines,
     pub(super) stack: std::cell::RefCell<Vec<String>>,
+    /// Set by a `drop` processor: every run in progress stops, and the
+    /// document is not indexed.
+    pub(super) dropped: std::cell::Cell<bool>,
 }
 
 pub(super) fn run_all(processors: &[Processor], doc: &mut Json, cx: &Cx<'_>) -> Result<(), String> {
@@ -22,6 +25,9 @@ pub(super) fn run_all(processors: &[Processor], doc: &mut Json, cx: &Cx<'_>) -> 
                 .and_then(|yes| if yes { step(&p.step, doc, cx) } else { Ok(()) }),
             None => step(&p.step, doc, cx),
         };
+        if cx.dropped.get() {
+            return Ok(());
+        }
         if let Err(reason) = ran {
             if !p.on_failure.is_empty() {
                 run_all(&p.on_failure, doc, cx)?;
@@ -142,6 +148,10 @@ fn step(s: &Step, doc: &mut Json, cx: &Cx<'_>) -> Result<(), String> {
         Step::Kv(kv) => super::kv::run(kv, doc),
         Step::Date(date) => super::date::run(date, doc),
         Step::Grok(grok) => super::grok::run(grok, doc),
+        Step::Drop => {
+            cx.dropped.set(true);
+            Ok(())
+        }
         Step::Script(script) => super::script::run_script(script, doc),
         Step::Set {
             field,

@@ -247,7 +247,13 @@ impl Ingest for Run<'_> {
                     pipelines,
                     id,
                 )
-                .map_err(IngestError::Failed),
+                .map_err(|reason| {
+                    if reason == oss_coordinator::ingest::DROPPED {
+                        IngestError::Dropped
+                    } else {
+                        IngestError::Failed(reason)
+                    }
+                }),
             Some(Err(reason)) => Err(IngestError::Failed(reason)),
             None => Err(IngestError::Missing),
         }

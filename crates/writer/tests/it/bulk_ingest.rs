@@ -73,6 +73,7 @@ impl Ingest for Fake {
         match id {
             "up" => Ok(source.to_ascii_uppercase()),
             "bad" => Err(IngestError::Failed("it broke".into())),
+            "drop" => Err(IngestError::Dropped),
             "down" => Err(IngestError::Unavailable("store is down".into())),
             _ => Err(IngestError::Missing),
         }
@@ -173,4 +174,31 @@ fn a_delete_skips_its_pipeline_and_without_ingest_a_pipeline_is_missing() {
     let (response, applied, _) = run(&item("1", "up"), false);
     assert_eq!(response["items"][0]["index"]["status"], 400);
     assert!(applied.is_empty());
+}
+
+#[test]
+fn a_dropped_item_answers_noop_at_version_minus_three_and_is_not_applied() {
+    // one item with an id, one without (stock names it `auto-generated`), one kept
+    let body = format!(
+        "{}{{\"index\":{{\"pipeline\":\"drop\"}}}}\n{{\"a\":\"x\"}}\n{}",
+        item("1", "drop"),
+        item("3", "up")
+    );
+    let (response, applied, _) = run(&body, true);
+    assert_eq!(response["errors"], false);
+    assert_eq!(applied, vec![("3".to_owned(), "{\"A\":\"X\"}".to_owned())]);
+    let items = response["items"].as_array().unwrap();
+    for (at, id) in [(0, "1"), (1, "auto-generated")] {
+        let it = &items[at]["index"];
+        assert_eq!(it["_id"], id);
+        assert_eq!(it["result"], "noop");
+        assert_eq!(it["status"], 200);
+        assert_eq!(it["_version"], -3);
+        assert_eq!(it["_shards"]["total"], 0);
+        assert!(
+            it.get("_seq_no").is_none() && it.get("_primary_term").is_none(),
+            "{it}"
+        );
+    }
+    assert_eq!(items[2]["index"]["result"], "created");
 }

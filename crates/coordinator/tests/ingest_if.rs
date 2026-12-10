@@ -118,3 +118,16 @@ fn an_if_works_inside_nested_processors_and_foreach() {
     assert_eq!(one(nested, r#"{"k":1}"#).unwrap(), r#"{"k":1,"h":1}"#);
     assert_eq!(one(nested, r#"{"k":2}"#).unwrap(), r#"{"k":2}"#);
 }
+
+#[test]
+fn a_drop_with_an_if_drops_only_the_documents_the_condition_picks() {
+    let _turn = turn();
+    oss_reader::painless_switch::set_native_compile(true);
+    let p = r#"{"drop":{"if":"ctx.spam == true"}}"#;
+    let kept = one(p, r#"{"spam":false,"a":1}"#).unwrap();
+    assert_eq!(kept, r#"{"spam":false,"a":1}"#);
+    assert_eq!(
+        one(p, r#"{"spam":true}"#).unwrap_err(),
+        oss_coordinator::ingest::DROPPED
+    );
+}

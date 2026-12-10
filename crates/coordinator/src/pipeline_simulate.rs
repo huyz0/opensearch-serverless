@@ -145,6 +145,8 @@ fn render_with(docs: &[SimDoc], run: impl Fn(&[u8]) -> Result<Vec<u8>, String>) 
                 out.push_str(&String::from_utf8_lossy(&made));
                 out.push_str("}}");
             }
+            // A dropped document is `null`, as `SimulateDocumentBaseResult` writes it.
+            Err(reason) if reason == crate::ingest::DROPPED => out.push_str("null"),
             Err(reason) => {
                 // ALLOC: one reason, only for a document that failed.
                 let mut quoted = String::new();
