@@ -386,3 +386,28 @@ fn skipped_and_written_hits_stay_matched_across_bulk_boundaries() {
     }
     oss_reader::painless_switch::set_native_compile(false);
 }
+
+// docs/specs/node-reindex AC-6
+#[test]
+fn a_bulk_closes_once_its_documents_hold_four_mebibytes() {
+    // Three documents: the second of the large ones fills a bulk, so the copy
+    // takes two bulks where three small documents take one.
+    let copy_puts = |pad: usize| {
+        let r = rig_reindex(ReindexSettings::default(), None);
+        let body = format!(r#"{{"n":1,"pad":"{}"}}"#, "x".repeat(pad));
+        let hits: Vec<Hit> = (0..3)
+            .map(|i| super::by_query_rig::put_body(&r, &format!("d{i}"), &body))
+            .collect();
+        *r.matches.hits.lock().unwrap() = hits;
+        let before = r.store.meter().count(oss_blob::S3Op::Put);
+        let reply = call(&r, "POST", "/_reindex", Some(&reindex_body("")));
+        assert!(reply.text().contains(r#""total":3"#), "{}", reply.text());
+        r.store.meter().count(oss_blob::S3Op::Put) - before
+    };
+    let small = copy_puts(10);
+    let large = copy_puts(2_500_000);
+    assert!(
+        large > small,
+        "2.5 MB documents took {large} PUTs, small ones {small}: no split by size"
+    );
+}
