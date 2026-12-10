@@ -57,6 +57,10 @@ pub const TRANSLOG_UUID_KEY: &str = "translog_uuid";
 /// `Engine.HISTORY_UUID_KEY`.
 pub const HISTORY_UUID_KEY: &str = "history_uuid";
 
+/// `Engine.MAX_UNSAFE_AUTO_ID_TIMESTAMP_COMMIT_ID`: the highest auto-generated
+/// id timestamp a commit's shard took; `IndexShard` asserts a commit has it.
+pub const MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY: &str = "max_unsafe_auto_id_timestamp";
+
 /// What a write did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
