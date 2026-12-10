@@ -23,6 +23,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         #[cfg(feature = "reader")]
         crate::newest_ask::SETTINGS,
         #[cfg(feature = "reader")]
+        crate::state_role::settings::SETTINGS,
+        #[cfg(feature = "reader")]
         crate::search::open_prefetch::SETTINGS,
         #[cfg(feature = "reader")]
         crate::vector_warm_setting::SETTINGS,

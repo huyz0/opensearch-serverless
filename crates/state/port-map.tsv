@@ -29,3 +29,4 @@ src/opcodec.rs	new		no Java counterpart (the Java shell keeps registers in the o
 src/wire.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/host/mod.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/host/restore.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/store.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

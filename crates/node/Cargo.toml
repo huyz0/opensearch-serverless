@@ -37,10 +37,12 @@ reader = [
     "dep:lucene-vector-quant",
     "dep:lucene-ivf",
     "dep:oss-quorum-log",
+    "dep:oss-state",
 ]
 writer = [
     "dep:oss-writer",
     "dep:oss-quorum-log",
+    "dep:oss-state",
     "dep:oss-blob",
     "dep:oss-transport",
     "dep:oss-cluster",
@@ -104,6 +106,7 @@ oss-query = { workspace = true, optional = true }
 oss-edge = { workspace = true, optional = true }
 oss-transport = { workspace = true, optional = true }
 oss-quorum-log = { workspace = true, optional = true }
+oss-state = { workspace = true, optional = true }
 oss-cluster = { workspace = true, optional = true }
 oss-meta = { workspace = true, optional = true }
 oss-janitor = { workspace = true, optional = true }
@@ -155,7 +158,7 @@ serde_json = "=1.0.145"
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 lucene-store = { workspace = true }
 lucene-codecs = { workspace = true }
-oss-blob = { workspace = true, features = ["emulator"] }
+oss-blob = { workspace = true, features = ["emulator", "conformance"] }
 oss-mem = { workspace = true }
 oss-testkit = { workspace = true, features = ["index"] }
 # The publish-then-read test: what the writer publishes, the reader opens.

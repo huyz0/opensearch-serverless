@@ -2198,6 +2198,7 @@ dependencies = [
  "oss-reader",
  "oss-replication",
  "oss-rest",
+ "oss-state",
  "oss-testkit",
  "oss-transport",
  "oss-types",

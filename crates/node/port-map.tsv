@@ -980,3 +980,10 @@ src/boot/copy_confirm/quorum_log.rs	new		boot wiring of the quorum log replica: 
 tests/ebs_quorum_log_boot.rs	new		booted quorum log replica over signed transport calls
 src/quorum_replica/upkeep.rs	new		the replica's upkeep thread: stale writers' registers read and their dropped epochs forgotten; no Java counterpart
 src/quorum_replica/upkeep/tests.rs	new		quorum log replica upkeep tests
+src/state_role/mod.rs	new		the state role (ADR 0904): no Java counterpart
+src/state_role/service.rs	new		one group driver thread
+src/state_role/handlers.rs	new		the two transport actions of the role
+src/state_role/link.rs	new		signed peer calls and per-peer send lanes
+src/state_role/client.rs	new		StateStore client over the actions
+src/state_role/settings.rs	new		serverless.state.* settings
+src/state_role/tests.rs	new		3-node test over the real transport

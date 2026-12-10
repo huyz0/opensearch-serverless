@@ -15,6 +15,7 @@ pub mod raft;
 #[cfg(any(test, feature = "sim"))]
 pub mod sim;
 pub mod snapshot;
+pub mod store;
 pub mod wal;
 pub mod wire;
 

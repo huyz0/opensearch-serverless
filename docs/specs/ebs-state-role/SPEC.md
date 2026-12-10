@@ -37,6 +37,9 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-20: Under the rough simulation with small segments, frequent snapshots, small pieces, crashes, partitions and failing syncs, nothing in AC-1 and AC-2 breaks and snapshots are installed from leaders.
 - AC-21: Every replica message, client request and reply has one byte form; every encoded value decodes to itself, no strict prefix or extension of one decodes, counts larger than the bytes left, unknown kinds, bad booleans, invalid UTF-8 and oversize input decode to nothing, random bytes never panic, and the simulation sends every message through that form.
 - AC-22: A replica runs against a real directory: the file disk appends, reads, truncates, syncs and refuses names that are not plain files; a host elects, replicates, restarts from its disk, and catches a lagging replica up by snapshot; one batch of inputs costs one sync round; a failed disk finishes the host; a directory keeps its replica id and member list and refuses a log with no identity file.
+- AC-23: Three replicas on real signed transport servers and real directories serve the register conformance kit through the `StateStore` client, including a 16 MiB value, with no S3 request.
+- AC-24: Stopping the leader elects another; sixty further writes, a snapshot, and a restarted member catching up by snapshot lose nothing; a caller that is not a voter or names another group is refused, and a group with every member down is an error inside the client's deadline.
+- AC-25: The role's settings (`serverless.state.*`) are persisted node settings, the role is off by default, out-of-range values and a heartbeat over half the election timeout are refused.
 
 ## Test plan
 
@@ -50,6 +53,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-17 to AC-20: `crates/state/tests/snapshot.rs` and `crates/state/tests/wal.rs`.
 - AC-21: `crates/state/tests/wire.rs` and the simulation in AC-20.
 - AC-22: `crates/state/tests/fsdisk.rs` and `crates/state/tests/host.rs`.
+- AC-23 to AC-25: `crates/node/src/state_role/tests.rs` and `settings.rs`.
 - AC-15: `crates/state/tests/sim.rs` (rough runs use 2 KiB segments and 0.3 percent failing syncs; `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`).
 - AC-9, AC-11: `one_seed_makes_one_run`, `the_crate_makes_no_object_store_request`.
 

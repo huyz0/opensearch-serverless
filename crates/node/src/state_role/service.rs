@@ -1,0 +1,344 @@
+//! One group's driver thread: it owns the [`Host`], takes peer messages
+//! and client calls from two bounded queues, ticks from a monotonic clock,
+//! steps everything that arrived as one batch (one fsync), sends what the
+//! replica says and answers the callers waiting on it.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use oss_state::host::{Host, Out};
+use oss_state::wire::{Request, encode_msg};
+use oss_state::{Input, Msg, NodeId, Reply};
+
+/// Where a replica's messages go: fire and forget. An implementation never
+/// blocks the driver; it drops a message it cannot queue.
+pub trait Outbound: Send + Sync {
+    /// Sends `body` (the wire form of one message) to voter `to`.
+    fn send(&self, to: NodeId, body: Vec<u8>);
+}
+
+/// How a service runs.
+#[derive(Clone, Debug)]
+pub struct ServiceSettings {
+    /// The length of one tick.
+    pub tick: Duration,
+    /// Peer messages waiting for the driver, at most.
+    pub peer_queue: usize,
+    /// Client calls waiting for the driver, at most.
+    pub client_queue: usize,
+}
+
+impl Default for ServiceSettings {
+    fn default() -> Self {
+        Self {
+            tick: Duration::from_millis(100),
+            peer_queue: 4_096,
+            client_queue: 1_024,
+        }
+    }
+}
+
+// One answer, handed from the driver to the caller waiting for it.
+struct Slot {
+    reply: Mutex<Option<Reply>>,
+    ready: Condvar,
+}
+
+impl Slot {
+    fn put(&self, reply: Reply) {
+        *self.reply.lock().unwrap_or_else(PoisonError::into_inner) = Some(reply);
+        self.ready.notify_all();
+    }
+}
+
+struct Call {
+    request: Request,
+    deadline: Instant,
+    slot: Arc<Slot>,
+}
+
+#[derive(Default)]
+struct Queues {
+    peers: VecDeque<(NodeId, Msg)>,
+    calls: VecDeque<Call>,
+}
+
+/// What a replica reports about itself, for health and metrics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    /// Whether it leads.
+    pub leader: bool,
+    /// Its term.
+    pub term: u64,
+    /// The last log index it applied.
+    pub applied: u64,
+    /// The last log index a snapshot covers.
+    pub snapshot: u64,
+}
+
+struct Shared {
+    status: [AtomicU64; 4],
+    queues: Mutex<Queues>,
+    wake: Condvar,
+    stop: AtomicBool,
+    failed: AtomicBool,
+    settings: ServiceSettings,
+}
+
+/// A running group replica.
+pub struct Service {
+    shared: Arc<Shared>,
+    join: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Service {
+    /// Starts the driver over `host`, sending through `out`.
+    ///
+    /// # Errors
+    /// The thread could not be spawned.
+    pub fn start(
+        host: Host,
+        out: Arc<dyn Outbound>,
+        settings: ServiceSettings,
+    ) -> std::io::Result<Self> {
+        let shared = Arc::new(Shared {
+            queues: Mutex::new(Queues::default()),
+            wake: Condvar::new(),
+            stop: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+            status: Default::default(),
+            settings,
+        });
+        let driver = Arc::clone(&shared);
+        let join = thread::Builder::new()
+            .name("state-driver".to_owned())
+            .spawn(move || drive(&driver, host, out.as_ref()))?;
+        Ok(Self {
+            shared,
+            join: Mutex::new(Some(join)),
+        })
+    }
+
+    /// Queues a message from voter `from`; false if the queue is full or
+    /// the service is finished (the message is dropped, as the network
+    /// may).
+    pub fn recv(&self, from: NodeId, msg: Msg) -> bool {
+        if self.failed() {
+            return false;
+        }
+        let mut q = self
+            .shared
+            .queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if q.peers.len() >= self.shared.settings.peer_queue {
+            return false;
+        }
+        q.peers.push_back((from, msg));
+        drop(q);
+        self.shared.wake.notify_one();
+        true
+    }
+
+    /// Runs `request` on the group and waits up to `wait` for its answer.
+    /// A full queue is `Busy`; a finished service says `NotLeader(None)`
+    /// so the caller tries another member. A write that is not answered in
+    /// time is `Ambiguous`, a query `Busy`.
+    pub fn call(&self, request: Request, wait: Duration) -> Reply {
+        if self.failed() {
+            return Reply::NotLeader(None);
+        }
+        let write = matches!(request, Request::Op(_));
+        let slot = Arc::new(Slot {
+            reply: Mutex::new(None),
+            ready: Condvar::new(),
+        });
+        let deadline = Instant::now()
+            .checked_add(wait)
+            .unwrap_or_else(Instant::now);
+        {
+            let mut q = self
+                .shared
+                .queues
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if q.calls.len() >= self.shared.settings.client_queue {
+                return Reply::Busy;
+            }
+            q.calls.push_back(Call {
+                request,
+                deadline,
+                slot: Arc::clone(&slot),
+            });
+        }
+        self.shared.wake.notify_one();
+        let mut held = slot.reply.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(reply) = held.take() {
+                return reply;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return if write { Reply::Ambiguous } else { Reply::Busy };
+            }
+            held = slot
+                .ready
+                .wait_timeout(held, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// What the replica last reported.
+    pub fn status(&self) -> Status {
+        let s = &self.shared.status;
+        Status {
+            leader: s[0].load(Ordering::Relaxed) == 1,
+            term: s[1].load(Ordering::Relaxed),
+            applied: s[2].load(Ordering::Relaxed),
+            snapshot: s[3].load(Ordering::Relaxed),
+        }
+    }
+
+    /// Whether the driver stopped on a disk failure: the node reports the
+    /// role unready and starts the group again from its disk.
+    pub fn failed(&self) -> bool {
+        self.shared.failed.load(Ordering::SeqCst)
+    }
+
+    /// Stops the driver and waits for it.
+    pub fn stop(&self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        self.shared.wake.notify_all();
+        let join = self
+            .join
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(j) = join {
+            let _ = j.join();
+        }
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
+    let tick = shared.settings.tick;
+    let mut next_tick = Instant::now()
+        .checked_add(tick)
+        .unwrap_or_else(Instant::now);
+    let mut pending: HashMap<u64, (Arc<Slot>, Instant, bool)> = HashMap::new();
+    let mut next_req = 1u64;
+    while !shared.stop.load(Ordering::SeqCst) {
+        let (peers, calls) = {
+            let mut q = shared.queues.lock().unwrap_or_else(PoisonError::into_inner);
+            if q.peers.is_empty() && q.calls.is_empty() {
+                let wait = next_tick.saturating_duration_since(Instant::now());
+                if !wait.is_zero() {
+                    q = shared
+                        .wake
+                        .wait_timeout(q, wait)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
+                }
+            }
+            (std::mem::take(&mut q.peers), std::mem::take(&mut q.calls))
+        };
+        let now = Instant::now();
+        let mut inputs =
+            Vec::with_capacity(peers.len().saturating_add(calls.len()).saturating_add(1));
+        // Ticks that fell due while the thread was stuck count as one.
+        if now >= next_tick {
+            inputs.push(Input::Tick);
+            next_tick = now.checked_add(tick).unwrap_or(now);
+        }
+        // Peer messages go ahead of client calls.
+        inputs.extend(
+            peers
+                .into_iter()
+                .map(|(from, msg)| Input::Recv { from, msg }),
+        );
+        for call in calls {
+            if call.deadline <= now {
+                continue;
+            }
+            let req = next_req;
+            next_req = next_req.wrapping_add(1);
+            let write = matches!(call.request, Request::Op(_));
+            pending.insert(req, (call.slot, call.deadline, write));
+            inputs.push(match call.request {
+                Request::Op(op) => Input::Propose { req, op },
+                Request::Query(query) => Input::Read { req, query },
+            });
+        }
+        if !inputs.is_empty() {
+            match host.batch(inputs) {
+                Ok(outs) => {
+                    for o in outs {
+                        match o {
+                            Out::Send { to, msg } => {
+                                // ALLOC: one message body, bounded by the batch bytes.
+                                let mut body = Vec::new();
+                                encode_msg(&msg, &mut body);
+                                out.send(to, body);
+                            }
+                            Out::Reply { req, reply } => {
+                                if let Some((slot, _, _)) = pending.remove(&req) {
+                                    slot.put(reply);
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(_) => {
+                    shared.failed.store(true, Ordering::SeqCst);
+                    break;
+                }
+            }
+        }
+        let raft = host.raft();
+        let values = [
+            u64::from(raft.role() == oss_state::Role::Leader),
+            raft.term(),
+            raft.applied_index(),
+            raft.snapshot_index(),
+        ];
+        for (slot, v) in shared.status.iter().zip(values) {
+            slot.store(v, Ordering::Relaxed);
+        }
+        let now = Instant::now();
+        pending.retain(|_, (slot, deadline, write)| {
+            if *deadline > now {
+                return true;
+            }
+            slot.put(if *write {
+                Reply::Ambiguous
+            } else {
+                Reply::Busy
+            });
+            false
+        });
+    }
+    // Finished: everything waiting is told so.
+    let rest = std::mem::take(
+        &mut shared
+            .queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .calls,
+    );
+    for call in rest {
+        call.slot.put(Reply::NotLeader(None));
+    }
+    for (_, (slot, _, write)) in pending {
+        slot.put(if write { Reply::Ambiguous } else { Reply::Busy });
+    }
+}

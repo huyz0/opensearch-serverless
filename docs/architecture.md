@@ -63,6 +63,7 @@ graph TD
     oss-node -.-> oss-reader
     oss-node -.-> oss-replication
     oss-node -.-> oss-rest
+    oss-node -.-> oss-state
     oss-node -.-> oss-transport
     oss-node --> oss-types
     oss-node -.-> oss-writer

@@ -387,6 +387,8 @@ pub mod split_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod sql_route;
 pub mod sql_setting;
+#[cfg(feature = "reader")]
+pub mod state_role;
 #[cfg(feature = "writer")]
 pub mod stock_export_route;
 #[cfg(all(feature = "writer", feature = "coordinator"))]

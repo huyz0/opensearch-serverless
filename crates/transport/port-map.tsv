@@ -61,3 +61,5 @@ src/actions/quorum_log/run.rs	new		a run of quorum log frames for append and rec
 src/actions/quorum_log/seal.rs	new		the quorum log incarnation and seal messages
 src/actions/quorum_log/read.rs	new		the quorum log read of a sealed epoch and its answer
 src/actions/quorum_log/tests.rs	new		the quorum log wire tests
+src/actions/state.rs	new		the state role's replica and client-call frames between Rust nodes (docs/specs/ebs-state-role, ADR 0904); Java answers these actions with an unknown-action refusal
+src/actions/state_tests.rs	new		the state frame tests
