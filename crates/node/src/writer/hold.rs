@@ -49,6 +49,10 @@ const FIRST_PAUSE: Duration = Duration::from_millis(250);
 
 /// The longest a sleeping group goes without looking at the stop flag.
 const SLICE: Duration = Duration::from_millis(50);
+/// The least a resend waits for an answer when the window has all but run
+/// out: a call given no time would fail without having been tried.
+pub(super) const MIN_RESEND: Duration = Duration::from_millis(250);
+
 /// The longest wait between two placements.
 const LONGEST_PAUSE: Duration = Duration::from_secs(2);
 
@@ -72,7 +76,71 @@ impl Drop for Held<'_> {
     }
 }
 
+/// What the groups of one bulk share while they are held: where the window
+/// starts, the client they wait for, and how many of the node's places they
+/// occupy (at most half, so one wide bulk to a dead owner cannot take every
+/// place and fail the other bulks at once).
+#[derive(Debug)]
+pub struct BulkHold {
+    pub(super) started: std::time::Instant,
+    pub(super) peer: Option<oss_rest::peer::Peer>,
+    held: AtomicU64,
+}
+
+impl BulkHold {
+    /// A bulk that started now, for the client on this thread's connection.
+    #[must_use]
+    pub fn start() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            peer: oss_rest::peer::current(),
+            held: AtomicU64::new(0),
+        }
+    }
+
+    /// Whether the client has gone.
+    pub(super) fn client_gone(&self) -> bool {
+        self.peer.as_ref().is_some_and(oss_rest::peer::Peer::gone)
+    }
+}
+
+/// A place of one bulk among the groups being held; leaves on drop.
+#[derive(Debug)]
+pub struct BulkPlace<'a> {
+    /// Gives the node's place back on drop.
+    _node: Held<'a>,
+    bulk: &'a AtomicU64,
+}
+
+impl Drop for BulkPlace<'_> {
+    fn drop(&mut self) {
+        self.bulk.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl WriteHold {
+    /// A place for a group of `bulk`: the node's, and within the bulk's
+    /// share of half the node's places (at least one).
+    #[must_use]
+    pub fn enter_for<'a>(&'a self, bulk: &'a BulkHold) -> Option<BulkPlace<'a>> {
+        let share = (self.max_groups.load(Ordering::Relaxed) / 2).max(1);
+        bulk.held
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < share).then(|| n.saturating_add(1))
+            })
+            .ok()?;
+        match self.enter() {
+            Some(place) => Some(BulkPlace {
+                _node: place,
+                bulk: &bulk.held,
+            }),
+            None => {
+                bulk.held.fetch_sub(1, Ordering::AcqRel);
+                None
+            }
+        }
+    }
+
     /// How long a group waits; zero when it does not.
     #[must_use]
     pub fn window(&self) -> Duration {
@@ -259,5 +327,34 @@ mod tests {
         let begun = std::time::Instant::now();
         hold.sleep(Duration::from_millis(120));
         assert!(begun.elapsed() >= Duration::from_millis(120));
+    }
+
+    #[test]
+    fn one_bulk_holds_at_most_half_the_places_and_gives_them_back() {
+        let hold = WriteHold::default();
+        hold.set(Duration::from_secs(1));
+        hold.max_groups.store(4, Ordering::Relaxed);
+        let bulk = BulkHold::start();
+        let a = hold.enter_for(&bulk).expect("first");
+        let b = hold.enter_for(&bulk).expect("second");
+        assert!(hold.enter_for(&bulk).is_none(), "a bulk's half is two");
+        let other = BulkHold::start();
+        let c = hold
+            .enter_for(&other)
+            .expect("another bulk has places left");
+        let d = hold.enter_for(&other).expect("the fourth place");
+        let third = BulkHold::start();
+        assert!(hold.enter_for(&third).is_none(), "the node's four are used");
+        drop((a, b, c, d));
+        assert!(hold.enter_for(&bulk).is_some(), "places come back on drop");
+    }
+
+    #[test]
+    fn a_node_that_holds_one_place_gives_a_bulk_that_one() {
+        let hold = WriteHold::default();
+        hold.set(Duration::from_secs(1));
+        hold.max_groups.store(1, Ordering::Relaxed);
+        let bulk = BulkHold::start();
+        assert!(hold.enter_for(&bulk).is_some());
     }
 }

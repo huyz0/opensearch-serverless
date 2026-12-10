@@ -115,6 +115,29 @@ fn with_a_window_a_group_that_reached_no_one_waits_for_the_new_owner() {
     );
 }
 
+// AC-12
+#[test]
+fn a_held_group_stops_waiting_once_the_client_has_gone() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binds");
+    let client = std::net::TcpStream::connect(listener.local_addr().expect("addr")).expect("up");
+    let (server, _) = listener.accept().expect("accepts");
+    let _noted = oss_rest::peer::enter(&server);
+    drop(client);
+    std::thread::sleep(Duration::from_millis(50));
+    let (result, routes, took) = run(
+        Some("10000"),
+        usize::MAX,
+        "unavailable_shards_exception",
+        REFUSED,
+    );
+    assert!(
+        matches!(result, ItemResult::Failed { status: 503, .. }),
+        "{result:?}"
+    );
+    assert!(took < Duration::from_millis(500), "{took:?}");
+    assert_eq!(*routes.sent.lock().expect("lock"), ["peer"], "asked once");
+}
+
 // AC-3
 #[test]
 fn a_window_that_ends_fails_the_group_within_the_window_and_one_pause() {

@@ -60,6 +60,9 @@ pub struct Membership {
     /// Set when this node should renew its lease at the next tick.
     pub(super) renew_soon: AtomicBool,
     pub(super) refresh_soon: AtomicBool,
+    /// Set when a renewal found the lease revoked, until the node has let go
+    /// of what it held.
+    pub(super) revoked_seen: AtomicBool,
     /// The lifetime stamped on this node's lease when longer than the lease time, else 0.
     pub(super) stamp_millis: AtomicI64,
     /// The lifetime the last renewal stamped, 0 before the first.
@@ -126,6 +129,7 @@ impl Membership {
             own_expires: AtomicI64::new(0),
             renew_soon: AtomicBool::new(false),
             refresh_soon: AtomicBool::new(false),
+            revoked_seen: AtomicBool::new(false),
             stamp_millis: AtomicI64::new(0),
             stamped_millis: AtomicI64::new(0),
             advertise_heartbeat: AtomicBool::new(false),
@@ -248,6 +252,10 @@ impl Membership {
         let mut own = lock(&self.own);
         let own = &mut *own;
         let now = self.clock.now_millis();
+        // Ran out before this renewal: a peer may hold the shards unrevoked.
+        if self.self_lapsed_at(now) {
+            self.revoked_seen.store(true, Ordering::Release);
+        }
         let stamp = self.stamp_lifetime_millis();
         let renewed = self.with_handler_role(renewed_until(lease, now.saturating_add(stamp)));
         let key = self.lease_key(&lease.node_id)?;
@@ -267,6 +275,7 @@ impl Membership {
                 own.generation = ABSENT_GENERATION;
                 own.enrolled = false;
                 self.renew_soon.store(true, Ordering::Release);
+                self.revoked_seen.store(true, Ordering::Release);
                 return Err(ClusterError::Revoked {
                     // ALLOC: the id, once a revocation.
                     node_id: lease.node_id.clone(),
@@ -300,7 +309,11 @@ impl Membership {
             }
             // The register moved underneath, most often because a refresh
             // pruned it while this node was away: whatever it remembered
-            // about being enrolled is no evidence now.
+            // about being enrolled is no evidence now. A node that held a
+            // lease and finds it gone may have been replaced.
+            if own.generation != ABSENT_GENERATION {
+                self.revoked_seen.store(true, Ordering::Release);
+            }
             own.enrolled = false;
             own.force_swap = true;
         }

@@ -66,7 +66,9 @@ impl WriterRole {
             return self.get_unopened(index, shard, id, realtime);
         };
         let mut slot = lock(&slot);
-        if slot.released() {
+        // A failed pipeline is on its way to release (a revoked lease, a
+        // failed write): its engine may be behind the log.
+        if slot.released() || slot.pipeline().failed() {
             // ALLOC: error path; one message.
             return Err(format!(
                 "[{}][{shard}] was released after a failed write",
