@@ -19,7 +19,7 @@ use oss_writer::bulk::IndexInfo;
 use serde_json::Value;
 
 use crate::bulk_route::refresh;
-use crate::get_route::{GetService, SourceAsk, source_params, write_doc};
+use crate::get_route::{GetService, SourceAsk, VersionAsk, source_params, write_doc};
 use crate::route_util::read_body;
 
 /// What a multi get takes.
@@ -47,6 +47,40 @@ struct Item {
     routing: Option<String>,
     /// The item's own `_source`: fetch, includes, excludes.
     source: Option<(bool, Vec<String>, Vec<String>)>,
+    /// The item's `version`: a found document of another one is this item's
+    /// `version_conflict_engine_exception`.
+    version: Option<i64>,
+}
+
+/// An item's `version` and `version_type`, read as `MultiGetRequest.Item.parse`
+/// does: a number or a numeric string, and a type that must be one of the three.
+fn item_version(d: &Value) -> Result<Option<i64>, RestError> {
+    if let Some(kind) = d.get("version_type") {
+        let named = kind
+            .as_str()
+            .and_then(oss_writer::index::VersionType::parse);
+        if named.is_none() {
+            return Err(RestError::illegal_argument(format!(
+                // ALLOC: error path; one message.
+                "No version type match [{}]",
+                kind.as_str()
+                    .map_or_else(|| kind.to_string(), str::to_owned)
+            )));
+        }
+    }
+    match d.get("version") {
+        None => Ok(None),
+        Some(v) => v
+            .as_i64()
+            .or_else(|| v.as_str().and_then(|t| t.parse().ok()))
+            .map(Some)
+            .ok_or_else(|| {
+                // ALLOC: error path; one message.
+                RestError::illegal_argument(format!(
+                    "Failed to parse long value [{v}] of [version]"
+                ))
+            }),
+    }
 }
 
 fn validation(reason: &str) -> RestError {
@@ -136,6 +170,7 @@ fn items(
                 id,
                 routing,
                 source,
+                version: item_version(d)?,
             });
         }
     } else if let Some(ids) = v.get("ids").and_then(Value::as_array) {
@@ -152,6 +187,7 @@ fn items(
                 id: id.to_owned(),
                 routing: None,
                 source: None,
+                version: None,
             });
         }
     }
@@ -245,6 +281,12 @@ fn handle(
                     refresh.then_some(&mut refreshed),
                 )
                 .map(|(index, found)| (index, found, s))
+                .and_then(|(index, found, s)| {
+                    if let Some(version) = item.version {
+                        VersionAsk::of(version).check(&index, &item.id, routing, found.as_ref())?;
+                    }
+                    Ok((index, found, s))
+                })
         });
         match got {
             Ok((index, found, source)) => {
