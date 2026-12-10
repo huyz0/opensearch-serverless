@@ -21,6 +21,7 @@ R14.6's script gap and the reindex API: `POST /_reindex` copies the documents a 
 - AC-4: `max_docs` bounds the documents written.
 - AC-6: with `serverless.reindex.bulk_docs` above 1 (default 500) a page's hits are written in bulks of at most that many documents (and about 4 MiB of source), not one write each: 250 hits in bulks of 100 cost at most a twentieth of the log PUTs of one at a time, and every document is copied. At 1 each hit is its own write, as before.
 - AC-7: items the node refuses with a 429 are written again after a wait that doubles from `serverless.reindex.retry_backoff_millis` (500 ms, at most 30 s), up to `serverless.reindex.max_retries` times (11); each retry is counted in `retries.bulk`; with 0 retries the 429 fails the reindex, and a cancel ends a wait.
+- AC-8: a bulk keeps each hit's answer in order across bulk boundaries: no-op, deleted and written hits mixed over bulks of 4 are counted and land as a one-at-a-time copy would.
 - AC-5: a missing source or destination index is 404; a body that is not an object, a missing or list `source.index` or `dest.index`, a source equal to the destination, a field this node does not serve, the unsupported parameters and a script with the switch off are refused as stated; a script error is 400.
 
 ## Test plan
@@ -37,7 +38,7 @@ A page is at most 1,000 hits, read one at a time and written in bulks of at most
 
 ## Switch
 
-`serverless.reindex.bulk_docs` (cluster, dynamic, 500; 1 is the earlier one-write-a-hit path and its tests pin it), `serverless.reindex.max_retries` (11) and `serverless.reindex.retry_backoff_millis` (500). Otherwise none for a reindex without a script (a new route, it copies only what the caller selects); a script needs `serverless.scripting.painless.native_compile`, off by default.
+`serverless.reindex.bulk_docs` (dynamic, read when a reindex starts, 500, at most a page of 1,000; 1 is the earlier one-write-a-hit path: the rig's other tests pin it and AC-1 to AC-3 run at both 1 and 500), `serverless.reindex.max_retries` (11) and `serverless.reindex.retry_backoff_millis` (500). Otherwise none for a reindex without a script (a new route, it copies only what the caller selects); a script needs `serverless.scripting.painless.native_compile`, off by default.
 
 ## Risks
 

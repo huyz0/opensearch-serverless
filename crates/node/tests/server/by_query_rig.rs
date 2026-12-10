@@ -185,7 +185,12 @@ pub(crate) fn rig_reindex(
 }
 
 fn build(node: &str, scripts: Option<Arc<dyn oss_reader::stored_scripts::StoredScripts>>) -> Rig {
-    build_with(node, scripts, None, None)
+    // Every other test of the rig keeps the earlier one-write-a-hit reindex.
+    let one_at_a_time = oss_node::by_query::ReindexSettings {
+        bulk_docs: 1,
+        ..Default::default()
+    };
+    build_with(node, scripts, Some(one_at_a_time), None)
 }
 
 fn build_with(

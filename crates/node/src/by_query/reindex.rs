@@ -136,8 +136,9 @@ impl ReindexChange<'_> {
     }
 
     /// Writes `ops` in one bulk, and again the items the node refused with a
-    /// 429 up to the retry limit, each wait twice the last; `refresh` on the
-    /// last pass. An item still refused after the last retry keeps its 429.
+    /// 429 up to the retry limit, each wait twice the last; `refresh` on every
+    /// pass that writes. An item still refused after the last retry keeps its
+    /// 429; one refused when the task is cancelled stays refused too.
     fn write(&mut self, ops: &[Op], refresh: bool) -> Result<Vec<Item>, RestError> {
         // ALLOC: one slot an operation of the bulk, at most `bulk_docs`.
         let mut done: Vec<Option<Item>> = ops.iter().map(|_| None).collect();
@@ -180,12 +181,16 @@ impl ReindexChange<'_> {
             .collect()
     }
 
+    fn cancelled(&self) -> bool {
+        self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Waits `millis`, in short steps so a cancel ends it; false when the
     /// task was cancelled.
     fn back_off(&self, millis: u64) -> bool {
         let mut left = millis;
         while left > 0 {
-            if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            if self.cancelled() {
                 return false;
             }
             let step = left.min(100);
@@ -231,26 +236,37 @@ impl ReindexChange<'_> {
         refresh: bool,
         out: &mut Vec<Applied>,
     ) -> Result<(), RestError> {
-        let ops: Vec<Op> = chunk
-            .iter()
-            .filter_map(|p| match p {
-                Prepared::Write(op, _) => Some(op.clone()),
-                Prepared::Skip(_) => None,
-            })
-            .collect(); // ALLOC: one copy an operation of the chunk, at most `bulk_docs`.
+        // What each hit is, in order: its answer already, or the kind of the
+        // operation whose item comes next.
+        let mut plan: Vec<Result<Applied, Kind>> = Vec::with_capacity(chunk.len()); // ALLOC: one entry a hit of the chunk.
+        let mut ops: Vec<Op> = Vec::new(); // ALLOC: the chunk's operations, moved not copied.
+        for p in chunk.drain(..) {
+            match p {
+                Prepared::Skip(applied) => plan.push(Ok(applied)),
+                Prepared::Write(op, kind) => {
+                    ops.push(op);
+                    plan.push(Err(kind));
+                }
+            }
+        }
         let items = if ops.is_empty() {
             Vec::new()
         } else {
             self.write(&ops, refresh)?
         };
         let mut items = items.into_iter();
-        for p in chunk.drain(..) {
-            match p {
-                Prepared::Skip(applied) => out.push(applied),
-                Prepared::Write(_, kind) => {
+        for step in plan {
+            match step {
+                Ok(applied) => out.push(applied),
+                Err(kind) => {
                     let item = items.next().ok_or_else(|| {
                         RestError::simple(500, "the reindex write produced no result")
                     })?;
+                    // Refused and the task cancelled while waiting to try
+                    // again: the walk ends here, the item is not counted.
+                    if doc_status(&item) == 429 && self.cancelled() {
+                        break;
+                    }
                     out.push(self.tally(kind, &item)?);
                 }
             }
@@ -298,7 +314,9 @@ impl Change for ReindexChange<'_> {
             if chunk.len() >= self.settings.bulk_docs || bytes >= BULK_BYTES || last {
                 self.flush(&mut chunk, refresh && last, &mut out)?;
                 bytes = 0;
-                if stop_on_conflict && out.iter().any(|a| matches!(a, Applied::Conflict(_))) {
+                if self.cancelled()
+                    || (stop_on_conflict && out.iter().any(|a| matches!(a, Applied::Conflict(_))))
+                {
                     break;
                 }
             }

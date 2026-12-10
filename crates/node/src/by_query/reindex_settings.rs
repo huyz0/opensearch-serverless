@@ -9,9 +9,9 @@ pub const BULK_DOCS: IntSetting = IntSetting::new(
     "serverless.reindex.bulk_docs",
     500,
     1,
-    10_000,
+    1_000,
     Scope::Node,
-    "How many documents a reindex writes in one bulk (also bounded by 4 MiB of source); 1 writes them one at a time. Followed live.",
+    "How many documents a reindex writes in one bulk (at most a page of 1,000, and 4 MiB of source); 1 writes them one at a time. Read when a reindex starts.",
 )
 .dynamic();
 
@@ -22,7 +22,7 @@ pub const MAX_RETRIES: IntSetting = IntSetting::new(
     0,
     100,
     Scope::Node,
-    "How many times a reindex retries the items of a bulk the node refused with a 429, backing off between tries; 0 fails the reindex at the first refusal. Followed live.",
+    "How many times a reindex retries the items of a bulk the node refused with a 429, backing off between tries; 0 fails the reindex at the first refusal. Read when a reindex starts.",
 )
 .dynamic();
 
@@ -33,7 +33,7 @@ pub const RETRY_BACKOFF_MILLIS: IntSetting = IntSetting::new(
     1,
     60_000,
     Scope::Node,
-    "The first wait before a reindex retries refused items, in milliseconds; each retry waits twice as long as the one before, up to 30 seconds. Followed live.",
+    "The first wait before a reindex retries refused items, in milliseconds; each retry waits twice as long as the one before, up to 30 seconds. Read when a reindex starts.",
 )
 .dynamic();
 

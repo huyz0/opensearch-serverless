@@ -28,7 +28,19 @@ fn dest_of(r: &Rig, id: &str) -> String {
 // docs/specs/node-reindex AC-1
 #[test]
 fn matching_documents_are_copied_to_the_destination() {
-    let r = rig();
+    for bulk_docs in [1, 500] {
+        matching_documents_are_copied_to_the_destination_at(bulk_docs);
+    }
+}
+
+fn matching_documents_are_copied_to_the_destination_at(bulk_docs: usize) {
+    let r = rig_reindex(
+        ReindexSettings {
+            bulk_docs,
+            ..ReindexSettings::default()
+        },
+        None,
+    );
     let hits: Vec<Hit> = ["a", "b"].iter().map(|id| put(&r, id)).collect();
     put(&r, "keep");
     *r.matches.hits.lock().unwrap() = hits;
@@ -51,9 +63,21 @@ fn matching_documents_are_copied_to_the_destination() {
 // docs/specs/node-reindex AC-2
 #[test]
 fn a_script_edits_skips_or_deletes_in_the_destination() {
+    for bulk_docs in [1, 500] {
+        a_script_edits_skips_or_deletes_in_the_destination_at(bulk_docs);
+    }
+}
+
+fn a_script_edits_skips_or_deletes_in_the_destination_at(bulk_docs: usize) {
     let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
     oss_reader::painless_switch::set_native_compile(true);
-    let r = rig();
+    let r = rig_reindex(
+        ReindexSettings {
+            bulk_docs,
+            ..ReindexSettings::default()
+        },
+        None,
+    );
     let hits: Vec<Hit> = ["a", "b", "c"].iter().map(|id| put(&r, id)).collect();
     *r.matches.hits.lock().unwrap() = hits;
     // `a` exists in the destination, so the script's delete has something to remove.
@@ -80,12 +104,24 @@ fn a_script_edits_skips_or_deletes_in_the_destination() {
 // docs/specs/node-reindex AC-3
 #[test]
 fn op_type_create_conflicts_on_an_existing_document_and_index_overwrites() {
+    for bulk_docs in [1, 500] {
+        op_type_create_conflicts_on_an_existing_document_and_index_overwrites_at(bulk_docs);
+    }
+}
+
+fn op_type_create_conflicts_on_an_existing_document_and_index_overwrites_at(bulk_docs: usize) {
     for (extra, query, status, created, updated, conflicts) in [
         (r#","op_type":"create""#, "", 409, 0, 0, 1),
         (r#","op_type":"create""#, "?conflicts=proceed", 200, 1, 0, 1),
         ("", "", 200, 1, 1, 0),
     ] {
-        let r = rig();
+        let r = rig_reindex(
+            ReindexSettings {
+                bulk_docs,
+                ..ReindexSettings::default()
+            },
+            None,
+        );
         let hits: Vec<Hit> = ["a", "b"].iter().map(|id| put(&r, id)).collect();
         *r.matches.hits.lock().unwrap() = hits;
         call(&r, "PUT", "/dest/_doc/a", Some(r#"{"n":9}"#));
@@ -312,4 +348,41 @@ fn with_no_retries_a_refusal_fails_the_reindex_with_its_429() {
     };
     let (_r, reply, _) = copy_all(5, settings, Some((limiter, None)));
     assert_eq!(reply.status, 429, "{}", reply.text());
+}
+
+// docs/specs/node-reindex AC-6
+#[test]
+fn skipped_and_written_hits_stay_matched_across_bulk_boundaries() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    // 10 hits in bulks of 4; every third is a no-op and `d4` is deleted.
+    let r = rig_reindex(
+        ReindexSettings {
+            bulk_docs: 4,
+            ..ReindexSettings::default()
+        },
+        None,
+    );
+    let hits: Vec<Hit> = (0..10).map(|i| put(&r, &format!("d{i}"))).collect();
+    *r.matches.hits.lock().unwrap() = hits;
+    call(&r, "PUT", "/dest/_doc/d4", Some(r#"{"n":9}"#));
+    let script = r#","script":{"source":"if (ctx._id == 'd0' || ctx._id == 'd3' || ctx._id == 'd6' || ctx._id == 'd9') { ctx.op = 'noop' } else if (ctx._id == 'd4') { ctx.op = 'delete' } else { ctx._source.n += 10 }"}"#;
+    let body = with_script(&reindex_body("")) + script + "}";
+    let reply = call(&r, "POST", "/_reindex", Some(&body));
+    let text = reply.text();
+    assert_eq!(reply.status, 200, "{text}");
+    assert!(
+        text.contains(r#""total":10"#)
+            && text.contains(r#""created":5"#)
+            && text.contains(r#""deleted":1"#)
+            && text.contains(r#""noops":4"#),
+        "{text}"
+    );
+    for id in ["d0", "d3", "d4", "d6", "d9"] {
+        assert!(dest_of(&r, id).contains(r#""found":false"#), "{id} absent");
+    }
+    for id in ["d1", "d2", "d5", "d7", "d8"] {
+        assert!(dest_of(&r, id).contains(r#""n":11"#), "{id} copied edited");
+    }
+    oss_reader::painless_switch::set_native_compile(false);
 }
