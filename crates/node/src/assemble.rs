@@ -395,7 +395,8 @@ pub fn assemble(
                 config.address,
                 Arc::clone(&tasks),
             )
-            .with_scripts(Arc::clone(&script_source) as _),
+            .with_scripts(Arc::clone(&script_source) as _)
+            .with_reindex_settings(crate::by_query::reindex_settings::following(&search)),
         );
         let router = crate::by_query::routes(router, by_query).map_err(AssembleError::Route)?;
         (router, Some(drain), tasks, ism_backend, ip2geo)

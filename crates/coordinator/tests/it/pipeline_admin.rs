@@ -21,6 +21,7 @@ fn a_pipeline_of_supported_processors_is_accepted() {
         ("ip2geo", r#"{"field":"a","datasource":"geo"}"#),
         ("join", r#"{"field":"a","separator":","}"#),
         ("json", r#"{"field":"a"}"#),
+        ("kv", r#"{"field":"a","field_split":"&","value_split":"="}"#),
         ("lowercase", r#"{"field":"a"}"#),
         ("remove", r#"{"field":"a"}"#),
         ("rename", r#"{"field":"a","target_field":"b"}"#),

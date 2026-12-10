@@ -57,6 +57,7 @@ pub const PROCESSORS: &[&str] = &[
     "ip2geo",
     "join",
     "json",
+    "kv",
     "lowercase",
     "remove",
     "rename",
@@ -87,6 +88,7 @@ mod date;
 mod grok;
 mod grok_expand;
 mod gsub;
+mod kv;
 mod more;
 mod run;
 pub(crate) mod script;
@@ -139,6 +141,7 @@ pub(super) enum Step {
     Grok(grok::Grok),
     Csv(csv::Csv),
     Shape(shape::Shape),
+    Kv(kv::Kv),
     Ip2Geo {
         field: String,
         target: String,

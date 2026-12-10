@@ -11,6 +11,7 @@ mod node_selectors;
 mod params;
 mod plan;
 mod reindex;
+pub mod reindex_settings;
 mod response;
 mod task_cancel_route;
 mod task_forward;
@@ -37,6 +38,7 @@ pub use task_forward::{TASK_TIMEOUT, TaskForwarder, TaskHandler, TaskSend};
 pub use tasks::Tasks;
 
 use crate::writer::WriterRole;
+pub use reindex_settings::ReindexSettings;
 
 /// How long a page waits for the write budget.
 const ADMIT_WAIT: Duration = Duration::from_secs(30);
@@ -91,6 +93,9 @@ pub(crate) fn now_millis() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// Reads the reindex settings as they stand.
+pub type ReindexSettingsFn = Arc<dyn Fn() -> ReindexSettings + Send + Sync>;
+
 /// Serves delete-by-query, update-by-query and reindex over a [`WriterRole`].
 pub struct ByQueryService {
     role: Arc<WriterRole>,
@@ -99,6 +104,7 @@ pub struct ByQueryService {
     address: [u8; 6],
     tasks: Arc<Tasks>,
     scripts: Option<Arc<dyn oss_types::stored_scripts::StoredScripts>>,
+    reindex_settings: ReindexSettingsFn,
 }
 
 impl ByQueryService {
@@ -119,7 +125,16 @@ impl ByQueryService {
             address,
             tasks,
             scripts: None,
+            reindex_settings: Arc::new(ReindexSettings::default),
         }
+    }
+
+    /// The same, reading the reindex settings through `read` each time a
+    /// reindex starts.
+    #[must_use]
+    pub fn with_reindex_settings(mut self, read: ReindexSettingsFn) -> Self {
+        self.reindex_settings = read;
+        self
     }
 
     /// The same, resolving a script named by `id` through `scripts`.
