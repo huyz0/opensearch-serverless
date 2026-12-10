@@ -164,8 +164,9 @@ pub struct Select {
     pub(crate) distinct: bool,
     pub(crate) group: Vec<String>,
     pub(crate) having: Vec<Having>,
-    /// A PPL `where` after `stats` of comparisons joined by `or`: a group row stays when any holds.
-    pub(crate) having_or: Vec<Having>,
+    /// A PPL `where` after `stats` with an `or`, as groups that must all hold: a group row stays
+    /// when, in every group, any comparison holds.
+    pub(crate) having_or: Vec<Vec<Having>>,
     pub(crate) order: Vec<Order>,
     pub(crate) limit: Option<u64>,
     pub(crate) offset: u64,
@@ -226,6 +227,9 @@ pub(crate) enum Frame {
     Stream(Option<usize>),
     /// `eventstats`: every row of the group.
     Event,
+    /// SQL `sum(f) over (... order by k)` and the other aggregates: the partition's rows up to
+    /// and including every row that ties with this one on the order key.
+    Running,
     /// SQL `rank()`, `dense_rank()` and `row_number()`: the place in the partition's order.
     Rank(Ranking),
 }

@@ -168,25 +168,27 @@ impl Parser {
             }
             order = Some((key, desc));
         }
+        if self.is_word("rows") || self.is_word("range") || self.is_word("groups") {
+            return Err(Error::unsupported(
+                "a window frame clause (ROWS or RANGE) is not supported",
+            ));
+        }
         self.expect_sym(")")?;
         let stop = self.pos();
         let text = self.src.get(start..stop).unwrap_or("").trim().to_owned();
         let alias = self.alias_for_item()?.unwrap_or(text);
-        match (rank, &order) {
-            (Some(_), None) => {
-                return Err(Error::unsupported(
-                    "a ranking window function needs an ORDER BY in its OVER",
-                ));
-            }
-            (None, Some(_)) => {
-                return Err(Error::unsupported(
-                    "an aggregate window function with an ORDER BY (a running frame) is not supported",
-                ));
-            }
-            _ => {}
+        if rank.is_some() && order.is_none() {
+            return Err(Error::unsupported(
+                "a ranking window function needs an ORDER BY in its OVER",
+            ));
         }
+        let frame = match (rank, &order) {
+            (Some(r), _) => Frame::Rank(r),
+            (None, Some(_)) => Frame::Running,
+            (None, None) => Frame::Event,
+        };
         Ok(Window {
-            frame: rank.map_or(Frame::Event, Frame::Rank),
+            frame,
             func,
             field,
             by,

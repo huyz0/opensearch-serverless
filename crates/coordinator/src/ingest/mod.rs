@@ -49,6 +49,7 @@ pub const PROCESSORS: &[&str] = &[
     "bytes",
     "convert",
     "copy",
+    "csv",
     "date",
     "dissect",
     "fail",
@@ -83,6 +84,7 @@ pub struct Pipeline {
 }
 
 mod compile;
+mod csv;
 mod date;
 mod dissect;
 mod grok;
@@ -140,6 +142,7 @@ pub(super) enum Step {
     Date(date::Date),
     Dissect(dissect::Dissect),
     Grok(grok::Grok),
+    Csv(csv::Csv),
     Shape(shape::Shape),
     Kv(kv::Kv),
     Ip2Geo {

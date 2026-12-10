@@ -241,3 +241,13 @@ ppl-stats-where-or|ppl|source=compat-sql | stats count() as c by city | where c 
 ppl-stats-where-or-agg|ppl|source=compat-sql | stats count() as c, avg(age) as a by city | where c > 1 or a > 30
 ppl-stats-where-or-none|ppl|source=compat-sql | stats count() as c by city | where c > 5 or city = 'nope'
 ppl-stats-where-or-mixed|ppl|source=compat-sql | stats count() as c by city | where c > 1 or city = 'y' and c < 5
+ppl-stats-where-or-and2|ppl|source=compat-sql | stats count() as c by city | where c > 2 and city = 'z' or c < 2
+ppl-stats-where-and-or|ppl|source=compat-sql | stats count() as c by city | where c > 1 and c < 3 or city = 'z'
+ppl-stats-where-or-and3|ppl|source=compat-sql | stats count() as c, avg(age) as a by city | where c > 2 or a > 40 and city = 'z' or city = 'y'
+window-running-part|sql|select name, city, sum(age) over (partition by city order by age) from compat-sql
+window-running-count|sql|select name, count(*) over (order by age) from compat-sql
+window-running-ties|sql|select name, city, count(*) over (order by city) from compat-sql
+window-running-avg|sql|select name, avg(age) over (order by age) from compat-sql
+window-running-desc|sql|select name, sum(age) over (order by age desc) from compat-sql
+window-running-max|sql|select name, max(age) over (order by age desc) from compat-sql
+window-running-field|sql|select name, count(age) over (order by city) from compat-sql

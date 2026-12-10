@@ -14,6 +14,7 @@ fn a_pipeline_of_supported_processors_is_accepted() {
         ("bytes", r#"{"field":"a"}"#),
         ("convert", r#"{"field":"a","type":"integer"}"#),
         ("copy", r#"{"source_field":"a","target_field":"b"}"#),
+        ("csv", r#"{"field":"a","target_fields":["b"]}"#),
         ("fail", r#"{"message":"m"}"#),
         ("grok", r#"{"field":"a","patterns":["%{WORD:w}"]}"#),
         ("gsub", r#"{"field":"a","pattern":"x","replacement":"y"}"#),

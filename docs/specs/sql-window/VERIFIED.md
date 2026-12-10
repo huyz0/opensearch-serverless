@@ -7,3 +7,4 @@
 - AC-5: `a_result_past_the_cap_is_refused_and_a_table_alias_is_dropped` in crates/query/tests/sql_window.rs.
 - AC-6: `a_window_is_one_sorted_search_and_answers_in_the_jdbc_shape` in crates/node/tests/server/sql_window.rs.
 - AC-7: `every_statement_gives_stock_rows_or_is_a_listed_refusal` in crates/query/tests/recorded.rs.
+- AC-8: `an_aggregate_with_an_order_runs_over_the_rows_so_far_and_the_ties_of_this_one` and `a_running_window_sorts_the_search_like_a_ranking_one` in crates/query/tests/sql_window.rs, and the recorded `window-running*` cases.

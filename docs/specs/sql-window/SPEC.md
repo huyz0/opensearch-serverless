@@ -16,10 +16,11 @@ One partition field and one order key (`ASC`/`DESC`, no `NULLS`); windows of one
 - AC-4: the constructs above are refused 400 naming the construct, before any search.
 - AC-5: a result past the cap is refused; the rows of the page are never cut.
 - AC-6: through `_plugins/_sql` a window is one search and answers the JDBC shape; an unknown function is stock's ParserException and runs no search.
-- AC-7: the recorded `window*` statements give stock's rows and schema (`window-running`, an aggregate with an `ORDER BY`, is refused and listed).
+- AC-7: the recorded `window*` statements give stock's rows and schema.
 
 ## Gaps
 
 - A running aggregate (`sum(age) over (order by age)`) answers in stock; its frame (ties, null order) is not recorded, so it is refused here.
 - `fetch_size` and `cursor` do not apply: the whole page is one answer. Partition by or order by two fields, and several different orders in one statement, are refused.
 - Row order among ties follows the search's index order, as stock's does; the recorded comparison of an `ORDER BY`-less window is order-insensitive.
+- AC-8: an aggregate with an `ORDER BY` in its `OVER` (`sum`, `count`, `avg`, `min`, `max`) runs over the partition's rows up to and including every row that ties with this one on the order key, as stock's default frame does; the search is sorted as for a ranking window. An explicit frame (`ROWS`/`RANGE BETWEEN`) stays a refusal. The rows are in memory, so the cost is bounded by the page cap.

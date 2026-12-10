@@ -128,26 +128,49 @@ impl Parser {
             .any(|t| matches!(&t.kind, Kind::Word(w) if w.eq_ignore_ascii_case("or")))
     }
 
-    /// Comparisons joined by `or` only: each of an aggregate or a group field, and a group
-    /// row stays when any holds. Mixing `or` with `and` is refused.
+    /// Comparisons joined by `or` and `and`, `and` binding tighter: each is of an aggregate or a
+    /// group field, and a group row stays when the whole holds. The clauses between `or`s are
+    /// spread into groups of which every one must hold (any comparison of it may).
     fn ppl_where_or(&mut self, sel: &mut Select) -> Result<(), Error> {
-        if !sel.having_or.is_empty() {
-            return Err(Error::unsupported(
-                "one where with or is supported after stats",
-            ));
-        }
+        let mut clauses: Vec<Vec<Having>> = vec![Vec::new()];
         loop {
             let h = self.ppl_having()?;
-            sel.having_or.push(h);
-            if self.is_word("and") {
-                return Err(Error::unsupported(
-                    "a where after stats takes comparisons joined by and, or joined by or, not both",
-                ));
+            if let Some(last) = clauses.last_mut() {
+                last.push(h);
+            }
+            if self.eat_word("and") {
+                continue;
             }
             if !self.eat_word("or") {
-                return Ok(());
+                break;
+            }
+            clauses.push(Vec::new());
+        }
+        // The product of the clause sizes is the number of groups.
+        let mut groups: Vec<Vec<Having>> = vec![Vec::new()];
+        for clause in &clauses {
+            let mut next = Vec::new();
+            for g in &groups {
+                for h in clause {
+                    let mut one = g.clone();
+                    one.push(h.clone());
+                    next.push(one);
+                }
+            }
+            groups = next;
+            if groups.len() > MAX_OR_GROUPS {
+                return Err(Error::unsupported(
+                    "a where after stats with or is too long: at most 16 groups after spreading and over or",
+                ));
             }
         }
+        sel.having_or.extend(groups);
+        if sel.having_or.len() > MAX_OR_GROUPS {
+            return Err(Error::unsupported(
+                "a where after stats with or is too long: at most 16 groups after spreading and over or",
+            ));
+        }
+        Ok(())
     }
 
     /// `<aggregate or its alias> <op> <number>`: one HAVING comparison.
@@ -175,6 +198,9 @@ impl Parser {
         Ok(Having { target, op, lit })
     }
 }
+
+/// The most groups a `where` after `stats` with `or` spreads into.
+const MAX_OR_GROUPS: usize = 16;
 
 /// A `where` over a column an earlier `eval` made: a comparison of it is the comparison of the
 /// expression, pushed as a script; any other test of it is refused.

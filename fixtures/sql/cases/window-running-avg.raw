@@ -1,0 +1,7 @@
+name|avg(age) over (order by age)
+dee|
+bob|25.0
+ann|27.5
+cy|30.0
+eve|32.75
+"Al's ""quoted"", name"|36.2
