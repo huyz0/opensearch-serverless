@@ -33,6 +33,7 @@ impl Mapping {
         let mut relations = None;
         let mut alias_path = None;
         let mut format = None;
+        let mut normalizer = None;
         let (mut analyzer, mut search, mut quote) = (None, None, None);
         while let Some(Kind::FieldName) = p.next_token() {
             let key = p.text();
@@ -84,7 +85,7 @@ impl Mapping {
                 "search_analyzer" => search = Some(text),
                 "search_quote_analyzer" => quote = Some(text),
                 "format" => format = Some(text),
-                "normalizer" if text != "default" => options = Some(key),
+                "normalizer" => normalizer = Some(text),
                 "ignore_above" => fetch.ignore_above = text.parse().ok(),
                 // A `geo_point`'s, as the writer keeps it: `{"lat":..,"lon":..}`. The
                 // `fields` API does not read it, so it is skipped.
@@ -166,6 +167,12 @@ impl Mapping {
             if quote.is_some() {
                 options = options.or(Some("search_quote_analyzer"));
             }
+        }
+        match normalizer {
+            None | Some("default") => {}
+            // A `wildcard` field's built-in `lowercase` normalizer lower-cases its patterns.
+            Some("lowercase") if ty == "wildcard" => fetch.lowercase = true,
+            Some(_) => options = Some("normalizer"),
         }
         let is_knn = ty == "knn_vector";
         if ty == "join" {

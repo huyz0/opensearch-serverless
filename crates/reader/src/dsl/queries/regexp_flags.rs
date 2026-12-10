@@ -73,7 +73,8 @@ pub(crate) fn clause(
         ));
     }
     if wildcard_field::is_wildcard(cx, field)? {
-        return wildcard_field::build_regexp(field, value, flags);
+        let value = wildcard_field::normalised(cx, field, value)?;
+        return wildcard_field::build_regexp(field, &value, flags);
     }
     string_query(cx, "regexp", field, || {
         Clause::Regexp(RegexpQuery::new(field, value).with_flags(flags))

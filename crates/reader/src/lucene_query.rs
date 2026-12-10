@@ -235,7 +235,8 @@ pub(crate) fn term(cx: &QueryContext<'_>, field: &str, value: &Value) -> Result<
     Ok(match ty {
         FieldType::Text => Clause::Term(term_query()),
         FieldType::Wildcard => {
-            crate::dsl::queries::wildcard_field::build(field, WildOp::Term, value.text(), false)?
+            let text = crate::dsl::queries::wildcard_field::normalised(cx, field, value.text())?;
+            crate::dsl::queries::wildcard_field::build(field, WildOp::Term, &text, false)?
         }
         // ALLOC: one box a keyword term query.
         FieldType::Keyword => {

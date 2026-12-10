@@ -54,6 +54,8 @@ pub struct Fetch {
     pub parent: Option<String>,
     /// `ignore_above`: a keyword longer than this many UTF-16 units is not returned.
     pub ignore_above: Option<i64>,
+    /// A `wildcard` field's `lowercase` normalizer: its values are stored lower-cased and a pattern is lower-cased before it is matched.
+    pub lowercase: bool,
     /// An option the `fields` API does not serve (`null_value`, `ignore_malformed`).
     pub unserved: Option<&'static str>,
     /// `store: true`: the field's value is also kept as a stored field.

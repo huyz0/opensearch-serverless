@@ -70,6 +70,7 @@ static AS_TEXT: Field = Field {
     fetch: Fetch {
         parent: None,
         ignore_above: None,
+        lowercase: false,
         unserved: None,
         stored: false,
         strict_z: false,

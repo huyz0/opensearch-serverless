@@ -112,7 +112,8 @@ pub fn build(
                 lucene_codecs::regexp::ALL,
             )?;
         }
-        return wildcard(field, op, value, true);
+        let value = super::wildcard_field::normalised(cx, field, value)?;
+        return wildcard(field, op, &value, true);
     }
     match kind {
         Kind::Term => {

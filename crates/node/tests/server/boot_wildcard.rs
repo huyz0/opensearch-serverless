@@ -209,12 +209,45 @@ fn a_wildcard_field_is_refused_until_the_setting_is_on_then_searches_by_pattern(
     let (status, text) = in_nodv(r#"{"query":{"match_all":{}},"docvalue_fields":["l"]}"#);
     assert_eq!(status, 400, "{text}");
     assert!(text.contains("Can't load fielddata on [l]"), "{text}");
+    // The built-in `lowercase` normalizer is served; any other is refused.
+    let r = call(
+        &node,
+        "PUT",
+        "/lc",
+        Some(r#"{"mappings":{"properties":{"l":{"type":"wildcard","normalizer":"lowercase"}}}}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let r = call(
+        &node,
+        "PUT",
+        "/lc/_doc/1?refresh=true",
+        Some(r#"{"l":["Hello World","ZED"]}"#),
+    );
+    assert!(r.status < 300, "{}", r.text());
+    for (query, hits) in [
+        (r#"{"term":{"l":"HELLO WORLD"}}"#, 1),
+        (r#"{"wildcard":{"l":"*WORLD"}}"#, 1),
+        (r#"{"prefix":{"l":"ze"}}"#, 1),
+        (r#"{"regexp":{"l":"[A-Z]+ .*"}}"#, 1),
+        (r#"{"terms":{"l":["zed"]}}"#, 1),
+        // `terms` is not normalised, as stock leaves it.
+        (r#"{"terms":{"l":["ZED"]}}"#, 0),
+    ] {
+        let r = call(
+            &node,
+            "POST",
+            "/lc/_search",
+            Some(&format!(r#"{{"query":{query},"size":0}}"#)),
+        );
+        let want = format!(r#""value":{hits},"relation":"eq""#);
+        assert!(r.text().contains(&want), "{query}: {}", r.text());
+    }
     assert_eq!(
         refused(
             &node,
             "PUT",
             "/bad2",
-            r#"{"mappings":{"properties":{"l":{"type":"wildcard","normalizer":"lowercase"}}}}"#
+            r#"{"mappings":{"properties":{"l":{"type":"wildcard","normalizer":"my_own"}}}}"#
         ),
         400
     );

@@ -97,3 +97,4 @@ src/mapping/knn_quantization.rs	new		k-NN mode and compression_level parsing, ke
 src/mapping/knn_extended.rs	new		which parameters an extended k-NN method takes
 src/mapping/wildcard.rs	port	server/src/main/java/org/opensearch/index/mapper/WildcardFieldMapper.java@3.10.0	the wildcard type: its admission by setting and the refusal of doc_values false
 src/substring_reserve.rs	new		the memory budget a wildcard field's trigram index asks, installed once by the node
+src/lowercase.rs	new		the lowercase normalizer of a wildcard field: Character.toLowerCase per code point

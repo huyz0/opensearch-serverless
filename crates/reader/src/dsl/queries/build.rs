@@ -181,7 +181,8 @@ pub(crate) fn prefix_clause(
     term: &str,
 ) -> Result<Clause, Failure> {
     if wildcard_field::is_wildcard(cx, field)? {
-        return wildcard_field::build(field, wildcard_field::Op::Prefix, term, false);
+        let term = wildcard_field::normalised(cx, field, term)?;
+        return wildcard_field::build(field, wildcard_field::Op::Prefix, &term, false);
     }
     string_query(cx, "prefix", field, || {
         Clause::Prefix(PrefixQuery::new(field, term.as_bytes()))
@@ -195,7 +196,8 @@ pub(crate) fn wildcard_clause(
     pattern: &str,
 ) -> Result<Clause, Failure> {
     if wildcard_field::is_wildcard(cx, field)? {
-        return wildcard_field::build(field, wildcard_field::Op::Wildcard, pattern, false);
+        let pattern = wildcard_field::normalised(cx, field, pattern)?;
+        return wildcard_field::build(field, wildcard_field::Op::Wildcard, &pattern, false);
     }
     string_query(cx, "wildcard", field, || {
         Clause::Wildcard(WildcardQuery::new(field, pattern.as_bytes()))

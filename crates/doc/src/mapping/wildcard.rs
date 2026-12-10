@@ -1,5 +1,6 @@
 //! The `wildcard` fields of a mapping.
 
+use super::Value;
 use super::types::FieldType;
 use super::{Mapping, MappingError, ParseOptions};
 
@@ -36,6 +37,15 @@ impl Mapping {
                 // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                 return Err(MappingError::unsupported(&format!(
                     "field type [wildcard] on field [{name}]"
+                )));
+            }
+            // Only the built-in `lowercase` normalizer is served: a custom one is an analysis chain.
+            if let Some(n) = leaf.get("normalizer").and_then(Value::text)
+                && !matches!(n, "default" | "lowercase")
+            {
+                // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
+                return Err(MappingError::unsupported(&format!(
+                    "[normalizer] [{n}] on field [{name}] of type [wildcard]"
                 )));
             }
         }

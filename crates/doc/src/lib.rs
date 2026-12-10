@@ -9,6 +9,7 @@ pub mod document;
 pub mod fast;
 pub mod geometry;
 pub mod ip;
+pub mod lowercase;
 pub mod lucene;
 pub mod mapping;
 pub mod substring_reserve;
