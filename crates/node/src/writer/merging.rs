@@ -58,9 +58,10 @@ pub static SETTINGS: &[&Setting] = &[
     MAX_MERGED_SEGMENT_MB.setting(),
 ];
 
-/// `OSS_WRITER_MERGE`, `OSS_WRITER_MERGE_SEGMENTS_PER_TIER`,
-/// `OSS_WRITER_MERGE_AT_ONCE`, `OSS_WRITER_MERGE_MAX_SEGMENT_MB`: the
-/// `serverless.writer.merge.*` settings of this node.
+/// The `serverless.writer.merge.*` settings of this node, read from the
+/// cluster register at start: the boot lookup answers the old
+/// `OSS_WRITER_MERGE*` names from the register or the defaults, never from
+/// the environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeConfig {
     /// Whether shards merge their small segments; on by default.

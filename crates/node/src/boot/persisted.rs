@@ -120,6 +120,22 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_EBS_COPY_DEADLINE_MILLIS",
             crate::copies_setting::CONFIRM_TIMEOUT_MILLIS.setting(),
         ),
+        (
+            "OSS_WRITER_MERGE",
+            crate::writer::merging::ENABLED.setting(),
+        ),
+        (
+            "OSS_WRITER_MERGE_SEGMENTS_PER_TIER",
+            crate::writer::merging::SEGMENTS_PER_TIER.setting(),
+        ),
+        (
+            "OSS_WRITER_MERGE_AT_ONCE",
+            crate::writer::merging::MAX_MERGE_AT_ONCE.setting(),
+        ),
+        (
+            "OSS_WRITER_MERGE_MAX_SEGMENT_MB",
+            crate::writer::merging::MAX_MERGED_SEGMENT_MB.setting(),
+        ),
         // Read from the register while the node runs; the variable is not
         // read at all, and named here so a node that has it set says so.
         (

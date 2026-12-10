@@ -30,7 +30,7 @@ the merge-on-versus-off comparison of AC-9: a refresh that merges makes no blob 
 
 ## Switch
 
-`serverless.writer.merge.enabled`, with `segments_per_tier` (8), `max_merge_at_once` (10), `max_merged_segment_size` (64 MiB) as settings. Default on, because AC-8 holds (see VERIFIED.md and the ADR); off by `OSS_WRITER_MERGE=false`. The existing tests pin the off state and new tests cover on; both run.
+`serverless.writer.merge.enabled`, with `segments_per_tier` (8), `max_merge_at_once` (10), `max_merged_segment_size` (64 MiB) as settings. Default on, because AC-8 holds (see VERIFIED.md and the ADR); off by `OSS_WRITER_MERGE=false` (now the setting false in the cluster register, read at start; the variable is warned and ignored, docs/specs/ebs-merge-copies AC-3). The existing tests pin the off state and new tests cover on; both run.
 
 ## Out of scope
 
