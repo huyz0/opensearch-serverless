@@ -27,6 +27,18 @@ pub(super) fn perform(
                 .set_read_only(index, false)
                 .map(|()| format!("Successfully set index to read-write [index={index}]")),
         ),
+        "close" => (
+            "attempt_close",
+            backend
+                .set_closed(index, true)
+                .map(|()| format!("Successfully closed index [index={index}]")),
+        ),
+        "open" => (
+            "attempt_open",
+            backend
+                .set_closed(index, false)
+                .map(|()| format!("Successfully opened index [index={index}]")),
+        ),
         "delete" => (
             "attempt_delete",
             backend

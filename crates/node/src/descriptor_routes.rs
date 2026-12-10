@@ -267,6 +267,7 @@ fn descriptor_info(
         routing_shards: number(&settings, "index.number_of_routing_shards").unwrap_or(shards),
         routing_required,
         write_block: write_block(&settings),
+        read_block: is_on(&settings, "index.blocks.read"),
         split_max_bytes: split_max_bytes(&settings),
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),

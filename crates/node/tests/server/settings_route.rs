@@ -411,6 +411,26 @@ fn the_runner_sets_and_lifts_the_write_block_as_the_route_does() {
     assert!(missing.contains("no such index"), "{missing}");
 }
 
+// docs/specs/index-close-open AC-6: close sets both read and write blocks in one swap, open lifts both
+#[test]
+fn closing_sets_both_blocks_in_one_write_and_opening_lifts_both() {
+    use oss_node::descriptor_routes::DescriptorRoutes;
+    use oss_node::writer::Routes;
+    use oss_writer::bulk::WriteBlock;
+    let r = rig();
+    let routes = DescriptorRoutes::new(descriptors(&r.store), BUF);
+    let info = || routes.index("a").expect("found");
+    let (_, before) = stored(&r);
+    r.settings.set_read_write_blocks("a", true).expect("closes");
+    assert!(info().read_block);
+    assert_eq!(info().write_block, WriteBlock::Full);
+    assert_eq!(stored(&r).1, before + 1, "one swap for both blocks");
+    r.settings.set_read_write_blocks("a", false).expect("opens");
+    assert!(!info().read_block);
+    assert_eq!(info().write_block, WriteBlock::None);
+    assert!(r.settings.set_read_write_blocks("nope", true).is_err());
+}
+
 // docs/specs/ism AC-15: the runner reads an index's stored setting
 #[test]
 fn the_runner_reads_a_stored_index_setting_flat_or_not_at_all() {
