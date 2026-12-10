@@ -2,6 +2,11 @@
 
 Provisional: emulator numbers from one sandbox, every node in one process, scaled down. They compare cells run the same way; they are not absolute.
 
+> ⚠️ **Corrected (2026-12-10).** Every row above "On the fixed rig" ran on a rig with two faults, so those rows and their readings do not stand:
+> - The pace setting was written without a unit (`8388608`), which stock's byte-size parser refuses, so holders and gates ran at the default 128 MiB/s, not 8 MiB/s. Those copies were bound by the 2 MiB/s stream alone; the "floor" column and the per-publish share used in AC-6 (6 MiB/s) assumed 8 MiB/s.
+> - Killing a node sometimes held the rig for about 60 s (the node's drop waited; why was not checked), so the first poll came after the repair had ended. Every row with "pending at" not seen and a repair of about 60 s timed the rig, not the repair: the slice-1 small-shard rows (60.0 s) and the "before R2" rows (60.8, 61.0 s). The claims that R0 cut small-shard repairs from 60 to 10 s and that R2 halved the 96-shard repair are void; other rows may hold part of such a wait.
+> - The shards labelled "24 MiB" hold about 48 MiB each (the gate's asks carried 47 to 51 MiB).
+
 ## How it was run
 
 `cargo test --release -p oss-node --all-features --test ebs_recopy_measure -- --ignored --nocapture`, with `RECOPY_MEASURE_REPEAT=2` set (crates/node/tests/ebs_recopy_measure.rs), on 2026-12-10:
@@ -57,8 +62,48 @@ The cell `96 x 1 MiB` (row 3, `RECOPY_MEASURE_ONLY=3`, `RECOPY_MEASURE_REPEAT=2`
 - **The repair** ended at 30.9 and 31.1 s with R2 against 60.8 and 61.0 s before. Not attributed: the old code's pending repairs register entries were never seen by the rig's 500 ms poll (an empty or unreadable register reads as none; the end was found by the coordinators' cleared counts), so its walk start is unknown; this rig does not show where the 30 s went.
 - **Requests.** The same 40 shards walked and the same bytes read (82.2 to 82.7 MiB). Ranged GETs 241 and 248 with R2 against 283 and 284 before, whole GETs 5,517 to 5,573 against 6,040 to 6,151, deletes 79 to 83 against 109: the R2 cells were half as long, and the counts include the active shard's publishes (half as many during) and the rig's polls, so the requests per re-copied byte cannot be told apart from these rows; no row shows more requests with R2. Busy refusals and whole resends: none either way. Dropped expired asks are not counted in the node stats yet, so not printed.
 
+## On the fixed rig
+
+Run on 2026-12-10 with the rig fixed (the pace written as `8388608b`, so holders copy at 8 MiB/s; kills on their own threads (`Cluster::kill_detached`), so the clock starts at the kill and polls run through the drops; a fill's refresh that outlasts the client's 30 s read timeout asked again). The shards labelled "24 MiB" hold about 48 MiB each. `RECOPY_MEASURE_REPEAT=2`.
+
+While re-running, the rig showed repair asks refused about 3 s after they were sent, as "transport authentication outside the time window": a holder checks a request's signed time when a worker takes it from the lane's queue, and a node's window was its lease TTL (3 s in the rig, 60 s by default, settable down to 3 s). Asks queued longer on the two-worker bulk lane were refused, the walk counted the shard short and waited 10 s before walking again. The fix: a node's window is its lease TTL but never below the copy confirm deadline cap (60 s), a no-op at the default lease (two design reviews; judging the signed time by arrival was tried first and backed out after the code review showed it let a queued replay through). Rows "R2 + window floor" carry it; the R2 and before-R2 rows below ran with the window at the rig's 3 s lease.
+
+| code | shards | load | run | pending at s | repaired at s | floor s | range GETs | GETs / DELETEs | MiB read | walk copied | publish before p50 / p99 ms (n) | during p50 / p99 ms (n) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| R2 + window floor | 24 x 1 MiB | on | 0 | 3.2 | 12.7 | 0.6 | 108 | 4869 / 38 | 20.7 | 10 | 224 / 300 (17) | 226 / 296 (15) |
+| R2 + window floor | 24 x 1 MiB | on | 1 | 3.2 | 12.2 | 0.6 | 104 | 4904 / 37 | 20.7 | 10 | 221 / 294 (17) | 217 / 297 (14) |
+| R2 + window floor | 8 x "24" (~48) MiB | on | 0 | 3.7 | 34.5 | 4.4 | 79 | 5251 / 50 | 142.7 | 3 | 222 / 322 (17) | 228 / 296 (39) |
+| R2 + window floor | 8 x "24" (~48) MiB | on | 1 | 3.7 | 33.5 | 4.4 | 73 | 5358 / 48 | 142.6 | 3 | 224 / 340 (17) | 216 / 334 (38) |
+| R2 + window floor | 8 x "24" (~48) MiB | off | 0 | 3.2 | 33.0 | 4.4 | 18 | 4814 / 7 | 142.2 | 3 | - | - |
+| R2 + window floor | 8 x "24" (~48) MiB | off | 1 | 3.2 | 32.9 | 4.4 | 21 | 4885 / 7 | 142.3 | 3 | - | - |
+| R2 + window floor | 96 x 1 MiB | on | 0 | 2.7 | 19.7 | 2.5 | 239 | 6115 / 72 | 82.5 | 40 | 222 / 322 (17) | 220 / 333 (23) |
+| R2 + window floor | 96 x 1 MiB | on | 1 | 3.7 | 18.7 | 2.5 | 240 | 6005 / 73 | 82.5 | 40 | 216 / 345 (17) | 213 / 320 (22) |
+| R2 (commit acf4fd1 code) | 96 x 1 MiB | on | 0 | 2.7 | 31.4 | 2.5 | 257 | 5624 / 82 | 82.4 | 40 | 227 / 277 (17) | 223 / 322 (36) |
+| R2 (commit acf4fd1 code) | 96 x 1 MiB | on | 1 | 3.2 | 28.8 | 2.5 | 245 | 6076 / 82 | 82.4 | 40 | 220 / 285 (17) | 213 / 321 (33) |
+| before R2 (a10f4e9) | 96 x 1 MiB | on | 0 | 2.7 | 14.8 | 2.5 | 214 | 6106 / 69 | 82.3 | 40 | 227 / 309 (17) | 218 / 968 (16) |
+| before R2 (a10f4e9) | 96 x 1 MiB | on | 1 | 3.2 | 15.4 | 2.5 | 229 | 6093 / 70 | 82.3 | 40 | 217 / 320 (17) | 225 / 1264 (16) |
+
+Busy refusals, whole resends and failed publishes: none in any row. "Before R2" ran the same rig files over commit a10f4e9's code (its holder checked signed times the same way, behind four workers).
+
+**One stream twice as fast** (`RECOPY_MEASURE_STREAM_MIB=4`, R2 + window floor), an upper bound on what two GETs at a time within one copy (R1 at stock's `max_concurrent_file_chunks` default of 2) could give: it removes the stream bound without adding the runs' first-byte waits or the second GET's requests.
+
+| shards | run | pending at s | repaired at s | range GETs | GETs / DELETEs | during p50 / p99 ms (n) |
+|---|---|---|---|---|---|---|
+| 8 x "24" (~48) MiB | 0 | 3.2 | 20.6 | 58 | 4995 / 37 | 221 / 323 (24) |
+| 8 x "24" (~48) MiB | 1 | 2.7 | 20.2 | 58 | 4936 / 36 | 222 / 315 (23) |
+| 96 x 1 MiB | 0 | 3.2 | 15.4 | 236 | 5148 / 69 | 228 / 297 (18) |
+| 96 x 1 MiB | 1 | 2.7 | 14.9 | 229 | 5128 / 68 | 214 / 340 (17) |
+
+- **A faster stream shortens these repairs.** The ~48 MiB cells ended at 32.9 to 34.5 s at 2 MiB/s a stream and 20.2 to 20.6 s at 4 MiB/s; the 96 x 1 MiB cell at 18.7 and 19.7 s against 14.9 and 15.4 s. About 48 MiB at 2 MiB/s is 24 s of stream against 6 s at the 8 MiB/s pace, but even at 4 MiB/s the ~48 MiB repair ends far past a pace-bound one (about 3 s pending plus 6 s): what bounds it there is not attributed.
+- **R2 against the code before it**, 96 x 1 MiB: gated-publish p99 during the repair 320 and 333 ms (22 and 23 samples) with R2 and the window floor against 968 and 1,264 ms (16 each) before R2; before-kill p99s 309 to 345 ms in all four. The repair took 18.7 and 19.7 s against 14.8 and 15.4 s before R2, and 28.8 and 31.4 s with R2 before the floor. Not attributed: the remaining 4 to 5 s may be the two bulk workers against four, untested.
+- **AC-6** (R2 + window floor, 96 x 1 MiB): during-p99 is 11 ms over its run's before-p99 in run 0 (333 against 322) and 25 ms under in run 1 (320 against 345). With the rig's percentile (index n x 99 / 100) every p99 here is the slowest single sample (17 before, 22 or 23 during). Reading "one run at the per-publish share" as the publish's own 16 KiB at 6 MiB/s (about 3 ms), run 0 is not within (+11 ms) and run 1 is; read as one bulk ask's run in flight, both are. The bulk asks of this cell carried 1.7 to 2.5 MiB a shard (from a temporary log of the gate's asks in one run before the window floor, not in these rows), about 280 to 420 ms at 6 MiB/s.
+- **Four bulk workers** (`RECOPY_MEASURE_BULK_WORKERS=4`, R2 + window floor, 96 x 1 MiB, two runs): pending at 2.7 and 3.2 s, repaired at 19.6 and 19.7 s, ranged GETs 228 and 247, gated-publish p99 295 and 308 ms during (23 and 22 samples) against 296 and 335 ms before. The same repair time as two workers, so the worker count does not explain the 4 to 5 s against the code before R2 (whether the setting took effect on the holders was not checked beyond its being in the register before the nodes started).
+- **Requests.** The rows count the active shard's publishes and the rig's polls with the copies, over cells of different length, so requests per re-copied byte cannot be told apart from them. The faster stream made about as many ranged GETs (58 against 73 to 79; 229 to 236 against 239 to 240).
+
 ## Not measured
 
 - A node byte cap; dropped expired asks (not in the node stats).
-- Parallel GETs (R1), warm spares (R3).
+- Parallel GETs (R1) themselves (only the faster-stream bound above), warm spares (R3).
+- What bounds the ~48 MiB repair at a faster stream, and the 4 to 5 s the 96 x 1 MiB repair takes over the code before R2.
+- Why a node's drop can wait about a minute (a loop joining past a copy ask's deadline is the guess, not checked).
 - A real object store's per-stream rate and tails.

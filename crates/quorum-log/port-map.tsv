@@ -24,3 +24,4 @@ src/replica/stats.rs	new		replica counts for node stats; no Java counterpart (th
 src/replica/forget.rs	new		drops epochs a writer's register no longer lists; no Java counterpart (the Java shell logs to S3 only)
 src/tests/forget.rs	new		tests; no Java counterpart (the Java shell logs to S3 only)
 src/codec/tests.rs	new		tests; no Java counterpart (the Java shell logs to S3 only)
+src/tests/jump.rs	new		tests; no Java counterpart (the Java shell logs to S3 only)

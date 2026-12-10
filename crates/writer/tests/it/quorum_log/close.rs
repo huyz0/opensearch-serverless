@@ -80,8 +80,7 @@ fn a_dead_writers_epoch_closes_at_its_last_acked_entry_and_fences_it() {
     // A peer whose runs were still on their way (an append acks on the
     // first peer) is filled from its own last entry, nothing else.
     assert!(closed.recovered <= 5, "{}", closed.recovered);
-    assert_eq!(closed.skipped, 0);
-    assert!(!closed.one_copy);
+    assert_eq!(closed.jumped, 0);
     assert_eq!(state_of(&r, epoch), EnsembleState::Closed(Some(4)));
     for node in [&b, &c] {
         assert_eq!(held(&r, node, epoch, 9), expected(4), "{node}");
@@ -112,7 +111,7 @@ fn a_lagging_peer_is_filled_from_its_own_last_entry() {
     // The peer held 0 to 4 at most when it went down, and got nothing
     // after: what it lacked from its own last entry, and no more.
     assert!((3..=8).contains(&closed.recovered), "{}", closed.recovered);
-    assert!(!closed.one_copy);
+    assert_eq!(closed.jumped, 0);
     assert_eq!(held(&r, &b, epoch, 9), expected(7));
     assert_eq!(held(&r, &c, epoch, 9), expected(7));
     assert_eq!(state_of(&r, epoch), EnsembleState::Closed(Some(7)));
@@ -315,7 +314,7 @@ fn a_close_reads_and_recovers_in_few_calls() {
 }
 
 #[test]
-fn a_peer_lacking_entries_below_every_holders_trim_is_skipped_and_counted() {
+fn a_peer_lacking_entries_below_every_holders_trim_jumps_to_that_trim() {
     let r = rig(roomy());
     let (epoch, b, c) = landed(&r, 4);
     settle(&r, &b, epoch, 0);
@@ -331,9 +330,8 @@ fn a_peer_lacking_entries_below_every_holders_trim_is_skipped_and_counted() {
     r.link.set("w", Mode::Down);
     let closed = close(&r, epoch).unwrap();
     assert_eq!(closed.last, Some(7));
-    assert_eq!((closed.skipped, closed.recovered), (1, 0));
-    assert!(closed.one_copy, "only one answered replica holds 7");
-    assert!(!holds(&r, &b, epoch, 7), "never filled across a gap");
+    assert_eq!((closed.jumped, closed.recovered), (1, 2));
+    assert!(holds(&r, &b, epoch, 7), "filled from the holder's trim");
     assert_eq!(state_of(&r, epoch), EnsembleState::Closed(Some(7)));
 }
 

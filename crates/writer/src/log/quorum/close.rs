@@ -52,12 +52,11 @@ pub struct Closed {
     pub last: Option<u64>,
     /// Entries written to lagging replicas by this close.
     pub recovered: u64,
-    /// Lagging replicas that could not be extended (what they lack is
-    /// below every holder's trim) and were left as they are.
-    pub skipped: u32,
-    /// Whether fewer than two answered replicas hold the entries above
-    /// the confirmed one up to `last` once recovery is done.
-    pub one_copy: bool,
+    /// Lagging replicas holding part of the epoch whose next entries were
+    /// below every holder's trim (published) and that were sent a run
+    /// starting at a holder's trim. A replica holding nothing of the
+    /// epoch also starts there, and is not counted.
+    pub jumped: u32,
     /// Seal answers not counted: another incarnation than the fragment's.
     pub wrong_incarnation: u32,
 }
