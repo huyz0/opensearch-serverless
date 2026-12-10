@@ -194,6 +194,19 @@ pub(crate) fn run(spec: &Spec, hits: &[Value]) -> Result<Out, Error> {
                 Frame::Stream(None) => keep[..=p].to_vec(),
                 Frame::Stream(Some(n)) => keep[lo(n)..=p].to_vec(),
                 Frame::Rank(_) => Vec::new(),
+                Frame::Running => {
+                    let (a, b) = runs.get(p).copied().unwrap_or((p, p.saturating_add(1)));
+                    let f = w.order.as_ref().map(|(f, _)| f.clone());
+                    // The peers after this row: the run's rows with an equal order key.
+                    let mut end = p.saturating_add(1);
+                    while end < b
+                        && order(&key(srcs[keep[end]], &f), &key(srcs[keep[p]], &f))
+                            == Ordering::Equal
+                    {
+                        end = end.saturating_add(1);
+                    }
+                    keep[a..end].to_vec()
+                }
                 Frame::Event => {
                     let (a, b) = runs.get(p).copied().unwrap_or((p, p.saturating_add(1)));
                     keep[a..b].to_vec()

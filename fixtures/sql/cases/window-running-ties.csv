@@ -1,0 +1,7 @@
+name,city,count(*) over (order by city)
+eve,,1
+ann,x,4
+cy,x,4
+"Al's ""quoted"", name",x,4
+bob,y,5
+dee,z,6
