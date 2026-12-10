@@ -13,9 +13,17 @@ A `wildcard` field written by a Rust node uses the per-field doc-values format `
 - No Java-side refusal is added now: it could not protect a Java node deployed before it, and the check would need a marker that a Java release would have to carry.
 - Turning `serverless.wildcard.enabled` off leaves open indexes served and does not make them readable by Java nodes.
 
-## Not run
+## Run: the Java shell's own open (2026-12-10)
 
-The Java shell's own `ShardOpening` on such a failure: whether a Java node that has claimed a shard head releases it when the open throws, and how often the reconciler retries. The shell's open takes the head term as an argument and releases the shard on a failed open, but this was read, not run. An index that no Rust node holds would stay unavailable until one does.
+`RustWildcardIndexOpenTests` (huyz0/OpenSearch, branch claude/project-thread-0jfo9y, `serverless/testkit`) takes a store a Rust node wrote (`write_a_store_for_the_java_shell` in crates/node/tests/server/boot_wildcard.rs: a wildcard index `logs` and a keyword index `plain`, one shard each, flushed) and activates both through `ServerlessNode.activation().activateWriter`, the real `ShardOpening` path, on the Lucene 10.5 of the Java build. Results, with engine assertions off as in production:
+
+- The Rust-written keyword index opens: the two engines share the store layout.
+- The wildcard shard fails each time with `IndexShardRecoveryException: failed recovery` caused by `IllegalArgumentException: An SPI class of type DocValuesFormat with name 'Substring90' does not exist`.
+- The failed open gives the head back (the head no longer names the node), takes nothing else down (the open keyword shard keeps serving, no open shard is left for `logs`) and leaves the index service removed.
+- Store requests: 34 for the first attempt (it also publishes the node's lease) and 12 for each later one, the same each time. Nothing runs in the background: with the shard released, a quiet two seconds issued none. So a retry happens only when a request for the shard activates it again, and each costs about 12 requests; a client that retries a poisoned shard in a loop pays that per try.
+- With engine assertions on (as a unit test runs), a Rust-written commit even of a keyword index trips `max_unsafe_auto_id_timestamp is not found in commit` in the Java engine. That is an assert, not a production failure, and not about wildcard fields; it is noted here because it blocks any Java test that opens a Rust-written shard with assertions on.
+
+Not run: a Java node in a fleet with a Rust node holding the same index (head contention), and the reader open path (`ShardReaders`, where a failed open abandons the shard and the next search tries again). An index that no Rust node holds stays unavailable until one does.
 
 ## Alternatives rejected
 
