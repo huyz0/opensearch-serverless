@@ -51,12 +51,13 @@ fn an_observer_sees_the_route_the_status_and_the_time() {
         assert_eq!(c.request(&get(path)).status, status, "{path}");
     }
     server.shutdown();
-    let seen = log.0.lock().expect("lock");
+    let mut seen = log.0.lock().expect("lock").clone();
     assert_eq!(seen.len(), 2, "a path with no route is not observed");
-    assert_eq!(
-        (seen[0].0, seen[0].1, seen[0].2),
-        (Method::Get, "/slow/{id}", 201)
-    );
-    assert!(seen[0].3 >= Duration::from_millis(30), "{:?}", seen[0].3);
-    assert_eq!((seen[1].0, seen[1].1, seen[1].2), (Method::Get, "/no", 503));
+    // Each connection is served on its own thread and the observer runs after the answer is
+    // written, so the two requests may be told in either order: compare them by route.
+    seen.sort_by_key(|s| s.1);
+    let (no, slow) = (&seen[0], &seen[1]);
+    assert_eq!((no.0, no.1, no.2), (Method::Get, "/no", 503));
+    assert_eq!((slow.0, slow.1, slow.2), (Method::Get, "/slow/{id}", 201));
+    assert!(slow.3 >= Duration::from_millis(30), "{:?}", slow.3);
 }
