@@ -100,10 +100,26 @@ Busy refusals, whole resends and failed publishes: none in any row. "Before R2" 
 - **Four bulk workers** (`RECOPY_MEASURE_BULK_WORKERS=4`, R2 + window floor, 96 x 1 MiB, two runs): pending at 2.7 and 3.2 s, repaired at 19.6 and 19.7 s, ranged GETs 228 and 247, gated-publish p99 295 and 308 ms during (23 and 22 samples) against 296 and 335 ms before. The same repair time as two workers, so the worker count does not explain the 4 to 5 s against the code before R2 (whether the setting took effect on the holders was not checked beyond its being in the register before the nodes started).
 - **Requests.** The rows count the active shard's publishes and the rig's polls with the copies, over cells of different length, so requests per re-copied byte cannot be told apart from them. The faster stream made about as many ranged GETs (58 against 73 to 79; 229 to 236 against 239 to 240).
 
+## Warm spares (R3)
+
+The cell `24 x 1 MiB` with the index's own `index.serverless.copies.spare` at 1 and the cluster's at 0 (row 4, `RECOPY_MEASURE_ONLY=4`), against the same cell with no spare (row 0), two runs each, on 2026-12-10 with commit fa472d4 plus this rig. Before the kill the rig waits up to 60 s for the spares asked to confirm, then reads every node's holdings record: "left bare" counts the shards of `cold` that no node outside the lost zone records, so a zone loss leaves them with no holder. Provisional.
+
+| spare | run | spares asked / confirmed | left bare / held | lost MiB | pending at s | repaired at s | range GETs | MiB read | walk kept | publish before p50 / p99 ms (n) | during p50 / p99 ms (n) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0 | 147 / 27 | 0 / 24 | 39.5 | 3.7 | 12.2 | 81 | 14.6 | 20 | 219 / 292 (17) | 223 / 283 (14) |
+| 1 | 1 | 147 / 27 | 0 / 24 | 39.5 | 3.2 | 12.7 | 84 | 14.6 | 20 | 219 / 320 (17) | 224 / 346 (15) |
+| 0 | 0 | 0 / 0 | 10 / 24 | 20.0 | 2.7 | 11.7 | 110 | 20.5 | 10 | 225 / 326 (17) | 227 / 286 (14) |
+| 0 | 1 | 0 / 0 | 10 / 24 | 20.0 | 3.2 | 11.7 | 105 | 20.5 | 10 | 212 / 286 (17) | 233 / 291 (14) |
+
+- **Before the loss:** with one spare every shard of `cold` was named in a holdings record outside the lost zone (0 of 24 bare, both runs); with none, 10 of 24 were not. The spare is asked in a zone neither the writer nor the counted holder spans. A record names a shard, not a commit, and keeps its line after a release, so this does not show that the surviving holder had the shard's current commit; the writer's own copy is in no record.
+- **The repair took as long** (11.7 to 12.7 s): the walk still reads the lost records and asks the live holders for each named shard; `walk kept` counts shards the live holders keep whether the walk copied them or they already held them (20 with spares, as the lost zone recorded twice as many), so it does not show that no copy was made. Bytes served fell from 20.5 to 14.6 MiB and ranged GETs from 105-110 to 81-84; both include the active shard's publishes and the rig's polls, so the share the repair saved is not told apart.
+- **Cost:** the lost zone held twice the bytes (39.5 against 20.0 MiB), as every shard kept one more copy. Of 147 spare asks during the fill, 27 confirmed; the fill publishes each shard several times and a spare ask is not waited for, so most were for commits a newer one replaced (not attributed per answer: spare answers are not counted by kind). Since asked never reached confirmed, the rig's wait for the spares ran its full 60 s cap in each spare run.
+- Gated publishes of the active index (no spare) kept p99 283 to 346 ms in all four runs.
+
 ## Not measured
 
 - A node byte cap; dropped expired asks (not in the node stats).
-- Parallel GETs (R1) themselves (only the faster-stream bound above), warm spares (R3).
+- Parallel GETs (R1) themselves (only the faster-stream bound above); spare answers by kind (why 120 of 147 spare asks did not confirm).
 - What bounds the ~48 MiB repair at a faster stream, and the 4 to 5 s the 96 x 1 MiB repair takes over the code before R2.
 - Why a node's drop can wait about a minute (a loop joining past a copy ask's deadline is the guess, not checked).
 - A real object store's per-stream rate and tails.
