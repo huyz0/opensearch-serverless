@@ -3,7 +3,8 @@
 //! --all-features --test ebs_recopy_measure -- --ignored --nocapture`; one
 //! cell by its row from `RECOPY_MEASURE_ONLY`, each cell
 //! `RECOPY_MEASURE_REPEAT` times; `RECOPY_MEASURE_STREAM_MIB` sets the
-//! stream rate in MiB/s instead of `STREAM_RATE`).
+//! stream rate in MiB/s instead of `STREAM_RATE`, and
+//! `RECOPY_MEASURE_BULK_WORKERS` the holders' bulk lane workers).
 //!
 //! Six nodes in three zones over the S3 emulator behind its HTTP front end
 //! with the Java shell's latency profile, a GET's body streamed at
@@ -137,6 +138,10 @@ fn fleet(dir: &Path) -> Cluster {
         ("indices.replication.max_bytes_per_sec", pace.as_str()),
     ] {
         cluster.put_setting(key, value);
+    }
+    // `RECOPY_MEASURE_BULK_WORKERS` sets the holders' bulk lane workers.
+    if let Ok(workers) = std::env::var("RECOPY_MEASURE_BULK_WORKERS") {
+        cluster.put_setting("serverless.copies.confirm.bulk_workers", &workers);
     }
     cluster.set_stream_rate(stream_rate());
     for (id, zone) in NODES {
