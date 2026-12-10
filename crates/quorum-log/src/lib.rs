@@ -10,6 +10,7 @@
 
 mod codec;
 mod compact;
+mod counting;
 mod decide;
 mod disk;
 mod error;
@@ -23,6 +24,7 @@ mod state;
 mod tests;
 
 pub use codec::{MAX_FRAME, MAX_WRITER_NAME};
+pub use counting::{CountingDisk, DiskCount, DiskCounts, EBS_IO_BYTES};
 pub use decide::{
     HEADER_PREFIX_BYTES, MAX_ENTRIES, MAX_EPOCHS, MAX_LISTED, MAX_NUMBER, MAX_READ_BYTES,
     MAX_READ_ENTRIES, MAX_WRITERS, READ_ENTRY_OVERHEAD, ReadEnd, ReadRange, SEAL_ROOM,

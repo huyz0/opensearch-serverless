@@ -12,4 +12,5 @@ Nothing in the workspace.
 `src/lib.rs` re-exports them:
 
 - `QuorumReplica::open(Box<dyn Disk>)` over `FsDisk::new(dir)`; then `append`, `seal`, `recover`, `read`, `read_live`, `incarnation`, and for upkeep `held_epochs` (`HeldEpochs::stale`) and `forget(writer, register_floor, listed)`.
+- `CountingDisk::new(disk, counts)` counts a journal's disk operations into a shared `DiskCounts` (`get`, then `DiskCount::optimistic_ops` and `pessimistic_ops`), for the EBS cost meter.
 - `Refusal` names every refusal; `OpenError` every reason a journal will not open.
