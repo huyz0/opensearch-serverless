@@ -27,7 +27,7 @@ pub(super) fn find<'a>(doc: &'a Json, field: &str) -> Option<&'a Json> {
     path(field).try_fold(doc, |at, key| at.get(key))
 }
 
-fn find_mut<'a>(doc: &'a mut Json, field: &str) -> Option<&'a mut Json> {
+pub(super) fn find_mut<'a>(doc: &'a mut Json, field: &str) -> Option<&'a mut Json> {
     path(field).try_fold(doc, |at, key| match at {
         Json::Obj(members) => members.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
         _ => None,
@@ -121,6 +121,7 @@ fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
         ),
         Step::More(more) => super::more::run(more, doc),
         Step::Shape(shape) => super::shape::run(shape, doc),
+        Step::Kv(kv) => super::kv::run(kv, doc),
         Step::Date(date) => super::date::run(date, doc),
         Step::Grok(grok) => super::grok::run(grok, doc),
         Step::Script(script) => super::script::run_script(script, doc),

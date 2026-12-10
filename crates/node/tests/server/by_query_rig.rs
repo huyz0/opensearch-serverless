@@ -176,7 +176,29 @@ pub(crate) fn rig_scripts(scripts: Arc<dyn oss_reader::stored_scripts::StoredScr
     build("node-1", Some(scripts))
 }
 
+/// A rig whose reindex reads `settings`, and whose writes go through `limiter`.
+pub(crate) fn rig_reindex(
+    settings: oss_node::by_query::ReindexSettings,
+    limiter: Option<oss_writer::admission::WriteLimiter>,
+) -> Rig {
+    build_with("node-1", None, Some(settings), limiter)
+}
+
 fn build(node: &str, scripts: Option<Arc<dyn oss_reader::stored_scripts::StoredScripts>>) -> Rig {
+    // Every other test of the rig keeps the earlier one-write-a-hit reindex.
+    let one_at_a_time = oss_node::by_query::ReindexSettings {
+        bulk_docs: 1,
+        ..Default::default()
+    };
+    build_with(node, scripts, Some(one_at_a_time), None)
+}
+
+fn build_with(
+    node: &str,
+    scripts: Option<Arc<dyn oss_reader::stored_scripts::StoredScripts>>,
+    settings: Option<oss_node::by_query::ReindexSettings>,
+    limiter: Option<oss_writer::admission::WriteLimiter>,
+) -> Rig {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let log =
         NodeLogStore::new(Arc::clone(&store) as Arc<dyn BlobStore>, "", "node-1").expect("names");
@@ -191,6 +213,9 @@ fn build(node: &str, scripts: Option<Arc<dyn oss_reader::stored_scripts::StoredS
         },
     ));
     let role = Arc::new(WriterRole::new(committer, Arc::new(Local)));
+    if let Some(limiter) = limiter {
+        assert!(role.set_write_limiter(limiter));
+    }
     role.open_shard(
         &info(),
         0,
@@ -219,6 +244,9 @@ fn build(node: &str, scripts: Option<Arc<dyn oss_reader::stored_scripts::StoredS
     );
     if let Some(scripts) = scripts {
         service = service.with_scripts(scripts);
+    }
+    if let Some(settings) = settings {
+        service = service.with_reindex_settings(Arc::new(move || settings));
     }
     let by_query = Arc::new(service);
     let router =

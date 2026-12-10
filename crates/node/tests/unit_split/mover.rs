@@ -237,6 +237,14 @@ fn a_quiet_split_costs_its_budget() {
     let store = shared_store(&cluster);
     assert_eq!(layout_of(&store, "sp").units().len(), 1);
     allow_splits(&cluster, 0);
+    // The node's own background reads (leases, membership, the cluster
+    // register) land at a rate a slow runner stretches over the call: its
+    // rate over two idle seconds, times the call's length, is taken off.
+    let idle_from = (gets(&cluster), std::time::Instant::now());
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let ambient_per_sec =
+        (gets(&cluster) - idle_from.0) as f64 / idle_from.1.elapsed().as_secs_f64();
+    let began = std::time::Instant::now();
     let before = (
         gets(&cluster),
         cluster.sent(S3Op::Put),
@@ -248,9 +256,12 @@ fn a_quiet_split_costs_its_budget() {
         cluster.sent(S3Op::Put) - before.1,
         cluster.sent(S3Op::List) - before.2,
     );
+    let took = began.elapsed().as_secs_f64();
     assert_eq!(answer.status, 200, "{}", answer.text());
     let detail = answer.text();
-    budget::check("split.unit.gets", spent.0, &detail);
+    let ambient = (ambient_per_sec * took).ceil() as u64;
+    // Rounded up, so the estimate never under-counts the background reads.
+    budget::check("split.unit.gets", spent.0.saturating_sub(ambient), &detail);
     budget::check("split.unit.puts", spent.1, &detail);
     budget::check("split.unit.lists", spent.2, &detail);
 }

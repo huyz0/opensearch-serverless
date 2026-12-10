@@ -182,6 +182,7 @@ impl ByQueryService {
                     params.script.as_ref(),
                     &mut ids,
                     now_millis(),
+                    ((me.reindex_settings)(), cancel),
                 );
                 let outcome: Walk = walk_observed(
                     &source,
@@ -191,9 +192,15 @@ impl ByQueryService {
                     &mut |counts, split| progress.set(counts, split),
                 )?;
                 let counts = (change.created, change.updated, change.deleted);
+                let retries = change.retries;
                 Ok(response::mark_cancelled(
                     cancel,
-                    response::render_reindex(&outcome, &target.dest, took(started), counts),
+                    response::render_reindex(
+                        &outcome,
+                        &target.dest,
+                        took(started),
+                        (counts, retries),
+                    ),
                 ))
             }),
         })

@@ -227,6 +227,9 @@ pub(crate) enum Frame {
     Stream(Option<usize>),
     /// `eventstats`: every row of the group.
     Event,
+    /// SQL `sum(f) over (... order by k)` and the other aggregates: the partition's rows up to
+    /// and including every row that ties with this one on the order key.
+    Running,
     /// SQL `rank()`, `dense_rank()` and `row_number()`: the place in the partition's order.
     Rank(Ranking),
 }

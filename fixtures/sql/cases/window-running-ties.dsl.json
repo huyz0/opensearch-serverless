@@ -1,0 +1,54 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "explain": {
+    "root": {
+      "name": "ProjectOperator",
+      "description": {
+        "fields": "[name, city, count(*) over (order by city)]"
+      },
+      "children": [
+        {
+          "name": "WindowOperator",
+          "description": {
+            "function": "count(*) over (order by city)",
+            "definition": {
+              "partitionBy": "[]",
+              "sortList": {
+                "city": {
+                  "sortOrder": "ASC",
+                  "nullOrder": "NULL_FIRST"
+                }
+              }
+            }
+          },
+          "children": [
+            {
+              "name": "OpenSearchIndexScan",
+              "description": {
+                "request": "OpenSearchQueryRequest(indexName=compat-sql, sourceBuilder={\"from\":0,\"size\":10000,\"timeout\":\"1m\",\"sort\":[{\"city\":{\"order\":\"asc\",\"missing\":\"_first\"}}]}, pitId=w5u9QQEKY29tcGF0LXNxbBZ1U1o0ZGh4bFJJcTFaTXlJQURDcXpnABZhd25VcUk1NVJKQ1Y5TTRhREExRUhnAAAAAAAAAAOGFkxLMDdXQ3B6UlBXNXQ0bmxZZXJ2RmcBFnVTWjRkaHhsUklxMVpNeUlBRENxemcAAA==, cursorKeepAlive=1m, searchAfter=null, searchResponse=null)"
+              },
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "dsl": {
+    "from": 0,
+    "size": 10000,
+    "timeout": "1m",
+    "sort": [
+      {
+        "city": {
+          "order": "asc",
+          "missing": "_first"
+        }
+      }
+    ]
+  }
+}

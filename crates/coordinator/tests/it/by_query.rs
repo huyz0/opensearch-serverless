@@ -346,3 +346,69 @@ fn an_observer_sees_the_counts_after_each_page_and_document_and_on_an_abort() {
     assert_eq!(last, Some((out.visited, out.conflicts)));
     assert_eq!(last, Some((2, 1)));
 }
+
+/// Takes a page whole and records its size and refresh flag.
+struct Paged {
+    pages: Vec<(usize, bool, bool)>,
+    conflict_at: Option<usize>,
+}
+
+impl Change for Paged {
+    type Error = &'static str;
+    fn takes_pages(&self) -> bool {
+        true
+    }
+    fn apply(&mut self, _: &Hit, _: bool) -> Result<Applied, Self::Error> {
+        Err("a paged change is not asked one by one")
+    }
+    fn apply_page(
+        &mut self,
+        hits: &[Hit],
+        refresh: bool,
+        stop_on_conflict: bool,
+    ) -> Result<Vec<Applied>, Self::Error> {
+        self.pages.push((hits.len(), refresh, stop_on_conflict));
+        Ok((0..hits.len())
+            .map(|i| match self.conflict_at {
+                Some(at) if at == i => Applied::Conflict("conflict".to_owned()),
+                _ => Applied::Changed,
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn a_change_that_takes_pages_is_given_each_page_whole_and_its_answers_are_counted() {
+    let hits: Vec<(String, i64)> = (0..1_500).map(|n| (format!("d{n}"), n)).collect();
+    let fake = Fake::new(vec![(
+        0,
+        hits.iter().map(|(i, n)| (i.as_str(), *n)).collect(),
+    )]);
+    let mut change = Paged {
+        pages: Vec::new(),
+        conflict_at: None,
+    };
+    let out = walk(&fake, &[0], u64::MAX, true, false, &mut change).expect("walks");
+    assert_eq!(
+        change.pages,
+        vec![(1_000, false, false), (500, true, false)]
+    );
+    assert_eq!((out.visited, out.changed, out.batches), (1_500, 1_500, 2));
+}
+
+#[test]
+fn a_page_answer_that_conflicts_aborts_the_walk_at_that_hit_when_asked_to() {
+    let fake = Fake::new(vec![(0, vec![("a", 1), ("b", 2), ("c", 3), ("d", 4)])]);
+    let mut change = Paged {
+        pages: Vec::new(),
+        conflict_at: Some(2),
+    };
+    let out = walk(&fake, &[0], u64::MAX, false, true, &mut change).expect("walks");
+    assert_eq!(
+        change.pages,
+        vec![(4, false, true)],
+        "told it may stop at one"
+    );
+    assert_eq!(out.aborted_on.as_deref(), Some("c"));
+    assert_eq!((out.visited, out.changed, out.conflicts), (3, 2, 1));
+}
