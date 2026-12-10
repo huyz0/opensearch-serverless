@@ -1,9 +1,9 @@
 //! docs/specs/lease-heartbeat AC-1: how long a lost host's shard waits for a
 //! successor, with the anchor stamping its lease for five lease times, on a
 //! simulated clock (the lease time is `TTL`, 60 s in a node and 30 s here, so
-//! the bounds are written in it). With a verdict it is the head's claim plus
-//! the verdict (suspect 15 s plus probe 2 s, inside the claim) and one acquire,
-//! no more than claim + 17 s (77 s of the spec's 90 s); without one it is the
+//! the bounds are written in it). With a verdict it is the verdict (suspect
+//! 15 s plus probe 2 s) and one acquire: the head's claim is no floor once
+//! the lease is revoked. Without one it is the
 //! anchor, and the successor takes the shard the moment the lease has run
 //! out, no more than anchor plus claim (360 s).
 
@@ -49,31 +49,28 @@ fn takes(heads: &ShardHeadStore) -> bool {
 }
 
 #[test]
-fn with_a_verdict_a_lost_hosts_shard_is_taken_when_its_claim_lapses_inside_90_s() {
+fn with_a_verdict_a_lost_hosts_shard_is_taken_at_once_though_its_claim_stands() {
     let fleet = Fleet::new();
     let heads = lost_host(&fleet);
     let lost_at = fleet.clock.now();
     // The watchers hear nothing for 15 s, the probes take 2 s, then a verdict.
     fleet.clock.advance(SUSPECT_AFTER + PROBE);
-    let watcher = fleet.node();
-    assert_eq!(watcher.revoke_dead("n1", "en1"), DeadOutcome::Revoked);
     assert!(
         !takes(&heads),
-        "the claim has not lapsed: the verdict alone takes nothing"
+        "no verdict yet and the claim stands: nothing is taken"
     );
-    fleet.clock.advance(TTL - SUSPECT_AFTER - PROBE - 1);
-    assert!(!takes(&heads), "one millisecond before the claim lapses");
-    fleet.clock.advance(1);
+    let watcher = fleet.node();
+    assert_eq!(watcher.revoke_dead("n1", "en1"), DeadOutcome::Revoked);
+    // The refusal above is remembered for a second.
+    fleet.clock.advance(1_001);
     assert!(
         takes(&heads),
-        "the claim lapsed and the lease is revoked: taken"
+        "the lease is revoked: taken with the claim still standing"
     );
-    assert_eq!(
-        fleet.clock.now() - lost_at,
-        TTL,
-        "the claim is what is waited for, inside claim + suspect + probe"
+    assert!(
+        fleet.clock.now() - lost_at < TTL,
+        "inside suspect + probe, before the claim would have lapsed"
     );
-    assert!(fleet.clock.now() - lost_at <= TTL + SUSPECT_AFTER + PROBE);
 }
 
 #[test]
