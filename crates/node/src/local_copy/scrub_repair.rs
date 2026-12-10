@@ -267,7 +267,7 @@ impl LocalCopies {
                         .head(&local_key(key, at, file))
                         .is_ok_and(|m| m.is_some_and(|m| m.len == file))
             };
-            let pinned = self.pinned_in(key, *offset, *len);
+            let pinned = named.pinned_in(key, *offset, *len);
             if !pinned.into_iter().filter(|f| !bad.contains(f)).all(alone) {
                 return false;
             }

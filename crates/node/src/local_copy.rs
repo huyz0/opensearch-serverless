@@ -53,10 +53,11 @@ const SUBDIR: &str = "extents";
 /// a blob there), its entries in what the open shards name (a shared key
 /// pointer in the shard's list and a run in the key's count map), and a
 /// share of the held shards' pin entries (a shared key pointer and a run in
-/// a set, at most `max_extents` * 70% of them), with the maps' overhead and
-/// a share of a key of at most 1,024 bytes. Bounded by `max_extents`;
-/// reserved from `open_indexes` for each.
-pub const EXTENT_BYTES: usize = 400;
+/// a set, and a run in the pins' own count map the scrub reads, at most
+/// `max_extents` * 70% of them, amortised over several extents a key), with the maps' overhead and a share of a
+/// key of at most 1,024 bytes. Bounded by `max_extents`; reserved from
+/// `open_indexes` for each.
+pub const EXTENT_BYTES: usize = 440;
 
 /// Failed extents remembered, so an open does not queue them again.
 const FAILED_MAX: usize = 10_000;

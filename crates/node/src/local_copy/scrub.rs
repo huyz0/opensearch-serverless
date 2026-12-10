@@ -5,8 +5,8 @@
 //! walk holds no lock while it reads.
 
 use std::collections::BTreeSet;
+use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, PoisonError};
 
 use oss_blob::copy::{Pace, RunCheck, local_key};
 use oss_blob::{BlobError, BlobStore, ByteRange};
@@ -179,30 +179,14 @@ impl LocalCopies {
     }
 
     /// The files held shards pin wholly inside the run `len` bytes from
-    /// `offset` of `key`, `(offset, len)` in the blob, each once.
+    /// `offset` of `key`, `(offset, len)` in the blob, each once: a look-up
+    /// of the pins' own index by key, under the named lock.
     fn pinned_in(&self, key: &str, offset: u64, len: u64) -> BTreeSet<(u64, u64)> {
-        let end = offset.saturating_add(len);
-        // ALLOC: one key a step, for the pins' range bounds.
-        let key: Arc<str> = Arc::from(key);
-        let pins = self
-            .shared
-            .pins
+        self.shared
+            .named
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // ALLOC: one entry a pinned file in the run, at most the run's files.
-        let mut files = BTreeSet::new();
-        for held in pins.by_shard.values() {
-            for (_, set) in held.pins.each() {
-                let from = (Arc::clone(&key), offset, 0);
-                let to = (Arc::clone(&key), end, 0);
-                for (_, file_offset, file_len) in set.range(from..to) {
-                    if *file_len > 0 && file_offset.saturating_add(*file_len) <= end {
-                        files.insert((*file_offset, *file_len));
-                    }
-                }
-            }
-        }
-        files
+            .unwrap_or_else(PoisonError::into_inner)
+            .pinned_in(key, offset, len)
     }
 }
 
