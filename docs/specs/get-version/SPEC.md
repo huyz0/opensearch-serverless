@@ -8,6 +8,7 @@ Stock `GET|HEAD /{index}/_doc/{id}` and `/_source/{id}` take `version` and `vers
 - AC-2: with another `version`, a found document is 409 `version_conflict_engine_exception`, reason `[<id>]: version conflict, current version [<current>] is different than the one provided [<asked>]`, with `index`, `index_uuid` and `shard`. The same on `_source` and `HEAD`.
 - AC-3: a document that is not there is 404 whatever `version` asks, as the engine reads a missing document.
 - AC-4: before any read, `version` that is not a number is 400 `illegal_argument_exception`; an unknown `version_type` is 400 `No version type match [..]`; a version `GetRequest.validate` refuses (internal needs more than 0, the others 0 or more, `-3` is any) is 400 `action_request_validation_exception` `Validation Failed: 1: illegal version value [v] for version type [INTERNAL];`.
+- AC-5: a `_mget` item with `version` (a number or numeric string) and `version_type` reads as a get does, but a found document of another version is that item's `error` `version_conflict_engine_exception` (same reason, `index`, `index_uuid` and `shard`) and the other items still answer; a missing document is `found: false`; an unknown `version_type` or a `version` that is not a number is 400 for the request.
 
 ## Cost
 
