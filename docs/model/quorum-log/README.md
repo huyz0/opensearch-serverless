@@ -30,7 +30,7 @@ Not modelled: timeouts, backoffs and the unknown-append cap; the transport; jour
 ## Running it
 
 ```bash
-# tla2tools.jar 1.8.0 (sha256 28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b)
+# tla2tools.jar of the 1.8.0 pre-release, TLC2 2026.12.06 rev ee917f6 (sha256 28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b)
 docs/model/quorum-log/check.sh successors          # 1 writer, 2 successors at once
 docs/model/quorum-log/check.sh restart             # 2 writer processes (restart in place, zombie), 1 successor
 docs/model/quorum-log/check.sh gap                 # 1 epoch of 3 entries, narrowed actions (MCGap.tla): stops at the finding
@@ -39,6 +39,10 @@ docs/model/quorum-log/check.sh successors seal_one # a planted fault
 ```
 
 Bounds: 4 replicas in 3 zones (own `r1` in az1, `r2` and `r4` in az2, `r3` in az3, so an open or a roll picks one of two peer sets), 2 epochs of 2 entries, 1 lost volume; symmetry over processes and over closers. The `gap` model narrows the actions (one peer set, no lost answers, retries, replays or forgets, only the own copy wiped) to reach a three-entry log. Every behaviour it has is one of the full model's, so a violation there is real; a clean run there says nothing about behaviours it leaves out.
+
+## Results (2026-12-10)
+
+Neither full model finishes in the sandbox: `successors` reached 47.4M distinct states (depth 17) and `restart` 31.5M (depth 16) with no violation before they were stopped. `gap-safe` completes (324,212 states). Figures and commands: [VERIFIED](../../specs/quorum-log-model/VERIFIED.md).
 
 ## Planted faults
 
