@@ -120,10 +120,21 @@ impl PitService {
         }
         let mut buf = self.buffer(req)?;
         let now = (self.clock)();
-        let view = self
+        let view = match self
             .pits
             .capture(&self.descriptors, &index, keep_alive, &mut buf)
-            .map_err(|e| capture_refusal(&index, e))?;
+        {
+            // An alias of one index is that index: the view is taken over it.
+            Err(CaptureError::IsAlias) => match self.sole_member(&index, &mut buf) {
+                Some(member) => self
+                    .pits
+                    .capture(&self.descriptors, &member, keep_alive, &mut buf)
+                    .map_err(|e| capture_refusal(&member, e))?,
+                None => return Err(capture_refusal(&index, CaptureError::IsAlias)),
+            },
+            Err(e) => return Err(capture_refusal(&index, e)),
+            Ok(view) => view,
+        };
         let shards = view.shards.len();
         let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
         out.write_all(b"{\"pit_id\":")?;
@@ -136,6 +147,18 @@ impl PitService {
         write!(out, ",\"keep_alive_millis\":{keep_alive}}}")?;
         out.flush()?;
         out.finish()
+    }
+
+    /// The one index `alias` stands for, when it stands for exactly one and
+    /// is not a data stream (one read, made only for an alias).
+    fn sole_member(&self, alias: &str, buf: &mut [u8]) -> Option<String> {
+        match self.descriptors.resolve(alias, buf).ok()?.target {
+            oss_meta::Target::Alias(record) if !record.data_stream && record.indices.len() == 1 => {
+                // ALLOC: one index name, only for an alias.
+                record.indices.first().map(|name| name.to_string())
+            }
+            _ => None,
+        }
     }
 
     /// `DELETE /_search/point_in_time` with a body, and `/{id}`.
@@ -284,7 +307,7 @@ fn capture_refusal(index: &str, e: CaptureError) -> RestError {
     match e {
         CaptureError::NoSuchIndex => crate::get_route::index_not_found(index),
         CaptureError::IsAlias => unsupported(format!(
-            "[{index}] is an alias, and a point in time here is taken over one index; take one over each of its indices"
+            "[{index}] is an alias of several indices, and a point in time here is taken over one index; take one over each of its indices"
         )),
         CaptureError::Restoring => refuse(503, "cluster_block_exception", e.to_string()),
         CaptureError::Unsupported(why) => unsupported(why),

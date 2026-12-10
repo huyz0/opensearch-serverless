@@ -100,6 +100,14 @@ fn what_cannot_be_frozen_is_refused_with_the_javas_status() {
             &mut vec![0u8; BUF],
         )
         .expect("alias");
+    index(&r, "logs2", 2);
+    r.descriptors
+        .create_alias(
+            &oss_meta::AliasRecord::new("two", &["logs", "logs2"]),
+            1,
+            &mut vec![0u8; BUF],
+        )
+        .expect("alias");
     r.descriptors
         .create(&IndexRecord::new("empty", "u3", 1), 1, &mut vec![0u8; BUF])
         .expect("created");
@@ -114,7 +122,11 @@ fn what_cannot_be_frozen_is_refused_with_the_javas_status() {
             501,
             "unsupported_point_in_time",
         ),
-        ("/a/_search/point_in_time", 501, "unsupported_point_in_time"),
+        (
+            "/two/_search/point_in_time",
+            501,
+            "alias of several indices",
+        ),
         (
             "/logs/_search/point_in_time?routing=x",
             501,
@@ -415,4 +427,24 @@ fn the_service_freezes_an_index_and_releases_its_view_for_a_scroll() {
         "0"
     );
     assert_eq!(told.lock().expect("lock").len(), 1);
+}
+
+#[test]
+fn an_alias_of_one_index_freezes_that_index() {
+    let r = rig();
+    index(&r, "logs", 2);
+    r.descriptors
+        .create_alias(
+            &oss_meta::AliasRecord::new("a", &["logs"]),
+            1,
+            &mut vec![0u8; BUF],
+        )
+        .expect("alias");
+    let reply = call(&r, "POST", "/a/_search/point_in_time", None);
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(
+        r.pits.live(&mut vec![0u8; BUF]).expect("live").len(),
+        1,
+        "the view is written"
+    );
 }
