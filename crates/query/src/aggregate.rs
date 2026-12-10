@@ -256,9 +256,9 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
         };
         having.push(vec![(c, h.op, h.lit.clone())]);
     }
-    if !sel.having_or.is_empty() {
+    for group in &sel.having_or {
         let mut any = Vec::new();
-        for h in &sel.having_or {
+        for h in group {
             let hit = columns.iter().position(|c| {
                 matches!(c.source, Source::Agg(_) | Source::Group(_))
                     && (c.name == h.target || c.alias.as_deref() == Some(&h.target))
