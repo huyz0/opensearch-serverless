@@ -14,4 +14,11 @@ Run with `cargo test -p oss-state` (debug) on 2026-12-09. Each planted fault nam
 - AC-10: `the_same_draw_gives_the_same_generation_on_every_replica` and `create_swap_delete_follow_the_register_contract` (kv/tests.rs).
 - AC-11: `the_crate_makes_no_object_store_request`.
 
+- AC-12: `what_was_synced_comes_back_with_truncations_applied` in crates/state/tests/wal.rs (300-byte segments, rolled).
+- AC-13: `unsynced_bytes_may_be_lost_and_a_torn_tail_is_cut_off` (40 seeds).
+- AC-14: `a_bad_frame_before_the_logs_end_refuses_to_start`, `a_gap_in_the_entries_is_corrupt_and_a_failed_sync_is_an_error`, `frames_round_trip_and_garbage_does_not_decode`. NOT-RUN: a test that the host halts on a failed sync other than through the rough simulation, where 0.3 percent of syncs fail.
+- AC-15: the rough tests (now with 2 KiB segments and failing syncs) and `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`, each found within 400 seeds in the first run.
+
 Not found by simulation, so not claimed: a planted "commit an earlier term's entry by counting" and "a follower commits past what the append proved" were tried first and were not found in 400 and 600 seeds (the figure-8 interleaving needs a scripted scenario, and the second is unreachable as the leader sends `prev` at or above its commit); both were removed rather than kept as unproven switches. The figure-8 scenario is a follow-up.
+
+Known limits of the log step, from its review: recovery reads the whole log into memory and a frame is read twice (restart cost grows until snapshots land); a bad frame at the very end of the last segment is treated as a torn tail even if it was synced (only a bad frame followed by a good one is refused); the simulated disk keeps a prefix of unsynced bytes, never later pages without earlier ones, and makes a truncate or a remove durable at once. A real-disk `Disk` implementation must come with chunked reads and a model of those.

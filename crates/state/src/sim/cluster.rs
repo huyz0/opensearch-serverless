@@ -1,11 +1,13 @@
 //! The simulated cluster: nodes, network and disks on one virtual clock.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::disk::SimDisk;
 use super::lin::HistOp;
 use super::rng::Rng;
 use crate::command::{NodeId, Op, Query, Reply};
-use crate::raft::{Action, Config, Entry, HardState, Input, Msg, Persist, Raft, Role};
+use crate::raft::{Action, Config, Input, Msg, Raft, Role};
+use crate::wal::{Wal, WalError};
 
 /// The shape of one simulated cluster.
 #[derive(Clone, Debug)]
@@ -29,6 +31,12 @@ pub struct SimConfig {
     pub raft: Config,
     /// Ticks a client waits for an answer.
     pub client_timeout: u64,
+    /// Bytes a log segment grows to before the next one starts.
+    pub segment_bytes: u64,
+    /// Chance in a thousand that a log sync fails.
+    pub sync_fail: u64,
+    /// A fault to plant in every replica's log.
+    pub wal_bug: crate::wal::WalBug,
 }
 
 impl SimConfig {
@@ -47,6 +55,9 @@ impl SimConfig {
                 ..Config::default()
             },
             client_timeout: 120,
+            segment_bytes: 64 << 20,
+            sync_fail: 0,
+            wal_bug: crate::wal::WalBug::None,
         }
     }
 }
@@ -69,29 +80,10 @@ pub(super) enum Event {
     Reply { req: u64, reply: Reply },
 }
 
-#[derive(Default)]
-pub(super) struct Disk {
-    pub(super) hard: HardState,
-    pub(super) log: Vec<Entry>,
-    pub(super) pending: VecDeque<Persist>,
-}
-
-impl Disk {
-    fn write(&mut self, p: Persist) {
-        if let Some(h) = p.hard {
-            self.hard = h;
-        }
-        if let Some(from) = p.truncate_from {
-            self.log
-                .truncate(usize::try_from(from.saturating_sub(1)).unwrap_or(0));
-        }
-        self.log.extend(p.append);
-    }
-}
-
 pub(super) struct Node {
     pub(super) raft: Option<Raft>,
-    pub(super) disk: Disk,
+    pub(super) disk: std::sync::Arc<SimDisk>,
+    pub(super) wal: Option<Wal>,
     pub(super) epoch: u64,
     pub(super) period: u64,
 }
@@ -141,10 +133,15 @@ impl Sim {
         for _ in 0..sim.cfg.nodes {
             sim.nodes.push(Node {
                 raft: None,
-                disk: Disk::default(),
+                disk: SimDisk::new(sim.cfg.seed ^ 0xd15c ^ sim.nodes.len() as u64),
+                wal: None,
                 epoch: 0,
                 period: 1,
             });
+        }
+        let sync_fail = sim.cfg.sync_fail;
+        for n in &sim.nodes {
+            n.disk.set_sync_failure(sync_fail);
         }
         for id in 0..sim.cfg.nodes {
             sim.start(id as NodeId);
@@ -171,44 +168,48 @@ impl Sim {
             return;
         };
         node.period = period;
-        node.raft = Some(Raft::new(
-            id,
-            voters,
-            cfg,
-            node.disk.hard,
-            node.disk.log.clone(),
-        ));
+        let (wal, recovered) = match Wal::open_with(node.disk.clone(), self.cfg.segment_bytes) {
+            Ok(opened) => opened,
+            Err(WalError::Corrupt(why)) => {
+                self.violations
+                    .push(format!("replica {id} found its log corrupt: {why}"));
+                return;
+            }
+            Err(WalError::Io(_)) => {
+                let d = self.rng.range(5, 40);
+                self.schedule(d, Event::Restart { node: id });
+                return;
+            }
+        };
+        let mut wal = wal;
+        wal.plant(self.cfg.wal_bug);
+        node.wal = Some(wal);
+        node.raft = Some(Raft::new(id, voters, cfg, recovered.hard, recovered.log));
         let epoch = node.epoch;
         self.schedule(period, Event::Tick { node: id, epoch });
     }
 
     /// Stops replica `id`: what it had not synced is lost, except a random
-    /// prefix of its pending writes.
+    /// prefix of the bytes it had written.
     pub fn crash(&mut self, id: NodeId) {
         let torn = self.cfg.torn;
-        let idx = id as usize;
-        let Some(node) = self.nodes.get_mut(idx) else {
+        let Some(node) = self.nodes.get_mut(id as usize) else {
             return;
         };
         if node.raft.is_none() {
             return;
         }
-        let writes: Vec<Persist> = node.disk.pending.drain(..).collect();
-        let mut survive = true;
-        let mut keep = Vec::new();
-        for w in writes {
-            survive = survive && self.rng.chance(torn);
-            if survive {
-                keep.push(w);
-            }
-        }
-        if let Some(node) = self.nodes.get_mut(idx) {
-            for w in keep {
-                node.disk.write(w);
-            }
-            node.raft = None;
-            node.epoch = node.epoch.saturating_add(1);
-        }
+        node.disk.crash(torn);
+        node.raft = None;
+        node.wal = None;
+        node.epoch = node.epoch.saturating_add(1);
+    }
+
+    /// A replica whose disk failed stops, and starts again later.
+    fn fail_stop(&mut self, id: NodeId) {
+        self.crash(id);
+        let d = self.rng.range(5, 40);
+        self.schedule(d, Event::Restart { node: id });
     }
 
     /// Restarts replica `id` from its disk, if it is down.
@@ -289,8 +290,14 @@ impl Sim {
                 Action::Send { to, msg } => self.net_send(id, to, msg),
                 Action::Persist(p) => {
                     let seq = p.seq;
-                    if let Some(n) = self.nodes.get_mut(id as usize) {
-                        n.disk.pending.push_back(p);
+                    let wrote = self
+                        .nodes
+                        .get_mut(id as usize)
+                        .and_then(|n| n.wal.as_mut())
+                        .map(|w| w.write(&p));
+                    if !matches!(wrote, Some(Ok(()))) {
+                        self.fail_stop(id);
+                        return;
                     }
                     let (lo, hi) = self.cfg.fsync;
                     let d = self.rng.range(lo, hi);
@@ -422,10 +429,9 @@ impl Sim {
                 if n.epoch != epoch || n.raft.is_none() {
                     return;
                 }
-                while n.disk.pending.front().is_some_and(|p| p.seq <= seq) {
-                    if let Some(p) = n.disk.pending.pop_front() {
-                        n.disk.write(p);
-                    }
+                if !n.wal.as_mut().is_some_and(|w| w.sync().is_ok()) {
+                    self.fail_stop(node);
+                    return;
                 }
                 self.step(node, Input::Synced { seq });
             }

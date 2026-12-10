@@ -6,10 +6,12 @@
 //! [ADR 0902]: ../../../docs/adr/0902-the-state-role-is-a-raft-group-of-registers.md
 
 pub mod command;
+pub mod disk;
 pub mod kv;
 pub mod raft;
 #[cfg(any(test, feature = "sim"))]
 pub mod sim;
+pub mod wal;
 
 pub use command::{NodeId, Op, Query, Reply};
 pub use kv::Kv;

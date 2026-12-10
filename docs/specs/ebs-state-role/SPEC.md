@@ -26,6 +26,11 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-10: A first generation is the same on every replica for the same entry (the leader draws it), and a swap from an absent register uses the entry's draw.
 - AC-11: The crate names no object-store type, so it makes no object-store request.
 
+- AC-12: A replica restarted from its disk gets back its vote and term and every entry that was synced, with truncations applied; the log rolls to a new segment at its limit and recovers across segments.
+- AC-13: Bytes written but not synced may be lost at a crash, and a torn last frame is cut off at the next start; the log then goes on from the cut.
+- AC-14: A bad frame before the log's end, an entry whose index does not follow, and a hard state going back in term make the replica refuse to start; a failed sync is an error the host treats as fatal (the replica stops and restarts).
+- AC-15: Under the rough simulation with small segments and failing syncs, nothing in AC-1 and AC-2 breaks; with a sync that does not sync, a new segment not made durable, or a truncation never written, the simulation finds a violation.
+
 ## Test plan
 
 - AC-1, AC-2: `crates/state/tests/sim.rs`: a calm group, one and five replicas, 40 rough 3-replica seeds and 20 rough 5-replica seeds, progress after the chaos stops.
@@ -33,8 +38,10 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-4, AC-5: `answering_before_the_persist_is_synced_is_caught`, `a_vote_that_is_never_written_down_is_caught`, `a_follower_keeping_an_entry_that_conflicts_is_caught`: each planted fault was put in, seen to fail, and is a test that it is found.
 - AC-6: `crates/state/tests/conformance.rs`.
 - AC-7, AC-8, AC-10: unit tests in `crates/state/src/raft/tests.rs` and `crates/state/src/kv/tests.rs`.
+- AC-12 to AC-14: `crates/state/tests/wal.rs`.
+- AC-15: `crates/state/tests/sim.rs` (rough runs use 2 KiB segments and 0.3 percent failing syncs; `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`).
 - AC-9, AC-11: `one_seed_makes_one_run`, `the_crate_makes_no_object_store_request`.
 
 ## Not in this slice
 
-Disk (log, hard state, registers, snapshots; log compaction), transport, client, change feed, membership change, ranges, lease reads, follower reads. The log and the registers are in memory, so a restarted replica re-applies from its log as the leader tells it the commit index.
+Registers on disk, snapshots, log compaction, InstallSnapshot (ADR 0903 P5), transport, client, change feed, membership change, ranges, lease reads, follower reads. The registers are in memory and the log is never compacted, so a restarted replica re-applies its whole log as the leader tells it the commit index.

@@ -15,3 +15,8 @@ src/sim/mod.rs	new		no Java counterpart (the Java shell keeps registers in the o
 src/sim/rng.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/sim/store.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/sim/workload.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/disk.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/wal/mod.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/wal/codec.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/wal/recover.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/sim/disk.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

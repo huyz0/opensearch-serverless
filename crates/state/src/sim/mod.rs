@@ -8,11 +8,13 @@
 //! unsynced writes, restarts, and replicas ticking at different rates.
 
 mod cluster;
+mod disk;
 pub mod lin;
 pub mod rng;
 mod store;
 mod workload;
 
 pub use cluster::{Req, Sim, SimConfig};
+pub use disk::SimDisk;
 pub use store::SimStore;
 pub use workload::Chaos;

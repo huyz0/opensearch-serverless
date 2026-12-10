@@ -19,6 +19,9 @@ fn rough(seed: u64, nodes: usize, bug: Bug) -> SimConfig {
     cfg.dup = 40;
     cfg.delay = (1, 8);
     cfg.raft.bug = bug;
+    // Small segments so the log rolls, and now and then a failed fsync.
+    cfg.segment_bytes = 2_048;
+    cfg.sync_fail = 3;
     cfg
 }
 
@@ -226,4 +229,28 @@ fn the_crate_makes_no_object_store_request() {
         &mut hits,
     );
     assert!(hits.is_empty(), "{hits:?}");
+}
+
+fn caught_wal(bug: oss_state::wal::WalBug) -> bool {
+    (0..400).any(|seed| {
+        let mut cfg = rough(seed, 3, Bug::None);
+        cfg.wal_bug = bug;
+        let (sim, verdict) = run(cfg, 4_000, &chaos());
+        verdict.is_err() || !sim.violations().is_empty()
+    })
+}
+
+#[test]
+fn a_sync_that_does_not_sync_is_caught() {
+    assert!(caught_wal(oss_state::wal::WalBug::SkipSync));
+}
+
+#[test]
+fn a_new_segment_not_made_durable_is_caught() {
+    assert!(caught_wal(oss_state::wal::WalBug::NoDirSyncOnRoll));
+}
+
+#[test]
+fn a_truncation_never_written_is_caught() {
+    assert!(caught_wal(oss_state::wal::WalBug::DropTruncate));
 }
