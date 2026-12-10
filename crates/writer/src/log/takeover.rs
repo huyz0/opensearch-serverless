@@ -238,7 +238,11 @@ impl NodeLogTakeover {
                 for now in reread.epochs().map_err(TakeoverError::Lease)? {
                     let epoch = lease_slot(now.epoch);
                     let Some(end) = ends.get(&epoch).copied() else {
-                        continue;
+                        // An epoch the lease did not name when it was first
+                        // read: the node opened it since, and it is not
+                        // fenced. Nothing is cached, and the next take reads
+                        // the lease afresh.
+                        return Err(TakeoverError::StillMoving);
                     };
                     let trim = lease_slot(now.trim);
                     // Nothing below a trim point the lease recorded is
