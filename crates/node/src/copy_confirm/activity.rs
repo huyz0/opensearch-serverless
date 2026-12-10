@@ -1,7 +1,7 @@
 //! What a drain needs to know of this node's confirmations: how many are
 //! in flight, and when the last one was given.
 
-use std::sync::atomic::{AtomicUsize, Ordering, fence};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering, fence};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 pub struct Activity {
     in_flight: AtomicUsize,
     last: Mutex<Option<Instant>>,
+    expired: AtomicU64,
 }
 
 /// One request counted in flight until dropped.
@@ -37,6 +38,18 @@ impl Activity {
     /// the in-flight count.
     pub fn confirmed(&self) {
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+
+    /// Counts a request answered expired: it waited for a worker past the
+    /// time its asker gave it, and copied nothing.
+    pub fn expired(&self) {
+        self.expired.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Requests answered expired since start.
+    #[must_use]
+    pub fn expired_count(&self) -> u64 {
+        self.expired.load(Ordering::Relaxed)
     }
 
     /// `None` while a request is in flight; else how long since the last

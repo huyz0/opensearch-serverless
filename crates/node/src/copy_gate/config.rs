@@ -58,6 +58,9 @@ pub struct GateStats {
     /// Releases sent to holders a published commit did not ask
     /// (docs/specs/ebs-disk-weights).
     pub released: AtomicU64,
+    /// Asks sent again without the deadline and the bulk mark to a holder
+    /// that could not read them (docs/specs/ebs-recopy-time).
+    pub older_asks: AtomicU64,
     /// Microseconds spent confirming, summed.
     pub micros: AtomicU64,
 }

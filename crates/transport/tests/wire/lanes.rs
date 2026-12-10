@@ -82,3 +82,73 @@ fn an_action_in_two_lanes_or_an_empty_lane_is_refused_at_bind() {
         assert_eq!(bound.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
     }
 }
+
+/// Records how long each request waited, then sleeps.
+struct Waited(
+    std::sync::Mutex<Vec<std::time::Duration>>,
+    std::time::Duration,
+);
+
+impl oss_transport::server::Handler for Waited {
+    fn handle(
+        &self,
+        _: &oss_transport::server::Request<'_>,
+        _: &mut oss_transport::stream::Output<'_>,
+    ) -> Result<(), oss_transport::exception::RemoteException> {
+        self.0.lock().unwrap().push(oss_transport::server::waited());
+        thread::sleep(self.1);
+        Ok(())
+    }
+}
+
+// docs/specs/ebs-recopy-time AC-2: a handler learns how long its request
+// waited in the lane's queue.
+#[test]
+fn a_handler_learns_how_long_its_request_waited_for_a_worker() {
+    let budget = budget();
+    let mut config = config();
+    config.lanes = vec![Lane {
+        actions: vec!["test:waited".to_owned()],
+        workers: 1,
+        queue: 4,
+    }];
+    let handler = Arc::new(Waited(
+        std::sync::Mutex::new(Vec::new()),
+        std::time::Duration::from_millis(300),
+    ));
+    let server = serve(
+        config,
+        &budget,
+        handlers(vec![("test:waited", Arc::clone(&handler) as _)]),
+    );
+    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let peer = peer(&server);
+    let calls: Vec<_> = (0..2)
+        .map(|_| {
+            let (client, peer) = (Arc::clone(&client), peer.clone());
+            let call = thread::spawn(move || {
+                client
+                    .call(&peer, call("test:waited", false, 10_000), |_| Ok(()))
+                    .map(|_| ())
+            });
+            thread::sleep(std::time::Duration::from_millis(50));
+            call
+        })
+        .collect();
+    for call in calls {
+        call.join().unwrap().unwrap();
+    }
+    let mut waited = handler.0.lock().unwrap().clone();
+    waited.sort();
+    assert_eq!(waited.len(), 2);
+    assert!(
+        waited[0] < std::time::Duration::from_millis(100),
+        "{waited:?}"
+    );
+    // Behind the first one's 300 ms, sent 50 ms after it.
+    assert!(
+        waited[1] >= std::time::Duration::from_millis(150),
+        "{waited:?}"
+    );
+    assert_eq!(oss_transport::server::waited(), std::time::Duration::ZERO);
+}

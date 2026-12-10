@@ -13,7 +13,7 @@ use oss_transport::actions::copy_confirm::{CopyConfirmResponse, CopyFile, Refusa
 use super::plan::{Key, Remembered, Send, plan};
 use oss_transport::actions::copy_confirm::CopyConfirmRequest;
 
-use super::ShardGate;
+use super::{LinkError, ShardGate};
 
 /// How a holder answered a whole commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +41,8 @@ struct Sent {
     slot_by: Instant,
     /// Whether this is the whole list sent again.
     resent: bool,
+    /// A drain's or a repair's ask.
+    bulk: bool,
 }
 
 /// How one pass over the parts ended.
@@ -139,6 +141,7 @@ impl ShardGate {
                 deadline,
                 slot_by: window.round,
                 resent,
+                bulk: window.bulk,
             };
             match self.pass(holder, key, files, &sent) {
                 Pass::Done(Answer::Confirmed(ephemeral)) => {
@@ -177,6 +180,7 @@ impl ShardGate {
             deadline,
             slot_by,
             resent,
+            bulk,
         } = *sent;
         let mut parts = split_files(files);
         if parts.is_empty() {
@@ -187,14 +191,13 @@ impl ShardGate {
         let mut answered: Option<String> = None;
         let mut mixed = false;
         for part in parts {
-            let request = request(self, key, base, part);
+            let mut request = request(self, key, base, part);
             // A slot is waited for no longer than the round's timeout, so a
             // big list does not keep other shards waiting longer than that.
             let Some(_slot) = self.gates.slots.take(slot_by.min(deadline)) else {
                 return Pass::Done(Answer::Busy);
             };
-            self.gates.stats.calls.fetch_add(1, Ordering::Relaxed);
-            match self.gates.link.confirm(holder, &request, deadline) {
+            match self.call(holder, &mut request, deadline, bulk) {
                 Ok(CopyConfirmResponse::Confirmed { ephemeral_id }) => match &answered {
                     None => answered = Some(ephemeral_id),
                     Some(first) if *first != ephemeral_id => mixed = true,
@@ -213,6 +216,44 @@ impl ShardGate {
             _ if mixed && !resent => Pass::Again,
             Some(ephemeral) if !mixed => Pass::Done(Answer::Confirmed(ephemeral)),
             _ => Pass::Done(Answer::Refused),
+        }
+    }
+}
+
+impl ShardGate {
+    /// Sends `request` to `holder` with the deadline and, for a drain's or
+    /// a repair's ask, the bulk mark, unless the holder's process could not
+    /// read them before; one that cannot is asked again at once without
+    /// them, and not sent them again.
+    fn call(
+        &self,
+        holder: &NodeLease,
+        request: &mut CopyConfirmRequest,
+        deadline: Instant,
+        bulk: bool,
+    ) -> Result<CopyConfirmResponse, LinkError> {
+        let g = &self.gates;
+        let flagged = !g.older.knows(&holder.ephemeral_id);
+        if flagged {
+            let left = deadline.saturating_duration_since(Instant::now());
+            request.deadline_millis = Some(
+                u64::try_from(left.as_millis())
+                    .unwrap_or(u64::MAX)
+                    .clamp(1, u64::from(u32::MAX)),
+            );
+            request.bulk = bulk;
+        }
+        g.stats.calls.fetch_add(1, Ordering::Relaxed);
+        match g.link.confirm(holder, request, deadline) {
+            Err(LinkError::Malformed) if flagged => {
+                g.older.note(&holder.ephemeral_id);
+                g.stats.older_asks.fetch_add(1, Ordering::Relaxed);
+                request.deadline_millis = None;
+                request.bulk = false;
+                g.stats.calls.fetch_add(1, Ordering::Relaxed);
+                g.link.confirm(holder, request, deadline)
+            }
+            answer => answer,
         }
     }
 }
@@ -236,5 +277,8 @@ fn request(
         base,
         files,
         release: false,
+        // Set as the call is sent, for a holder that reads them.
+        deadline_millis: None,
+        bulk: false,
     }
 }

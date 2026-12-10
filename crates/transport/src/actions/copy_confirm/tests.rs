@@ -30,6 +30,8 @@ fn request(files: Vec<CopyFile>) -> CopyConfirmRequest {
         base: Some((u64::MAX >> 1, u64::MAX >> 1)),
         files,
         release: false,
+        deadline_millis: Some(u64::MAX >> 1),
+        bulk: true,
     }
 }
 
@@ -142,7 +144,7 @@ fn bad_requests_are_refused_written_or_read() {
     );
     assert!(
         matches!(
-            reads(&forged("u", 0, 8, 0, no_files)),
+            reads(&forged("u", 0, 32, 0, no_files)),
             Err(WireError::Malformed { .. })
         ),
         "an unknown flag"
@@ -299,13 +301,42 @@ fn each_answer_round_trips_and_unknown_ones_are_refused() {
     }
     assert_eq!(
         Refusal::ALL.map(Refusal::code),
-        [0, 1, 2, 3, 4, 5, 6, 7, 8],
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
         "codes are pinned"
     );
-    for bad in [[2u8, 0], [REFUSED, 9]] {
+    for bad in [[2u8, 0], [REFUSED, 10]] {
         assert!(
             CopyConfirmResponse::read(&mut Input::new(&bad)).is_err(),
             "{bad:?}"
         );
     }
+}
+
+// docs/specs/ebs-recopy-time AC-2
+#[test]
+fn a_deadline_and_the_bulk_mark_round_trip_and_are_left_out_when_unset() {
+    let mut plain = request(Vec::new());
+    plain.deadline_millis = None;
+    plain.bulk = false;
+    let plain_bytes = bytes_of(|out| plain.write(out));
+    let read = reads(&plain_bytes).unwrap();
+    assert_eq!((read.deadline_millis, read.bulk), (None, false));
+    let marked = CopyConfirmRequest {
+        deadline_millis: Some(2_500),
+        bulk: true,
+        ..plain.clone()
+    };
+    let marked_bytes = bytes_of(|out| marked.write(out));
+    assert_eq!(reads(&marked_bytes).unwrap(), marked);
+    // An unset deadline and mark write no byte: an older holder reads
+    // such a request as before.
+    assert!(marked_bytes.len() > plain_bytes.len());
+    let bulk_only = CopyConfirmRequest {
+        bulk: true,
+        ..plain.clone()
+    };
+    assert_eq!(
+        bytes_of(|out| bulk_only.write(out)).len(),
+        plain_bytes.len()
+    );
 }

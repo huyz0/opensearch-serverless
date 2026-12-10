@@ -32,6 +32,7 @@ use crate::version::WireVersion;
 
 mod reply;
 
+pub use reply::waited;
 use reply::{answer_tcp_handshake, respond, work, write_all};
 
 /// A request a handler answers.
@@ -158,6 +159,8 @@ impl Handler for Handshake {
 struct Job {
     frame: HeldFrame,
     writer: Arc<Mutex<TcpStream>>,
+    /// When the channel took it off the wire, before any queue.
+    taken: std::time::Instant,
 }
 
 /// A running server; dropping it stops accepting and closes its channels.
@@ -435,6 +438,7 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender
                 let job = Job {
                     frame,
                     writer: Arc::clone(&writer),
+                    taken: std::time::Instant::now(),
                 };
                 // Counted before it can reach a worker, which uncounts it.
                 shared.in_flight.fetch_add(1, Ordering::AcqRel);

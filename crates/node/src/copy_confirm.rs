@@ -9,6 +9,7 @@ mod activity;
 mod group;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 pub use activity::{Activity, InFlight};
 pub use group::GroupRecord;
@@ -16,7 +17,7 @@ use oss_cluster::holdings::HoldingsError;
 use oss_cluster::pins::{CommitKey, Files};
 use oss_format::check_holding_name;
 use oss_transport::actions::copy_confirm::{
-    CopyConfirmRequest, CopyConfirmResponse, CopyFile, Refusal,
+    CopyConfirmRequest, CopyConfirmResponse, CopyFile, MALFORMED_CONFIRM, Refusal,
 };
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
@@ -123,8 +124,25 @@ impl Holder {
     /// it is still not draining.
     #[must_use]
     pub fn confirm(&self, ask: &CopyConfirmRequest) -> CopyConfirmResponse {
+        self.confirm_after(ask, Duration::ZERO)
+    }
+
+    /// [`Self::confirm`] for a request that waited `waited` for a worker:
+    /// one that waited as long as its deadline or longer is answered
+    /// [`Refusal::Expired`] before any copy, since its asker has stopped
+    /// waiting (docs/specs/ebs-recopy-time). A release is applied however
+    /// long it waited.
+    #[must_use]
+    pub fn confirm_after(&self, ask: &CopyConfirmRequest, waited: Duration) -> CopyConfirmResponse {
         if ask.release {
             return self.release(ask);
+        }
+        if ask
+            .deadline_millis
+            .is_some_and(|millis| waited >= Duration::from_millis(millis))
+        {
+            self.activity.expired();
+            return CopyConfirmResponse::Refused(Refusal::Expired);
         }
         // In flight before the draining flag is read, until the answer.
         let _flight = self.activity.enter();
@@ -237,9 +255,9 @@ impl ConfirmHandler {
 impl Handler for ConfirmHandler {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
         let ask = CopyConfirmRequest::read(&mut Input::new(request.message))
-            .map_err(|_| RemoteException::status("malformed copy confirm", "BAD_REQUEST"))?;
+            .map_err(|_| RemoteException::status(MALFORMED_CONFIRM, "BAD_REQUEST"))?;
         let answer = match &self.holder {
-            Some(holder) => holder.confirm(&ask),
+            Some(holder) => holder.confirm_after(&ask, oss_transport::server::waited()),
             None => CopyConfirmResponse::Refused(Refusal::Off),
         };
         answer

@@ -22,6 +22,7 @@ use crate::push_link::Leases;
 mod config;
 mod holder;
 mod link;
+mod older;
 pub(crate) mod plan;
 mod release;
 mod rule;
@@ -56,9 +57,15 @@ pub const BACKOFF_FIRST: Duration = Duration::from_secs(1);
 /// The longest a shard waits after short commits.
 pub const BACKOFF_MOST: Duration = Duration::from_secs(30);
 
-/// A confirm call that got no answer.
+/// A confirm call that got no answer a holder gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LinkError;
+pub enum LinkError {
+    /// No answer came, or it could not be read.
+    Lost,
+    /// The holder could not read the request: an older one, refusing a
+    /// flag it does not know.
+    Malformed,
+}
 
 /// How a confirm request reaches a holder.
 pub trait ConfirmLink: Send + Sync {
@@ -66,7 +73,8 @@ pub trait ConfirmLink: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`LinkError`] when no answer came.
+    /// [`LinkError`] when no answer came or the holder could not read the
+    /// request.
     fn confirm(
         &self,
         holder: &NodeLease,
@@ -86,6 +94,7 @@ pub struct CopyGates {
     stats: GateStats,
     rules: rule::Rules,
     shorts: short::Shorts,
+    older: older::Older,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -132,6 +141,7 @@ impl CopyGates {
             stats: GateStats::default(),
             rules: rule::Rules::default(),
             shorts: short::Shorts::default(),
+            older: older::Older::default(),
             clock,
         })
     }
@@ -378,7 +388,7 @@ impl ShardGate {
         budget: Duration,
     ) -> GateVerdict {
         let config = self.gates.config();
-        let window = Window::new(Instant::now(), budget.min(CAP), CAP, config.rate);
+        let window = Window::new(Instant::now(), budget.min(CAP), CAP, config.rate).bulk();
         self.decide_files(self.rule(&config), writer, key, files, window)
     }
 

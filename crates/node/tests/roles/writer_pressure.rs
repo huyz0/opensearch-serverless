@@ -369,7 +369,7 @@ impl ConfirmLink for Holder {
                 ephemeral_id: holder.ephemeral_id.clone(),
             })
         } else {
-            Err(LinkError)
+            Err(LinkError::Lost)
         }
     }
 }

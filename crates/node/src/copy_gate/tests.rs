@@ -443,6 +443,7 @@ fn ac33_a_holder_skipped_for_want_of_a_slot_does_not_cool_down() {
     assert!(gate.gates.stats.busy.load(Ordering::Relaxed) >= 1);
 }
 
+mod flags;
 mod increments;
 mod release;
 mod rules;

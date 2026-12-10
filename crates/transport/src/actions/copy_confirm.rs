@@ -41,6 +41,11 @@ pub const MAX_CONFIRM_UUID_BYTES: usize = 64;
 /// The longest index name a request names.
 pub const MAX_CONFIRM_NAME_BYTES: usize = 255;
 
+/// The message of the failure a holder answers a request it cannot read,
+/// among them one carrying a flag it does not know: an asker that sent the
+/// deadline or the bulk mark asks again without them.
+pub const MALFORMED_CONFIRM: &str = "malformed copy confirm";
+
 /// The wire flag of a request whose files add to a base commit, whose term
 /// and generation follow the flags.
 const FLAG_OVER: i64 = 1;
@@ -52,6 +57,13 @@ const FLAG_NAMED: i64 = 2;
 /// published, so the holder lets go of every set below its generation. It
 /// carries no base and no files.
 const FLAG_RELEASE: i64 = 4;
+
+/// Flag: the asker's wait, in milliseconds from the holder taking the
+/// request off the wire, follows the name.
+const FLAG_DEADLINE: i64 = 8;
+
+/// Flag: a drain's or a repair's ask for a whole commit.
+const FLAG_BULK: i64 = 16;
 
 const CONFIRMED: u8 = 0;
 const REFUSED: u8 = 1;
@@ -83,6 +95,15 @@ pub struct CopyConfirmRequest {
     /// published, and the holder lets go of every set below `generation`.
     /// No base and no files go with it.
     pub release: bool,
+    /// How long the asker waits for the answer, in milliseconds from the
+    /// holder taking the request off the wire: a holder that reaches it
+    /// later answers [`Refusal::Expired`] and copies nothing. `None`: the
+    /// asker waits as long as the holder takes. Sent only to a holder that
+    /// reads it: an older one refuses the request as malformed.
+    pub deadline_millis: Option<u64>,
+    /// A drain's or a repair's ask for a whole commit, which a holder may
+    /// queue apart from writers' asks. Sent only as `deadline_millis` is.
+    pub bulk: bool,
 }
 
 /// Why a holder did not confirm.
@@ -106,10 +127,13 @@ pub enum Refusal {
     Stale,
     /// The base is not the commit the holder holds: send the whole list.
     NeedWhole,
+    /// The request waited on the holder past the asker's deadline: nothing
+    /// was copied.
+    Expired,
 }
 
 impl Refusal {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Draining,
         Self::NotOwned,
         Self::NotValid,
@@ -119,6 +143,7 @@ impl Refusal {
         Self::NoRoom,
         Self::Stale,
         Self::NeedWhole,
+        Self::Expired,
     ];
 
     fn code(self) -> u8 {
@@ -132,6 +157,7 @@ impl Refusal {
             Self::NoRoom => 6,
             Self::Stale => 7,
             Self::NeedWhole => 8,
+            Self::Expired => 9,
         }
     }
 
@@ -220,7 +246,13 @@ impl CopyConfirmRequest {
         };
         let over = if self.base.is_some() { FLAG_OVER } else { 0 };
         let release = if self.release { FLAG_RELEASE } else { 0 };
-        out.vlong(named | over | release)?;
+        let deadline = if self.deadline_millis.is_some() {
+            FLAG_DEADLINE
+        } else {
+            0
+        };
+        let bulk = if self.bulk { FLAG_BULK } else { 0 };
+        out.vlong(named | over | release | deadline | bulk)?;
         if let Some((term, generation)) = self.base {
             write_u64(out, term, WHAT)?;
             write_u64(out, generation, WHAT)?;
@@ -228,6 +260,9 @@ impl CopyConfirmRequest {
         if let Some(name) = &self.index_name {
             check_name(name)?;
             out.string(name)?;
+        }
+        if let Some(millis) = self.deadline_millis {
+            write_u64(out, millis, WHAT)?;
         }
         // The count is at most 256, so it fits.
         out.vint(i32::try_from(self.files.len()).unwrap_or(i32::MAX))?;
@@ -259,10 +294,10 @@ impl CopyConfirmRequest {
         let term = read_u64(input, WHAT)?;
         let generation = read_u64(input, WHAT)?;
         let flags = input.vlong(WHAT)?;
-        if flags & !(FLAG_OVER | FLAG_NAMED | FLAG_RELEASE) != 0 {
+        if flags & !(FLAG_OVER | FLAG_NAMED | FLAG_RELEASE | FLAG_DEADLINE | FLAG_BULK) != 0 {
             return Err(WireError::malformed(
                 WHAT,
-                "only the base, name and release flags are defined",
+                "only the base, name, release, deadline and bulk flags are defined",
             ));
         }
         let release = flags & FLAG_RELEASE != 0;
@@ -280,6 +315,11 @@ impl CopyConfirmRequest {
             let name = input.string(WHAT)?;
             check_name(&name)?;
             Some(name)
+        };
+        let deadline_millis = if flags & FLAG_DEADLINE == 0 {
+            None
+        } else {
+            Some(read_u64(input, WHAT)?)
         };
         let count = usize::try_from(input.vint(WHAT)?)
             .map_err(|_| WireError::malformed(WHAT, "a count is not negative"))?;
@@ -309,6 +349,8 @@ impl CopyConfirmRequest {
             base,
             files,
             release,
+            deadline_millis,
+            bulk: flags & FLAG_BULK != 0,
         })
     }
 }

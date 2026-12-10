@@ -16,8 +16,8 @@ use oss_transport::version::WireVersion;
 
 mod answering;
 mod batch;
-
-use super::{ConfirmHandler, CopyFailure, CopyFiles, GroupRecord, Holder, HolderState};
+mod expired;
+use super::{Activity, ConfirmHandler, CopyFailure, CopyFiles, GroupRecord, Holder, HolderState};
 
 /// A `MemState` that counts swaps and can hold its next swap until let go.
 struct Gated {
@@ -200,6 +200,7 @@ struct Fixture {
     node: Arc<FakeState>,
     record: Arc<GroupRecord>,
     holder: Holder,
+    activity: Arc<Activity>,
 }
 
 fn fixture() -> Fixture {
@@ -214,11 +215,12 @@ fn fixture() -> Fixture {
     let record = Arc::new(GroupRecord::new(Arc::new(holdings)));
     let copier = Arc::new(FakeCopier::default());
     let node = Arc::new(FakeState::default());
+    let activity = Arc::new(Activity::default());
     let holder = Holder::new(
         Arc::clone(&copier) as Arc<dyn CopyFiles>,
         Arc::clone(&record),
         Arc::clone(&node) as Arc<dyn HolderState>,
-        Arc::default(),
+        Arc::clone(&activity),
     );
     Fixture {
         state,
@@ -226,6 +228,7 @@ fn fixture() -> Fixture {
         node,
         record,
         holder,
+        activity,
     }
 }
 

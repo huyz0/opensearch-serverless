@@ -24,6 +24,8 @@ pub(crate) struct Window {
     /// The holders' pace in bytes a second; 0 is unpaced and extends
     /// nothing.
     pub(crate) rate: u64,
+    /// A drain's or a repair's ask, sent with the bulk mark.
+    pub(crate) bulk: bool,
 }
 
 impl Window {
@@ -32,7 +34,17 @@ impl Window {
     pub(crate) fn new(started: Instant, timeout: Duration, most: Duration, rate: u64) -> Self {
         let round = started.checked_add(timeout).unwrap_or(started);
         let hard = started.checked_add(most).unwrap_or(started).max(round);
-        Self { round, hard, rate }
+        Self {
+            round,
+            hard,
+            rate,
+            bulk: false,
+        }
+    }
+
+    /// `self` for a drain's or a repair's ask.
+    pub(crate) fn bulk(self) -> Self {
+        Self { bulk: true, ..self }
     }
 
     /// The deadline of a holder sent `files`: the round's, plus the

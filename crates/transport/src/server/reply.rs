@@ -139,6 +139,22 @@ impl Drop for Answered<'_> {
     }
 }
 
+std::thread_local! {
+    /// How long the request a worker is running waited for it.
+    static WAITED: std::cell::Cell<std::time::Duration> =
+        const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// How long the request the calling handler is answering waited between
+/// the channel taking it off the wire and a worker taking it from its
+/// queue: on a worker thread, the last request it took; zero on any other
+/// thread. A handler can drop work whose sender
+/// stopped waiting meanwhile.
+#[must_use]
+pub fn waited() -> std::time::Duration {
+    WAITED.with(std::cell::Cell::get)
+}
+
 pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
     loop {
         let job = {
@@ -146,6 +162,7 @@ pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
             queue.recv()
         };
         let Ok(job) = job else { return };
+        WAITED.with(|w| w.set(job.taken.elapsed()));
         // Uncounted once answered, or if the handler panics.
         let _answered = Answered(shared);
         let frame = &job.frame;

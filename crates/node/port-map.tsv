@@ -880,6 +880,7 @@ src/copy_confirm/activity.rs	new		the holder's confirmations in flight and the l
 src/copy_confirm/group.rs	new		group commit of holdings adds from concurrent confirmations
 src/copy_confirm/tests.rs	new		the copy confirm holder and handler tests and their fakes
 src/copy_confirm/tests/answering.rs	new		the copy confirm test that a shard is answering from before its copy until after its record write
+src/copy_confirm/tests/expired.rs	new		tests that a confirm ask waiting past its deadline copies nothing and is refused
 src/copy_confirm/tests/batch.rs	new		the copy confirm tests of group commit, names refused before a copy and record errors
 src/copy_gate.rs	new		the writer's copy gate: holders asked before a commit swap (docs/specs/ebs-copy-confirm)
 src/ebs_drain.rs	new		a draining holder's evacuation of its held shards in EBS mode: barrier, asks, register re-read, release
@@ -919,6 +920,8 @@ src/copy_gate/slots.rs	new		the bound on confirm calls in flight across the node
 src/copy_gate/tests.rs	new		the copy gate's acceptance tests
 src/copy_gate/window.rs	new		how long a writer waits for one holder: the timeout plus its bytes at the holders' pace, capped
 src/copy_gate/tests/window.rs	new		tests of the deadline each holder is given
+src/copy_gate/older.rs	new		holder processes that cannot read the deadline and bulk mark, asked without them
+src/copy_gate/tests/flags.rs	new		tests of the deadline and bulk mark each ask carries, and the older-holder fallback
 src/copy_gate/tests/increments.rs	new		the copy gate's whole-list and increment tests
 src/copy_gate/tests/rules.rs	new		tests of the rule a shard's copy round takes
 src/copy_gate/tests/release.rs	new		tests of the gate's releases after a swap

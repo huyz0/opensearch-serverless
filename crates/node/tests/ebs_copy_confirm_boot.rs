@@ -144,6 +144,8 @@ fn request(index_uuid: &str) -> CopyConfirmRequest {
         base: None,
         files: Vec::new(),
         release: false,
+        deadline_millis: None,
+        bulk: false,
     }
 }
 
