@@ -19,7 +19,7 @@ What a stock OpenSearch client may send that this system refuses or answers diff
 - **Subqueries and `UNION`:** not served. Stock answers them oddly or fails with an internal error.
 - **Window frames:** an explicit `ROWS` or `RANGE` clause is refused. The running frame (aggregate with `ORDER BY`) is served.
 - **Joins:** two sort keys and an `OR` across tables are refused, as stock handles them by quirk.
-- **`regex`, `rex`:** refused. Java and Lucene regular expressions differ.
+- **`regex`, `rex`:** refused. the two regular-expression dialects differ.
 - **`stats by span()`:** time units other than fixed `d`, `h`, `m`, `s` and calendar `y`, `M` on dates, and fractional widths, are refused.
 - **`expand`, `patterns`:** not served.
 
