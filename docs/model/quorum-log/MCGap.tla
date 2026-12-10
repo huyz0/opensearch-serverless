@@ -13,6 +13,7 @@ GapNext ==
     \/ \E r \in R : Seal(c1, 1, r)
     \/ \E Q \in SUBSET R : Decide(c1, 1, Q)
     \/ \E t, h \in R : Skip(c1, 1, t, h) \/ \E s \in R : Recover(c1, 1, t, s, h)
+    \/ \E t, s \in R : Jump(c1, 1, t, s)
     \/ Close(c1, 1)
     \/ Wipe(r1)
 

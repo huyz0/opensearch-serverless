@@ -28,8 +28,10 @@ Not modelled (full list in the README): in-epoch ensemble change (not built), ti
 
 - AC-1: TLC checks the `successors` model (1 writer process, 2 successors, 4 replicas in 3 zones, 2 epochs of 2 entries, 1 lost volume) with no violation of Agreement, NoAckAboveL, Durable, PublishedRight, PublishedUnique, ForgetSafe, TrimPublished and Replayable, exhaustively or, if the state space is too large for the sandbox, to a stated number of distinct states.
 - AC-2: TLC checks the `restart` model (2 writer processes, 1 successor) with no violation of the same invariants, at stated bounds, exhaustively or to a stated number of distinct states.
-- AC-3: TLC checks the `gap-safe` model (1 epoch of 3 entries, narrowed actions) exhaustively with no violation of every invariant but Replayable, and `gap` reports Replayable violated: the known one-copy close (ebs-quorum-takeover D2), whose trace is sent to the EBS thread. A clean narrowed run says nothing about the behaviours it leaves out.
+- AC-3: TLC checks the `gap-safe` model (1 epoch of 3 entries, narrowed actions) exhaustively with no violation of every invariant but Replayable, and the pre-jump close (`gap` before the jump, `gap skip_target` after it) reports Replayable violated: the known one-copy close (ebs-quorum-takeover D2), whose trace was sent to the EBS thread. A clean narrowed run says nothing about the behaviours it leaves out.
 - AC-4: each of the 10 planted faults in the README makes TLC report a violation, and every invariant is caught by at least one fault: Agreement, NoAckAboveL, Durable, PublishedRight, PublishedUnique, ForgetSafe, TrimPublished and Replayable.
+
+- AC-5: with the jump of [ebs-quorum-wedge](https://github.com/huyz0/opensearch-serverless/blob/feature/ebs-mode/docs/specs/ebs-quorum-wedge/SPEC.md) (that spec's AC-6) in place of the D2 skip, `gap` completes with no violation, `gap-safe` and the earlier faults are unchanged, `skip_target` is caught by Replayable and `jump_trim_L` by TrimPublished, and bounded `successors` and `restart` runs reach the earlier depths (17 and 16) with no violation.
 
 ## Test plan
 
