@@ -26,6 +26,8 @@ use crate::copy_confirm::CopyFailure;
 mod answer;
 #[path = "claim.rs"]
 mod claim;
+#[path = "holder_counts.rs"]
+mod holder_counts;
 #[path = "let_go.rs"]
 mod let_go;
 #[path = "shed.rs"]
@@ -37,12 +39,18 @@ pub(super) struct Holders {
     publish: RelayCopier,
     /// Drains' and repairs' asks.
     bulk: RelayCopier,
+    /// What both fetched.
+    counts: holder_counts::HolderCounts,
 }
 
 impl Holders {
     /// The copier of drains', repairs' and the scrub's copies.
     pub(super) fn bulk(&self) -> &RelayCopier {
         &self.bulk
+    }
+
+    fn counts(&self) -> &holder_counts::HolderCounts {
+        &self.counts
     }
 
     /// Copiers from `source` into `extents`, each a class of `pace`.
@@ -59,6 +67,7 @@ impl Holders {
         Self {
             publish: class(Class::Publish),
             bulk: class(Class::Bulk),
+            counts: holder_counts::HolderCounts::default(),
         }
     }
 }
@@ -347,6 +356,7 @@ impl LocalCopies {
         }
         match copied {
             Ok(report) => {
+                self.holders.counts.copied(report.copied, report.bytes);
                 let s = &self.shared;
                 let count = u64::try_from(report.copied).unwrap_or(u64::MAX);
                 s.copied.fetch_add(count, Ordering::Relaxed);
@@ -361,10 +371,12 @@ impl LocalCopies {
                 Err(CopyFailure::NoRoom)
             }
             Err(BlobError::Corrupt(_)) => {
+                self.holders.counts.failed_get();
                 self.shared.corrupt.fetch_add(1, Ordering::Relaxed);
                 Err(CopyFailure::Failed)
             }
             Err(_) => {
+                self.holders.counts.failed_get();
                 self.shared.failed.fetch_add(1, Ordering::Relaxed);
                 Err(CopyFailure::Failed)
             }

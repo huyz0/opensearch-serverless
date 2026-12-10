@@ -298,6 +298,12 @@ fn holder(
     };
     // What the node's drain reads of this holder's confirmations.
     let activity: Arc<crate::copy_confirm::Activity> = Arc::default();
+    let (answered, fetched) = (Arc::clone(&activity), Arc::clone(copies));
+    let draw = move || {
+        let answers = answered.answers();
+        answers.any().then(|| answers.json(fetched.holder_copies()))
+    };
+    assembled.holder.set(Box::new(draw)).ok();
     let parts =
         ebs_drain::parts(config, store, membership, (client, auth)).map_err(BootError::Cluster)?;
     let deleted = ebs_drain::deleted_check(config, store).map_err(BootError::Cluster)?;

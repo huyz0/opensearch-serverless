@@ -350,7 +350,7 @@ impl crate::assemble::Assembled {
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
         let (role, repair) = (Arc::clone(&self.role), Arc::clone(&self.repair));
-        let gc = Arc::clone(&self.gc);
+        let (gc, holder) = (Arc::clone(&self.gc), Arc::clone(&self.holder));
         let search = Arc::clone(&self.search);
         let (quorum, writer) = (Arc::clone(&self.quorum_log), Arc::clone(&self.role));
         let tail_writer = Arc::clone(&self.role);
@@ -366,41 +366,19 @@ impl crate::assemble::Assembled {
                     Arc::clone(&self.search),
                 ))
                 .with_copies(Box::new(move || {
-                    copies_section(
-                        role.gating_copy_gates().map(|g| g.stats_json()),
-                        &[
-                            ("repair", repair.get().map(|r| r.stats().json())),
-                            ("gc", gc.get().map(|draw| draw())),
-                            (
-                                "scrub",
-                                search
-                                    .local_copies()
-                                    .map(|c| c.scrub_stats())
-                                    .filter(|s| {
-                                        s.cycles.load(std::sync::atomic::Ordering::Relaxed) > 0
-                                    })
-                                    .map(|s| s.json()),
-                            ),
-                            (
-                                "peer_reads",
-                                search
-                                    .local_copies()
-                                    .and_then(|c| c.peer_stats())
-                                    .map(|s| s.json()),
-                            ),
-                            (
-                                "read_through",
-                                search
-                                    .local_copies()
-                                    .and_then(|c| c.read_through_stats())
-                                    .map(|s| s.json()),
-                            ),
-                            (
-                                "shed",
-                                search.local_copies().and_then(|c| c.shed_stats_json()),
-                            ),
-                        ],
-                    )
+                    let holder_part = holder.get().and_then(|draw| draw());
+                    let local = holder_part
+                        .as_ref()
+                        .and(search.local_copies())
+                        .map(|c| c.stats().json());
+                    // ALLOC: the section's few parts, once a stats call.
+                    let mut parts = vec![
+                        ("repair", repair.get().map(|r| r.stats().json())),
+                        ("gc", gc.get().map(|draw| draw())),
+                    ];
+                    parts.extend(crate::copies_parts::local_parts(search.local_copies()));
+                    parts.extend([("holder", holder_part), ("local", local)]);
+                    copies_section(role.gating_copy_gates().map(|g| g.stats_json()), &parts)
                 })),
         );
         let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
@@ -419,7 +397,9 @@ impl crate::assemble::Assembled {
 /// `repair` (docs/specs/ebs-repair AC-6), the peer copies' under
 /// `peer_reads` (docs/specs/ebs-peer-reads AC-7), the sheds' under `shed`
 /// (docs/specs/ebs-disk-shed AC-8), the per-node GC's under `gc`
-/// (docs/specs/ebs-node-gc).
+/// (docs/specs/ebs-node-gc), the holder's answers and fetches under
+/// `holder` and its local copies' counters under `local`
+/// (docs/specs/ebs-open-items).
 #[cfg(feature = "reader")]
 fn copies_section(gates: Option<String>, parts: &[(&str, Option<String>)]) -> Option<String> {
     let mut there = parts

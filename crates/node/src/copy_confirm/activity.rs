@@ -1,5 +1,6 @@
 //! What a drain needs to know of this node's confirmations: how many are
-//! in flight, and when the last one was given.
+//! in flight, and when the last one was given; and what node stats show of
+//! them: the answers by outcome.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering, fence};
 use std::sync::{Mutex, PoisonError};
@@ -11,6 +12,7 @@ pub struct Activity {
     in_flight: AtomicUsize,
     last: Mutex<Option<Instant>>,
     expired: AtomicU64,
+    answers: super::Answers,
 }
 
 /// One request counted in flight until dropped.
@@ -44,6 +46,12 @@ impl Activity {
     /// time its asker gave it, and copied nothing.
     pub fn expired(&self) {
         self.expired.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The answers given since start, by outcome and class.
+    #[must_use]
+    pub fn answers(&self) -> &super::Answers {
+        &self.answers
     }
 
     /// Requests answered expired since start.

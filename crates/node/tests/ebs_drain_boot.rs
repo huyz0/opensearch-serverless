@@ -182,6 +182,29 @@ fn a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained() 
     assert!(!pins(&copies[1 - holder]), "the writer keeps no pins");
     let id = ["n1", "n2"][holder];
     assert_eq!(recorded(&root, id).len(), 1, "the holder's record names it");
+    // docs/specs/ebs-open-items AC-4: its node stats count what it answered
+    // and fetched, and its local copies' counters.
+    let stats = support::request(
+        nodes[holder].addr(),
+        "GET",
+        "/_nodes/_local/stats/serverless_copies",
+        None,
+    )
+    .text();
+    assert!(stats.contains(r#""holder":{"confirmed":"#), "{stats}");
+    assert!(!stats.contains(r#""confirmed":0,"#), "{stats}");
+    assert!(stats.contains(r#""local":{"rebuilt":"#), "{stats}");
+    let writer = support::request(
+        nodes[1 - holder].addr(),
+        "GET",
+        "/_nodes/_local/stats/serverless_copies",
+        None,
+    )
+    .text();
+    assert!(
+        !writer.contains(r#""holder""#),
+        "answered nothing: {writer}"
+    );
 
     // Drained in the process that confirmed the copy, the holder waits out
     // the barrier its holder's confirmations set: nothing is let go.

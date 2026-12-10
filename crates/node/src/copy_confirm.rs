@@ -7,6 +7,7 @@
 
 mod activity;
 mod group;
+mod stats;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,6 +23,7 @@ use oss_transport::actions::copy_confirm::{
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
+pub use stats::{Answers, HolderCopies};
 
 /// Why copying a commit's files failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,9 +152,18 @@ impl Holder {
     /// long it waited.
     #[must_use]
     pub fn confirm_after(&self, ask: &CopyConfirmRequest, waited: Duration) -> CopyConfirmResponse {
+        let answers = self.activity.answers();
         if ask.release {
-            return self.release(ask);
+            let response = self.release(ask);
+            answers.released(&response);
+            return response;
         }
+        let response = self.answer(ask, waited);
+        answers.answered(ask.bulk, &response);
+        response
+    }
+
+    fn answer(&self, ask: &CopyConfirmRequest, waited: Duration) -> CopyConfirmResponse {
         if ask
             .deadline_millis
             .is_some_and(|millis| waited >= Duration::from_millis(millis))

@@ -201,3 +201,49 @@ fn disk_use_counts_pins_and_leaves_the_reader_cache_evictable() {
     copies.release_held("i/0");
     assert_eq!(copies.disk_use().pinned, 0.0);
 }
+
+// docs/specs/ebs-open-items AC-4: a holder counts the GETs, runs and bytes
+// it fetched for confirmations, not what it already held.
+#[test]
+fn a_holder_counts_what_it_fetched_for_confirmations() {
+    let s3 = Arc::new(Emulator::new(64 << 20, 7));
+    let one = blob(&s3, "t=1/_0.seg", &[b"si", &[1_u8; 3_000]]);
+    let two = blob(&s3, "t=1/_1.seg", &[b"other"]);
+    let dir = TempDir::new("holder-counts");
+    let copies = start_checked(&dir, Arc::clone(&s3) as Arc<dyn BlobStore>, 1 << 20, 100);
+    assert_eq!(copies.holder_copies(), Default::default());
+    let mut all = files("t=1/_0.seg", &one);
+    all.extend(files("t=1/_1.seg", &two));
+    copies
+        .copy(("i/0", None), key(5), Files::Whole, &all)
+        .unwrap();
+    let fetched = copies.holder_copies();
+    assert_eq!((fetched.gets, fetched.runs), (2, 2), "one GET a run");
+    assert_eq!(fetched.bytes, len_of(&one) + len_of(&two));
+    assert_eq!(
+        s3.meter().count(S3Op::GetRange),
+        2,
+        "as many GETs as the store saw"
+    );
+    copies
+        .copy(("i/0", None), key(6), Files::Over(key(5)), &all)
+        .unwrap();
+    assert_eq!(copies.holder_copies(), fetched, "nothing fetched again");
+    // A run the store lacks: its GET was sent and failed, and is counted.
+    let gone = vec![CopyFile {
+        key: "t=1/_9.seg".to_owned(),
+        offset: 10,
+        len: 40,
+    }];
+    assert!(
+        copies
+            .copy(("i/0", None), key(7), Files::Whole, &gone)
+            .is_err()
+    );
+    let after = copies.holder_copies();
+    assert_eq!((after.gets, after.runs), (3, 2), "{after:?}");
+    assert_eq!(
+        after.gets,
+        s3.meter().count(S3Op::GetRange) + s3.meter().count(S3Op::Get)
+    );
+}

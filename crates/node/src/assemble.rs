@@ -76,6 +76,8 @@ pub struct Assembled {
     pub(crate) repair: Arc<std::sync::OnceLock<Arc<crate::ebs_repair::Repair>>>,
     /// The per-node GC's stats, once a holder starts it: for node stats.
     pub(crate) gc: Arc<std::sync::OnceLock<GcStatsJson>>,
+    /// The holder's answers and copies, once a holder starts: for node stats.
+    pub(crate) holder: Arc<std::sync::OnceLock<HolderStatsJson>>,
     /// The quorum log replica's slot, once boot registers it: for node stats.
     pub(crate) quorum_log: Arc<std::sync::OnceLock<Arc<crate::quorum_replica::ReplicaSlot>>>,
     /// The node's cost counters, once boot makes them: for node stats.
@@ -84,6 +86,9 @@ pub struct Assembled {
 
 /// Draws the per-node GC's stats as JSON.
 pub(crate) type GcStatsJson = Box<dyn Fn() -> String + Send + Sync>;
+
+/// Draws the holder's stats object; `None` until it answered anything.
+pub(crate) type HolderStatsJson = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 impl Assembled {
     /// The router this node serves, for a listing of its routes.
@@ -477,6 +482,7 @@ pub fn assemble(
         cache_records,
         repair: Arc::default(),
         gc: Arc::default(),
+        holder: Arc::default(),
         quorum_log: Arc::default(),
         cost: Arc::default(),
     })

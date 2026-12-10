@@ -1,5 +1,6 @@
 //! docs/specs/ebs-disk-shed AC-3: the holder tells its copier a shard is
-//! being answered from before its copy until after its record write.
+//! being answered from before its copy until after its record write; and
+//! docs/specs/ebs-open-items AC-4: every answer is counted.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -69,4 +70,65 @@ fn the_record_names_the_index_a_writer_said() {
             ("uuid/1".to_owned(), None)
         ]
     );
+}
+
+// docs/specs/ebs-open-items AC-4
+#[test]
+fn every_answer_is_counted_by_outcome_and_class() {
+    use std::time::Duration;
+
+    use oss_transport::actions::copy_confirm::CopyConfirmRequest;
+
+    let f = fixture();
+    let answers = f.activity.answers();
+    assert!(!answers.any(), "nothing answered yet");
+    assert!(matches!(
+        f.holder.confirm(&ask(0)),
+        CopyConfirmResponse::Confirmed { .. }
+    ));
+    let bulk = CopyConfirmRequest {
+        bulk: true,
+        ..ask(1)
+    };
+    assert!(matches!(
+        f.holder.confirm(&bulk),
+        CopyConfirmResponse::Confirmed { .. }
+    ));
+    *f.copier.fail.lock().unwrap() = Some(CopyFailure::NoRoom);
+    assert_eq!(f.holder.confirm(&ask(2)), refused(Refusal::NoRoom));
+    *f.copier.fail.lock().unwrap() = None;
+    f.node.draining.store(true, Ordering::Relaxed);
+    assert_eq!(f.holder.confirm(&bulk), refused(Refusal::Draining));
+    // Waited past its deadline for a worker: refused before any copy.
+    let late = CopyConfirmRequest {
+        deadline_millis: Some(5),
+        ..ask(3)
+    };
+    let answer = f.holder.confirm_after(&late, Duration::from_millis(5));
+    assert_eq!(answer, refused(Refusal::Expired));
+    let release = CopyConfirmRequest {
+        release: true,
+        ..ask(0)
+    };
+    assert!(matches!(
+        f.holder.confirm(&release),
+        CopyConfirmResponse::Confirmed { .. }
+    ));
+    assert!(answers.any());
+    let copies = crate::copy_confirm::HolderCopies {
+        gets: 4,
+        runs: 3,
+        bytes: 30,
+    };
+    assert_eq!(
+        answers.json(copies),
+        concat!(
+            r#"{"confirmed":2,"released":1,"release_failed":0,"refused":{"draining":1,"#,
+            r#""not_owned":0,"#,
+            r#""not_valid":0,"busy":0,"copy_failed":0,"off":0,"no_room":1,"stale":0,"#,
+            r#""need_whole":0,"expired":1},"publish":3,"bulk":2,"gets":4,"runs":3,"#,
+            r#""bytes":30}"#
+        )
+    );
+    assert_eq!(f.activity.expired_count(), 1, "the drain's count too");
 }

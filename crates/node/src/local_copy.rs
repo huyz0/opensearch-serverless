@@ -32,6 +32,7 @@ mod peers;
 mod pin_log;
 mod rebuild;
 mod scrub;
+mod stats;
 mod worker;
 
 pub use peers::{
@@ -42,6 +43,7 @@ pub use scrub::{
     Cursor, Found, REPAIRS_PER_TICK, RETRY_FIRST, RETRY_MAX, Repair, SAVE_AFTER, ScrubRun,
     ScrubStats, Step,
 };
+pub use stats::Stats;
 
 #[cfg(test)]
 mod tests;
@@ -94,42 +96,6 @@ pub struct ConfirmLane {
     /// Confirmations that may wait for a worker; past it the answer is the
     /// transport's rejection (429).
     pub queue: usize,
-}
-
-/// What the copies have done since the node started.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Stats {
-    /// Extents held at start, rebuilt from the directory.
-    pub rebuilt: u64,
-    /// Files deleted at start: of the wrong length, not named as an
-    /// extent, or past the bounds.
-    pub discarded: u64,
-    /// Batches queued.
-    pub queued: u64,
-    /// Batches dropped because the queue was full.
-    pub dropped: u64,
-    /// Extents copied.
-    pub copied: u64,
-    /// Bytes copied.
-    pub bytes: u64,
-    /// Extents refused because the bounds were full.
-    pub refused: u64,
-    /// Extents whose copy failed.
-    pub failed: u64,
-    /// Extents failing a file's own checksum, not counted in `failed`.
-    pub corrupt: u64,
-    /// Extent files let go and deleted: named by no open shard any more, or
-    /// given up to make room.
-    pub evicted: u64,
-    /// Let-go extent files that could not be deleted; the next start's
-    /// rebuild finds them unheld.
-    pub delete_failed: u64,
-    /// Queued extents skipped because no open shard names them any more.
-    pub stale: u64,
-    /// Pin logs cut back at start: a crash cut an append short.
-    pub torn_pins: u64,
-    /// Pin log appends fsynced.
-    pub pin_syncs: u64,
 }
 
 /// One extent to copy, owning its key: `(key, offset, len)`.

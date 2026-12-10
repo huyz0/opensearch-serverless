@@ -1018,3 +1018,7 @@ src/index_merge.rs	new		stock per-index merge policy keys: checks and the policy
 src/index_merge_tests.rs	new		tests of the per-index merge policy keys
 src/descriptor_routes_tests.rs	new		tests of the descriptor routes, moved out of descriptor_routes.rs
 src/create_settings_tests.rs	new		tests of the create settings, moved out of create_settings.rs
+src/copies_parts.rs	new		the local copies' parts of the serverless_copies stats section
+src/copy_confirm/stats.rs	new		a holder's answers by outcome and class, and what it fetched, for node stats
+src/local_copy/holder_counts.rs	new		a holder's GETs, runs and bytes fetched for confirmations
+src/local_copy/stats.rs	new		the local copies' counters since start and their stats object
