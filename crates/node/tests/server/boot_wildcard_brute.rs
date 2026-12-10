@@ -116,11 +116,11 @@ const CASES: &[(&str, &str, bool)] = &[
     ("term", "UPDATED 14 /x/y", false),
 ];
 
-fn check(node: &Node, index: &str, model: &BTreeMap<usize, String>, phase: &str) {
+fn check(node: &Node, index: &str, model: &BTreeMap<usize, Vec<String>>, phase: &str) {
     for (kind, pattern, ci) in CASES {
         let want = model
             .values()
-            .filter(|v| matches(kind, pattern, *ci, v))
+            .filter(|vs| vs.iter().any(|v| matches(kind, pattern, *ci, v)))
             .count();
         let got = search_count(node, index, kind, pattern, *ci);
         assert_eq!(got, want, "{phase}: {kind} {pattern:?} ci={ci}");
@@ -138,10 +138,24 @@ fn bulk(node: &Node, index: &str, ops: &[String]) {
     assert!(r.text().contains(r#""errors":false"#), "{}", r.text());
 }
 
-fn index_op(i: usize, value: &str) -> [String; 2] {
+/// A document: a second value for every fifth id, as an array.
+fn values(i: usize) -> Vec<String> {
+    if i.is_multiple_of(5) {
+        vec![line(i), line(i + 1)]
+    } else {
+        vec![line(i)]
+    }
+}
+
+fn index_op(i: usize, values: &[String]) -> [String; 2] {
+    let line = if values.len() == 1 {
+        serde_json::json!(values[0])
+    } else {
+        serde_json::json!(values)
+    };
     [
         format!("{{\"index\":{{\"_id\":\"{i}\"}}}}"),
-        serde_json::json!({"line": value, "n": i}).to_string(),
+        serde_json::json!({"line": line, "n": i}).to_string(),
     ]
 }
 
@@ -157,11 +171,11 @@ fn run(node: &Node, index: &str, shift: u32) {
     let mut model = BTreeMap::new();
     for start in (0..DOCS).step_by(BATCH) {
         let ops: Vec<String> = (start..start + BATCH)
-            .flat_map(|i| index_op(i, &line(i)))
+            .flat_map(|i| index_op(i, &values(i)))
             .collect();
         bulk(node, index, &ops);
         for i in start..start + BATCH {
-            model.insert(i, line(i));
+            model.insert(i, values(i));
         }
     }
     check(node, index, &model, "after the bulks");
@@ -189,22 +203,22 @@ fn run(node: &Node, index: &str, shift: u32) {
     {
         let ops: Vec<String> = chunk
             .iter()
-            .flat_map(|i| index_op(*i, &format!("UPDATED {i} /x/y")))
+            .flat_map(|i| index_op(*i, &[format!("UPDATED {i} /x/y")]))
             .collect();
         bulk(node, index, &ops);
         for i in chunk {
-            model.insert(*i, format!("UPDATED {i} /x/y"));
+            model.insert(*i, vec![format!("UPDATED {i} /x/y")]);
         }
     }
     check(node, index, &model, "after the updates");
     // Churn so the merge policy folds the segments; the answers must not move.
     for round in 0..12 {
         let ops: Vec<String> = (0..4)
-            .flat_map(|k| index_op(DOCS + round * 4 + k, &line(DOCS + round * 4 + k)))
+            .flat_map(|k| index_op(DOCS + round * 4 + k, &values(DOCS + round * 4 + k)))
             .collect();
         bulk(node, index, &ops);
         for k in 0..4 {
-            model.insert(DOCS + round * 4 + k, line(DOCS + round * 4 + k));
+            model.insert(DOCS + round * 4 + k, values(DOCS + round * 4 + k));
         }
     }
     check(node, index, &model, "after the merges");

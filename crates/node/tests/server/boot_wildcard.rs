@@ -258,3 +258,77 @@ fn the_block_shift_is_validated_at_create_and_the_index_searches_at_a_small_bloc
     assert_eq!(count(&node, r#"{"wildcard":{"line":"*item/3*"}}"#), 11);
     assert_eq!(count(&node, r#"{"wildcard":{"line":"*/item/7 *"}}"#), 1);
 }
+
+// docs/specs/wildcard-field AC-4: a document holds several values, each matched alone.
+#[test]
+fn a_document_with_several_values_matches_on_each_one_and_never_across_two() {
+    let dir = TempDir::new("wildcard-array");
+    let node = start(&config(dir.path())).expect("starts");
+    let r = call(
+        &node,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"serverless.wildcard.enabled":true}}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_for("the type is accepted", || {
+        call(&node, "PUT", "/logs", Some(MAPPING)).status == 200
+    });
+    let bulk = concat!(
+        "{\"index\":{\"_id\":\"0\"}}\n{\"n\":0,\"line\":[\"beta two\",\"alpha one\",\"beta two\"]}\n",
+        "{\"index\":{\"_id\":\"1\"}}\n{\"n\":1,\"line\":\"alpha\"}\n",
+        "{\"index\":{\"_id\":\"2\"}}\n{\"n\":2,\"line\":[\"gamma\",null,\"\"]}\n",
+    );
+    let r = call(&node, "POST", "/logs/_bulk?refresh=true", Some(bulk));
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(r.text().contains(r#""errors":false"#), "{}", r.text());
+    let q = |kind: &str, value: &str| {
+        format!(r#"{{"{kind}":{{"line":{}}}}}"#, serde_json::json!(value))
+    };
+    assert_eq!(count(&node, &q("term", "alpha one")), 1);
+    assert_eq!(count(&node, &q("term", "alpha")), 1, "only doc 1");
+    assert_eq!(
+        count(&node, &q("term", "beta two")),
+        1,
+        "a repeat is one value"
+    );
+    assert_eq!(count(&node, &q("wildcard", "*one")), 1);
+    assert_eq!(count(&node, &q("wildcard", "beta*")), 1);
+    assert_eq!(
+        count(&node, &q("wildcard", "*one*beta*")),
+        0,
+        "no match across two values"
+    );
+    assert_eq!(count(&node, &q("prefix", "alpha")), 2);
+    assert_eq!(count(&node, &q("regexp", ".*(gamma|two).*")), 2);
+    assert_eq!(count(&node, &q("term", "")), 0);
+    assert_eq!(count(&node, r#"{"exists":{"field":"line"}}"#), 3);
+    let r = call(
+        &node,
+        "POST",
+        "/logs/_search",
+        Some(
+            r#"{"query":{"ids":{"values":["0","2"]}},"docvalue_fields":["line"],"sort":[{"n":"asc"}]}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(
+        r.text()
+            .contains(r#""fields":{"line":["alpha one","beta two"]}"#),
+        "sorted, without the repeat: {}",
+        r.text()
+    );
+    assert!(
+        r.text().contains(r#""fields":{"line":["","gamma"]}"#),
+        "{}",
+        r.text()
+    );
+    // The values of a document together stay under the largest term.
+    let big = "x".repeat(20_000);
+    let body = serde_json::json!({"n": 9, "line": [big, "y".repeat(20_000)]}).to_string();
+    let r = call(&node, "PUT", "/logs/_doc/9", Some(&body));
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(r.text().contains("immense term"), "{}", r.text());
+    let body = serde_json::json!({"n": 9, "line": [big]}).to_string();
+    assert_eq!(call(&node, "PUT", "/logs/_doc/9", Some(&body)).status, 201);
+}

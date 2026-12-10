@@ -165,3 +165,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0198](0198-an-external-authenticator-is-an-authenticate-plugin-point-and-a-token-domain.md) | An external authenticator is an `authenticate` plugin point served as a token domain | Proposed |
 | [0199](0199-context-aware-segments-flush-per-partition-in-the-plain-writer.md) | Context-aware segments flush per partition in the plain writer | Accepted |
 | [0200](0200-wildcard-field-is-a-trigram-doc-values-format-behind-a-node-setting.md) | The wildcard field is a trigram doc-values format behind a node setting | Accepted |
+| [0203](0203-a-wildcard-field-document-holds-several-values-joined-by-a-byte-text-never-holds.md) | A wildcard field document holds several values, joined by a byte text never holds | Accepted |
