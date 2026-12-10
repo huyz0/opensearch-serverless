@@ -118,6 +118,7 @@ mod boot_templates_ingest;
 mod boot_usage;
 mod boot_warm_join;
 mod boot_wildcard;
+mod boot_wildcard_brute;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_write_concurrency;
 #[cfg(all(feature = "reader", feature = "writer"))]
