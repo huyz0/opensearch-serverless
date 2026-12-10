@@ -34,6 +34,8 @@ pub struct Bulk<'t, T: Target> {
     touched: Vec<(String, String)>,
     now_millis: u64,
     refresh: bool,
+    /// `refresh=wait_for`: refreshed as `true`, but no item says `forced_refresh`.
+    wait_for: bool,
     items: Vec<Item>,
     /// The heap bytes the items hold beyond the list itself.
     items_held: usize,
@@ -63,6 +65,7 @@ impl<'t, T: Target> Bulk<'t, T> {
             touched: Vec::new(),
             now_millis,
             refresh,
+            wait_for: false,
             // ALLOC: one item an operation; a few dozen bytes each, bounded by the body.
             items: Vec::new(),
             items_held: 0,
@@ -81,6 +84,13 @@ impl<'t, T: Target> Bulk<'t, T> {
     #[must_use]
     pub fn with_ingest(mut self, ingest: &'t mut dyn Ingest) -> Self {
         self.ingest = Some(ingest);
+        self
+    }
+
+    /// Marks the refresh as `?refresh=wait_for`: no item says `forced_refresh`.
+    #[must_use]
+    pub fn with_wait_for(mut self, wait_for: bool) -> Self {
+        self.wait_for = wait_for;
         self
     }
 
@@ -269,7 +279,7 @@ impl<'t, T: Target> Bulk<'t, T> {
             }
             for item in &mut self.items {
                 if let ItemResult::Written { forced_refresh, .. } = &mut item.result {
-                    *forced_refresh = true;
+                    *forced_refresh = !self.wait_for;
                 }
             }
         }

@@ -15,7 +15,7 @@ use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, R
 use oss_writer::bulk::{Action, Bulk, Kind, Op, doc_status, write_doc};
 use oss_writer::index::{Expect, MATCH_ANY, VersionType};
 
-use crate::bulk_route::refresh;
+use crate::bulk_route::{refresh, waits};
 use crate::id_lanes::IdLanes;
 use crate::ingest_run::IngestPipelines;
 use crate::writer::{RoleTarget, WriterRole};
@@ -179,6 +179,7 @@ impl DocService {
         resp: &mut Response<'_>,
         kind: Kind,
     ) -> Result<(), RestError> {
+        let wait_for = waits(req.param("refresh").as_deref());
         let refresh = refresh(req.param("refresh").as_deref())?;
         crate::doc_route::write_params::check_ack(req)?;
         let create = match kind {
@@ -213,7 +214,8 @@ impl DocService {
             (Some(set), true) => Some(set.run_in(req.body().budget())),
             _ => None,
         };
-        let mut run = Bulk::new(&mut target, &mut ids, now_millis(), refresh);
+        let mut run =
+            Bulk::new(&mut target, &mut ids, now_millis(), refresh).with_wait_for(wait_for);
         if let Some(pipelines) = pipelines.as_mut() {
             run = run.with_ingest(pipelines);
         }
