@@ -230,7 +230,6 @@ mod read_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod read_forward;
 mod reindex_cancel;
-mod reindex_cancel;
 mod reindex_slices;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod replication_remotes;
