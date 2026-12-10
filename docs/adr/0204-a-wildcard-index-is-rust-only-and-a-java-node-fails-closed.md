@@ -9,7 +9,7 @@ A `wildcard` field written by a Rust node uses the per-field doc-values format `
 ## Decision
 
 - An index with a wildcard field written here is Rust-only. Every node that can hold its shards must be a Rust node: an operator deployment rule, as in ADR 0053 section 5.
-- The failure of a Java reader is loud and does not damage the index. Shown on Lucene 10.6.0, the version in the stock OpenSearch 3.10.0 bundle, over a four-segment index the Rust writer wrote to disk: `DirectoryReader.open` fails with `IllegalArgumentException: An SPI class of type org.apache.lucene.codecs.DocValuesFormat with name 'Substring90' does not exist`, an `IndexWriter` force-merge fails with the same error (`this writer hit an unrecoverable error`), and the directory is byte-identical afterwards (compared with `diff -r` against a copy).
+- The failure of a Java reader is loud and does not damage the index. Shown on Lucene 10.6.0, the version in the stock OpenSearch 3.10.0 bundle, over a five-segment index the Rust writer wrote to disk: `DirectoryReader.open` fails with `IllegalArgumentException: An SPI class of type org.apache.lucene.codecs.DocValuesFormat with name 'Substring90' does not exist`, an `IndexWriter` force-merge fails with the same error (`this writer hit an unrecoverable error`), and the directory is byte-identical afterwards (compared with `diff -r` against a copy).
 - No Java-side refusal is added now: it could not protect a Java node deployed before it, and the check would need a marker that a Java release would have to carry.
 - Turning `serverless.wildcard.enabled` off leaves open indexes served and does not make them readable by Java nodes.
 
