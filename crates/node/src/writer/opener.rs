@@ -345,6 +345,14 @@ impl HeadOpener {
             gc_deletes: super::delete_retention::of(record.settings),
             context_aware: context_aware::of(record.settings),
         };
+        // This node's own log, read for an earlier open, names the epochs it
+        // had then; the node has written into later ones since, and a shard it
+        // lets go of and opens again must replay them too.
+        if let Some(takeover) = &self.takeover
+            && head.writers.contains(&self.node_id)
+        {
+            takeover.predecessors.forget(&self.node_id);
+        }
         let adopting = self
             .takeover
             .as_ref()

@@ -201,6 +201,19 @@ pub(super) fn report<E: std::fmt::Display>(renewed: Result<(), E>) {
     }
 }
 
+/// Tells the writer role how to ask whether this node's lease still stands:
+/// the lease's own expiry against the clock, no request.
+pub(super) fn stand_for_lease(
+    role: &crate::writer::WriterRole,
+    membership: &Arc<oss_cluster::lease::Membership>,
+    clock: &Arc<dyn oss_cluster::lease::LeaseClock>,
+) {
+    let (membership, clock) = (Arc::clone(membership), Arc::clone(clock));
+    role.set_lease_standing(Arc::new(move || {
+        membership.self_valid_at(clock.now_millis())
+    }));
+}
+
 /// Lets go of every shard the node holds once a renewal found its lease
 /// revoked: a peer judged the process dead and may hold the shards by now,
 /// so nothing is served from an engine the new owner has moved past. The
