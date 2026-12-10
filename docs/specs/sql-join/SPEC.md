@@ -20,7 +20,7 @@ Refused with the construct named: `GROUP BY`, `HAVING`, a condition naming field
 - AC-7: each side is one search of 10,000 rows (a block of 9,999 and one to detect overflow); a side past the block is refused; the rows built stop at the rows kept (many to many cannot build more), and an explicit `LIMIT` is clamped to `size_limit` as a plain select's is.
 - AC-8: tables may go without aliases (the table name qualifies), qualifiers match in any case, and a statement cut anywhere is an error.
 - AC-9: a `WHERE` of a join goes to the search of the side it names, with the table name dropped; a join without a right condition keeps its right body.
-- AC-10: one `ORDER BY` key of a selected column orders the joined rows (nulls first ascending), and a sort over more rows than one block is refused.
+- AC-10: one `ORDER BY` key, written with its table name, orders the joined rows (nulls first ascending), a column the select list leaves out is read for the sort and not answered, and a sort over more rows than one block is refused.
 - AC-6: the recorded statements `join`, `left-join` and the `join-where-*`, `left-join-where-*`, `join-order*` ones give stock's rows.
 
 ## Gaps

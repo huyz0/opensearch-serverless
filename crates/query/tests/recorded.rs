@@ -25,10 +25,9 @@ fn read(p: PathBuf) -> Value {
 const LATER: &[&str] = &[
     "subquery",
     "union",
-    // refused by name: two sort keys, an OR across tables, a sort on a column not selected
+    // refused by name: two sort keys, an OR across tables
     "join-order-two",
     "join-where-or",
-    "join-order-unselected",
     // the plugin answers two distinct counts in one statement from its legacy engine
     "agg-distinct-two",
 ];
