@@ -12,7 +12,7 @@ Stock `wildcard` fields accept an array: the values are a sorted set, and a quer
 - Trigrams are generated per value (each with its own boundary symbols), and every matcher path tests each value alone: a document matches when any value does and a pattern never straddles two values.
 - The node joins values when it builds the document (`oss-doc` `lucene/builder.rs`), and `docvalue_fields` splits them back, giving stock's sorted, distinct list.
 - The largest term (32,766 bytes) now bounds the values of a document together, not each one; a longer total is refused with the immense-term error. Stock bounds each value only. This is a recorded deviation.
-- No marker in the entry: a reader older than the change would read a joined value as one value. Only Rust nodes read this format; the Java shell reads it only as `compact_wildcard`, so the Java-node guard (separate change) is what keeps those readers off.
+- No marker in the entry: a reader older than the change would read a joined value as one value. Only Rust nodes read this format; a Java node fails to open it ([ADR 0204](0204-a-wildcard-index-is-rust-only-and-a-java-node-fails-closed.md)).
 
 ## Alternatives rejected
 
