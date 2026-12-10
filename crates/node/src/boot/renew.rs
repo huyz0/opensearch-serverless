@@ -206,10 +206,23 @@ pub(super) fn report<E: std::fmt::Display>(renewed: Result<(), E>) {
 /// so nothing is served from an engine the new owner has moved past. The
 /// log is durable; the next request reopens a shard or is sent where it
 /// lives. Costs no request.
-pub(super) fn fence(membership: &oss_cluster::lease::Membership, role: &crate::writer::WriterRole) {
+pub(super) fn fence(
+    membership: &oss_cluster::lease::Membership,
+    role: &Arc<crate::writer::WriterRole>,
+) {
     if membership.take_revoked() {
-        let held = role.release_all();
-        eprintln!("lease revoked: released {held} shards");
+        // Its own thread: a slot lock held through a slow log append must
+        // not hold up the renewal that keeps this node's lease alive.
+        let role = Arc::clone(role);
+        let spawned = std::thread::Builder::new()
+            .name("lease-fence".into())
+            .spawn(move || {
+                let held = role.release_all();
+                eprintln!("lease revoked or lapsed: released {held} shards");
+            });
+        if let Err(e) = spawned {
+            eprintln!("lease fence thread not started: {e}");
+        }
     }
 }
 

@@ -252,6 +252,12 @@ impl Membership {
         let mut own = lock(&self.own);
         let own = &mut *own;
         let now = self.clock.now_millis();
+        // A lease that ran out before this renewal: a peer may have taken
+        // the shards on its expiry with no revoke written, so the node lets
+        // go of what it held as it does for a revoked lease.
+        if self.self_lapsed_at(now) {
+            self.revoked_seen.store(true, Ordering::Release);
+        }
         let stamp = self.stamp_lifetime_millis();
         let renewed = self.with_handler_role(renewed_until(lease, now.saturating_add(stamp)));
         let key = self.lease_key(&lease.node_id)?;
@@ -305,7 +311,11 @@ impl Membership {
             }
             // The register moved underneath, most often because a refresh
             // pruned it while this node was away: whatever it remembered
-            // about being enrolled is no evidence now.
+            // about being enrolled is no evidence now, and a node that held
+            // a lease and finds it gone was away long enough to be replaced.
+            if own.generation != ABSENT_GENERATION {
+                self.revoked_seen.store(true, Ordering::Release);
+            }
             own.enrolled = false;
             own.force_swap = true;
         }

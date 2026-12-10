@@ -249,7 +249,12 @@ fn a_listed_lease_that_is_gone_is_pruned_and_a_renewal_re_enrols() {
     assert_eq!(fleet.index(), ["n0"]);
     assert!(fleet.lease("n1").is_none(), "the marker deleted too");
     // n1 comes back: its register moved underneath, so it enrols again.
+    assert!(!node.take_revoked());
     node.renew(&lease("n1")).unwrap();
+    assert!(
+        node.take_revoked(),
+        "it was away long enough to be replaced"
+    );
     assert!(node.is_enrolled());
     assert_eq!(fleet.index(), ["n0", "n1"]);
 }
