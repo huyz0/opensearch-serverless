@@ -4,7 +4,7 @@ What a stock OpenSearch client may send that this system refuses or answers diff
 
 ## Index state management
 
-- **`close`, `open`:** refused at policy put. Mapping them to read and write blocks would be refused at open only: a shard already open on a node keeps serving until it is evicted, so the index would stay readable after `close`. Serving them needs held readers to drop on a settings change, which has a request-cost question of its own. Use `read_only` to stop writes.
+- **`close`, `open`:** served as `index.blocks.read` and `index.blocks.write`, not as stock's close: the answer is 403 `cluster_block_exception` instead of `index_closed_exception`, `_cat/indices` still shows the index open, and nothing is freed. A reader stops answering within `serverless.search.read_block_recheck_millis` (30 s by default); a Java shell reader keeps serving a shard it holds open until it opens it again. `POST /{index}/_close` and `_open` are not served.
 - **`shrink`:** refused. It copies an index to fewer shards, which a node does not own here.
 - **`force_merge`, `index_priority`, `allocation`:** accepted and skipped (setting `serverless.ism.actions.accept_noop`), as they only tune cost or placement.
 - **`drop` processor in ingest:** refused until processors accept an `if` condition.

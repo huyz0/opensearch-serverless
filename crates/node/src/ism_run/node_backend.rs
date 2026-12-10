@@ -85,6 +85,10 @@ impl Backend for NodeBackend {
         self.settings.set_write_block(index, on)
     }
 
+    fn set_closed(&self, index: &str, closed: bool) -> Result<(), String> {
+        self.settings.set_read_write_blocks(index, closed)
+    }
+
     fn set_replicas(&self, index: &str, n: u32) -> Result<(), String> {
         self.settings.set_replicas(index, n)
     }

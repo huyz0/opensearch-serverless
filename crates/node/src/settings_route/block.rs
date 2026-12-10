@@ -18,6 +18,19 @@ impl SettingsService {
         self.set_one(index, &format!(r#"{{"index.blocks.write":{on}}}"#))
     }
 
+    /// Sets (`on`) or lifts both `index.blocks.read` and `index.blocks.write` of `index` in one
+    /// settings write, as an ISM `close` or `open` does.
+    ///
+    /// # Errors
+    ///
+    /// As [`SettingsService::set_write_block`].
+    pub fn set_read_write_blocks(&self, index: &str, on: bool) -> Result<(), String> {
+        self.set_one(
+            index,
+            &format!(r#"{{"index.blocks.read":{on},"index.blocks.write":{on}}}"#),
+        )
+    }
+
     /// Sets `index.number_of_replicas` of `index` to `n`, as a request does:
     /// the route refuses any count but 0, and this says so the same way.
     ///

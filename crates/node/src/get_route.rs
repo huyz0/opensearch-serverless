@@ -328,6 +328,14 @@ impl GetService {
     /// 404 for no index or alias; 400 for an alias of several indexes.
     pub(crate) fn resolve(&self, name: &str) -> Result<IndexInfo, RestError> {
         match self.role.resolve_index(name, Purpose::Read) {
+            Ok(Some(index)) if index.read_block => Err(RestError::exception(
+                403,
+                // ALLOC: error path; one message.
+                Exception::new(
+                    "cluster_block_exception",
+                    format!("index [{name}] blocked by: [FORBIDDEN/7/index read (api)];"),
+                ),
+            )),
             Ok(Some(index)) => Ok(index),
             Ok(None) => Err(index_not_found(name)),
             Err(e) => Err(RestError::exception(400, e)),
