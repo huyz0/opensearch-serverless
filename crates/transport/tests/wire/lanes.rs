@@ -223,8 +223,11 @@ fn a_header_lane_takes_its_requests_while_the_actions_own_lane_is_full() {
             client.call(&peer, call, |_| Ok(())).map(|_| ())
         })
     };
-    // The action's own lane: one running, one queued.
-    let plain = [spawn(false), spawn(false)];
+    // The action's own lane: one running, then one queued (sent only once
+    // the first runs, so the queue's one slot is free for it).
+    let first = spawn(false);
+    assert!(eventually(|| started.load(Ordering::SeqCst) == 1));
+    let plain = [first, spawn(false)];
     assert!(eventually(
         || started.load(Ordering::SeqCst) == 1 && server.in_flight() == 2
     ));

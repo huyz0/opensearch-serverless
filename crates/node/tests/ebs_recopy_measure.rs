@@ -2,7 +2,8 @@
 //! take to come back, run by hand (`cargo test --release -p oss-node
 //! --all-features --test ebs_recopy_measure -- --ignored --nocapture`; one
 //! cell by its row from `RECOPY_MEASURE_ONLY`, each cell
-//! `RECOPY_MEASURE_REPEAT` times).
+//! `RECOPY_MEASURE_REPEAT` times; `RECOPY_MEASURE_STREAM_MIB` sets the
+//! stream rate in MiB/s instead of `STREAM_RATE`).
 //!
 //! Six nodes in three zones over the S3 emulator behind its HTTP front end
 //! with the Java shell's latency profile, a GET's body streamed at
@@ -116,7 +117,9 @@ struct Figures {
 
 fn fleet(dir: &Path) -> Cluster {
     let mut cluster = Cluster::new(TTL_MS, 1, false).expect("the emulator");
-    let pace = PACE.to_string();
+    // Stock's byte sizes need a unit: a bare number is refused and the
+    // default pace (128 MiB/s) taken.
+    let pace = format!("{}b", PACE);
     for (key, value) in [
         ("cluster.routing.allocation.disk.threshold_enabled", "false"),
         ("cluster.routing.allocation.awareness.attributes", "zone"),
@@ -135,7 +138,7 @@ fn fleet(dir: &Path) -> Cluster {
     ] {
         cluster.put_setting(key, value);
     }
-    cluster.set_stream_rate(STREAM_RATE);
+    cluster.set_stream_rate(stream_rate());
     for (id, zone) in NODES {
         let copies = dir.join(id);
         cluster.set("OSS_LOCAL_COPY_DIR", &copies.display().to_string());
@@ -205,10 +208,12 @@ fn fill(cluster: &Cluster, index: &str, cell: Cell) {
             n += 1;
         }
         wait_for("a fill bulk acks", 120, || {
-            cluster
-                .call(0, "POST", "/_bulk", Some(&body))
-                .text()
-                .contains("\"errors\":false")
+            answered(|| {
+                cluster
+                    .call(0, "POST", "/_bulk", Some(&body))
+                    .text()
+                    .contains("\"errors\":false")
+            })
         });
     }
     let ok = format!(
@@ -216,11 +221,20 @@ fn fill(cluster: &Cluster, index: &str, cell: Cell) {
         cell.shards, cell.shards
     );
     wait_for("the fill publishes past the gate", 600, || {
-        cluster
-            .call(0, "POST", &format!("/{index}/_refresh"), None)
-            .text()
-            .contains(&ok)
+        answered(|| {
+            cluster
+                .call(0, "POST", &format!("/{index}/_refresh"), None)
+                .text()
+                .contains(&ok)
+        })
     });
+}
+
+/// `check`'s answer, or `false` when its request found no reply within the
+/// client's 30 s read timeout (a fill's refresh through the gate can take
+/// longer at the pace), so the wait asks again.
+fn answered(check: impl FnOnce() -> bool) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).unwrap_or(false)
 }
 
 /// The `serverless_copies` stats of every live node, joined.
@@ -325,9 +339,10 @@ fn measure(i: usize, cell: Cell) -> Figures {
         .filter(|s| du(&dir.path().join(NODES[**s].0).join("pins")) > 0)
         .map(|s| NODES[*s].0.to_owned())
         .collect();
-    for s in &killed {
-        cluster.kill(*s);
-    }
+    // A node's drop can wait out a copy ask's deadline: the kills run
+    // detached, so the repair is timed from the kill, not from the drops'
+    // end.
+    let kills: Vec<_> = killed.iter().map(|s| cluster.kill_detached(*s)).collect();
     // `RECOPY_MEASURE_DUMP` prints the live nodes' repair stats every 5 s.
     let dump = std::env::var_os("RECOPY_MEASURE_DUMP").is_some();
     let mut seen = vec![false; dead.len()];
@@ -359,6 +374,9 @@ fn measure(i: usize, cell: Cell) -> Figures {
         std::thread::sleep(Duration::from_millis(500));
     }
     stop.store(true, Ordering::SeqCst);
+    for kill in kills {
+        kill.join().expect("a kill");
+    }
     let (samples, failed) =
         publisher.map_or_else(|| (Vec::new(), 0), |h| h.join().expect("the publisher"));
     let stats_after = copies_stats(&cluster);
@@ -418,6 +436,15 @@ fn print(cell: Cell, run: usize, f: &Figures) {
     );
 }
 
+/// The emulator's per-GET stream rate: `RECOPY_MEASURE_STREAM_MIB` MiB/s
+/// when set, else `STREAM_RATE`.
+fn stream_rate() -> u64 {
+    std::env::var("RECOPY_MEASURE_STREAM_MIB")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(STREAM_RATE, |mib| mib << 20)
+}
+
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn a_lost_zones_copies_come_back() {
@@ -431,7 +458,7 @@ fn a_lost_zones_copies_come_back() {
     println!(
         "pace {} MiB/s a holder, stream {} MiB/s a GET, lease {} ms, grace {GRACE}; provisional",
         PACE >> 20,
-        STREAM_RATE >> 20,
+        stream_rate() >> 20,
         TTL_MS
     );
     println!(

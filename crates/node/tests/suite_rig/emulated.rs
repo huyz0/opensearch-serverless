@@ -1,5 +1,6 @@
 //! What the rig reads from or sets on its emulated store beyond requests:
-//! a GET's stream rate and the pending repairs register.
+//! a GET's stream rate and the pending repairs register; and a kill that
+//! does not wait for the node's threads.
 
 use super::{Backing, Cluster};
 
@@ -30,5 +31,15 @@ impl Cluster {
             .into_iter()
             .map(|e| e.node_id)
             .collect()
+    }
+
+    /// Kills the node in `slot` as [`Cluster::kill`] does, on a thread of
+    /// its own. The drop stops its HTTP edge and lease renewal first and its
+    /// transport server last; between them it joins loops that can wait out
+    /// a copy ask's deadline (up to a minute), so a caller timing what
+    /// follows the kill does not wait too.
+    pub fn kill_detached(&mut self, slot: usize) -> std::thread::JoinHandle<()> {
+        let node = self.nodes[slot].take().expect("the node is running");
+        std::thread::spawn(move || node.crash())
     }
 }

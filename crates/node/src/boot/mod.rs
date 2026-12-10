@@ -148,7 +148,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let auth = Arc::new(Authenticator::new(
         AuthConfig {
             identity: oss_transport::auth::identity(&config.node_id, &ephemeral),
-            window_millis: config.lease_ttl_millis,
+            window_millis: limits::auth_window_millis(config.lease_ttl_millis),
             replay_capacity: REPLAY_CAPACITY,
         },
         Arc::new(CachedTransportSecrets::new(

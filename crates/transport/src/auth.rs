@@ -76,7 +76,8 @@ pub struct AuthConfig {
     /// signs as and the recipient it verifies for.
     pub identity: String,
     /// How far a timestamp may be from now, and how long a nonce is
-    /// remembered: one lease TTL.
+    /// remembered (a node uses its lease TTL, at least the copy confirm
+    /// deadline cap).
     pub window_millis: i64,
     /// The most nonces remembered; a full cache refuses rather than evicts.
     pub replay_capacity: usize,
