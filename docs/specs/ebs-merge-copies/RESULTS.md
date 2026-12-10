@@ -60,3 +60,24 @@ Scratch, meaning bytes written and then deleted before any sync, was 0 in every 
 M2 (c) stays rejected unless M1 shows copy bytes and requests per MiB ingested falling by a named margin while files per commit do not rise. No cell shows that. Every setting that cuts copy bytes raises the files at rest, and with updates it raises requests too. So no storage-mode default changes. M2 (b), the per-index keys, lets an index trade copy bytes against files and requests for its own write mix.
 
 Found separately: under updates, a publish's PUTs scale with the number of segments its deletes touch, one live-docs blob each. Folding a commit's live-docs files into one blob would cut that in every storage mode. It is recorded in the plan as a follow-up.
+
+## M3 trigger
+
+Provisional, same sandbox: six nodes in three zones over the S3 emulator with the Java shell's latency profile, run as the re-copy rig runs them (a GET streamed at 2 MiB/s, holders paced at 8 MiB/s, a sixteenth of the 128 MiB/s default), publishes gated under `enforce` (writer plus one holder). The merge is scaled by the same sixteenth: about 64 MiB stands for the 1 GiB cap. A one-shard index `big` is filled with 64 MiB under a tier of 64, so nothing merges. An 8-shard index `active` then publishes through the gate every 250 ms: a write to each shard, then a refresh. After a 60 s baseline window, `big`'s `index.merge.policy.segments_per_tier` is lowered to 4, and its next refresh merges about 90 MiB into new segments and publishes that commit through the gate. The cell compares the active refreshes' p99 over the merge commit's span with the baseline window's p99 in the same fleet, three times:
+
+```text
+cargo test --release -p oss-node --all-features --test ebs_merge_pace_measure -- --ignored --nocapture
+```
+
+| run | big segments before / after | merged MiB | merge commit s (refreshes refused) | passes | baseline p50 / p99 ms (n) | during merge p50 / p99 ms (n) | p99 rise | failed |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 12 / 4 | 89.9 | 54.5 (12) | 1 | 1508 / 1846 (31) | 1527 / 1893 (27) | +2.5% | 0 |
+| 1 | 13 / 5 | 90.3 | 55.0 (12) | 1 | 1551 / 1767 (31) | 1567 / 1825 (27) | +3.3% | 0 |
+| 2 | 12 / 4 | 89.9 | 54.7 (12) | 1 | 1534 / 1846 (30) | 1537 / 1858 (28) | +0.7% | 0 |
+median p99 rise +2.5% (a separate pace for merge copies is built past +5%)
+
+An earlier set of three runs of the same cell, before the `passes` column was added, read -0.8%, +5.3% and +2.3% (median +2.3%). Log: `merge_pace_measure_2026-12-10.log` in the project's design folder.
+
+- **The median p99 rise is +2.5%, under the 5% bound,** so M3 (b), a separate pace for merge copies, is not built. Read the p99 column with care: each window holds about 30 samples, so its "p99" is the slowest publish, and one run of six (+5.3% in the earlier set) went past the bound on its own. The p50 moves by 1% or less in every run. This cell shows no rise it can resolve; it does not prove there is none below about 5%.
+- **The merging shard itself waits.** Its merge commit took about 55 s to publish, and 12 of its refreshes were refused in that time because its copies missed their deadline. The holder fetches the merged segment's runs one after another, each a GET streamed at 2 MiB/s, so the floor is about 45 s (90 MiB at 2 MiB/s), not the 11 s the 8 MiB/s pace alone allows; the re-copy measurement found the same one-GET-at-a-time bound and names parallel GETs as its gain R1 (`docs/specs/ebs-recopy-time/RESULTS.md`). Under `enforce`, the shard's writes since the merge stay unpublished for that long; under `observe` they are not held. This is the merging index's own refresh lag, not interference with other shards; it is recorded in the plan as a follow-up (fetch a large ask's runs in parallel, or price its deadline by its bytes at the stream rate).
+- The 90 MiB merge is larger than the 64 MiB that a sixteenth of the 1 GiB cap would give, so it overstates the cap's case. Baseline and merge windows run in the same fleet, one after the other.
