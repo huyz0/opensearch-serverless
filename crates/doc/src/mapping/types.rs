@@ -276,7 +276,7 @@ const KEYWORD: &[Def] = &[
 const WILDCARD: &[Def] = &[
     p("null_value", Kind::NullString, Fixed, D::Null),
     p("ignore_above", Kind::Int, Upd, D::Int(i32::MAX)),
-    only("normalizer", Kind::Str, Fixed, D::Str("default")),
+    p("normalizer", Kind::Str, Fixed, D::Str("default")),
     p("doc_values", Kind::Bool, Fixed, D::Bool(true)),
     p("meta", Kind::Meta, Upd, D::Empty),
 ];

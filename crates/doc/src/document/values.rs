@@ -97,6 +97,12 @@ fn keyword(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
     if value.encode_utf16().count() > ignore_above {
         return Ok(Taken::Nothing);
     }
+    // A `wildcard` field's `lowercase` normalizer.
+    let value = if leaf.get("normalizer").and_then(Value::text) == Some("lowercase") {
+        crate::lowercase::simple(&value)
+    } else {
+        value
+    };
     Ok(Taken::Value(FieldValue::Keyword(value)))
 }
 

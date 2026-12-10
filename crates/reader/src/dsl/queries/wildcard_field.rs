@@ -28,6 +28,19 @@ pub(crate) fn is_wildcard(cx: &QueryContext<'_>, field: &str) -> Result<bool, Fa
     Ok(matches!(field_type(cx, field)?, Some(FieldType::Wildcard)))
 }
 
+/// `value` as the field's normalizer would write it: lower-cased under a `lowercase`
+/// normalizer, else unchanged. A pattern is lower-cased whole, as stock does.
+pub(crate) fn normalised<'v>(
+    cx: &QueryContext<'_>,
+    field: &str,
+    value: &'v str,
+) -> Result<std::borrow::Cow<'v, str>, Failure> {
+    Ok(match cx.field(field)? {
+        Some(f) if f.fetch.lowercase => oss_doc::lowercase::simple(value).into(),
+        _ => value.into(),
+    })
+}
+
 fn constant(inner: Clause) -> Clause {
     // ALLOC: one box a constant-score query.
     Clause::ConstantScore(Box::new(ConstantScoreQuery::new(inner, 1.0)))
