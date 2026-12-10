@@ -121,6 +121,7 @@ fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
         ),
         Step::More(more) => super::more::run(more, doc),
         Step::Shape(shape) => super::shape::run(shape, doc),
+        Step::Csv(csv) => super::csv::run(csv, doc),
         Step::Date(date) => super::date::run(date, doc),
         Step::Grok(grok) => super::grok::run(grok, doc),
         Step::Script(script) => super::script::run_script(script, doc),

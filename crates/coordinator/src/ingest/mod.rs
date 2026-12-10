@@ -49,6 +49,7 @@ pub const PROCESSORS: &[&str] = &[
     "bytes",
     "convert",
     "copy",
+    "csv",
     "date",
     "fail",
     "grok",
@@ -81,6 +82,7 @@ pub struct Pipeline {
 }
 
 mod compile;
+mod csv;
 mod date;
 mod grok;
 mod grok_expand;
@@ -135,6 +137,7 @@ pub(super) enum Step {
     More(more::More),
     Date(date::Date),
     Grok(grok::Grok),
+    Csv(csv::Csv),
     Shape(shape::Shape),
     Ip2Geo {
         field: String,
