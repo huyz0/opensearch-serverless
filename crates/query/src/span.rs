@@ -114,4 +114,38 @@ impl Parser {
         }
         Ok(Some(name))
     }
+
+    /// A `by` list: names, and for a `span(...)` the name after `as`.
+    pub(crate) fn ppl_group_names(&mut self) -> Result<Vec<(String, Option<String>)>, Error> {
+        let mut out = vec![self.ppl_group_name()?];
+        loop {
+            let comma = self.eat_sym(",");
+            if matches!(self.peek(), Some(Kind::Word(w)) if !comma && w.eq_ignore_ascii_case("by"))
+            {
+                break;
+            }
+            if matches!(self.peek(), Some(Kind::Word(_) | Kind::Quoted(_))) {
+                out.push(self.ppl_group_name()?);
+            } else if comma {
+                return self.fail();
+            } else {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    fn ppl_group_name(&mut self) -> Result<(String, Option<String>), Error> {
+        match self.ppl_span()? {
+            Some(s) => {
+                let alias = if self.eat_word("as") {
+                    Some(self.path()?)
+                } else {
+                    None
+                };
+                Ok((s, alias))
+            }
+            None => Ok((self.path()?, None)),
+        }
+    }
 }

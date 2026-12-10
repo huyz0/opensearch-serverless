@@ -15,7 +15,7 @@ use std::{fs, path::PathBuf};
 
 /// Statements this slice refuses, each served by a later slice or by the node.
 // `ppl-reverse-after-head`: the plugin reverses the rows a head kept, which a reversed sort cannot give.
-// `ppl-span-*`: a named span, a time unit and a fractional width are not served; stock's text span is an engine defect and its zero width an ArithmeticException, ours are named 400s.
+// `ppl-span-*`: a time unit and a fractional width are not served; stock's text span is an engine defect and its zero width an ArithmeticException, ours are named 400s.
 // `ppl-regex*`: a Java regular expression is not a Lucene one, so it is not pushed.
 // `ppl-bin-*`: a bin over text or a date, bins=, and a fractional span are refused; a bin served as stock is a numeric field with a whole-number span.
 // `ppl-stats-where-group`: a condition on a group field after stats is not pushed yet.
@@ -23,7 +23,6 @@ const LATER: &[&str] = &[
     "ppl-expand",
     "ppl-patterns",
     "ppl-reverse-after-head",
-    "ppl-span-alias",
     "ppl-span-float",
     "ppl-span-text",
     "ppl-span-zero",
