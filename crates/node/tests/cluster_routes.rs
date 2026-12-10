@@ -3,8 +3,8 @@
 #[path = "cluster_support/mod.rs"]
 mod cluster_support;
 
-#[path = "cluster_routes/defaults.rs"]
-mod defaults;
+#[path = "cluster_routes/listing.rs"]
+mod listing;
 
 #[path = "cluster_routes/describe.rs"]
 mod describe;

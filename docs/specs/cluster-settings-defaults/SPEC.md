@@ -22,4 +22,4 @@ Stock-compat report: `GET /_cluster/settings?include_defaults=true` answered an 
 
 ## Tests
 
-`crates/node/tests/cluster_routes/defaults.rs`.
+`crates/node/tests/cluster_routes/listing.rs`.
