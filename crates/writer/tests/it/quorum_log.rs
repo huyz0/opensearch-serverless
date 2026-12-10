@@ -299,3 +299,24 @@ fn the_confirmed_entry_sent_is_never_one_no_quorum_held() {
     assert_eq!(sealed.last, Some(2));
     assert_eq!(sealed.lac, Some(0), "only entry 0 was on a write quorum");
 }
+
+// docs/specs/ebs-cost-meter AC-6
+#[test]
+fn an_epoch_open_costs_its_register_operations_and_an_append_none() {
+    let r = rig(config());
+    let epoch = r.log.open_epoch().unwrap();
+    let opened = r.counts.total();
+    oss_testkit::budget::check(
+        "ebs.quorum_log.open_epoch.state_ops",
+        opened,
+        "the first epoch of a writer on the in-memory state store",
+    );
+    for n in 0..8 {
+        assert_eq!(r.log.append(epoch, n, 0, &frame(n)), Appended::Landed);
+    }
+    oss_testkit::budget::check(
+        "ebs.quorum_log.append.state_ops",
+        r.counts.total() - opened,
+        "eight appends acknowledged one at a time in an open epoch",
+    );
+}

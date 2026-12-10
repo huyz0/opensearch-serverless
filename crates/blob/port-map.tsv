@@ -55,6 +55,8 @@ src/state/mod.rs	new		the StateStore seam (ADR 0900): register operations and on
 src/state/blob.rs	new		BlobState: a BlobStore's registers behind the StateStore seam, one call to one call
 src/state/mem.rs	new		MemState: registers in a bounded in-memory map, for tests and simulation
 src/state/conformance.rs	new		the StateStore conformance kit, behind the conformance feature
+src/state/metered.rs	new		MeteredState: any StateStore's calls counted by kind for the EBS cost meter; the Java has no state seam
+src/state/metered_tests.rs	new		tests of MeteredState's counts
 src/copy/mod.rs	new		the ShardCopier seam (ADR 0900): make immutable blobs present on local disk; the Java has no local copy
 src/copy/relay.rs	new		RelayCopier: copy blobs from any BlobStore through the caller's buffer into FsStore::create_streamed
 src/copy/local_first.rs	new		LocalFirst: serve GETs of copied blobs from local disk, everything else from the remote store

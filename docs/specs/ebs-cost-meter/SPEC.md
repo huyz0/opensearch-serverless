@@ -26,6 +26,10 @@ Decided 2026-12-10 by two independent design reviews, which agreed on K1, K3 to 
 - **K4, what is shown.** Node stats always carry a `serverless_cost` section (not a stock metric, zeros where nothing ran): state operations by kind and backend, transport bytes by path and action, disk counts by stream with both IOPS estimates labelled as such.
 - **K5, the worked example.** docs/ebs-cost.md: the monthly bill of one example node in the S3-backed mode and in EBS mode, from list prices stated with their date and the measured ratios (cited by RESULTS heading), including EBS capacity for replica journals and copies, throughput past the baseline, and the bytes an AZ loss re-copies; labelled provisional. It reads rates from two samples of node stats over an interval and says so.
 
+## As built
+
+- **CM-i: state operations and units.** `oss_blob::state::MeteredState` wraps any `Arc<dyn StateStore>` and counts each call by `StateOp` (read, swap, create, delete, list) into a shared `StateCounts` labelled with its backend, before the inner call, so failures count; `StateCounts::json` draws them. check-budgets.py refuses an objective whose last segment is not on its `UNITS` list (every suffix in the table today plus `state_ops`, `cross_zone_bytes`, `disk_ops`, `disk_bytes`); the selftest's budget cases now use `a.requests` so each still fails for its own reason. The table is retitled cost budgets with a rule naming the units. The quorum log test rig counts its state operations; rows: a writer's first epoch 2 state operations, appends in an open epoch 0. Nothing installs `MeteredState` in a node yet: CM-v draws node stats.
+
 ## Acceptance criteria
 
 - AC-1: a random sequence of `StateStore` calls through `MeteredState` counts each kind exactly as issued, failures included, and returns the inner store's results unchanged (red with a planted miscount).
