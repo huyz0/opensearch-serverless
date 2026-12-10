@@ -154,6 +154,12 @@ def refusals():
         step = {"name": name, "request": req}
         if took:
             step["normalise"] = NORM
+        if name in ("range", "fuzzy", "sort"):
+            step["normalise"] = [
+                {"pointer": q, "reason": "a generated id"}
+                for q in ("/body/error/caused_by/index_uuid", "/body/error/failed_shards/0/node",
+                          "/body/error/failed_shards/0/reason/index_uuid", "/body/error/root_cause/0/index_uuid",
+                          "/body/error/failed_shards/0/reason/caused_by/index_uuid")]
         return step
     s = "/%s/_search" % INDEX
     out.append(raw("range", "POST", s, {"query": {"range": {L: {"gte": "a", "lte": "z"}}}}))

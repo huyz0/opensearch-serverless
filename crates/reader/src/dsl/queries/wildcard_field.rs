@@ -7,7 +7,7 @@ use lucene_search::{BooleanQuery, Clause, ConstantScoreQuery};
 
 use crate::dsl::bool_query::MAX_CLAUSES;
 use crate::failure::Failure;
-use crate::lucene_query::{QueryContext, field_type};
+use crate::lucene_query::{QueryContext, field_type, match_none};
 use crate::mapping::FieldType;
 
 /// Which term-level query reaches the field.
@@ -48,6 +48,11 @@ pub(crate) fn build(
         // ALLOC: one pattern a query, bounded by the request body.
         value.to_owned()
     };
+    // Stock matches nothing for an empty `term` or `wildcard` pattern (an empty
+    // `regexp` matches the empty value, and an empty `prefix` is `*`).
+    if pattern.is_empty() && matches!(op, Op::Term | Op::Wildcard) {
+        return Ok(match_none());
+    }
     let kind = match op {
         Op::Term => SubstringKind::Exact,
         Op::Prefix | Op::Wildcard => SubstringKind::Wildcard,
@@ -142,6 +147,20 @@ mod tests {
         }
         let q = build("f", Op::Term, "*", false).expect("term");
         assert_eq!(substring(&q).kind, SubstringKind::Exact);
+    }
+
+    #[test]
+    fn an_empty_term_or_wildcard_pattern_matches_nothing_but_an_empty_regexp_and_prefix_do_not() {
+        for op in [Op::Term, Op::Wildcard] {
+            assert_eq!(build("f", op, "", false).expect("builds"), match_none());
+        }
+        for op in [Op::Prefix, Op::Regexp] {
+            assert_ne!(build("f", op, "", false).expect("builds"), match_none());
+        }
+        assert_ne!(
+            build("f", Op::Term, "x", false).expect("builds"),
+            match_none()
+        );
     }
 
     #[test]

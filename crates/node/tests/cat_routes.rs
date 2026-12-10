@@ -154,7 +154,7 @@ fn requests_are_what_the_spec_says() {
             &r,
             "PUT",
             "/_cluster/settings",
-            Some(r#"{"transient":{"a":"b"}}"#),
+            Some(r#"{"persistent":{"a":[1]}}"#),
         )
     });
     assert!(refused.is_empty(), "{refused:?}");

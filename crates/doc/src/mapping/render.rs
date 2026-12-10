@@ -68,6 +68,8 @@ impl Leaf {
             // `index` sets.
             (FieldType::GeoPoint | FieldType::GeoShape, "index") => false,
             (FieldType::Join, _) => true,
+            // `WildcardFieldMapper`'s `doc_values` is `alwaysSerialize`.
+            (FieldType::Wildcard, "doc_values") => true,
             _ => self.configured(i),
         };
         if !write {
