@@ -3,6 +3,9 @@
 #[path = "cluster_support/mod.rs"]
 mod cluster_support;
 
+#[path = "cluster_routes/defaults.rs"]
+mod defaults;
+
 #[path = "cluster_routes/describe.rs"]
 mod describe;
 
@@ -32,14 +35,6 @@ fn a_settings_read_nests_or_flattens_the_registers_persistent_settings() {
     assert_eq!(
         get(&r, "/_cluster/settings").text(),
         r#"{"persistent":{"serverless":{"bucket":"auto","tail_overlay":"true"}},"transient":{}}"#
-    );
-    assert_eq!(
-        get(
-            &r,
-            "/_cluster/settings?flat_settings=true&include_defaults=true"
-        )
-        .text(),
-        r#"{"persistent":{"serverless.bucket":"auto","serverless.tail_overlay":"true"},"transient":{},"defaults":{}}"#
     );
 }
 

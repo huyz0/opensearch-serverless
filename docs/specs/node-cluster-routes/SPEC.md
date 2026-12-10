@@ -13,11 +13,11 @@ R7.5: the routes of the shell's `ClusterHealthHandler`, `ClusterSettingsHandler`
 - `cat_route`: `CatService` and `routes`: `GET /_cat/indices[/{index}]` and `GET /_list/indices[/{index}]`.
 - `assemble` registers the settings and the cat routes on every node, and `Assembled::with_health` registers the health routes once the caller has a `HealthSource` (a node that has enrolled has a `Membership`; the assembly does not make one).
 
-Not here: applying a settings write to this node's live settings (the refresh timer, with the node runtime), the plugins' settings check (the closure is `Ok`), `include_defaults` content, and `docs.count` and `store.size` columns.
+Not here: applying a settings write to this node's live settings (the refresh timer, with the node runtime), the plugins' settings check (the closure is `Ok`), and `docs.count` and `store.size` columns.
 
 ## Acceptance criteria
 
-- AC-1: `GET /_cluster/settings` answers the register's persistent settings nested by their dotted names (flat with `flat_settings=true`), an empty `transient` and, with `include_defaults`, an empty `defaults`; a register never written reads as empty settings.
+- AC-1: `GET /_cluster/settings` answers the register's persistent settings nested by their dotted names (flat with `flat_settings=true`), an empty `transient` and, with `include_defaults`, the `defaults` of [cluster-settings-defaults](../cluster-settings-defaults/SPEC.md); a register never written reads as empty settings.
 - AC-2: `PUT /_cluster/settings` writes the persistent settings and answers `acknowledged`, the settings now in the register and an empty `transient`; a null removes a key; a second update merges with the first.
 - AC-3: a refused update (no body, no `persistent`, a transient setting, a list, a bad value of a checked key, a checkpoint age the commit period forbids) answers the coordinator's status, type and words and writes nothing.
 - AC-4: `GET /_cluster/health` answers `status`, `status_scope: control_plane`, `number_of_nodes`, `number_of_data_nodes`, `timed_out`, `complete: false`, the counters true without reading an index (`relocating_shards`, `initializing_shards`, `unassigned_shards` and `delayed_unassigned_shards` 0, `active_shards_percent_as_number` 100.0) and no active shard counts; `/_cluster/health/{index}` answers the index's counts, `dormant_shards`, `unassigned_shards` for unservable ones, `complete: true`, and under `indices` each index's shard counts (and each shard's state with `level=shards`).
