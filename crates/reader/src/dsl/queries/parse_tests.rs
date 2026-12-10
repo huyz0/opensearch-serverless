@@ -235,6 +235,10 @@ fn regexp_reads_its_flags_and_its_determinization_limit() {
         flags(r#"{"regexp":{"tag":{"value":"a","flags_value":65535}}}"#),
         ALL
     );
+    assert_eq!(
+        flags(r#"{"regexp":{"tag":{"value":"a","flags_value":255}}}"#),
+        ALL
+    );
     // Any non-negative limit is read; a pattern's cost is bounded here without it.
     assert_eq!(
         flags(r#"{"regexp":{"tag":{"value":"a","max_determinized_states":0}}}"#),

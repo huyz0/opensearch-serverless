@@ -41,7 +41,7 @@ pub(super) fn named(named: Option<&str>) -> Result<u32, DslError> {
 /// other bit are refused.
 pub(super) fn value(value: i32) -> Result<u32, DslError> {
     use lucene_codecs::regexp::{ALL, ANYSTRING, AUTOMATON, EMPTY, INTERSECTION, INTERVAL};
-    if value == 0xffff {
+    if value == 0xffff || value == 0xff {
         return Ok(ALL);
     }
     let served = INTERSECTION | EMPTY | ANYSTRING | AUTOMATON | INTERVAL;
