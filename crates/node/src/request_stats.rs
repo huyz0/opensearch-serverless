@@ -275,6 +275,26 @@ mod tests {
     }
 
     #[test]
+    fn a_search_gets_a_scope_that_ends_with_its_guard_and_others_get_none() {
+        let stats = RequestStats::default();
+        assert!(oss_blob::cost::capture().is_none());
+        assert!(stats.begin(Method::Get, "/_cluster/health").is_none());
+        let held = stats.begin(Method::Post, "/{index}/_search");
+        assert!(held.is_some());
+        assert!(oss_blob::cost::capture().is_some());
+        // A request that already has a scope keeps it.
+        assert!(stats.begin(Method::Post, "/{index}/_search").is_none());
+        stats.observed(
+            Method::Post,
+            "/{index}/_search",
+            200,
+            Duration::from_millis(1),
+        );
+        drop(held);
+        assert!(oss_blob::cost::capture().is_none());
+    }
+
+    #[test]
     fn only_a_5xx_status_is_a_failure() {
         let stats = RequestStats::default();
         for status in [200, 404, 429, 499, 500, 503] {

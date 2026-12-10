@@ -20,8 +20,9 @@ pub enum Part {
     /// Inside a store call: the wait for the object store, or for the local
     /// disk store.
     Store,
-    /// Inside one shard's query, from its open to its answer, rendering
-    /// excluded.
+    /// Inside one shard's query, rendering excluded. Behind a fan-out over
+    /// shards it includes the shard's open; for an index of one shard the
+    /// open comes before it.
     Shard,
     /// Opening a shard that was not held: its commit, its files, its
     /// prefetch.
