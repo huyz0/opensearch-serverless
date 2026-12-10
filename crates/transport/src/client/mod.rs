@@ -32,6 +32,7 @@ use crate::node::DiscoveryNode;
 use crate::stream::{Input, Output, TaskId};
 use crate::version::WireVersion;
 
+mod close;
 mod socket;
 
 use socket::{classify, connect_error, dropped, io_error, remaining, route, send_and_wait};
@@ -197,25 +198,6 @@ impl Client {
             peers: Mutex::new(HashMap::new()),
             sockets: Arc::new(AtomicUsize::new(0)),
             next_id: AtomicI64::new(1),
-        }
-    }
-
-    /// Closes every socket to the process `ephemeral_id` at `address`, so
-    /// the calls waiting on it fail at once (an I/O error) instead of at
-    /// their deadline: its owner was judged dead. A socket to another
-    /// process at that address is left alone. What the failed calls did on
-    /// the peer is unknown, as for any reset, so callers do not send them
-    /// again.
-    pub fn close_peer(&self, address: SocketAddr, ephemeral_id: &str) {
-        let peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(slot) = peers.get(&address) {
-            for connection in slot
-                .connections
-                .iter()
-                .filter(|c| c.ephemeral_id == ephemeral_id)
-            {
-                connection.close();
-            }
         }
     }
 
