@@ -3,7 +3,9 @@
 // ARITH: test counts are small constants.
 #![allow(clippy::arithmetic_side_effects)]
 
-use oss_coordinator::cluster::settings::{Shown, ack_body, parse_update, settings_body};
+use oss_coordinator::cluster::settings::{
+    Shown, ack_body, parse_update, parse_update_noted, settings_body,
+};
 
 fn no_plugins(_: &[(String, Option<String>)]) -> Result<(), String> {
     Ok(())
@@ -82,16 +84,41 @@ fn nothing_to_update_is_a_validation_failure() {
     }
 }
 
+// docs/specs/cluster-settings-registry AC-5
 #[test]
-fn a_transient_setting_is_refused_first() {
-    // The list and the bad bucket would each be refused; the transient comes first.
-    let body = r#"{"persistent":{"serverless.bucket":"x","l":[1]},"transient":{"a":1}}"#;
+fn a_transient_setting_is_stored_as_persistent_and_the_answer_warns() {
+    let body = br#"{"persistent":{"a":"1"},"transient":{"b":{"c":"2"}}}"#;
+    let (settings, warnings) =
+        parse_update_noted(Some(&body[..]), 0, &no_plugins).expect("accepted");
+    let keys: Vec<&str> = settings.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, ["a", "b.c"]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("stored as persistent"), "{warnings:?}");
+    // Transient settings alone are an update; none at all is still refused.
+    let alone = br#"{"transient":{"b":"2"}}"#;
+    assert!(parse_update(Some(&alone[..]), 0, &no_plugins).is_ok());
+    // A bad value or a list in transient is refused as it is in persistent.
+    assert_eq!(refused(r#"{"transient":{"l":[1]}}"#).0, 501);
     assert_eq!(
-        refused(body),
+        refused(r#"{"transient":{"serverless.bucket":"x"}}"#).1,
+        "status_exception"
+    );
+    // Persistent that is not an object is still refused beside a transient one.
+    assert_eq!(
+        refused(r#"{"persistent":3,"transient":{"a":1}}"#).1,
+        "illegal_argument_exception"
+    );
+}
+
+// docs/specs/cluster-settings-registry AC-5
+#[test]
+fn a_key_in_both_sections_is_refused() {
+    assert_eq!(
+        refused(r#"{"persistent":{"a":{"b":"1"}},"transient":{"a.b":"2"}}"#),
         (
-            501,
-            "status_exception",
-            "transient settings are not supported; use persistent".to_owned()
+            400,
+            "illegal_argument_exception",
+            "[a.b] is set in both persistent and transient: name it once".to_owned()
         )
     );
 }
