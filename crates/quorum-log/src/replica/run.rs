@@ -27,7 +27,9 @@ pub struct Run<'a> {
     pub first: u64,
     /// The writer's last add confirmed, below `first` (ignored on recover).
     pub lac: Option<u64>,
-    /// The writer's trim point (ignored on recover).
+    /// The writer's trim point. On a recover, the source replica's trim:
+    /// every entry below it is published, and a run starting at it may
+    /// begin above this replica's last entry (at most `first`).
     pub trim: u64,
     /// The frames, in ordinal order.
     pub frames: &'a [&'a [u8]],
@@ -72,6 +74,9 @@ impl QuorumReplica {
         {
             return self.refused_after_sync(Refusal::Invalid);
         }
+        if recover && run.trim > run.first {
+            return self.refused_after_sync(Refusal::Invalid);
+        }
         if run.incarnation != self.incarnation {
             return self.refused_after_sync(Refusal::WrongIncarnation);
         }
@@ -85,7 +90,7 @@ impl QuorumReplica {
                 start: run.start,
                 ordinal: run.first.saturating_add(i as u64),
                 lac: if recover { None } else { run.lac },
-                trim: if recover { 0 } else { run.trim },
+                trim: run.trim,
                 len: frame.len(),
                 recover,
             };

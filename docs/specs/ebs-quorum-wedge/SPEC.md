@@ -40,3 +40,11 @@ Entry 3 was never acked: an ack needs the own copy and one peer, and neither pee
 - AC-4: The gap trace replayed in a writer integration test: with `r1` wiped after the close the takeover finishes, reading entry 3 from `r3`; with `r1` wiped before the read the close fails and a fresh seal with `r2` closes at 2, and the takeover finishes.
 - AC-5: Two closers, one jumping and one filling entry by entry, end at one `L` with identical bytes on every replica; a replay of `[trim, L]` succeeds with exactly one holder reachable; `L` reading `Trimmed` is taken as published.
 - AC-6: The model encodes the jump (no skip; a read or recover from a wiped replica fails that step): `check.sh gap` finishes with no violation, `gap-safe` and every planted fault unchanged, new faults `skip_target` (caught by `Replayable`) and `jump_trim_L` (caught by `TrimPublished`); `successors` and `restart` run as bounded runs to today's depth with no violation.
+
+## As built
+
+- The jump goes to the trim of an answered holder of `L` whose run starts at its trim (`start <= trim`); a holder whose run starts above its trim (a seeded replacement) proves nothing about the entries between and gives no jump: the close fails. A replica filled empty now carries the holder's trim, so it qualifies; none filled by the older empty-target path are deployed (`ebs` answers 501).
+- A replica raising its trim frees the slots below it before placing the entry, so a jump over a long gap costs no slot per skipped entry.
+- `Closed.jumped` counts replicas holding part of the epoch that jumped; a replica holding nothing of it also starts at the trim and is not counted.
+- AC-6 is pending on the model branch.
+

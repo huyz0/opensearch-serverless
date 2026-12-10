@@ -9,6 +9,7 @@ use crate::replica::{Append, QuorumReplica, Recover};
 mod crash;
 mod forget;
 mod group;
+mod jump;
 mod open;
 mod requests;
 mod run;

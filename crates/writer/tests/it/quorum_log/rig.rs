@@ -58,6 +58,9 @@ pub(super) struct Link {
     pub(super) edit_seal: Mutex<Option<SealEdit>>,
     /// Changes a read answer on its way back, as a faulty peer would.
     pub(super) edit_read: Mutex<Option<ReadEdit>>,
+    /// Called before each recovered run reaches its replica, with no lock
+    /// held: the hook may close the epoch itself.
+    pub(super) on_recover: Mutex<Option<RecoverHook>>,
     /// Read calls made to each node.
     pub(super) reads_to: Mutex<HashMap<String, u64>>,
     /// The first ordinal each read call asked for, in order.
@@ -68,6 +71,8 @@ pub(super) struct Link {
     /// would send it and its bytes counted.
     pub(super) wire: Mutex<Option<Arc<Wire>>>,
 }
+pub(super) type RecoverHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 pub(super) type ReadEdit = Box<dyn Fn(&str, &mut ReadAnswer) + Send + Sync>;
 
 /// A call before a node's seal.
@@ -184,6 +189,10 @@ impl LogPeer for Link {
 
     fn recover_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
         self.calls[2].fetch_add(1, Ordering::Relaxed);
+        let hook = self.on_recover.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(node);
+        }
         self.reach(node)?;
         if self.failing_recovers.lock().unwrap().contains(node) {
             return Err(PeerError::Failed("recover lost".into()));

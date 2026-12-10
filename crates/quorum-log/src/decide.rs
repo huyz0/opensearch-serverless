@@ -214,6 +214,13 @@ pub(crate) fn put(state: &State, r: &PutReq<'_>) -> Result<PutPlan, Refusal> {
             return Err(Refusal::Full);
         }
         Put::Hold
+    } else if r.recover && r.trim == r.ordinal && r.ordinal > e.meta.trim {
+        // A recover run that starts at the source's trim: everything below
+        // it is published, so the gap is trimmed rather than missing.
+        if state.entries >= entry_bound(state) {
+            return Err(Refusal::Full);
+        }
+        Put::Hold
     } else {
         return Err(Refusal::Gap {
             last: Some(e.meta.last),

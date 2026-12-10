@@ -7,6 +7,7 @@
 mod adopt;
 mod choice;
 mod close;
+mod close_jump;
 mod committer;
 mod faults;
 mod forget;
@@ -19,6 +20,7 @@ mod reap;
 mod rig;
 mod roll;
 mod roll_take;
+mod wedge;
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};

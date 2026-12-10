@@ -197,7 +197,20 @@ impl State {
         let e = self.epoch_mut(name, epoch, fresh);
         e.meta.last = e.meta.last.max(ordinal);
         e.meta.lac = e.meta.lac.max(lac);
+        let raised = trim > e.meta.trim;
         e.meta.trim = e.meta.trim.max(trim);
+        if raised {
+            // Free what the raised trim drops before placing the entry: a
+            // jump over a long gap must not lay a slot for each entry in it.
+            self.drop_below(name, epoch);
+        }
+        let Some(e) = self
+            .writers
+            .get_mut(name)
+            .and_then(|w| w.epochs.get_mut(&epoch))
+        else {
+            return;
+        };
         let mut freed = None;
         let mut added = false;
         if ordinal >= e.meta.base() {

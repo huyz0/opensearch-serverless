@@ -25,7 +25,8 @@ pub struct RunRequest<'a> {
     pub first: u64,
     /// The writer's last add confirmed (ignored on recover).
     pub lac: Option<u64>,
-    /// The writer's trim point (ignored on recover).
+    /// The writer's trim point; on a recover, the source replica's trim,
+    /// at most `first`.
     pub trim: u64,
     /// The frames, borrowed from the message.
     pub frames: Vec<&'a [u8]>,

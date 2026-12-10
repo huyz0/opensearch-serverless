@@ -1,9 +1,12 @@
-//! Recovery inside a sealed epoch (docs/specs/ebs-quorum-takeover T1
-//! step 3, D1, D2): `L` is the highest `last` a seal quorum answered, and
-//! each answered replica behind it is filled from its own next entry with
-//! the bytes another answered replica holds. A replica accepts a
-//! recovered entry only where it holds nothing or the same bytes, so two
-//! successors recovering at once write the same thing.
+//! Recovery inside a sealed epoch: `L` is the highest `last` a seal
+//! quorum answered, and each answered replica behind it is filled up to
+//! `L` with the bytes another answered replica holds. Where no answered
+//! replica holds a replica's next entry, it is below every holder's trim,
+//! so published: the replica is sent a run starting at the trim of a
+//! holder of `L`, carrying that trim, and jumps over the gap. A replica
+//! accepts a recovered entry only where it holds nothing or the same
+//! bytes, so two successors recovering at once write the same thing, and
+//! a landed close has every answered replica holding `L`.
 
 use oss_quorum_log::{MAX_RUN_BYTES, MAX_RUN_ENTRIES, ReadEnd, ReadRange, Run};
 
@@ -20,7 +23,6 @@ pub(super) fn recover(
     let Some(last) = answers.iter().filter_map(|a| a.sealed.last).max() else {
         return Ok(Closed::default());
     };
-    let lac = answers.iter().filter_map(|a| a.sealed.lac).max();
     let mut closed = Closed {
         last: Some(last),
         ..Closed::default()
@@ -35,36 +37,29 @@ pub(super) fn recover(
             continue;
         }
         // A replica holding the epoch goes on from its own last entry; one
-        // holding nothing of it starts where the holders' runs start.
-        // A replica's trim is at most its last entry plus one, so going on
-        // from `last + 1` is never below what it keeps.
-        let (mut next, start) = match (target.sealed.start, target.sealed.last) {
-            (Some(start), Some(held)) => (held.saturating_add(1), start),
+        // holding nothing of it starts where the holder of `L` keeps its
+        // run, carrying that base as its trim.
+        let (mut next, start, mut trim) = match (target.sealed.start, target.sealed.last) {
+            (Some(start), Some(held)) => (held.saturating_add(1), start, 0),
             _ => {
-                // The holder of `L` keeps every entry from its trim (at
-                // most the confirmed entry plus one) to `L`; below that,
-                // entries are published.
-                let Some(base) = source(answers, t, last)
-                    .and_then(|(i, _)| answers.get(i))
-                    .and_then(Answer::run)
-                    .map(|(base, _)| base)
-                else {
-                    closed.skipped = closed.skipped.saturating_add(1);
-                    continue;
-                };
-                (base, base)
+                let base = jump_base(answers, t, last)?;
+                (base, base, base)
             }
         };
         while next <= last {
             let Some((i, held)) = source(answers, t, next) else {
-                if lac.is_some_and(|c| next <= c) {
-                    // Confirmed, so on a write quorum, and below what
-                    // every answered holder keeps: published or on a
-                    // replica that did not answer. Left for repair.
-                    closed.skipped = closed.skipped.saturating_add(1);
-                    break;
+                // No answered holder keeps `next`: below every holder's
+                // trim, so published. Jump to where the holder of `L`
+                // keeps its run; the replica takes it only on its sealed
+                // epoch and only starting at the trim carried.
+                let base = jump_base(answers, t, last)?;
+                if base <= next {
+                    return Err(fail(format_args!("no answered replica holds entry {next}")));
                 }
-                return Err(fail(format_args!("no answered replica holds entry {next}")));
+                next = base;
+                trim = base;
+                closed.jumped = closed.jumped.saturating_add(1);
+                continue;
             };
             let from = answers
                 .get(i)
@@ -136,7 +131,7 @@ pub(super) fn recover(
                             start,
                             first,
                             lac: None,
-                            trim: 0,
+                            trim,
                             frames: &frames,
                         },
                     )
@@ -165,10 +160,6 @@ pub(super) fn recover(
             }
         }
     }
-    if lac < Some(last) {
-        let holders = ends.iter().filter(|end| **end >= Some(last)).count();
-        closed.one_copy = holders < 2;
-    }
     Ok(closed)
 }
 
@@ -183,6 +174,28 @@ fn source(answers: &[Answer], t: usize, at: u64) -> Option<(usize, u64)> {
         .filter(|(_, base, last)| *base <= at && at <= *last)
         .max_by_key(|(_, _, last)| *last)
         .map(|(i, _, last)| (i, last))
+}
+
+/// The trim of an answered holder of `L` other than `t`: every entry
+/// below it is published, and the holder keeps every entry from it to
+/// `L`. A holder whose run starts above its trim does not prove the
+/// entries between published, so it gives no jump.
+fn jump_base(answers: &[Answer], t: usize, last: u64) -> Result<u64, CloseError> {
+    answers
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != t)
+        .filter_map(|(_, a)| {
+            a.run()
+                .filter(|(base, held)| *held >= last && *base == a.sealed.trim)
+        })
+        .map(|(base, _)| base)
+        .min()
+        .ok_or_else(|| {
+            fail(format_args!(
+                "no answered holder of {last} keeps its run from its trim"
+            ))
+        })
 }
 
 fn fail(why: std::fmt::Arguments<'_>) -> CloseError {
