@@ -178,7 +178,8 @@ impl Breakdown {
             "oss_request_phase_seconds",
             "histogram",
             "Wall time of a request that fanned out over shards, by phase: coordinate (before \
-             the fan-out), shard_wait (the fan-out) and reduce (the merge, fetch and render).",
+             the fan-out), shard_wait (the fan-out) and reduce (the merge, fetch and render). A request that did not fan out is in \
+             oss_request_source_total but in no phase.",
         )?;
         for (kind, source, slot, k) in cells() {
             let cell = &self.cells[k][slot];
@@ -211,8 +212,9 @@ impl Breakdown {
             "oss_request_part_seconds_total",
             "counter",
             "Thread time requests spent in a part, over every thread that worked for them: store \
-             (inside store calls), shard (inside a shard's query, which includes open and store), \
-             open (opening a shard) and recheck (reading a descriptor again).",
+             (inside store calls), shard (inside a shard's query, which includes open and store behind a \
+             fan-out), open (opening a shard, including waiting on another request's open) and recheck \
+             (reading a descriptor again). Parts overlap, so they must not be summed.",
         )?;
         for (kind, source, slot, k) in cells() {
             let cell = &self.cells[k][slot];
@@ -230,7 +232,8 @@ impl Breakdown {
             "oss_request_coordinate_store_seconds_total",
             "counter",
             "The part of the coordination (the time before the fan-out) spent in store calls: \
-             descriptor reads, opens, recheck.",
+             descriptor reads, opens, recheck. Thread time summed over parallel reads, so it can exceed the \
+             coordinate wall time.",
         )?;
         for (kind, source, slot, k) in cells() {
             let us = self.cells[k][slot]
