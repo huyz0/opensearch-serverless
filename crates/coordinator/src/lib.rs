@@ -31,4 +31,3 @@ pub mod snapshot_take_admin;
 pub mod system_indices;
 pub mod template_admin;
 pub mod templates;
-pub mod zone_meter;

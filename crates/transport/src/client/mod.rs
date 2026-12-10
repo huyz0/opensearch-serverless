@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -32,9 +32,14 @@ use crate::node::DiscoveryNode;
 use crate::stream::{Input, Output, TaskId};
 use crate::version::WireVersion;
 
+mod peer;
 mod socket;
+mod tap;
 
+pub use peer::{Call, PeerId};
 use socket::{classify, connect_error, dropped, io_error, remaining, route, send_and_wait};
+pub use tap::ExchangeTap;
+use tap::wire_bytes;
 
 /// Why a call failed.
 #[derive(Debug)]
@@ -83,15 +88,6 @@ impl Default for ClientConfig {
             connect_timeout: Duration::from_secs(1),
         }
     }
-}
-
-/// A peer as a lease names it: where it listens and which process it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PeerId {
-    /// The transport address.
-    pub address: SocketAddr,
-    /// The process's ephemeral id; a node answering under another is refused.
-    pub ephemeral_id: Option<String>,
 }
 
 /// An answered call.
@@ -153,6 +149,7 @@ pub struct Client {
     peers: Mutex<HashMap<SocketAddr, PeerSlot>>,
     sockets: Arc<AtomicUsize>,
     next_id: AtomicI64,
+    tap: OnceLock<Arc<dyn ExchangeTap>>,
 }
 
 impl Drop for Client {
@@ -173,19 +170,6 @@ impl std::fmt::Debug for Client {
     }
 }
 
-/// What a call sends.
-#[derive(Debug, Clone, Copy)]
-pub struct Call<'a> {
-    /// The action.
-    pub action: &'a str,
-    /// Request headers (the MAC goes here).
-    pub headers: &'a [(String, String)],
-    /// Whether to compress the request (towards a peer in another zone).
-    pub compress: bool,
-    /// When to give up.
-    pub deadline: Instant,
-}
-
 impl Client {
     /// A client whose frames are charged to `budget`'s transport pool.
     pub fn new(config: ClientConfig, budget: MemoryBudget) -> Self {
@@ -197,7 +181,14 @@ impl Client {
             peers: Mutex::new(HashMap::new()),
             sockets: Arc::new(AtomicUsize::new(0)),
             next_id: AtomicI64::new(1),
+            tap: OnceLock::new(),
         }
+    }
+
+    /// Tells `tap` of every call's frames from now on; `false` when a tap
+    /// was set already, which stays.
+    pub fn set_tap(&self, tap: Arc<dyn ExchangeTap>) -> bool {
+        self.tap.set(tap).is_ok()
     }
 
     /// Sockets open now.
@@ -255,7 +246,17 @@ impl Client {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(request_id, waiter);
         connection.in_flight.fetch_add(1, Ordering::AcqRel);
-        let result = send_and_wait(&connection, &buf, &answer, call.deadline);
+        let tap = self.tap.get();
+        let zone = peer.zone.as_deref();
+        let result = send_and_wait(&connection, &buf, &answer, call.deadline, || {
+            if let Some(tap) = tap {
+                tap.sent(
+                    zone,
+                    call.action,
+                    u64::try_from(buf.len()).unwrap_or(u64::MAX),
+                );
+            }
+        });
         connection.in_flight.fetch_sub(1, Ordering::AcqRel);
         connection
             .waiters
@@ -263,6 +264,9 @@ impl Client {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&request_id);
         let frame = result?;
+        if let Some(tap) = tap {
+            tap.received(zone, call.action, wire_bytes(&frame.header));
+        }
         if frame.header.status.is_error() {
             let failure = RemoteException::read(&mut Input::new(&frame.message))
                 .ok()

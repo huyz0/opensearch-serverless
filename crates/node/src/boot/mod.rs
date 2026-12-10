@@ -47,7 +47,6 @@ use oss_mem::MemoryBudget;
 use oss_meta::{ChangeStripes, DeleteMode, DescriptorStore};
 use oss_transport::actions::{read::GET_ACTION, write::BULK_ACTION};
 use oss_transport::auth::{AuthConfig, Authenticator};
-use oss_transport::client::{Client, ClientConfig};
 use oss_transport::server::Server as TransportServer;
 use oss_writer::log::{LeaseKeeper, NodeLogCommitter, NodeLogStore};
 
@@ -163,7 +162,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late = transport::Late::default();
     let late_get = transport::Late::default();
     let late_slots = (late.slot(), late_get.slot());
-    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let (client, _cost) = crate::cost_tap::client(config.zone.as_deref(), budget.clone());
     let mut registry = Registry::new(Arc::clone(&auth));
     let push_slots = push_wiring::register(&mut registry)?;
     registry.add(BULK_ACTION, late).map_err(cluster)?;

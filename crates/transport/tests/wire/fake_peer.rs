@@ -33,6 +33,7 @@ fn fake(script: impl FnOnce(TcpStream) + Send + 'static) -> PeerId {
     PeerId {
         address,
         ephemeral_id: None,
+        zone: None,
     }
 }
 

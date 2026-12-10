@@ -133,6 +133,7 @@ fn owner_write_time_with_and_without_forwarded_searches_at_the_pool_limit() {
     let peer = PeerId {
         address: node.transport_addr(),
         ephemeral_id: Some(node.ephemeral_id().to_owned()),
+        zone: None,
     };
     let recipient = node.transport_identity();
 

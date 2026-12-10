@@ -17,6 +17,7 @@ pub(super) fn send_and_wait(
     frame: &[u8],
     answer: &Receiver<Result<HeldFrame, CallError>>,
     deadline: Instant,
+    written: impl FnOnce(),
 ) -> Result<HeldFrame, CallError> {
     {
         let mut writer = connection
@@ -31,6 +32,7 @@ pub(super) fn send_and_wait(
             return Err(io_error(e));
         }
     }
+    written();
     match answer.recv_timeout(remaining(deadline)?) {
         Ok(result) => result,
         Err(RecvTimeoutError::Timeout) => Err(CallError::Timeout),

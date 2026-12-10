@@ -115,6 +115,7 @@ fn call(node: &Node, root: &Path, request: &Request) -> Option<Reply> {
     let peer = PeerId {
         address: node.transport_addr(),
         ephemeral_id: Some(node.ephemeral_id().to_owned()),
+        zone: None,
     };
     let call = Call {
         action: CALL_ACTION,

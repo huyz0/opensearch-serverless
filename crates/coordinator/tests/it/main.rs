@@ -52,4 +52,3 @@ mod top_hits_reduce;
 mod top_hits_render;
 mod update;
 mod write;
-mod zone_meter;

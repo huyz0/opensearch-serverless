@@ -27,6 +27,7 @@ mod reader;
 mod stream;
 mod support;
 mod tail;
+mod tap;
 mod tasks;
 mod threshold;
 mod warm;

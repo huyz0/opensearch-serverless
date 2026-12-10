@@ -52,6 +52,8 @@ impl<L: Leases> LiveWriters for LeaseWriters<L> {
             address: lease.address.parse::<SocketAddr>().ok()?,
             // ALLOC: one id a lookup.
             ephemeral_id: lease.ephemeral_id.clone(),
+            // ALLOC: the zone's name, one a lookup.
+            zone: lease.zone().map(std::sync::Arc::from),
         })
     }
 }
