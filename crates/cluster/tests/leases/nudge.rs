@@ -35,7 +35,10 @@ fn a_renewal_that_finds_the_lease_revoked_asks_for_the_next_one_at_once() {
         node.take_renewal_request(),
         "the revoked node renews again at the next tick"
     );
+    assert!(node.take_revoked(), "and lets go of its shards, once");
+    assert!(!node.take_revoked(), "taken once");
     node.renew(&mine).unwrap();
+    assert!(!node.take_revoked(), "a healthy renewal marks nothing");
     assert!(!fleet.lease("n1").unwrap().revoked, "and is back");
 }
 
@@ -51,4 +54,17 @@ fn a_successful_renewal_answers_a_request() {
         !node.take_renewal_request(),
         "the renewal made was the one asked for"
     );
+}
+
+#[test]
+fn a_renewal_after_the_lease_ran_out_marks_the_node_to_let_go() {
+    let fleet = Fleet::new();
+    let node = fleet.node();
+    let mine = lease("n1");
+    node.renew(&mine).unwrap();
+    assert!(!node.take_revoked());
+    // Past the stamped lifetime with no revoke written.
+    fleet.clock.advance(10 * 60 * 1000);
+    node.renew(&mine).unwrap();
+    assert!(node.take_revoked(), "a peer may hold its shards by now");
 }

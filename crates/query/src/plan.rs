@@ -34,10 +34,10 @@ pub(crate) enum Shape {
     Window(crate::window::Spec),
     /// One row of constants: a `SELECT` with no `FROM`, answered without a search.
     Const,
-    /// Rows from aggregations: whether a composite pages them, and the `HAVING` to apply.
+    /// Rows from aggregations: whether a composite pages them, and the `HAVING` to apply: a row stays when every group has a term that holds.
     Aggs {
         grouped: bool,
-        having: Vec<(usize, crate::ast::CmpOp, crate::ast::Lit)>,
+        having: Vec<Vec<(usize, crate::ast::CmpOp, crate::ast::Lit)>>,
         /// Columns to order the bucket rows by when the order is not on group keys.
         sort: Vec<(usize, bool)>,
         offset: usize,
@@ -82,6 +82,8 @@ pub struct Plan {
     pub(crate) columns: Vec<Column>,
     pub(crate) shape: Shape,
     pub(crate) ppl: bool,
+    /// The rows of one page come back last first (a PPL `reverse` after a `head`).
+    pub(crate) reversed: bool,
 }
 
 impl Plan {
@@ -183,6 +185,14 @@ pub fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
     match sel.dialect {
         Dialect::Sql => plan_sql(sel, mapping, size_limit),
         Dialect::Ppl => plan_sql(sel, mapping, size_limit)
+            .and_then(|p| {
+                if sel.reverse_page && !matches!(p.shape, Shape::Hits) {
+                    return Err(Error::unsupported(
+                        "reverse after a sort and a head is not supported beside stats, dedup or a window",
+                    ));
+                }
+                Ok(p)
+            })
             .map(ppl_names)
             .map_err(Error::into_ppl),
     }
@@ -238,6 +248,7 @@ fn plan_const(sel: &Select) -> Result<Plan, Error> {
         columns,
         shape: Shape::Const,
         ppl: false,
+        reversed: false,
     })
 }
 
@@ -435,6 +446,7 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
         columns,
         shape: windowed.map_or(Shape::Hits, Shape::Window),
         ppl: false,
+        reversed: sel.reverse_page,
     })
 }
 

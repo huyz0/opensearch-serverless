@@ -11,14 +11,14 @@ use super::shard_of;
 
 /// The version a get expects. Every `version_type` reads alike: the document's
 /// version must be the one asked.
-pub(super) struct VersionAsk {
+pub(crate) struct VersionAsk {
     version: i64,
 }
 
 impl VersionAsk {
     /// The request's `version` and `version_type`, validated as
     /// `GetRequest.validate` does.
-    pub(super) fn parse(req: &Request<'_>) -> Result<Self, RestError> {
+    pub(crate) fn parse(req: &Request<'_>) -> Result<Self, RestError> {
         let version = match req.param("version") {
             None => MATCH_ANY,
             Some(text) => text.parse::<i64>().map_err(|_| {
@@ -55,13 +55,19 @@ impl VersionAsk {
         Ok(Self { version })
     }
 
+    /// The version a multi get item names, as the engine reads it: no
+    /// validation, `-3` is any, and every `version_type` reads alike.
+    pub(crate) fn of(version: i64) -> Self {
+        Self { version }
+    }
+
     /// Whether the request names a version at all.
     pub(super) fn asked(&self) -> bool {
         self.version != MATCH_ANY
     }
 
     /// Refuses a found document of another version.
-    pub(super) fn check(
+    pub(crate) fn check(
         &self,
         index: &IndexInfo,
         id: &str,

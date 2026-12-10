@@ -245,6 +245,25 @@ impl WriterRole {
         }
     }
 
+    /// Lets go of every shard this node holds, because its lease was revoked:
+    /// a peer judged it dead and may hold the shards by now. Each is
+    /// released as a lost shard is (by the last group in flight, when one
+    /// is), so no read or write is served from an engine the new owner
+    /// has moved past. The log is durable: the next request reopens a shard
+    /// from its head, or is sent to the node that holds it. Returns how many
+    /// shards were held.
+    pub fn release_all(&self) -> usize {
+        // ALLOC: one handle a held shard, once a revocation.
+        let held: Vec<(Key, Arc<Mutex<ShardSlot>>)> = lock(&self.shards)
+            .iter()
+            .map(|(k, v)| (k.clone(), Arc::clone(v)))
+            .collect();
+        for (key, slot) in &held {
+            self.release_lost(key, slot);
+        }
+        held.len()
+    }
+
     /// Writes the register for every shard whose staged commit has reached
     /// its checkpoint age, with no snapshot and no upload. A shard whose
     /// staged commit was dropped is published in full instead.

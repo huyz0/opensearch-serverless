@@ -5,7 +5,7 @@ use oss_types::settings::{IntSetting, Scope, Setting};
 /// `serverless.write.pipeline_depth` (`OSS_WRITE_PIPELINE_DEPTH`).
 pub const PIPELINE_DEPTH: IntSetting = IntSetting::new(
     "serverless.write.pipeline_depth",
-    8,
+    64,
     1,
     64,
     Scope::Node,

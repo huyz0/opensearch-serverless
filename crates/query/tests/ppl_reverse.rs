@@ -42,14 +42,66 @@ fn reverse_is_nothing_without_a_sort_and_follows_a_where() {
 }
 
 #[test]
-fn reverse_after_a_head_that_followed_a_sort_is_refused() {
+fn reverse_after_a_head_turns_around_the_rows_the_head_kept() {
     for q in [
         "source=accounts | sort age | head 2 | reverse",
         "source=accounts | sort age | head 2 from 1 | reverse",
     ] {
+        let p = plan(
+            &parse_ppl(q, &Limits::default()).unwrap(),
+            &common::mapping(),
+            200,
+        )
+        .unwrap();
+        let asc = body(&q.replace(" | reverse", "")).unwrap();
+        assert_eq!(p.body(), &asc, "{q}: the search is the head's own");
+        let answer = serde_json::json!({"hits": {"hits": [
+            {"_source": {"age": 1}}, {"_source": {"age": 2}}]}});
+        let rows = oss_query::rows(&p, &answer).unwrap();
+        assert_eq!(rows.len(), 2, "{q}");
+        assert_eq!(
+            rows[0][p.columns().iter().position(|c| c.name() == "age").unwrap()],
+            2,
+            "{q}"
+        );
+    }
+    // twice is the head's own order again
+    let p = plan(
+        &parse_ppl(
+            "source=accounts | sort age | head 2 | reverse | reverse",
+            &Limits::default(),
+        )
+        .unwrap(),
+        &common::mapping(),
+        200,
+    )
+    .unwrap();
+    let answer =
+        serde_json::json!({"hits": {"hits": [{"_source": {"age": 1}}, {"_source": {"age": 2}}]}});
+    let rows = oss_query::rows(&p, &answer).unwrap();
+    let at = p.columns().iter().position(|c| c.name() == "age").unwrap();
+    assert_eq!(rows[0][at], 1);
+}
+
+#[test]
+fn reverse_of_a_head_refuses_what_follows_it_by_name() {
+    for (q, word) in [
+        (
+            "source=accounts | sort age | head 2 | reverse | head 1",
+            "after a reverse of a head",
+        ),
+        (
+            "source=accounts | sort age | head 2 | reverse | sort age",
+            "after a reverse of a head",
+        ),
+        (
+            "source=accounts | stats count() by firstname | sort firstname | head 2 | reverse",
+            "beside stats",
+        ),
+    ] {
         let err = body(q).unwrap_err();
         assert_eq!(err.status(), 400, "{q}");
-        assert!(err.details().contains("reverse"), "{q}: {}", err.details());
+        assert!(err.details().contains(word), "{q}: {}", err.details());
     }
 }
 
@@ -97,20 +149,15 @@ fn where_after_stats_keeps_the_buckets_that_pass() {
 
 #[test]
 fn where_after_stats_refuses_what_it_cannot_compare() {
-    for (q, said) in [
-        (
-            "source=t | stats count() as c by city | where c > null",
-            "comparisons of an aggregate or a group field",
-        ),
-        (
-            "source=t | stats count() as c by city | where c > 1 or c < 5",
-            "comparisons of an aggregate or a group field",
-        ),
-    ] {
-        let err = body(q).map(|_| ()).unwrap_err();
-        assert_eq!(err.status(), 400, "{q}");
-        assert!(err.details().contains(said), "{q}: {}", err.details());
-    }
+    let q = "source=t | stats count() as c by city | where c > null";
+    let err = body(q).map(|_| ()).unwrap_err();
+    assert_eq!(err.status(), 400, "{q}");
+    assert!(
+        err.details()
+            .contains("comparisons of an aggregate or a group field"),
+        "{q}: {}",
+        err.details()
+    );
     let ok = body("source=t | stats count() as c by city | where c > 1 | sort c");
     assert!(ok.is_ok());
 }

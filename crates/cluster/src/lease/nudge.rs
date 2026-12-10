@@ -36,3 +36,12 @@ impl Membership {
         self.refresh_soon.swap(false, Ordering::AcqRel)
     }
 }
+
+impl Membership {
+    /// Whether a renewal found this process's lease revoked since the last
+    /// call, and clears the mark: the node must let go of every shard it
+    /// held, since a peer may hold them by now.
+    pub fn take_revoked(&self) -> bool {
+        self.revoked_seen.swap(false, Ordering::AcqRel)
+    }
+}

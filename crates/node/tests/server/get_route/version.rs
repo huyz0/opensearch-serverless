@@ -97,3 +97,60 @@ fn a_bad_version_or_type_is_refused_before_any_read() {
         409
     );
 }
+
+// docs/specs/get-version AC-5
+#[test]
+fn a_multi_get_item_at_another_version_is_its_own_conflict() {
+    let r = rig();
+    put(&r, "/docs/_doc/a", r#"{"n":1}"#);
+    put(&r, "/docs/_doc/a", r#"{"n":2}"#);
+    put(&r, "/docs/_doc/b", r#"{"n":3}"#);
+    let body = r#"{"docs":[
+        {"_id":"a","version":2},
+        {"_id":"a","version":"1"},
+        {"_id":"a","version":3,"version_type":"external"},
+        {"_id":"b","version":1,"version_type":"external_gte"},
+        {"_id":"zz","version":9},
+        {"_id":"b"}]}"#;
+    let reply = call(&r, "POST", "/docs/_mget", Some(body));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let docs = json_of(&reply)["docs"].clone();
+    assert_eq!(docs[0]["found"], true, "{}", docs[0]);
+    assert_eq!(docs[0]["_version"], 2);
+    for (i, current, asked) in [(1, 2, 1), (2, 2, 3)] {
+        let error = &docs[i]["error"];
+        assert_eq!(error["type"], "version_conflict_engine_exception", "{i}");
+        assert_eq!(
+            error["reason"],
+            format!(
+                "[a]: version conflict, current version [{current}] is different than the one provided [{asked}]"
+            )
+        );
+        assert_eq!(error["index"], "docs");
+        assert_eq!(error["index_uuid"], "docs-uuid");
+        assert_eq!(error["shard"], "0");
+        assert_eq!(docs[i]["_id"], "a");
+        assert!(docs[i].get("found").is_none(), "{}", docs[i]);
+    }
+    assert_eq!(docs[3]["found"], true, "b is at version 1: {}", docs[3]);
+    assert_eq!(docs[4], json!({"_index":"docs","_id":"zz","found":false}));
+    assert_eq!(docs[5]["found"], true);
+    for (bad, text) in [
+        (
+            r#"{"docs":[{"_id":"a","version":1,"version_type":"bogus"}]}"#,
+            "No version type match [bogus]",
+        ),
+        (
+            r#"{"docs":[{"_id":"a","version":"x"}]}"#,
+            "Failed to parse long value",
+        ),
+        (
+            r#"{"docs":[{"_id":"a","version":true}]}"#,
+            "Failed to parse long value",
+        ),
+    ] {
+        let reply = call(&r, "POST", "/docs/_mget", Some(bad));
+        assert_eq!(reply.status, 400, "{bad}: {}", reply.text());
+        assert!(reply.text().contains(text), "{bad}: {}", reply.text());
+    }
+}

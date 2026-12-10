@@ -5,3 +5,4 @@
 - AC-4: `where_after_stats_joins_aggregate_and_group_conditions_with_and` in crates/query/tests/ppl_reverse.rs, and the recorded `ppl-stats-where-and`, `ppl-stats-where-two` cases.
 - AC-5: `where_after_stats_joins_aggregate_and_group_conditions_with_and` (the query holds the group test, including a negation) and the recorded `ppl-stats-where-group`, `ppl-stats-where-gand`, `ppl-stats-where-gnot` cases.
 - AC-3: `having_keeps_the_buckets_that_pass_and_takes_an_alias` in crates/query/tests/aggregates.rs, and the recorded `ppl-stats-where-count` case.
+- AC-6: `a_group_row_stays_when_any_of_the_or_terms_holds`, `an_or_group_and_an_and_chain_in_two_wheres_both_apply`, `string_comparisons_order_the_keys` and `what_or_cannot_hold_is_refused_by_name` in crates/query/tests/ppl_having_or.rs, and the recorded `ppl-stats-where-or`, `ppl-stats-where-or-agg`, `ppl-stats-where-or-none` cases (`ppl-stats-where-or-mixed` is in `LATER`).

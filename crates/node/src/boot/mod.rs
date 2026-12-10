@@ -416,6 +416,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let mailbox = Arc::new(DeadMailbox::default());
     let posting = Arc::clone(&mailbox);
     let renewing = Arc::clone(&membership);
+    let fencing = Arc::clone(&role);
     let proactive = reaping::takeover(config, &membership, role, Arc::clone(&predecessors));
     let taking_clock = Arc::clone(&clock);
     let mut cadence = Cadence::new(config.renew_every(), config.refresh_every(), Instant::now());
@@ -425,6 +426,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             fleet.renewing();
             renew::report(keeper.renew(&committer).map(|_| shard_action.age.mark()));
         }
+        renew::fence(&renewing, &fencing);
         if let Some(refreshed) = renew::refresh(&renewing, &view, cadence.refresh_due(now)) {
             cadence.refreshed(now);
             proactive.on_refresh(&refreshed, taking_clock.now_millis());

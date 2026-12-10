@@ -25,6 +25,7 @@ pub(crate) mod security;
 
 #[path = "get_version.rs"]
 mod version;
+pub(crate) use version::VersionAsk;
 
 /// What a get takes.
 const DOC_PARAMS: &[&str] = &[

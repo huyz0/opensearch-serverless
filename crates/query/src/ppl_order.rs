@@ -13,6 +13,11 @@ impl Parser {
         sel: &mut Select,
         renames: &[(String, String)],
     ) -> Result<(), Error> {
+        if sel.reverse_page {
+            return Err(Error::unsupported(
+                "a head or sort after a reverse of a head is not supported",
+            ));
+        }
         loop {
             let desc = self.eat_sym("-");
             if !desc {
@@ -39,9 +44,14 @@ impl Parser {
         if sel.order.is_empty() {
             return Ok(());
         }
+        if sel.limit.is_some() && sel.join.is_none() && sel.windows.is_empty() {
+            // The plugin turns around the rows the head kept.
+            sel.reverse_page = !sel.reverse_page;
+            return Ok(());
+        }
         if sel.limit.is_some() {
             return Err(Error::unsupported(
-                "reverse after a sort and a head is not supported",
+                "reverse after a sort and a head is not supported beside a join or a window",
             ));
         }
         for o in &mut sel.order {
@@ -52,6 +62,11 @@ impl Parser {
 
     /// `head n [from m]`, after the command word.
     pub(crate) fn ppl_head(&mut self, sel: &mut Select) -> Result<(), Error> {
+        if sel.reverse_page {
+            return Err(Error::unsupported(
+                "a head or sort after a reverse of a head is not supported",
+            ));
+        }
         let n = if matches!(self.peek(), Some(Kind::Int(_))) {
             self.uint()?
         } else {
@@ -77,6 +92,9 @@ impl Parser {
     /// or alias) with a number is a HAVING; a test of a field the rows are grouped by filters
     /// the rows before they are grouped, which keeps the same groups whole.
     pub(crate) fn ppl_where_after_stats(&mut self, sel: &mut Select) -> Result<(), Error> {
+        if self.or_ahead() {
+            return self.ppl_where_or(sel);
+        }
         loop {
             let start = self.at;
             let on_group =
@@ -102,6 +120,36 @@ impl Parser {
         }
     }
 
+    /// Whether an `or` comes before the next pipe.
+    fn or_ahead(&self) -> bool {
+        self.tokens[self.at..]
+            .iter()
+            .take_while(|t| !matches!(t.kind, Kind::Sym("|")))
+            .any(|t| matches!(&t.kind, Kind::Word(w) if w.eq_ignore_ascii_case("or")))
+    }
+
+    /// Comparisons joined by `or` only: each of an aggregate or a group field, and a group
+    /// row stays when any holds. Mixing `or` with `and` is refused.
+    fn ppl_where_or(&mut self, sel: &mut Select) -> Result<(), Error> {
+        if !sel.having_or.is_empty() {
+            return Err(Error::unsupported(
+                "one where with or is supported after stats",
+            ));
+        }
+        loop {
+            let h = self.ppl_having()?;
+            sel.having_or.push(h);
+            if self.is_word("and") {
+                return Err(Error::unsupported(
+                    "a where after stats takes comparisons joined by and, or joined by or, not both",
+                ));
+            }
+            if !self.eat_word("or") {
+                return Ok(());
+            }
+        }
+    }
+
     /// `<aggregate or its alias> <op> <number>`: one HAVING comparison.
     fn ppl_having(&mut self) -> Result<Having, Error> {
         let target = match self.agg_call_ppl()? {
@@ -115,10 +163,13 @@ impl Parser {
         let op = self.cmp_op()?;
         let lit = self.literal()?;
         if matches!(lit, Lit::Null)
-            || self.peek().is_some() && !self.is_sym("|") && !self.is_word("and")
+            || self.peek().is_some()
+                && !self.is_sym("|")
+                && !self.is_word("and")
+                && !self.is_word("or")
         {
             return Err(Error::unsupported(
-                "a where after stats takes comparisons of an aggregate or a group field joined by and",
+                "a where after stats takes comparisons of an aggregate or a group field joined by and or by or",
             ));
         }
         Ok(Having { target, op, lit })

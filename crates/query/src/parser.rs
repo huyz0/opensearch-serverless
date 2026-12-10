@@ -230,6 +230,7 @@ impl Parser {
                 distinct,
                 group: Vec::new(),
                 having: Vec::new(),
+                having_or: Vec::new(),
                 order: Vec::new(),
                 limit: None,
                 offset: 0,
@@ -238,6 +239,7 @@ impl Parser {
                 flatten: Vec::new(),
                 windows: Vec::new(),
                 after: None,
+                reverse_page: false,
                 join: None,
             });
         }
@@ -271,6 +273,7 @@ impl Parser {
             distinct,
             group: Vec::new(),
             having: Vec::new(),
+            having_or: Vec::new(),
             order: Vec::new(),
             limit: None,
             offset: 0,
@@ -279,6 +282,7 @@ impl Parser {
             flatten: Vec::new(),
             windows,
             after: None,
+            reverse_page: false,
             join: None,
         };
         if self.eat_word("where") {
