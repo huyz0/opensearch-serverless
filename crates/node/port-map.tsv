@@ -1008,3 +1008,4 @@ src/write_log.rs	new		which log an index acknowledges writes on (s3 or quorum), 
 src/descriptor_routes_write_log_tests.rs	new		tests of the write-log routing of descriptor_routes
 src/cost_tap.rs	new		the bytes the node's transport client exchanges by zone path and action, lock-free, for the EBS cost meter (docs/specs/ebs-cost-meter)
 src/cost_tap_tests.rs	new		tests of the node's exchange counters
+src/local_copy/tests/disk_ops.rs	new		tests of the local copies' disk operation counts

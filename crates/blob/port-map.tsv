@@ -68,3 +68,4 @@ src/copy/footer.rs	new		the check of each copied Lucene file against its own foo
 src/fs/streamed.rs	new		FsStore::create_streamed: a conditional create whose body the caller pushes, for copies from another store
 src/fs/space.rs	new		FsStore::space: the filesystem's free and total bytes (statvfs), for a holder's disk class; no store request
 src/copy/extent.rs	new		Extents: the unit of a local copy, one contiguous run of a shard's bytes in one blob, with the planner, the local key and the held index
+src/fs/disk.rs	new		counts the disk work of the filesystem store's objects for the EBS cost meter; no Java counterpart

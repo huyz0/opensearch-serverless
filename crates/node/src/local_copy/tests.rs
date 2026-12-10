@@ -14,6 +14,7 @@ use super::{LocalCopies, Settings};
 
 mod checksums;
 mod classes;
+mod disk_ops;
 mod evict;
 mod held;
 mod holder_room;

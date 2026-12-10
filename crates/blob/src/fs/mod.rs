@@ -24,6 +24,7 @@
 //! Single host only. A shared filesystem gives no atomic link or rename
 //! across hosts, and the Java documents the same limit.
 
+mod disk;
 mod list;
 mod lock;
 mod path;
@@ -31,6 +32,7 @@ mod register;
 mod space;
 mod streamed;
 
+pub use disk::{DiskCount, DiskCounts, EBS_IO_BYTES};
 pub use space::Space;
 
 pub(crate) use path::io_error;
@@ -56,6 +58,7 @@ use path::{RESERVED_DIR, check_fs_key, resolve, staged_name};
 pub struct FsStore {
     root: PathBuf,
     meter: Meter,
+    disk: DiskCounts,
 }
 
 impl FsStore {
@@ -67,12 +70,24 @@ impl FsStore {
         Ok(Self {
             root,
             meter: Meter::new(),
+            disk: DiskCounts::default(),
         })
     }
 
     /// The directory the store keeps its objects in.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// What the store has asked of its disk for objects so far.
+    pub fn disk(&self) -> DiskCount {
+        self.disk.get()
+    }
+
+    /// Syncs `dir`, publishing an object, counted.
+    fn publish_dir(&self, dir: &Path) -> BlobResult<()> {
+        self.disk.synced_dir();
+        sync_dir(dir)
     }
 
     /// Serves one attempt of `op`: records it, runs `work`, and records an
@@ -106,7 +121,9 @@ impl FsStore {
             .open(&staged)
             .map_err(|e| io_error(&e))
             .and_then(|mut file| {
+                self.disk.wrote(body.len());
                 copy_exact(body, buf, &mut file)?;
+                self.disk.synced();
                 file.sync_all().map_err(|e| io_error(&e))
             });
         match written {
@@ -256,6 +273,7 @@ impl BlobStore for FsStore {
             file.seek(SeekFrom::Start(first))
                 .map_err(|e| io_error(&e))?;
             let mut left = end.saturating_sub(first);
+            self.disk.read(left);
             let mut sent = 0u64;
             while left > 0 {
                 let want = usize::try_from(left).unwrap_or(usize::MAX).min(buf.len());
@@ -293,7 +311,7 @@ impl BlobStore for FsStore {
                 discard(&staged);
                 return Err(io_error(&e));
             }
-            sync_dir(target.parent().unwrap_or(&self.root))?;
+            self.publish_dir(target.parent().unwrap_or(&self.root))?;
             self.meter.add_bytes_written(body.len());
             Ok(())
         })
@@ -324,7 +342,7 @@ impl BlobStore for FsStore {
                 }
                 return Err(io_error(&e));
             }
-            sync_dir(target.parent().unwrap_or(&self.root))?;
+            self.publish_dir(target.parent().unwrap_or(&self.root))?;
             self.meter.add_bytes_written(body.len());
             Ok(CreateOutcome::Created)
         })?;
