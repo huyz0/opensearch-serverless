@@ -1,6 +1,5 @@
 //! The `wildcard` fields of a mapping.
 
-use super::Value;
 use super::types::FieldType;
 use super::{Mapping, MappingError, ParseOptions};
 
@@ -13,8 +12,9 @@ impl Mapping {
     }
 
     /// A `wildcard` field is accepted for a new field only by a caller that
-    /// serves it (`serverless.wildcard.enabled`), and never without doc values,
-    /// which hold its trigram index. A field the previous mapping already
+    /// serves it (`serverless.wildcard.enabled`). `doc_values: false` is read as
+    /// stock reads it (searches are unchanged; `docvalue_fields` fails) and the
+    /// values are still kept, since they hold the trigram index. A field the previous mapping already
     /// has stays accepted, so an index created with the setting on keeps
     /// taking mapping updates after it is turned off.
     pub(super) fn check_wildcard(
@@ -36,12 +36,6 @@ impl Mapping {
                 // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                 return Err(MappingError::unsupported(&format!(
                     "field type [wildcard] on field [{name}]"
-                )));
-            }
-            if matches!(leaf.get("doc_values"), Some(Value::Bool(false))) {
-                // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                return Err(MappingError::unsupported(&format!(
-                    "[doc_values] false on field [{name}] of type [wildcard]"
                 )));
             }
         }

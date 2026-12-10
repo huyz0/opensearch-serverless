@@ -184,15 +184,31 @@ fn a_wildcard_field_is_refused_until_the_setting_is_on_then_searches_by_pattern(
         "{}",
         r.text()
     );
-    assert_eq!(
-        refused(
-            &node,
-            "PUT",
-            "/bad",
-            r#"{"mappings":{"properties":{"l":{"type":"wildcard","doc_values":false}}}}"#
-        ),
-        400
+    // `doc_values: false` is read as stock reads it: searches are unchanged, `docvalue_fields` fails.
+    let r = call(
+        &node,
+        "PUT",
+        "/nodv",
+        Some(r#"{"mappings":{"properties":{"l":{"type":"wildcard","doc_values":false}}}}"#),
     );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let r = call(
+        &node,
+        "PUT",
+        "/nodv/_doc/1?refresh=true",
+        Some(r#"{"l":"Hello World"}"#),
+    );
+    assert!(r.status < 300, "{}", r.text());
+    let in_nodv = |body: &str| {
+        let r = call(&node, "POST", "/nodv/_search", Some(body));
+        (r.status, r.text())
+    };
+    let (status, text) = in_nodv(r#"{"query":{"wildcard":{"l":"*World"}},"size":0}"#);
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(r#""value":1,"relation":"eq""#), "{text}");
+    let (status, text) = in_nodv(r#"{"query":{"match_all":{}},"docvalue_fields":["l"]}"#);
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("Can't load fielddata on [l]"), "{text}");
     assert_eq!(
         refused(
             &node,

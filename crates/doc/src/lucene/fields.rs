@@ -232,8 +232,8 @@ impl Spec {
     pub fn of(leaf: &Leaf) -> Self {
         let index = flag(leaf, "index");
         let store = flag(leaf, "store");
-        let doc_values =
-            !matches!(leaf.ty(), FieldType::Text | FieldType::Knn) && flag(leaf, "doc_values");
+        let doc_values = matches!(leaf.ty(), FieldType::Wildcard)
+            || (!matches!(leaf.ty(), FieldType::Text | FieldType::Knn) && flag(leaf, "doc_values"));
         let (shape, index_options, points, norms) = match leaf.ty() {
             FieldType::Text => {
                 let gap = match leaf.get("position_increment_gap") {
