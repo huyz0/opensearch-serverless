@@ -37,6 +37,8 @@ pub(super) const PARAMS: &[&str] = &[
     "stats",
     "search_timeout",
     "routing",
+    "preference",
+    "sort",
 ];
 
 fn boolean(req: &Request<'_>, name: &str) -> Result<Option<bool>, RestError> {
