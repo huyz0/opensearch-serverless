@@ -36,6 +36,9 @@ pub struct IndexInfo {
     /// `index.serverless.copies.min`, when the index sets it: the copies its
     /// commits need before they publish, in EBS mode.
     pub min_copies: Option<usize>,
+    /// `index.serverless.copies.spare`, when the index sets it: the warm
+    /// spares its commits ask besides the copies they need.
+    pub spare: Option<usize>,
     /// `index.serverless.copies.publish_gate`, when the index sets it (an
     /// index in the `ebs` storage mode always enforces): how its writer's
     /// copy gate treats its commits in place of the cluster's mode.
@@ -117,6 +120,7 @@ mod routing_tests {
             write_block: WriteBlock::default(),
             split_max_bytes: None,
             min_copies: None,
+            spare: None,
             copy_gate: None,
             ebs: false,
         }

@@ -111,6 +111,8 @@ pub(super) struct Rules {
     shape: Mutex<Shape>,
     index: OnceLock<IndexCopies>,
     modes: OnceLock<IndexModes>,
+    /// Each index's own spare count, when it sets one.
+    pub(super) spares: OnceLock<super::spare::IndexSpares>,
     /// Set for a drain: the config in force when the floor was set, whose
     /// rule a round never goes below, uncut by a later cap or zones.
     floor: OnceLock<GateConfig>,

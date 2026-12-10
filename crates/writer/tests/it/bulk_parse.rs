@@ -26,6 +26,7 @@ impl Target for Accept {
             write_block: Default::default(),
             split_max_bytes: None,
             min_copies: None,
+            spare: None,
             copy_gate: None,
             ebs: false,
             default_pipeline: None,

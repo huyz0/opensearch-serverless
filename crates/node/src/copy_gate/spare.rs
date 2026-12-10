@@ -12,7 +12,19 @@ use oss_transport::actions::copy_confirm::CopyFile;
 use super::holder::Answer;
 use super::plan::Key;
 use super::window::Window;
-use super::{ShardGate, lease_of};
+use super::{CopyGates, GateConfig, ShardGate, lease_of};
+
+/// An index's own spare count, by name and uuid, when it sets one; read
+/// with no request (the writer's index cache).
+pub type IndexSpares = Box<dyn Fn(&str, &str) -> Option<usize> + Send + Sync>;
+
+impl CopyGates {
+    /// Reads each index's own spare count from `spares`; false when set
+    /// already.
+    pub fn set_index_spares(&self, spares: IndexSpares) -> bool {
+        self.rules.spares.set(spares).is_ok()
+    }
+}
 
 /// The most spares a shard's commit asks.
 pub const MAX_SPARES: usize = 2;
@@ -66,6 +78,18 @@ pub(super) fn pick<'a>(
 pub const SPARES_IN_FLIGHT: usize = super::MAX_IN_FLIGHT / 4;
 
 impl ShardGate {
+    /// The spares this shard's commits ask under `config`: its index's own
+    /// count when the index cache names one, else the cluster's.
+    pub(super) fn spare(&self, config: &GateConfig) -> usize {
+        let own = self
+            .gates
+            .rules
+            .spares
+            .get()
+            .and_then(|spares| spares(&self.index, &self.uuid));
+        own.unwrap_or(config.spare).min(MAX_SPARES)
+    }
+
     /// Picks and asks the spares of a commit's first round: up to `spare`
     /// less the shard's spares still out, within the node's budget. A spare
     /// may still be asked as a substitute in a later round while its own

@@ -38,7 +38,7 @@ pub use config::{GateConfig, GateStats, Mode};
 pub use link::TransportConfirmLink;
 pub use rule::{IndexCopies, Shape};
 pub use short::{MAX_SHORT, ShortNow, UNOPENED};
-pub use spare::MAX_SPARES;
+pub use spare::{IndexSpares, MAX_SPARES};
 pub use window::CAP;
 
 use holder::Answer;
@@ -471,7 +471,7 @@ impl CopyGate for ShardGate {
             budget.min(CAP),
             config.rate,
         );
-        let verdict = self.decide((self.rule(&config), config.spare), commit, window);
+        let verdict = self.decide((self.rule(&config), self.spare(&config)), commit, window);
         g.stats.micros.fetch_add(
             u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
             Ordering::Relaxed,

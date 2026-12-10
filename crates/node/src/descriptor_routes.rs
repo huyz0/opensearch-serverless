@@ -81,7 +81,11 @@ fn split_max_bytes(settings: &[(String, Json)]) -> Option<u64> {
 /// `index.serverless.copies.min`, flat or nested, when set and within the
 /// setting's bounds.
 fn min_copies(settings: &[(String, Json)]) -> Option<usize> {
-    let setting = &crate::copies_setting::INDEX_MIN_COPIES;
+    count(settings, &crate::copies_setting::INDEX_MIN_COPIES)
+}
+
+/// The count `setting` names, flat or nested, when set and within its bounds.
+fn count(settings: &[(String, Json)], setting: &oss_types::settings::IntSetting) -> Option<usize> {
     let value = settings
         .iter()
         .find(|(k, _)| k == setting.key())
@@ -355,6 +359,7 @@ fn descriptor_info(
         write_block: write_block(&settings),
         split_max_bytes: split_max_bytes(&settings),
         min_copies: min_copies(&settings),
+        spare: count(&settings, &crate::copies_setting::INDEX_SPARE),
         copy_gate: copy_gate(&settings),
         // Unparseable settings count as off hybrid too, as the opener reads them.
         ebs: storage_off_hybrid(record.settings),
@@ -482,5 +487,10 @@ mod tests {
             br#"{"index.hidden":false,"index.knn.algo_param.ef_search":"2147483648"}"#;
         assert_eq!(info(&record).expect("document routing").1, None);
         assert!(!refresh_info(&record).expect("refresh routing").1);
+        record.settings = br#"{"index":{"serverless":{"copies":{"spare":"2","min":"3"}}}}"#;
+        let (spared, _) = info(&record).expect("document routing");
+        assert_eq!((spared.spare, spared.min_copies), (Some(2), Some(3)));
+        record.settings = br#"{"index.serverless.copies.spare":"3"}"#;
+        assert_eq!(info(&record).expect("document routing").0.spare, None);
     }
 }

@@ -110,6 +110,19 @@ pub const SPARE: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `index.serverless.copies.spare`: one index's own spare count, in place of
+/// [`SPARE`].
+pub const INDEX_SPARE: IntSetting = IntSetting::new(
+    "index.serverless.copies.spare",
+    0,
+    0,
+    2,
+    Scope::Index,
+    "Warm spares this index's commits ask besides the copies they need, best effort; \
+     the cluster's serverless.copies.spare when unset.",
+)
+.dynamic();
+
 /// `serverless.copies.max`: the most copies any index's count is taken at.
 pub const MAX_COPIES: IntSetting = IntSetting::new(
     "serverless.copies.max",
@@ -279,6 +292,7 @@ pub static SETTINGS: &[&Setting] = &[
     INDEX_MIN_COPIES.setting(),
     MAX_COPIES.setting(),
     SPARE.setting(),
+    INDEX_SPARE.setting(),
     MIN_ZONES.setting(),
     CONFIRM_TIMEOUT_MILLIS.setting(),
     SHED_IDLE_ENABLED.setting(),

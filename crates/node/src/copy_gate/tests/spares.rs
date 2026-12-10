@@ -277,3 +277,57 @@ fn a_late_answer_never_replaces_what_a_newer_commit_remembered() {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].1.key, (3, 11));
 }
+
+#[test]
+fn an_indexs_own_spare_count_wins_over_the_clusters() {
+    let link = Scripted::confirming();
+    let (gates, _) = gates(fleet(), &link, Mode::Enforce);
+    let mut config = gates.config();
+    config.spare = 1;
+    gates.set_config(config);
+    // Index `logs` sets 0; `metrics` sets nothing; another uuid is a miss.
+    assert!(
+        gates.set_index_spares(Box::new(|index, uuid| match (index, uuid) {
+            ("logs", "u1") => Some(0),
+            _ => None,
+        }))
+    );
+    assert_eq!(
+        ask(&gates.for_shard("logs", "u1", 0), 10, &["_0.cfs"]),
+        GateVerdict::Enough
+    );
+    // Spares are counted when their thread starts, before the round ends.
+    assert_eq!(gates.stats().spares.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        ask(&gates.for_shard("logs", "u2", 0), 10, &["_0.cfs"]),
+        GateVerdict::Enough
+    );
+    assert_eq!(gates.stats().spares.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        ask(&gates.for_shard("metrics", "u3", 0), 10, &["_0.cfs"]),
+        GateVerdict::Enough
+    );
+    assert_eq!(gates.stats().spares.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn an_index_raising_the_spare_count_keeps_every_holder_remembered() {
+    let link = Scripted::confirming();
+    let (gates, _) = gates(fleet(), &link, Mode::Enforce);
+    let mut config = gates.config();
+    // One counted holder; the cluster asks no spare, the index two.
+    config.rule = oss_cluster::copies::CopyRule::new(2, 1).expect("rule");
+    gates.set_config(config);
+    assert!(gates.set_index_spares(Box::new(|_, _| Some(2))));
+    let gate = gates.for_shard("logs", "u1", 0);
+    assert_eq!(ask(&gate, 10, &["_0.cfs"]), GateVerdict::Enough);
+    until_asked(&link, 3);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !gate.spares_out().is_empty() {
+        assert!(Instant::now() < until, "spares never answered");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // The counted holder and both spares: a bound sized by the cluster's
+    // count would have dropped the oldest, the counted holder.
+    assert_eq!(gate.state().remembered.len(), 3, "{:?}", asked(&link));
+}

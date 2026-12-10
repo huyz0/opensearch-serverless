@@ -112,7 +112,7 @@ impl ShardGate {
         let most = self
             .rule(&config)
             .max_asked()
-            .saturating_add(config.spare)
+            .saturating_add(self.spare(&config))
             .saturating_mul(2);
         let mut state = self.state();
         // A late answer (a spare's) never replaces a newer commit's.
