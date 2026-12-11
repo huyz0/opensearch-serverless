@@ -73,6 +73,7 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/{index}/_rollover",
     "/{index}/_rollover/{new_index}",
     "/_data_stream/{name}",
+    "/_scripts/painless/_execute",
     "/_scripts/{id}",
     "/_scripts/{id}/{context}",
     "/_alias",
