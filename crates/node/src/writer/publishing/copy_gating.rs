@@ -146,7 +146,7 @@ impl Publishing {
 
     /// The gate of shard `key` of `index`, told when its index opened on
     /// node disks.
-    pub(super) fn gate_for(
+    pub(in crate::writer) fn gate_for(
         &self,
         gates: &Arc<CopyGates>,
         index: &str,

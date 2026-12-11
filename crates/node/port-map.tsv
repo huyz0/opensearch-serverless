@@ -697,6 +697,7 @@ src/plugins/topics_tests.rs	new		a plugin's topics: the event, the per-plugin bo
 src/plugins/topic_route.rs	new		the route a plugin with no host call names a change through, and the registration of its declared topics
 tests/it/plugin_topics.rs	new		the declared topics and the announce route through a real server
 src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
+src/writer/hand_back/drain.rs	new		a draining node hands the shards on node disks it writes to the writer placement names
 src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/writer/hand_back/warm.rs	new		the warm move's first half, before the pause: the owed commit published and the new owner asked to prepare the shard; the shell has no warm move
 src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes; RestClusterManagerAction's row with no elected manager; the explicit info path shares the node and metric selector

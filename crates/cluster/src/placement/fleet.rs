@@ -11,7 +11,7 @@ use oss_format::{NodeLease, java_order};
 
 use super::hash::{ShardKey, decimal, java_hash_code};
 use super::rendezvous::owner;
-use super::{ROLE_INGEST, has_role};
+use super::takes_shards;
 use crate::lease::lock;
 use crate::zones::same;
 
@@ -71,7 +71,7 @@ impl<'a> FleetView<'a> {
     /// Writers that are live by an unexpired lease, this node aside.
     fn live_writers(&self) -> impl Iterator<Item = &'a NodeLease> + '_ {
         self.members.iter().filter(move |l| {
-            l.node_id != self.local && !l.is_expired_at(self.now) && has_role(l, ROLE_INGEST)
+            l.node_id != self.local && !l.is_expired_at(self.now) && takes_shards(l)
         })
     }
 
@@ -83,7 +83,7 @@ impl<'a> FleetView<'a> {
         for l in self.members {
             if l.revoked
                 || self.now >= l.expires_at_millis.saturating_add(self.ttl)
-                || !has_role(l, ROLE_INGEST)
+                || !takes_shards(l)
                 || l.in_use < 0
                 || l.cap <= 0
             {
@@ -224,9 +224,7 @@ impl<'a> FleetView<'a> {
         let mut live: Vec<&NodeLease> = self
             .members
             .iter()
-            .filter(|l| {
-                l.node_id != dead_owner && !l.is_expired_at(self.now) && has_role(l, ROLE_INGEST)
-            })
+            .filter(|l| l.node_id != dead_owner && !l.is_expired_at(self.now) && takes_shards(l))
             // ALLOC: one entry a live writer, at most the fleet.
             .collect();
         if live.is_empty() {

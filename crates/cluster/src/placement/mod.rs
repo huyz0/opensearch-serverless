@@ -78,6 +78,14 @@ pub fn has_role(lease: &NodeLease, role: &str) -> bool {
     lease.roles().iter().any(|r| r == role)
 }
 
+/// Whether `lease` may be given shards to write: it takes writes
+/// ([`ROLE_INGEST`]) and does not drain (its lease says no `drain` phase),
+/// so placement, take-overs and hand-backs never pick a node about to
+/// stop. A draining node keeps the shards it holds until it hands them on.
+pub fn takes_shards(lease: &NodeLease) -> bool {
+    has_role(lease, ROLE_INGEST) && lease.drain.is_none()
+}
+
 /// A shard this node owns, and the shard-head term it took it at
 /// (`ShardAssignment`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

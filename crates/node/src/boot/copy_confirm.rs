@@ -299,7 +299,8 @@ fn holder(
     // A drain keeps the sets of the shards this node still writes.
     let role = Arc::clone(&assembled.role);
     // ALLOC: once a node.
-    let writes: crate::ebs_drain::Writes = Box::new(move |uuid, number| role.held(uuid, number));
+    let writes: crate::ebs_drain::Writes =
+        Box::new(move |uuid, number| role.writes_now(uuid, number));
     // Off the boot path: the record is reconciled, then the holder answers;
     // until then the action is refused as starting, and the node renews its
     // lease meanwhile.

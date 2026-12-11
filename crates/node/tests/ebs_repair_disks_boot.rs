@@ -76,6 +76,7 @@ fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> Node 
         "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
         "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("100".to_owned()),
         "OSS_JANITOR_EVERY_MS" => Some("200".to_owned()),
+        "OSS_DRAIN_SETTLE_MS" => Some("500".to_owned()),
         _ => None,
     };
     let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
@@ -330,6 +331,81 @@ fn a_damaged_copy_of_an_ebs_shard_is_scrubbed_good_again_from_its_holders() {
     assert!(count(&after, "corrupt").is_some_and(|n| n >= 1), "{after}");
     assert!(count(&after, "repaired").is_some_and(|n| n >= 1), "{after}");
     assert_eq!(count(&after, "unserved"), Some(0), "{after}");
+}
+
+// docs/specs/ebs-accept AC-7 (EA-v-d)
+#[test]
+fn a_draining_writer_hands_its_ebs_shard_on_then_drains() {
+    let Fleet {
+        dir: _dir,
+        root,
+        nodes,
+        uuid,
+        writer,
+        ..
+    } = ebs_fleet(3);
+    let at = nodes[writer].as_ref().expect("running");
+    let asked = support::request(at.addr(), "POST", "/_serverless/drain", None);
+    assert_eq!(asked.status, 200, "{}", asked.text());
+    let status = || support::request(at.addr(), "GET", "/_serverless/drain", None).text();
+    assert!(
+        until(120, || status().contains(r#""drained":true"#)),
+        "drained: {} {}",
+        status(),
+        stats(at)
+    );
+    let name = format!("n{}", writer + 1);
+    assert!(
+        !recorded(&root, &name).iter().any(|l| l.starts_with(&uuid)),
+        "the drained writer holds nothing of the shard"
+    );
+    // Another node writes and serves the shard, its segment blobs still
+    // gone from the object store: kept from holders, never the bucket.
+    let other = nodes
+        .iter()
+        .enumerate()
+        .find(|(i, _)| *i != writer)
+        .and_then(|(_, n)| n.as_ref())
+        .expect("another node");
+    let doc = br#"{"n":2}"#;
+    assert!(
+        until(60, || {
+            let put = support::request(other.addr(), "PUT", "/kept/_doc/2", Some(doc));
+            (200..300).contains(&put.status)
+        }),
+        "written after the drain"
+    );
+    for id in ["1", "2"] {
+        let got = support::request(other.addr(), "GET", &format!("/kept/_doc/{id}"), None);
+        assert!(
+            got.text().contains(r#""found":true"#),
+            "{id}: {}",
+            got.text()
+        );
+    }
+    // The successor kept the commit from holders before opening it, then
+    // kept its own copy of its first commit.
+    let successor = |n: &Node| {
+        let s = stats(n);
+        let kept = |k: &str| count(&s, k).is_some_and(|n| n > 0);
+        (kept("taken_kept") || kept("standby_kept")) && kept("own_kept")
+    };
+    assert!(
+        until(60, || {
+            let _ = support::request(other.addr(), "POST", "/kept/_refresh", None);
+            nodes
+                .iter()
+                .enumerate()
+                .any(|(i, n)| i != writer && n.as_ref().is_some_and(successor))
+        }),
+        "a successor: {}",
+        nodes
+            .iter()
+            .flatten()
+            .map(stats)
+            .collect::<Vec<_>>()
+            .join(" | ")
+    );
 }
 
 /// Flips the middle byte, in place, of every extent file under `dir`; pin

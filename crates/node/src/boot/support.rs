@@ -307,7 +307,8 @@ impl FleetTick {
 
     /// After a refresh: hands idle shards to a member with room, and busy
     /// shards to the node placement names once it has been a member for a
-    /// lease lifetime, each when set.
+    /// lease lifetime, each when set; while this node drains, its shards on
+    /// node disks to the node placement names.
     pub(super) fn refreshed(&self, membership: &Membership) {
         let members = membership.current();
         let now = self.clock.now_millis();
@@ -315,6 +316,8 @@ impl FleetTick {
             .hand_off(&members, now, self.ttl_millis, &self.node_id);
         self.role
             .hand_back(&members, now, self.ttl_millis, &self.node_id);
+        self.role
+            .hand_over_draining(&members, now, self.ttl_millis, &self.node_id);
     }
 }
 

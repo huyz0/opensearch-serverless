@@ -199,6 +199,8 @@ pub struct WriterRole {
     hibernation: hibernate::Hibernation,
     /// Shards handed back to the node placement names.
     hand_back: hand_back::HandBack,
+    /// A draining node's shards that failed to move, backing off.
+    drain_moves: hand_back::DrainMoves,
     /// Retired units whose writes go to their halves here, for a window.
     splits: split::Forwards,
     prepared: prepare::Prepared,
@@ -252,6 +254,7 @@ impl WriterRole {
             redirects: Mutex::new(HashMap::new()),
             hibernation: hibernate::Hibernation::default(),
             hand_back: hand_back::HandBack::default(),
+            drain_moves: hand_back::DrainMoves::default(),
             splits: split::Forwards::default(),
             prepared: prepare::Prepared::default(),
             cap: OnceLock::new(),

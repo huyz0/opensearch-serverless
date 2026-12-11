@@ -149,6 +149,30 @@ fn the_winner_is_local_only_on_its_own_node() {
     }
 }
 
+// docs/specs/ebs-accept EA-v-d
+#[test]
+fn a_draining_member_is_never_chosen_and_routes_its_own_shards_away() {
+    let f = fake(Answer::Outcomes(vec![]));
+    for shard in 0..4u32 {
+        let w = winner(&["n1", "n2", "n3"], i32::try_from(shard).unwrap());
+        let mut leases = fleet();
+        for l in leases.iter_mut().filter(|l| l.node_id == w) {
+            l.drain = Some(oss_format::DrainPhase::Evacuating);
+        }
+        let rest: Vec<&str> = ["n1", "n2", "n3"].into_iter().filter(|n| *n != w).collect();
+        let next = winner(&rest, i32::try_from(shard).unwrap());
+        for me in ["n1", "n2", "n3"] {
+            let got = routes(leases.clone(), &f, me).owner(&info(), shard);
+            let want = if me == next {
+                Owner::Local
+            } else {
+                Owner::Node(next.clone())
+            };
+            assert_eq!(got, want, "shard {shard} on {me}");
+        }
+    }
+}
+
 // AC-2
 #[test]
 fn dead_and_non_ingest_members_are_never_chosen() {

@@ -330,3 +330,41 @@ fn a_revoked_member_the_dead_node_itself_and_a_non_writer_are_each_never_a_reape
         );
     }
 }
+
+// docs/specs/ebs-accept EA-v-d: a draining node is never picked to write a
+// shard or take one over; a lease with no drain phase is a writer as before.
+#[test]
+fn a_draining_member_is_given_no_shard() {
+    use oss_cluster::placement::takes_shards;
+    use oss_format::DrainPhase;
+    let fleet = fleet();
+    let key = ShardKey::new("logs", 3);
+    fn view(members: &[oss_format::NodeLease]) -> FleetView<'_> {
+        FleetView {
+            members,
+            now: NOW,
+            ttl: TTL,
+            local: "n01",
+            holding: Holding { held: 0, cap: 100 },
+        }
+    }
+    let writer = view(&fleet).writer_for(key).expect("a writer").to_owned();
+    let winner = view(&fleet)
+        .takeover_winner(key, "gone-a", 0.0, || None)
+        .expect("a winner")
+        .to_owned();
+    for drained in [&writer, &winner] {
+        let mut draining = fleet.clone();
+        for lease in draining.iter_mut().filter(|l| &l.node_id == drained) {
+            assert!(takes_shards(lease));
+            lease.drain = Some(DrainPhase::Evacuating);
+            assert!(!takes_shards(lease));
+        }
+        let view = view(&draining);
+        assert_ne!(view.writer_for(key), Some(drained.as_str()));
+        assert_ne!(
+            view.takeover_winner(key, "gone-a", 0.0, || None),
+            Some(drained.as_str())
+        );
+    }
+}
