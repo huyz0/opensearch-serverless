@@ -14,10 +14,9 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use super::BucketWiring;
+use super::{BucketWiring, LiveLeases};
 use oss_blob::BlobStore;
 use oss_cluster::placement::reapers_for;
-use oss_format::NodeLease;
 use oss_janitor::orphans::{Config, PointInTimeSource, SnapshotSource, Sweeper};
 use oss_mem::{MemoryBudget, Pool};
 use oss_meta::{DeleteMode, DescriptorStore, PitClock, PointInTimeStore};
@@ -34,51 +33,6 @@ const SNAPSHOT_RECORD_BYTES: usize = 1 << 16;
 /// What a slice may hold at once: its descriptor buffer, one point-in-time
 /// record (at most 1 MiB) and one snapshot record, with room to spare.
 const SLICE_RESERVE: usize = 2 << 20;
-
-/// The live members, as the node's lease thread last saw them.
-#[derive(Default, Debug)]
-pub struct LiveLeases(Mutex<Arc<[NodeLease]>>);
-
-impl LiveLeases {
-    /// Replaces the members.
-    pub fn set(&self, live: Arc<[NodeLease]>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = live;
-    }
-
-    /// Whether `node_id` ranks first among the live members for `role`: the
-    /// one node of the fleet that runs a job named `role`. False while no
-    /// refresh has been seen, so a node that has just booted asks for nothing.
-    pub fn designated(&self, role: &str, node_id: &str) -> bool {
-        let live = self.get();
-        oss_cluster::placement::reapers_for(role, live.iter(), 1).contains(&node_id)
-    }
-
-    /// The members last set.
-    pub(crate) fn get(&self) -> Arc<[NodeLease]> {
-        Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    /// Why a live member keeps an `ebs` index from being served: the
-    /// first whose lease does not name the capability, which would read
-    /// the index's segments from an object store that does not hold them.
-    /// `None` when every member last set serves `ebs`, or none was set yet.
-    #[must_use]
-    pub fn lacking_ebs(&self) -> Option<String> {
-        lacking_ebs(&self.get())
-    }
-}
-
-/// Why one of `live` keeps an `ebs` index from being served, or `None`.
-pub(crate) fn lacking_ebs(live: &[NodeLease]) -> Option<String> {
-    live.iter().find(|l| !l.caps.ebs).map(|l| {
-        // ALLOC: refusal path; one message.
-        format!(
-            "node [{}] (build [{}]) does not serve ebs indices",
-            l.node_id,
-            l.version.as_deref().unwrap_or("unknown")
-        )
-    })
-}
 
 /// What the timer reads and writes through.
 pub struct OrphanParts {

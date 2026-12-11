@@ -17,13 +17,15 @@ pub(crate) fn quorum_logged(settings: &[(String, Json)]) -> bool {
             .is_some_and(|v| matches!(v, Json::Str(text) if text.trim() == "quorum"))
 }
 
-/// [`quorum_logged`] of a descriptor's settings JSON; unparseable settings
-/// count as quorum-logged, as they count as off hybrid.
+/// [`quorum_logged`] of a descriptor's settings JSON, the mode judged as
+/// every reader judges it (`oss_format::off_hybrid`); any unparseable
+/// settings count as quorum-logged, so the opener fails closed.
 pub(crate) fn storage_quorum_logged(settings: &[u8]) -> bool {
-    match parse(settings) {
-        Ok(Json::Obj(members)) => quorum_logged(&members),
-        _ => !settings.is_empty(),
-    }
+    oss_format::off_hybrid(settings)
+        || match parse(settings) {
+            Ok(Json::Obj(members)) => quorum_logged(&members),
+            _ => !settings.is_empty(),
+        }
 }
 
 /// Refuses with 501 a create naming `index.serverless.write_log: quorum`

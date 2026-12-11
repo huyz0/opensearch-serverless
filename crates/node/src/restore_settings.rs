@@ -43,3 +43,38 @@ pub(crate) fn apply(
     }
     Ok(restored)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // docs/specs/ebs-opt-in: a snapshot taken by another build may carry
+    // the mode; this build takes none of an `ebs` index.
+    #[test]
+    fn a_captured_storage_mode_other_than_hybrid_is_refused() {
+        let unchanged = SettingsChange {
+            set: Vec::new(),
+            ignore: Vec::new(),
+        };
+        let ebs = br#"{"index.serverless.storage.mode":"ebs"}"#.to_vec();
+        let refused = apply(&unchanged, Some(ebs.clone()), 1).expect_err("ebs");
+        assert_eq!(refused.status(), 501);
+        let refresh = SettingsChange {
+            set: vec![("index.refresh_interval".to_owned(), Some("7s".to_owned()))],
+            ignore: Vec::new(),
+        };
+        assert!(apply(&refresh, Some(ebs), 1).is_err(), "nor merged");
+        let plain = br#"{"index.serverless.storage.mode":"hybrid"}"#.to_vec();
+        assert!(apply(&unchanged, Some(plain), 1).is_ok());
+        let damaged = br#"{"index.serverless.storage.mode":"ebs""#.to_vec();
+        assert!(
+            apply(&unchanged, Some(damaged), 1).is_err(),
+            "damaged, naming it"
+        );
+        let other = br#"{"index.refresh_interval":"1s""#.to_vec();
+        assert!(
+            apply(&unchanged, Some(other), 1).is_ok(),
+            "damaged, not naming it"
+        );
+    }
+}

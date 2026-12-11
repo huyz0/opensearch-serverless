@@ -136,25 +136,27 @@ pub(crate) fn value_of<'a>(settings: &'a [(String, Json)], key: &str) -> Option<
 /// present that is not the text `hybrid` counts, so an unreadable mode
 /// never relaxes what the index needs (docs/specs/ebs-opt-in).
 pub(crate) fn off_hybrid(settings: &[(String, Json)]) -> bool {
-    value_of(settings, crate::copies_setting::STORAGE_MODE.key())
-        .is_some_and(|v| !matches!(v, Json::Str(text) if text.trim() == "hybrid"))
+    value_of(settings, crate::copies_setting::STORAGE_MODE.key()).is_some_and(|v| match v {
+        // A null names no mode, as `oss_format::off_hybrid` reads it.
+        Json::Null => false,
+        Json::Str(text) => text.trim() != "hybrid",
+        _ => true,
+    })
 }
 
-/// [`off_hybrid`] of a descriptor's settings JSON; unparseable settings
-/// count as off hybrid.
+/// [`off_hybrid`] of a descriptor's settings JSON, as every reader of the
+/// stored mode judges it (`oss_format::off_hybrid`): unparseable settings
+/// that name the key count as off hybrid.
 pub(crate) fn storage_off_hybrid(settings: &[u8]) -> bool {
-    match parse(settings) {
-        Ok(Json::Obj(members)) => off_hybrid(&members),
-        _ => !settings.is_empty(),
-    }
+    oss_format::off_hybrid(settings)
 }
 
 /// The index's own gate mode: always enforce for an index whose storage
 /// mode is not `hybrid` (its copies are its durability), else
 /// `index.serverless.copies.publish_gate` when set to a value it takes.
-fn copy_gate(settings: &[(String, Json)]) -> Option<IndexGate> {
+fn copy_gate(settings: &[(String, Json)], on_disks: bool) -> Option<IndexGate> {
     use crate::copies_setting::INDEX_PUBLISH_GATE;
-    if off_hybrid(settings) {
+    if on_disks || off_hybrid(settings) {
         return Some(IndexGate::Enforce);
     }
     let Json::Str(text) = value_of(settings, INDEX_PUBLISH_GATE.key())? else {
@@ -384,7 +386,7 @@ fn descriptor_info(
         split_max_bytes: split_max_bytes(&settings),
         min_copies: min_copies(&settings, oss_format::on_node_disks(record)),
         spare: count(&settings, &crate::copies_setting::INDEX_SPARE),
-        copy_gate: copy_gate(&settings),
+        copy_gate: copy_gate(&settings, oss_format::on_node_disks(record)),
         merge: crate::index_merge::policy(|key| scalar(&settings, key)),
         // Unparseable settings count as quorum-logged, as the opener reads them.
         ebs: crate::write_log::storage_quorum_logged(record.settings),

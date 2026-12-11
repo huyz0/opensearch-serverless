@@ -104,4 +104,22 @@ fn an_ebs_index_takes_its_own_count_and_never_fewer_than_two() {
         Some(2),
         "format"
     );
+    assert_eq!(
+        index_min_copies(&record),
+        Some(2),
+        "the drain reads the format too"
+    );
+    assert_eq!(
+        info(&record).expect("routing").0.copy_gate,
+        Some(IndexGate::Enforce),
+        "the format alone enforces the gate"
+    );
+    record.format = oss_format::PLAIN_FORMAT;
+    record.settings = br#"{"index.serverless.storage.mode":null}"#;
+    let plain = info(&record).expect("routing").0;
+    assert_eq!(
+        (plain.min_copies, plain.copy_gate),
+        (None, None),
+        "a null names no mode"
+    );
 }

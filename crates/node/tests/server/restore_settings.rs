@@ -112,20 +112,23 @@ fn a_restore_into_ebs_is_refused_until_it_is_built() {
     );
 }
 
-// docs/specs/ebs-opt-in AC-2: captured settings naming another storage
-// mode are refused too, with or without index_settings.
 #[test]
-fn a_captured_storage_mode_other_than_hybrid_is_refused() {
-    let r = crate::snapshot_restore::taken_with_aliases(true, false, |r| {
-        set_source_settings(r, r#"{"index.serverless.storage.mode":"ebs"}"#);
-    });
-    for body in [
-        format!("{{{RENAME}}}"),
-        format!(r#"{{{RENAME},"index_settings":{{"index.refresh_interval":"7s"}}}}"#),
-    ] {
-        let reply = send(&r, "POST", RESTORE, Some(&body));
-        assert_eq!(reply.status, 501, "{body}: {}", reply.text());
-    }
+fn an_index_on_node_disks_is_neither_taken_nor_restored() {
+    // docs/specs/ebs-accept AC-3: the take refuses before it reads a shard,
+    // and a restore of a plain snapshot cannot add the mode.
+    let r = crate::snapshot_restore::taken_with_aliases(true, false, |_| {});
+    set_source_settings(&r, r#"{"index.serverless.storage.mode":"ebs"}"#);
+    let take = send(
+        &r,
+        "PUT",
+        "/_snapshot/backups/weekly?wait_for_completion=true",
+        Some(crate::snapshot_take::TAKE),
+    );
+    assert_eq!(take.status, 501, "{}", take.text());
+    let body =
+        format!(r#"{{{RENAME},"index_settings":{{"index.serverless.storage.mode":"ebs"}}}}"#);
+    let reply = send(&r, "POST", RESTORE, Some(&body));
+    assert_eq!(reply.status, 501, "{}", reply.text());
     let mut buf = vec![0u8; 1 << 16];
     assert!(r.descriptors.get("copy", &mut buf).unwrap().is_none());
 }

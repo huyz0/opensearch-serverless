@@ -127,6 +127,61 @@ fn an_ebs_index_is_created_only_while_the_switch_is_on() {
     assert!(kept.text().contains(r#""ebs""#), "{}", kept.text());
 }
 
+fn put_cluster(node: &Node, body: &str) -> support::Reply {
+    support::request(
+        node.addr(),
+        "PUT",
+        "/_cluster/settings",
+        Some(body.as_bytes()),
+    )
+}
+
+// docs/specs/ebs-accept AC-4
+#[test]
+fn the_switch_and_a_cut_shape_never_stand_together() {
+    let dir = TempDir::new("ebs-accept-shape");
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(dir.path()).unwrap());
+    let node = node(&store, dir.path());
+    switch(&node, true);
+    for key in ["serverless.copies.max", "serverless.copies.min_zones"] {
+        let cut = put_cluster(&node, &format!(r#"{{"persistent":{{"{key}":1}}}}"#));
+        assert_eq!(cut.status, 400, "{key}: {}", cut.text());
+        assert!(cut.text().contains("ebs index keeps"), "{}", cut.text());
+    }
+    let kept = put_cluster(&node, r#"{"persistent":{"serverless.copies.max":2}}"#);
+    assert_eq!(kept.status, 200, "two is enough: {}", kept.text());
+    // Forced zones stand in for the count, as the gates read them.
+    let one = put_cluster(
+        &node,
+        r#"{"persistent":{"cluster.routing.allocation.awareness.attributes":"zone","cluster.routing.allocation.awareness.force.zone.values":"a"}}"#,
+    );
+    assert_eq!(one.status, 400, "one forced zone: {}", one.text());
+    let three = put_cluster(
+        &node,
+        r#"{"persistent":{"cluster.routing.allocation.awareness.attributes":"zone","cluster.routing.allocation.awareness.force.zone.values":"a,b,c","serverless.copies.min_zones":1}}"#,
+    );
+    assert_eq!(three.status, 200, "three forced zones: {}", three.text());
+    let back = put_cluster(
+        &node,
+        r#"{"persistent":{"cluster.routing.allocation.awareness.force.zone.values":null,"serverless.copies.min_zones":null}}"#,
+    );
+    assert_eq!(back.status, 200, "{}", back.text());
+
+    switch(&node, false);
+    let cut = put_cluster(&node, r#"{"persistent":{"serverless.copies.max":1}}"#);
+    assert_eq!(cut.status, 200, "off, a cut is taken: {}", cut.text());
+    let on = put_cluster(
+        &node,
+        r#"{"persistent":{"serverless.storage.ebs.enabled":true}}"#,
+    );
+    assert_eq!(on.status, 400, "nor on over a cut: {}", on.text());
+    let both = put_cluster(
+        &node,
+        r#"{"persistent":{"serverless.storage.ebs.enabled":true,"serverless.copies.max":null}}"#,
+    );
+    assert_eq!(both.status, 200, "{}", both.text());
+}
+
 /// Plants a live member `old` beside `n1`, its build serving no `ebs`
 /// index and taking no role, so that nothing is placed on it.
 fn plant_old_member(store: &Arc<dyn BlobStore>) {
