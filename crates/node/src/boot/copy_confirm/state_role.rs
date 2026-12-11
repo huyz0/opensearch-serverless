@@ -27,7 +27,7 @@ use crate::state_role::{
     ReplicaHandler, ReplicaOutbound, Service, ServiceSlot, Splitter,
 };
 
-/// The group the one replica set runs (ranges come later).
+/// The root group every voter runs: the map of ranges.
 const GROUP: u64 = crate::state_role::BOOT_GROUP;
 
 /// How long a replica message or a client call may take on the wire.
@@ -126,6 +126,7 @@ pub(super) fn wire(
         .ok_or_else(|| BootError::Cluster("the state group is not registered".to_owned()))?
         .slot;
     let fail = |what: &str, e: &dyn std::fmt::Display| BootError::Cluster(format!("{what}: {e}"));
+    let first_boot = !marker_of(&state.dir).exists();
     let disk = open_dir(state).map_err(|e| fail("the state directory", &e))?;
     // A joiner starts with no configuration; its leader sends it.
     let voters: Vec<NodeId> = if state.joiner {
@@ -137,7 +138,6 @@ pub(super) fn wire(
     cfg.seed = seed(&config.node_id);
     let host = Host::open(state.me, voters, cfg, state.resolved.host.clone(), disk)
         .map_err(|e| fail("the state replica", &format!("{e:?}")))?;
-    mark(state).map_err(|e| fail("the state marker", &e))?;
     let peers: Vec<(NodeId, String)> = state
         .voters
         .iter()
@@ -183,6 +183,21 @@ pub(super) fn wire(
     starter
         .reopen()
         .map_err(|e| fail("the state child groups", &e))?;
+    // The first range group, beside the root: on the voter list at the first
+    // boot, from its directory after. A joiner learns its groups from its
+    // leaders instead.
+    if !state.joiner {
+        let ids: Vec<NodeId> = state.voters.iter().map(|(id, _)| *id).collect();
+        if let Err(e) = starter.start_first(crate::state_role::FIRST_RANGE, &ids, first_boot) {
+            stop_all(slot, &service, &out, &starter);
+            return Err(fail("the first range group", &e));
+        }
+    }
+    // Written last: a crash before it leaves a first boot to repeat.
+    if let Err(e) = mark(state) {
+        stop_all(slot, &service, &out, &starter);
+        return Err(fail("the state marker", &e));
+    }
     // Leaders split a range that fills, when the setting says so.
     let splitter = if state.resolved.split.enabled {
         let names = state.voters.clone();
@@ -224,6 +239,19 @@ pub(super) fn wire(
     .map_err(|e| fail("the state closer", &e))
 }
 
+/// Stops what a failed boot started, so its directory is free again.
+fn stop_all(
+    slot: &Arc<ServiceSlot>,
+    service: &Service,
+    out: &ReplicaOutbound,
+    starter: &ChildStarter,
+) {
+    slot.clear();
+    starter.stop();
+    service.stop();
+    out.stop();
+}
+
 /// The directory, with the wiped-voter check (ADR 0904 T6): a marker beside
 /// the directory, not in it, says this voter has run here; a directory
 /// with no identity file (empty, gone, or only a lock file or a volume's
@@ -243,27 +271,14 @@ fn open_dir(state: &StateConfig) -> std::io::Result<Arc<FsDisk>> {
     FsDisk::open(&state.dir)
 }
 
-/// Records that this voter has run here: written once the host opened (so
-/// its identity file exists), synced, and its directory synced.
+/// Records that this voter has run here.
 fn mark(state: &StateConfig) -> std::io::Result<()> {
-    let marker = marker_of(&state.dir);
-    if marker.exists() {
-        return Ok(());
-    }
-    let file = std::fs::File::create(&marker)?;
-    std::io::Write::write_all(&mut &file, format!("voter {}\n", state.me).as_bytes())?;
-    file.sync_all()?;
-    match marker.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => std::fs::File::open(parent)?.sync_all(),
-        _ => Ok(()),
-    }
+    crate::state_role::write_marker(&marker_of(&state.dir), state.me)
 }
 
 /// `<dir>.opened`, beside the directory.
 fn marker_of(dir: &std::path::Path) -> std::path::PathBuf {
-    let mut name = dir.as_os_str().to_owned();
-    name.push(".opened");
-    name.into()
+    crate::state_role::marker_of(dir)
 }
 
 /// A seed for the election jitter that differs between nodes.

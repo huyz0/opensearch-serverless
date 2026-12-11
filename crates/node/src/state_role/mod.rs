@@ -16,8 +16,8 @@ mod service;
 pub mod settings;
 mod splitter;
 
-pub use backend::{BOOT_GROUP, group_backend, group_store, transport_link};
-pub use children::{ChildSettings, ChildStarter, SplitSink};
+pub use backend::{BOOT_GROUP, FIRST_RANGE, group_backend, group_store, transport_link};
+pub use children::{ChildSettings, ChildStarter, SplitSink, marker_of, write_marker};
 pub use client::{ClientSettings, Group, GroupClient};
 pub use groups::{GroupEntry, GroupSet};
 pub use handlers::{CallHandler, Members, ReplicaHandler, ServiceSlot};

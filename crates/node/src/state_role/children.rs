@@ -182,6 +182,15 @@ impl ChildStarter {
     ) -> std::io::Result<()> {
         let s = &self.settings;
         let dir = Self::dir_of(&s.dir, child);
+        let marker = marker_of(&dir);
+        // A replica that ran here and lost its directory could vote twice
+        // in a term it already voted in: never started again under its id.
+        if marker.exists() && !dir.join("identity").exists() {
+            return Err(std::io::Error::other(format!(
+                "group {child} ran here and its directory is gone: remove {} to bring a new voter in by hand",
+                marker.display()
+            )));
+        }
         if dir.exists() && !dir.join("identity").exists() {
             std::fs::remove_dir_all(&dir)?;
         }
@@ -201,6 +210,7 @@ impl ChildStarter {
         cfg.seed = fnv(&s.node_id, child);
         let host = Host::open(s.me, replicas.to_vec(), cfg, s.host.clone(), disk)
             .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+        write_marker(&marker, s.me)?;
         let mut voters: Vec<NodeId> = host.raft().members().voters.iter().copied().collect();
         if voters.is_empty() {
             // A joiner does not know the group yet: it talks to every node
@@ -261,6 +271,28 @@ impl ChildStarter {
         Ok(())
     }
 
+    /// Starts group `id` at this node's first boot: from the voter list with
+    /// nothing in it (the one place a replica starts empty, because no one
+    /// has written to the group yet), and from its own directory ever after.
+    ///
+    /// # Errors
+    /// The replica ran here and its directory is gone, an earlier layout ran
+    /// here without this group, or the directory failed.
+    pub fn start_first(&self, id: u64, voters: &[NodeId], first_boot: bool) -> std::io::Result<()> {
+        let dir = Self::dir_of(&self.settings.dir, id);
+        if dir.join("identity").exists() {
+            return self.start(id, &[], None);
+        }
+        if marker_of(&dir).exists() || !first_boot {
+            return Err(std::io::Error::other(format!(
+                "group {id} has no replica here but the node has run before: wipe the state directories, or remove {} to bring a new voter in by hand",
+                marker_of(&dir).display()
+            )));
+        }
+        let empty = Kv::new(self.settings.config.max_bytes);
+        self.start(id, voters, Some(&empty))
+    }
+
     /// Stops `child`, forgets it and deletes its directory: its split was
     /// taken back, so it never served and holds nothing a client wrote.
     pub fn drop_child(&self, child: u64) {
@@ -297,7 +329,9 @@ impl ChildStarter {
             r.service.stop();
             r.out.stop();
         }
-        let _ = std::fs::remove_dir_all(Self::dir_of(&self.settings.dir, child));
+        let dir = Self::dir_of(&self.settings.dir, child);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(marker_of(&dir));
         self.starting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -413,4 +447,29 @@ fn fnv(node_id: &str, group: u64) -> u64 {
         .fold(0xcbf2_9ce4_8422_2325_u64 ^ group, |h, b| {
             (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
         })
+}
+
+/// `<dir>.opened`, beside the directory: this voter has run in `dir`.
+pub fn marker_of(dir: &Path) -> PathBuf {
+    let mut name = dir.as_os_str().to_owned();
+    name.push(".opened");
+    name.into()
+}
+
+/// Writes `marker` once the replica opened (so its identity file exists),
+/// synced, and its directory synced.
+///
+/// # Errors
+/// The file could not be written.
+pub fn write_marker(marker: &Path, me: NodeId) -> std::io::Result<()> {
+    if marker.exists() {
+        return Ok(());
+    }
+    let file = std::fs::File::create(marker)?;
+    std::io::Write::write_all(&mut &file, format!("voter {me}\n").as_bytes())?;
+    file.sync_all()?;
+    match marker.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => std::fs::File::open(parent)?.sync_all(),
+        _ => Ok(()),
+    }
 }

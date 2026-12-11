@@ -11,7 +11,7 @@ use oss_state::wire::Request;
 const ROOT: u64 = 1;
 const CHILD: u64 = (GROUP << 32) | 8;
 
-fn started(cluster: &Cluster) -> RangeStore<super::super::NodeGroups> {
+pub(super) fn started(cluster: &Cluster) -> RangeStore<super::super::NodeGroups> {
     // The root group starts empty on every node at once: nothing it could
     // lose.
     let replicas: Vec<NodeId> = cluster.names.iter().map(|(id, _)| *id).collect();
@@ -35,7 +35,7 @@ fn started(cluster: &Cluster) -> RangeStore<super::super::NodeGroups> {
     RangeStore::new(groups)
 }
 
-fn retry<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+pub(super) fn retry<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     let until = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
     while Instant::now() < until {
         if let Some(v) = f() {

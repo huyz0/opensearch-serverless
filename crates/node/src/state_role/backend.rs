@@ -1,5 +1,5 @@
 //! The plugins' registers on the state group (`serverless.state.backend` =
-//! `group`): a client of the boot group, reached over the signed transport
+//! `group`): a client of the root and range groups, reached over the signed transport
 //! by any node, voter or not.
 
 use std::sync::Arc;
@@ -10,11 +10,18 @@ use oss_state::NodeId;
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 
-use super::client::{ClientSettings, GroupClient};
-use super::link::{PeerProcess, TransportLink};
+use oss_state::ranges::RangeStore;
 
-/// The group every node boots: it holds the plugins' registers.
+use super::client::ClientSettings;
+use super::link::{PeerProcess, TransportLink};
+use super::node_groups::NodeGroups;
+
+/// The root group every voter boots: the map of ranges, no registers.
 pub const BOOT_GROUP: u64 = 1;
+
+/// The first range group every voter boots on its first start: it holds the
+/// plugins' registers until it splits.
+pub const FIRST_RANGE: u64 = 2;
 
 /// A link that calls the peers `membership` holds live leases of.
 #[must_use]
@@ -45,19 +52,19 @@ pub fn transport_link(
     ))
 }
 
-/// The boot group as a register store, asked through `members`.
+/// The plugins' registers as one store over the root group and the range
+/// groups it names, asked through `members`; the first range (group
+/// [`FIRST_RANGE`]) is made when the root has no map.
 #[must_use]
 pub fn group_store(
     members: Vec<(NodeId, String)>,
     link: Arc<TransportLink>,
 ) -> Arc<dyn StateStore> {
-    // ALLOC: one client a node, at its start.
-    Arc::new(GroupClient::open(
-        BOOT_GROUP,
-        members,
-        link,
-        ClientSettings::default(),
-    ))
+    // ALLOC: one store a node, at its start.
+    Arc::new(
+        RangeStore::new(NodeGroups::new(members, link, ClientSettings::default()))
+            .with_first_range(FIRST_RANGE),
+    )
 }
 
 /// The plugins' registers on the group, when the node's settings say so.

@@ -8,7 +8,9 @@
 //! driver that stopped is resumed by calling again.
 
 use std::collections::BTreeMap;
-use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
+use std::time::Duration;
 
 use oss_blob::error::{BlobError, BlobResult};
 use oss_blob::register::SwapOutcome;
@@ -61,6 +63,12 @@ pub enum SplitOutcome {
 pub struct RangeStore<G> {
     groups: G,
     map: RwLock<BTreeMap<String, u64>>,
+    /// Reloads begun; a caller that waited while another began one after it
+    /// came in takes that one's map.
+    reloaded: AtomicU64,
+    reloading: Mutex<()>,
+    /// The range to make when the root has no map at all.
+    first: Option<u64>,
     /// Planted fault: the parent shrinks before the child is serving.
     shrink_early: bool,
 }
@@ -79,6 +87,9 @@ impl<G: Groups> RangeStore<G> {
         Self {
             groups,
             map: RwLock::new(BTreeMap::new()),
+            reloaded: AtomicU64::new(0),
+            reloading: Mutex::new(()),
+            first: None,
             shrink_early: false,
         }
     }
@@ -87,6 +98,14 @@ impl<G: Groups> RangeStore<G> {
     #[must_use]
     pub fn with_shrink_early(mut self) -> Self {
         self.shrink_early = true;
+        self
+    }
+
+    /// When the root answers that it has no map, makes group `range` the one
+    /// range serving every key (any node may; the root's create decides).
+    #[must_use]
+    pub fn with_first_range(mut self, range: u64) -> Self {
+        self.first = Some(range);
         self
     }
 
@@ -163,6 +182,19 @@ impl<G: Groups> RangeStore<G> {
     /// # Errors
     /// The root did not answer.
     pub fn reload(&self) -> BlobResult<()> {
+        // One reload at a time: a caller that waited takes the map the one
+        // ahead of it read.
+        let seen = self.reloaded.load(Ordering::SeqCst);
+        // `reloaded` counts reloads begun: one begun after this caller came
+        // in, which the lock made finish first, has read what it needs.
+        let _one = self
+            .reloading
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.reloaded.load(Ordering::SeqCst) != seen {
+            return Ok(());
+        }
+        self.reloaded.fetch_add(1, Ordering::SeqCst);
         let mut fresh = BTreeMap::new();
         let mut after: Option<String> = None;
         loop {
@@ -196,7 +228,7 @@ impl<G: Groups> RangeStore<G> {
 
     // The range a key is in: the last start at or before it.
     fn route(&self, key: &str) -> BlobResult<u64> {
-        for _ in 0..2 {
+        for _ in 0..3 {
             let found = self
                 .map
                 .read()
@@ -208,16 +240,37 @@ impl<G: Groups> RangeStore<G> {
                 return Ok(id);
             }
             self.reload()?;
+            // The root answered and holds no map: the first range is made,
+            // never after a failed reload (that returned above).
+            if let Some(first) = self.first
+                && self
+                    .map
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .is_empty()
+            {
+                self.bootstrap(first)?;
+            }
         }
         Err(BlobError::Unavailable)
     }
 
     // A request for the range of `key`, followed across changes of the map.
     fn routed(&self, key: &str, request: &Request) -> BlobResult<Reply> {
-        for _ in 0..ATTEMPTS {
+        if key.starts_with(MAP_PREFIX) {
+            return Err(BlobError::InvalidArgument("a key under the map's prefix"));
+        }
+        for attempt in 0..ATTEMPTS {
             let id = self.route(key)?;
             match self.ask(id, request)? {
-                Reply::WrongRange { .. } | Reply::Moving { .. } => self.reload()?,
+                Reply::Moving { .. } => {
+                    // The child is not serving yet: give it time before
+                    // asking the root again.
+                    let wait = u64::try_from(attempt.saturating_add(1)).unwrap_or(1);
+                    std::thread::sleep(Duration::from_millis(wait.saturating_mul(10)));
+                    self.reload()?;
+                }
+                Reply::WrongRange { .. } => self.reload()?,
                 other => return Ok(other),
             }
         }

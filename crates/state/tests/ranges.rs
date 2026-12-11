@@ -390,3 +390,29 @@ fn a_listing_with_a_stale_map_after_another_client_split_is_not_short() {
     assert_eq!(other.finish_split(2).unwrap(), SplitOutcome::Committed);
     assert_eq!(listed(&store, "").len(), 26);
 }
+
+#[test]
+fn a_store_with_a_first_range_makes_it_when_the_root_has_no_map_and_refuses_map_keys() {
+    let w = World::new(5, false);
+    let store = RangeStore::new(W(Arc::clone(&w))).with_first_range(2);
+    // Nothing was bootstrapped: the first write makes group 2 the range.
+    let mut made = false;
+    for _ in 0..12 {
+        made = matches!(store.create("a", b"1"), Ok(SwapOutcome::Applied(_)));
+        if made {
+            break;
+        }
+    }
+    assert!(made);
+    // A second node's store finds the same map and bootstraps nothing new.
+    let other = RangeStore::new(W(Arc::clone(&w))).with_first_range(2);
+    assert_eq!(get(&other, "a").as_deref(), Some(&b"1"[..]));
+    // The map's own keys are not the plugins' to write.
+    assert!(matches!(
+        store.create("ranges/zzz", b"x"),
+        Err(BlobError::InvalidArgument(_))
+    ));
+    // Without a first range an empty root is unavailable, not made up.
+    let bare = RangeStore::new(W(World::new(6, false)));
+    assert!(bare.create("a", b"1").is_err());
+}

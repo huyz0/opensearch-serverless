@@ -77,6 +77,10 @@ fn node(root: &Path, copies: &Path, on: bool) -> Result<Node, oss_node::boot::Bo
 /// Sends `request` to `node`, signed with the cluster's transport secret;
 /// `None` when the action is unknown or not ready yet.
 fn call(node: &Node, root: &Path, request: &Request) -> Option<Reply> {
+    call_group(node, root, 1, request)
+}
+
+fn call_group(node: &Node, root: &Path, group: u64, request: &Request) -> Option<Reply> {
     let store = Arc::new(FsStore::new(root).unwrap());
     let secrets = TransportSecretStore::new(store, "", Arc::new(SystemClock))
         .unwrap()
@@ -100,7 +104,7 @@ fn call(node: &Node, root: &Path, request: &Request) -> Option<Reply> {
     let mut body = Vec::new();
     encode_request(request, &mut body);
     let frame = StateFrame {
-        group: 1,
+        group,
         body,
         ..StateFrame::default()
     };
@@ -130,9 +134,13 @@ fn call(node: &Node, root: &Path, request: &Request) -> Option<Reply> {
 
 /// Asks until the group has a leader and answers `request` for real.
 fn settled(node: &Node, root: &Path, request: &Request) -> Reply {
+    settled_group(node, root, 1, request)
+}
+
+fn settled_group(node: &Node, root: &Path, group: u64, request: &Request) -> Reply {
     let until = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
     loop {
-        match call(node, root, request) {
+        match call_group(node, root, group, request) {
             Some(Reply::NotLeader(_) | Reply::Busy) | None if Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -184,4 +192,48 @@ fn a_one_voter_group_serves_writes_and_reads_and_an_emptied_directory_is_refused
     }
     std::fs::remove_dir_all(copies.path().join("state")).unwrap();
     assert!(node(root.path(), copies.path(), true).is_err());
+}
+
+#[test]
+fn a_voter_boots_the_root_and_the_first_range_and_a_wiped_range_is_refused() {
+    let (root, copies) = (TempDir::new("state-two"), TempDir::new("state-two-c"));
+    let put = Request::Op(Op::Create {
+        key: "k".into(),
+        value: b"v".to_vec(),
+        rand: 7,
+    });
+    let get = Request::Query(Query::Get { key: "k".into() });
+    {
+        let node = node(root.path(), copies.path(), true).expect("boots");
+        assert!(matches!(
+            settled_group(&node, root.path(), 2, &put),
+            Reply::Swap(_)
+        ));
+        // The root and the range are two groups: the key is only in one.
+        assert!(matches!(
+            settled_group(&node, root.path(), 1, &get),
+            Reply::Value(None)
+        ));
+    }
+    {
+        let node = node(root.path(), copies.path(), true).expect("boots again");
+        assert!(matches!(
+            settled_group(&node, root.path(), 2, &get),
+            Reply::Value(Some(_))
+        ));
+    }
+    // The range's directory is gone while the node has run before: refused.
+    let dir = copies.path().join("state-g2");
+    std::fs::remove_dir_all(&dir).unwrap();
+    let err = node(root.path(), copies.path(), true)
+        .err()
+        .expect("refused");
+    assert!(err.to_string().contains("has no replica here"), "{err}");
+    // An earlier layout ran here without the range: also refused, never
+    // started empty.
+    std::fs::remove_file(copies.path().join("state-g2.opened")).unwrap();
+    let err = node(root.path(), copies.path(), true)
+        .err()
+        .expect("refused");
+    assert!(err.to_string().contains("has no replica here"), "{err}");
 }

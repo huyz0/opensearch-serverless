@@ -11,7 +11,10 @@ fn plugin_registers_live_in_the_group_not_the_bucket() {
     let cluster = Cluster::new("plugins", settings());
     cluster.wait("a leader", |c| c.leader().is_some());
     let blob: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
-    let state: Arc<dyn StateStore> = Arc::new(cluster.client());
+    // The registers go through the root map to the first range, as on a node.
+    let ranges = super::split::started(&cluster);
+    super::split::retry("bootstrap", || ranges.bootstrap(GROUP).ok());
+    let state: Arc<dyn StateStore> = Arc::new(ranges);
     let _guard = oss_meta::install_plugin_state(&blob, Arc::clone(&state));
 
     // The schedule registry and its claims.
