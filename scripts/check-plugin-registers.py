@@ -30,6 +30,9 @@ CONVERTED = (
     "crates/meta/src/plugin_jobs.rs",
     "crates/meta/src/registry_rev.rs",
     "crates/meta/src/schedule_registry.rs",
+    "crates/node/src/ip2geo/datasource.rs",
+    "crates/node/src/ip2geo/reclaim.rs",
+    "crates/node/src/ip2geo/store.rs",
 )
 # Every file under these directories is checked, so a new submodule is too.
 CONVERTED_DIRS = ("crates/meta/src/schedule_registry/",)

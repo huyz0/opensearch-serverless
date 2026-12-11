@@ -53,10 +53,7 @@ impl TableStore {
     fn read_retired(&self, name: &str) -> Result<(Vec<Retired>, Option<u64>), StoreError> {
         // ALLOC: the register's read buffer, at most 256 KiB.
         let mut buf = vec![0u8; REGISTER_BYTES];
-        let Some(read) = self
-            .store
-            .read_register(&self.retired_key(name), &mut buf)?
-        else {
+        let Some(read) = self.state.read(&self.retired_key(name), &mut buf)? else {
             return Ok((Vec::new(), None));
         };
         let v: Value = serde_json::from_slice(buf.get(..read.len).unwrap_or_default())
@@ -91,7 +88,7 @@ impl TableStore {
         let key = self.retired_key(name);
         if list.is_empty() {
             if let Some(g) = generation {
-                self.store.delete_register(&key, g)?;
+                self.state.delete(&key, g)?;
             }
             return Ok(());
         }
@@ -102,8 +99,8 @@ impl TableStore {
             .collect();
         let value = json!({"retired": entries}).to_string().into_bytes();
         let outcome = match generation {
-            None => self.store.create_register(&key, &value)?,
-            Some(g) => self.store.swap_register(&key, g, &value)?,
+            None => self.state.create(&key, &value)?,
+            Some(g) => self.state.swap(&key, g, &value)?,
         };
         match outcome {
             SwapOutcome::Applied(_) => Ok(()),
@@ -204,13 +201,13 @@ impl TableStore {
         let key = self.marker_key(name);
         // ALLOC: the marker's read buffer, at most 32 KiB.
         let mut buf = vec![0u8; 32 * 1024];
-        let Some(read) = self.store.read_register(&key, &mut buf)? else {
+        let Some(read) = self.state.read(&key, &mut buf)? else {
             // No table in use; versions retired earlier still go.
             self.reclaim(name, u64::MAX, 0)?;
             return Ok(false);
         };
         let current = Marker::decode(buf.get(..read.len).unwrap_or_default())?;
-        if !self.store.delete_register(&key, read.generation)? {
+        if !self.state.delete(&key, read.generation)? {
             return Err(StoreError::Conflict);
         }
         self.retire(name, &current, 0)?;

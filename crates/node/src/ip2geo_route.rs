@@ -268,7 +268,9 @@ impl Ip2Geo {
     }
 
     /// How many datasources there are, by state, and the ranges the available
-    /// ones hold. One GET a datasource, no LIST beyond the name listing.
+    /// ones hold. One GET a datasource, no LIST beyond the name listing (one
+    /// LIST a datasource plus one on the default state store: row
+    /// `ip2geo.names.lists`).
     fn stats(&self, _req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let (mut count, mut available, mut creating, mut create_failed) = (0u64, 0u64, 0u64, 0u64);
         let (mut v4, mut v6) = (0u64, 0u64);

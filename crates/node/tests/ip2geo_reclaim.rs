@@ -122,3 +122,33 @@ fn a_datasource_with_nothing_retired_costs_one_read() {
     let after = emulator.meter().count(S3Op::Get) + emulator.meter().count(S3Op::GetRange);
     assert!(after - before <= 1, "{}", after - before);
 }
+
+/// With the marker and retired registers on a register-only state store,
+/// a replaced version is kept, then reclaimed, a bad version changes
+/// nothing, and forgetting removes the rest; no register is in the bucket.
+#[test]
+fn the_version_cycle_holds_with_registers_in_the_state_store() {
+    let (_, tables, store) = rig();
+    let state: Arc<dyn oss_blob::state::StateStore> =
+        Arc::new(oss_blob::state::MemState::new(1 << 20));
+    let tables = tables.with_state(state);
+    publish(&tables, "v1", &csv(20_000, "a"));
+    publish(&tables, "v2", &csv(10, "b"));
+    assert_eq!(tables.reclaim("geo", 0, GRACE).unwrap(), 0);
+    // Both registers exist now (v1 is retired), and neither in the bucket.
+    for leaf in ["marker", "retired"] {
+        let key = format!("geospatial/ip2geo/geo/{leaf}");
+        assert!(store.head(&key).unwrap().is_none(), "{leaf} in the bucket");
+    }
+    assert_eq!(tables.reclaim("geo", FAR, GRACE).unwrap(), 3 + 2);
+    let bad = "cidr,city\n1.0.0.0/24,x\n1.0.0.0/24,y\n";
+    assert!(
+        tables
+            .publish("geo", "v3", bad.as_bytes(), bad.as_bytes())
+            .is_err()
+    );
+    assert_eq!(tables.marker("geo").unwrap().unwrap().version, "v2");
+    assert!(tables.forget("geo").unwrap());
+    assert!(tables.marker("geo").unwrap().is_none());
+    assert!(!exists(&store, "v2", "v4.idx"));
+}

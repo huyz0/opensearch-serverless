@@ -77,7 +77,7 @@ extensions = ["reader", "writer", "dep:oss-ext-wasm"]
 plugins-native = ["writer", "dep:oss-ext-native"]
 # Out-of-process gRPC plugins reached over a Unix socket (docs/adr/0080): the policy names the socket, and each plugin's manifest is read once at start with one Describe call.
 plugins-grpc = ["writer", "dep:oss-ext-grpc"]
-coordinator = ["dep:oss-coordinator", "dep:oss-cluster", "dep:oss-blob", "dep:oss-transport", "dep:oss-doc", "dep:bcrypt", "dep:ring", "dep:serde_json"]
+coordinator = ["dep:oss-coordinator", "dep:oss-cluster", "dep:oss-blob", "dep:oss-meta", "dep:oss-transport", "dep:oss-doc", "dep:bcrypt", "dep:ring", "dep:serde_json"]
 
 [dependencies]
 oss-types = { workspace = true }

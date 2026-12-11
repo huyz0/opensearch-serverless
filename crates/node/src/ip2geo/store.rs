@@ -16,6 +16,7 @@ use std::io::BufRead;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
+use oss_blob::state::StateStore;
 use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource, SwapOutcome};
 use serde_json::{Value, json};
 
@@ -150,6 +151,8 @@ pub(super) fn check_segment(text: &str, what: &str) -> Result<(), StoreError> {
 /// The ip2geo datasources of one deployment.
 pub struct TableStore {
     pub(super) store: Arc<dyn BlobStore>,
+    /// Where the marker and retired registers are: the node's plugin state store.
+    pub(super) state: Arc<dyn StateStore>,
     pub(super) base: String,
 }
 
@@ -165,9 +168,16 @@ impl TableStore {
         }
         Ok(Self {
             store: Arc::clone(store),
+            state: oss_meta::plugin_state(store),
             // ALLOC: one copy of the base, once.
             base: base.to_owned(),
         })
+    }
+
+    /// The same tables with their registers in `state`.
+    #[must_use]
+    pub fn with_state(self, state: Arc<dyn StateStore>) -> Self {
+        Self { state, ..self }
     }
 
     pub(super) fn marker_key(&self, name: &str) -> String {
@@ -189,7 +199,7 @@ impl TableStore {
         check_segment(name, "name")?;
         // ALLOC: the marker's read buffer, at most 32 KiB.
         let mut buf = vec![0u8; MARKER_BYTES];
-        let Some(read) = self.store.read_register(&self.marker_key(name), &mut buf)? else {
+        let Some(read) = self.state.read(&self.marker_key(name), &mut buf)? else {
             return Ok(None);
         };
         Marker::decode(buf.get(..read.len).unwrap_or_default()).map(Some)
@@ -281,13 +291,13 @@ impl TableStore {
         // ALLOC: the marker's read buffer, at most 32 KiB.
         let mut buf = vec![0u8; MARKER_BYTES];
         let value = marker.encode();
-        let read = self.store.read_register(&key, &mut buf)?;
+        let read = self.state.read(&key, &mut buf)?;
         let previous = read
             .as_ref()
             .and_then(|r| Marker::decode(buf.get(..r.len).unwrap_or_default()).ok());
         let outcome = match read {
-            None => self.store.create_register(&key, &value)?,
-            Some(read) => self.store.swap_register(&key, read.generation, &value)?,
+            None => self.state.create(&key, &value)?,
+            Some(read) => self.state.swap(&key, read.generation, &value)?,
         };
         match outcome {
             SwapOutcome::Applied(_) => Ok(previous),
