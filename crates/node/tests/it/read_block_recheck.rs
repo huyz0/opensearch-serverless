@@ -110,8 +110,11 @@ fn an_interval_of_zero_keeps_the_old_behaviour() {
 
 #[test]
 fn an_unblocked_held_shard_costs_one_descriptor_get_an_interval() {
-    let (node, _spec, _live) = held(1);
-    sleep(Duration::from_millis(20));
+    // An interval much longer than the shards of one search take to start: at
+    // 1 ms a slow runner let a second shard of the same search find it due
+    // again and read a second time.
+    let (node, _spec, _live) = held(100);
+    sleep(Duration::from_millis(150));
     let before = counts(&node.store);
     assert_eq!(search(&node).0, 200);
     let after = counts(&node.store);
