@@ -44,7 +44,12 @@ pub fn sample_new_request() -> bool {
         return false;
     }
     let rate = SAMPLE_PER_MILLION.load(Ordering::Relaxed);
-    rate > 0 && crate::ids::next_u64() % 1_000_000 < rate
+    hit(crate::ids::next_u64(), rate)
+}
+
+/// Whether a random `roll` falls inside `rate` parts per million.
+fn hit(roll: u64, rate: u64) -> bool {
+    roll % 1_000_000 < rate
 }
 
 /// The duration from which an unsampled request is kept as a root span.
@@ -66,4 +71,23 @@ pub fn ring_spans() -> usize {
 /// record.
 pub fn set_ring_spans(spans: usize) {
     RING_SPANS.store(spans, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hit;
+
+    #[test]
+    fn a_roll_hits_only_below_the_rate() {
+        assert!(!hit(0, 0), "rate 0 never hits");
+        assert!(hit(0, 1));
+        assert!(!hit(5, 5), "the roll equal to the rate misses");
+        assert!(hit(4, 5));
+        assert!(hit(999_999, 1_000_000), "rate 1 hits every roll");
+        assert!(
+            hit(1_999_999, 1_000_000),
+            "rolls are taken modulo a million"
+        );
+        assert!(!hit(1_000_005, 5));
+    }
 }
