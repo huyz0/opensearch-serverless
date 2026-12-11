@@ -2,7 +2,8 @@
 //! of an `ebs` shard is killed, its successor keeps the published commit
 //! from the nodes holding it before it opens, restores it from its own
 //! local copies, and its first publish keeps only what it adds: its own
-//! copy reads nothing from the object store.
+//! copy reads nothing from the object store. A node with no copy searches
+//! such a shard from its holders alone (EA-iv).
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 // ARITH: test offsets, counts and deadlines are small; an overflow panics the test.
@@ -381,4 +382,108 @@ fn a_shard_handed_to_a_joiner_is_kept_from_holders_and_read_from_local_copies() 
         })
         .collect();
     assert!(missing.is_empty(), "not served: {missing:?}");
+}
+
+// docs/specs/ebs-accept AC-7 (EA-iv, reads)
+#[test]
+fn a_node_with_no_copy_searches_an_ebs_shard_from_holders_and_answers_503_once_none_is_left() {
+    let dir = TempDir::new("ebs-reads");
+    let root = dir.path().join("store");
+    std::fs::create_dir_all(&root).unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&root).unwrap());
+    let nodes: Vec<Node> = (1..=3)
+        .map(|i| zoned(&store, dir.path(), &format!("n{i}"), &format!("az{i}")))
+        .collect();
+    let first = &nodes[0];
+    let on = r#"{"persistent":{"serverless.storage.ebs.enabled":true}}"#;
+    let set = support::request(
+        first.addr(),
+        "PUT",
+        "/_cluster/settings",
+        Some(on.as_bytes()),
+    );
+    assert_eq!(set.status, 200, "{}", set.text());
+    assert!(
+        until(30, || support::request(
+            first.addr(),
+            "PUT",
+            "/read",
+            Some(EBS.as_bytes())
+        )
+        .status
+            == 200),
+        "created"
+    );
+    assert!(until(60, || bulk(first, "read", "d0").0), "never taken");
+    for i in 1..20 {
+        assert!(
+            until(30, || bulk(first, "read", &format!("d{i}")).0),
+            "write {i}"
+        );
+    }
+    // Published once its writer and a holder keep it.
+    let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;
+    assert!(
+        until(60, || support::request(
+            first.addr(),
+            "POST",
+            "/read/_refresh",
+            None
+        )
+        .text()
+            == ok),
+        "the refresh published"
+    );
+    // The object store no longer holds a segment of the index.
+    assert!(drop_segment_blobs(&root, "read") > 0, "no blob dropped");
+    let reader = zoned(&store, dir.path(), "n4", "az1");
+    let mut seen = String::new();
+    assert!(
+        until(60, || {
+            seen = support::request(reader.addr(), "GET", "/read/_count", None).text();
+            seen.contains(r#""count":20"#)
+        }),
+        "not counted from holders: {seen}"
+    );
+    let found = support::request(reader.addr(), "GET", "/read/_search?q=n:1", None);
+    assert_eq!(found.status, 200, "{}", found.text());
+    assert!(found.text().contains(r#""value":20"#), "{}", found.text());
+    let reads = stats(&reader);
+    let on_disks = part(&reads, "on_disks_reads").expect("read from holders");
+    assert!(
+        count(on_disks, "bytes").is_some_and(|n| n > 0),
+        "{on_disks}"
+    );
+    // Its copier copies the extents from peers too, never failing for want
+    // of the object store's copy.
+    let mut copies = None;
+    assert!(
+        until(30, || {
+            copies = reader.copy_stats();
+            // Every queued extent ended one way or another.
+            copies.is_some_and(|c| {
+                c.copied > 0 && c.copied + c.failed + c.refused + c.corrupt + c.stale >= c.queued
+            })
+        }),
+        "nothing copied: {copies:?}"
+    );
+    assert_eq!(copies.expect("copies").failed, 0, "{copies:?}");
+    // With every node holding it gone, a node with no copy answers a
+    // retryable 503 instead of reading the object store.
+    drop(reader);
+    drop(nodes);
+    let alone = zoned(&store, dir.path(), "n5", "az1");
+    let mut refused = (0, String::new());
+    assert!(
+        until(30, || {
+            let got = support::request(alone.addr(), "GET", "/read/_count", None);
+            refused = (got.status, got.text());
+            refused.0 == 503
+        }),
+        "{refused:?}"
+    );
+    assert!(
+        refused.1.contains("no_shard_available_action_exception"),
+        "{refused:?}"
+    );
 }

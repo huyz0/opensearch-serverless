@@ -23,8 +23,8 @@ pub struct GateCopy {
 }
 
 impl ShardCopy for GateCopy {
-    fn index_grace(&self, index: &str) -> Result<Option<u64>, String> {
-        self.commits.node_left_delayed(index)
+    fn index_facts(&self, index: &str) -> Result<(Option<u64>, bool), String> {
+        self.commits.index_facts(index)
     }
 
     fn walk_started(&self) {
@@ -44,9 +44,12 @@ impl ShardCopy for GateCopy {
             number,
             gate: &gate,
             // Hybrid: the object store keeps every commit, one copy in a
-            // zone of its own.
+            // zone of its own; a look of an index on node disks counts
+            // none (keep_on_disks).
             writer: WriterCopy::Regional,
             budget: self.budget,
+            // The coordinator of a repair may hold nothing of the shard.
+            holds: false,
         };
         match keep_up(
             &*self.commits,

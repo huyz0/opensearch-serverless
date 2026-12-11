@@ -44,6 +44,9 @@ pub struct Shard<'a> {
     pub writer: WriterCopy<'a>,
     /// The longest one commit's asks may take.
     pub budget: Duration,
+    /// Whether this node holds the shard's sets (a drain's), so holders
+    /// asked of a commit on node disks copy from it first.
+    pub holds: bool,
 }
 
 /// Looks at `shard`, has holders keep each set `to_keep` names for the
@@ -64,14 +67,15 @@ pub fn keep_up(
 ) -> Result<Step, Waiting> {
     let mut look = commits.look(shard.index, shard.uuid, shard.number);
     for _ in 0..MOVES {
-        let (term, generation, files) = match look {
+        let (term, generation, files, on_disks) = match look {
             Look::Gone => return Ok(Step::Gone),
             Look::Wait(reason) => return Err(reason),
             Look::Commit {
                 term,
                 generation,
                 files,
-            } => (term, generation, files),
+                on_disks,
+            } => (term, generation, files, on_disks),
         };
         let mut stale = false;
         let mut asked = false;
@@ -84,7 +88,17 @@ pub fn keep_up(
                 continue;
             }
             asked = true;
-            match shard.gate.keep(shard.writer, key, &files, shard.budget) {
+            let verdict = match &on_disks {
+                // No writer's copy counts, and holders copy from the nodes
+                // the commit names (docs/specs/ebs-accept EA-v).
+                Some(named) => {
+                    shard
+                        .gate
+                        .keep_on_disks((key, &files), shard.budget, (named, shard.holds))
+                }
+                None => shard.gate.keep(shard.writer, key, &files, shard.budget),
+            };
+            match verdict {
                 GateVerdict::Enough => {}
                 GateVerdict::Stale => {
                     stale = true;

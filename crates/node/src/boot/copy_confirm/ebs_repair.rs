@@ -18,7 +18,7 @@ use oss_types::settings::Live;
 use crate::boot::BootError;
 use crate::boot::config::NodeConfig;
 use crate::boot::renew::Renewal;
-use crate::copies_setting::{REPAIR, REPAIR_GIVE_UP_MILLIS};
+use crate::copies_setting::{REPAIR, REPAIR_GIVE_UP_MILLIS, STORAGE_EBS_ENABLED};
 use crate::copy_gate::Mode;
 use crate::ebs_repair::{
     GateCopy, MembershipFleet, Repair, Seams, StoreRecords, Walk, WalkSettings,
@@ -63,6 +63,9 @@ pub(in crate::boot) fn start(
         .map_err(BootError::Cluster)?;
     // One descriptor read an index a walk (docs/specs/ebs-repair-walk AC-8).
     let (gates, commits) = (parts.gates, Arc::new(parts.commits.caching()));
+    // A repair's gates ask this node as a holder of a shard on node disks:
+    // it may hold the commit (docs/specs/ebs-accept, EA-v-e).
+    gates.ask_self();
     // Each index's own count, from the descriptor a look read.
     let counts = Arc::clone(&commits);
     gates.set_index_copies(Box::new(move |_, uuid| counts.copies_of(uuid)));
@@ -90,6 +93,9 @@ pub(in crate::boot) fn start(
                 // The walk counts the object store as a copy: only where it
                 // keeps every commit.
                 on: regional && REPAIR.get(&*now).unwrap_or_else(|_| REPAIR.default()) == "hybrid",
+                ebs: STORAGE_EBS_ENABLED
+                    .get(&*now)
+                    .unwrap_or_else(|_| STORAGE_EBS_ENABLED.default()),
                 give_up_millis: REPAIR_GIVE_UP_MILLIS
                     .get(&*now)
                     .unwrap_or_else(|_| REPAIR_GIVE_UP_MILLIS.default()),

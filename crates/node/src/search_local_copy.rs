@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
+use oss_reader::failure::{Failure, NO_SHARD_AVAILABLE, SearchError};
 use oss_reader::{IndexMeta, ShardFiles};
 
-use super::SearchService;
+use super::{Answer, SearchService};
 use crate::local_copy::{LocalCopies, OpenedOnDisks};
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -27,7 +28,23 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// copies, and notes whether the shard is on node disks and which
     /// writer published the commit (`meta`, `files`' manifest), so its
     /// reads go to holders.
-    pub(super) fn opening(&self, index: &str, shard: u32, files: &ShardFiles, meta: &IndexMeta) {
+    /// A node keeping no local copies has no way to read a shard on node
+    /// disks (no holder is asked from it): its open is refused, retryable.
+    pub(super) fn opening(
+        &self,
+        index: &str,
+        shard: u32,
+        files: &ShardFiles,
+        meta: &IndexMeta,
+    ) -> Result<(), Answer> {
+        if meta.on_disks && self.copies.get().is_none() {
+            // ALLOC: error path; one message and one box.
+            let why = format!(
+                "[{index}][{shard}] is on node disks and this node keeps no local copies to read it through"
+            );
+            let failure = Failure::opensearch(NO_SHARD_AVAILABLE, why);
+            return Err(Answer::Search(Box::new(SearchError::request(503, failure))));
+        }
         if let Some(copies) = self.copies.get() {
             // ALLOC: one shard name an open.
             let name = format!("{index}/{shard}");
@@ -41,6 +58,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 }),
             );
         }
+        Ok(())
     }
 }
 

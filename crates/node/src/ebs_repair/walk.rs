@@ -1,21 +1,30 @@
-//! The repair walk (docs/specs/ebs-repair-walk): with
-//! `serverless.copies.repair` at `hybrid`, a lost holder's recorded shards
-//! are copied up to the rule on live holders before its record is cleared,
-//! instead of clearing it at once. One walk at a time runs on a thread of
-//! its own, so a long walk never stalls the tick that finds deaths.
+//! The repair walk (docs/specs/ebs-repair-walk): a lost holder's recorded
+//! shards are copied up to the rule on live holders before its record is
+//! cleared, instead of clearing it at once, with `serverless.copies.repair`
+//! at `hybrid` or `serverless.storage.ebs.enabled` on. One walk at a time
+//! runs on a thread of its own, so a long walk never stalls the tick that
+//! finds deaths.
 //!
 //! A walk reads the record's lines (every chunk at first, then only the
 //! chunks a partial clear kept), and for each line: an unnamed one is
-//! cleared without a copy (S3 holds its commits); past the give-up time
-//! after the grace, every line is; a named one waits for its index's own
-//! grace (`index.unassigned.node_left.delayed_timeout`, read once an index,
-//! never shorter than the cluster's), then is copied up. Before each batch
-//! the lost node's lease is read once (a revival ends the entry) and the
-//! coordinator re-checks it is still the winner. Then the record is cleared
-//! of the shards copied up or gone; the chunks it kept are read again at
-//! the next walk.
+//! cleared without a copy (S3 holds its commits); a named one waits for its
+//! index's own grace (`index.unassigned.node_left.delayed_timeout`, read
+//! once an index with the index's mode, never shorter than the cluster's),
+//! then is copied up; past the give-up time after the grace it is cleared
+//! without a copy, unless its index is on node disks: such a line is never
+//! given up, whatever the switch says. Before each batch the lost node's
+//! lease is read once (a revival ends the entry) and the coordinator
+//! re-checks it is still the winner. Then the record is cleared of the
+//! shards copied up or gone; the chunks it kept are read again at the next
+//! walk.
+//!
+//! With `serverless.storage.ebs.enabled` on, a record is walked whatever
+//! `serverless.copies.repair` says, unnamed lines and lines whose index
+//! could not be read are kept (one could be of an index on node disks),
+//! and, with the repair off, lines of indices in the object store (or
+//! gone) are cleared without a copy.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use oss_cluster::holdings::Cleared;
@@ -23,11 +32,20 @@ use oss_format::PendingRepair;
 
 use super::{Fleet, gone, winner};
 
+/// The most indices on node disks [`WalkStats::ebs_indices`] names.
+pub const MAX_EBS_NAMED: usize = 16;
+
 /// What the walk reads of the cluster register at each walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WalkSettings {
-    /// `serverless.copies.repair` is `hybrid`: walk; else clear at once.
+    /// `serverless.copies.repair` is `hybrid`: walk; else clear at once,
+    /// unless `ebs`.
     pub on: bool,
+    /// `serverless.storage.ebs.enabled`: indices on node disks may exist,
+    /// so a lost node's record is walked whatever `on` says (its hybrid
+    /// lines cleared without a copy when `on` is false), and its unnamed
+    /// lines are kept: one could be of such an index.
+    pub ebs: bool,
     /// `serverless.copies.repair.give_up_millis`: how long after the grace
     /// a shard still not copied up is cleared without a copy.
     pub give_up_millis: i64,
@@ -47,13 +65,13 @@ pub enum Copied {
 /// Copies a shard up on live holders.
 pub trait ShardCopy: Send + Sync {
     /// Index `index`'s own `index.unassigned.node_left.delayed_timeout`,
-    /// milliseconds: one descriptor read. `None` when unset or the index is
-    /// gone.
+    /// milliseconds (`None` when unset), and whether it is on node disks:
+    /// `(None, false)` when the index is gone. One descriptor read.
     ///
     /// # Errors
     ///
     /// The read failed.
-    fn index_grace(&self, index: &str) -> Result<Option<u64>, String>;
+    fn index_facts(&self, index: &str) -> Result<(Option<u64>, bool), String>;
     /// Has live holders keep shard `shard` (`<uuid>/<n>`) of `index`.
     ///
     /// # Errors
@@ -120,6 +138,17 @@ pub struct WalkStats {
     pub gave_up: u64,
     /// Unnamed lines cleared without a copy.
     pub unnamed: u64,
+    /// Lines of indices in the object store, or gone, cleared without a
+    /// copy while the repair is off (the record walked for lines on node
+    /// disks).
+    pub hybrid_cleared: u64,
+    /// Lines of indices on node disks, or unnamed or unread ones that could
+    /// be, not copied up at the last walk (those in their grace included):
+    /// never given up nor cleared. The last walk's, of whichever entry.
+    pub ebs_waiting: usize,
+    /// Up to 16 (`MAX_EBS_NAMED`) indices on node disks with a line waiting
+    /// at the last walk.
+    pub ebs_indices: BTreeSet<String>,
     /// Index graces read.
     pub graces_read: u64,
     /// Shards still in their index's grace at the last walk.
@@ -136,15 +165,24 @@ impl WalkStats {
         // ALLOC: one short object a stats call.
         let mut out = format!(
             "{{\"walks\":{},\"copied\":{},\"gone\":{},\"gave_up\":{},\"unnamed\":{},\
-             \"graces_read\":{},\"in_grace\":{},\"waiting\":{{",
+             \"hybrid_cleared\":{},\"ebs_waiting\":{},\"graces_read\":{},\"in_grace\":{},\
+             \"ebs_indices\":[",
             self.walks,
             self.copied,
             self.gone,
             self.gave_up,
             self.unnamed,
+            self.hybrid_cleared,
+            self.ebs_waiting,
             self.graces_read,
             self.in_grace
         );
+        for (n, index) in self.ebs_indices.iter().enumerate() {
+            let comma = if n == 0 { "" } else { "," };
+            // Index names hold no quote or backslash.
+            let _ = write!(out, "{comma}\"{index}\"");
+        }
+        out.push_str("],\"waiting\":{");
         for (n, (reason, count)) in self.waiting.iter().enumerate() {
             let comma = if n == 0 { "" } else { "," };
             let _ = write!(out, "{comma}\"{reason}\":{count}");
@@ -172,8 +210,9 @@ pub(super) enum WalkEnd {
 #[derive(Debug)]
 pub(super) struct Report {
     pub(super) end: WalkEnd,
-    /// Index graces known, milliseconds, the ones read this walk added.
-    pub(super) graces: HashMap<String, u64>,
+    /// Index graces known, milliseconds, and whether each index is on
+    /// node disks; the ones read this walk added.
+    pub(super) graces: HashMap<String, (u64, bool)>,
     /// Shards repaired so far, the ones this walk repaired added: a chunk
     /// kept for another shard is read again, and these are not copied
     /// again.
@@ -189,7 +228,7 @@ pub(super) fn run(
     self_id: &str,
     (entry, grace): (&PendingRepair, i64),
     kept: Option<&[usize]>,
-    (graces, repaired): (HashMap<String, u64>, HashSet<String>),
+    (graces, repaired): (HashMap<String, (u64, bool)>, HashSet<String>),
 ) -> Report {
     walk.copy.walk_started();
     let mut report = Report {
@@ -230,48 +269,67 @@ fn walk_record(
     };
     let repaired = &mut report.repaired;
     // ALLOC: one entry a shard to copy, at most the record's lines.
-    let mut to_copy: Vec<(String, String)> = Vec::new();
+    let mut to_copy: Vec<(String, String, bool)> = Vec::new();
     let stats = &mut report.stats;
     for (key, index) in lines {
         if repaired.contains(&key) {
             continue;
         }
         let Some(index) = index else {
+            if settings.ebs {
+                // It could be of an index on node disks: kept.
+                note_ebs(stats, None);
+                continue;
+            }
             // Recorded before names, or by a release: S3 holds its commits.
             stats.unnamed = stats.unnamed.saturating_add(1);
             repaired.insert(key);
             continue;
         };
-        let own = match report.graces.get(&index) {
+        let (own, on_disks) = match report.graces.get(&index) {
             Some(own) => *own,
-            None => match walk.copy.index_grace(&index) {
-                Ok(own) => {
+            None => match walk.copy.index_facts(&index) {
+                Ok((own, on_disks)) => {
+                    let own = (own.unwrap_or(0), on_disks);
                     stats.graces_read = stats.graces_read.saturating_add(1);
-                    let own = own.unwrap_or(0);
                     // ALLOC: one entry an index of the record.
                     report.graces.insert(index.clone(), own);
                     own
                 }
-                Err(_) if past(grace) => grace.unsigned_abs(),
+                Err(_) if past(grace) && !settings.ebs => (grace.unsigned_abs(), false),
                 Err(_) => {
                     note(stats, "error");
+                    if settings.ebs {
+                        // Its mode unread: it could be on node disks.
+                        note_ebs(stats, None);
+                    }
                     continue;
                 }
             },
         };
+        if !on_disks && !settings.on {
+            // Walked for lines on node disks: S3 holds this one's commits.
+            stats.hybrid_cleared = stats.hybrid_cleared.saturating_add(1);
+            repaired.insert(key);
+            continue;
+        }
         // A walk starts only once the cluster's grace passed: a shorter
         // index grace was waited already (clamped to the cluster's).
         let own = i64::try_from(own).unwrap_or(i64::MAX).max(grace);
-        if past(own) {
+        // A line on node disks is never given up: no other copy exists.
+        if !on_disks && past(own) {
             stats.gave_up = stats.gave_up.saturating_add(1);
             repaired.insert(key);
             continue;
         }
         if now < entry.dead_since.saturating_add(own) {
             stats.in_grace = stats.in_grace.saturating_add(1);
+            if on_disks {
+                note_ebs(stats, Some(&index));
+            }
             continue;
         }
-        to_copy.push((key, index));
+        to_copy.push((key, index, on_disks));
     }
     for (n, batch) in to_copy.chunks(settings.width.max(1)).enumerate() {
         if n > 0
@@ -279,7 +337,7 @@ fn walk_record(
         {
             return end;
         }
-        for ((key, _), copied) in batch.iter().zip(copy_batch(&*walk.copy, batch)) {
+        for ((key, index, on_disks), copied) in batch.iter().zip(copy_batch(&*walk.copy, batch)) {
             match copied {
                 Ok(copied) => {
                     let n = match copied {
@@ -290,7 +348,12 @@ fn walk_record(
                     // ALLOC: as above.
                     repaired.insert(key.clone());
                 }
-                Err(reason) => note(stats, reason),
+                Err(reason) => {
+                    note(stats, reason);
+                    if *on_disks {
+                        note_ebs(stats, Some(index));
+                    }
+                }
             }
         }
     }
@@ -328,16 +391,29 @@ fn note(stats: &mut WalkStats, reason: &'static str) {
     *n = n.saturating_add(1);
 }
 
+/// Counts a line on node disks (or one that could be) not copied up,
+/// naming its index while fewer than [`MAX_EBS_NAMED`] are named.
+fn note_ebs(stats: &mut WalkStats, index: Option<&str>) {
+    stats.ebs_waiting = stats.ebs_waiting.saturating_add(1);
+    if let Some(index) = index
+        && stats.ebs_indices.len() < MAX_EBS_NAMED
+        && !stats.ebs_indices.contains(index)
+    {
+        // ALLOC: one name, at most MAX_EBS_NAMED.
+        stats.ebs_indices.insert(index.to_owned());
+    }
+}
+
 /// Copies up the shards of `batch` at once, each on its own scoped thread;
 /// a thread that cannot start or panics waits as an error.
 fn copy_batch(
     copy: &dyn ShardCopy,
-    batch: &[(String, String)],
+    batch: &[(String, String, bool)],
 ) -> Vec<Result<Copied, &'static str>> {
     std::thread::scope(|scope| {
         let started: Vec<_> = batch
             .iter()
-            .map(|(key, index)| {
+            .map(|(key, index, _)| {
                 std::thread::Builder::new()
                     .name("ebs-repair-walk".to_owned())
                     .spawn_scoped(scope, move || copy.copy_up(index, key))

@@ -910,10 +910,11 @@ src/ebs_repair/tests.rs	new		scripted tests of the repair coordinator over an in
 src/ebs_repair/tests/retries.rs	new		the repair's tests of retries, room in the register and departures
 src/ebs_drain/step.rs	new		the look, keep, look step a drain and a repair walk share
 src/ebs_repair/walk.rs	new		the repair walk: a lost holder's recorded shards copied up before its record is cleared (docs/specs/ebs-repair-walk)
-src/ebs_repair/walking.rs	new		how the repair tick runs walks: one walk thread, kept chunks and index graces carried between walks
+src/ebs_repair/walking.rs	new		how the repair tick runs walks: one walk thread, kept chunks and index graces and modes carried between walks
 src/ebs_repair/gate_copy.rs	new		the walk's shard copy over the repair's own gates and the shared drain step
 src/ebs_repair/tests/walk.rs	new		the repair walk's tests over an in-memory record, copies and settings
 src/ebs_repair/tests/walk/again.rs	new		the repair walk's tests of retries, the give-up time and a new winner
+src/ebs_repair/tests/walk/ebs.rs	new		the repair walk's tests of lines of indices on node disks: walked with the repair off, never given up, unnamed lines kept
 src/ebs_drain/tests/start.rs	new		the drain tests of starting on its own thread and the status JSON
 src/ebs_drain/tests/walks.rs	new		the drain's tests of the barrier, waiting shards, backoff, stop and the final reconcile
 src/ebs_drain/tests/wiring.rs	new		the drain's real seams over the S3 emulator: index looks and the holdings record
@@ -936,6 +937,7 @@ src/copy_gate/window.rs	new		how long a writer waits for one holder: the timeout
 src/copy_gate/tests/window.rs	new		tests of the deadline each holder is given
 src/copy_gate/older.rs	new		holder processes that cannot read the deadline and bulk mark, asked without them
 src/copy_gate/tests/flags.rs	new		tests of the deadline and bulk mark each ask carries, and the older-holder fallback
+src/copy_gate/tests/ask_self.rs	new		tests of a repair's gates asking their own node as a holder, and drains and publishes never doing so
 src/copy_gate/tests/own_keep.rs	new		tests of the gate keeping the writer's own copy before any holder is asked, and refusing without it
 src/copy_gate/tests/sources.rs	new		tests of the sources an ebs ask names and how their refusals are handled
 src/copy_gate/tests/wire.rs	new		tests over a real transport: expired asks refused by the handler, bulk asks on the bulk lane, an older holder's refusal
@@ -1020,6 +1022,7 @@ src/copy_gate/sources.rs	new		the nodes a holder copies an ebs commit from, name
 src/local_copy/peer_hold.rs	new		a holder's copy of an ebs commit read from the source nodes its asker named, never the object store
 src/copy_gate/keep.rs	new		a drain's ask and a shard's backoff after a verdict
 src/copy_gate/spare.rs	new		warm spares: holders asked besides the counted ones, best effort, not waited for
+src/copy_gate/rank.rs	new		which nodes a shard's gate asks: the placement ranking, this node only for a repair's keep of a shard on node disks
 src/copy_gate/tests/spares.rs	new		tests; no Java counterpart (the Java shell has no copy gate)
 src/write_log.rs	new		which log an index acknowledges writes on (s3 or quorum), read from its descriptor settings
 src/descriptor_routes_write_log_tests.rs	new		tests of the write-log routing of descriptor_routes
@@ -1051,3 +1054,7 @@ src/state_role/tests/plugins.rs	new		no Java counterpart (the Java shell keeps r
 src/state_role/tests/breaker.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/local_copy/peers/on_disks.rs	new		the shards on node disks a node opened, with the commit's writer, learned at open; bounded (docs/specs/ebs-accept EA-iv)
 src/state_role/splitter.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/local_copy/peers/batch.rs	new		the copier's asks of peers: one batch's peer copiers and one extent's copy from them, every peer for a shard on node disks (moved from peers.rs)
+src/local_copy/peers/on_disks_read.rs	new		reads of a shard on node disks: holders only in their order, cooled last, calls of at most 1 MiB carried on across extents, a retryable NoHolder failure and a short shard cool-down (docs/specs/ebs-accept EA-iv)
+src/local_copy/tests/on_disks_read.rs	new		tests of reads of a shard on node disks from holders only
+src/local_copy/tests/on_disks_copy.rs	new		tests of the copier of a shard on node disks: every peer asked, never the object store

@@ -40,7 +40,7 @@ pub(super) fn status_of(err: &BlobError) -> Reply {
         BlobError::InvalidRange => (416, "InvalidRange"),
         BlobError::Throttled | BlobError::Busy => (503, "SlowDown"),
         BlobError::Conflict => (409, "ConditionalRequestConflict"),
-        BlobError::Unavailable => (500, "InternalError"),
+        BlobError::Unavailable | BlobError::NoHolder => (500, "InternalError"),
         BlobError::CapacityExceeded => (507, "InsufficientStorage"),
         BlobError::Denied => (403, "AccessDenied"),
         BlobError::Unexpected(_)

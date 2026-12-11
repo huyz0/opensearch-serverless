@@ -22,7 +22,7 @@ use oss_types::settings::{Live, Source};
 
 use crate::copies_setting::PEER_READS;
 use crate::copy_gate::{GateConfig, Mode, Shape};
-use crate::local_copy::{NoPeer, Peer, PeerSource, READ_DEADLINE, ReadPeers};
+use crate::local_copy::{MAX_READ_THROUGH, NoPeer, Peer, PeerSource, READ_DEADLINE, ReadPeers};
 use crate::push_link::Leases;
 
 /// How long one peer call of a copy waits: a quick answer or S3.
@@ -54,12 +54,15 @@ pub use crate::peer_blob::PeerUse;
 
 impl PeerUse {
     /// How long one call waits: [`PEER_DEADLINE`] for the copier,
-    /// [`READ_DEADLINE`] for a search's read.
+    /// [`READ_DEADLINE`] for a search's read, and for a read of a shard on
+    /// node disks the allowance of a whole call (each call waits its own
+    /// length's).
     #[must_use]
     pub const fn deadline(self) -> Duration {
         match self {
-            Self::Copy => PEER_DEADLINE,
+            Self::Copy | Self::OnDisksCopy => PEER_DEADLINE,
             Self::Read => READ_DEADLINE,
+            Self::OnDisks => crate::peer_blob::call_allowance(MAX_READ_THROUGH),
         }
     }
 }
@@ -116,6 +119,15 @@ fn rule(source: &dyn Source, index: Option<usize>) -> CopyRule {
 }
 
 impl FleetPeers {
+    /// Whether shard `shard` (`index/n`) is on node disks, by its facts.
+    fn on_disks(&self, shard: &str) -> bool {
+        shard
+            .rsplit_once('/')
+            .and_then(|(index, n)| Some((index, n.parse::<u32>().ok()?)))
+            .and_then(|(index, n)| (self.facts)(index, n))
+            .is_some_and(|facts| facts.on_disks)
+    }
+
     /// The candidates for shard `shard` (`index/n`) under the register
     /// `source`, best first, never empty: in this node's zone, or for a
     /// shard on node disks in every zone ([`on_disks_order`]); and whether
@@ -206,18 +218,26 @@ fn on_disks_order(
 impl PeerSource for FleetPeers {
     fn peers(&self, shard: &str) -> Result<Vec<Peer>, NoPeer> {
         let source = self.live.current();
-        if !matches!(
+        let on = matches!(
             PEER_READS.get(&*source).ok(),
             Some("copies" | "read_through")
-        ) {
+        );
+        // A shard on node disks has no other source: its copier asks peers
+        // whatever the setting says, on the holders' copy lane. Off, no
+        // other shard is ranked.
+        if !on && !self.on_disks(shard) {
             return Err(NoPeer::Off);
         }
-        Ok(self
-            .candidates(&*source, shard)?
-            .0
+        let (ids, on_disks) = self.candidates(&*source, shard)?;
+        let using = if on_disks {
+            PeerUse::OnDisksCopy
+        } else {
+            PeerUse::Copy
+        };
+        Ok(ids
             .into_iter()
             .map(|id| {
-                let store = (self.connect)(&id, PeerUse::Copy);
+                let store = (self.connect)(&id, using);
                 Peer { id, store }
             })
             .collect())
@@ -234,6 +254,10 @@ impl PeerSource for FleetPeers {
 
     fn read_store(&self, id: &str) -> Option<Arc<dyn BlobStore>> {
         Some((self.connect)(id, PeerUse::Read))
+    }
+
+    fn on_disks_store(&self, id: &str) -> Option<Arc<dyn BlobStore>> {
+        Some((self.connect)(id, PeerUse::OnDisks))
     }
 }
 

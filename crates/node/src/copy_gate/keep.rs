@@ -1,6 +1,6 @@
 //! A drain's ask and a shard's backoff after a verdict.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_cluster::copies::WriterCopy;
@@ -26,6 +26,28 @@ impl ShardGate {
         let config = self.gates.config();
         let window = Window::new(Instant::now(), budget.min(CAP), CAP, config.rate).bulk();
         self.decide_files(self.rule(&config), writer, key, files, window, 0)
+    }
+
+    /// [`Self::keep`] for a shard on node disks, asked by a repair or a
+    /// drain: the gate learns the mode, no writer's copy counts (a live
+    /// lease does not show the commit's writer still holds it), and each
+    /// holder asked copies from `named` (the commit's confirmed holders and
+    /// writer, as its register names them), this node first when it
+    /// `holds` the shard, then the holders it remembers, then the ranking.
+    pub fn keep_on_disks(
+        &self,
+        (key, files): ((u64, u64), &Arc<[CopyFile]>),
+        budget: Duration,
+        (named, holds): (&[String], bool),
+    ) -> GateVerdict {
+        {
+            let mut disks = self.disks.lock().unwrap_or_else(PoisonError::into_inner);
+            disks.on = Some(true);
+            // ALLOC: at most the manifest's holders and its writer, a repair's
+            // or drain's ask.
+            disks.named = Some((named.to_vec(), holds));
+        }
+        self.keep(WriterCopy::Absent, key, files, budget)
     }
 
     /// Settles the shard's backoff after `verdict`.

@@ -60,9 +60,15 @@ fn fleet(
         (
             Box::new(move |_, _| facts.clone()),
             Box::new(move |id, using: PeerUse| {
-                seen.lock()
-                    .unwrap()
-                    .push(format!("{id}@{}", using.deadline().as_millis()));
+                seen.lock().unwrap().push(format!(
+                    "{id}@{}{}",
+                    using.deadline().as_millis(),
+                    if using.lane().is_some() {
+                        "/copy-lane"
+                    } else {
+                        ""
+                    }
+                ));
                 Arc::new(Emulator::new(1 << 20, 1)) as Arc<dyn BlobStore>
             }),
         ),
@@ -427,4 +433,33 @@ fn the_holders_a_commit_names_come_first_in_their_zone_and_a_dead_one_is_skipped
         "{ids:?}"
     );
     assert!(!ids.iter().any(|id| id == "gone"));
+}
+
+// docs/specs/ebs-accept AC-7
+#[test]
+fn a_shard_on_node_disks_is_copied_from_its_read_candidates_on_the_copy_lane_whatever_the_setting()
+{
+    let leases = two_zones(Some("a"));
+    let off = [("serverless.copies.peer_reads", "off")];
+    for settings in [&[][..], &off[..], ON] {
+        let facts = on_disks(None, Some("n4"));
+        let (peers, connected) = fleet("me", leases.clone(), settings, facts);
+        let ids = peers.read_peers("logs/3").unwrap().ids;
+        let got: Vec<String> = peers
+            .peers("logs/3")
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(got, ids, "{settings:?}");
+        let lane: Vec<String> = ids
+            .iter()
+            .map(|id| format!("{id}@{}/copy-lane", PEER_DEADLINE.as_millis()))
+            .collect();
+        assert_eq!(*connected.lock().unwrap(), lane);
+    }
+    // A shard in the object store has none while peer reads are off.
+    let (peers, connected) = fleet("me", leases, &off, writer("n1"));
+    assert_eq!(peers.peers("logs/3").err(), Some(NoPeer::Off));
+    assert!(connected.lock().unwrap().is_empty());
 }

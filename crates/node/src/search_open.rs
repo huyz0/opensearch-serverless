@@ -197,7 +197,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                     never_fits(&e),
                 ))
             })?;
-        self.opening(index, shard, &files, &meta);
+        self.opening(index, shard, &files, &meta)?;
         // The prefetch's bytes are held for the open alone.
         let (prefetch, _prefetch_held) = self.open_prefetch(&files, &meta);
         // The modules load beside the commit's files: a module's key comes
@@ -401,12 +401,9 @@ pub(super) fn open_failure(index: &str, e: ReaderError) -> Answer {
             let failure = Failure::opensearch("cluster_block_exception", e.to_string());
             Answer::Search(Box::new(SearchError::request(403, failure)))
         }
-        e => {
-            // ALLOC: error path; one message.
-            let failure = Failure::opensearch("exception", e.to_string());
-            // ALLOC: error path; one box.
-            Answer::Search(Box::new(SearchError::request(500, failure)))
-        }
+        // ALLOC: error path; one message and one box. A read no holder of
+        // a shard on node disks answered is a retryable 503.
+        e => Answer::Search(Box::new(SearchError::of_open(e.to_string()))),
     }
 }
 

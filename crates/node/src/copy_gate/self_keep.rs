@@ -85,8 +85,20 @@ pub(super) struct Own {
     local: OnceLock<Arc<dyn oss_blob::BlobStore>>,
 }
 
-/// Whether a shard's index is on node disks, as its gate last learnt.
-pub(super) type KnownDisks = Mutex<Option<bool>>;
+/// Whether a shard's index is on node disks, as its gate last learnt, and
+/// who a repair's or drain's look named as holding its commit.
+pub(super) type KnownDisks = Mutex<Disks>;
+
+/// What a shard's gate knows of its index on node disks.
+#[derive(Debug, Default)]
+pub(super) struct Disks {
+    /// Whether the index is on node disks; `None` until named.
+    pub(super) on: Option<bool>,
+    /// The nodes the commit last asked about by a repair or drain names as
+    /// holding it (its confirmed holders and its writer), and whether this
+    /// node holds it too; `None` for the publisher's own asks.
+    pub(super) named: Option<(Vec<String>, bool)>,
+}
 
 impl CopyGates {
     /// Keeps the writer's own copies through `keep` (the node's holder,
@@ -119,7 +131,7 @@ impl ShardGate {
     /// Tells the gate its shard opened on node disks, as the index's
     /// descriptor names it.
     pub fn opened_on_disks(&self) {
-        *self.disks.lock().unwrap_or_else(PoisonError::into_inner) = Some(true);
+        self.disks.lock().unwrap_or_else(PoisonError::into_inner).on = Some(true);
     }
 
     /// Whether this shard's index is on node disks: once named so, by its
@@ -134,9 +146,9 @@ impl ShardGate {
             .and_then(|read| read(&self.index, &self.uuid));
         let mut known = self.disks.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(named) = named {
-            *known = Some(known.unwrap_or(false) || named);
+            known.on = Some(known.on.unwrap_or(false) || named);
         }
-        known.unwrap_or(false)
+        known.on.unwrap_or(false)
     }
 
     /// Keeps the commit at `key` through `keep`: only what it adds to the

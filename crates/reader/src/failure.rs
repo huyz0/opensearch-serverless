@@ -14,6 +14,10 @@ use std::io::{self, Write};
 
 use oss_rest::write_json_str;
 
+/// The type of a search's failure when no holder of a shard on node disks
+/// answered its read: retryable, as stock answers a shard with no copy.
+pub const NO_SHARD_AVAILABLE: &str = "no_shard_available_action_exception";
+
 /// A metadata value written after an exception's reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Meta {
@@ -157,6 +161,17 @@ impl SearchError {
         }
     }
 
+    /// The failure a shard open whose error says `message` ends in: a
+    /// read of a shard on node disks no holder answered
+    /// ([`oss_blob::NO_HOLDER`]) is a retryable 503
+    /// ([`NO_SHARD_AVAILABLE`]), anything else a 500.
+    pub fn of_open(message: String) -> Self {
+        if message.contains(oss_blob::NO_HOLDER) {
+            return Self::request(503, Failure::opensearch(NO_SHARD_AVAILABLE, message));
+        }
+        Self::request(500, Failure::opensearch("exception", message))
+    }
+
     /// A failure of the request itself.
     pub fn request(status: u16, failure: Failure) -> Self {
         Self {
@@ -242,6 +257,15 @@ mod tests {
 
     fn body(e: &SearchError) -> String {
         String::from_utf8(e.to_body()).expect("utf-8")
+    }
+
+    // docs/specs/ebs-accept AC-7
+    #[test]
+    fn an_open_no_holder_answered_is_a_retryable_503_and_any_other_a_500() {
+        let e = SearchError::of_open(oss_blob::BlobError::NoHolder.to_string());
+        assert_eq!((e.status, e.failure.kind), (503, NO_SHARD_AVAILABLE));
+        let e = SearchError::of_open("corrupt".to_owned());
+        assert_eq!((e.status, e.failure.kind), (500, "exception"));
     }
 
     #[test]

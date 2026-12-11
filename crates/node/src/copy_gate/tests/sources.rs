@@ -207,3 +207,65 @@ fn a_hybrid_shard_names_no_sources() {
     assert_eq!(publish(&gate, 10), GateVerdict::Enough);
     assert!(link.sent().iter().all(|(_, r)| r.sources.is_empty()));
 }
+
+/// One commit's extents, as a repair's or drain's look reads them.
+fn extents() -> Arc<[oss_transport::actions::copy_confirm::CopyFile]> {
+    Arc::from(vec![oss_transport::actions::copy_confirm::CopyFile {
+        key: "segments/logs#u1#0/t=3/_0.cfs".to_owned(),
+        offset: 0,
+        len: 10,
+    }])
+}
+
+// docs/specs/ebs-accept EA-v (AC-7)
+#[test]
+fn a_repairs_ask_counts_no_writer_and_names_the_commits_live_holders_never_itself() {
+    let link = super::Scripted::confirming();
+    // A repair's gates: no publisher tells them the mode.
+    let (repair, _) = gates(fleet(), &link, Mode::Enforce);
+    let gate = repair.for_shard("logs", "u1", 0);
+    let named = ["gone".to_owned(), "c1".to_owned(), "w".to_owned()];
+    let verdict = gate.keep_on_disks(((3, 10), &extents()), LONG, (&named, false));
+    assert_eq!(verdict, GateVerdict::Enough);
+    let sent = link.sent();
+    // Two holders in two zones: no writer's copy counts.
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for (holder, ask) in &sent {
+        let sources = &ask.sources;
+        assert!(!sources.contains(holder), "never itself: {sources:?}");
+        assert!(!sources.iter().any(|s| s == "gone"), "a live one only");
+        let want: Vec<&str> = ["c1", "w"].into_iter().filter(|s| s != holder).collect();
+        assert_eq!(
+            sources[..want.len()],
+            want,
+            "the commit's first: {sources:?}"
+        );
+    }
+    // A drain's node holds the shard: it comes first.
+    let link = super::Scripted::confirming();
+    let (repair, _) = gates(fleet(), &link, Mode::Enforce);
+    let gate = repair.for_shard("logs", "u1", 0);
+    let named = ["c1".to_owned()];
+    gate.keep_on_disks(((3, 10), &extents()), LONG, (&named, true));
+    let (holder, ask) = &link.sent()[0];
+    let want: Vec<&str> = ["w", "c1"].into_iter().filter(|s| s != holder).collect();
+    assert_eq!(ask.sources[..want.len()], want);
+}
+
+// docs/specs/ebs-accept EA-v (AC-7)
+#[test]
+fn past_the_named_nodes_come_the_remembered_holders_then_the_ranking() {
+    // Holders that refuse: none is remembered by this ask.
+    let link = super::Scripted::new(Box::new(|_, _| {
+        Ok(CopyConfirmResponse::Refused(Refusal::NoPeerCopy))
+    }));
+    let (repair, _) = gates(fleet(), &link, Mode::Enforce);
+    let gate = repair.for_shard("logs", "u1", 0);
+    remembered(&gate, "b2", "e-b2", 9);
+    let named = ["gone".to_owned(), "c1".to_owned()];
+    gate.keep_on_disks(((3, 10), &extents()), LONG, (&named, false));
+    let sources = gate.sources("a1", (3, 10)).expect("on node disks");
+    // The live named node, the remembered holder, then the ranking's rest
+    // (never this node, which holds nothing, nor the holder), each once.
+    assert_eq!(sources, ["c1", "b2", "b1"]);
+}

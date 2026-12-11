@@ -14,6 +14,7 @@ use crate::ebs_repair::{Copied, Repair, ShardCopy, Walk, WalkRecords, WalkSettin
 use oss_cluster::holdings::Cleared;
 
 mod again;
+mod ebs;
 
 type Line = (String, Option<String>);
 
@@ -89,6 +90,10 @@ impl WalkRecords for Arc<Record> {
 struct Copies {
     answers: Mutex<BTreeMap<String, Result<Copied, &'static str>>>,
     graces: Mutex<BTreeMap<String, u64>>,
+    /// Indices on node disks.
+    disks: Mutex<Vec<String>>,
+    /// While set, every index read fails.
+    unreadable: Mutex<bool>,
     grace_reads: AtomicUsize,
     copied: Mutex<Vec<String>>,
     /// While set, every copy waits for it to clear.
@@ -99,9 +104,13 @@ struct Copies {
 }
 
 impl ShardCopy for Arc<Copies> {
-    fn index_grace(&self, index: &str) -> Result<Option<u64>, String> {
+    fn index_facts(&self, index: &str) -> Result<(Option<u64>, bool), String> {
         self.grace_reads.fetch_add(1, Ordering::SeqCst);
-        Ok(self.graces.lock().unwrap().get(index).copied())
+        if *self.unreadable.lock().unwrap() {
+            return Err("unreadable".to_owned());
+        }
+        let on_disks = self.disks.lock().unwrap().iter().any(|d| d == index);
+        Ok((self.graces.lock().unwrap().get(index).copied(), on_disks))
     }
 
     fn copy_up(&self, index: &str, shard: &str) -> Result<Copied, &'static str> {
@@ -126,6 +135,7 @@ struct WalkRig {
     record: Arc<Record>,
     copies: Arc<Copies>,
     on: Arc<AtomicBool>,
+    ebs: Arc<AtomicBool>,
     give_up: Arc<AtomicI64>,
 }
 
@@ -147,13 +157,15 @@ impl WalkRig {
             record,
             copies: Arc::new(Copies::default()),
             on: Arc::new(AtomicBool::new(true)),
+            ebs: Arc::new(AtomicBool::new(false)),
             give_up: Arc::new(AtomicI64::new(10 * GRACE)),
         }
     }
 
     fn repair(&self) -> Repair {
-        let (on, give_up, now) = (
+        let (on, ebs, give_up, now) = (
             Arc::clone(&self.on),
+            Arc::clone(&self.ebs),
             Arc::clone(&self.give_up),
             Arc::clone(&self.rig.now),
         );
@@ -163,6 +175,7 @@ impl WalkRig {
             copy: Arc::new(Arc::clone(&self.copies)),
             settings: Box::new(move || WalkSettings {
                 on: on.load(Ordering::SeqCst),
+                ebs: ebs.load(Ordering::SeqCst),
                 give_up_millis: give_up.load(Ordering::SeqCst),
                 width: 2,
             }),

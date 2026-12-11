@@ -1,5 +1,6 @@
 //! The thread that copies queued extents into the copy directory, from a
-//! peer that holds them when peer reads are on, else from S3.
+//! peer that holds them when peer reads are on, else from S3. A shard on
+//! node disks has no copy in S3: its extents come from peers only.
 
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
@@ -46,6 +47,7 @@ pub(super) fn run(
                 return;
             }
             let (key, offset, len) = extent;
+            let on_disks = shared.peers.copies_on_disks(&shard, key);
             if !named_now(shared, key, *offset, *len) {
                 // The shard moved on, or was given up, since this was queued.
                 shared.stale.fetch_add(1, Ordering::Relaxed);
@@ -56,11 +58,19 @@ pub(super) fn run(
             // Each file of the run checked against its own footer.
             let blob = shared.blob(extent, files);
             let mut attempt = || {
-                // A peer that holds it first, S3 after.
+                // A peer that holds it first, S3 after (never for a shard
+                // on node disks).
                 shared
                     .peers
-                    .copy(&peers, &shard, blob, (into, &mut peer_buf))
-                    .unwrap_or_else(|| copier.copy(&[blob], into, &mut buf))
+                    .copy((&peers, on_disks), &shard, blob, (into, &mut peer_buf))
+                    .unwrap_or_else(|| {
+                        if on_disks {
+                            shared.peers.unserved_copy();
+                            Err(BlobError::NoHolder)
+                        } else {
+                            copier.copy(&[blob], into, &mut buf)
+                        }
+                    })
             };
             let mut copied = attempt();
             if copied == Err(BlobError::CapacityExceeded)

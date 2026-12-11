@@ -152,3 +152,43 @@ fn an_open_notes_a_shard_on_node_disks_with_its_commits_writer_and_never_one_in_
     assert_eq!(holders, ["h1", "h2"], "the manifest's holders");
     assert_eq!(copies.on_disks("idx/0"), None, "in the bucket");
 }
+
+// docs/specs/ebs-accept AC-7
+#[test]
+fn a_node_keeping_no_local_copies_refuses_a_shard_on_node_disks_retryably() {
+    let s3 = s3();
+    let spec = Spec::new("disks", 20).with_settings(r#"{"index.serverless.storage.mode":"ebs"}"#);
+    for (key, bytes) in blobs("", &spec) {
+        s3.put(&key, &mut SliceSource::new(&bytes), &mut [0u8; 4096])
+            .expect("put");
+    }
+    let budget = budget();
+    let plain = service(Arc::clone(&s3) as Arc<dyn BlobStore>, &budget);
+    let before = s3.meter().count(S3Op::GetRange);
+    let refused = plain.open("disks", 0).expect_err("refused");
+    assert_eq!(refused.status, 503);
+    assert_eq!(
+        refused.failure.kind,
+        oss_reader::failure::NO_SHARD_AVAILABLE
+    );
+    assert_eq!(
+        s3.meter().count(S3Op::GetRange),
+        before,
+        "no segment byte read"
+    );
+    plain.open("idx", 0).expect("a hybrid index opens");
+}
+
+// docs/specs/ebs-accept AC-7
+#[test]
+fn an_open_no_holder_answered_fails_retryably_as_no_shard_available() {
+    let answer = super::super::open_shard::open_failure(
+        "disks",
+        oss_reader::ReaderError::Blob(oss_blob::BlobError::NoHolder),
+    );
+    let super::super::Answer::Search(e) = answer else {
+        panic!("a search failure");
+    };
+    assert_eq!(e.status, 503);
+    assert_eq!(e.failure.kind, oss_reader::failure::NO_SHARD_AVAILABLE);
+}

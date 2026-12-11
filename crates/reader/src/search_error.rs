@@ -87,6 +87,13 @@ impl ShardError {
         if let Some(failure) = crate::script_failure::of_message(&message) {
             return Self::bad_request(failure);
         }
+        // No holder of a shard on node disks answered: retryable.
+        if message.contains(oss_blob::NO_HOLDER) {
+            return Self {
+                status: 503,
+                failure: Failure::opensearch(crate::failure::NO_SHARD_AVAILABLE, message),
+            };
+        }
         Self {
             status: 500,
             // ALLOC: error path; one message.
@@ -112,6 +119,21 @@ mod tests {
         assert_eq!(error.failure.kind, "circuit_breaking_exception");
         let other = lucene_store::Error::Io(std::io::Error::other("download failed")).into();
         assert_eq!(ShardError::lucene(other).status, 500);
+    }
+
+    // docs/specs/ebs-accept AC-7
+    #[test]
+    fn a_read_no_holder_answered_is_a_retryable_503_through_the_engines_wrapping() {
+        // As the engine store wraps a store failure.
+        let io = std::io::Error::other(oss_blob::BlobError::NoHolder);
+        let error = ShardError::lucene(lucene_store::Error::Io(io).into());
+        assert_eq!(error.status, 503);
+        assert_eq!(error.failure.kind, crate::failure::NO_SHARD_AVAILABLE);
+        let other = std::io::Error::other(oss_blob::BlobError::Unavailable);
+        assert_eq!(
+            ShardError::lucene(lucene_store::Error::Io(other).into()).status,
+            500
+        );
     }
 
     #[test]

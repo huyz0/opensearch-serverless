@@ -82,7 +82,11 @@ pub(super) fn install(
         let peer = TransportPeer::new(Arc::clone(&client), Arc::clone(&auth), leases.clone(), id);
         // ALLOC: one store a peer asked: a few a copier's batch, one a
         // search's read that missed the local copies under read_through.
-        let timed = Arc::new(TimedPeer::new(peer, using.deadline()));
+        let timed = TimedPeer::new(peer, using.deadline());
+        let timed = Arc::new(match using.lane() {
+            Some(lane) => timed.on_lane(lane),
+            None => timed,
+        });
         Arc::new(PeerBlobStore::for_use(timed, using)) as Arc<dyn BlobStore>
     };
     let clock = Arc::clone(clock);

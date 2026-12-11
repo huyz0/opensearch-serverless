@@ -178,9 +178,10 @@ impl ReadCounters {
 
 /// What a blob key names.
 #[derive(Debug, PartialEq, Eq)]
-enum Named<'a> {
-    /// A blob of a shard's term container: its index and shard number.
-    Shard(&'a str, &'a str),
+pub(super) enum Named<'a> {
+    /// A blob of a shard's term container: its index, uuid and shard
+    /// number.
+    Shard(&'a str, &'a str, &'a str),
     /// A node pack's blob.
     Pack,
     /// Anything else.
@@ -190,7 +191,7 @@ enum Named<'a> {
 /// What `key` names, from its spelling alone (crates/format/src/keys.rs):
 /// `{base}segments/<index>#<uuid>#<shard>/t=<term>/<blob>`, where a packed
 /// blob's name may hold `/`, or `{base}packs/<node>/e=<epoch>/<ordinal>`.
-fn named(key: &str) -> Named<'_> {
+pub(super) fn named(key: &str) -> Named<'_> {
     const ROOT: &str = "segments/";
     let mut from = 0;
     while let Some(at) = key.get(from..).and_then(|rest| rest.find(ROOT)) {
@@ -229,7 +230,7 @@ fn shard_blob(rest: &str) -> Option<Named<'_>> {
                 && !shard.is_empty()
                 && shard.bytes().all(|b| b.is_ascii_digit()) =>
         {
-            Some(Named::Shard(index, shard))
+            Some(Named::Shard(index, uuid, shard))
         }
         _ => None,
     }
@@ -374,7 +375,7 @@ impl PeerFirst {
             return None;
         }
         let (index, number) = match named(key) {
-            Named::Shard(index, number) => (index, number),
+            Named::Shard(index, _, number) => (index, number),
             // A whole GET of a pack is not a read a peer could serve.
             Named::Pack if len == u64::MAX => return None,
             Named::Pack => return note(&reads.reads.packs),
@@ -403,6 +404,15 @@ impl BlobStore for PeerFirst {
         buf: &mut [u8],
         sink: &mut dyn ChunkSink,
     ) -> BlobResult<GetOutcome> {
+        // A shard on node disks has no copy below: holders only.
+        if let Named::Shard(index, uuid, number) = named(key)
+            && let Some(shard) = self.shared.peers.on_disks_shard((index, uuid, number))
+        {
+            return self
+                .shared
+                .peers
+                .read_on_disks((&shard, key, range), buf, sink);
+        }
         if let Some(answer) = self.peer(key, range, buf, sink) {
             return answer;
         }

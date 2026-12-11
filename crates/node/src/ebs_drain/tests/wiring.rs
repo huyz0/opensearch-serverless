@@ -74,6 +74,7 @@ fn ac11_a_look_reads_the_descriptor_and_the_register_and_tells_the_cases_apart()
             term: 0,
             generation: 0,
             files: Arc::from(Vec::new()),
+            on_disks: None,
         },
         "no register"
     );
@@ -87,6 +88,7 @@ fn ac11_a_look_reads_the_descriptor_and_the_register_and_tells_the_cases_apart()
         term,
         generation,
         files,
+        ..
     } = look("u1", 0)
     else {
         panic!("a commit");
@@ -246,6 +248,7 @@ fn ac11_the_extents_are_the_writers_and_the_key_is_the_registers() {
             term: 3,
             generation,
             files: writers,
+            on_disks: None,
         }
     );
 }
@@ -302,7 +305,7 @@ fn a_walk_reads_one_descriptor_an_index_until_it_forgets() {
     register(&s3, "u1", 1, &manifest(&["_1.si"]));
     let gets = || s3.meter().count(S3Op::Get);
     let before = gets();
-    assert_eq!(walk.node_left_delayed("logs"), Ok(Some(300_000)));
+    assert_eq!(walk.index_facts("logs"), Ok((Some(300_000), false)));
     assert_eq!(gets() - before, 1, "the descriptor");
     for shard in [0, 1, 0, 1] {
         assert!(matches!(
@@ -322,7 +325,7 @@ fn a_walk_reads_one_descriptor_an_index_until_it_forgets() {
         assert!(matches!(drain.look("logs", "u1", 0), Look::Commit { .. }));
     }
     assert_eq!(gets() - before, 4);
-    assert_eq!(drain.node_left_delayed("absent"), Ok(None));
+    assert_eq!(drain.index_facts("absent"), Ok((None, false)));
 }
 
 // docs/specs/ebs-repair-walk AC-7, AC-8
@@ -406,4 +409,34 @@ fn the_start_check_keeps_what_it_cannot_decide_or_an_index_still_uses() {
     assert_eq!(looks.failed, ["u9/0"], "and says so");
     let gone = commits(&s3).looks(&held).gone;
     assert_eq!(gone, ["u9/0", "u1/900"], "read at the next start");
+}
+
+// docs/specs/ebs-accept EA-v (AC-7)
+#[test]
+fn a_look_at_an_index_on_node_disks_names_its_commits_holders_and_writer() {
+    let s3 = store();
+    let ebs = br#"{"index.serverless.storage.mode":"ebs"}"#;
+    create(
+        &s3,
+        &IndexRecord {
+            settings: ebs,
+            ..IndexRecord::new("logs", "u1", 2)
+        },
+    );
+    let named =
+        oss_format::manifest_with_holders(&manifest(&["_0.si"]), &["h1", "h2"]).expect("holders");
+    register(&s3, "u1", 0, &named);
+    let drain = commits(&s3);
+    let before = s3.meter().count(S3Op::Get);
+    let Look::Commit { on_disks, .. } = drain.look("logs", "u1", 0) else {
+        panic!("a commit");
+    };
+    let want = ["h1".to_owned(), "h2".to_owned(), "w".to_owned()];
+    assert_eq!(on_disks.as_deref(), Some(&want[..]));
+    assert_eq!(s3.meter().count(S3Op::Get) - before, 2, "no extra request");
+    // Nothing published yet: still on node disks, naming no one.
+    let Look::Commit { on_disks, .. } = drain.look("logs", "u1", 1) else {
+        panic!("the absent register's commit");
+    };
+    assert_eq!(on_disks.as_deref(), Some(&[][..]));
 }

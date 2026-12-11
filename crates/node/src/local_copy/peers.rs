@@ -3,7 +3,9 @@
 //! a while which peer missed which shard, and which peer failed or was
 //! slow, so a wrong guess costs one call a peer, not one an extent.
 
+mod batch;
 mod on_disks;
+mod on_disks_read;
 mod read_through;
 mod watched;
 
@@ -12,13 +14,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use oss_blob::copy::{Blob, CopyReport, Extents, Pace};
-use oss_blob::{BlobError, BlobResult, BlobStore, FsStore, RelayCopier, ShardCopier};
+use oss_blob::copy::{Extents, Pace};
+use oss_blob::{BlobError, BlobStore};
 
 pub use on_disks::OpenedOnDisks;
+pub use on_disks_read::{ON_DISKS_BUDGET, OnDisksReadStats, SHARD_COOL_FOR};
 pub(super) use read_through::PeerFirst;
 pub use read_through::{LARGE_READ, MAX_READ_THROUGH, READ_DEADLINE, ReadStats};
-use watched::{Blame, Watched};
 pub use watched::{FIRST_BYTE, MIN_PEER_RATE};
 
 /// The most peers asked for one extent.
@@ -87,6 +89,14 @@ pub trait PeerSource: Send + Sync {
     /// A store over node `id`'s local copies whose reads wait at most
     /// [`READ_DEADLINE`]; `None` by default.
     fn read_store(&self, _id: &str) -> Option<Arc<dyn BlobStore>> {
+        None
+    }
+
+    /// A store over node `id`'s local copies for a read of a shard on
+    /// node disks: calls of at most 1 MiB, each waiting as long as its
+    /// length allows, a part held answered with the bytes held. `None` by
+    /// default.
+    fn on_disks_store(&self, _id: &str) -> Option<Arc<dyn BlobStore>> {
         None
     }
 }
@@ -245,6 +255,8 @@ pub(super) struct PeerReads {
     read_misses: Mutex<Misses>,
     /// The shards on node disks this node opened.
     on_disks: on_disks::OnDisks,
+    /// What reads of those shards did.
+    on_disks_reads: on_disks_read::OnDisksReads,
 }
 
 fn lock(misses: &Mutex<Misses>) -> std::sync::MutexGuard<'_, Misses> {
@@ -274,114 +286,10 @@ fn note(misses: &Mutex<Misses>, peer: &str, shard: Option<&str>, wait: Duration)
     lock(misses).note((peer, shard), until, now);
 }
 
-/// The copiers over one batch's peers, built once a batch.
-pub(super) struct BatchPeers {
-    peers: Vec<(String, Arc<Watched>, RelayCopier)>,
-}
-
-impl BatchPeers {
-    /// Whether any peer is asked in this batch.
-    pub(super) fn any(&self) -> bool {
-        !self.peers.is_empty()
-    }
-}
-
 impl PeerReads {
     /// Sets the pace and extent index peer copies share with the copier.
     pub(super) fn set_parts(&self, pace: Arc<dyn Pace>, extents: Arc<Extents>) {
         self.parts.set((pace, extents)).ok();
-    }
-
-    /// The copiers over the peers to ask for `shard`'s batch.
-    pub(super) fn batch(&self, shard: &str) -> BatchPeers {
-        let (Some(source), Some((pace, extents))) = (self.source.get(), self.parts.get()) else {
-            // ALLOC: none.
-            return BatchPeers { peers: Vec::new() };
-        };
-        let found = source.peers(shard);
-        if !matches!(found, Err(NoPeer::Off)) {
-            self.on.store(true, Ordering::Relaxed);
-        }
-        let counter = match &found {
-            Ok(_) | Err(NoPeer::Off) => None,
-            Err(NoPeer::NoZone) => Some(&self.no_zone),
-            Err(NoPeer::OtherZone) => Some(&self.other_zone),
-            Err(NoPeer::Unknown) => Some(&self.no_candidate),
-        };
-        if let Some(counter) = counter {
-            counter.fetch_add(1, Ordering::Relaxed);
-        }
-        let peers = found
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| {
-                let watched = Arc::new(Watched::new(p.store));
-                let copier =
-                    RelayCopier::new(Arc::clone(&watched) as Arc<dyn BlobStore>, Arc::clone(pace))
-                        .with_extents(Arc::clone(extents));
-                (p.id, watched, copier)
-            })
-            .collect();
-        BatchPeers { peers }
-    }
-
-    /// Copies `blob` of `shard` from at most [`MAX_ASKED`] peers not
-    /// missed lately; `None` when no peer copied it (S3 next). An error
-    /// not of the peer's making (no room, the local disk) ends the asks:
-    /// S3 would meet it too.
-    pub(super) fn copy(
-        &self,
-        batch: &BatchPeers,
-        shard: &str,
-        blob: Blob<'_>,
-        (into, buf): (&FsStore, &mut [u8]),
-    ) -> Option<BlobResult<CopyReport>> {
-        let mut asked = 0usize;
-        for (id, watched, copier) in &batch.peers {
-            if asked >= MAX_ASKED {
-                break;
-            }
-            if self.missed(id, shard, Instant::now()) {
-                continue;
-            }
-            watched.arm(blob.len);
-            let copied = copier.copy(&[blob], into, buf);
-            let blame = watched.blame();
-            if blame != Blame::Untouched {
-                asked = asked.saturating_add(1);
-                self.asked.fetch_add(1, Ordering::Relaxed);
-            }
-            match (copied, blame) {
-                (Ok(report), blame) => {
-                    if report.copied > 0 {
-                        self.extents.fetch_add(1, Ordering::Relaxed);
-                        self.bytes.fetch_add(report.bytes, Ordering::Relaxed);
-                    }
-                    if blame == Blame::Slow {
-                        self.slow.fetch_add(1, Ordering::Relaxed);
-                        self.note(id, None, SLOW_FOR);
-                    }
-                    return Some(Ok(report));
-                }
-                // Bytes that failed their checksum are the peer's, whatever
-                // the watch saw: the check fails a chunk it accepted, or the
-                // run once the GET answered. Refused before any read (a
-                // file too short to have a footer), S3 would refuse it too.
-                (Err(BlobError::Corrupt(_)), blame) if blame != Blame::Untouched => {
-                    self.corrupt.fetch_add(1, Ordering::Relaxed);
-                    self.note(id, None, FAILED_FOR);
-                }
-                (Err(e), Blame::Untouched | Blame::Local | Blame::Answered) => {
-                    return Some(Err(e));
-                }
-                (Err(_), Blame::Slow) => {
-                    self.slow.fetch_add(1, Ordering::Relaxed);
-                    self.note(id, None, SLOW_FOR);
-                }
-                (Err(e), Blame::Peer) => self.miss(id, shard, &e),
-            }
-        }
-        None
     }
 
     /// Whether `peer` missed `shard`, or failed, lately, as the copier
