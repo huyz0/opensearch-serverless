@@ -29,4 +29,4 @@ What a stock OpenSearch client may send that this system refuses or answers diff
 - **`profile: true`:** a named 400. Per-query timings stock reports cannot be measured here.
 - **Wildcard index patterns on search:** refused. Use an alias.
 - **`number_of_replicas` above 0:** accepted and ignored, and reads back as 0.
-- **`_nodes/stats` `fs` and `transport`:** zeros by design.
+- **`_nodes/stats` `fs` and `transport`:** answered as fixed zeros, not measured. Both are node-local and would cost no store request; real values (disk space and I/O, connections and bytes) are the next piece of work here.
