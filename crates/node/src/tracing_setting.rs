@@ -60,7 +60,8 @@ pub const OTLP_ENDPOINT: StrSetting = StrSetting::new(
     "",
     Scope::Node,
     "The OTLP/HTTP collector spans are exported to, `http://host:port` (a sidecar); empty \
-     exports nothing and starts no exporter thread.",
+     exports nothing and starts no exporter thread. The node connects to whatever host this \
+     names, so only an operator who may change cluster settings should be able to set it.",
 )
 .dynamic();
 
