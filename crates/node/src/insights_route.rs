@@ -31,7 +31,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let Some(limits) = self.insight_limits() else {
             return self.handle_pressured(req, resp);
         };
-        insights::arm_body();
+        let _note = insights::arm_body();
         let started = Instant::now();
         let result = self.handle_pressured(req, resp);
         let status = result
@@ -58,12 +58,16 @@ impl<S: BlobStore + 'static> SearchService<S> {
 
     fn note_insight(&self, req: &Request<'_>, limits: &Limits, status: u16, started: Instant) {
         let body = insights::take_body();
-        let tally = cost::capture().unwrap_or_default();
+        let measured = cost::capture();
+        let tally = measured.clone().unwrap_or_default();
         let took = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let path = req.path_param("index");
+        // A search that failed names no tenant: a mistyped path is no tenant.
         let tenant = path
             .as_deref()
+            .filter(|_| status < 400)
             .and_then(|p| self.slots.get().and_then(|g| g.tenant_of(p)))
+            .map(|t| cut(&t))
             .unwrap_or_default();
         let store = tally.part_nanos(Part::Store);
         let bytes = tally.bytes_read();
@@ -129,8 +133,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
             tenant: tenant.as_deref(),
             opaque_id: opaque.as_deref(),
         };
-        let found = if self.node_bool(&set::ENABLED) {
-            self.insights.top(metric, &filter, size)
+        let found = if let Some(limits) = self.insight_limits() {
+            self.insights
+                .top(self.wall_millis(), &limits, metric, &filter, size)
         } else {
             Vec::new()
         };

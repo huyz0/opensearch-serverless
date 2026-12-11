@@ -30,7 +30,7 @@ pub const WINDOWS: IntSetting = IntSetting::new(
     "serverless.insights.windows",
     5,
     0,
-    60,
+    12,
     Scope::Node,
     "How many closed windows of query insight records a node keeps beside the current one.",
 )
@@ -52,10 +52,10 @@ pub const TRACKED_TENANTS: IntSetting = IntSetting::new(
     "serverless.insights.tracked_tenants",
     1_000,
     0,
-    10_000,
+    2_000,
     Scope::Node,
-    "How many tenants keep their own worst searches in the current window; the one seen least \
-     recently is dropped for a new one; 0 keeps none.",
+    "How many tenants keep their own worst searches in a window; the tenant whose worst search \
+     is the least is dropped for a tenant with a worse one; 0 keeps none.",
 )
 .dynamic();
 

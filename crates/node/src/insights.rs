@@ -13,10 +13,22 @@ thread_local! {
     static BODY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Starts noting the start of the body this thread reads next; the note is
-/// ended by [`take_body`].
-pub fn arm_body() {
+/// Ends the note of a body when dropped, so a search that panics leaves none
+/// behind.
+pub struct BodyNote;
+
+impl Drop for BodyNote {
+    fn drop(&mut self) {
+        BODY.with(|b| *b.borrow_mut() = None);
+    }
+}
+
+/// Starts noting the start of the body this thread reads next, until the
+/// returned guard is dropped; [`take_body`] reads it.
+#[must_use]
+pub fn arm_body() -> BodyNote {
     BODY.with(|b| *b.borrow_mut() = Some(String::new())); // ALLOC: empty, grows to BODY_CAP.
+    BodyNote
 }
 
 /// Notes a chunk of the body being read, up to [`BODY_CAP`] bytes in all; a
@@ -28,6 +40,12 @@ pub fn note_body(chunk: &[u8]) {
             if room > 0 {
                 let part = chunk.get(..room.min(chunk.len())).unwrap_or_default();
                 text.push_str(&String::from_utf8_lossy(part));
+                // A byte that is not text becomes a longer mark: cut by output.
+                let mut end = text.len().min(BODY_CAP);
+                while !text.is_char_boundary(end) {
+                    end = end.saturating_sub(1);
+                }
+                text.truncate(end);
             }
         }
     });
@@ -36,7 +54,9 @@ pub fn note_body(chunk: &[u8]) {
 /// What was noted since [`arm_body`], and stops noting.
 #[must_use]
 pub fn take_body() -> String {
-    BODY.with(|b| b.borrow_mut().take()).unwrap_or_default()
+    let mut text = BODY.with(|b| b.borrow_mut().take()).unwrap_or_default();
+    text.shrink_to_fit();
+    text
 }
 
 /// The worst searches kept for one tenant in one window.
@@ -175,6 +195,9 @@ struct Window {
 
 impl Window {
     fn top_keeps(&self, metric: Metric, value: u64, top_n: usize) -> bool {
+        if value == 0 {
+            return false;
+        }
         let list = &self.tops[metric.slot()];
         list.len() < top_n || list.last().is_none_or(|r| value > r.value(metric))
     }
@@ -222,15 +245,17 @@ impl Window {
         if !self.tenant_keeps(&probe, limits) {
             return;
         }
-        if !self.tenants.contains_key(&rec.tenant) && self.tenants.len() >= limits.tenants {
+        // A limit lowered since is met here, one tenant at a time.
+        while !self.tenants.contains_key(&rec.tenant) && self.tenants.len() >= limits.tenants {
             let weakest = self
                 .tenants
                 .iter()
                 .min_by_key(|(_, t)| t.worst.first().map_or(0, |r| r.took_nanos))
                 .map(|(k, _)| k.clone()); // ALLOC: one tenant name, on an eviction.
-            if let Some(k) = weakest {
-                self.tenants.remove(&k);
-            }
+            match weakest {
+                Some(k) => self.tenants.remove(&k),
+                None => break,
+            };
         }
         let tenant = self
             .tenants
@@ -288,16 +313,7 @@ impl Insights {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keeps the search `build` makes if it makes a list of the window at
-    /// `now`; `build` is not called otherwise.
-    pub fn offer(
-        &self,
-        now_millis: u64,
-        limits: &Limits,
-        probe: &Probe<'_>,
-        build: impl FnOnce() -> Record,
-    ) {
-        let mut st = self.lock();
+    fn rotate(st: &mut State, now_millis: u64, limits: &Limits) {
         if now_millis.saturating_sub(st.current.start) >= limits.window_millis {
             let old = std::mem::replace(
                 &mut st.current,
@@ -311,28 +327,62 @@ impl Insights {
             }
         }
         st.closed.truncate(limits.windows);
-        if !st.current.keeps(probe, limits) {
-            return;
+    }
+
+    /// Keeps the search `build` makes if it makes a list of the window at
+    /// `now`; `build` is not called otherwise, and is called outside the lock.
+    pub fn offer(
+        &self,
+        now_millis: u64,
+        limits: &Limits,
+        probe: &Probe<'_>,
+        build: impl FnOnce() -> Record,
+    ) {
+        {
+            let mut st = self.lock();
+            Self::rotate(&mut st, now_millis, limits);
+            if !st.current.keeps(probe, limits) {
+                return;
+            }
         }
         let rec = Arc::new(build()); // ALLOC: one record, only when it makes a list.
+        let mut st = self.lock();
+        Self::rotate(&mut st, now_millis, limits);
         st.current.insert(&rec, limits);
     }
 
     /// The kept records for `metric` that match `filter`, worst first, at
-    /// most `size`.
+    /// most `size`; windows older than the settings keep are not read.
     #[must_use]
-    pub fn top(&self, metric: Metric, filter: &Filter<'_>, size: usize) -> Vec<Arc<Record>> {
-        let st = self.lock();
-        let mut out: Vec<Arc<Record>> = Vec::new(); // ALLOC: the answer, bounded by the windows.
-        for window in std::iter::once(&st.current).chain(st.closed.iter()) {
-            for rec in window.records() {
-                let wanted = filter.tenant.is_none_or(|t| rec.tenant == t)
-                    && filter.opaque_id.is_none_or(|o| rec.opaque_id == o);
-                if wanted && !out.iter().any(|seen| Arc::ptr_eq(seen, rec)) {
-                    out.push(Arc::clone(rec));
-                }
-            }
-        }
+    pub fn top(
+        &self,
+        now_millis: u64,
+        limits: &Limits,
+        metric: Metric,
+        filter: &Filter<'_>,
+        size: usize,
+    ) -> Vec<Arc<Record>> {
+        let span = limits
+            .window_millis
+            .saturating_mul(u64::try_from(limits.windows).unwrap_or(0).saturating_add(1));
+        // The lock is held to copy pointers only.
+        let all: Vec<Arc<Record>> = {
+            let st = self.lock();
+            std::iter::once(&st.current)
+                .chain(st.closed.iter())
+                .filter(|w| now_millis.saturating_sub(w.start) < span)
+                .flat_map(|w| w.records().map(Arc::clone))
+                .collect() // ALLOC: the kept pointers, bounded by the limits.
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut out: Vec<Arc<Record>> = all
+            .into_iter()
+            .filter(|rec| {
+                filter.tenant.is_none_or(|t| rec.tenant == t)
+                    && filter.opaque_id.is_none_or(|o| rec.opaque_id == o)
+                    && seen.insert(Arc::as_ptr(rec).addr())
+            })
+            .collect();
         out.sort_by_key(|r| std::cmp::Reverse(r.value(metric)));
         out.truncate(size);
         out

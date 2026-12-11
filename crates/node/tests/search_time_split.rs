@@ -301,6 +301,34 @@ mod run {
 
     #[test]
     #[ignore = "a measurement, run by hand"]
+    fn insights_overhead() {
+        for enabled in ["false", "true", "false", "true"] {
+            let mut c = Cluster::new(30_000, 100, false).expect("a store");
+            c.set("OSS_ROLES", "ingest");
+            let _ = c.add("w");
+            fill(&c, "main", 300);
+            c.retire(0);
+            c.put_setting("serverless.insights.enabled", enabled);
+            c.set("OSS_ROLES", "search");
+            let slot = c.add("s");
+            let q = r#"{"query":{"match_all":{}},"size":3}"#;
+            for _ in 0..200 {
+                assert_eq!(c.call(slot, "POST", "/main/_search", Some(q)).status, 200);
+            }
+            let n = 3_000u32;
+            let start = std::time::Instant::now();
+            for _ in 0..n {
+                c.call(slot, "POST", "/main/_search", Some(q));
+            }
+            println!(
+                "insights {enabled}: {} us a warm search",
+                start.elapsed().as_micros() / u128::from(n)
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by hand"]
     fn warm_cold_and_recheck() {
         let mut c = built(20_000, &[]);
         warm_and_cold(&mut c, "big-cache", "268435456", "30000");
