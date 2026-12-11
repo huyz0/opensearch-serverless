@@ -33,6 +33,7 @@ pub(super) fn record_body(req: &mut Request<'_>) -> Result<Recorder, Answer> {
         let Some(chunk) = body.next_chunk().map_err(Answer::Rest)? else {
             break;
         };
+        super::insights::note_body(chunk);
         tokenizer.feed(chunk, &mut rec).map_err(bad_request)?;
     }
     tokenizer.finish(&mut rec).map_err(bad_request)?;

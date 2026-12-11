@@ -1,0 +1,225 @@
+//! `GET /_insights/top_queries`: the slowest recent searches of this node,
+//! each with where its time went (`docs/specs/query-insights`), and the hook
+//! that records a `_search` into them. Follows stock's top queries answer.
+
+use std::io::Write;
+use std::sync::Arc;
+use std::time::Instant;
+
+use oss_blob::BlobStore;
+use oss_blob::cost::{self, Part};
+use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
+
+use super::SearchService;
+use super::insights::{self, Filter, Limits, Metric, Probe, Record};
+use super::insights_setting as set;
+
+/// The longest index expression or opaque id a record keeps, in bytes.
+const TEXT_CAP: usize = 128;
+
+fn cut(text: &str) -> String {
+    let mut end = text.len().min(TEXT_CAP);
+    while !text.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    text.get(..end).unwrap_or_default().to_owned() // ALLOC: TEXT_CAP, only for a kept record.
+}
+
+impl<S: BlobStore + 'static> SearchService<S> {
+    /// Handles one `_search` and notes it in the insights when they are on.
+    pub fn handle(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let Some(limits) = self.insight_limits() else {
+            return self.handle_pressured(req, resp);
+        };
+        insights::arm_body();
+        let started = Instant::now();
+        let result = self.handle_pressured(req, resp);
+        let status = result
+            .as_ref()
+            .err()
+            .map_or_else(|| resp.status(), RestError::status);
+        self.note_insight(req, &limits, status, started);
+        result
+    }
+
+    /// The limits the settings give, none while insights are off.
+    fn insight_limits(&self) -> Option<Limits> {
+        if !self.node_bool(&set::ENABLED) {
+            return None;
+        }
+        let int = |s| usize::try_from(self.node_int(s)).unwrap_or(0);
+        Some(Limits {
+            window_millis: u64::try_from(self.node_int(&set::WINDOW_MILLIS)).unwrap_or(60_000),
+            windows: int(&set::WINDOWS),
+            top_n: int(&set::TOP_N_SIZE).max(1),
+            tenants: int(&set::TRACKED_TENANTS),
+        })
+    }
+
+    fn note_insight(&self, req: &Request<'_>, limits: &Limits, status: u16, started: Instant) {
+        let body = insights::take_body();
+        let tally = cost::capture().unwrap_or_default();
+        let took = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let path = req.path_param("index");
+        let tenant = path
+            .as_deref()
+            .and_then(|p| self.slots.get().and_then(|g| g.tenant_of(p)))
+            .unwrap_or_default();
+        let store = tally.part_nanos(Part::Store);
+        let bytes = tally.bytes_read();
+        let probe = Probe {
+            values: [took, store, bytes],
+            tenant: &tenant,
+        };
+        self.insights.offer(self.wall_millis(), limits, &probe, || {
+            let (coordinate, wait) = tally
+                .coordinate_nanos()
+                .map_or((took, 0), |c| (c, tally.fan_out_nanos()));
+            Record {
+                at_millis: self.wall_millis(),
+                node_id: self.node_id.clone(), // ALLOC: only for a kept record.
+                took_nanos: took,
+                coordinate_nanos: coordinate.min(took),
+                shard_wait_nanos: wait,
+                reduce_nanos: took.saturating_sub(coordinate).saturating_sub(wait),
+                source: tally.source_label(),
+                store_nanos: store,
+                gets: tally.requests(oss_blob::S3Op::Get),
+                get_ranges: tally.requests(oss_blob::S3Op::GetRange),
+                heads: tally.requests(oss_blob::S3Op::Head),
+                bytes,
+                status,
+                indices: cut(path.as_deref().unwrap_or("")),
+                tenant: tenant.clone(), // ALLOC: only for a kept record.
+                opaque_id: cut(req.header("x-opaque-id").unwrap_or("")),
+                trace_id: String::new(),
+                body,
+            }
+        });
+    }
+
+    fn wall_millis(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+    }
+
+    fn handle_top_queries(
+        &self,
+        req: &Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let kind = req.param("type").unwrap_or_else(|| "latency".into());
+        let metric = Metric::parse(&kind).ok_or_else(|| {
+            RestError::illegal_argument(format!(
+                "type [{kind}] is not supported; use latency, io or bytes"
+            ))
+        })?;
+        let size = match req.param("size") {
+            None => 10,
+            Some(n) => n
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=1_000).contains(n))
+                .ok_or_else(|| RestError::illegal_argument("size must be 1 to 1000"))?,
+        };
+        let tenant = req.param("tenant");
+        let opaque = req.param("opaque_id");
+        let filter = Filter {
+            tenant: tenant.as_deref(),
+            opaque_id: opaque.as_deref(),
+        };
+        let found = if self.node_bool(&set::ENABLED) {
+            self.insights.top(metric, &filter, size)
+        } else {
+            Vec::new()
+        };
+        // ALLOC: the body, bounded by `size` records.
+        let mut out = Vec::new();
+        out.extend_from_slice(b"{\"top_queries\":[");
+        for (i, rec) in found.iter().enumerate() {
+            if i > 0 {
+                out.push(b',');
+            }
+            write_record(&mut out, rec).map_err(|e| RestError::illegal_argument(e.to_string()))?;
+        }
+        out.extend_from_slice(b"]}");
+        resp.send(200, JSON, &out)
+    }
+}
+
+/// Stock's top query entry for `r`, with this node's breakdown beside it.
+fn write_record(out: &mut Vec<u8>, r: &Record) -> std::io::Result<()> {
+    let ms = |n: u64| {
+        n.saturating_add(500_000)
+            .checked_div(1_000_000)
+            .unwrap_or(0)
+    };
+    write!(out, "{{\"timestamp\":{},\"node_id\":", r.at_millis)?;
+    write_json_str(out, &r.node_id)?;
+    out.extend_from_slice(b",\"indices\":[");
+    for (i, name) in r.indices.split(',').filter(|n| !n.is_empty()).enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        write_json_str(out, name)?;
+    }
+    out.extend_from_slice(b"],\"source\":");
+    write_json_str(out, &r.body)?;
+    write!(
+        out,
+        ",\"search_type\":\"query_then_fetch\",\"measurements\":{{\
+         \"latency\":{{\"number\":{},\"count\":1,\"aggregationType\":\"NONE\"}},\
+         \"io\":{{\"number\":{},\"count\":1,\"aggregationType\":\"NONE\"}},\
+         \"bytes\":{{\"number\":{},\"count\":1,\"aggregationType\":\"NONE\"}}}},\
+         \"phase_latency_map\":{{\"coordinate\":{},\"shard_wait\":{},\"reduce\":{}}},\
+         \"labels\":{{\"X-Opaque-Id\":",
+        ms(r.took_nanos),
+        ms(r.store_nanos),
+        r.bytes,
+        ms(r.coordinate_nanos),
+        ms(r.shard_wait_nanos),
+        ms(r.reduce_nanos),
+    )?;
+    write_json_str(out, &r.opaque_id)?;
+    write!(
+        out,
+        "}},\"x_serverless\":{{\"status\":{},\"source\":\"{}\",\"took_in_nanos\":{},\
+         \"coordinate_in_nanos\":{},\"shard_wait_in_nanos\":{},\"reduce_in_nanos\":{},\
+         \"store\":{{\"time_in_nanos\":{},\"get\":{},\"get_range\":{},\"head\":{},\"bytes_read\":{}}},\
+         \"tenant\":",
+        r.status,
+        r.source,
+        r.took_nanos,
+        r.coordinate_nanos,
+        r.shard_wait_nanos,
+        r.reduce_nanos,
+        r.store_nanos,
+        r.gets,
+        r.get_ranges,
+        r.heads,
+        r.bytes,
+    )?;
+    write_json_str(out, &r.tenant)?;
+    out.extend_from_slice(b",\"trace_id\":");
+    write_json_str(out, &r.trace_id)?;
+    out.extend_from_slice(b"}}");
+    Ok(())
+}
+
+/// The insights route.
+///
+/// # Errors
+///
+/// A route registered twice.
+pub(super) fn routes<S: BlobStore + 'static>(
+    router: Router,
+    service: Arc<SearchService<S>>,
+) -> Result<Router, RouteError> {
+    router.route(
+        Method::Get,
+        "/_insights/top_queries",
+        &["type", "size", "tenant", "opaque_id"],
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| service.handle_top_queries(req, resp),
+    )
+}

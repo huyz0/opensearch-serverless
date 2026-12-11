@@ -54,11 +54,13 @@ pub(crate) fn member() -> String {
     )
 }
 
+#[cfg(any(feature = "coordinator", test))]
 /// [`splice`] when `profile` was asked for, else `body` as it is.
 pub(crate) fn splice_if(profile: bool, body: Vec<u8>) -> Vec<u8> {
     if profile { splice(body) } else { body }
 }
 
+#[cfg(any(feature = "coordinator", test))]
 /// `body`, a JSON object, with the profile as its last member.
 pub(crate) fn splice(mut body: Vec<u8>) -> Vec<u8> {
     let Some(end) = body.iter().rposition(|b| *b == b'}') else {
