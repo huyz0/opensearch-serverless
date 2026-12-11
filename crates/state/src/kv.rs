@@ -392,6 +392,7 @@ impl Kv {
                 }
                 self.page(prefix, start_after.as_deref(), *max)
             }
+            Query::Range => Reply::Range(self.range.clone()),
             // The registers do not hold the feed; the replica answers it.
             Query::Changes { .. } => Reply::Refused("the feed is the replica's"),
         }

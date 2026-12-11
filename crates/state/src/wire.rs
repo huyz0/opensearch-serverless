@@ -256,6 +256,7 @@ pub fn encode_request(request: &Request, out: &mut Vec<u8>) {
             put_str(out, start_after.as_deref().unwrap_or("").as_bytes());
             put_u64(out, u64::try_from(*max).unwrap_or(u64::MAX));
         }
+        Request::Query(Query::Range) => out.push(5),
         Request::Query(Query::Changes { after, prefix, max }) => {
             out.push(4);
             put_u64(out, *after);
@@ -287,6 +288,7 @@ pub fn decode_request(bytes: &[u8]) -> Option<Request> {
                 max,
             })
         }
+        5 => Request::Query(Query::Range),
         4 => Request::Query(Query::Changes {
             after: c.u64()?,
             prefix: get_string(&mut c)?,
@@ -372,6 +374,10 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
                 None => out.push(0),
             }
             out.extend_from_slice(&epoch.to_le_bytes());
+        }
+        Reply::Range(state) => {
+            out.push(15);
+            put_str(out, &state.encode());
         }
         Reply::Moving { at, child } => {
             out.push(14);
@@ -463,6 +469,7 @@ pub fn decode_reply(bytes: &[u8]) -> Option<Reply> {
                 epoch: c.u64()?,
             }
         }
+        15 => Reply::Range(Box::new(crate::range::RangeState::decode(c.bytes()?)?)),
         14 => Reply::Moving {
             at: String::from_utf8(c.bytes()?.to_vec()).ok()?,
             child: c.u64()?,

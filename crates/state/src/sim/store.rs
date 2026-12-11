@@ -43,6 +43,15 @@ impl SimStore {
         f(&mut sim)
     }
 
+    /// Sends `body` and returns the group's answer as it is, a
+    /// `WrongRange` or `Moving` included.
+    ///
+    /// # Errors
+    /// No answer came in time.
+    pub fn raw(&self, body: Req) -> BlobResult<Reply> {
+        self.call(body)
+    }
+
     fn call(&self, body: Req) -> BlobResult<Reply> {
         self.with_sim(|sim| {
             let req = sim.next_req;

@@ -71,3 +71,7 @@ required-features = ["sim"]
 [[test]]
 name = "range_edges"
 required-features = ["sim"]
+
+[[test]]
+name = "ranges"
+required-features = ["sim"]

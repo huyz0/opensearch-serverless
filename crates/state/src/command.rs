@@ -93,6 +93,8 @@ pub enum Query {
         /// The page size.
         max: usize,
     },
+    /// The key range the group serves now and the split it is in.
+    Range,
     /// What changed after apply index `after`, for keys with `prefix`: at
     /// most `max` changes, in log order.
     Changes {
@@ -148,6 +150,9 @@ pub enum Reply {
     /// The resume token is older than the changes kept: take the feed's head
     /// (a `max` of 0), list the registers again and resume from that head.
     TooOld,
+    /// The range the group serves and its pending split (the answer to
+    /// [`Query::Range`]).
+    Range(Box<crate::range::RangeState>),
     /// The write was refused by a check that is the same on every replica
     /// (a bad key or value, a full store, a generation out of range).
     Refused(&'static str),

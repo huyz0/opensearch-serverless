@@ -14,6 +14,7 @@ pub mod members;
 mod opcodec;
 pub mod raft;
 pub mod range;
+pub mod ranges;
 #[cfg(any(test, feature = "sim"))]
 pub mod sim;
 pub mod snapshot;
