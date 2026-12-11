@@ -63,6 +63,9 @@ pub(in crate::boot) fn start(
         .map_err(BootError::Cluster)?;
     // One descriptor read an index a walk (docs/specs/ebs-repair-walk AC-8).
     let (gates, commits) = (parts.gates, Arc::new(parts.commits.caching()));
+    // A repair's gates ask this node as a holder of a shard on node disks:
+    // it may hold the commit (docs/specs/ebs-accept, EA-v-e).
+    gates.ask_self();
     // Each index's own count, from the descriptor a look read.
     let counts = Arc::clone(&commits);
     gates.set_index_copies(Box::new(move |_, uuid| counts.copies_of(uuid)));

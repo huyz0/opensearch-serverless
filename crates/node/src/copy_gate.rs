@@ -11,8 +11,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use oss_cluster::copies::{Confirmation, CopyRule, WriterCopy, enough_with, holders_to_ask_with};
-use oss_cluster::placement::ShardKey;
+use oss_cluster::copies::{Confirmation, CopyRule, WriterCopy, enough_with};
 use oss_format::{NodeLease, ShardRef};
 use oss_transport::actions::copy_confirm::{CopyConfirmRequest, CopyConfirmResponse, CopyFile};
 use oss_writer::publish::{CopyGate, GateCommit, GateVerdict};
@@ -26,6 +25,7 @@ mod keep;
 mod link;
 mod older;
 pub(crate) mod plan;
+mod rank;
 mod release;
 mod rule;
 mod self_keep;
@@ -49,6 +49,7 @@ pub use window::CAP;
 
 use holder::Answer;
 use plan::Remembered;
+use rank::lease_of;
 use slots::Slots;
 use window::Window;
 
@@ -107,6 +108,9 @@ pub struct CopyGates {
     older: older::Older,
     /// Spare asks out across the node, at most [`spare::SPARES_IN_FLIGHT`].
     spares_out: std::sync::atomic::AtomicUsize,
+    /// A repair's gates: this node is asked as a holder of a shard on
+    /// node disks (rank.rs).
+    asks_self: std::sync::atomic::AtomicBool,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -156,6 +160,7 @@ impl CopyGates {
             shorts: short::Shorts::default(),
             older: older::Older::default(),
             spares_out: std::sync::atomic::AtomicUsize::new(0),
+            asks_self: std::sync::atomic::AtomicBool::new(false),
             clock,
         })
     }
@@ -238,44 +243,9 @@ pub struct ShardGate {
     disks: self_keep::KnownDisks,
 }
 
-fn lease_of<'a>(leases: &'a [NodeLease], node: &str) -> Option<&'a NodeLease> {
-    leases.iter().find(|l| l.node_id == node && !l.revoked)
-}
-
 impl ShardGate {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The shard's live search nodes other than this one, in placement
-    /// order, cut at a few times the most the rule asks; the whole ranking
-    /// when the cut and `writer`'s copy span fewer zones than the rule
-    /// needs.
-    fn ranked<'a>(
-        &self,
-        rule: CopyRule,
-        writer: WriterCopy<'_>,
-        leases: &'a [NodeLease],
-        now_millis: i64,
-    ) -> Vec<&'a str> {
-        let key = ShardKey::new(&self.index, i32::try_from(self.shard).unwrap_or(i32::MAX));
-        oss_cluster::copies::ranked(key, rule, writer, (leases, &self.gates.node_id), now_millis)
-    }
-
-    /// The holders the rule asks over `leases` besides `writer`'s copy,
-    /// skipping `excluded`.
-    fn to_ask<'a>(
-        &self,
-        rule: CopyRule,
-        writer: WriterCopy<'_>,
-        ranked: &[&'a str],
-        excluded: &[String],
-        leases: &[NodeLease],
-        now_millis: i64,
-    ) -> Vec<&'a str> {
-        // ALLOC: one name a holder excluded.
-        let excluded: Vec<&str> = excluded.iter().map(String::as_str).collect();
-        holders_to_ask_with(rule, writer, ranked, &excluded, leases, now_millis)
     }
 
     fn decide(

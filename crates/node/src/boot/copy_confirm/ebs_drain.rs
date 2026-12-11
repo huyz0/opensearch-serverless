@@ -178,7 +178,9 @@ pub(in crate::boot) struct Parts {
     pub(in crate::boot) regional: bool,
 }
 
-/// The drain's own gates and its reads of the held shards' indices.
+/// The drain's own gates and its reads of the held shards' indices. Each
+/// caller gets gates of its own: never share one between a drain and a
+/// repair, whose gates ask their own node as a holder (`ask_self`).
 ///
 /// # Errors
 ///

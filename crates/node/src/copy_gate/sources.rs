@@ -61,7 +61,10 @@ impl ShardGate {
             .map(|(node, _)| node);
         let me = std::iter::once(&self.gates.node_id).filter(|_| holds);
         let named = named.iter().filter(|id| live(id));
-        let ranked = ranked.into_iter();
+        // A repair's gates rank this node too: named only when it holds.
+        let ranked = ranked
+            .into_iter()
+            .filter(|id| holds || *id != self.gates.node_id);
         let named = me
             .map(String::as_str)
             .chain(named.map(String::as_str))

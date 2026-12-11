@@ -2,9 +2,9 @@
 //! switch on and `serverless.copies.repair` left off, a lost holder's line
 //! of an `ebs` shard is copied to a live node from the shard's other
 //! holders, with every segment blob gone from the object store, before its
-//! record is cleared. Four nodes: no writer's copy counts in a repair
-//! (EA-v design V1), so the shard's two copies are both holders besides
-//! the repairing node.
+//! record is cleared. No writer's copy counts in a repair (EA-v design V1),
+//! but the repairing node is asked as a holder (EA-v-e), so three nodes in
+//! three zones still repair after a loss.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 // ARITH: test offsets, counts and deadlines are small; an overflow panics the test.
@@ -158,11 +158,23 @@ fn drop_segment_blobs(root: &Path, index: &str) -> usize {
 // docs/specs/ebs-accept AC-7 (EA-v-b)
 #[test]
 fn a_lost_holders_ebs_line_is_copied_from_holders_with_the_repair_off() {
+    lose_a_holder(4);
+}
+
+// docs/specs/ebs-accept AC-7 (EA-v-e)
+#[test]
+fn three_nodes_in_three_zones_repair_after_one_is_lost() {
+    lose_a_holder(3);
+}
+
+/// `fleet` nodes over three zones; a non-writer holder of an `ebs` shard
+/// is killed and its line is copied up before its record is cleared.
+fn lose_a_holder(fleet: usize) {
     let dir = TempDir::new("ebs-repair-disks");
     let root = dir.path().join("store");
     std::fs::create_dir_all(&root).unwrap();
     let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&root).unwrap());
-    let mut nodes: Vec<Option<Node>> = (1..=4)
+    let mut nodes: Vec<Option<Node>> = (1..=fleet)
         .map(|i| {
             Some(zoned(
                 &store,
@@ -212,7 +224,7 @@ fn a_lost_holders_ebs_line_is_copied_from_holders_with_the_repair_off() {
             writer = all
                 .iter()
                 .position(|s| count(s, "own_kept").is_some_and(|n| n > 0));
-            holder = (0..4).find(|&i| {
+            holder = (0..fleet).find(|&i| {
                 Some(i) != writer
                     && recorded(&root, &format!("n{}", i + 1))
                         .iter()
@@ -240,7 +252,7 @@ fn a_lost_holders_ebs_line_is_copied_from_holders_with_the_repair_off() {
         pending(&root),
         all_stats()
     );
-    let others = (0..4).filter(|&i| i != writer && i != holder);
+    let others = (0..fleet).filter(|&i| i != writer && i != holder);
     assert!(
         others
             .map(|i| format!("n{}", i + 1))
