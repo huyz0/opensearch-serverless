@@ -318,6 +318,33 @@ mod tests {
     }
 
     #[test]
+    fn timestamps_are_right_across_leap_days_and_century_years() {
+        let cases: [(u64, &str); 9] = [
+            (0, "1970-01-01T00:00:00.000Z"),
+            (946684799999, "1999-12-31T23:59:59.999Z"),
+            (951827445678, "2000-02-29T12:30:45.678Z"),
+            (951868800000, "2000-03-01T00:00:00.000Z"),
+            (1709186828009, "2024-02-29T06:07:08.009Z"),
+            (4107538800001, "2100-02-28T23:00:00.001Z"),
+            (4107542400000, "2100-03-01T00:00:00.000Z"),
+            (1700000000123, "2023-11-14T22:13:20.123Z"),
+            (13601005323004, "2400-12-31T01:02:03.004Z"),
+        ];
+        for (ms, want) in cases {
+            let mut out = String::new();
+            iso(&mut out, ms);
+            assert_eq!(out, want, "{ms}");
+        }
+    }
+
+    #[test]
+    fn a_space_is_kept_and_the_control_below_it_is_escaped() {
+        let mut out = String::new();
+        escape(&mut out, "a b\u{1f}\u{20}");
+        assert_eq!(out, "a b\\u001f ");
+    }
+
+    #[test]
     fn an_emitted_line_ends_in_a_newline_and_carries_its_fields() {
         let text = build_line(Level::Info, "tgt", "said", &[("shard", Field::U64(3))]);
         assert!(text.ends_with("}\n"), "{text}");
