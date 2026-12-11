@@ -63,6 +63,7 @@ mod pinned_analyzer;
 mod publish;
 mod publish_adopt;
 mod publish_gate;
+mod publish_gate_holders;
 mod publish_gate_source;
 mod publish_member;
 mod publish_packs;

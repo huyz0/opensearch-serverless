@@ -46,21 +46,32 @@ pub(super) fn install(
     ));
     let role = Arc::clone(&assembled.role);
     let node_id = config.node_id.clone();
+    let opened = Arc::clone(copies);
     let facts = move |index: &str, shard: u32| {
+        // What this node's last open of the shard learned: on node disks,
+        // and the commit's writer, known without the index cache.
+        // ALLOC: one shard name a lookup, short.
+        let open = opened.on_disks(&format!("{index}/{shard}"));
+        let mut facts = ShardFacts {
+            on_disks: open.is_some(),
+            ..ShardFacts::default()
+        };
+        if let Some(open) = open {
+            facts.committed_by = open.writer.map(|w| w.to_string());
+            // ALLOC: at most MAX_HOLDERS short ids a lookup.
+            facts.holders = open.holders.iter().map(|h| h.to_string()).collect();
+        }
         // A node that only searches may not cache the index: then the
-        // cluster's count, and no writer excluded, which asks the gate's
-        // holders and the writer too.
-        let Some((min_copies, owner)) = role.shard_copies(index, shard) else {
-            return Some(ShardFacts::default());
-        };
-        let writer = match owner {
-            Owner::Local => node_id.clone(),
-            Owner::Node(id) => id,
-        };
-        Some(ShardFacts {
-            min_copies,
-            writer: Some(writer),
-        })
+        // cluster's count, and the commit's writer excluded as the gate
+        // excludes itself.
+        if let Some((min_copies, owner)) = role.shard_copies(index, shard) {
+            facts.min_copies = min_copies;
+            facts.writer = Some(match owner {
+                Owner::Local => node_id.clone(),
+                Owner::Node(id) => id,
+            });
+        }
+        Some(facts)
     };
     let (client, auth, leases) = (
         Arc::clone(client),

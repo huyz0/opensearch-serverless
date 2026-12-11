@@ -2,7 +2,9 @@
 //! applied, each holder the gate remembers but did not ask for that commit
 //! is told once to let go of every set below its generation, and then
 //! forgotten. Without it a holder no longer picked (its disk filled, the
-//! ranking moved) keeps its last set until a drain or a repair.
+//! ranking moved) keeps its last set until a drain or a repair. It also
+//! keeps the holders that confirmed the last commit found enough, which
+//! its manifest names (ADR 0907).
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -10,6 +12,9 @@ use std::time::{Duration, Instant};
 use oss_transport::actions::copy_confirm::CopyConfirmRequest;
 
 use super::ShardGate;
+use oss_format::MAX_HOLDERS;
+use oss_writer::publish::GateVerdict;
+
 use super::plan::Key;
 
 /// How long a commit's releases are waited for, all of them together, on
@@ -18,6 +23,42 @@ use super::plan::Key;
 pub(super) const RELEASE_WAIT: Duration = Duration::from_millis(250);
 
 impl ShardGate {
+    /// Answers enough for the commit at `key`, noting the holders that
+    /// `confirmed` it (node, ephemeral id) for its manifest (ADR 0907).
+    pub(super) fn enough(&self, key: Key, confirmed: &[(String, String)]) -> GateVerdict {
+        // ALLOC: at most MAX_HOLDERS names, once a round found enough.
+        let names = confirmed.iter().take(MAX_HOLDERS).map(|(n, _)| n.clone());
+        self.state().confirmed = Some((key, names.collect()));
+        GateVerdict::Enough
+    }
+
+    /// The holders that confirmed the commit at `key` in the round that
+    /// found it enough, for a shard on node disks; empty otherwise (a
+    /// hybrid commit's manifest stays as it was).
+    pub(super) fn confirmed_by(&self, key: Key) -> Vec<String> {
+        if !self.on_disks() {
+            return Vec::new();
+        }
+        let mut state = self.state();
+        match state.confirmed.take() {
+            Some((at, names)) if at == key => names,
+            other => {
+                // Another commit's: kept for it.
+                state.confirmed = other;
+                Vec::new()
+            }
+        }
+    }
+
+    /// The settings a commit's round runs under; forgets the holders an
+    /// earlier round confirmed, so only a round that finds this commit
+    /// enough names any (a round cut short after it, by a pack deadline,
+    /// never hands them to a later commit over the same generation).
+    pub(super) fn round_config(&self) -> super::GateConfig {
+        self.state().confirmed = None;
+        self.config()
+    }
+
     /// Notes that `nodes` were asked for the commit at `key`: none of them
     /// is released after it.
     pub(super) fn note_asked<'a>(&self, key: Key, nodes: impl IntoIterator<Item = &'a str>) {

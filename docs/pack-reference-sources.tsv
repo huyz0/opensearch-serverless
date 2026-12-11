@@ -12,6 +12,7 @@ crates/format/src/keys.rs	format
 crates/format/src/lib.rs	format	
 crates/format/src/location.rs	format	
 crates/format/src/manifest.rs	format	
+crates/format/src/manifest_holders.rs	format	
 crates/format/src/snapshot_restore.rs	format	
 crates/janitor/src/gc/mod.rs	source	
 crates/janitor/src/gc/point_in_time.rs	source	

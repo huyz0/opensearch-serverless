@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
-use oss_reader::ShardFiles;
+use oss_reader::{IndexMeta, ShardFiles};
 
 use super::SearchService;
-use crate::local_copy::LocalCopies;
+use crate::local_copy::{LocalCopies, OpenedOnDisks};
 
 impl<S: BlobStore + 'static> SearchService<S> {
     /// Copies each open's files to local disk through `copies`; once only.
@@ -24,11 +24,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
 
     /// Notes the open of shard `shard` of `index` at `files`, once it is
     /// charged: queues their extents for a local copy when this node keeps
-    /// copies.
-    pub(super) fn opening(&self, index: &str, shard: u32, files: &ShardFiles) {
+    /// copies, and notes whether the shard is on node disks and which
+    /// writer published the commit (`meta`, `files`' manifest), so its
+    /// reads go to holders.
+    pub(super) fn opening(&self, index: &str, shard: u32, files: &ShardFiles, meta: &IndexMeta) {
         if let Some(copies) = self.copies.get() {
             // ALLOC: one shard name an open.
             let name = format!("{index}/{shard}");
+            copies.opened_on_disks(&name, on_disks(files, meta));
             copies.opened(
                 &name,
                 &mut files.names().filter_map(|name| {
@@ -39,6 +42,18 @@ impl<S: BlobStore + 'static> SearchService<S> {
             );
         }
     }
+}
+
+/// What an open of `files` of an index described by `meta` tells of a
+/// shard on node disks; `None` for one in the object store.
+fn on_disks(files: &ShardFiles, meta: &IndexMeta) -> Option<OpenedOnDisks> {
+    meta.on_disks.then(|| OpenedOnDisks {
+        // ALLOC: one uuid, one writer id and at most MAX_HOLDERS holder ids a
+        // shard open on node disks.
+        uuid: meta.uuid.as_str().into(),
+        writer: files.stage().writer().map(Into::into),
+        holders: files.holders().iter().map(|h| h.as_str().into()).collect(),
+    })
 }
 
 #[cfg(test)]

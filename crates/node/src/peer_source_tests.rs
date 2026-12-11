@@ -79,6 +79,7 @@ fn writer(id: &str) -> Option<ShardFacts> {
     Some(ShardFacts {
         min_copies: None,
         writer: Some(id.to_owned()),
+        ..ShardFacts::default()
     })
 }
 
@@ -195,6 +196,7 @@ fn the_indexs_own_count_widens_the_asked() {
         Some(ShardFacts {
             min_copies: Some(5),
             writer: Some("n1".to_owned()),
+            ..ShardFacts::default()
         }),
     )
     .0
@@ -283,4 +285,146 @@ fn switching_back_to_off_stops_asking_at_the_next_read() {
     });
     assert!(!peers.read_peers("logs/3").unwrap().on);
     assert_eq!(peers.peers("logs/3").err(), Some(NoPeer::Off));
+}
+
+fn on_disks(writer: Option<&str>, committed_by: Option<&str>) -> Option<ShardFacts> {
+    Some(ShardFacts {
+        writer: writer.map(str::to_owned),
+        committed_by: committed_by.map(str::to_owned),
+        on_disks: true,
+        ..ShardFacts::default()
+    })
+}
+
+/// Three nodes in zone a (`me`, n1, n2), three in b (n3, n4, n5), `me`
+/// in `zone`.
+fn two_zones(zone: Option<&str>) -> Vec<NodeLease> {
+    let mut leases = vec![
+        lease("me", zone),
+        lease("n1", Some("a")),
+        lease("n2", Some("a")),
+    ];
+    leases.extend((3..6).map(|i| lease(&format!("n{i}"), Some("b"))));
+    leases
+}
+
+// docs/specs/ebs-accept AC-7
+#[test]
+fn a_shard_on_node_disks_asks_its_zone_then_its_writer_then_other_zones_and_always_reads_through() {
+    let leases = two_zones(Some("a"));
+    let (peers, _) = fleet("me", leases.clone(), &[], on_disks(None, Some("n4")));
+    let read = peers.read_peers("logs/3").unwrap();
+    assert!(read.on, "no other source, whatever the setting");
+    let ranked = peer_candidates(
+        ShardKey::new("logs", 3),
+        CopyRule::default(),
+        WriterCopy::Node("n4"),
+        (&leases, "me"),
+        NOW,
+    );
+    let zone = |id: &str| if id == "n1" || id == "n2" { "a" } else { "b" };
+    let mut want: Vec<String> = ranked
+        .iter()
+        .filter(|id| zone(id) == "a")
+        .map(|id| (*id).to_owned())
+        .collect();
+    want.push("n4".to_owned());
+    want.extend(
+        ranked
+            .iter()
+            .filter(|id| zone(id) == "b" && **id != "n4")
+            .map(|id| (*id).to_owned()),
+    );
+    assert_eq!(read.ids, want);
+    assert!(
+        read.ids.iter().any(|id| zone(id) == "b" && id != "n4"),
+        "{:?}",
+        read.ids
+    );
+    // The copier asks the same, in every zone.
+    let copier: Vec<String> = fleet("me", leases, ON, on_disks(None, Some("n4")))
+        .0
+        .peers("logs/3")
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(copier, want);
+}
+
+// docs/specs/ebs-accept AC-7
+#[test]
+fn a_shard_on_node_disks_reads_with_no_zone_of_its_own_and_skips_a_writer_with_no_live_lease() {
+    let (peers, _) = fleet(
+        "me",
+        two_zones(None),
+        &[],
+        on_disks(Some("gone"), Some("n4")),
+    );
+    let read = peers.read_peers("logs/0").unwrap();
+    assert_eq!(
+        read.ids.first().map(String::as_str),
+        Some("n4"),
+        "{:?}",
+        read.ids
+    );
+    assert!(!read.ids.iter().any(|id| id == "gone" || id == "me"));
+    // The current writer first, then the commit's.
+    let (peers, _) = fleet("me", two_zones(None), &[], on_disks(Some("n5"), Some("n4")));
+    let ids = peers.read_peers("logs/0").unwrap().ids;
+    assert_eq!(&ids[..2], ["n5", "n4"]);
+}
+
+// docs/specs/ebs-accept AC-7
+#[test]
+fn a_node_that_does_not_know_the_writer_ranks_as_the_gate_does_with_the_commits() {
+    let leases = same_zone();
+    let facts = Some(ShardFacts {
+        committed_by: Some("n1".to_owned()),
+        ..ShardFacts::default()
+    });
+    let (peers, _) = fleet("n0", leases.clone(), READ_THROUGH, facts);
+    let want = peer_candidates(
+        ShardKey::new("logs", 3),
+        CopyRule::default(),
+        WriterCopy::Node("n1"),
+        (&leases, "n0"),
+        NOW,
+    );
+    assert_eq!(peers.read_peers("logs/3").unwrap().ids, want);
+}
+
+#[test]
+fn the_order_never_names_this_node_nor_one_twice() {
+    let same = |id: &str| id.starts_with('a');
+    let live = |id: &str| id != "dead";
+    let got = on_disks_order(
+        &["a1", "b1", "me", "a2", "b2"],
+        [Some("b1"), Some("me")],
+        ("me", &same, &live),
+    );
+    assert_eq!(got, ["a1", "a2", "b1", "b2"]);
+    let got = on_disks_order(&["b1"], [Some("dead"), None], ("me", &same, &live));
+    assert_eq!(got, ["b1"]);
+}
+
+// docs/specs/ebs-accept AC-7, ADR 0907
+#[test]
+fn the_holders_a_commit_names_come_first_in_their_zone_and_a_dead_one_is_skipped() {
+    let facts = Some(ShardFacts {
+        on_disks: true,
+        committed_by: Some("n3".to_owned()),
+        holders: vec!["n5".to_owned(), "gone".to_owned(), "n2".to_owned()],
+        ..ShardFacts::default()
+    });
+    let (peers, _) = fleet("me", two_zones(Some("a")), &[], facts);
+    let ids = peers.read_peers("logs/7").unwrap().ids;
+    assert_eq!(ids.first().map(String::as_str), Some("n2"), "{ids:?}");
+    let writer = ids.iter().position(|id| id == "n3").expect("writer");
+    assert_eq!(
+        ids.get(writer + 1).map(String::as_str),
+        Some("n5"),
+        "{ids:?}"
+    );
+    assert!(!ids.iter().any(|id| id == "gone"));
 }

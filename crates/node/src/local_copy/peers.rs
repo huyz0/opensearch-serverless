@@ -3,6 +3,7 @@
 //! a while which peer missed which shard, and which peer failed or was
 //! slow, so a wrong guess costs one call a peer, not one an extent.
 
+mod on_disks;
 mod read_through;
 mod watched;
 
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 use oss_blob::copy::{Blob, CopyReport, Extents, Pace};
 use oss_blob::{BlobError, BlobResult, BlobStore, FsStore, RelayCopier, ShardCopier};
 
+pub use on_disks::OpenedOnDisks;
 pub(super) use read_through::PeerFirst;
 pub use read_through::{LARGE_READ, MAX_READ_THROUGH, READ_DEADLINE, ReadStats};
 use watched::{Blame, Watched};
@@ -241,6 +243,8 @@ pub(super) struct PeerReads {
     /// (a range crossing extents, a 25 ms deadline) never keeps the copier
     /// from a peer, which would cost S3 GETs.
     read_misses: Mutex<Misses>,
+    /// The shards on node disks this node opened.
+    on_disks: on_disks::OnDisks,
 }
 
 fn lock(misses: &Mutex<Misses>) -> std::sync::MutexGuard<'_, Misses> {

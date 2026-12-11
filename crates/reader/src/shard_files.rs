@@ -65,6 +65,10 @@ pub struct IndexMeta {
     /// The index's settings, flat by dotted key; empty when the descriptor
     /// holds none.
     pub settings: oss_format::ClusterSettings,
+    /// Whether the index keeps its segments on node disks (its settings
+    /// name a storage mode other than `hybrid`): its bytes are read from
+    /// holders, never the object store (docs/specs/ebs-accept EA-iv).
+    pub on_disks: bool,
 }
 
 /// Every file of one shard's latest published commit, by Lucene file name.
@@ -74,6 +78,8 @@ pub struct ShardFiles {
     pub term: u64,
     stage: Stage,
     files: BTreeMap<String, FileRange>,
+    /// The holders the commit's copy gate confirmed (ADR 0907).
+    holders: Box<[String]>,
 }
 
 impl ShardFiles {
@@ -271,6 +277,8 @@ impl ShardFiles {
                 term: manifest.term,
                 stage: Stage::of(&manifest),
                 files,
+                // ALLOC: at most MAX_HOLDERS short ids a commit.
+                holders: manifest.holders.iter().map(|h| h.to_string()).collect(),
             },
             meta,
         ))
@@ -298,12 +306,18 @@ impl ShardFiles {
             term: 0,
             stage: Stage::new(0, None, -1),
             files,
+            holders: Box::default(),
         }
     }
 
     /// A commit assembled from `term` and its resolved `files`.
     pub(crate) fn assembled(term: u64, stage: Stage, files: BTreeMap<String, FileRange>) -> Self {
-        Self { term, stage, files }
+        Self {
+            term,
+            stage,
+            files,
+            holders: Box::default(),
+        }
     }
 
     /// A commit of `files`, for tests.
@@ -313,6 +327,7 @@ impl ShardFiles {
             term,
             stage: Stage::new(term, None, -1),
             files,
+            holders: Box::default(),
         }
     }
 
@@ -320,6 +335,12 @@ impl ShardFiles {
     /// and Lucene generation.
     pub fn stage(&self) -> &Stage {
         &self.stage
+    }
+
+    /// The holders the commit's copy gate confirmed, at most
+    /// [`oss_format::MAX_HOLDERS`]; empty when its manifest names none.
+    pub fn holders(&self) -> &[String] {
+        &self.holders
     }
 
     /// The commit's files, in name order.
@@ -382,6 +403,7 @@ pub(crate) fn meta_of(descriptor: &IndexDescriptor<'_>) -> Result<IndexMeta, Rea
         crate::shared_mapping::pinned_of(descriptor.mapping_escaped, &pins, exact_knn)?
     };
     Ok(IndexMeta {
+        on_disks: descriptor.settings.is_some_and(oss_format::off_hybrid),
         // ALLOC: one uuid an open index.
         uuid: descriptor.uuid.to_string(),
         number_of_shards: descriptor.number_of_shards,
