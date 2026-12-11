@@ -41,6 +41,9 @@ pub enum Bug {
     NoRevert,
     /// A learner is promoted before it caught up.
     PromoteEarly,
+    /// A leader commits an entry of an earlier term once a quorum holds it
+    /// (the case the paper's figure 8 shows losing a committed entry).
+    CommitOldTerm,
 }
 
 /// Timers, bounds and the seed of one replica.

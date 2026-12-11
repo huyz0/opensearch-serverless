@@ -202,7 +202,9 @@ impl Raft {
         let Some(&q) = matches.get(self.quorum().saturating_sub(1)) else {
             return;
         };
-        if q > self.commit && self.term_at(q) == Some(self.term) {
+        if q > self.commit
+            && (self.term_at(q) == Some(self.term) || self.cfg.bug(Bug::CommitOldTerm))
+        {
             if self.voters_only_quorum_point() < q {
                 self.breaches = self.breaches.saturating_add(1);
             }

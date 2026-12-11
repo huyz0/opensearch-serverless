@@ -40,3 +40,4 @@ Known limits of the log step, from its review: recovery reads the whole log into
 - AC-31: `crates/state/tests/host_split.rs`: `a_split_is_announced_once_and_a_seeded_directory_serves_the_cut` (passes).
 - AC-32: `crates/node/src/state_role/tests/split.rs`: `a_range_splits_and_every_replica_serves_the_child_it_cut` (3 nodes, real transport; an outsider is refused a range op).
 - AC-33: `crates/node/src/state_role/tests/plugins.rs`: `plugin_registers_live_in_the_group_not_the_bucket` (claims, monitors, alerts on a 3-node group over the transport; the bucket holds no register), and `the_group_backend_needs_members_and_a_data_node_need_not_be_a_voter` in the config tests.
+- AC-34: `crates/state/src/raft/figure8_tests.rs`: `a_leader_commits_an_old_entry_only_with_one_of_its_own_term`, `a_leader_that_counts_old_copies_commits_early_and_the_test_sees_it`; `crates/node/src/cost_stats_tests.rs`: `registers_kept_on_the_group_count_under_their_own_backend`.

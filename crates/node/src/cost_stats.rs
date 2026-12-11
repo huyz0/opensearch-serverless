@@ -21,10 +21,14 @@ use crate::search::SearchService;
 /// registers.
 pub const STATE_BACKEND: &str = "object_store";
 
+/// The backend label of the registers kept on the state group.
+pub const GROUP_BACKEND: &str = "state_group";
+
 /// The node's cost counters, one of each.
 pub struct CostParts {
     tap: Arc<CostTap>,
     state: Arc<StateCounts>,
+    group: Arc<StateCounts>,
     replica: Arc<oss_quorum_log::DiskCounts>,
 }
 
@@ -35,6 +39,7 @@ impl CostParts {
         Self {
             tap,
             state: Arc::new(StateCounts::new(STATE_BACKEND)),
+            group: Arc::new(StateCounts::new(GROUP_BACKEND)),
             replica: Arc::default(),
         }
     }
@@ -54,7 +59,7 @@ impl CostParts {
     #[must_use]
     pub fn metered(&self, store: Arc<dyn StateStore>) -> Arc<dyn StateStore> {
         // ALLOC: one wrapper a node, at its start.
-        Arc::new(MeteredState::new(store, Arc::clone(&self.state)))
+        Arc::new(MeteredState::new(store, Arc::clone(&self.group)))
     }
 
     /// The counts the quorum log replica's disk is counted into.
@@ -68,7 +73,7 @@ impl CostParts {
     #[must_use]
     pub fn json(&self, copies: Option<(oss_blob::fs::DiskCount, u64)>) -> String {
         draw(
-            &self.state.json(),
+            &[self.state.json(), self.group.json()],
             &self.tap.json(),
             &replica_json(&self.replica.get()),
             &copies_json(copies.unwrap_or_default()),
@@ -127,17 +132,21 @@ pub fn stats_section(
 #[must_use]
 pub fn zeros() -> String {
     draw(
-        &StateCounts::new(STATE_BACKEND).json(),
+        &[
+            StateCounts::new(STATE_BACKEND).json(),
+            StateCounts::new(GROUP_BACKEND).json(),
+        ],
         &CostTap::new(None).json(),
         &replica_json(&oss_quorum_log::DiskCount::default()),
         &copies_json(Default::default()),
     )
 }
 
-fn draw(state: &str, transport: &str, replica: &str, copies: &str) -> String {
+fn draw(state: &[String; 2], transport: &str, replica: &str, copies: &str) -> String {
     // ALLOC: one stats line a read.
     format!(
-        "{{\"state_ops\":{state},\"transport\":{transport},\"disk\":{{\"quorum_log\":{replica},\"local_copies\":{copies}}}}}"
+        "{{\"state_ops\":{},\"state_group_ops\":{},\"transport\":{transport},\"disk\":{{\"quorum_log\":{replica},\"local_copies\":{copies}}}}}",
+        state[0], state[1]
     )
 }
 

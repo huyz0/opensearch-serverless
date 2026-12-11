@@ -17,6 +17,7 @@ fn zeros_carry_every_family_and_field() {
     let z = parse(&zeros());
     assert_eq!(z["state_ops"]["backend"], "object_store");
     assert_eq!(z["state_ops"]["swap"], 0);
+    assert_eq!(z["state_group_ops"]["backend"], "state_group");
     assert_eq!(z["transport"]["cross_zone"]["sent"], 0);
     for part in ["quorum_log", "local_copies"] {
         assert_eq!(z["disk"][part]["iops_pessimistic"], 0, "{z}");
@@ -81,4 +82,15 @@ fn each_count_lands_under_its_own_name() {
     .map(|k| q[k].as_u64().unwrap())
     .collect();
     assert_eq!(got, [1, 10, 1, 3, 1, 1, 2, 4]);
+}
+
+#[test]
+fn registers_kept_on_the_group_count_under_their_own_backend() {
+    use oss_blob::state::MemState;
+    let parts = CostParts::new(Arc::new(CostTap::new(None)));
+    let group = parts.metered(Arc::new(MemState::new(1 << 20)));
+    group.create("k", b"v").unwrap();
+    let j = parse(&parts.json(None));
+    assert_eq!(j["state_ops"]["create"], 0, "{j}");
+    assert_eq!(j["state_group_ops"]["create"], 1, "{j}");
 }

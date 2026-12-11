@@ -443,4 +443,6 @@ impl Raft {
 #[cfg(test)]
 mod feed_tests;
 #[cfg(test)]
+mod figure8_tests;
+#[cfg(test)]
 mod tests;
