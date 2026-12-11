@@ -151,7 +151,19 @@ fn rig_with_options(
         "test-cluster",
         Some("0.0.0.0:9200".parse().expect("addr")),
     )
-    .with_connections(router.connection_counters());
+    .with_connections(router.connection_counters())
+    .with_io(
+        oss_node::nodes_route::io::NodeIo::default()
+            .with_fs_path(std::env::temp_dir())
+            .with_transport(Arc::new(|| oss_node::nodes_route::io::TransportCounts {
+                server_open: 2,
+                outbound: 3,
+                rx_count: 11,
+                rx_bytes: 1100,
+                tx_count: 13,
+                tx_bytes: 1300,
+            })),
+    );
     let router = nodes_route::routes(router, Arc::new(nodes)).expect("nodes");
     let router =
         oss_node::cat_node_route::routes(router, Arc::clone(&fake) as Arc<dyn HealthSource>, "n1")

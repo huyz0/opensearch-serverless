@@ -11,12 +11,14 @@ use std::time::{Duration, Instant};
 use super::{CallError, Connection};
 use crate::channel::{ChannelError, FrameReader, HeldFrame, Inbound};
 use crate::exception::{ExceptionKind, RemoteException, ids};
+use crate::traffic::Traffic;
 
 pub(super) fn send_and_wait(
     connection: &Connection,
     frame: &[u8],
     answer: &Receiver<Result<HeldFrame, CallError>>,
     deadline: Instant,
+    traffic: &Traffic,
 ) -> Result<HeldFrame, CallError> {
     {
         let mut writer = connection
@@ -30,6 +32,7 @@ pub(super) fn send_and_wait(
             let _ = writer.shutdown(std::net::Shutdown::Both);
             return Err(io_error(e));
         }
+        traffic.sent(frame.len());
     }
     match answer.recv_timeout(remaining(deadline)?) {
         Ok(result) => result,
@@ -39,10 +42,16 @@ pub(super) fn send_and_wait(
 }
 
 /// Routes a socket's answers to their waiters until it closes.
-pub(super) fn route(mut stream: TcpStream, reader: &FrameReader, connection: &Connection) {
+pub(super) fn route(
+    mut stream: TcpStream,
+    reader: &FrameReader,
+    connection: &Connection,
+    traffic: &Traffic,
+) {
     loop {
         match reader.read(&mut stream, |_, _| Ok(())) {
             Ok(Some(Inbound::Frame(frame))) => {
+                traffic.received(frame.header.wire_bytes());
                 let waiter = connection
                     .waiters
                     .lock()

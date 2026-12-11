@@ -182,7 +182,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             transport::describe(&config.node_id, &ephemeral, config.transport),
             &config.cluster,
             MAX_MEMBERS,
-        ),
+        )
+        .counting_in(client.traffic()),
         budget.clone(),
         handlers,
     )
@@ -344,7 +345,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         Arc::clone(&clock),
     ));
     let mut assembled = assemble::assemble(&node_config, Arc::clone(&store), &budget, writer)
-        .and_then(|a| support::health_routes(a, health, (&store, &node_config), config))
+        .and_then(|a| support::health_routes(a, health, (&store, &node_config), (config, &client)))
         .and_then(|a| a.with_lifecycle(Arc::clone(&readiness), config.drain_settle()))
         .map(|a| crate::search_queue::install(a, config))
         .and_then(|a| usage_route::attach(a, usage, config, &clock, &budget))
