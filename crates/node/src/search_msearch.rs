@@ -286,12 +286,6 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
             };
             source.apply_url(&params).map_err(bad_request)?;
         }
-        if source.profile {
-            // The request's tally is one for every item, so no item's profile would be its own.
-            return Err(Answer::Rest(RestError::illegal_argument(
-                "[profile] in a multi search item is not supported by this node yet",
-            )));
-        }
         super::uri_query::stamp(&mut source);
         Ok(source)
     }

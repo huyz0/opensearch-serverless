@@ -199,7 +199,7 @@ fn a_profile_in_an_item_is_refused_and_a_profiled_search_names_where_its_time_we
     let (status, answer) = msearch(&node, "/_msearch", body);
     assert_eq!(status, 200, "{answer}");
     assert!(
-        answer.contains("[profile] in a multi search item"),
+        answer.contains("[profile] is not supported by this node yet"),
         "{answer}"
     );
     let r = request(

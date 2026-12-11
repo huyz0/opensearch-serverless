@@ -84,20 +84,40 @@ pub(crate) fn splice(mut body: Vec<u8>) -> Vec<u8> {
 pub(crate) struct Closing<'a> {
     out: &'a mut dyn Write,
     held: Option<u8>,
+    /// The byte before the held one.
+    before: u8,
 }
 
 impl<'a> Closing<'a> {
     pub(crate) fn new(out: &'a mut dyn Write) -> Self {
-        Self { out, held: None }
+        Self {
+            out,
+            held: None,
+            before: 0,
+        }
     }
 
     /// Writes the profile and the closing brace.
     pub(crate) fn finish(mut self) -> io::Result<()> {
-        if self.held.take().is_some() {
-            self.out.write_all(b",")?;
-            self.out.write_all(member().as_bytes())?;
+        match self.held.take() {
+            Some(b'}') => {
+                if self.before != b'{' {
+                    self.out.write_all(b",")?;
+                }
+                self.out.write_all(member().as_bytes())?;
+                self.out.write_all(b"}")
+            }
+            // Not a JSON object: nothing to add a member to.
+            held => {
+                if let Some(byte) = held {
+                    self.out.write_all(&[byte])?;
+                }
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "a profiled response did not end in an object",
+                ))
+            }
         }
-        self.out.write_all(b"}")
     }
 }
 
@@ -108,8 +128,12 @@ impl Write for Closing<'_> {
         };
         if let Some(held) = self.held.take() {
             self.out.write_all(&[held])?;
+            self.before = held;
         }
         self.out.write_all(rest)?;
+        if let Some(b) = rest.last() {
+            self.before = *b;
+        }
         self.held = Some(*last);
         Ok(buf.len())
     }
@@ -144,6 +168,19 @@ mod tests {
         let text = String::from_utf8(splice(b"{}".to_vec())).unwrap();
         serde_json::from_str::<serde_json::Value>(&text).unwrap();
         assert!(text.starts_with(r#"{"profile""#));
+    }
+
+    #[test]
+    fn a_stream_of_an_empty_object_takes_no_comma_and_a_stream_that_is_not_an_object_fails() {
+        let mut sink = Vec::new();
+        let mut closing = Closing::new(&mut sink);
+        closing.write_all(b"{}").unwrap();
+        closing.finish().unwrap();
+        serde_json::from_slice::<serde_json::Value>(&sink).unwrap();
+        let mut sink = Vec::new();
+        let mut closing = Closing::new(&mut sink);
+        closing.write_all(b"[1]").unwrap();
+        assert!(closing.finish().is_err());
     }
 
     #[test]

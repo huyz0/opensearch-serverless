@@ -63,12 +63,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let started = Instant::now();
-        // The request's tally, when the node's observer has not begun one:
-        // a profile and the insights read it.
-        let _tally = oss_blob::cost::capture().is_none().then(|| {
-            // ALLOC: one small counter set a search on a node with no observer, freed with it.
-            oss_blob::cost::enter(Some(oss_blob::cost::RequestCost::new()))
-        });
         let read = if req.path_param("index").is_none() && self.scope.get().is_some() {
             // A search of a point in time names no index: the view's index is
             // the one the caller is held to.
@@ -84,6 +78,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
+        // A profile needs the request's tally; the node's observer has begun
+        // one unless it is off, and then it starts here, after the body is read.
+        let _tally = (source.profile && oss_blob::cost::capture().is_none()).then(|| {
+            // ALLOC: one small counter set a profiled search on a node with no observer, freed with it.
+            oss_blob::cost::enter(Some(oss_blob::cost::RequestCost::new()))
+        });
         if let Some(slice) = &source.slice {
             // `SearchService`: a slice reads a scroll or a point in time, which is a search of its own.
             let refusal = if source.pit.is_none() {

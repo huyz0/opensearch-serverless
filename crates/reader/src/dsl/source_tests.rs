@@ -418,10 +418,11 @@ fn an_empty_ext_is_read_and_a_section_is_refused() {
 }
 
 #[test]
-fn profile_true_is_read_and_false_is_the_default() {
-    let on = source(r#"{"profile":true}"#).expect("parses");
-    assert!(on.profile);
-    let off = source(r#"{"profile":false}"#).expect("parses");
-    assert!(!off.profile);
+fn profile_true_is_refused_where_nothing_writes_it_and_false_is_the_default() {
+    assert!(
+        reason(r#"{"profile":true}"#).contains("is not supported by this node yet"),
+        "a body read by a caller that does not write a profile"
+    );
+    assert!(!source(r#"{"profile":false}"#).expect("parses").profile);
     assert!(!SearchSource::default().profile);
 }

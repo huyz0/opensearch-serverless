@@ -164,17 +164,25 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 // ALLOC: error path; one box.
                 .map_err(|_| std::io::Error::other("the request-body pool is full"))
         };
-        write_response_with(
-            &mut body,
-            &held.shard,
-            &view.index,
-            &self.node_id,
-            &hits,
-            took,
-            Some(("pit_id", &pit.id)),
-            &mut reserve,
-        )
-        .map_err(io)?;
+        let mut write = |out: &mut dyn std::io::Write| {
+            write_response_with(
+                out,
+                &held.shard,
+                &view.index,
+                &self.node_id,
+                &hits,
+                took,
+                Some(("pit_id", &pit.id)),
+                &mut reserve,
+            )
+        };
+        if source.profile {
+            let mut closing = super::profile::Closing::new(&mut body);
+            write(&mut closing).map_err(io)?;
+            closing.finish().map_err(io)?;
+        } else {
+            write(&mut body).map_err(io)?;
+        }
         body.flush().map_err(io)?;
         body.finish().map_err(Answer::Rest)
     }
