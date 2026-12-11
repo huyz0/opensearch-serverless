@@ -212,6 +212,59 @@ mod run {
         assert_eq!(d(&t1, &t2, &fanned("memory")), 10.0);
     }
 
+    /// `profile: true` answers where this search's time went, over one shard
+    /// and over several, cold and then warm, and adds nothing when it is
+    /// not asked for.
+    #[test]
+    fn a_profiled_search_says_where_its_time_went() {
+        let mut c = Cluster::new(30_000, 100, false).expect("a store");
+        c.set("OSS_ROLES", "ingest");
+        let _ = c.add("w");
+        fill(&c, "main", 300);
+        let one = r#"{"settings":{"number_of_shards":1},"mappings":{"properties":{"body":{"type":"text"}}}}"#;
+        assert_eq!(c.call(0, "PUT", "/one", Some(one)).status, 200);
+        let bulk = "{\"index\":{\"_id\":\"1\"}}\n{\"body\":\"w1 w2\"}\n";
+        assert_eq!(c.call(0, "POST", "/one/_bulk", Some(bulk)).status, 200);
+        c.retire(0);
+        c.set("OSS_ROLES", "search");
+        let slot = c.add("s");
+        for index in ["main", "one"] {
+            let ask = |profile: &str| {
+                let q = format!(r#"{{"profile":{profile},"query":{{"match_all":{{}}}}}}"#);
+                let r = c.call(slot, "POST", &format!("/{index}/_search"), Some(&q));
+                assert_eq!(r.status, 200, "{}", r.text());
+                serde_json::from_str::<serde_json::Value>(&r.text()).expect("json")
+            };
+            let cold = ask("true");
+            let p = &cold["profile"];
+            assert_eq!(p["shards"], serde_json::json!([]), "{index}");
+            let s = &p["serverless"];
+            if index == "main" {
+                assert_eq!(s["source"], "cold_open", "{index}: {cold}");
+                assert!(
+                    s["store"]["get"].as_u64().unwrap() + s["store"]["get_range"].as_u64().unwrap()
+                        > 0
+                );
+                assert!(s["store"]["bytes_read"].as_u64().unwrap() > 0);
+                assert!(s["open"]["count"].as_u64().unwrap() >= 1);
+            }
+            assert!(s["took_in_nanos"].as_u64().unwrap() > 0);
+            assert!(
+                s["shard_wait_in_nanos"].as_u64().unwrap() > 0,
+                "{index}: {cold}"
+            );
+            assert!(cold["hits"]["total"]["value"].as_u64().unwrap() > 0);
+            let warm = ask("true");
+            let w = &warm["profile"]["serverless"];
+            assert_eq!(w["source"], "memory", "{index}: {warm}");
+            assert_eq!(w["store"]["get"], 0);
+            assert_eq!(w["store"]["bytes_read"], 0);
+            assert_eq!(w["open"]["count"], 0);
+            let plain = ask("false");
+            assert!(plain.get("profile").is_none(), "{index}");
+        }
+    }
+
     #[test]
     #[ignore = "a measurement, run by hand"]
     fn warm_cold_and_recheck() {

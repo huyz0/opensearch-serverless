@@ -1044,3 +1044,4 @@ src/by_query/sliced.rs	new		a reindex run as several walks at once, each taking 
 src/request_breakdown.rs	new		where a search or get spent its time, by the source its data came from, for the Prometheus route; the Java shell has none
 src/trace_route.rs	new		GET /_trace/{trace_id}: this node's spans for a trace; the Java shell has no tracing yet
 src/tracing_setting.rs	new		the serverless.tracing.* and serverless.log.level cluster settings; the Java shell has no tracing yet
+src/search_profile.rs	new		the profile member of a search response; stock profiles the Lucene query tree, this node says where the time went

@@ -371,6 +371,8 @@ pub mod fanout_cap;
 #[cfg(feature = "coordinator")]
 #[path = "search_plan.rs"]
 mod plan;
+#[path = "search_profile.rs"]
+mod profile;
 #[cfg(feature = "coordinator")]
 #[path = "search_prune.rs"]
 pub mod prune;

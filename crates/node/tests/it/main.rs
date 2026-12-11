@@ -78,6 +78,7 @@ mod search_named_queries;
 mod search_now;
 mod search_pipeline;
 mod search_pipelines;
+mod search_profile_paths;
 mod search_range_zone;
 mod search_regexp_flags;
 mod search_routing;
