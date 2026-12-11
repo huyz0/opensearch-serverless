@@ -39,6 +39,9 @@ pub enum CopyFailure {
     Stale,
     /// An increment over a base this node does not keep.
     NeedWhole,
+    /// No source the asker named held a run (an index on node disks):
+    /// nothing was read from the object store.
+    NoSource,
 }
 
 /// Copies extents of blobs onto this node's disk and keeps them for a
@@ -93,6 +96,25 @@ pub trait CopyFiles: Send + Sync {
         _source: &dyn RangeSource,
     ) -> Result<(), CopyFailure> {
         Err(CopyFailure::Failed)
+    }
+
+    /// [`CopyFiles::copy`] for an index on node disks: every file copied
+    /// from the nodes `sources` names (with the bulk class's pace when
+    /// `bulk`), never from the object store. A copier that cannot reach
+    /// them refuses.
+    ///
+    /// # Errors
+    ///
+    /// As [`CopyFiles::copy`]; [`CopyFailure::NoSource`] when no source
+    /// held a run.
+    fn copy_peers(
+        &self,
+        _shard: (&str, Option<&str>),
+        _commit: (CommitKey, Files),
+        _files: &[CopyFile],
+        _sources: (&[String], bool),
+    ) -> Result<(), CopyFailure> {
+        Err(CopyFailure::NoSource)
     }
 
     /// Lets go of every set `shard` keeps below `generation`: the writer
@@ -277,6 +299,10 @@ impl Holder {
         let named = (shard.as_str(), ask.index_name.as_deref());
         let copied = match own {
             Some(source) => self.copier.copy_from(named, key, shape, &ask.files, source),
+            None if !ask.sources.is_empty() => {
+                self.copier
+                    .copy_peers(named, (key, shape), &ask.files, (&ask.sources, ask.bulk))
+            }
             None if ask.bulk => self.copier.copy_bulk(named, key, shape, &ask.files),
             None => self.copier.copy(named, key, shape, &ask.files),
         };
@@ -286,6 +312,7 @@ impl Holder {
             CopyFailure::Failed => Refusal::CopyFailed,
             CopyFailure::Stale => Refusal::Stale,
             CopyFailure::NeedWhole => Refusal::NeedWhole,
+            CopyFailure::NoSource => Refusal::NoPeerCopy,
         })?;
         // Named once the writer says which index: a repair walk reads the
         // index by its name (docs/specs/ebs-repair-walk).

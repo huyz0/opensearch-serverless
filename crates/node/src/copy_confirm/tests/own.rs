@@ -1,6 +1,7 @@
 //! docs/specs/ebs-accept AC-6, the writer's side: the writer keeps its own
 //! copy through its holder path, read from its own directory, and the shard
-//! is in its holdings record before the keep returns; draining or not.
+//! is in its holdings record before the keep returns; draining or not. An
+//! ask naming source nodes never falls back to the object store.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -134,4 +135,19 @@ fn a_failed_or_unrecorded_own_copy_is_not_kept() {
     )
     .unwrap();
     assert_eq!(holder.keep_own(&ask(5), &Directory), Err(Refusal::NotOwned));
+}
+
+#[test]
+fn an_ask_naming_sources_a_copier_cannot_reach_is_refused_unrecorded() {
+    let (holder, copier, _, state) = holder();
+    let mut flagged = ask(3);
+    flagged.sources = vec!["w".to_owned()];
+    // The fake copier panics on a bucket copy: the ask goes to copy_peers,
+    // whose default refuses.
+    assert_eq!(
+        holder.confirm_after(&flagged, std::time::Duration::ZERO),
+        oss_transport::actions::copy_confirm::CopyConfirmResponse::Refused(Refusal::NoPeerCopy)
+    );
+    assert!(copier.kept.lock().unwrap().is_empty());
+    assert!(recorded(&state).is_empty(), "nothing recorded");
 }

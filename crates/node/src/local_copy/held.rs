@@ -28,6 +28,8 @@ mod claim;
 mod holder_counts;
 #[path = "let_go.rs"]
 mod let_go;
+#[path = "peer_hold.rs"]
+pub(super) mod peer_hold;
 #[path = "shed.rs"]
 mod shed;
 

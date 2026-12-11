@@ -3,8 +3,8 @@
 //! (docs/specs/ebs-recopy-time), or the writer's own copier over its own
 //! directory (docs/specs/ebs-accept), then check the set is still kept.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use oss_blob::copy::{
     Class, ClassPace, Extents, NoPace, RangeSource, RelayCopier, SystemClock, TwoClassPace,
@@ -13,6 +13,7 @@ use oss_blob::{BlobError, BlobResult, BlobStore, ByteRange, ChunkSink, GetOutcom
 use oss_cluster::pins::{CommitKey, Files};
 use oss_transport::actions::copy_confirm::CopyFile;
 
+use super::peer_hold::{Dial, NamedPeers, PeerHoldCounts};
 use super::{COPY_BUFFER, held_runs, holder_counts};
 use crate::copy_confirm::{CopyFailure, CopyFiles};
 use crate::local_copy::LocalCopies;
@@ -33,6 +34,10 @@ pub(in crate::local_copy) struct Holders {
     bucket: Arc<dyn BlobStore>,
     /// Ranged reads the writer's own copies made of `bucket`.
     own_from_bucket: AtomicU64,
+    /// Reaches the sources an `ebs` ask names, once the node installs it.
+    dial: OnceLock<Dial>,
+    /// What copies from named sources did.
+    peer_hold: PeerHoldCounts,
     /// What the holder classes fetched.
     pub(super) counts: holder_counts::HolderCounts,
 }
@@ -67,6 +72,8 @@ impl Holders {
             own: own.with_extents(Arc::clone(extents)),
             bucket: Arc::clone(source),
             own_from_bucket: AtomicU64::new(0),
+            dial: OnceLock::new(),
+            peer_hold: PeerHoldCounts::default(),
             counts: holder_counts::HolderCounts::default(),
         }
     }
@@ -99,6 +106,18 @@ impl RangeSource for OrBucket<'_> {
 }
 
 impl LocalCopies {
+    /// Reaches the sources an `ebs` ask names through `dial`; false when
+    /// set already.
+    pub fn set_hold_dial(&self, dial: Dial) -> bool {
+        self.holders.dial.set(dial).is_ok()
+    }
+
+    /// What copies from named sources did.
+    #[must_use]
+    pub fn peer_hold(&self) -> &PeerHoldCounts {
+        &self.holders.peer_hold
+    }
+
     /// Ranged reads the writer's own copies made of the object store, for
     /// files its directory did not hold.
     #[must_use]
@@ -189,6 +208,32 @@ impl CopyFiles for LocalCopies {
             shape,
             files,
         )
+    }
+
+    fn copy_peers(
+        &self,
+        shard: (&str, Option<&str>),
+        (key, shape): (CommitKey, Files),
+        files: &[CopyFile],
+        (sources, bulk): (&[String], bool),
+    ) -> Result<(), CopyFailure> {
+        let h = &self.holders;
+        let Some(dial) = h.dial.get() else {
+            return Err(CopyFailure::NoSource);
+        };
+        let named = NamedPeers::new(sources, dial, &h.peer_hold);
+        let class = if bulk { &h.bulk } else { &h.publish };
+        let copied = self.answer(
+            (&class.from_source(&named), false),
+            shard,
+            key,
+            shape,
+            files,
+        );
+        match copied {
+            Err(CopyFailure::Failed) if named.exhausted() => Err(CopyFailure::NoSource),
+            other => other,
+        }
     }
 
     fn release(&self, shard: &str, generation: u64) -> Result<(), CopyFailure> {

@@ -35,6 +35,7 @@ mod scrub;
 mod stats;
 mod worker;
 
+pub use held::peer_hold::{Dial, Dialed, HOLD_DEADLINE, PeerHoldCounts};
 pub use peers::{
     FIRST_BYTE, LARGE_READ, MAX_ASKED, MAX_READ_THROUGH, MIN_PEER_RATE, MISSES_MAX, NoPeer, Peer,
     PeerSource, PeerStats, READ_DEADLINE, ReadPeers, ReadStats,

@@ -961,6 +961,7 @@ src/local_copy/tests/holder_runs.rs	new		tests of a holder's GETs a run of touch
 src/local_copy/tests/holder_room.rs	new		tests of a holder refusing past flood stage and on a full filesystem
 src/local_copy/tests/let_go.rs	new		tests of a writer's release on the holder, across a restart
 src/local_copy/tests/own_copy.rs	new		tests of the writer's own copy read from its source with no object-store request
+src/local_copy/tests/peer_copy.rs	new		tests of a holder's copy of an ebs commit from the named source nodes with no object-store request
 src/local_copy/tests/shed.rs	new		tests of shedding held shards: order, answering, failed log removal, restart
 src/local_copy/pin_log.rs	new		a held shard's pin log on local disk: appended and fsynced before confirming, replayed at start, rewritten past twice its size
 src/local_copy/pin_log/codec.rs	new		the pin log's CRC-checked frames and payloads
@@ -1014,6 +1015,7 @@ src/state_role/tests/members.rs	new		membership change over the real transport
 src/copy_gate/cooling.rs	new		holders cooling down after a refusal, per shard gate
 src/copy_gate/self_keep.rs	new		the writer's own copy of a shard on node disks, kept before any holder is asked
 src/copy_gate/sources.rs	new		the nodes a holder copies an ebs commit from, named in the ask
+src/local_copy/peer_hold.rs	new		a holder's copy of an ebs commit read from the source nodes its asker named, never the object store
 src/copy_gate/keep.rs	new		a drain's ask and a shard's backoff after a verdict
 src/copy_gate/spare.rs	new		warm spares: holders asked besides the counted ones, best effort, not waited for
 src/copy_gate/tests/spares.rs	new		tests; no Java counterpart (the Java shell has no copy gate)
