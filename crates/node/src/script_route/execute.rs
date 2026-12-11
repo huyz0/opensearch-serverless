@@ -116,7 +116,12 @@ pub(super) fn handle(req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(
     )
     .map_err(|_| bad("exceeded max allowed script size in bytes [65535]"))?;
     let asked = Asked::read(&body)?;
-    if !oss_reader::painless_switch::native_compile() {
+    #[cfg(feature = "reader")]
+    let native = oss_reader::painless_switch::native_compile();
+    // The switch lives with the reader role: a node without it runs no Painless.
+    #[cfg(not(feature = "reader"))]
+    let native = false;
+    if !native {
         return Err(refuse(
             501,
             "not_implemented",
