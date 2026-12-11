@@ -1,0 +1,137 @@
+//! docs/specs/ebs-accept AC-6, the writer's side: the writer keeps its own
+//! copy through its holder path, read from its own directory, and the shard
+//! is in its holdings record before the keep returns; draining or not.
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+
+use oss_blob::copy::RangeSource;
+use oss_blob::{BlobError, BlobResult, ByteRange, ChunkSink, GetOutcome, StateStore};
+use oss_cluster::holdings::Holdings;
+use oss_cluster::pins::{CommitKey, Files};
+use oss_transport::actions::copy_confirm::{CopyFile, Refusal};
+
+use super::{FakeState, Gated, ask, recorded};
+use crate::copy_confirm::{Activity, CopyFailure, CopyFiles, GroupRecord, Holder, HolderState};
+
+/// A source that is never read: the copier is a fake.
+struct Directory;
+
+impl RangeSource for Directory {
+    fn get_range(
+        &self,
+        _key: &str,
+        _range: ByteRange,
+        _buf: &mut [u8],
+        _sink: &mut dyn ChunkSink,
+    ) -> BlobResult<GetOutcome> {
+        Err(BlobError::NotFound)
+    }
+}
+
+/// A copier that keeps own copies only, checking nothing is recorded yet.
+struct OwnCopier {
+    state: Arc<Gated>,
+    kept: Mutex<Vec<(String, CommitKey, Files, usize)>>,
+    fail: Mutex<Option<CopyFailure>>,
+}
+
+impl CopyFiles for OwnCopier {
+    fn copy(
+        &self,
+        _: (&str, Option<&str>),
+        _: CommitKey,
+        _: Files,
+        _: &[CopyFile],
+    ) -> Result<(), CopyFailure> {
+        panic!("the writer's own copy never reads the object store")
+    }
+
+    fn copy_from(
+        &self,
+        (shard, _): (&str, Option<&str>),
+        key: CommitKey,
+        shape: Files,
+        files: &[CopyFile],
+        _source: &dyn RangeSource,
+    ) -> Result<(), CopyFailure> {
+        assert!(
+            recorded(&self.state).is_empty(),
+            "nothing recorded before the copy is done"
+        );
+        self.kept
+            .lock()
+            .unwrap()
+            .push((shard.to_owned(), key, shape, files.len()));
+        self.fail.lock().unwrap().map_or(Ok(()), Err)
+    }
+
+    fn release(&self, _: &str, _: u64) -> Result<(), CopyFailure> {
+        Ok(())
+    }
+}
+
+fn holder() -> (Holder, Arc<OwnCopier>, Arc<FakeState>, Arc<Gated>) {
+    let state = Gated::new();
+    let holdings = Holdings::claim(
+        Arc::clone(&state) as Arc<dyn StateStore>,
+        "b/",
+        "node-1",
+        "e1",
+    )
+    .unwrap();
+    let copier = Arc::new(OwnCopier {
+        state: Arc::clone(&state),
+        kept: Mutex::default(),
+        fail: Mutex::default(),
+    });
+    let node = Arc::new(FakeState::default());
+    let holder = Holder::new(
+        Arc::clone(&copier) as Arc<dyn CopyFiles>,
+        Arc::new(GroupRecord::new(Arc::new(holdings))),
+        Arc::clone(&node) as Arc<dyn HolderState>,
+        Arc::new(Activity::default()),
+    );
+    (holder, copier, node, state)
+}
+
+#[test]
+fn the_writers_own_copy_is_recorded_after_it_is_kept_draining_or_not() {
+    let (holder, copier, node, state) = holder();
+    node.draining.store(true, Ordering::Relaxed);
+    assert_eq!(holder.keep_own(&ask(3), &Directory), Ok(()));
+    let key = CommitKey {
+        term: 1,
+        generation: 1,
+    };
+    assert_eq!(
+        *copier.kept.lock().unwrap(),
+        [("uuid/3".to_owned(), key, Files::Whole, 3)]
+    );
+    assert_eq!(recorded(&state), ["uuid/3"]);
+    node.invalid.store(true, Ordering::Relaxed);
+    assert_eq!(holder.keep_own(&ask(4), &Directory), Err(Refusal::NotValid));
+    assert_eq!(
+        copier.kept.lock().unwrap().len(),
+        1,
+        "no copy when not valid"
+    );
+}
+
+#[test]
+fn a_failed_or_unrecorded_own_copy_is_not_kept() {
+    let (holder, copier, _, state) = holder();
+    *copier.fail.lock().unwrap() = Some(CopyFailure::NoRoom);
+    assert_eq!(holder.keep_own(&ask(3), &Directory), Err(Refusal::NoRoom));
+    assert!(recorded(&state).is_empty(), "nothing recorded");
+    *copier.fail.lock().unwrap() = None;
+    // Another process owns the record now: the copy cannot count.
+    let _newer = Holdings::claim(
+        Arc::clone(&state) as Arc<dyn StateStore>,
+        "b/",
+        "node-1",
+        "e2",
+    )
+    .unwrap();
+    assert_eq!(holder.keep_own(&ask(5), &Directory), Err(Refusal::NotOwned));
+}

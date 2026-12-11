@@ -68,6 +68,8 @@ pub struct Publishing {
     /// The copy gates every publisher asks before a swap, once the node
     /// installs them (docs/specs/ebs-copy-confirm).
     copy_gates: OnceLock<Arc<crate::copy_gate::CopyGates>>,
+    /// Index uuids opened here on node disks, as their descriptors name them.
+    on_disks: copy_gating::OnDisks,
     /// Whether this node publishes after copies: fixed when made, so the
     /// kind of publish gate never changes under a publish in flight, and
     /// nothing publishes before the copy gates are installed.
@@ -130,6 +132,7 @@ impl Publishing {
             // ALLOC: one entry a shard with a staged commit.
             pending: Mutex::new(HashMap::new()),
             copy_gates: OnceLock::new(),
+            on_disks: Mutex::default(),
             gated: false,
             // ALLOC: one entry a shard whose index gates its copies.
             on: Mutex::default(),
@@ -363,7 +366,7 @@ impl Publishing {
         if let Some(gates) = self.copy_gates.get()
             && !publisher.has_copy_gate()
         {
-            publisher.copy_gate(Some(gates.for_shard(index, &key.0, key.1)));
+            publisher.copy_gate(Some(self.gate_for(gates, index, key)));
         }
         publisher.use_staging(self.staging.as_ref().map(CheckpointAge::get));
         if let Some(packs) = &self.packs {
@@ -413,6 +416,12 @@ impl super::WriterRole {
                 IndexGate::Observe => Mode::Observe,
                 IndexGate::Enforce => Mode::Enforce,
             }))
+        }));
+        let routes = Arc::clone(&self.routes);
+        gates.set_index_on_disks(Box::new(move |name, uuid| {
+            // ALLOC: one cached index entry cloned a read, as above.
+            let index = routes.cached(name)?;
+            (index.uuid == uuid).then_some(index.on_disks)
         }));
         self.publishing
             .as_ref()

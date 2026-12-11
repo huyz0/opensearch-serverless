@@ -390,6 +390,7 @@ fn descriptor_info(
         merge: crate::index_merge::policy(|key| scalar(&settings, key)),
         // Unparseable settings count as quorum-logged, as the opener reads them.
         ebs: crate::write_log::storage_quorum_logged(record.settings),
+        on_disks: oss_format::on_node_disks(record),
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
     };

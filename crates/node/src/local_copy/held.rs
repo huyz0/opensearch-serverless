@@ -10,9 +10,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
 use oss_blob::ShardCopier;
-use oss_blob::copy::{
-    Class, ClassPace, Extents, RelayCopier, SystemClock, TwoClassPace, local_key,
-};
+use oss_blob::copy::local_key;
 use oss_blob::{BlobError, BlobStore};
 use oss_cluster::pins::{CommitKey, Files, PinRefusal, ShardPins};
 use oss_transport::actions::copy_confirm::CopyFile;
@@ -33,44 +31,7 @@ mod let_go;
 #[path = "shed.rs"]
 mod shed;
 
-/// The holder's two copiers, one a class of the holder pace.
-pub(super) struct Holders {
-    /// Writers' asks.
-    publish: RelayCopier,
-    /// Drains' and repairs' asks.
-    bulk: RelayCopier,
-    /// What both fetched.
-    counts: holder_counts::HolderCounts,
-}
-
-impl Holders {
-    /// The copier of drains', repairs' and the scrub's copies.
-    pub(super) fn bulk(&self) -> &RelayCopier {
-        &self.bulk
-    }
-
-    fn counts(&self) -> &holder_counts::HolderCounts {
-        &self.counts
-    }
-
-    /// Copiers from `source` into `extents`, each a class of `pace`.
-    pub(super) fn new(
-        source: &Arc<dyn BlobStore>,
-        pace: &Arc<TwoClassPace<SystemClock>>,
-        extents: &Arc<Extents>,
-    ) -> Self {
-        let class = |class| {
-            let paced = ClassPace::new(Arc::clone(pace), class);
-            // ALLOC: two copiers a node, at start.
-            RelayCopier::new(Arc::clone(source), Arc::new(paced)).with_extents(Arc::clone(extents))
-        };
-        Self {
-            publish: class(Class::Publish),
-            bulk: class(Class::Bulk),
-            counts: holder_counts::HolderCounts::default(),
-        }
-    }
-}
+pub(super) use answer::Holders;
 
 /// The buffer one holder copy streams through.
 const COPY_BUFFER: usize = 64 << 10;
@@ -323,12 +284,13 @@ impl LocalCopies {
                 .is_ok_and(|m| m.is_some_and(|m| m.len == held.1))
     }
 
-    /// Copies one pinned run of `files` unless held and on disk. Every
-    /// file is durable: copied here or by the worker through a synced
-    /// create, or synced at start.
+    /// Copies one pinned run of `files` unless held and on disk, with
+    /// `copier`, counted as the holder's fetch when `fetches`. Every file
+    /// is durable: copied here or by the worker through a synced create,
+    /// or synced at start.
     fn copy_pinned(
         &self,
-        copier: &RelayCopier,
+        (copier, fetches): (&dyn ShardCopier, bool),
         (shard, commit): (&str, CommitKey),
         (extent, files): (&Owned, &[u64]),
         buf: &mut [u8],
@@ -356,7 +318,9 @@ impl LocalCopies {
         }
         match copied {
             Ok(report) => {
-                self.holders.counts.copied(report.copied, report.bytes);
+                if fetches {
+                    self.holders.counts.copied(report.copied, report.bytes);
+                }
                 let s = &self.shared;
                 let count = u64::try_from(report.copied).unwrap_or(u64::MAX);
                 s.copied.fetch_add(count, Ordering::Relaxed);
@@ -371,15 +335,21 @@ impl LocalCopies {
                 Err(CopyFailure::NoRoom)
             }
             Err(BlobError::Corrupt(_)) => {
-                self.holders.counts.failed_get();
+                self.failed_get(fetches);
                 self.shared.corrupt.fetch_add(1, Ordering::Relaxed);
                 Err(CopyFailure::Failed)
             }
             Err(_) => {
-                self.holders.counts.failed_get();
+                self.failed_get(fetches);
                 self.shared.failed.fetch_add(1, Ordering::Relaxed);
                 Err(CopyFailure::Failed)
             }
+        }
+    }
+
+    fn failed_get(&self, fetches: bool) {
+        if fetches {
+            self.holders.counts.failed_get();
         }
     }
 

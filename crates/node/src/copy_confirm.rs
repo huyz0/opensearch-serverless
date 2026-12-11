@@ -14,6 +14,7 @@ use std::time::Duration;
 
 pub use activity::{Activity, InFlight};
 pub use group::GroupRecord;
+use oss_blob::copy::RangeSource;
 use oss_cluster::holdings::HoldingsError;
 use oss_cluster::pins::{CommitKey, Files};
 use oss_format::check_holding_name;
@@ -74,6 +75,24 @@ pub trait CopyFiles: Send + Sync {
         files: &[CopyFile],
     ) -> Result<(), CopyFailure> {
         self.copy(shard, key, shape, files)
+    }
+
+    /// [`CopyFiles::copy`] for the writer's own copy of its commit, read
+    /// from `source` (its own directory): no request. A copier that keeps
+    /// no own copies refuses.
+    ///
+    /// # Errors
+    ///
+    /// As [`CopyFiles::copy`].
+    fn copy_from(
+        &self,
+        _shard: (&str, Option<&str>),
+        _key: CommitKey,
+        _shape: Files,
+        _files: &[CopyFile],
+        _source: &dyn RangeSource,
+    ) -> Result<(), CopyFailure> {
+        Err(CopyFailure::Failed)
     }
 
     /// Lets go of every set `shard` keeps below `generation`: the writer
@@ -203,8 +222,10 @@ impl Holder {
         }
     }
 
-    fn standing(&self) -> Result<(), Refusal> {
-        if self.state.draining() {
+    /// Refuses while draining (unless `own`: a draining writer still keeps
+    /// its own copy) or not self-valid.
+    fn standing(&self, own: bool) -> Result<(), Refusal> {
+        if !own && self.state.draining() {
             return Err(Refusal::Draining);
         }
         if !self.state.self_valid() {
@@ -213,7 +234,28 @@ impl Holder {
         Ok(())
     }
 
+    /// Keeps the writer's own copy of the commit `ask` names, read from
+    /// `source` (its own directory): copied, fsynced and pinned, then the
+    /// shard recorded, as a holder's answer; draining or not.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not kept, as a holder would refuse.
+    pub fn keep_own(
+        &self,
+        ask: &CopyConfirmRequest,
+        source: &dyn RangeSource,
+    ) -> Result<(), Refusal> {
+        self.keep(ask, Some(source))
+    }
+
     fn try_confirm(&self, ask: &CopyConfirmRequest) -> Result<(), Refusal> {
+        self.keep(ask, None)
+    }
+
+    /// Copies `ask`'s files, from `own` when the writer keeps its own copy,
+    /// then records the shard.
+    fn keep(&self, ask: &CopyConfirmRequest, own: Option<&dyn RangeSource>) -> Result<(), Refusal> {
         // ALLOC: one shard name, the uuid (at most 64 bytes) and a number.
         let shard = format!("{}/{}", ask.index_uuid, ask.shard);
         // A name the record cannot hold is refused before any copy: no
@@ -221,7 +263,7 @@ impl Holder {
         if check_holding_name(&shard).is_err() || !plain_uuid(&ask.index_uuid) {
             return Err(Refusal::CopyFailed);
         }
-        self.standing()?;
+        self.standing(own.is_some())?;
         // Until the answer, the record write included.
         self.copier.begin(&shard);
         let _answering = Answering(&*self.copier, &shard);
@@ -233,10 +275,10 @@ impl Holder {
             Files::Over(CommitKey { term, generation })
         });
         let named = (shard.as_str(), ask.index_name.as_deref());
-        let copied = if ask.bulk {
-            self.copier.copy_bulk(named, key, shape, &ask.files)
-        } else {
-            self.copier.copy(named, key, shape, &ask.files)
+        let copied = match own {
+            Some(source) => self.copier.copy_from(named, key, shape, &ask.files, source),
+            None if ask.bulk => self.copier.copy_bulk(named, key, shape, &ask.files),
+            None => self.copier.copy(named, key, shape, &ask.files),
         };
         copied.map_err(|e| match e {
             CopyFailure::NoRoom => Refusal::NoRoom,
@@ -259,7 +301,7 @@ impl Holder {
             Err(HoldingsError::Refused(_)) => return Err(Refusal::CopyFailed),
             Err(HoldingsError::Store(_)) => return Err(Refusal::Busy),
         }
-        self.standing()
+        self.standing(own.is_some())
     }
 }
 

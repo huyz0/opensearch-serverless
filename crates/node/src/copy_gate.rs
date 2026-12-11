@@ -22,11 +22,13 @@ use crate::push_link::Leases;
 mod config;
 mod cooling;
 mod holder;
+mod keep;
 mod link;
 mod older;
 pub(crate) mod plan;
 mod release;
 mod rule;
+mod self_keep;
 mod short;
 mod slots;
 mod spare;
@@ -37,6 +39,7 @@ mod window;
 pub use config::{GateConfig, GateStats, Mode};
 pub use link::TransportConfirmLink;
 pub use rule::{IndexCopies, Shape};
+pub use self_keep::{IndexOnDisks, OwnKeep};
 pub use short::{MAX_SHORT, ShortNow, UNOPENED};
 pub use spare::{IndexSpares, MAX_SPARES};
 pub use window::CAP;
@@ -96,6 +99,7 @@ pub struct CopyGates {
     slots: Slots,
     stats: GateStats,
     rules: rule::Rules,
+    own: self_keep::Own,
     shorts: short::Shorts,
     older: older::Older,
     /// Spare asks out across the node, at most [`spare::SPARES_IN_FLIGHT`].
@@ -145,6 +149,7 @@ impl CopyGates {
             slots: Slots::default(),
             stats: GateStats::default(),
             rules: rule::Rules::default(),
+            own: self_keep::Own::default(),
             shorts: short::Shorts::default(),
             older: older::Older::default(),
             spares_out: std::sync::atomic::AtomicUsize::new(0),
@@ -165,6 +170,7 @@ impl CopyGates {
             state: Mutex::default(),
             known: Mutex::default(),
             mode: Mutex::default(),
+            disks: Mutex::default(),
         })
     }
 
@@ -222,6 +228,7 @@ pub struct ShardGate {
     state: Mutex<State>,
     known: rule::Known,
     mode: rule::KnownMode,
+    disks: self_keep::KnownDisks,
 }
 
 fn lease_of<'a>(leases: &'a [NodeLease], node: &str) -> Option<&'a NodeLease> {
@@ -279,6 +286,10 @@ impl ShardGate {
         let Ok(all) = plan::resolve(&g.base, &shard, commit.entries) else {
             return GateVerdict::Short;
         };
+        // On node disks, the writer's copy counts once kept, before any ask.
+        if self.on_disks() && !self.keep_own(commit, &all) {
+            return GateVerdict::Short;
+        }
         let writer = WriterCopy::Node(&g.node_id);
         self.decide_files(
             rule,
@@ -382,38 +393,6 @@ impl ShardGate {
             .collect();
         enough_with(rule, writer, &counted, &now, (g.clock)())
     }
-
-    /// Asks holders to keep the commit at `key` whose extents are `files`,
-    /// besides `writer`'s copy, within `budget` and the time the bytes a
-    /// holder is sent take at the pace (at most [`CAP`]), whatever the mode
-    /// and with no backoff, under the rule these gates hold now: a drain's
-    /// ask (docs/specs/ebs-drain).
-    pub fn keep(
-        &self,
-        writer: WriterCopy<'_>,
-        key: (u64, u64),
-        files: &Arc<[CopyFile]>,
-        budget: Duration,
-    ) -> GateVerdict {
-        let config = self.gates.config();
-        let window = Window::new(Instant::now(), budget.min(CAP), CAP, config.rate).bulk();
-        self.decide_files(self.rule(&config), writer, key, files, window, 0)
-    }
-
-    /// Settles the shard's backoff after `verdict`.
-    fn settle(&self, verdict: GateVerdict) {
-        let mut state = self.state();
-        if verdict == GateVerdict::Enough {
-            state.backoff = None;
-            return;
-        }
-        if verdict == GateVerdict::Short {
-            let wait = state.backoff.map_or(BACKOFF_FIRST, |(_, w)| {
-                w.saturating_mul(2).min(BACKOFF_MOST)
-            });
-            state.backoff = Instant::now().checked_add(wait).map(|until| (until, wait));
-        }
-    }
 }
 
 impl CopyGate for ShardGate {
@@ -426,7 +405,9 @@ impl CopyGate for ShardGate {
             return true;
         }
         let now = Instant::now();
-        if self.state().backoff.is_some_and(|(until, _)| until > now) {
+        if self.state().backoff.is_some_and(|(until, _)| until > now)
+            || (self.on_disks() && !self.can_keep_own())
+        {
             return false;
         }
         let leases = g.leases.current();
@@ -495,5 +476,9 @@ impl CopyGate for ShardGate {
 
     fn swapped(&self, commit: &GateCommit<'_>) {
         self.release_after((commit.term, commit.generation));
+    }
+
+    fn keeps_own(&self) -> bool {
+        self.on_disks()
     }
 }

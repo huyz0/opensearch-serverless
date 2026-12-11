@@ -292,7 +292,7 @@ impl ShardGate {
 }
 
 /// The request for one part of a commit's list.
-fn request(
+pub(super) fn request(
     gate: &ShardGate,
     key: Key,
     base: Option<Key>,

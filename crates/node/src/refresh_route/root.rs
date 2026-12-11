@@ -231,7 +231,7 @@ fn common_prefix<'a>(a: &'a str, b: &str) -> &'a str {
 
 enum Entry {
     Missing,
-    Index(ResolvedIndex, bool),
+    Index(Box<ResolvedIndex>, bool),
     Alias(Vec<String>, Reservation),
 }
 
@@ -282,10 +282,13 @@ fn build_entry(target: Target<'_>, budget: &MemoryBudget) -> Result<Entry, RestE
                 .saturating_add(layout);
             let held = reserve(budget, retained)?;
             let _scratch = reserve(budget, scratch)?;
-            Ok(crate::descriptor_routes::refresh_info(&record)
-                .map_or(Entry::Missing, |(info, hidden)| {
-                    Entry::Index(ResolvedIndex { info, _held: held }, hidden)
-                }))
+            Ok(crate::descriptor_routes::refresh_info(&record).map_or(
+                Entry::Missing,
+                |(info, hidden)| {
+                    // ALLOC: one boxed plan an index admitted, at most NAMES.
+                    Entry::Index(Box::new(ResolvedIndex { info, _held: held }), hidden)
+                },
+            ))
         }
         Target::Alias(alias) => {
             if alias.indices.len() > NAMES {
@@ -325,7 +328,7 @@ fn finish(
             if shards > SHARDS {
                 return Err(bound("a refresh can contact at most 1024 shards"));
             }
-            result.push(index);
+            result.push(*index);
         }
     }
     Ok(result)

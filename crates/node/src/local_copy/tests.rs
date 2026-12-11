@@ -20,6 +20,7 @@ mod held;
 mod holder_room;
 mod holder_runs;
 mod let_go;
+mod own_copy;
 mod peers;
 mod pin_named;
 mod pin_restart;

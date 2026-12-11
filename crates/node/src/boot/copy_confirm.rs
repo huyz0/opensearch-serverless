@@ -278,7 +278,7 @@ fn holder(
         // The holder switch is the cluster's: a node that keeps no copies
         // (it serves no reads) holds nothing and answers `Off`.
         eprintln!(
-            "serverless.copies.holder.enabled is on, but this node keeps no local copies: it confirms nothing"
+            "serverless.copies.holder.enabled is on, but this node keeps no local copies: it confirms nothing, and publishes no shard of an index on node disks"
         );
         slot.set(Arc::new(ConfirmHandler::new(None))).ok();
         return Ok(());
@@ -323,6 +323,7 @@ fn holder(
         ));
     }
     let (slot, copies) = (Arc::clone(slot), Arc::clone(copies));
+    let own_gates = assembled.role.copy_gates();
     // Off the boot path: the record is reconciled, then the holder answers;
     // until then the action is refused as starting, and the node renews its
     // lease meanwhile.
@@ -348,8 +349,13 @@ fn holder(
                 Arc::new(state),
                 Arc::clone(&activity),
             );
-            slot.set(Arc::new(ConfirmHandler::new(Some(Arc::new(holder)))))
-                .ok();
+            let holder = Arc::new(holder);
+            // The writer keeps its own copies of indices on node disks
+            // through its holder: until now, their shards are not ready.
+            if let Some(gates) = &own_gates {
+                gates.set_own_keep(Arc::clone(&holder) as Arc<dyn crate::copy_gate::OwnKeep>);
+            }
+            slot.set(Arc::new(ConfirmHandler::new(Some(holder)))).ok();
             let (stripes, looks, gc, stats) = collect;
             let watch = Arc::new(crate::node_gc::Watch::new(
                 Box::new(stripes),

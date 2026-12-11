@@ -71,6 +71,12 @@ pub struct GateStats {
     /// Spares not asked: the node's spare budget was spent, or no thread
     /// started.
     pub spares_skipped: AtomicU64,
+    /// Writer's own copies kept, for shards on node disks
+    /// (docs/specs/ebs-accept).
+    pub own_kept: AtomicU64,
+    /// Writer's own copies not kept: no keeper or source yet, or the keep
+    /// failed; each refused its publish.
+    pub own_refused: AtomicU64,
     /// Microseconds spent confirming, summed.
     pub micros: AtomicU64,
 }

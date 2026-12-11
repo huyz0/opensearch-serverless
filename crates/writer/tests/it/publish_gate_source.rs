@@ -39,11 +39,17 @@ struct Reading {
     store: Arc<Emulator>,
     reads: Mutex<Vec<Vec<Read>>>,
     requests: Mutex<Vec<u64>>,
+    /// Whether it keeps the node's own copy.
+    own: bool,
 }
 
 impl CopyGate for Reading {
     fn ready(&self) -> bool {
         true
+    }
+
+    fn keeps_own(&self) -> bool {
+        self.own
     }
 
     fn confirm(&self, commit: &GateCommit<'_>, _budget: Duration) -> GateVerdict {
@@ -130,6 +136,7 @@ fn the_gate_reads_the_fresh_files_from_the_directory_with_no_request() {
         store: Arc::clone(&store),
         reads: Mutex::new(Vec::new()),
         requests: Mutex::new(Vec::new()),
+        own: false,
     });
     let mut p = ShardPublisher::new(Arc::clone(&store) as Arc<dyn BlobStore>, "", &SHARD)
         .expect("publisher");
@@ -182,6 +189,7 @@ fn a_file_an_earlier_staged_publish_uploaded_is_still_fresh() {
         store: Arc::clone(&store),
         reads: Mutex::new(Vec::new()),
         requests: Mutex::new(Vec::new()),
+        own: false,
     });
     let mut p = ShardPublisher::new(Arc::clone(&store) as Arc<dyn BlobStore>, "", &SHARD)
         .expect("publisher");
@@ -217,4 +225,30 @@ fn a_file_an_earlier_staged_publish_uploaded_is_still_fresh() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn a_shard_whose_gate_keeps_its_own_copy_never_stages() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let gate = Arc::new(Reading {
+        store: Arc::clone(&store),
+        reads: Mutex::new(Vec::new()),
+        requests: Mutex::new(Vec::new()),
+        own: true,
+    });
+    let mut p = ShardPublisher::new(Arc::clone(&store) as Arc<dyn BlobStore>, "", &SHARD)
+        .expect("publisher");
+    p.copy_gate(Some(Arc::clone(&gate) as Arc<dyn CopyGate>));
+    p.use_staging(Some(Duration::from_secs(3_600)));
+    let a = commit(&mut s, "a");
+    p.publish(&dir, &a, 3, "node-1", 1, 1).expect("full");
+    let b = commit(&mut s, "b");
+    let routine = p
+        .publish_routine(&dir, &b, 3, "node-1", 2, 2)
+        .expect("routine");
+    assert!(!routine.staged, "swapped, not staged");
+    assert!(!p.has_staged());
+    assert_eq!(gate.reads.lock().unwrap().len(), 2, "each publish asked");
 }

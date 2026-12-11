@@ -83,13 +83,16 @@ impl RangeSource for OwnFiles<'_> {
         };
         let end = start.checked_add(len).ok_or(BlobError::NotFound)?;
         let chunk = buf.len().max(1);
-        let mut at = start;
         // Files of the key in offset order from the first at or past the
-        // start; the run must be whole files laid end to end.
+        // start; the run must be whole files laid end to end, checked before
+        // any byte reaches the sink, so a caller may read a range this
+        // source does not hold from elsewhere.
         let first = self
             .files
             .partition_point(|f| (f.key.as_str(), f.offset) < (key, start));
         let rest = self.files.get(first..).unwrap_or_default();
+        let mut at = start;
+        let mut run = 0usize;
         for file in rest.iter().take_while(|f| f.key == key) {
             if at == end {
                 break;
@@ -98,6 +101,13 @@ impl RangeSource for OwnFiles<'_> {
             if file.offset != at || file_end > end {
                 return Err(BlobError::NotFound);
             }
+            at = file_end;
+            run = run.saturating_add(1);
+        }
+        if at != end {
+            return Err(BlobError::NotFound);
+        }
+        for file in rest.iter().take(run) {
             // A file this source holds that cannot be read is a failure,
             // never "not held".
             let input = self
@@ -111,10 +121,6 @@ impl RangeSource for OwnFiles<'_> {
             for piece in bytes.chunks(chunk) {
                 sink.accept(piece)?;
             }
-            at = file_end;
-        }
-        if at != end {
-            return Err(BlobError::NotFound);
         }
         Ok(GetOutcome {
             object_len: end,
@@ -183,5 +189,28 @@ mod tests {
             );
         }
         assert_eq!(read(&own, "b/t=2/_0.seg", 10, 8), Err(BlobError::NotFound));
+    }
+
+    // docs/specs/ebs-accept AC-6
+    #[test]
+    fn a_range_not_held_reaches_the_sink_with_no_byte() {
+        let dir = dir();
+        let fresh = [
+            ("_0.si", "t=1/_0.seg#10:3", 3),
+            ("_0.cfs", "t=1/_0.seg#13:5", 5),
+        ];
+        let own = OwnFiles::new(&dir, "b/", fresh.into_iter());
+        let mut seen = 0usize;
+        let got = own.get_range(
+            "b/t=1/_0.seg",
+            ByteRange::From { start: 10, len: 9 },
+            &mut [0u8; 4],
+            &mut |chunk: &[u8]| {
+                seen += chunk.len();
+                Ok(())
+            },
+        );
+        assert_eq!(got.map(|o| o.bytes), Err(BlobError::NotFound));
+        assert_eq!(seen, 0, "nothing streamed before the refusal");
     }
 }

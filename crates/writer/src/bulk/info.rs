@@ -48,6 +48,10 @@ pub struct IndexInfo {
     /// unreadable value counts; docs/specs/ebs-quorum-writer), or
     /// `index.serverless.write_log` is `quorum` (docs/specs/hybrid-quorum-log).
     pub ebs: bool,
+    /// Whether its segments are on node disks: the `ebs` storage mode (its
+    /// descriptor's format or `index.serverless.storage.mode` off `hybrid`),
+    /// whose writer keeps its own copy of each commit (docs/specs/ebs-accept).
+    pub on_disks: bool,
     /// Its own merge policy (`index.merge.policy.*`), each value in place of
     /// the node's when set.
     pub merge: IndexMergePolicy,
@@ -140,6 +144,7 @@ mod routing_tests {
             spare: None,
             copy_gate: None,
             ebs: false,
+            on_disks: false,
             merge: IndexMergePolicy::default(),
         }
     }

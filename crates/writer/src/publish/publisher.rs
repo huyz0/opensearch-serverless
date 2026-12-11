@@ -276,6 +276,9 @@ impl ShardPublisher {
         // When this publish asked for its pack, the earliest, so the swap's
         // age check never undercounts how long ago a pack landed.
         let mut packed_at: Option<BootInstant> = None;
+        // A gate keeping the node's own copy reads it from the directory,
+        // which a staged commit's flush does not have: its shard never stages.
+        let staging = self.staging.filter(|_| !self.gate_keeps_own());
         // At most two rounds: a swap lost over a remembered generation is
         // tried once more over what the register holds.
         for round in 0..2 {
@@ -283,7 +286,7 @@ impl ShardPublisher {
             // A publish that cannot stage swaps: it reads and uploads
             // nothing the gate cannot confirm.
             if writer.is_some()
-                && !(routine && remembered && self.staging.is_some())
+                && !(routine && remembered && staging.is_some())
                 && !self.gate_ready()
             {
                 self.adopted = adopted;
@@ -304,7 +307,7 @@ impl ShardPublisher {
                 && remembered
                 && base.term == term
                 && base.writer.as_deref() == writer
-                && self.staging.is_some_and(|age| {
+                && staging.is_some_and(|age| {
                     !due(
                         self.staged
                             .as_ref()

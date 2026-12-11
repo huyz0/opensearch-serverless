@@ -32,6 +32,7 @@ impl Target for Records {
             spare: None,
             copy_gate: None,
             ebs: false,
+            on_disks: false,
             default_pipeline: self.default.map(str::to_owned),
             final_pipeline: self.last.map(str::to_owned),
             merge: Default::default(),

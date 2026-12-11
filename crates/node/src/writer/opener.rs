@@ -240,6 +240,10 @@ impl HeadOpener {
         let decided = role.decide_ebs(index, shard, &record)?;
         let index = decided.as_ref().unwrap_or(index);
         let ebs = index.ebs;
+        // Its gates keep the writer's own copy, whatever the cache says.
+        if oss_format::on_node_disks(&record) {
+            role.note_on_disks(&index.uuid);
+        }
         let (ours, handed) = match handed {
             Some(handed) => (None, Some(handed)),
             None => {

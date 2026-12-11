@@ -72,6 +72,13 @@ pub trait CopyGate: Send + Sync {
     /// conflict, whose outcome may be unknown): holders the gate stopped
     /// asking may let go of what they kept for it (docs/specs/ebs-disk-weights).
     fn swapped(&self, _commit: &GateCommit<'_>) {}
+
+    /// Whether the gate keeps the node's own copy of each commit, read from
+    /// [`GateCommit::source`]: its shard then never stages, since a staged
+    /// commit's flush carries no source.
+    fn keeps_own(&self) -> bool {
+        false
+    }
 }
 
 impl ShardPublisher {
@@ -85,6 +92,12 @@ impl ShardPublisher {
     #[must_use]
     pub fn has_copy_gate(&self) -> bool {
         self.gate.is_some()
+    }
+
+    /// Whether the gate keeps the node's own copy ([`CopyGate::keeps_own`]).
+    #[must_use]
+    pub fn gate_keeps_own(&self) -> bool {
+        self.gate.as_ref().is_some_and(|g| g.keeps_own())
     }
 
     /// Whether a publish that swaps may start: always, with no gate. A

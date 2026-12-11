@@ -2,7 +2,10 @@
 //! docs/specs/ebs-opt-in): which publish lock a shard takes, how many shards
 //! a pass publishes at once, and the gates' installation.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use crate::copy_gate::{CopyGates, ShardGate};
 
 use super::super::gate::Gate;
 use super::super::packs::Packs;
@@ -127,6 +130,44 @@ impl Publishing {
         {
             return publisher.gate_ready();
         }
-        oss_writer::publish::CopyGate::ready(&*gates.for_shard(index, &key.0, key.1))
+        oss_writer::publish::CopyGate::ready(&*self.gate_for(gates, index, key))
+    }
+
+    /// Notes that index `uuid` is on node disks, as its descriptor names it
+    /// when a shard of it opens: its gates keep the writer's own copy
+    /// whatever the index cache says.
+    pub(in crate::writer) fn note_on_disks(&self, uuid: &str) {
+        let mut on = lock(&self.on_disks);
+        if !on.contains(uuid) {
+            // ALLOC: one uuid an index on node disks opened here.
+            on.insert(uuid.to_owned());
+        }
+    }
+
+    /// The gate of shard `key` of `index`, told when its index opened on
+    /// node disks.
+    pub(super) fn gate_for(
+        &self,
+        gates: &Arc<CopyGates>,
+        index: &str,
+        key: &Key,
+    ) -> Arc<ShardGate> {
+        let gate = gates.for_shard(index, &key.0, key.1);
+        if lock(&self.on_disks).contains(&key.0) {
+            gate.opened_on_disks();
+        }
+        gate
+    }
+}
+
+/// Index uuids opened on node disks.
+pub(in crate::writer) type OnDisks = Mutex<HashSet<String>>;
+
+impl super::super::WriterRole {
+    /// Notes that index `uuid` is on node disks (`Publishing::note_on_disks`).
+    pub(in crate::writer) fn note_on_disks(&self, uuid: &str) {
+        if let Some(publishing) = &self.publishing {
+            publishing.note_on_disks(uuid);
+        }
     }
 }

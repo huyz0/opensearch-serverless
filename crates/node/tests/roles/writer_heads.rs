@@ -131,6 +131,7 @@ fn a_writer_reads_the_incarnation_once_a_window_and_refuses_a_replaced_index() {
             spare: None,
             copy_gate: None,
             ebs: false,
+            on_disks: false,
             default_pipeline: None,
             final_pipeline: None,
             merge: Default::default(),

@@ -175,6 +175,9 @@ impl WriterRole {
             self.note_ebs(&index.uuid);
             slot.set_ebs();
         }
+        if index.on_disks {
+            self.note_on_disks(&index.uuid);
+        }
         if let Some(gate) = &self.native_flush {
             slot.set_native_flush(Arc::clone(gate))?;
         }

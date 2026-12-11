@@ -4,6 +4,8 @@
 //! the switch off refuses new ones and keeps the existing one.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+// ARITH: test offsets, counts and deadlines are small; an overflow panics the test.
+#![allow(clippy::arithmetic_side_effects)]
 
 #[path = "support/mod.rs"]
 mod support;
@@ -333,4 +335,69 @@ fn an_ebs_shard_does_not_open_while_an_old_build_is_alive() {
     assert!(text.contains("is on node disks and node [old]"), "{text}");
     let (taken, text) = bulk(&n1, "first");
     assert!(taken, "a shard open already keeps serving: {text}");
+}
+
+/// The number after `"key":` in `text`, when there is one.
+fn count(text: &str, key: &str) -> Option<u64> {
+    let at = text.find(&format!("\"{key}\":"))? + key.len() + 3;
+    text[at..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// The shards node `node`'s holdings record names.
+fn recorded(root: &Path, node: &str) -> Vec<String> {
+    let state = oss_blob::state::BlobState::new(Arc::new(FsStore::new(root).unwrap()));
+    let mut found = Vec::new();
+    oss_cluster::holdings::Holdings::read(&state, "", node, &mut |s| found.push(s.to_owned()))
+        .unwrap();
+    found
+}
+
+// docs/specs/ebs-accept AC-6
+#[test]
+fn the_writer_of_an_ebs_shard_keeps_and_records_its_own_copy() {
+    let dir = TempDir::new("ebs-accept-own");
+    std::fs::create_dir_all(dir.path().join("store")).unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(dir.path().join("store")).unwrap());
+    let ids = ["n1", "n2", "n3"];
+    let nodes = [
+        zoned(&store, dir.path(), ids[0], "az1"),
+        zoned(&store, dir.path(), ids[1], "az2"),
+        zoned(&store, dir.path(), ids[2], "az3"),
+    ];
+    switch(&nodes[0], true);
+    let (status, text) = create_until(&nodes[0], "own", EBS, 200);
+    assert_eq!(status, 200, "{text}");
+    let (taken, text) = bulk_until(&nodes[0], "own");
+    assert!(taken, "{text}");
+    let got = support::request(nodes[0].addr(), "GET", "/own/_settings", None).text();
+    let at = got.find(r#""uuid":""#).expect("uuid") + 8;
+    let uuid = got[at..].split('"').next().expect("closed").to_owned();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let writer = loop {
+        let _ = support::request(nodes[0].addr(), "POST", "/own/_refresh", None);
+        let kept = (0..3).find(|i| {
+            let stats = support::request(
+                nodes[*i].addr(),
+                "GET",
+                "/_nodes/_local/stats/serverless_copies",
+                None,
+            )
+            .text();
+            count(&stats, "own_kept").is_some_and(|n| n > 0)
+        });
+        if let Some(i) = kept {
+            break i;
+        }
+        assert!(Instant::now() < deadline, "no writer kept its own copy");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let lines = recorded(&dir.path().join("store"), ids[writer]);
+    assert!(
+        lines.iter().any(|l| l == &format!("{uuid}/0")),
+        "the writer's own copy is in its holdings record: {lines:?}"
+    );
 }

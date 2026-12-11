@@ -64,6 +64,7 @@ fn info() -> IndexInfo {
         spare: None,
         copy_gate: None,
         ebs: false,
+        on_disks: false,
         default_pipeline: None,
         final_pipeline: None,
         merge: Default::default(),
