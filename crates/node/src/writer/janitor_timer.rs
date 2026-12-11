@@ -48,7 +48,7 @@ impl JanitorTimer {
                     let line = attention(&pass.run(sweep()));
                     if line != last_logged {
                         if let Some(line) = &line {
-                            eprintln!("{line}");
+                            oss_obs::warn!("janitor", detail = line);
                         }
                         last_logged = line;
                     }

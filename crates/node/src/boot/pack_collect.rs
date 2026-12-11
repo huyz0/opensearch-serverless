@@ -45,7 +45,10 @@ pub(super) fn collect_packs(
     }
     let (cap, held) = reserve_tracking(budget);
     if cap < MAX_TRACKED {
-        eprintln!("pack collection tracks at most {cap} packs: the open-indexes pool is short");
+        oss_obs::warn!(
+            "pack collection tracks fewer packs than wanted: the open-indexes pool is short",
+            tracks = cap
+        );
     }
     let (members, ticking, pit_clock) =
         (Arc::clone(membership), Arc::clone(clock), Arc::clone(clock));
@@ -137,7 +140,7 @@ fn spawn(
         if let Ok(collected) = pass.run()
             && let Some(line) = cap_line(&collected, cap)
         {
-            eprintln!("{line}");
+            oss_obs::warn!("pack collection", detail = &line);
         }
     })
     .ok()

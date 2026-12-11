@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 oss-mem = { workspace = true }
+oss-obs = { workspace = true }
 chunkjson = { workspace = true }
 memchr = { workspace = true }
 # Inflating a gzip or deflate request body, streamed (docs/specs/request-content-encoding): already in the tree through oss-ml.

@@ -31,6 +31,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
     vec![
         #[cfg(any(feature = "reader", feature = "writer", feature = "coordinator"))]
         oss_blob::settings::SETTINGS,
+        #[cfg(all(feature = "reader", feature = "writer"))]
+        crate::usage_metrics::tracing_setting::SETTINGS,
         #[cfg(feature = "reader")]
         crate::newest_ask::SETTINGS,
         #[cfg(feature = "reader")]

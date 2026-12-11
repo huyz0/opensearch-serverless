@@ -172,7 +172,11 @@ fn plugin(
     match made {
         Ok(provider) => Some(Arc::new(provider)),
         Err(why) => {
-            eprintln!("membership provider plugin:{id}: {why}; the node runs on its leases");
+            oss_obs::warn!(
+                "membership provider plugin failed; the node runs on its leases",
+                plugin = &id.to_string(),
+                why = &why.to_string()
+            );
             None
         }
     }

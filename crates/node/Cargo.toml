@@ -81,6 +81,7 @@ coordinator = ["dep:oss-coordinator", "dep:oss-cluster", "dep:oss-blob", "dep:os
 
 [dependencies]
 oss-types = { workspace = true }
+oss-obs = { workspace = true }
 regex = { workspace = true }
 oss-anomaly = { workspace = true }
 oss-reader = { workspace = true, optional = true }

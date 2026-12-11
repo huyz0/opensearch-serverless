@@ -45,6 +45,7 @@ mod shared;
 mod tenant;
 mod timed;
 mod token_param;
+mod trace_edge;
 mod trusted;
 
 pub use admission::{Decision, Permit, QueueEvent, SearchAdmission};

@@ -117,9 +117,10 @@ pub fn read_saml_boot(get: &impl Fn(&str) -> Option<String>) -> Result<SamlBoot,
     let set = |key: &str| get(key).filter(|v| !v.trim().is_empty());
     for moved in MOVED {
         if set(moved.0).is_some() {
-            eprintln!(
-                "{} is no longer read: set the persisted cluster setting [{}]",
-                moved.0, moved.1
+            oss_obs::warn!(
+                "an environment variable is no longer read: set the persisted cluster setting",
+                variable = moved.0,
+                setting = moved.1
             );
         }
     }

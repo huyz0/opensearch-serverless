@@ -173,9 +173,10 @@ impl SnapshotRestoreService {
                 match applied {
                     Ok(()) => report.restored = report.restored.saturating_add(1),
                     Err(why) => {
-                        eprintln!(
-                            "snapshot restore could not apply {}/{name}: {why}",
-                            label(set)
+                        oss_obs::error!(
+                            "snapshot restore could not apply a global state entry",
+                            entry = &format!("{}/{name}", label(set)),
+                            why = &why
                         );
                         // ALLOC: one name a failed document.
                         report.failed.push(format!("{}/{name}", label(set)));
@@ -185,8 +186,9 @@ impl SnapshotRestoreService {
         }
         self.apply_settings(state, cancelled, &mut report, &mut skipped);
         if skipped > 0 {
-            eprintln!(
-                "snapshot restore was cancelled with {skipped} global state entries not applied"
+            oss_obs::warn!(
+                "snapshot restore was cancelled with global state entries not applied",
+                skipped = skipped
             );
             // ALLOC: one entry, once.
             report.failed.push(format!("cancelled/{skipped}"));
@@ -224,7 +226,10 @@ impl SnapshotRestoreService {
         match done {
             Ok(_) => report.restored = report.restored.saturating_add(changes.len()),
             Err(e) => {
-                eprintln!("snapshot restore could not merge the persistent settings: {e}");
+                oss_obs::error!(
+                    "snapshot restore could not merge the persistent settings",
+                    why = &e.to_string()
+                );
                 report.failed.push("persistent_settings".to_owned());
             }
         }
@@ -236,8 +241,9 @@ impl SnapshotRestoreService {
 /// through `PUT _cluster/settings`; a restore leaves them as they are (docs/adr/0146).
 fn restorable(key: &str) -> bool {
     if crate::security_runtime::admin_only_setting(key) {
-        eprintln!(
-            "snapshot restore leaves [{key}] as it is: only the security administrator sets it"
+        oss_obs::warn!(
+            "snapshot restore leaves a setting as it is: only the security administrator sets it",
+            setting = key
         );
         return false;
     }

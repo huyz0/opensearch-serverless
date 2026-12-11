@@ -134,6 +134,8 @@ CASES = [
     (["check-dev-notes.py"], "milestone id in a comment", {"crates/reader/src/lib.rs": "//! S.\n// added in M3\n"}),
     (["check-notifications-no-proxy.py"], "the notifications port naming the plugin proxy",
      {"crates/node/src/notifications_route/mod.rs": "//! S.\nuse crate::plugin_proxy::Proxy;\n"}),
+    (["check-structured-logs.py"], "a raw eprintln in shipped code",
+     {"crates/reader/src/lib.rs": "//! S.\nfn f() {\n    eprintln!(\"oops {}\", 1);\n}\n"}),
     (["check-links.py"], "broken relative link", {"README.md": "See [gone](missing.md).\n"}),
     (["check-unsafe.py"], "crate-wide allow(unsafe_code)", {"crates/reader/src/lib.rs": "//! S.\n#![allow(unsafe_code)]\n"}),
     (["check-unsafe.py"], "item-level warn(unsafe_code)", {"crates/reader/src/lib.rs": "//! S.\n#[warn(unsafe_code)]\nfn f() {}\n"}),

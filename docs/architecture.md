@@ -58,6 +58,7 @@ graph TD
     oss-node -.-> oss-mem
     oss-node -.-> oss-meta
     oss-node -.-> oss-ml
+    oss-node --> oss-obs
     oss-node -.-> oss-query
     oss-node -.-> oss-reader
     oss-node -.-> oss-replication
@@ -66,6 +67,7 @@ graph TD
     oss-node --> oss-types
     oss-node -.-> oss-writer
     oss-node -.-> oss-xmldsig
+    oss-obs
     oss-plugin-echo --> oss-ext
     oss-plugin-preferences --> oss-plugin-sdk
     oss-plugin-sdk --> oss-ext
@@ -82,8 +84,10 @@ graph TD
     oss-replication --> oss-format
     oss-rest --> chunkjson
     oss-rest --> oss-mem
+    oss-rest --> oss-obs
     oss-testkit
     oss-transport --> oss-mem
+    oss-transport --> oss-obs
     oss-types
     oss-writer --> chunkjson
     oss-writer --> oss-blob

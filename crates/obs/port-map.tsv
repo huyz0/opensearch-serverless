@@ -1,0 +1,11 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root
+src/trace.rs	new		W3C trace context (traceparent); the Java shell has no tracing yet
+src/ids.rs	new		cheap per-thread id generation
+src/context.rs	new		thread-local request context, the shape of the stock ThreadContext headers that carry it
+src/log.rs	new		JSON log lines with the request context as fields
+src/config.rs	new		the tracing switches, set from persisted cluster settings
+src/ring.rs	new		this node's bounded memory of recent spans
+src/span.rs	new		spans for a request and for its calls to other nodes; the Java shell has no tracing yet
+src/export.rs	new		bounded OTLP/HTTP span export to a collector sidecar
+src/otlp.rs	new		the OTLP JSON body of a batch of spans

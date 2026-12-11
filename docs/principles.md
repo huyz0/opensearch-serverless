@@ -52,6 +52,7 @@ Decision and detail: [ADR 0004](adr/0004-bounded-memory-and-streaming.md).
 - **Private by default.** `pub` only for what another crate needs; every public item has a doc comment. *Check:* `missing_docs = "deny"` in the workspace lints.
 - **`unsafe` only when guaranteed safe:** any crate, only the patterns in [unsafe.md](unsafe.md), each block private behind a safe API with a `// SAFETY:` comment; safe first, `unsafe` only where a profile shows it pays. *Check:* `unsafe_code = "deny"` plus clippy's unsafe lints and `scripts/check-unsafe.py`; the patterns and their tests by review.
 - **Arithmetic on values read from storage is checked.** *Check:* `clippy::arithmetic_side_effects`, and `scripts/check-arith-allows.py` for every allow.
+- **Logs are structured:** shipped code logs with `oss_obs::{error,warn,info,debug}!`, a fixed message and named fields (`index`, `shard`, `why`), never `println!`, `eprintln!` or text built by concatenation. Every line then carries the request's `trace_id`, `opaque_id` (`X-Opaque-Id`), `tenant` and the `node` as JSON fields, so a log is filtered by field instead of searched. Fields are evaluated only when the level is on. *Check:* `scripts/check-structured-logs.py`; the fixed message and the field names by review ([ADR 0206](adr/0206-request-context-tracing-and-structured-logs.md)).
 - **Names and comments describe what the code does,** with no milestone, phase or task references. *Check:* `scripts/check-dev-notes.py`.
 
 ## Settings

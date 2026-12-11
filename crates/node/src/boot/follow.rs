@@ -66,14 +66,21 @@ fn apply(
 ) {
     heartbeat.apply(snapshot);
     if let Err(why) = get_hedge.apply(snapshot) {
-        eprintln!("cluster settings: {why}; the read hedging in force is kept");
+        oss_obs::warn!(
+            "cluster setting refused, the read hedging in force is kept",
+            why = &why.to_string()
+        );
     }
     if let Some(age) = checkpoint
         && let Err(why) = age.apply(snapshot)
     {
-        eprintln!("cluster settings: {why}; the checkpoint age in force is kept");
+        oss_obs::warn!(
+            "cluster setting refused, the checkpoint age in force is kept",
+            why = &why.to_string()
+        );
     }
     crate::painless_setting::apply_limits(snapshot);
+    crate::usage_metrics::tracing_setting::apply(snapshot);
 }
 
 /// Reads the register once now, so the node starts in the mode the cluster
@@ -109,7 +116,10 @@ pub(super) fn start(
                 gates.apply(&*held);
                 apply(&*held, checkpoint.as_ref(), &get_hedge, &applying);
                 if let Err(why) = role.apply_hold(&*held) {
-                    eprintln!("cluster settings: {why}; the write hold in force is kept");
+                    oss_obs::warn!(
+                        "cluster setting refused, the write hold in force is kept",
+                        why = &why.to_string()
+                    );
                 }
                 if let Some(handle) = &handle {
                     handle.set(visibility(&*held, node));

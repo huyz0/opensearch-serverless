@@ -165,6 +165,10 @@ pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
         let result = match shared.handlers.get(action) {
             None => Err(RemoteException::action_not_found(action)),
             Some(handler) => {
+                // The caller's trace, opaque id and tenant, for the handler's logs and calls.
+                let _context = oss_obs::context::scope_from_pairs(&frame.variable.request_headers);
+                let _span =
+                    oss_obs::span::root("transport.handle", action, oss_obs::span::Kind::Server);
                 // ALLOC: the response message, at most the frame bound.
                 let mut message = Vec::new();
                 handler
