@@ -265,6 +265,10 @@ def main():
                               env=fixture_env(), capture_output=True, text=True)
     if feedback.returncode:
         failures.append(f"dev-feedback-test.py: {feedback.stdout}{feedback.stderr}")
+    mutants = subprocess.run([sys.executable, str(HERE / "mutants-test.py")],
+                             env=fixture_env(), capture_output=True, text=True)
+    if mutants.returncode:
+        failures.append(f"mutants-test.py: {mutants.stdout}{mutants.stderr}")
     checks = sorted({c[0][0] for c in CASES})
     with tempfile.TemporaryDirectory() as d:
         tmp = pathlib.Path(d)
