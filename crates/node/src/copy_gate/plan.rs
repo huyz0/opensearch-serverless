@@ -96,9 +96,10 @@ pub(crate) fn plan(
     if held.key == key {
         return Send::Over(key, missing(all, &held.files));
     }
-    // An increment only over an older generation whose list the commit
-    // keeps whole: a merge that dropped a file sends the whole list.
-    if held.key.1 >= key.1 || !contains(all, &held.files) {
+    // An increment only over an older set (an older generation, or the
+    // same one under an older term: a successor's base) whose list the
+    // commit keeps whole: a merge that dropped a file sends the whole list.
+    if (held.key.1, held.key.0) >= (key.1, key.0) || !contains(all, &held.files) {
         return whole();
     }
     Send::Over(held.key, missing(all, &held.files))

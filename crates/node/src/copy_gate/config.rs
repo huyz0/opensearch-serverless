@@ -79,6 +79,11 @@ pub struct GateStats {
     pub own_refused: AtomicU64,
     /// Releases of the writer's own sets below a published commit.
     pub own_released: AtomicU64,
+    /// Commits successors kept from holders before opening a shard on node
+    /// disks.
+    pub taken_kept: AtomicU64,
+    /// Such keeps refused; each refused its open.
+    pub taken_refused: AtomicU64,
     /// Holders of an `ebs` commit whose sources held none of its files
     /// (`NoPeerCopy`), or that no source could be named for: not cooled.
     pub no_source: AtomicU64,

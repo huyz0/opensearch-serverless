@@ -367,9 +367,8 @@ impl crate::assemble::Assembled {
                 ))
                 .with_copies(Box::new(move || {
                     let holder_part = holder.get().and_then(|draw| draw());
-                    let local = holder_part
-                        .as_ref()
-                        .and(search.local_copies())
+                    let local = (search.local_copies())
+                        .filter(|c| holder_part.is_some() || c.peer_hold().json().is_some())
                         .map(|c| c.stats().json());
                     // ALLOC: the section's few parts, once a stats call.
                     let mut parts = vec![

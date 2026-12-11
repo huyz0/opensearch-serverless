@@ -221,7 +221,7 @@ impl CopyGates {
             "{{\"mode\":\"{}\",\"commits\":{},\"calls\":{},\"enough\":{},\"short\":{},\"stale\":{},\
              \"resent_whole\":{},\"busy\":{},\"substitutes\":{},\"infeasible\":{},\
              \"observed_short\":{},\"released\":{},\"spares\":{},\"spares_confirmed\":{},\"spares_skipped\":{},\
-             \"own_kept\":{},\"own_refused\":{},\"own_released\":{},\"no_source\":{},\
+             \"own_kept\":{},\"own_refused\":{},\"own_released\":{},\"taken_kept\":{},\"taken_refused\":{},\"no_source\":{},\
              \"confirm_time_in_millis\":{},\"short_shards\":{},\
              \"short_shards_capped\":{},\"short_names\":[",
             match self.config().mode {
@@ -246,6 +246,8 @@ impl CopyGates {
             s.own_kept.load(Relaxed),
             s.own_refused.load(Relaxed),
             s.own_released.load(Relaxed),
+            s.taken_kept.load(Relaxed),
+            s.taken_refused.load(Relaxed),
             s.no_source.load(Relaxed),
             s.micros.load(Relaxed) / 1_000,
             short.shards,

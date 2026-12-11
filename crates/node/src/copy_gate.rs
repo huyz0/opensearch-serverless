@@ -33,6 +33,7 @@ mod short;
 mod slots;
 mod sources;
 mod spare;
+mod taken;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -43,6 +44,7 @@ pub use rule::{IndexCopies, Shape};
 pub use self_keep::{IndexOnDisks, OwnKeep};
 pub use short::{MAX_SHORT, ShortNow, UNOPENED};
 pub use spare::{IndexSpares, MAX_SPARES};
+pub use taken::{TAKEN_DEADLINE, TakenSeed};
 pub use window::CAP;
 
 use holder::Answer;
