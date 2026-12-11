@@ -77,7 +77,7 @@ fn decode(text: &str, out: &mut [u8]) -> Option<()> {
         return None;
     }
     for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
-        *slot = (nibble(*pair.first()?)? << 4) | nibble(*pair.get(1)?)?;
+        *slot = (nibble(*pair.first()?)? << 4).wrapping_add(nibble(*pair.get(1)?)?);
     }
     Some(())
 }
@@ -102,7 +102,8 @@ impl Traceparent {
         if version == "ff" || !version.bytes().all(|c| nibble(c).is_some()) {
             return None;
         }
-        if bytes.len() < 55 || (version == "00" && bytes.len() != 55) {
+        // A shorter header fails the fixed-offset reads below.
+        if version == "00" && bytes.len() != 55 {
             return None;
         }
         if bytes.len() > 55 && bytes.get(55) != Some(&b'-') {
