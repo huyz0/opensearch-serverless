@@ -52,3 +52,4 @@ src/actions/threshold.rs	new		a shard writer tells the owner of a managed index 
 src/actions/watch.rs	new		the owner of a managed index tells a shard writer the document count at which to report, between Rust nodes; a Java node answers it as an unknown action
 src/actions/probe.rs	new		the indirect probe of a silent node; Rust nodes only, the Java shell has no such action
 src/client/close.rs	new		end the calls waiting on a process judged dead by closing its sockets; the Java has no such notion
+src/actions/insights.rs	new		this project's own top queries call between nodes; no Java peer sends or answers it

@@ -1,0 +1,121 @@
+//! `GET /_insights/top_queries` for the whole cluster: this node's records
+//! and every other node's, merged (`docs/specs/query-insights-cluster`).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use oss_blob::BlobStore;
+use oss_rest::RestError;
+use oss_transport::actions::insights::InsightsRequest;
+use serde_json::{Value, json};
+
+use super::SearchService;
+use super::insights::Metric;
+use super::insights_merge::{GroupBy, group, merge};
+use super::insights_peers::{InsightPeers, LocalInsights, gather};
+use super::insights_setting as set;
+
+impl<S: BlobStore + 'static> SearchService<S> {
+    /// Installs the peers a cluster-wide answer asks; false if some were
+    /// installed already.
+    pub fn set_insight_peers(&self, peers: Arc<dyn InsightPeers>) -> bool {
+        self.insight_peers.set(peers).is_ok()
+    }
+
+    /// The body of the answer: this node's records, or the cluster's when
+    /// the setting is on, peers are known and `local` is not asked, grouped
+    /// when asked.
+    ///
+    /// # Errors
+    ///
+    /// A record this node wrote that cannot be read back.
+    pub(super) fn cluster_top(
+        &self,
+        ask: &InsightsRequest,
+        metric: Metric,
+        local: bool,
+        by: Option<GroupBy>,
+    ) -> Result<Vec<u8>, RestError> {
+        let size = usize::try_from(ask.size).unwrap_or(1_000);
+        let mine = self.local_body(ask, metric);
+        let own = records(&mine)
+            .ok_or_else(|| RestError::illegal_argument("the node's own records are unreadable"))?;
+        let peers = self
+            .insight_peers
+            .get()
+            .filter(|_| !local && self.node_bool(&set::CLUSTER_ENABLED));
+        let Some(peers) = peers else {
+            return Ok(render(own, None, metric, size, by));
+        };
+        let per_node = millis(self.node_int(&set::PEER_TIMEOUT_MILLIS));
+        let overall = millis(self.node_int(&set::TIMEOUT_MILLIS));
+        let got = gather(peers.as_ref(), &self.node_id, ask, per_node, overall);
+        let successful = got.answers.len().saturating_add(1);
+        let mut answers = got.answers;
+        answers.push(own);
+        let failures: Vec<Value> = got
+            .failures
+            .iter()
+            .map(|(id, reason)| json!({"node_id": id, "reason": reason}))
+            .collect();
+        let nodes = json!({
+            "total": got.asked.saturating_add(1),
+            "successful": successful,
+            "failed": failures.len(),
+            "failures": failures,
+        });
+        Ok(render(
+            merge(answers, metric, size),
+            Some(nodes),
+            metric,
+            size,
+            by,
+        ))
+    }
+}
+
+impl<S: BlobStore + 'static> LocalInsights for SearchService<S> {
+    fn answer(&self, request: &InsightsRequest) -> (u16, String) {
+        let Some(metric) = Metric::parse(&request.metric) else {
+            return (400, String::new());
+        };
+        let body = self.local_body(request, metric);
+        (200, String::from_utf8_lossy(&body).into_owned()) // ALLOC: one answer.
+    }
+}
+
+fn millis(n: i32) -> Duration {
+    Duration::from_millis(u64::try_from(n).unwrap_or(0))
+}
+
+fn records(body: &[u8]) -> Option<Vec<Value>> {
+    match serde_json::from_slice::<Value>(body)
+        .ok()?
+        .get_mut("top_queries")?
+        .take()
+    {
+        Value::Array(records) => Some(records),
+        _ => None,
+    }
+}
+
+fn render(
+    found: Vec<Value>,
+    nodes: Option<Value>,
+    metric: Metric,
+    size: usize,
+    by: Option<GroupBy>,
+) -> Vec<u8> {
+    let mut out = serde_json::Map::new();
+    if let Some(nodes) = nodes {
+        out.insert("_nodes".to_owned(), nodes);
+    }
+    match by {
+        Some(by) => out.insert(
+            "groups".to_owned(),
+            Value::Array(group(found, by, metric, size)),
+        ),
+        None => out.insert("top_queries".to_owned(), Value::Array(found)),
+    };
+    serde_json::to_vec(&Value::Object(out)).unwrap_or_default()
+}

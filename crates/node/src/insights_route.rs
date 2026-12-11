@@ -2,6 +2,7 @@
 //! each with where its time went (`docs/specs/query-insights`), and the hook
 //! that records a `_search` into them. Follows stock's top queries answer.
 
+use std::borrow::Cow;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Instant;
@@ -12,7 +13,9 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, w
 
 use super::SearchService;
 use super::insights::{self, Filter, Limits, Metric, Probe, Record};
+use super::insights_merge::GroupBy;
 use super::insights_setting as set;
+use oss_transport::actions::insights::InsightsRequest;
 
 /// The longest index expression or opaque id a record keeps, in bytes.
 const TEXT_CAP: usize = 128;
@@ -43,7 +46,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     /// The limits the settings give, none while insights are off.
-    fn insight_limits(&self) -> Option<Limits> {
+    pub(super) fn insight_limits(&self) -> Option<Limits> {
         if !self.node_bool(&set::ENABLED) {
             return None;
         }
@@ -102,7 +105,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         });
     }
 
-    fn wall_millis(&self) -> u64 {
+    pub(super) fn wall_millis(&self) -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
@@ -129,10 +132,32 @@ impl<S: BlobStore + 'static> SearchService<S> {
         };
         let tenant = req.param("tenant");
         let opaque = req.param("opaque_id");
-        let filter = Filter {
-            tenant: tenant.as_deref(),
-            opaque_id: opaque.as_deref(),
+        let local = req.param("local").is_some_and(|v| v == "true");
+        let group = match req.param("group_by") {
+            None => None,
+            Some(g) => Some(GroupBy::parse(&g).ok_or_else(|| {
+                RestError::illegal_argument(format!(
+                    "group_by [{g}] is not supported; use tenant or opaque_id"
+                ))
+            })?),
         };
+        let ask = InsightsRequest {
+            metric: metric.name().to_owned(), // ALLOC: one short name a request.
+            size: u32::try_from(size).unwrap_or(1_000),
+            tenant: tenant.map(Cow::into_owned).unwrap_or_default(),
+            opaque_id: opaque.map(Cow::into_owned).unwrap_or_default(),
+        };
+        let out = self.cluster_top(&ask, metric, local, group)?;
+        resp.send(200, JSON, &out)
+    }
+
+    /// This node's own records for `ask`, as the body of a `local=true` answer.
+    pub(super) fn local_body(&self, ask: &InsightsRequest, metric: Metric) -> Vec<u8> {
+        let filter = Filter {
+            tenant: (!ask.tenant.is_empty()).then_some(ask.tenant.as_str()),
+            opaque_id: (!ask.opaque_id.is_empty()).then_some(ask.opaque_id.as_str()),
+        };
+        let size = usize::try_from(ask.size).unwrap_or(1_000);
         let found = if let Some(limits) = self.insight_limits() {
             self.insights
                 .top(self.wall_millis(), &limits, metric, &filter, size)
@@ -146,10 +171,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
             if i > 0 {
                 out.push(b',');
             }
-            write_record(&mut out, rec).map_err(|e| RestError::illegal_argument(e.to_string()))?;
+            // A write to a Vec cannot fail.
+            let _ = write_record(&mut out, rec);
         }
         out.extend_from_slice(b"]}");
-        resp.send(200, JSON, &out)
+        out
     }
 }
 
@@ -224,7 +250,7 @@ pub(super) fn routes<S: BlobStore + 'static>(
     router.route(
         Method::Get,
         "/_insights/top_queries",
-        &["type", "size", "tenant", "opaque_id"],
+        &["type", "size", "tenant", "opaque_id", "local", "group_by"],
         move |req: &mut Request<'_>, resp: &mut Response<'_>| service.handle_top_queries(req, resp),
     )
 }
