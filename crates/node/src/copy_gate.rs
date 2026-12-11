@@ -216,6 +216,8 @@ struct State {
     asked: Option<(plan::Key, Vec<String>)>,
     /// Spares with an ask still out, at most the spare count.
     spares: Vec<String>,
+    /// What the writer's own copy last kept in full (self_keep.rs).
+    own: Option<Remembered>,
 }
 
 /// One shard's gate.
@@ -481,6 +483,7 @@ impl CopyGate for ShardGate {
 
     fn swapped(&self, commit: &GateCommit<'_>) {
         self.release_after((commit.term, commit.generation));
+        self.release_own((commit.term, commit.generation));
     }
 
     fn keeps_own(&self) -> bool {

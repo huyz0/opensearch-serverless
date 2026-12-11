@@ -212,3 +212,28 @@ fn ac31_a_rule_the_writer_meets_alone_asks_nobody_and_is_enough() {
     assert_eq!(ask(&gate, 10, &["_0.cfs"]), GateVerdict::Enough);
     assert!(link.sent().is_empty(), "nobody asked");
 }
+
+// docs/specs/ebs-accept (EA-ii-d review): a holder's pins add an increment
+// at the same key to the set kept there.
+#[test]
+fn a_file_merged_away_between_two_asks_of_one_commit_sends_the_next_whole() {
+    let link = Scripted::confirming();
+    let gate = gate(&link, Mode::Enforce);
+    assert_eq!(ask(&gate, 10, &["_0.cfs", "_0.si"]), GateVerdict::Enough);
+    assert_eq!(ask(&gate, 10, &["_1.cfs", "_1.si"]), GateVerdict::Enough);
+    let sent = link.sent();
+    let (holder, again) = sent.last().expect("sent");
+    assert_eq!((again.base, again.files.len()), (Some((3, 10)), 2));
+    assert_eq!(
+        ask(&gate, 11, &["_1.cfs", "_1.si", "_2.cfs"]),
+        GateVerdict::Enough
+    );
+    let next = link
+        .sent()
+        .into_iter()
+        .rev()
+        .find(|(node, _)| node == holder)
+        .expect("asked")
+        .1;
+    assert_eq!((next.base, next.files.len()), (None, 3), "a new set");
+}

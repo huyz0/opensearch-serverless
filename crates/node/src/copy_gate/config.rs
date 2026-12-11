@@ -77,6 +77,8 @@ pub struct GateStats {
     /// Writer's own copies not kept: no keeper or source yet, or the keep
     /// failed; each refused its publish.
     pub own_refused: AtomicU64,
+    /// Releases of the writer's own sets below a published commit.
+    pub own_released: AtomicU64,
     /// Holders of an `ebs` commit whose sources held none of its files
     /// (`NoPeerCopy`), or that no source could be named for: not cooled.
     pub no_source: AtomicU64,

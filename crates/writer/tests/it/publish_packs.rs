@@ -237,3 +237,52 @@ fn a_swap_past_the_deadline_is_refused_and_the_next_publish_repacks() {
             .all(|f| matches!(f.location, FileLocation::NodePacked { .. }))
     );
 }
+
+/// A gate that keeps the node's own copy (an index on node disks) and
+/// confirms every commit.
+struct KeepsOwn;
+
+impl oss_writer::publish::CopyGate for KeepsOwn {
+    fn ready(&self) -> bool {
+        true
+    }
+
+    fn keeps_own(&self) -> bool {
+        true
+    }
+
+    fn confirm(
+        &self,
+        _: &oss_writer::publish::GateCommit<'_>,
+        _: Duration,
+    ) -> oss_writer::publish::GateVerdict {
+        oss_writer::publish::GateVerdict::Enough
+    }
+}
+
+/// docs/specs/ebs-accept: a shard on node disks never sends a segment to a
+/// node pack, packs on or not.
+#[test]
+fn a_shard_whose_gate_keeps_its_own_copy_never_packs() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let e = store();
+    let mut p = publisher(&e, "logs", 0, Some(pack_writer(&e, 1)), 8 << 20);
+    p.copy_gate(Some(Arc::new(KeepsOwn)));
+    let published = p
+        .publish(&dir, &commit(&mut s, "a"), 3, NODE, 0, 1)
+        .expect("published");
+    assert_eq!(published.blobs.len(), 1, "a blob of its own");
+    let manifest = CommitManifest::parse(&published.manifest).unwrap();
+    assert!(
+        manifest
+            .files()
+            .iter()
+            .all(|f| !matches!(f.location, FileLocation::NodePacked { .. }))
+    );
+    assert_eq!(
+        e.meter().count(S3Op::Put),
+        2,
+        "the blob and the swap; no pack, no ledger"
+    );
+}

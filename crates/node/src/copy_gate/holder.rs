@@ -10,7 +10,7 @@ use super::window::Window;
 use oss_format::NodeLease;
 use oss_transport::actions::copy_confirm::{CopyConfirmResponse, CopyFile, Refusal, split_files};
 
-use super::plan::{Key, Remembered, Send, plan};
+use super::plan::{Key, Remembered, Send, held_after, plan};
 use oss_transport::actions::copy_confirm::CopyConfirmRequest;
 
 use super::{LinkError, ShardGate};
@@ -179,12 +179,13 @@ impl ShardGate {
                         // A process the view does not know: counts nothing.
                         return Answer::Refused;
                     }
+                    let files = held_after(remembered.as_ref(), &ephemeral, key, all);
                     self.remember(
                         &holder.node_id,
                         Remembered {
                             key,
                             ephemeral: ephemeral.clone(),
-                            files: Arc::clone(all),
+                            files,
                         },
                     );
                     return Answer::Confirmed(ephemeral);

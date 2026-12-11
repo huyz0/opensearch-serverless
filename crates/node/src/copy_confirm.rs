@@ -233,6 +233,14 @@ impl Holder {
         }
     }
 
+    /// The writer's release of its own sets below `ask`'s generation, as
+    /// a writer's release is applied, not counted among the
+    /// answers to other writers; whether it was applied.
+    #[must_use]
+    pub fn release_own(&self, ask: &CopyConfirmRequest) -> bool {
+        matches!(self.release(ask), CopyConfirmResponse::Confirmed { .. })
+    }
+
     /// A writer's release, applied whatever the disk, the draining flag,
     /// the record's owner or the lease: it only frees. Answered with this
     /// process's id, which the writer does not read.

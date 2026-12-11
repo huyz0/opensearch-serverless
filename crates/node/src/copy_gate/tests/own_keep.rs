@@ -33,13 +33,26 @@ struct Keeper {
     log: Arc<Mutex<Vec<String>>>,
     asks: Mutex<Vec<CopyConfirmRequest>>,
     refuse: Option<Refusal>,
+    /// Answers taken before `refuse`, first first.
+    script: Mutex<std::collections::VecDeque<Option<Refusal>>>,
 }
 
 impl OwnKeep for Keeper {
     fn keep_own(&self, ask: &CopyConfirmRequest, _: &dyn RangeSource) -> Result<(), Refusal> {
         self.log.lock().unwrap().push("own".to_owned());
         self.asks.lock().unwrap().push(ask.clone());
-        self.refuse.map_or(Ok(()), Err)
+        let next = self.script.lock().unwrap().pop_front();
+        next.unwrap_or(self.refuse).map_or(Ok(()), Err)
+    }
+
+    fn release_own(&self, ask: &CopyConfirmRequest) -> bool {
+        assert!(ask.release && ask.files.is_empty());
+        let line = format!(
+            "release {}/{} below {}",
+            ask.index_uuid, ask.shard, ask.generation
+        );
+        self.log.lock().unwrap().push(line);
+        true
     }
 }
 
@@ -67,6 +80,7 @@ fn rig(on_disks: Option<bool>, refuse: Option<Refusal>, installed: bool) -> Rig 
         log: Arc::clone(&log),
         asks: Mutex::default(),
         refuse,
+        script: Mutex::default(),
     });
     if installed {
         assert!(gates.set_own_keep(Arc::clone(&keeper) as Arc<dyn OwnKeep>));
@@ -158,4 +172,118 @@ fn a_shard_opened_on_node_disks_keeps_its_own_copy_whatever_the_cache_says() {
         assert_eq!(publish(&r.gate, Some(&Directory)), GateVerdict::Enough);
         assert_eq!(r.keeper.asks.lock().unwrap().len(), 1, "{cached:?}");
     }
+}
+
+fn publish_at(gate: &ShardGate, generation: u64, names: &[&'static str]) -> GateVerdict {
+    let entries = entries(names);
+    gate.confirm(
+        &GateCommit {
+            term: 3,
+            generation,
+            entries: &entries,
+            source: Some(&Directory),
+        },
+        LONG,
+    )
+}
+
+/// The base and file count of each ask the keeper was sent since `from`.
+fn sent(keeper: &Keeper, from: usize) -> Vec<(Option<(u64, u64)>, usize)> {
+    let asks = keeper.asks.lock().unwrap();
+    asks[from..]
+        .iter()
+        .map(|a| (a.base, a.files.len()))
+        .collect()
+}
+
+#[test]
+fn the_writer_sends_itself_only_what_a_commit_adds_to_its_last_set() {
+    let r = rig(Some(true), None, true);
+    let first = ["_0.cfs", "_0.si"];
+    let second = ["_0.cfs", "_0.si", "_1.cfs", "_1.si"];
+    assert_eq!(publish_at(&r.gate, 10, &first), GateVerdict::Enough);
+    assert_eq!(publish_at(&r.gate, 11, &second), GateVerdict::Enough);
+    assert_eq!(sent(&r.keeper, 0), [(None, 2), (Some((3, 10)), 2)]);
+    // Its set let go of: the increment is refused, the whole list sent.
+    r.keeper
+        .script
+        .lock()
+        .unwrap()
+        .push_back(Some(Refusal::NeedWhole));
+    let third = ["_0.cfs", "_0.si", "_1.cfs", "_1.si", "_2.cfs"];
+    assert_eq!(publish_at(&r.gate, 12, &third), GateVerdict::Enough);
+    assert_eq!(sent(&r.keeper, 2), [(Some((3, 11)), 1), (None, 5)]);
+    // A keep that fails is forgotten: the next is a whole list.
+    r.keeper
+        .script
+        .lock()
+        .unwrap()
+        .push_back(Some(Refusal::NoRoom));
+    assert_eq!(publish_at(&r.gate, 13, &third), GateVerdict::Short);
+    assert_eq!(publish_at(&r.gate, 14, &third), GateVerdict::Enough);
+    assert_eq!(sent(&r.keeper, 4), [(Some((3, 12)), 0), (None, 5)]);
+}
+
+fn swapped(gate: &ShardGate, generation: u64) {
+    let entries = entries(&["_0.cfs"]);
+    gate.swapped(&GateCommit {
+        term: 3,
+        generation,
+        entries: &entries,
+        source: None,
+    });
+}
+
+fn released(r: &Rig) -> Vec<String> {
+    let log = r.log.lock().unwrap();
+    log.iter()
+        .filter(|l| l.starts_with("release"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn after_its_commit_is_published_the_writer_lets_go_of_its_older_sets() {
+    let r = rig(Some(true), None, true);
+    assert_eq!(publish_at(&r.gate, 10, &["_0.cfs"]), GateVerdict::Enough);
+    swapped(&r.gate, 10);
+    assert_eq!(released(&r), ["release u1/0 below 10"]);
+    assert_eq!(r.gates.stats().own_released.load(Ordering::Relaxed), 1);
+    // A swap of a commit its own copy was not kept for lets go of nothing.
+    swapped(&r.gate, 11);
+    r.keeper
+        .script
+        .lock()
+        .unwrap()
+        .push_back(Some(Refusal::NoRoom));
+    assert_eq!(publish_at(&r.gate, 12, &["_0.cfs"]), GateVerdict::Short);
+    swapped(&r.gate, 12);
+    assert_eq!(released(&r).len(), 1);
+    // A shard not on node disks keeps no own copy and lets go of none.
+    let r = rig(Some(false), None, true);
+    assert_eq!(publish_at(&r.gate, 10, &["_0.cfs"]), GateVerdict::Enough);
+    swapped(&r.gate, 10);
+    assert!(released(&r).is_empty());
+}
+
+#[test]
+fn a_file_merged_away_between_two_keeps_of_one_commit_sends_the_next_whole() {
+    let r = rig(Some(true), None, true);
+    // The same commit kept twice (its first round short), a merge between.
+    assert_eq!(
+        publish_at(&r.gate, 10, &["_0.cfs", "_0.si"]),
+        GateVerdict::Enough
+    );
+    assert_eq!(
+        publish_at(&r.gate, 10, &["_1.cfs", "_1.si"]),
+        GateVerdict::Enough
+    );
+    // Its pins at that key hold both lists: the next commit goes to a new
+    // set, so the merged-away files are not carried on.
+    let third = ["_1.cfs", "_1.si", "_2.cfs"];
+    assert_eq!(publish_at(&r.gate, 11, &third), GateVerdict::Enough);
+    assert_eq!(
+        sent(&r.keeper, 0),
+        [(None, 2), (Some((3, 10)), 2), (None, 3)]
+    );
 }

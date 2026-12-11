@@ -12,7 +12,11 @@ use oss_blob::copy::RangeSource;
 use oss_transport::actions::copy_confirm::{CopyConfirmRequest, CopyFile, Refusal};
 use oss_writer::publish::GateCommit;
 
+use super::plan::{Key, Remembered, Send as Sent, held_after, plan};
 use super::{CopyGates, ShardGate, holder};
+
+/// The process the writer's own copy is remembered under: always this one.
+const OWN: &str = "";
 #[cfg(feature = "reader")]
 use crate::copy_confirm::Holder;
 
@@ -25,12 +29,20 @@ pub trait OwnKeep: Send + Sync {
     ///
     /// Why they were not kept.
     fn keep_own(&self, ask: &CopyConfirmRequest, source: &dyn RangeSource) -> Result<(), Refusal>;
+
+    /// Lets go of every set the shard `ask` names keeps below its
+    /// generation, as a holder does on a release; whether it did.
+    fn release_own(&self, ask: &CopyConfirmRequest) -> bool;
 }
 
 #[cfg(feature = "reader")]
 impl OwnKeep for Holder {
     fn keep_own(&self, ask: &CopyConfirmRequest, source: &dyn RangeSource) -> Result<(), Refusal> {
         Holder::keep_own(self, ask, source)
+    }
+
+    fn release_own(&self, ask: &CopyConfirmRequest) -> bool {
+        Holder::release_own(self, ask)
     }
 }
 
@@ -86,6 +98,61 @@ impl ShardGate {
         known.unwrap_or(false)
     }
 
+    /// Keeps the commit at `key` through `keep`: only what it adds to the
+    /// set the writer last kept in full, as a holder is sent (a pin log
+    /// append of the new files, not the whole list), the whole list when
+    /// that set is gone; remembered once kept.
+    fn keep_own_from(
+        &self,
+        keep: &dyn OwnKeep,
+        key: Key,
+        all: &Arc<[CopyFile]>,
+        source: &dyn RangeSource,
+    ) -> bool {
+        let last = self.state().own.clone();
+        let send = plan(last.as_ref(), OWN, key, all);
+        let ask = |send: Sent| {
+            let (base, files) = match send {
+                Sent::Whole(files) => (None, files),
+                Sent::Over(base, files) => (Some(base), files),
+            };
+            holder::request(self, key, base, files)
+        };
+        let resend = matches!(send, Sent::Over(..));
+        let kept = match keep.keep_own(&ask(send), source) {
+            // The set it was over is gone (let go, shed): the whole list.
+            // ALLOC: the commit's list, once a publish whose own set is gone.
+            Err(Refusal::NeedWhole) if resend => keep
+                .keep_own(&ask(Sent::Whole(all.to_vec())), source)
+                .is_ok(),
+            answer => answer.is_ok(),
+        };
+        self.state().own = kept.then(|| Remembered {
+            key,
+            ephemeral: OWN.to_owned(),
+            files: held_after(last.as_ref(), OWN, key, all),
+        });
+        kept
+    }
+
+    /// The commit at `key` was published with the writer's own copy kept:
+    /// the writer lets go of its own sets below it, which it would
+    /// otherwise keep until its next commit (an idle shard, forever).
+    pub(super) fn release_own(&self, key: Key) {
+        if self.state().own.as_ref().is_none_or(|own| own.key != key) {
+            return;
+        }
+        if let Some(keep) = self.gates.own.keep.get() {
+            let mut ask = holder::request(self, key, None, Vec::new());
+            ask.release = true;
+            keep.release_own(&ask);
+            self.gates
+                .stats
+                .own_released
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// Whether the node can keep its own copies: its holder is installed.
     pub(super) fn can_keep_own(&self) -> bool {
         self.gates.own.keep.get().is_some()
@@ -98,11 +165,7 @@ impl ShardGate {
         let g = &self.gates;
         let kept = match (g.own.keep.get(), commit.source) {
             (Some(keep), Some(source)) => {
-                // ALLOC: the commit's list, once a publish of a shard on
-                // node disks, at most manifest::MAX_FILES entries.
-                let files = all.to_vec();
-                let ask = holder::request(self, (commit.term, commit.generation), None, files);
-                keep.keep_own(&ask, source).is_ok()
+                self.keep_own_from(keep.as_ref(), (commit.term, commit.generation), all, source)
             }
             _ => false,
         };

@@ -37,6 +37,10 @@ impl OwnKeep for Kept {
     fn keep_own(&self, _: &CopyConfirmRequest, _: &dyn RangeSource) -> Result<(), Refusal> {
         Ok(())
     }
+
+    fn release_own(&self, _: &CopyConfirmRequest) -> bool {
+        true
+    }
 }
 
 type Answer =

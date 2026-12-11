@@ -103,3 +103,26 @@ pub(crate) fn plan(
     }
     Send::Over(held.key, missing(all, &held.files))
 }
+
+/// The list to remember once a holder confirmed the commit at `key` with
+/// extents `all`: at the key it already held, the union of the two, since
+/// its pins add an increment at the same key to the set kept there, so a
+/// file merged away between the two asks is still pinned and the next
+/// commit is sent whole (to a new set) rather than carrying it on.
+pub(crate) fn held_after(
+    remembered: Option<&Remembered>,
+    ephemeral: &str,
+    key: Key,
+    all: &Arc<[CopyFile]>,
+) -> Arc<[CopyFile]> {
+    match remembered.filter(|r| r.ephemeral == ephemeral && r.key == key) {
+        Some(held) => {
+            // ALLOC: the two lists of one commit, at most twice its extents.
+            let mut both: Vec<CopyFile> = held.files.iter().chain(all.iter()).cloned().collect();
+            both.sort_unstable();
+            both.dedup();
+            both.into()
+        }
+        None => Arc::clone(all),
+    }
+}

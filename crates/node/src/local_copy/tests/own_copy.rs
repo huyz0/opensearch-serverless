@@ -116,3 +116,75 @@ fn a_base_the_writers_directory_does_not_hold_is_read_from_the_bucket() {
         body(30_000, 2)[1_500..1_600]
     );
 }
+
+#[test]
+fn the_writers_increment_over_its_own_set_reads_no_bucket_and_its_release_keeps_the_new_set() {
+    let bucket = s3();
+    let directory = s3();
+    let dir = TempDir::new("own-copy-over");
+    let copies = start(&dir, &bucket, 1 << 20, 100);
+    let seg = CopyFile {
+        key: "seg/a".to_owned(),
+        offset: 0,
+        len: 10_000,
+    };
+    let pack = CopyFile {
+        key: "pack/p".to_owned(),
+        offset: 1_000,
+        len: 2_000,
+    };
+    let (first, second) = (
+        CommitKey {
+            term: 1,
+            generation: 5,
+        },
+        CommitKey {
+            term: 1,
+            generation: 6,
+        },
+    );
+    let before = bucket.meter().total();
+    copies
+        .copy_from(
+            ("i/0", None),
+            first,
+            Files::Whole,
+            std::slice::from_ref(&seg),
+            &*directory,
+        )
+        .unwrap();
+    let read = directory.meter().total();
+    copies
+        .copy_from(
+            ("i/0", None),
+            second,
+            Files::Over(first),
+            &[pack],
+            &*directory,
+        )
+        .unwrap();
+    assert_eq!(
+        directory.meter().total() - read,
+        1,
+        "only the new file read"
+    );
+    assert_eq!(
+        (bucket.meter().total(), copies.own_from_bucket()),
+        (before, 0)
+    );
+    let pins = |k: CommitKey| copies.shared.pins.lock().unwrap().keeps("i/0", k);
+    assert!(pins(first) && pins(second));
+    let sets = copies.shared.pins.lock().unwrap().by_shard["i/0"]
+        .pins
+        .clone();
+    assert_eq!(sets.set(second).map(|s| s.len()), Some(2), "base and new");
+    copies.release("i/0", second.generation).unwrap();
+    assert!(!pins(first) && pins(second), "only the published set kept");
+    let local = FsStore::new(extents_dir(&dir)).unwrap();
+    assert!(
+        local
+            .head(&local_key(&seg.key, seg.offset, seg.len))
+            .unwrap()
+            .is_some()
+    );
+}

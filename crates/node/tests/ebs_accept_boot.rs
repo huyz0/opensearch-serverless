@@ -298,7 +298,7 @@ fn an_ebs_shard_does_not_open_while_an_old_build_is_alive() {
     std::fs::create_dir_all(dir.path().join("store")).unwrap();
     let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(dir.path().join("store")).unwrap());
     let n1 = zoned(&store, dir.path(), "n1", "az1");
-    let _rest = [
+    let rest = [
         zoned(&store, dir.path(), "n2", "az2"),
         zoned(&store, dir.path(), "n3", "az3"),
     ];
@@ -314,6 +314,25 @@ fn an_ebs_shard_does_not_open_while_an_old_build_is_alive() {
     let (status, text) = create_until(&n1, "third", EBS, 501);
     assert_eq!(status, 501, "the members now hold the old build: {text}");
     assert!(text.contains("[old]"), "{text}");
+    // Every node's view of the members holds the old build before a shard
+    // is opened: the writer of `second` may be any of them.
+    // Each try a new name: one taken before the view moved stays created.
+    for (i, node) in rest.iter().enumerate() {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        for attempt in 0.. {
+            let made = support::request(
+                node.addr(),
+                "PUT",
+                &format!("/third-{i}-{attempt}"),
+                Some(EBS.as_bytes()),
+            );
+            if made.status == 501 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{}", made.text());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
     // Off is always taken; on is refused while the old build is alive.
     switch(&n1, false);
     let again = support::request(
@@ -388,7 +407,9 @@ fn the_writer_of_an_ebs_shard_keeps_and_records_its_own_copy() {
                 None,
             )
             .text();
+            // Kept, and after its swap its older sets let go of.
             count(&stats, "own_kept").is_some_and(|n| n > 0)
+                && count(&stats, "own_released").is_some_and(|n| n > 0)
         });
         if let Some(i) = kept {
             break i;

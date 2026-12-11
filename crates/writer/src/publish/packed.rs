@@ -50,7 +50,10 @@ pub(super) struct Packable {
 
 impl ShardPublisher {
     /// The segment's blob as a pack part when this publish packs and the
-    /// blob is small enough; `None` leaves it to a blob of its own.
+    /// blob is small enough; `None` leaves it to a blob of its own, as it
+    /// always does for a shard whose gate keeps the node's own copy (an
+    /// index on node disks): its copies read whole segment blobs, never a
+    /// pack other shards share (docs/specs/ebs-accept).
     pub(super) fn pack_candidate(
         &mut self,
         dir: &dyn Directory,
@@ -60,7 +63,7 @@ impl ShardPublisher {
         group: &mut [(&str, u64)],
         now_millis: u64,
     ) -> Result<Option<(Packable, Part)>, PublishError> {
-        let Some(placement) = &self.packs else {
+        let Some(placement) = self.packs.as_ref().filter(|_| !self.gate_keeps_own()) else {
             return Ok(None);
         };
         segment_blob_order(group);
