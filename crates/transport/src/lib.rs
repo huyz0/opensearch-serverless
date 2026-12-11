@@ -18,6 +18,7 @@ pub mod handshake;
 pub mod node;
 pub mod server;
 pub mod stream;
+pub mod traffic;
 pub mod version;
 
 pub use error::WireError;

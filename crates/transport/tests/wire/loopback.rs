@@ -456,3 +456,28 @@ fn closing_a_peer_fails_the_calls_waiting_on_it_at_once_and_only_that_process() 
     // The next call opens a fresh socket and is answered.
     assert_eq!(echo(&client, &peer, b"again", false).unwrap(), b"again");
 }
+
+#[test]
+fn both_ends_count_the_frames_and_bytes_a_call_moves() {
+    use oss_transport::traffic::Traffic;
+    let budget = budget();
+    let mut server_config = config();
+    let served = Arc::new(Traffic::default());
+    server_config.traffic = Arc::clone(&served);
+    let server = serve(server_config, &budget, handlers(vec![]));
+    let client = Client::new(ClientConfig::default(), budget.clone());
+    let carried = Arc::clone(client.traffic());
+    let peer = peer(&server);
+    assert_eq!(echo(&client, &peer, b"hello", false).unwrap(), b"hello");
+    // Two handshakes and the call, each answered once.
+    assert!(eventually(|| {
+        let (s, c) = (served.counts(), carried.counts());
+        s.tx_count == 3 && c.rx_count == 3 && s.tx_bytes == c.rx_bytes
+    }));
+    let (s, c) = (served.counts(), carried.counts());
+    assert_eq!((c.tx_count, s.rx_count), (3, 3));
+    assert_eq!(c.tx_bytes, s.rx_bytes, "both ends measure the same wire");
+    assert!(c.tx_bytes > 3 * 23 && s.tx_bytes > 3 * 23);
+    assert_eq!((c.outbound, s.server_open), (1, 1));
+    assert_eq!((c.server_open, s.outbound), (0, 0));
+}

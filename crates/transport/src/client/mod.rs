@@ -30,6 +30,7 @@ use crate::handshake::{
 };
 use crate::node::DiscoveryNode;
 use crate::stream::{Input, Output, TaskId};
+use crate::traffic::Traffic;
 use crate::version::WireVersion;
 
 mod close;
@@ -154,6 +155,7 @@ pub struct Client {
     peers: Mutex<HashMap<SocketAddr, PeerSlot>>,
     sockets: Arc<AtomicUsize>,
     next_id: AtomicI64,
+    traffic: Arc<Traffic>,
 }
 
 impl Drop for Client {
@@ -198,7 +200,13 @@ impl Client {
             peers: Mutex::new(HashMap::new()),
             sockets: Arc::new(AtomicUsize::new(0)),
             next_id: AtomicI64::new(1),
+            traffic: Arc::new(Traffic::default()),
         }
+    }
+
+    /// What this client counts, for a server that shares it.
+    pub fn traffic(&self) -> &Arc<Traffic> {
+        &self.traffic
     }
 
     /// Sockets open now.
@@ -256,7 +264,7 @@ impl Client {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(request_id, waiter);
         connection.in_flight.fetch_add(1, Ordering::AcqRel);
-        let result = send_and_wait(&connection, &buf, &answer, call.deadline);
+        let result = send_and_wait(&connection, &buf, &answer, call.deadline, &self.traffic);
         connection.in_flight.fetch_sub(1, Ordering::AcqRel);
         connection
             .waiters
@@ -350,8 +358,10 @@ impl Client {
             self.sockets.fetch_sub(1, Ordering::AcqRel);
             return Ok(None);
         }
+        self.traffic.outbound.fetch_add(1, Ordering::Relaxed);
         self.open(peer, deadline).map(Some).inspect_err(|_| {
             self.sockets.fetch_sub(1, Ordering::AcqRel);
+            self.traffic.outbound.fetch_sub(1, Ordering::Relaxed);
         })
     }
 
@@ -433,12 +443,14 @@ impl Client {
         let routed = Arc::clone(&connection);
         let reader = self.reader.clone();
         let sockets = Arc::clone(&self.sockets);
+        let traffic = Arc::clone(&self.traffic);
         thread::Builder::new()
             .name("transport-client".into())
             .stack_size(256 * 1024)
             .spawn(move || {
-                route(reader_stream, &reader, &routed);
+                route(reader_stream, &reader, &routed, &traffic);
                 sockets.fetch_sub(1, Ordering::AcqRel);
+                traffic.outbound.fetch_sub(1, Ordering::Relaxed);
             })
             .map_err(io_error)?;
         Ok(connection)
@@ -461,9 +473,11 @@ impl Client {
         frame::encode(&mut buf, self.config.max_frame_bytes, meta, variable, write)
             .map_err(|_| CallError::Io(io::ErrorKind::InvalidData))?;
         stream.write_all(&buf).map_err(io_error)?;
+        self.traffic.sent(buf.len());
         loop {
             match self.reader.read(stream, |_, _| Ok(())) {
                 Ok(Some(Inbound::Frame(frame))) if frame.header.request_id == meta.request_id => {
+                    self.traffic.received(frame.header.wire_bytes());
                     if frame.header.status.is_error() {
                         let failure = RemoteException::read(&mut Input::new(&frame.message))
                             .ok()

@@ -33,14 +33,18 @@ pub(super) fn health_routes(
     assembled: crate::assemble::Assembled,
     health: Arc<crate::health_route::StoreHealth>,
     (store, assembly): (&Arc<dyn BlobStore>, &crate::assemble::Config),
-    config: &NodeConfig,
+    (config, client): (&NodeConfig, &oss_transport::client::Client),
 ) -> Result<crate::assemble::Assembled, crate::assemble::AssembleError> {
     let node = (
         config.node_id.as_str(),
         config.cluster.as_str(),
         config.http,
     );
-    let assembled = assembled.with_health(Arc::clone(&health) as _, node)?;
+    let assembled = assembled.with_health(
+        Arc::clone(&health) as _,
+        node,
+        node_io(config, client.traffic()),
+    )?;
     #[cfg(feature = "coordinator")]
     return assembled.with_cluster_state((store, assembly), health, &config.cluster);
     #[cfg(not(feature = "coordinator"))]
@@ -462,3 +466,28 @@ pub(super) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness 
 }
 
 pub(super) use super::limits::{INCARNATION_WINDOW, REPLAY_BUFFER, REPLAY_CAPACITY};
+
+/// What `_nodes/stats` measures: the directory a file store keeps its blobs in
+/// and what `traffic` counts.
+fn node_io(
+    config: &NodeConfig,
+    traffic: &Arc<oss_transport::traffic::Traffic>,
+) -> crate::nodes_route::io::NodeIo {
+    use crate::nodes_route::io::{NodeIo, TransportCounts};
+    let io = match &config.store {
+        StoreChoice::Fs { root } => NodeIo::default().with_fs_path(root),
+        StoreChoice::S3 { .. } => NodeIo::default(),
+    };
+    let traffic = Arc::clone(traffic);
+    io.with_transport(Arc::new(move || {
+        let c = traffic.counts();
+        TransportCounts {
+            server_open: c.server_open as u64,
+            outbound: c.outbound as u64,
+            rx_count: c.rx_count,
+            rx_bytes: c.rx_bytes,
+            tx_count: c.tx_count,
+            tx_bytes: c.tx_bytes,
+        }
+    }))
+}
