@@ -33,6 +33,11 @@ impl Kind {
         Kind::Other,
     ];
 
+    /// The label a series carries.
+    pub(crate) fn label(self) -> &'static str {
+        self.name()
+    }
+
     fn name(self) -> &'static str {
         match self {
             Kind::Search => "search",
@@ -95,11 +100,29 @@ struct KindStats {
 #[derive(Default)]
 pub struct RequestStats {
     kinds: [KindStats; 5],
+    breakdown: super::request_breakdown::Breakdown,
 }
 
 impl RequestObserver for RequestStats {
+    fn begin(&self, method: Method, pattern: &'static str) -> Option<Box<dyn std::any::Any>> {
+        // A search and a get keep a tally of their time from here to their
+        // answer; one that already has a scope keeps it.
+        if !matches!(classify(method, pattern), Kind::Search | Kind::Get)
+            || oss_blob::cost::capture().is_some()
+        {
+            return None;
+        }
+        // ALLOC: one small counter set a search or get, freed with it.
+        let tally = oss_blob::cost::RequestCost::new();
+        Some(Box::new(oss_blob::cost::enter(Some(tally))))
+    }
+
     fn observed(&self, method: Method, pattern: &'static str, status: u16, elapsed: Duration) {
-        let stats = &self.kinds[classify(method, pattern).slot()];
+        let kind = classify(method, pattern);
+        if let Some(tally) = oss_blob::cost::capture() {
+            self.breakdown.record(kind, &tally);
+        }
+        let stats = &self.kinds[kind.slot()];
         let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
         let at = BOUNDS_MS
             .iter()
@@ -126,6 +149,11 @@ fn seconds(micros: u64) -> String {
 impl RequestStats {
     /// The families, in the Prometheus text format.
     pub(crate) fn render(&self, out: &mut Vec<u8>) -> std::io::Result<()> {
+        self.breakdown.render(out)?;
+        self.render_counts(out)
+    }
+
+    fn render_counts(&self, out: &mut Vec<u8>) -> std::io::Result<()> {
         let help = |out: &mut Vec<u8>, name: &str, kind: &str, text: &str| {
             writeln!(out, "# HELP {name} {text}")?;
             writeln!(out, "# TYPE {name} {kind}")
@@ -244,6 +272,26 @@ mod tests {
             .map(|b| b.load(Ordering::Relaxed))
             .collect();
         assert_eq!(counts, [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1]);
+    }
+
+    #[test]
+    fn a_search_gets_a_scope_that_ends_with_its_guard_and_others_get_none() {
+        let stats = RequestStats::default();
+        assert!(oss_blob::cost::capture().is_none());
+        assert!(stats.begin(Method::Get, "/_cluster/health").is_none());
+        let held = stats.begin(Method::Post, "/{index}/_search");
+        assert!(held.is_some());
+        assert!(oss_blob::cost::capture().is_some());
+        // A request that already has a scope keeps it.
+        assert!(stats.begin(Method::Post, "/{index}/_search").is_none());
+        stats.observed(
+            Method::Post,
+            "/{index}/_search",
+            200,
+            Duration::from_millis(1),
+        );
+        drop(held);
+        assert!(oss_blob::cost::capture().is_none());
     }
 
     #[test]

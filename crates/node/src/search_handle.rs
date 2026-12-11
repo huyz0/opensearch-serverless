@@ -165,14 +165,21 @@ impl<S: BlobStore + 'static> SearchService<S> {
         req.body()
             .reserve(hits_bytes_at_effort(&source, shard, effort))?;
         let analyzer = Analyzer::standard(None);
-        let mut hits = match search_at_effort(
-            shard,
-            &index,
-            &source,
-            &analyzer,
-            held.pinned.as_deref(),
-            effort,
-        ) {
+        let searched = {
+            // The one shard is the whole fan-out: what came before is the
+            // coordination, what follows the reduce.
+            let _fan_out = oss_blob::cost::fan_out();
+            let _shard = oss_blob::cost::timed(oss_blob::cost::Part::Shard);
+            search_at_effort(
+                shard,
+                &index,
+                &source,
+                &analyzer,
+                held.pinned.as_deref(),
+                effort,
+            )
+        };
+        let mut hits = match searched {
             Ok(hits) => hits,
             Err(e) => {
                 let shard_failure = ShardFailure {

@@ -15,6 +15,8 @@ use crate::usage_route::UsageService;
 
 #[path = "process_metrics.rs"]
 mod process_metrics;
+#[path = "request_breakdown.rs"]
+mod request_breakdown;
 #[path = "request_stats.rs"]
 pub(crate) mod request_stats;
 

@@ -54,6 +54,19 @@ pub trait RequestObserver: Send + Sync {
     /// The request's method, the pattern of the route that served it, the
     /// status it was answered with and the time the handler took.
     fn observed(&self, method: Method, pattern: &'static str, status: u16, elapsed: Duration);
+
+    /// Called on the worker just before the handler runs. What it returns is
+    /// held on that thread until `observed` has been called, so a scope it
+    /// enters is still in place there.
+    fn begin(&self, _method: Method, _pattern: &'static str) -> Option<Box<dyn std::any::Any>> {
+        None
+    }
+}
+
+/// A request's start and what the observer holds for it.
+pub(crate) struct Began {
+    at: Instant,
+    _held: Option<Box<dyn std::any::Any>>,
 }
 
 /// Sees a response body as the handler writes it; dropped when the response is.
@@ -96,15 +109,18 @@ impl crate::router::Router {
     }
 
     /// The clock reading a request starts at, when an observer is set.
-    pub(crate) fn observe_start(&self) -> Option<Instant> {
-        self.hook.observer.as_ref().map(|_| Instant::now())
+    pub(crate) fn observe_start(&self, req: &Request<'_>) -> Option<Began> {
+        self.hook.observer.as_ref().map(|o| Began {
+            _held: o.begin(req.method, req.route.pattern()),
+            at: Instant::now(),
+        })
     }
 
     /// Tells the observer how `req` ended: the error's status, or the one sent.
     pub(crate) fn observe_end(
         &self,
         req: &Request<'_>,
-        began: Option<Instant>,
+        began: Option<Began>,
         result: &Result<(), RestError>,
         resp: &Response<'_>,
     ) {
@@ -113,7 +129,7 @@ impl crate::router::Router {
                 .as_ref()
                 .err()
                 .map_or_else(|| resp.status(), RestError::status);
-            observer.observed(req.method, req.route.pattern(), status, began.elapsed());
+            observer.observed(req.method, req.route.pattern(), status, began.at.elapsed());
         }
     }
 
