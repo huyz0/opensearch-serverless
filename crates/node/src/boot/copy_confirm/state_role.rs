@@ -21,12 +21,12 @@ use crate::boot::config::NodeConfig;
 use crate::boot::config::local_copy::state_role::StateConfig;
 use crate::boot::renew::Renewal;
 use crate::state_role::{
-    CallHandler, ChildSettings, ChildStarter, GroupSet, Members, PeerProcess, ReplicaHandler,
-    ReplicaOutbound, Service, ServiceSlot, TransportLink,
+    CallHandler, ChildSettings, ChildStarter, GroupSet, Members, ReplicaHandler, ReplicaOutbound,
+    Service, ServiceSlot,
 };
 
 /// The group the one replica set runs (ranges come later).
-const GROUP: u64 = 1;
+const GROUP: u64 = crate::state_role::BOOT_GROUP;
 
 /// How long a replica message or a client call may take on the wire.
 const WIRE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -39,7 +39,7 @@ pub(super) fn register(
     registry: &mut crate::handlers::Registry,
     config: &NodeConfig,
 ) -> Result<Option<Arc<GroupSet>>, BootError> {
-    let Some(state) = config.state_role.as_ref() else {
+    let Some(state) = config.state_role.role.as_ref() else {
         return Ok(None);
     };
     let slot = Arc::new(ServiceSlot::default());
@@ -69,7 +69,7 @@ fn call_wait() -> Duration {
 
 /// `transport` with a lane for each action, when the role is on.
 pub(super) fn with_lane(config: &NodeConfig, mut transport: ServerConfig) -> ServerConfig {
-    let Some(state) = config.state_role.as_ref() else {
+    let Some(state) = config.state_role.role.as_ref() else {
         return transport;
     };
     debug_assert_eq!(ACTIONS.len(), 2);
@@ -115,6 +115,7 @@ pub(super) fn wire(
 ) -> Result<Renewal, BootError> {
     let state = config
         .state_role
+        .role
         .as_ref()
         .ok_or_else(|| BootError::Cluster("the state role is off".to_owned()))?;
     let slot = &groups
@@ -140,27 +141,7 @@ pub(super) fn wire(
         .filter(|(id, _)| *id != state.me)
         .cloned()
         .collect();
-    let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
-    let link = Arc::new(TransportLink::new(
-        Arc::clone(client),
-        Arc::clone(auth),
-        Box::new(move |node: &str| {
-            let now = clock.now_millis();
-            members
-                .current()
-                .iter()
-                .find(|l| l.node_id == node && !l.revoked && l.expires_at_millis > now)
-                .and_then(|l| {
-                    Some(PeerProcess {
-                        node_id: l.node_id.clone(),
-                        ephemeral_id: l.ephemeral_id.clone(),
-                        address: l.address.parse().ok()?,
-                        // ALLOC: the zone's name, one lookup.
-                        zone: l.zone().map(std::sync::Arc::from),
-                    })
-                })
-        }),
-    ));
+    let link = crate::state_role::transport_link((membership, clock), (client, auth));
     let out = ReplicaOutbound::start(
         GROUP,
         peers,

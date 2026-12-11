@@ -51,15 +51,12 @@ use oss_transport::server::Server as TransportServer;
 use oss_writer::log::{LeaseKeeper, NodeLogCommitter, NodeLogStore};
 
 use crate::assemble::{self, Config, Running, Writer};
-use crate::cluster_owner::ClusterRoutes;
-use crate::descriptor_routes::DescriptorRoutes;
-use crate::forward::BulkForwarder;
-use crate::read_forward::GetForwarder;
-use crate::usage_route;
 use crate::writer::{
     DeadLogParts, DeadMailbox, DeadSnapshot, DescriptorIncarnation, HeadAdmission, HeadOpener,
     OrphanTimer, ShardNames, ShardOpener, Takeover,
 };
+use crate::{cluster_owner::ClusterRoutes, descriptor_routes::DescriptorRoutes, usage_route};
+use crate::{forward::BulkForwarder, read_forward::GetForwarder, state_role::group_backend};
 use crate::{handlers::Registry, health_route::StoreHealth, index_cache::IndexCache};
 
 pub(crate) use config::WRITE_BUFFER_PERCENT;
@@ -140,8 +137,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .max()
         .map_or(1, |m| m.saturating_add(1));
 
-    // The transport listens before the lease names its address; what it
-    // answers is filled in once the roles exist.
+    // The transport listens before the lease names its address; its answers wait for the roles.
     let secrets = TransportSecretStore::new(Arc::clone(&store), &config.base, Arc::clone(&clock))
         .map_err(cluster)?;
     let auth = Arc::new(Authenticator::new(
@@ -163,7 +159,11 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late_get = transport::Late::default();
     let late_slots = (late.slot(), late_get.slot());
     let (client, tap) = crate::cost_tap::client(config.zone.as_deref(), budget.clone());
-    let (cost, plugin_state) = crate::cost_stats::start(tap, &store);
+    let group = group_backend(
+        &config.state_role.group,
+        (&membership, &clock, &client, &auth),
+    );
+    let (cost, plugin_state) = crate::cost_stats::start(tap, &store, group);
     let mut registry = Registry::new(Arc::clone(&auth));
     let push_slots = push_wiring::register(&mut registry)?;
     registry.add(BULK_ACTION, late).map_err(cluster)?;

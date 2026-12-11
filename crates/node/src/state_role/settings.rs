@@ -100,6 +100,16 @@ pub const VOTERS: StrSetting = StrSetting::new(
      node must be one of them.",
 );
 
+/// `serverless.state.backend`: where the plugins' registers live.
+pub const BACKEND: StrSetting = StrSetting::new(
+    "serverless.state.backend",
+    "blob",
+    Scope::Node,
+    "Where the schedule, monitor, alert, anomaly-detection marker and ip2geo registers are kept: `blob` for the object \
+     store, `group` for the state group named by `serverless.state.voters` (which any node may \
+     list, voter or not). Set it the same on every node, and only on a cluster that is down: nothing moves existing registers and nothing yet refuses a mix.",
+);
+
 /// `serverless.state.join`: the members a new replica joins.
 pub const JOIN: StrSetting = StrSetting::new(
     "serverless.state.join",
@@ -122,6 +132,7 @@ pub const ID: LongSetting = LongSetting::new(
 
 /// Every state setting, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
+    BACKEND.setting(),
     ENABLED.setting(),
     TICK_MILLIS.setting(),
     ELECTION_TICKS.setting(),

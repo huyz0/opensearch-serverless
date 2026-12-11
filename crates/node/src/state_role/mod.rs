@@ -5,6 +5,7 @@
 //! [ADR 0904]: ../../../../docs/adr/0904-the-state-role-speaks-over-the-transport.md
 //! [`StateStore`]: oss_blob::state::StateStore
 
+mod backend;
 mod children;
 mod client;
 mod groups;
@@ -14,6 +15,7 @@ mod node_groups;
 mod service;
 pub mod settings;
 
+pub use backend::{BOOT_GROUP, group_backend, group_store, transport_link};
 pub use children::{ChildSettings, ChildStarter, SplitSink};
 pub use client::{ClientSettings, Group, GroupClient};
 pub use groups::{GroupEntry, GroupSet};

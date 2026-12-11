@@ -49,6 +49,14 @@ impl CostParts {
         ))
     }
 
+    /// `store` (the plugins' registers on another backend) with its calls
+    /// counted.
+    #[must_use]
+    pub fn metered(&self, store: Arc<dyn StateStore>) -> Arc<dyn StateStore> {
+        // ALLOC: one wrapper a node, at its start.
+        Arc::new(MeteredState::new(store, Arc::clone(&self.state)))
+    }
+
     /// The counts the quorum log replica's disk is counted into.
     #[must_use]
     pub fn replica_disk(&self) -> Arc<oss_quorum_log::DiskCounts> {
@@ -74,10 +82,12 @@ impl CostParts {
 pub(crate) fn start(
     tap: Arc<CostTap>,
     store: &Arc<dyn BlobStore>,
+    group: Option<Arc<dyn StateStore>>,
 ) -> (Arc<CostParts>, oss_meta::PluginStateGuard) {
     // ALLOC: one set of counters a node, at its start.
     let cost = Arc::new(CostParts::new(tap));
-    let guard = oss_meta::install_plugin_state(store, cost.state_over(store));
+    let plugin = group.map_or_else(|| cost.state_over(store), |g| cost.metered(g));
+    let guard = oss_meta::install_plugin_state(store, plugin);
     (cost, guard)
 }
 

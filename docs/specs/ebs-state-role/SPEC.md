@@ -47,6 +47,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-30: `crates/state/src/ranges.rs` (`RangeStore`) routes keys over the root map (`ranges/<start>`) to data groups, walks a listing across ranges in order, and drives a split: the root create is the commit point, a driver resumed after a stop finishes it, a child that never serves is aborted (tombstone, then `CancelSplit`), and a parent that shrinks before the child serves loses the upper half (planted fault, caught). Under message loss, duplication and a crashed replica no acknowledged key is lost.
 - AC-31: A host announces a split it applied (`Out::Split{child,replicas,kv}`, once per pending split, again after a restart) and `Host::seed` makes a fresh directory that starts the child from the cut (snapshot at index 1 term 1, then identity; no identity means an unfinished seed).
 - AC-32: A node runs many groups: its two actions route a frame by its group (`GroupSet`), a split makes each replica start the child from its own cut in a directory beside the state directory (`ChildStarter`, reopened at boot), a range operation is taken only from a member of the group, and `NodeGroups` gives `RangeStore` the groups over the transport; three nodes split a range over the real signed transport and keep serving both halves.
+- AC-33: `serverless.state.backend` (node setting, `blob` by default, `group`) sends the schedule, monitor, alert, anomaly-detection marker and ip2geo registers (not the plugin host's `state.*` operations or change announcements) to the boot state group named by `serverless.state.voters`, which a data node that is not a voter may list; the plugin state is installed before any registry is built, its calls counted. The shard heads and commit registers stay on the object store. Limits: the setting must be the same on every node and changed only with the cluster down (no migration, no mixed-backend refusal yet); the group's memory caps total register bytes; the boot group must not split while it holds plugin registers.
 
 ## Test plan
 
@@ -67,6 +68,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-30: `crates/state/tests/ranges.rs`, `crates/state/src/ranges.rs`.
 - AC-31: `crates/state/tests/host_split.rs`, `crates/state/src/host/mod.rs`.
 - AC-32: `crates/node/src/state_role/tests/split.rs`, `groups.rs`, `children.rs`, `node_groups.rs`, `handlers.rs`.
+- AC-33: `crates/node/src/state_role/tests/plugins.rs`, `backend.rs`, `crates/node/src/boot/config/local_copy/state_role.rs`, `crates/node/src/cost_stats.rs`.
 - AC-26: `crates/node/tests/ebs_state_role_boot.rs`, `crates/node/src/boot/config/state_role.rs`, `crates/node/src/boot/copy_confirm/state_role.rs`.
 - AC-15: `crates/state/tests/sim.rs` (rough runs use 2 KiB segments and 0.3 percent failing syncs; `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`).
 - AC-9, AC-11: `one_seed_makes_one_run`, `the_crate_makes_no_object_store_request`.

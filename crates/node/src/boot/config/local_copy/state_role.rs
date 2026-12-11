@@ -34,12 +34,56 @@ impl PartialEq for StateConfig {
 }
 impl Eq for StateConfig {}
 
+/// What a node's state settings give: a replica to run, and whether the
+/// plugins' registers live in the group.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StateSection {
+    /// The replica this node runs, when the role is on.
+    pub role: Option<StateConfig>,
+    /// The group's members, when `serverless.state.backend` is `group`: a
+    /// node that is not a voter reaches the group through them.
+    pub group: Option<Vec<(NodeId, String)>>,
+}
+
+/// The state settings: the replica, and the register backend.
+///
+/// # Errors
+/// A value is refused, `group` names no members, or see [`read_role`].
+pub(in crate::boot) fn read(
+    or: &dyn Fn(&str, &str) -> String,
+    node_id: &str,
+) -> Result<StateSection, String> {
+    let role = read_role(or, node_id)?;
+    let group = match or(settings::BACKEND.setting().key, "blob").as_str() {
+        "blob" => None,
+        "group" => {
+            let text = or(settings::VOTERS.setting().key, "");
+            let seeds = or(settings::JOIN.setting().key, "");
+            let listed = if text.is_empty() { seeds } else { text };
+            Some(settings::parse_seeds(&listed).map_err(|e| {
+                format!(
+                    "{}=group needs {}: {e}",
+                    settings::BACKEND.setting().key,
+                    settings::VOTERS.setting().key
+                )
+            })?)
+        }
+        other => {
+            return Err(format!(
+                "{}: [{other}] is not blob or group",
+                settings::BACKEND.setting().key
+            ));
+        }
+    };
+    Ok(StateSection { role, group })
+}
+
 /// The configuration, or `None` when the role is off.
 ///
 /// # Errors
 /// A value is refused, or the role is on and this node is not a voter, has
 /// no voter list, or has no directory to keep a log in.
-pub(in crate::boot) fn read(
+fn read_role(
     or: &dyn Fn(&str, &str) -> String,
     node_id: &str,
 ) -> Result<Option<StateConfig>, String> {
@@ -120,7 +164,7 @@ mod tests {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         let or = |key: &str, default: &str| vars.get(key).cloned().unwrap_or(default.to_owned());
-        read(&or, node)
+        read_role(&or, node)
     }
 
     const ON: [(&str, &str); 3] = [
@@ -166,6 +210,37 @@ mod tests {
         assert_eq!(
             read_with(&with_copies, "a").unwrap().unwrap().dir,
             PathBuf::from("/c/state")
+        );
+    }
+
+    fn section(vars: &[(&str, &str)]) -> Result<StateSection, String> {
+        let vars: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        read(
+            &|key: &str, default: &str| vars.get(key).cloned().unwrap_or(default.to_owned()),
+            "data-1",
+        )
+    }
+
+    #[test]
+    fn the_group_backend_needs_members_and_a_data_node_need_not_be_a_voter() {
+        assert_eq!(section(&[]).unwrap(), StateSection::default());
+        let on = [
+            ("serverless.state.backend", "group"),
+            ("serverless.state.voters", "1=a,2=b,3=c"),
+        ];
+        let s = section(&on).unwrap();
+        assert!(s.role.is_none());
+        assert_eq!(s.group.map(|g| g.len()), Some(3));
+        assert!(section(&[("serverless.state.backend", "group")]).is_err());
+        assert!(section(&[("serverless.state.backend", "etcd")]).is_err());
+        assert!(
+            section(&[("serverless.state.backend", "blob")])
+                .unwrap()
+                .group
+                .is_none()
         );
     }
 }
