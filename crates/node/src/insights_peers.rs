@@ -3,10 +3,15 @@
 //! can ask, and the fan-out with its timeouts. The transport side is
 //! `insights_forward`.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_transport::actions::insights::{InsightsRequest, InsightsResponse};
 use serde_json::Value;
+
+use super::insights::Metric;
+use super::insights_merge::merge;
 
 /// The most peers asked at once.
 const FANOUT: usize = 32;
@@ -39,20 +44,28 @@ pub trait InsightPeers: Send + Sync {
 /// What the peers answered.
 #[derive(Debug, Default)]
 pub struct Gathered {
-    /// The records of each peer that answered.
-    pub answers: Vec<Vec<Value>>,
+    /// The best records of the peers that answered, worst first, at most the
+    /// size asked.
+    pub merged: Vec<Value>,
+    /// How many peers answered.
+    pub answered: usize,
     /// The peers asked, those that did not answer included.
     pub asked: usize,
     /// Each peer that did not answer, with why.
     pub failures: Vec<(String, String)>,
 }
 
-/// Asks every peer but `me`, at most 32 at once, each for
-/// `per_node` and all for `overall`; a peer not asked by then is a failure.
+/// Asks every peer but `me`, 32 at a time (a slow peer holds one place, not a
+/// group), each for at most `per_node` and the time left of `overall`; a peer
+/// not started by the deadline is a failure. Each answer is folded into the
+/// best `request.size` records and dropped, so what is held is bounded by the
+/// size, not by the peers. The order starts at a different peer each time, so
+/// the peers at the end are not always the ones a deadline cuts.
 pub fn gather(
     peers: &dyn InsightPeers,
     me: &str,
     request: &InsightsRequest,
+    metric: Metric,
     per_node: Duration,
     overall: Duration,
 ) -> Gathered {
@@ -60,44 +73,53 @@ pub fn gather(
     ids.retain(|id| id != me);
     ids.sort();
     ids.dedup();
-    let mut out = Gathered {
+    if !ids.is_empty() {
+        let turn = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| usize::try_from(d.subsec_nanos()).unwrap_or(0));
+        let by = turn.checked_rem(ids.len()).unwrap_or(0);
+        ids.rotate_left(by);
+    }
+    let size = usize::try_from(request.size).unwrap_or(1_000);
+    let started = Instant::now();
+    let next = AtomicUsize::new(0);
+    let state = Mutex::new(Gathered {
         asked: ids.len(),
         ..Gathered::default()
+    });
+    let fail = |id: &str, why: String| {
+        let mut st = state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.failures.push((id.to_owned(), why)); // ALLOC: one entry a failed peer.
     };
-    let started = Instant::now();
-    for chunk in ids.chunks(FANOUT) {
-        if started.elapsed() >= overall {
-            // ALLOC: one entry a peer, at most the peers held.
-            out.failures
-                .extend(chunk.iter().map(|id| (id.clone(), "timed out".to_owned())));
-            continue;
+    std::thread::scope(|scope| {
+        for _ in 0..FANOUT.min(ids.len()) {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(id) = ids.get(at) else { return };
+                    let left = overall.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        fail(id, "timed out".to_owned());
+                        continue;
+                    }
+                    match peers.ask(id, request, per_node.min(left)) {
+                        Ok(a) if a.status == 200 => match records_of(&a.body) {
+                            Some(records) => {
+                                let mut st = state.lock().unwrap_or_else(PoisonError::into_inner);
+                                let held = std::mem::take(&mut st.merged);
+                                st.merged = merge(vec![held, records], metric, size);
+                                st.answered = st.answered.saturating_add(1);
+                            }
+                            None => fail(id, "unreadable answer".to_owned()),
+                        },
+                        Ok(a) => fail(id, format!("status {}", a.status)),
+                        Err(e) => fail(id, e),
+                    }
+                }
+            });
         }
-        let answers: Vec<_> = std::thread::scope(|scope| {
-            let asked: Vec<_> = chunk
-                .iter()
-                .map(|id| scope.spawn(move || peers.ask(id, request, per_node)))
-                .collect();
-            asked.into_iter().map(|h| h.join()).collect()
-        });
-        for (id, answer) in chunk.iter().zip(answers) {
-            match answer {
-                Ok(Ok(a)) if a.status == 200 => match records_of(&a.body) {
-                    Some(records) => out.answers.push(records),
-                    None => out
-                        .failures
-                        .push((id.clone(), "unreadable answer".to_owned())),
-                },
-                Ok(Ok(a)) => out
-                    .failures
-                    .push((id.clone(), format!("status {}", a.status))),
-                Ok(Err(e)) => out.failures.push((id.clone(), e)),
-                Err(_) => out
-                    .failures
-                    .push((id.clone(), "the call panicked".to_owned())),
-            }
-        }
-    }
-    out
+    });
+    state.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The `top_queries` of an answer's body.

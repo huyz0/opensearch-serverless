@@ -86,3 +86,14 @@ fn an_answer_is_a_status_and_a_body_and_refuses_every_cut_and_a_bad_status() {
             .is_err()
     );
 }
+
+#[test]
+fn an_answer_body_past_the_cap_is_refused_on_read_too() {
+    let mut bytes = Vec::new();
+    {
+        let mut out = Output::new(&mut bytes, 16 << 20);
+        out.vint(200).unwrap();
+        out.string(&"x".repeat((4 << 20) + 1)).unwrap();
+    }
+    assert!(InsightsResponse::read(&mut Input::new(&bytes)).is_err());
+}

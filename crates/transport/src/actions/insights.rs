@@ -104,9 +104,10 @@ impl InsightsResponse {
         if !(100..600).contains(&status) {
             return Err(WireError::malformed(WHAT, "a status past HTTP's"));
         }
-        Ok(Self {
-            status,
-            body: input.string(WHAT)?,
-        })
+        let body = input.string(WHAT)?;
+        if body.len() > MAX_BODY {
+            return Err(WireError::malformed(WHAT, "a body past the cap"));
+        }
+        Ok(Self { status, body })
     }
 }

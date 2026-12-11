@@ -101,6 +101,19 @@ fn one_node_answers_for_every_node_and_filters_apply_on_each() {
     );
     assert_eq!(nodes_of(&only_b).len(), 1, "{only_b}");
 
+    // The filter is applied on each node before its cut: with one record asked
+    // for, the other node's records are still found.
+    let one_of_b = top(&c, a, "?opaque_id=job-b&size=1");
+    assert_eq!(
+        one_of_b["top_queries"].as_array().unwrap().len(),
+        1,
+        "{one_of_b}"
+    );
+    assert_eq!(
+        one_of_b["top_queries"][0]["labels"]["X-Opaque-Id"], "job-b",
+        "{one_of_b}"
+    );
+
     let grouped = top(&c, a, "?group_by=opaque_id&size=10");
     let keys: Vec<&str> = grouped["groups"]
         .as_array()
@@ -116,4 +129,36 @@ fn one_node_answers_for_every_node_and_filters_apply_on_each() {
 
     let bad = c.call(a, "GET", "/_insights/top_queries?group_by=shape", None);
     assert_eq!(bad.status, 400, "{}", bad.text());
+}
+
+// docs/specs/query-insights-cluster AC-5: the setting off answers this node alone.
+#[test]
+fn the_cluster_setting_off_answers_this_node_alone() {
+    let mut c = Cluster::new(30_000, 100, false).expect("a store");
+    c.set("OSS_ROLES", "ingest");
+    let _ = c.add("w");
+    assert_eq!(
+        c.call(
+            0,
+            "PUT",
+            "/main",
+            Some(r#"{"mappings":{"properties":{"body":{"type":"text"}}}}"#)
+        )
+        .status,
+        200
+    );
+    let bulk = "{\"index\":{\"_id\":\"1\"}}\n{\"body\":\"one\"}\n";
+    assert_eq!(c.call(0, "POST", "/main/_bulk", Some(bulk)).status, 200);
+    c.put_setting("serverless.insights.cluster.enabled", "false");
+    c.set("OSS_ROLES", "search");
+    let a = c.add("s1");
+    let b = c.add("s2");
+    wait_for("every node sees three", 30, || {
+        [0, a, b].iter().all(|s| c.nodes_seen(*s) == 3)
+    });
+    search_as(&c, a, "job-a");
+    search_as(&c, b, "job-b");
+    let v = top(&c, a, "?size=10");
+    assert!(v.get("_nodes").is_none(), "{v}");
+    assert_eq!(nodes_of(&v).len(), 1, "{v}");
 }

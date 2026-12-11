@@ -2,6 +2,7 @@
 //! and every other node's, merged (`docs/specs/query-insights-cluster`).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use oss_blob::BlobStore;
@@ -49,10 +50,19 @@ impl<S: BlobStore + 'static> SearchService<S> {
         };
         let per_node = millis(self.node_int(&set::PEER_TIMEOUT_MILLIS));
         let overall = millis(self.node_int(&set::TIMEOUT_MILLIS));
-        let got = gather(peers.as_ref(), &self.node_id, ask, per_node, overall);
-        let successful = got.answers.len().saturating_add(1);
-        let mut answers = got.answers;
-        answers.push(own);
+        // At most two cluster-wide answers at once on a node: each is a call
+        // to every other node.
+        let _slot = ClusterSlot::take(&self.insight_gathers)?;
+        let got = gather(
+            peers.as_ref(),
+            &self.node_id,
+            ask,
+            metric,
+            per_node,
+            overall,
+        );
+        let successful = got.answered.saturating_add(1);
+        let answers = vec![got.merged, own];
         let failures: Vec<Value> = got
             .failures
             .iter()
@@ -71,6 +81,35 @@ impl<S: BlobStore + 'static> SearchService<S> {
             size,
             by,
         ))
+    }
+}
+
+/// The most cluster-wide answers a node makes at once.
+const MAX_GATHERS: usize = 2;
+
+/// A place among the cluster-wide answers a node is making, given back when
+/// dropped.
+struct ClusterSlot<'a>(&'a AtomicUsize);
+
+impl<'a> ClusterSlot<'a> {
+    fn take(held: &'a AtomicUsize) -> Result<Self, RestError> {
+        if held.fetch_add(1, Ordering::AcqRel) >= MAX_GATHERS {
+            held.fetch_sub(1, Ordering::AcqRel);
+            return Err(RestError::exception(
+                429,
+                oss_rest::Exception::new(
+                    "es_rejected_execution_exception",
+                    "a cluster-wide top queries answer is being made already; retry or add local=true",
+                ),
+            ));
+        }
+        Ok(Self(held))
+    }
+}
+
+impl Drop for ClusterSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -118,4 +157,26 @@ fn render(
         None => out.insert("top_queries".to_owned(), Value::Array(found)),
     };
     serde_json::to_vec(&Value::Object(out)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // docs/specs/query-insights-cluster AC-8
+    #[test]
+    fn a_third_cluster_wide_answer_is_refused_and_a_finished_one_gives_its_place_back() {
+        let held = AtomicUsize::new(0);
+        let first = ClusterSlot::take(&held).expect("one");
+        let second = ClusterSlot::take(&held).expect("two");
+        assert_eq!(
+            ClusterSlot::take(&held).err().map(|e| e.status()),
+            Some(429)
+        );
+        assert_eq!(held.load(Ordering::Relaxed), 2, "a refusal holds no place");
+        drop(first);
+        let third = ClusterSlot::take(&held).expect("a place is free");
+        drop((second, third));
+        assert_eq!(held.load(Ordering::Relaxed), 0);
+    }
 }
