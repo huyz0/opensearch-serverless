@@ -910,10 +910,11 @@ src/ebs_repair/tests.rs	new		scripted tests of the repair coordinator over an in
 src/ebs_repair/tests/retries.rs	new		the repair's tests of retries, room in the register and departures
 src/ebs_drain/step.rs	new		the look, keep, look step a drain and a repair walk share
 src/ebs_repair/walk.rs	new		the repair walk: a lost holder's recorded shards copied up before its record is cleared (docs/specs/ebs-repair-walk)
-src/ebs_repair/walking.rs	new		how the repair tick runs walks: one walk thread, kept chunks and index graces carried between walks
+src/ebs_repair/walking.rs	new		how the repair tick runs walks: one walk thread, kept chunks and index graces and modes carried between walks
 src/ebs_repair/gate_copy.rs	new		the walk's shard copy over the repair's own gates and the shared drain step
 src/ebs_repair/tests/walk.rs	new		the repair walk's tests over an in-memory record, copies and settings
 src/ebs_repair/tests/walk/again.rs	new		the repair walk's tests of retries, the give-up time and a new winner
+src/ebs_repair/tests/walk/ebs.rs	new		the repair walk's tests of lines of indices on node disks: walked with the repair off, never given up, unnamed lines kept
 src/ebs_drain/tests/start.rs	new		the drain tests of starting on its own thread and the status JSON
 src/ebs_drain/tests/walks.rs	new		the drain's tests of the barrier, waiting shards, backoff, stop and the final reconcile
 src/ebs_drain/tests/wiring.rs	new		the drain's real seams over the S3 emulator: index looks and the holdings record

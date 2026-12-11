@@ -305,7 +305,7 @@ fn a_walk_reads_one_descriptor_an_index_until_it_forgets() {
     register(&s3, "u1", 1, &manifest(&["_1.si"]));
     let gets = || s3.meter().count(S3Op::Get);
     let before = gets();
-    assert_eq!(walk.node_left_delayed("logs"), Ok(Some(300_000)));
+    assert_eq!(walk.index_facts("logs"), Ok((Some(300_000), false)));
     assert_eq!(gets() - before, 1, "the descriptor");
     for shard in [0, 1, 0, 1] {
         assert!(matches!(
@@ -325,7 +325,7 @@ fn a_walk_reads_one_descriptor_an_index_until_it_forgets() {
         assert!(matches!(drain.look("logs", "u1", 0), Look::Commit { .. }));
     }
     assert_eq!(gets() - before, 4);
-    assert_eq!(drain.node_left_delayed("absent"), Ok(None));
+    assert_eq!(drain.index_facts("absent"), Ok((None, false)));
 }
 
 // docs/specs/ebs-repair-walk AC-7, AC-8

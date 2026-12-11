@@ -88,7 +88,12 @@ impl super::Repair {
     ) {
         let grace = (self.seams.grace)().max(0);
         Self::reap(state);
-        let walk = self.walk.as_ref().filter(|w| (w.settings)().on);
+        // With indices on node disks possible, a record is walked whatever
+        // the repair setting: their lines have no other copy.
+        let walk = self.walk.as_ref().filter(|w| {
+            let settings = (w.settings)();
+            settings.on || settings.ebs
+        });
         let (mut coordinated, mut waiting) = (0usize, 0usize);
         // ALLOC: the entries, at most MAX_PENDING.
         let entries = state.pending.clone();

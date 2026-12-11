@@ -158,16 +158,19 @@ impl DrainCommits {
     }
 
     /// Index `index`'s own `index.unassigned.node_left.delayed_timeout`,
-    /// milliseconds: `None` when unset, or when the index is gone. One
-    /// descriptor read, none when cached.
+    /// milliseconds (`None` when unset), and whether it is on node disks:
+    /// `(None, false)` when the index is gone. One descriptor read, none
+    /// when cached.
     ///
     /// # Errors
     ///
     /// The read failed.
-    pub fn node_left_delayed(&self, index: &str) -> Result<Option<u64>, String> {
+    pub fn index_facts(&self, index: &str) -> Result<(Option<u64>, bool), String> {
         // ALLOC: one buffer a read, LOOK_BUFFER; once an index a repair walks.
         let mut buf = vec![0u8; LOOK_BUFFER];
-        Ok(self.descriptor(index, &mut buf)?.and_then(|d| d.node_left))
+        Ok(self
+            .descriptor(index, &mut buf)?
+            .map_or((None, false), |d| (d.node_left, d.on_disks)))
     }
 
     /// Of `held` (shards with their index names), the ones whose index is

@@ -18,7 +18,7 @@ use oss_types::settings::Live;
 use crate::boot::BootError;
 use crate::boot::config::NodeConfig;
 use crate::boot::renew::Renewal;
-use crate::copies_setting::{REPAIR, REPAIR_GIVE_UP_MILLIS};
+use crate::copies_setting::{REPAIR, REPAIR_GIVE_UP_MILLIS, STORAGE_EBS_ENABLED};
 use crate::copy_gate::Mode;
 use crate::ebs_repair::{
     GateCopy, MembershipFleet, Repair, Seams, StoreRecords, Walk, WalkSettings,
@@ -90,6 +90,9 @@ pub(in crate::boot) fn start(
                 // The walk counts the object store as a copy: only where it
                 // keeps every commit.
                 on: regional && REPAIR.get(&*now).unwrap_or_else(|_| REPAIR.default()) == "hybrid",
+                ebs: STORAGE_EBS_ENABLED
+                    .get(&*now)
+                    .unwrap_or_else(|_| STORAGE_EBS_ENABLED.default()),
                 give_up_millis: REPAIR_GIVE_UP_MILLIS
                     .get(&*now)
                     .unwrap_or_else(|_| REPAIR_GIVE_UP_MILLIS.default()),

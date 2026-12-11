@@ -1,6 +1,7 @@
 //! How the tick runs walks (docs/specs/ebs-repair-walk): one walk thread
 //! at a time; each entry remembers the chunks its last clear kept and its
-//! indices' graces, so a retry reads only those chunks and no grace twice.
+//! indices' graces and modes, so a retry reads only those chunks and no
+//! index twice.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -19,8 +20,9 @@ pub(super) type Job = ((String, String), JoinHandle<Report>);
 pub(super) struct Memo {
     /// The chunks the last clear kept; `None`: read every chunk.
     pub(super) kept: Option<Vec<usize>>,
-    /// Index graces known, milliseconds.
-    pub(super) graces: HashMap<String, u64>,
+    /// Index graces known, milliseconds, and whether each index is on
+    /// node disks.
+    pub(super) graces: HashMap<String, (u64, bool)>,
     /// Shards repaired by earlier walks.
     pub(super) repaired: HashSet<String>,
 }
@@ -146,7 +148,10 @@ fn add(total: &mut WalkStats, one: &WalkStats) {
     total.gone = total.gone.saturating_add(one.gone);
     total.gave_up = total.gave_up.saturating_add(one.gave_up);
     total.unnamed = total.unnamed.saturating_add(one.unnamed);
+    total.hybrid_cleared = total.hybrid_cleared.saturating_add(one.hybrid_cleared);
     total.graces_read = total.graces_read.saturating_add(one.graces_read);
     total.in_grace = one.in_grace;
+    total.ebs_waiting = one.ebs_waiting;
+    total.ebs_indices.clone_from(&one.ebs_indices);
     total.waiting.clone_from(&one.waiting);
 }
