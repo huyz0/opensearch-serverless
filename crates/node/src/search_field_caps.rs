@@ -117,7 +117,7 @@ fn caps_of(mapping: &Mapping, patterns: &[&str]) -> BTreeMap<String, Cap> {
         out.insert(
             name.clone(),
             Cap {
-                ty: ty.name(),
+                ty: leaf.type_name(),
                 searchable: ty == FieldType::Wildcard || flag(leaf, "index"),
                 aggregatable,
             },

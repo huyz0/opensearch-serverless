@@ -239,7 +239,7 @@ impl Template {
             )));
         }
         let field_type: FieldType = resolve_type(type_name, name, "No handler for type")?;
-        let leaf = Leaf::parse(name, field_type, &members, false)?;
+        let leaf = Leaf::parse(name, field_type, &members, false)?.named(type_name);
         if super::knn::is_native_ann(&leaf) {
             return Err(super::knn::native_ann_template_error());
         }

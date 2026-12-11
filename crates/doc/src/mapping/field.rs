@@ -17,11 +17,16 @@ use super::types::{
     DEFAULT_DATE_FORMAT, DEPRECATED_PARAMS, OTHER_TYPES, POSITION_INCREMENT_GAP_USE_ANALYZER,
 };
 
+/// The mapping name of the text type that keeps only document ids in Lucene.
+pub const MATCH_ONLY_TEXT: &str = "match_only_text";
+
 /// A leaf field: its type, every parameter's value and its multi-fields.
 #[derive(Clone, Debug)]
 pub struct Leaf {
     pub(super) ty: FieldType,
     pub(super) stored_engine_omitted: bool,
+    /// Mapped as `match_only_text`: indexed and searched as `text`.
+    pub(super) match_only: bool,
     pub(super) values: Vec<Value>,
     /// Multi-fields by simple name, sorted.
     pub(super) fields: Vec<(String, Leaf)>,
@@ -45,6 +50,7 @@ impl Leaf {
         Self {
             ty,
             stored_engine_omitted: false,
+            match_only: false,
             values,
             // ALLOC: none until a multi-field is added.
             fields: Vec::new(),
@@ -56,6 +62,23 @@ impl Leaf {
     /// The fields a value is copied into, as full names.
     pub fn copy_to(&self) -> &[String] {
         &self.copy_to
+    }
+
+    /// Marks the leaf as the mapping type `type_name` names (`match_only_text`
+    /// is a text field here, echoed under its own name).
+    #[must_use]
+    pub fn named(mut self, type_name: &str) -> Self {
+        self.match_only = type_name == MATCH_ONLY_TEXT;
+        self
+    }
+
+    /// The type name the mapping shows for this field.
+    pub fn type_name(&self) -> &'static str {
+        if self.match_only {
+            MATCH_ONLY_TEXT
+        } else {
+            self.ty.name()
+        }
     }
 
     /// The field's type.
@@ -317,7 +340,7 @@ impl Leaf {
                 )));
             }
             let ty = resolve_type(&ty_name, sub, "no handler for type")?;
-            let leaf = Leaf::parse(sub, ty, sub_node, true)?;
+            let leaf = Leaf::parse(sub, ty, sub_node, true)?.named(&ty_name);
             if super::knn::is_native_ann(&leaf) {
                 return Err(MappingError::illegal_argument(
                     "native ANN fields must be defined in properties, outside multi-fields",
@@ -411,6 +434,9 @@ impl Leaf {
 
 /// The type a mapping names, as `parserContext.typeParser(type)` finds it.
 pub fn resolve_type(name: &str, field: &str, no_handler: &str) -> Result<FieldType, MappingError> {
+    if name == MATCH_ONLY_TEXT {
+        return Ok(FieldType::Text);
+    }
     match FieldType::from_name(name) {
         Some(t) => Ok(t),
         // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).

@@ -24,12 +24,12 @@ impl Leaf {
     /// `IllegalArgumentException` with the Java's message for a changed type
     /// or a conflicting parameter.
     pub fn merge(&self, incoming: &Leaf, full_name: &str) -> Result<Leaf, MappingError> {
-        if self.ty != incoming.ty {
+        if self.ty != incoming.ty || self.match_only != incoming.match_only {
             // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
             return Err(MappingError::illegal_argument(&format!(
                 "mapper [{full_name}] cannot be changed from type [{}] to [{}]",
-                self.ty.name(),
-                incoming.ty.name()
+                self.type_name(),
+                incoming.type_name()
             )));
         }
         if self.ty == FieldType::Join {
