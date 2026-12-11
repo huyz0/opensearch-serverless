@@ -7,3 +7,5 @@ src/log.rs	new		JSON log lines with the request context as fields
 src/config.rs	new		the tracing switches, set from persisted cluster settings
 src/ring.rs	new		this node's bounded memory of recent spans
 src/span.rs	new		spans for a request and for its calls to other nodes; the Java shell has no tracing yet
+src/export.rs	new		bounded OTLP/HTTP span export to a collector sidecar
+src/otlp.rs	new		the OTLP JSON body of a batch of spans

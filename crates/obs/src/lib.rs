@@ -2,8 +2,10 @@
 
 pub mod config;
 pub mod context;
+pub mod export;
 mod ids;
 pub mod log;
+pub mod otlp;
 pub mod ring;
 pub mod span;
 pub mod trace;

@@ -31,6 +31,12 @@ pub fn set_sample_rate(rate: f64) {
     SAMPLE_PER_MILLION.store((rate * 1_000_000.0) as u64, Ordering::Relaxed);
 }
 
+/// Sets the head-sampling rate in spans per million requests, at most
+/// 1,000,000.
+pub fn set_sample_per_million(rate: u64) {
+    SAMPLE_PER_MILLION.store(rate.min(1_000_000), Ordering::Relaxed);
+}
+
 /// Decides head sampling for a request that started here: always false
 /// while tracing is off or the rate is 0.
 pub fn sample_new_request() -> bool {

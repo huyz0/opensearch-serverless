@@ -11,6 +11,7 @@ static EVICTED: AtomicU64 = AtomicU64::new(0);
 
 /// Keeps `span`, dropping the oldest spans past the configured bound.
 pub fn record(span: Span) {
+    crate::export::offer(&span);
     let bound = crate::config::ring_spans();
     let mut ring = RING.lock().unwrap_or_else(PoisonError::into_inner);
     if bound == 0 {

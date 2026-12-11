@@ -74,6 +74,7 @@ fn apply(
         eprintln!("cluster settings: {why}; the checkpoint age in force is kept");
     }
     crate::painless_setting::apply_limits(snapshot);
+    crate::usage_metrics::tracing_setting::apply(snapshot);
 }
 
 /// Reads the register once now, so the node starts in the mode the cluster

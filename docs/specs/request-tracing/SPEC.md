@@ -6,7 +6,7 @@ Huy's ask (2026-12-11): follow one request across nodes, link it to Query Insigh
 
 ## Change
 
-A new leaf crate `oss-obs` holds the request context, the W3C `traceparent` codec, spans, the local trace ring, the OTLP batch exporter queue and the structured log writer. The edge sets the context once per request; the transport carries it in the thread-context headers of the frame (`traceparent`, `x-opaque-id`, `x-oss-tenant`); every log line emits it as JSON fields. Settings are persisted cluster settings (`serverless.tracing.*`).
+A new leaf crate `oss-obs` holds the request context, the W3C `traceparent` codec, spans, the local trace ring, the OTLP batch exporter queue and the structured log writer. The edge sets the context once per request; the transport carries it in the thread-context headers of the frame (`traceparent`, `x-opaque-id`, `x-oss-tenant`); every log line emits it as JSON fields. Settings are persisted cluster settings (`serverless.tracing.*`, `serverless.log.level`).
 
 Not changed: no span is written to S3 or an index; no request is added to any blob path; `request_breakdown.rs`, profile and the Insights records stay with their owner, who reads the trace id through `oss_obs::context::current()`.
 
@@ -45,7 +45,7 @@ Unchanged for every operation. No blob call is added; spans and the ring live in
 
 ## Switch
 
-`serverless.tracing.enabled`, default false, and `serverless.tracing.sample_rate`, default 0.0. The context and the log fields are always on: their cost is a thread-local write and a 16-byte id per request, measured in slice 1 against the unchanged request path.
+`serverless.tracing.enabled`, default false, and `serverless.tracing.sample_per_million`, default 0. The context and the log fields are always on: their cost is a thread-local write and a 16-byte id per request, measured in slice 1 against the unchanged request path.
 
 ## Risks
 

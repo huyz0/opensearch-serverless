@@ -121,7 +121,7 @@ impl From<usize> for Field<'_> {
 
 /// Appends `text` as a JSON string body: quotes, backslashes and control
 /// characters escaped.
-fn escape(out: &mut String, text: &str) {
+pub(crate) fn escape(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
             '"' => out.push_str("\\\""),

@@ -21,6 +21,8 @@ mod request_breakdown;
 pub(crate) mod request_stats;
 #[path = "trace_route.rs"]
 pub mod trace_route;
+#[path = "tracing_setting.rs"]
+pub mod tracing_setting;
 
 /// The media type of the text format's version 0.0.4.
 const TEXT: &str = "text/plain; version=0.0.4; charset=utf-8";
@@ -134,6 +136,7 @@ impl UsageService {
             out,
             "oss_extension_open_refused_total{{reason=\"unavailable\"}} {unavailable}"
         )?;
+        tracing_setting::render_metrics(out)?;
         if let Some(slots) = &self.slots {
             let r = slots.report();
             for (name, kind, help, value) in [
