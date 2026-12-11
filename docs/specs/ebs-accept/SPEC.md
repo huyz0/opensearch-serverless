@@ -111,6 +111,33 @@ How the writer keeps its own copy with no object-store GET. Options put to two i
 - Notes taken: the writer releases its own superseded sets after an applied swap; it sends itself only the files past its last own set; its sets share the 70% pin share (metered; `NoRoom` refuses its publish and shows in health); a draining writer still keeps its own copy (the drain hands its shards off, it does not stop publishing); the self-copy gets its own pace class. Holders' confirm path copies from peers (writer first, then any zone) for `ebs`, with no bucket fallback (a typed refusal), which today it does not do at all.
 - Sub-slices: EA-ii-a the borrowed-source copy and the writer's Directory source on `GateCommit`; EA-ii-b the node's self-keep and the gate counting `Node` only after it; EA-ii-c holders copy from peers with no bucket fallback for `ebs`, and AC-6's meter; EA-ii-d no node packs for `ebs`, the writer's increments, self-release.
 
+## EA-ii-c design (2026-12-11, two reviews, agreed)
+
+How a holder copies an `ebs` commit with no object-store GET. Put to two independent reviewers: D1 how the holder knows (a wire flag from the asker, or its own index cache); D2 whom it copies from; D3 the answer when no source holds a run; D4 pace and lane; D5 a switch.
+
+- D1 (a), both: the request carries an ordered list of source node ids under a new flag that means "copy from these, never the object store". Only the asker knows the mode for sure; a holder's cache miss would read as hybrid and GET from the bucket unseen. The writer checks the bounds before sending: at most 8 ids of at most 64 bytes, still inside the 64 KiB call with 256 files. The flag is refused with a release. A holder that refuses the flag as malformed is refused: the gate does not re-send it without flags and does not note the process as older. Builds since EA-i-a carry the `ebs` cap without the flag, so this fails closed.
+- D2 (a) widened, both: the asker names the sources. On a publish that is the writer, then the holders the gate remembers confirming this key or its base. On a drain or repair ask it is the asking node, which holds the sets, then known holders. The holder drops itself from the list and tries same-zone sources first, then the rest, which cuts cross-zone bytes and covers a writer that dies mid-ask. `FleetPeers` is not used: its candidates are ranking guesses, it is off unless `peer_reads` is on, it keeps to its own zone, and its miss memory (60 s per shard, 300 s per peer) would blacklist the writer.
+- D3 (a), both: a typed refusal `NoPeerCopy`, sent only in answer to a flagged ask. The gate substitutes another holder but does not cool this one, since the fault is the source's. It is counted apart, so health can show that the sources are unreachable.
+- D4 (a) on the holder, both: the publish and bulk pace classes are kept over `RelayCopier::from_source`, and the source is a new module (not `PeerReads`/`Watched`):
+  - its misses are scoped to one ask;
+  - it reads across a source's extent ends (`PeerBlobStore` answers a range held only in part as not found), falling back to one file at a time;
+  - it reads chunks of up to `MAX_BLOB_READ_BYTES`;
+  - each call's deadline comes from the ask's remaining time, retrying Throttled within it;
+  - Busy, NotFound or Unavailable moves to the next source for that run only;
+  - a run whose source dies mid-stream is dropped and copied whole from the next;
+  - the bucket is never reachable from it.
+  On the serving side, confirm-sourced reads take their own `blob_read` lane through a request header, as bulk asks do, never the confirm lane (no cross-node deadlock).
+- D5, both: always on for `ebs`, no setting. The `ebs` mode is the switch.
+- Risks taken to later slices:
+  - a failed peer copy leaves pins behind, so EA-v counts a holder only with a complete set;
+  - scrub repair still GETs from the bucket for `ebs` pins, so EA-v/vi need a per-held-shard on-disks marker plus sources;
+  - copy cost moves from requests to cross-zone bytes, which needs a meter;
+  - the holder should check the ask's deadline between runs.
+- Sub-slices:
+  - EA-ii-c1: the wire (sources flag, `NoPeerCopy`), and the gate sending sources and handling the refusal.
+  - EA-ii-c2: the holder's peer source module and peer counters.
+  - EA-ii-c3: the serving lane, the between-run deadline, and the AC-6 boot test (bucket meter, no holder GET).
+
 ## Acceptance criteria
 
 - AC-1: With the switch off, `ebs` stays 501 at create, restore and through a template (existing tests unchanged). With it on, a create with `ebs` succeeds, reads back, and its descriptor carries `format: 2`; turning it off refuses new `ebs` creates and keeps serving existing ones; turning it on with a live lease lacking `ebs` in `caps` is refused.
