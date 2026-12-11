@@ -295,6 +295,8 @@ pub struct Filter<'a> {
     pub tenant: Option<&'a str>,
     /// Only those sent with this `X-Opaque-Id`.
     pub opaque_id: Option<&'a str>,
+    /// Only those of this trace.
+    pub trace_id: Option<&'a str>,
 }
 
 /// The windows of one node.
@@ -381,6 +383,7 @@ impl Insights {
             .filter(|rec| {
                 filter.tenant.is_none_or(|t| rec.tenant == t)
                     && filter.opaque_id.is_none_or(|o| rec.opaque_id == o)
+                    && filter.trace_id.is_none_or(|t| rec.trace_id == t)
                     && seen.insert(Arc::as_ptr(rec).addr())
             })
             .collect();

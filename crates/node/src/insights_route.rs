@@ -102,7 +102,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 indices: cut(path.as_deref().unwrap_or("")),
                 tenant: tenant.clone(), // ALLOC: only for a kept record.
                 opaque_id: cut(req.header("x-opaque-id").unwrap_or("")),
-                trace_id: String::new(),
+                trace_id: current_trace(),
                 body,
             }
         });
@@ -152,6 +152,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 .map(|t| cut(&t))
                 .unwrap_or_default(),
             opaque_id: cut(req.header("x-opaque-id").unwrap_or("")),
+            trace_id: current_trace(),
             tally: cost::capture(),
         }
     }
@@ -162,6 +163,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let filter = Filter {
             tenant: (!ask.tenant.is_empty()).then_some(ask.tenant.as_str()),
             opaque_id: (!ask.opaque_id.is_empty()).then_some(ask.opaque_id.as_str()),
+            trace_id: (!ask.trace_id.is_empty()).then_some(ask.trace_id.as_str()),
         };
         let size = usize::try_from(ask.size).unwrap_or(1_000);
         self.live.body(&self.node_id, &filter, size)
@@ -172,6 +174,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let filter = Filter {
             tenant: (!ask.tenant.is_empty()).then_some(ask.tenant.as_str()),
             opaque_id: (!ask.opaque_id.is_empty()).then_some(ask.opaque_id.as_str()),
+            trace_id: (!ask.trace_id.is_empty()).then_some(ask.trace_id.as_str()),
         };
         let size = usize::try_from(ask.size).unwrap_or(1_000);
         let found = if let Some(limits) = self.insight_limits() {
@@ -226,8 +229,32 @@ fn read_params(
             .param("opaque_id")
             .map(Cow::into_owned)
             .unwrap_or_default(),
+        trace_id: trace_param(req)?,
     };
     Ok((ask, local, group))
+}
+
+/// The trace id of the request this thread serves, empty when it has none.
+fn current_trace() -> String {
+    // ALLOC: 32 bytes, for a kept record or a tracked search.
+    oss_obs::context::trace_id()
+        .map(|t| t.to_string())
+        .unwrap_or_default()
+}
+
+/// The `trace_id` parameter, lower-cased: empty for none, else 32 hex digits.
+fn trace_param(req: &Request<'_>) -> Result<String, RestError> {
+    let Some(raw) = req.param("trace_id") else {
+        return Ok(String::new());
+    };
+    let id = raw.to_ascii_lowercase();
+    if id.is_empty() || (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
+        Ok(id)
+    } else {
+        Err(RestError::illegal_argument(
+            "trace_id must be 32 hexadecimal digits",
+        ))
+    }
 }
 
 /// Stock's top query entry for `r`, with this node's breakdown beside it.
@@ -303,7 +330,15 @@ pub(super) fn routes<S: BlobStore + 'static>(
         .route(
             Method::Get,
             "/_insights/top_queries",
-            &["type", "size", "tenant", "opaque_id", "local", "group_by"],
+            &[
+                "type",
+                "size",
+                "tenant",
+                "opaque_id",
+                "trace_id",
+                "local",
+                "group_by",
+            ],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 service.handle_top_queries(req, resp)
             },
@@ -311,7 +346,14 @@ pub(super) fn routes<S: BlobStore + 'static>(
         .route(
             Method::Get,
             "/_insights/live_queries",
-            &["size", "tenant", "opaque_id", "local", "group_by"],
+            &[
+                "size",
+                "tenant",
+                "opaque_id",
+                "trace_id",
+                "local",
+                "group_by",
+            ],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 live.handle_live_queries(req, resp)
             },

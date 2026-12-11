@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::SearchService;
 use super::insights::Metric;
-use super::insights_merge::{GroupBy, Rank, group, merge};
+use super::insights_merge::{GroupBy, Rank, group, merge, only_trace};
 use super::insights_peers::{InsightPeers, LocalInsights, gather};
 use super::insights_setting as set;
 
@@ -92,7 +92,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let _slot = ClusterSlot::take(&self.insight_gathers)?;
         let got = gather(peers.as_ref(), &self.node_id, ask, rank, per_node, overall);
         let successful = got.answered.saturating_add(1);
-        let answers = vec![got.merged, own];
+        // A peer of an earlier build ignores the trace filter: keep only the
+        // records of the trace asked for, whatever the peer sent.
+        let answers = vec![only_trace(got.merged, &ask.trace_id), own];
         let failures: Vec<Value> = got
             .failures
             .iter()

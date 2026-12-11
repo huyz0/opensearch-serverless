@@ -289,3 +289,68 @@ fn a_profiled_search_that_asked_a_writer_names_it() {
     }
     assert!(named.is_some(), "no search was seen to ask the writer");
 }
+
+// docs/specs/query-insights-trace AC-1, AC-3: a search sent with a trace
+// header is found by its trace id through another node, and its records carry
+// the id.
+#[test]
+fn a_search_is_found_across_the_cluster_by_its_trace_id() {
+    let mut c = Cluster::new(30_000, 100, false).expect("a store");
+    c.set("OSS_ROLES", "ingest");
+    let _ = c.add("w");
+    assert_eq!(
+        c.call(
+            0,
+            "PUT",
+            "/main",
+            Some(r#"{"mappings":{"properties":{"body":{"type":"text"}}}}"#)
+        )
+        .status,
+        200
+    );
+    let bulk = "{\"index\":{\"_id\":\"1\"}}\n{\"body\":\"one two\"}\n";
+    assert_eq!(c.call(0, "POST", "/main/_bulk", Some(bulk)).status, 200);
+    c.set("OSS_ROLES", "search");
+    let a = c.add("s1");
+    let b = c.add("s2");
+    wait_for("every node sees three", 30, || {
+        [0, a, b].iter().all(|s| c.nodes_seen(*s) == 3)
+    });
+    let trace = "0af7651916cd43dd8448eb211c80319c";
+    let r = suite_rig::request_with(
+        c.node(b).addr(),
+        "POST",
+        "/main/_search",
+        Some(br#"{"query":{"match_all":{}},"size":1}"#),
+        None,
+        &[("traceparent", &format!("00-{trace}-b7ad6b7169203331-01"))],
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    search_as(&c, b, "other");
+    let v = top_path(
+        &c,
+        a,
+        &format!("/_insights/top_queries?trace_id={trace}&size=10"),
+    );
+    let rows = v["top_queries"].as_array().expect("list");
+    assert_eq!(rows.len(), 1, "{v}");
+    assert_eq!(rows[0]["x_serverless"]["trace_id"], trace, "{v}");
+    assert_eq!(rows[0]["node_id"], "s2", "{v}");
+    assert_eq!(v["_nodes"]["failed"], 0, "{v}");
+    // The upper-case form of the id finds it too; a malformed one is refused.
+    let upper = top_path(
+        &c,
+        a,
+        &format!("/_insights/top_queries?trace_id={}", trace.to_uppercase()),
+    );
+    assert_eq!(
+        upper["top_queries"].as_array().map(Vec::len),
+        Some(1),
+        "{upper}"
+    );
+    let bad = c.call(a, "GET", "/_insights/top_queries?trace_id=nope", None);
+    assert_eq!(bad.status, 400, "{}", bad.text());
+    let live = top_path(&c, a, &format!("/_insights/live_queries?trace_id={trace}"));
+    assert_eq!(live["live_queries"], serde_json::json!([]), "{live}");
+    assert_eq!(live["_nodes"]["failed"], 0, "{live}");
+}

@@ -6,6 +6,7 @@ fn start(indices: &str, tenant: &str, opaque: &str) -> Start {
         indices: indices.to_owned(),
         tenant: tenant.to_owned(),
         opaque_id: opaque.to_owned(),
+        trace_id: String::new(),
         tally: None,
     }
 }
@@ -134,4 +135,24 @@ fn a_search_that_panics_is_taken_out_of_the_table() {
     });
     assert!(result.is_err());
     assert!(table.is_empty());
+}
+
+// docs/specs/query-insights-trace AC-2: a trace id filters the live list and
+// is written on each entry.
+#[test]
+fn a_trace_id_filters_the_live_list_and_is_written_on_the_entry() {
+    let table = LiveTable::new();
+    let mut a = start("main", "", "job");
+    a.trace_id = "aaaa".to_owned();
+    let mut b = start("main", "", "job");
+    b.trace_id = "bbbb".to_owned();
+    let _ga = table.begin(10, || a);
+    let _gb = table.begin(10, || b);
+    let only = Filter {
+        trace_id: Some("bbbb"),
+        ..Filter::default()
+    };
+    let rows = listed(&table, &only, 10);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["x_serverless"]["trace_id"], "bbbb");
 }

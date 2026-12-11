@@ -118,6 +118,15 @@ pub fn group(records: Vec<Value>, by: GroupBy, rank: Rank, size: usize) -> Vec<V
         .collect()
 }
 
+/// `records` that belong to `trace`; all of them when `trace` is empty.
+pub fn only_trace(mut records: Vec<Value>, trace: &str) -> Vec<Value> {
+    if !trace.is_empty() {
+        records
+            .retain(|r| r.pointer("/x_serverless/trace_id").and_then(Value::as_str) == Some(trace));
+    }
+    records
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +144,16 @@ mod tests {
     }
 
     // docs/specs/query-insights-cluster AC-2
+    // docs/specs/query-insights-trace AC-1: a peer that ignored the filter
+    // does not leak other traces.
+    #[test]
+    fn records_of_other_traces_are_dropped_whatever_the_peer_sent() {
+        let rec = |t: &str| json!({"x_serverless": {"trace_id": t}});
+        let kept = only_trace(vec![rec("aa"), rec("bb"), json!({})], "aa");
+        assert_eq!(kept, vec![rec("aa")]);
+        assert_eq!(only_trace(vec![rec("aa"), rec("bb")], "").len(), 2);
+    }
+
     // docs/specs/query-insights-live AC-4: running searches merge longest first.
     #[test]
     fn running_searches_merge_by_running_time_and_group_by_the_key() {
