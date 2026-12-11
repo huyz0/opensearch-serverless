@@ -350,6 +350,11 @@ mod tests {
         assert!(text.starts_with("POST /v1/traces HTTP/1.1\r\n"), "{text}");
         assert!(text.contains("Content-Type: application/json"));
         assert!(text.contains("\"resourceSpans\""));
+        // The counter moves after the collector has answered, so wait for it.
+        let counted = Instant::now() + Duration::from_secs(10);
+        while exported() <= before && Instant::now() < counted {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(exported() > before);
         configure(None);
         assert!(!exporting());
