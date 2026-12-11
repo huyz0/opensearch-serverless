@@ -962,6 +962,7 @@ src/local_copy/tests/holder_room.rs	new		tests of a holder refusing past flood s
 src/local_copy/tests/let_go.rs	new		tests of a writer's release on the holder, across a restart
 src/local_copy/tests/own_copy.rs	new		tests of the writer's own copy read from its source with no object-store request
 src/local_copy/tests/peer_copy.rs	new		tests of a holder's copy of an ebs commit from the named source nodes with no object-store request
+src/local_copy/peer_hold_tests.rs	new		tests of a holder's named sources: order, hand-over, busy sources, the asker's deadline
 src/local_copy/tests/shed.rs	new		tests of shedding held shards: order, answering, failed log removal, restart
 src/local_copy/pin_log.rs	new		a held shard's pin log on local disk: appended and fsynced before confirming, replayed at start, rewritten past twice its size
 src/local_copy/pin_log/codec.rs	new		the pin log's CRC-checked frames and payloads
@@ -978,6 +979,7 @@ src/peer_source.rs	new		the peers a node copying a shard asks: the gate's holder
 src/peer_source_tests.rs	new		the peer source tests over fixed leases and register
 src/peer_blob/transport_tests.rs	new		peer blob reads over the transport: the deadline, busy against gone
 src/boot/copy_confirm/peer_reads.rs	new		installs the peer source on a node's local copies at boot
+src/boot/copy_confirm/lanes.rs	new		the transport lanes of copy confirmations and peer blob reads, holders' copies apart from searches
 src/boot/copy_confirm/quorum_writer.rs	new		the quorum log writer wired at boot: its transport peers, peers from leases, own copy on the replica slot, and committer handed to the writer role; no Java counterpart (the Java shell logs to S3 only)
 src/local_copy/peers/watched.rs	new		a peer store that tells who failed a copy and cuts a peer slower than its allowance
 src/local_copy/peers/tests.rs	new		the peer miss cache and slow-peer tests

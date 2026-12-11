@@ -16,6 +16,11 @@ pub const BLOB_READ_ACTION: &str = "internal:serverless/copy/blob_read";
 /// The most bytes one read asks for.
 pub const MAX_BLOB_READ_BYTES: u32 = 1 << 20;
 
+/// The request header, and its value, a holder's read of an `ebs` commit
+/// from a named source is sent with: the source serves it on a lane of its
+/// own, apart from searches' reads (docs/specs/ebs-accept).
+pub const COPY_READ_LANE_HEADER: (&str, &str) = ("_serverless_blob_lane", "copy");
+
 const FOUND: u8 = 0;
 const NOT_FOUND: u8 = 1;
 const PAST_END: u8 = 2;

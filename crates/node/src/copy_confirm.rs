@@ -10,7 +10,7 @@ mod group;
 mod stats;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use activity::{Activity, InFlight};
 pub use group::GroupRecord;
@@ -42,6 +42,8 @@ pub enum CopyFailure {
     /// No source the asker named held a run (an index on node disks):
     /// nothing was read from the object store.
     NoSource,
+    /// The asker's deadline passed before every file was copied.
+    Expired,
 }
 
 /// Copies extents of blobs onto this node's disk and keeps them for a
@@ -100,19 +102,19 @@ pub trait CopyFiles: Send + Sync {
 
     /// [`CopyFiles::copy`] for an index on node disks: every file copied
     /// from the nodes `sources` names (with the bulk class's pace when
-    /// `bulk`), never from the object store. A copier that cannot reach
-    /// them refuses.
+    /// `bulk`), never from the object store, no call waiting past `until`.
+    /// A copier that cannot reach them refuses.
     ///
     /// # Errors
     ///
     /// As [`CopyFiles::copy`]; [`CopyFailure::NoSource`] when no source
-    /// held a run.
+    /// held a run; [`CopyFailure::Expired`] when `until` passed first.
     fn copy_peers(
         &self,
         _shard: (&str, Option<&str>),
         _commit: (CommitKey, Files),
         _files: &[CopyFile],
-        _sources: (&[String], bool),
+        _sources: (&[String], bool, Option<Instant>),
     ) -> Result<(), CopyFailure> {
         Err(CopyFailure::NoSource)
     }
@@ -214,7 +216,12 @@ impl Holder {
         }
         // In flight before the draining flag is read, until the answer.
         let _flight = self.activity.enter();
-        match self.try_confirm(ask) {
+        // When the asker stops waiting: what it allowed, less the wait.
+        let until = ask.deadline_millis.and_then(|millis| {
+            let left = Duration::from_millis(millis).saturating_sub(waited);
+            Instant::now().checked_add(left)
+        });
+        match self.try_confirm(ask, until) {
             Ok(()) => CopyConfirmResponse::Confirmed {
                 // ALLOC: the ephemeral id, one an answer.
                 ephemeral_id: {
@@ -268,16 +275,22 @@ impl Holder {
         ask: &CopyConfirmRequest,
         source: &dyn RangeSource,
     ) -> Result<(), Refusal> {
-        self.keep(ask, Some(source))
+        self.keep(ask, Some(source), None)
     }
 
-    fn try_confirm(&self, ask: &CopyConfirmRequest) -> Result<(), Refusal> {
-        self.keep(ask, None)
+    fn try_confirm(&self, ask: &CopyConfirmRequest, until: Option<Instant>) -> Result<(), Refusal> {
+        self.keep(ask, None, until)
     }
 
     /// Copies `ask`'s files, from `own` when the writer keeps its own copy,
-    /// then records the shard.
-    fn keep(&self, ask: &CopyConfirmRequest, own: Option<&dyn RangeSource>) -> Result<(), Refusal> {
+    /// then records the shard; a copy from named sources waits no longer
+    /// than `until`.
+    fn keep(
+        &self,
+        ask: &CopyConfirmRequest,
+        own: Option<&dyn RangeSource>,
+        until: Option<Instant>,
+    ) -> Result<(), Refusal> {
         // ALLOC: one shard name, the uuid (at most 64 bytes) and a number.
         let shard = format!("{}/{}", ask.index_uuid, ask.shard);
         // A name the record cannot hold is refused before any copy: no
@@ -299,10 +312,12 @@ impl Holder {
         let named = (shard.as_str(), ask.index_name.as_deref());
         let copied = match own {
             Some(source) => self.copier.copy_from(named, key, shape, &ask.files, source),
-            None if !ask.sources.is_empty() => {
-                self.copier
-                    .copy_peers(named, (key, shape), &ask.files, (&ask.sources, ask.bulk))
-            }
+            None if !ask.sources.is_empty() => self.copier.copy_peers(
+                named,
+                (key, shape),
+                &ask.files,
+                (&ask.sources, ask.bulk, until),
+            ),
             None if ask.bulk => self.copier.copy_bulk(named, key, shape, &ask.files),
             None => self.copier.copy(named, key, shape, &ask.files),
         };
@@ -313,6 +328,7 @@ impl Holder {
             CopyFailure::Stale => Refusal::Stale,
             CopyFailure::NeedWhole => Refusal::NeedWhole,
             CopyFailure::NoSource => Refusal::NoPeerCopy,
+            CopyFailure::Expired => Refusal::Expired,
         })?;
         // Named once the writer says which index: a repair walk reads the
         // index by its name (docs/specs/ebs-repair-walk).

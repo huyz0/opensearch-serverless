@@ -12,10 +12,9 @@ use std::time::Duration;
 use oss_cluster::holdings::{Holdings, HoldingsError, Reconciled};
 use oss_cluster::lease::{LeaseClock, Membership};
 use oss_transport::actions::blob::BLOB_READ_ACTION;
-use oss_transport::actions::copy_confirm::{BULK_LANE_HEADER, COPY_CONFIRM_ACTION};
+use oss_transport::actions::copy_confirm::COPY_CONFIRM_ACTION;
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
-use oss_transport::server::{Lane, ServerConfig};
 
 use super::BootError;
 use super::config::NodeConfig;
@@ -27,11 +26,14 @@ use crate::local_copy::ConfirmLane;
 mod ebs_drain;
 mod ebs_repair;
 mod gc_tick;
+mod lanes;
 mod peer_reads;
 mod quorum_log;
 mod quorum_writer;
 mod scrub;
 mod state_role;
+
+pub(super) use lanes::with_lane;
 
 pub(super) use quorum_writer::WriterParts;
 
@@ -105,41 +107,6 @@ pub(super) fn register(
         state,
         writer: std::sync::Mutex::default(),
     })
-}
-
-/// `transport` with the confirmations' lane, when the switch is on, and the
-/// peer reads' lane, when the node keeps local copies.
-pub(super) fn with_lane(config: &NodeConfig, transport: ServerConfig) -> ServerConfig {
-    let mut transport = state_role::with_lane(config, quorum_log::with_lane(config, transport));
-    if let Some(lane) = config.peer_reads {
-        transport.lanes.push(Lane {
-            // ALLOC: one action name, once a node.
-            actions: vec![BLOB_READ_ACTION.to_owned()],
-            workers: lane.workers,
-            queue: lane.queue,
-            header: None,
-        });
-    }
-    if let Some(lane) = lane(config) {
-        transport.lanes.push(Lane {
-            // ALLOC: one action name, once a node.
-            actions: vec![COPY_CONFIRM_ACTION.to_owned()],
-            workers: lane.workers,
-            queue: lane.queue,
-            header: None,
-        });
-    }
-    if let Some(lane) = config.local_copy.as_ref().and_then(|c| c.confirm_bulk) {
-        let (key, value) = BULK_LANE_HEADER;
-        transport.lanes.push(Lane {
-            // ALLOC: one action name and one header, once a node.
-            actions: vec![COPY_CONFIRM_ACTION.to_owned()],
-            workers: lane.workers,
-            queue: lane.queue,
-            header: Some((key.to_owned(), value.to_owned())),
-        });
-    }
-    transport
 }
 
 /// What a holder asks of this node: whether it drains, and whether its
@@ -407,84 +374,5 @@ fn reconciled(mut holdings: Holdings, held: &[String]) -> Option<Holdings> {
                 wait = wait.saturating_mul(2).min(RETRY_MOST);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::net::{Ipv4Addr, SocketAddr};
-
-    fn config(confirm: &str) -> NodeConfig {
-        let lookup = |key: &str| match key {
-            "OSS_NODE_ID" => Some("n1".to_owned()),
-            "OSS_STORE" => Some("fs".to_owned()),
-            "OSS_FS_ROOT" => Some("/unused".to_owned()),
-            "OSS_LOCAL_COPY_DIR" => Some("/unused-copies".to_owned()),
-            "OSS_LOCAL_COPY_BYTES" => Some("1048576".to_owned()),
-            "OSS_EBS_COPY_CONFIRM" => Some(confirm.to_owned()),
-            "OSS_EBS_COPY_CONFIRM_WORKERS" => Some("3".to_owned()),
-            "OSS_EBS_COPY_CONFIRM_QUEUE" => Some("7".to_owned()),
-            _ => None,
-        };
-        NodeConfig::from_lookup(lookup).expect("valid")
-    }
-
-    fn transport() -> ServerConfig {
-        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-        ServerConfig::new(crate::boot::transport::describe("n1", "e", at), "c", 4)
-    }
-
-    fn blob_lane() -> Lane {
-        Lane {
-            actions: vec![BLOB_READ_ACTION.to_owned()],
-            workers: 2,
-            queue: 32,
-            header: None,
-        }
-    }
-
-    // docs/specs/ebs-copy-confirm AC-23, docs/specs/ebs-peer-reads AC-8
-    #[test]
-    fn the_lane_is_added_only_with_the_switch_on() {
-        assert_eq!(
-            with_lane(&config("false"), transport()).lanes,
-            vec![blob_lane()],
-            "a node keeping local copies serves peer reads on their own lane"
-        );
-        assert_eq!(
-            with_lane(&config("true"), transport()).lanes,
-            vec![
-                blob_lane(),
-                Lane {
-                    actions: vec![COPY_CONFIRM_ACTION.to_owned()],
-                    workers: 3,
-                    queue: 7,
-                    header: None,
-                },
-                // Drains' and repairs' asks, at the settings' defaults
-                // (docs/specs/ebs-recopy-time).
-                Lane {
-                    actions: vec![COPY_CONFIRM_ACTION.to_owned()],
-                    workers: 2,
-                    queue: 64,
-                    header: Some((BULK_LANE_HEADER.0.to_owned(), BULK_LANE_HEADER.1.to_owned())),
-                },
-            ]
-        );
-    }
-
-    // docs/specs/ebs-peer-reads AC-8
-    #[test]
-    fn a_node_without_local_copies_serves_no_peer_reads() {
-        let lookup = |key: &str| match key {
-            "OSS_NODE_ID" => Some("n1".to_owned()),
-            "OSS_STORE" => Some("fs".to_owned()),
-            "OSS_FS_ROOT" => Some("/unused".to_owned()),
-            _ => None,
-        };
-        let config = NodeConfig::from_lookup(lookup).expect("valid");
-        assert_eq!(config.peer_reads, None);
-        assert!(with_lane(&config, transport()).lanes.is_empty());
     }
 }

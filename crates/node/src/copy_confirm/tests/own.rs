@@ -35,6 +35,8 @@ struct OwnCopier {
     state: Arc<Gated>,
     kept: Mutex<Vec<(String, CommitKey, Files, usize)>>,
     fail: Mutex<Option<CopyFailure>>,
+    /// The deadline each copy from named sources was given.
+    peer_untils: Mutex<Vec<Option<std::time::Instant>>>,
 }
 
 impl CopyFiles for OwnCopier {
@@ -67,6 +69,17 @@ impl CopyFiles for OwnCopier {
         self.fail.lock().unwrap().map_or(Ok(()), Err)
     }
 
+    fn copy_peers(
+        &self,
+        _: (&str, Option<&str>),
+        _: (CommitKey, Files),
+        _: &[CopyFile],
+        (_, _, until): (&[String], bool, Option<std::time::Instant>),
+    ) -> Result<(), CopyFailure> {
+        self.peer_untils.lock().unwrap().push(until);
+        Err(self.fail.lock().unwrap().unwrap_or(CopyFailure::NoSource))
+    }
+
     fn release(&self, _: &str, _: u64) -> Result<(), CopyFailure> {
         Ok(())
     }
@@ -85,6 +98,7 @@ fn holder() -> (Holder, Arc<OwnCopier>, Arc<FakeState>, Arc<Gated>) {
         state: Arc::clone(&state),
         kept: Mutex::default(),
         fail: Mutex::default(),
+        peer_untils: Mutex::default(),
     });
     let node = Arc::new(FakeState::default());
     let holder = Holder::new(
@@ -143,11 +157,38 @@ fn an_ask_naming_sources_a_copier_cannot_reach_is_refused_unrecorded() {
     let mut flagged = ask(3);
     flagged.sources = vec!["w".to_owned()];
     // The fake copier panics on a bucket copy: the ask goes to copy_peers,
-    // whose default refuses.
+    // which reaches no source.
     assert_eq!(
         holder.confirm_after(&flagged, std::time::Duration::ZERO),
         oss_transport::actions::copy_confirm::CopyConfirmResponse::Refused(Refusal::NoPeerCopy)
     );
     assert!(copier.kept.lock().unwrap().is_empty());
     assert!(recorded(&state).is_empty(), "nothing recorded");
+}
+
+#[test]
+fn a_copy_from_sources_is_given_the_askers_time_left_less_its_wait() {
+    use std::time::{Duration, Instant};
+    let (holder, copier, _, state) = holder();
+    *copier.fail.lock().unwrap() = Some(CopyFailure::Expired);
+    let mut flagged = ask(3);
+    flagged.sources = vec!["w".to_owned()];
+    flagged.deadline_millis = Some(5_000);
+    let before = Instant::now();
+    assert_eq!(
+        holder.confirm_after(&flagged, Duration::from_millis(1_000)),
+        oss_transport::actions::copy_confirm::CopyConfirmResponse::Refused(Refusal::Expired)
+    );
+    flagged.deadline_millis = None;
+    let _ = holder.confirm_after(&flagged, Duration::ZERO);
+    let untils = copier.peer_untils.lock().unwrap().clone();
+    let until = untils[0].expect("a deadline");
+    let left = until.duration_since(before);
+    assert!(
+        left <= Duration::from_millis(4_000) + Duration::from_millis(500)
+            && left >= Duration::from_millis(3_900),
+        "{left:?}"
+    );
+    assert_eq!(untils[1], None, "no deadline asked, none given");
+    assert!(recorded(&state).is_empty());
 }

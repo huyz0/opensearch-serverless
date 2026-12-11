@@ -39,6 +39,21 @@ pub trait BlobPeer: Send + Sync {
         ask: &BlobReadRequest,
         answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
     ) -> BlobResult<()>;
+
+    /// [`BlobPeer::read`], waiting at most `within` where the peer can
+    /// bound its wait; others wait as [`BlobPeer::read`] does.
+    ///
+    /// # Errors
+    ///
+    /// As [`BlobPeer::read`].
+    fn read_within(
+        &self,
+        ask: &BlobReadRequest,
+        _within: std::time::Duration,
+        answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
+    ) -> BlobResult<()> {
+        self.read(ask, answer)
+    }
 }
 
 /// Hands a transport reply to `answer`: no reply (the peer is gone, timed

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_cluster::lease::{LeaseClock, Membership};
 use oss_format::NodeLease;
+use oss_transport::actions::blob::COPY_READ_LANE_HEADER;
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 use oss_types::settings::Live;
@@ -84,7 +85,8 @@ pub(super) fn install(
 }
 
 /// How a holder reaches the sources an `ebs` ask names: over the signed
-/// transport, each read waiting at most [`crate::local_copy::HOLD_DEADLINE`];
+/// transport on the sources' copy lane, each read waiting at most
+/// [`crate::local_copy::HOLD_DEADLINE`];
 /// only nodes [`source_zone`] finds live.
 fn hold_dial(
     node_id: &str,
@@ -102,7 +104,9 @@ fn hold_dial(
         let same = source_zone(&current, (&me, id), clock.now_millis())?;
         let peer = TransportPeer::new(Arc::clone(&client), Arc::clone(&auth), leases.clone(), id);
         // ALLOC: one peer a source an ebs ask names, at most 8 an ask.
-        let timed = Arc::new(TimedPeer::new(peer, crate::local_copy::HOLD_DEADLINE));
+        let timed = Arc::new(
+            TimedPeer::new(peer, crate::local_copy::HOLD_DEADLINE).on_lane(COPY_READ_LANE_HEADER),
+        );
         Some((timed as Arc<dyn crate::peer_blob::BlobPeer>, same))
     })
 }

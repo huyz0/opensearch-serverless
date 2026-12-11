@@ -101,7 +101,7 @@ fn a_holder_copies_from_the_named_sources_with_no_bucket_request() {
             ("i/0", None),
             (KEY, Files::Whole),
             &files(),
-            (&names(&["w"]), false),
+            (&names(&["w"]), false, None),
         )
         .unwrap();
     assert_eq!(bucket.meter().total(), before, "no object-store request");
@@ -141,7 +141,7 @@ fn no_dial_or_no_source_holding_a_run_refuses_with_no_bucket_request() {
                 Files::Whole,
             ),
             &files(),
-            (&names(&["w", "gone"]), false),
+            (&names(&["w", "gone"]), false, None),
         )
     };
     assert_eq!(ask(&copies, 5), Err(CopyFailure::NoSource), "no dial");
@@ -161,4 +161,24 @@ fn no_dial_or_no_source_holding_a_run_refuses_with_no_bucket_request() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn a_copy_whose_asker_stopped_waiting_is_expired_with_no_read() {
+    let bucket = s3();
+    let dir = TempDir::new("peer-copy-late");
+    let copies = start(&dir, &bucket, 1 << 20, 100);
+    let writer = holding_both();
+    copies.set_hold_dial(dial(vec![("w", Arc::clone(&writer))]));
+    let late = Some(std::time::Instant::now());
+    assert_eq!(
+        copies.copy_peers(
+            ("i/0", None),
+            (KEY, Files::Whole),
+            &files(),
+            (&names(&["w"]), false, late),
+        ),
+        Err(CopyFailure::Expired)
+    );
+    assert_eq!(writer.calls.load(Ordering::Relaxed), 0);
 }

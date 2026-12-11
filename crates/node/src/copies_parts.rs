@@ -1,6 +1,6 @@
 //! The parts of the `serverless_copies` stats section a node's local
 //! copies draw: the scrub's, the peer copies', the read-through's and the
-//! sheds'.
+//! sheds' and the copies from an ebs ask's named sources.
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use crate::local_copy::LocalCopies;
 /// once it read a cycle, the others once they counted anything.
 pub(crate) fn local_parts(
     copies: Option<&Arc<LocalCopies>>,
-) -> [(&'static str, Option<String>); 4] {
+) -> [(&'static str, Option<String>); 5] {
     let scrub = copies
         .map(|c| c.scrub_stats())
         .filter(|s| s.cycles.load(std::sync::atomic::Ordering::Relaxed) > 0)
@@ -28,5 +28,6 @@ pub(crate) fn local_parts(
                 .map(|s| s.json()),
         ),
         ("shed", copies.and_then(|c| c.shed_stats_json())),
+        ("peer_hold", copies.and_then(|c| c.peer_hold().json())),
     ]
 }

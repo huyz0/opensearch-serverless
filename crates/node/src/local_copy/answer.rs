@@ -215,13 +215,13 @@ impl CopyFiles for LocalCopies {
         shard: (&str, Option<&str>),
         (key, shape): (CommitKey, Files),
         files: &[CopyFile],
-        (sources, bulk): (&[String], bool),
+        (sources, bulk, until): (&[String], bool, Option<std::time::Instant>),
     ) -> Result<(), CopyFailure> {
         let h = &self.holders;
         let Some(dial) = h.dial.get() else {
             return Err(CopyFailure::NoSource);
         };
-        let named = NamedPeers::new(sources, dial, &h.peer_hold);
+        let named = NamedPeers::new(sources, dial, (&h.peer_hold, until));
         let class = if bulk { &h.bulk } else { &h.publish };
         let copied = self.answer(
             (&class.from_source(&named), false),
@@ -231,6 +231,8 @@ impl CopyFiles for LocalCopies {
             files,
         );
         match copied {
+            Err(CopyFailure::Failed) if named.expired() => Err(CopyFailure::Expired),
+            Err(CopyFailure::Failed) if named.busy() => Err(CopyFailure::Busy),
             Err(CopyFailure::Failed) if named.exhausted() => Err(CopyFailure::NoSource),
             other => other,
         }

@@ -101,6 +101,18 @@ impl<L: Leases> TransportPeer<L> {
         write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::error::WireError>,
         read: impl FnOnce(&[u8]) -> R,
     ) -> Result<R, Option<CallError>> {
+        self.try_call_signed(action, (timeout, None), write, read)
+    }
+
+    /// As [`TransportPeer::try_call_with`], with one more request header
+    /// `lane` carries, signed with the message.
+    pub(crate) fn try_call_signed<R>(
+        &self,
+        action: &'static str,
+        (timeout, lane): (Duration, Option<(&str, &str)>),
+        write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::error::WireError>,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, Option<CallError>> {
         let leases = self.leases.current();
         let lease = leases
             .iter()
@@ -110,17 +122,23 @@ impl<L: Leases> TransportPeer<L> {
         // ALLOC: one request message, at most MAX_ASK_BYTES.
         let mut message = Vec::new();
         write(&mut Output::new(&mut message, MAX_ASK_BYTES)).map_err(|_| None)?;
+        // ALLOC: at most one lane header and the MAC header a call.
+        let mut signed: Vec<(String, String)> = Vec::with_capacity(2);
+        if let Some((key, value)) = lane {
+            signed.push((key.to_owned(), value.to_owned()));
+        }
         let mac = self
             .auth
             .sign(
                 action,
                 &message,
                 &identity(&lease.node_id, &lease.ephemeral_id),
-                &[],
+                &signed,
             )
             .ok_or(None)?;
+        let mut headers = signed;
         // ALLOC: the MAC header, one entry.
-        let headers = [(MAC_HEADER.to_owned(), mac)];
+        headers.push((MAC_HEADER.to_owned(), mac));
         let peer = PeerId {
             address,
             // ALLOC: one ephemeral id a call.

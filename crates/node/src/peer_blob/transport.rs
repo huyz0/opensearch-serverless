@@ -14,12 +14,28 @@ use crate::warm_join::TransportPeer;
 pub struct TimedPeer<L> {
     peer: TransportPeer<L>,
     timeout: Duration,
+    /// The header that picks the peer's serving lane, if any.
+    lane: Option<(&'static str, &'static str)>,
 }
 
 impl<L: Leases> TimedPeer<L> {
     /// `peer`, each read waiting at most `timeout`.
     pub const fn new(peer: TransportPeer<L>, timeout: Duration) -> Self {
-        Self { peer, timeout }
+        Self {
+            peer,
+            timeout,
+            lane: None,
+        }
+    }
+
+    /// The peer, its reads sent with `lane`'s header so the peer serves
+    /// them on that lane.
+    #[must_use]
+    pub fn on_lane(self, lane: (&'static str, &'static str)) -> Self {
+        Self {
+            lane: Some(lane),
+            ..self
+        }
     }
 }
 
@@ -29,7 +45,21 @@ impl<L: Leases> BlobPeer for TimedPeer<L> {
         ask: &BlobReadRequest,
         answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
     ) -> BlobResult<()> {
-        read(&self.peer, self.timeout, ask, answer)
+        read(&self.peer, (self.timeout, self.lane), ask, answer)
+    }
+
+    fn read_within(
+        &self,
+        ask: &BlobReadRequest,
+        within: Duration,
+        answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
+    ) -> BlobResult<()> {
+        read(
+            &self.peer,
+            (self.timeout.min(within), self.lane),
+            ask,
+            answer,
+        )
     }
 }
 
@@ -39,7 +69,7 @@ impl<L: Leases> BlobPeer for TransportPeer<L> {
         ask: &BlobReadRequest,
         answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
     ) -> BlobResult<()> {
-        read(self, BLOB_READ_TIMEOUT, ask, answer)
+        read(self, (BLOB_READ_TIMEOUT, None), ask, answer)
     }
 }
 
@@ -47,13 +77,13 @@ impl<L: Leases> BlobPeer for TransportPeer<L> {
 /// [`BlobError::Throttled`], any other failure [`BlobError::Unavailable`].
 fn read<L: Leases>(
     peer: &TransportPeer<L>,
-    timeout: Duration,
+    (timeout, lane): (Duration, Option<(&'static str, &'static str)>),
     ask: &BlobReadRequest,
     answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
 ) -> BlobResult<()> {
-    let called = peer.try_call_with(
+    let called = peer.try_call_signed(
         BLOB_READ_ACTION,
-        timeout,
+        (timeout, lane),
         |out| ask.write(out),
         |reply| deliver(Some(reply), ask.len, answer),
     );

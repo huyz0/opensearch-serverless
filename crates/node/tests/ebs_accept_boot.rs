@@ -1,7 +1,8 @@
 //! docs/specs/ebs-accept AC-1: a booted node creates an `ebs` index only
 //! while `serverless.storage.ebs.enabled` is on and every live lease says
 //! its build serves `ebs`; the descriptor carries the `ebs` format; turning
-//! the switch off refuses new ones and keeps the existing one.
+//! the switch off refuses new ones and keeps the existing one. AC-6: the
+//! writer keeps its own copy, and holders copy from it with no GET.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 // ARITH: test offsets, counts and deadlines are small; an overflow panics the test.
@@ -400,4 +401,70 @@ fn the_writer_of_an_ebs_shard_keeps_and_records_its_own_copy() {
         lines.iter().any(|l| l == &format!("{uuid}/0")),
         "the writer's own copy is in its holdings record: {lines:?}"
     );
+}
+
+/// The object after `"name":` in `text`, up to its matching brace.
+fn part<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let at = text.find(&format!("\"{name}\":{{"))? + name.len() + 3;
+    let mut depth = 0usize;
+    for (i, c) in text[at..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 1 => return Some(&text[at..=at + i]),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+// docs/specs/ebs-accept AC-6
+#[test]
+fn holders_copy_an_ebs_commit_from_the_writer_with_no_object_store_get() {
+    let dir = TempDir::new("ebs-accept-peers");
+    std::fs::create_dir_all(dir.path().join("store")).unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(dir.path().join("store")).unwrap());
+    let nodes = [
+        zoned(&store, dir.path(), "n1", "az1"),
+        zoned(&store, dir.path(), "n2", "az2"),
+        zoned(&store, dir.path(), "n3", "az3"),
+    ];
+    switch(&nodes[0], true);
+    let (status, text) = create_until(&nodes[0], "peers", EBS, 200);
+    assert_eq!(status, 200, "{text}");
+    let (taken, text) = bulk_until(&nodes[0], "peers");
+    assert!(taken, "{text}");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let stats = |i: usize| {
+        support::request(
+            nodes[i].addr(),
+            "GET",
+            "/_nodes/_local/stats/serverless_copies",
+            None,
+        )
+        .text()
+    };
+    let (holder, text) = loop {
+        let _ = support::request(nodes[0].addr(), "POST", "/peers/_refresh", None);
+        let copied = (0..3).map(|i| (i, stats(i))).find(|(_, text)| {
+            let confirmed = part(text, "holder").and_then(|h| count(h, "confirmed"));
+            let read = part(text, "peer_hold").and_then(|p| count(p, "calls"));
+            confirmed.is_some_and(|n| n > 0) && read.is_some_and(|n| n > 0)
+        });
+        if let Some(found) = copied {
+            break found;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no holder confirmed a copy read from its sources: {:?}",
+            (0..3).map(stats).collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let answers = part(&text, "holder").expect("holder part");
+    assert_eq!(count(answers, "gets"), Some(0), "node {holder}: {answers}");
+    assert_eq!(count(answers, "no_peer_copy"), Some(0), "{answers}");
+    let read = part(&text, "peer_hold").expect("peer_hold part");
+    assert!(count(read, "bytes").is_some_and(|n| n > 0), "{read}");
+    assert_eq!(count(read, "exhausted"), Some(0), "{read}");
 }
