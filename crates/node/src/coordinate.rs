@@ -428,7 +428,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         started: Instant,
         convert: &dyn Fn(Vec<u8>) -> Vec<u8>,
     ) -> Result<(), RestError> {
-        self.respond(resp, started, convert, &|took, reserve| {
+        self.respond(resp, started, source.profile, convert, &|took, reserve| {
             self.coordinate_over(index, None, visit, source, took, reserve)
         })
     }
@@ -455,7 +455,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             named.extend_from_slice(bytes.get(1..).unwrap_or_default());
             named
         };
-        self.respond(resp, started, &name, &|took, reserve| {
+        self.respond(resp, started, source.profile, &name, &|took, reserve| {
             self.coordinate_view(view, id, source, took, reserve)
         })
     }
@@ -464,6 +464,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         &self,
         resp: &mut Response<'_>,
         started: Instant,
+        profile: bool,
         convert: &dyn Fn(Vec<u8>) -> Vec<u8>,
         run: &Run<'_>,
     ) -> Result<(), RestError> {
@@ -487,6 +488,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         match run(took, &reserve) {
             Ok(bytes) => {
                 let bytes = convert(bytes);
+                let bytes = super::profile::splice_if(profile, bytes);
                 let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
                 out.write_all(&bytes)?;
                 out.flush()?;

@@ -1,0 +1,168 @@
+//! `profile: true` on a search: the response carries `profile.serverless`,
+//! where this request's time went, read from the request's own tally
+//! ([`oss_blob::cost::RequestCost`]) the node keeps for every search. It adds
+//! no store request and no work to a search that did not ask. Stock's
+//! per-shard Lucene query tree is not built: `profile.shards` is an empty
+//! array so a client that walks it finds nothing to walk.
+//!
+//! The block is written last, so the `reduce` it reports ends where the
+//! rendering of the hits ends, not at the last byte sent.
+
+use std::io::{self, Write};
+
+use oss_blob::S3Op;
+use oss_blob::cost::{self, Part};
+
+/// The `"profile":{...}` member of a response, from the tally of the request
+/// so far.
+pub(crate) fn member() -> String {
+    let tally = cost::capture().unwrap_or_default();
+    let total = tally.elapsed_nanos();
+    let (coordinate, wait, reduce) = match tally.coordinate_nanos() {
+        Some(c) => {
+            let w = tally.fan_out_nanos();
+            (c, w, total.saturating_sub(c).saturating_sub(w))
+        }
+        None => (total, 0, 0),
+    };
+    let reads = |op| tally.requests(op);
+    let part = |p: Part| {
+        format!(
+            "{{\"count\":{},\"time_in_nanos\":{}}}",
+            tally.part_calls(p),
+            tally.part_nanos(p)
+        )
+    };
+    // ALLOC: one small string, only for a search that asked for a profile.
+    format!(
+        "\"profile\":{{\"shards\":[],\"serverless\":{{\"took_in_nanos\":{total},\
+         \"source\":\"{}\",\
+         \"coordinate_in_nanos\":{coordinate},\"shard_wait_in_nanos\":{wait},\"reduce_in_nanos\":{reduce},\
+         \"store\":{{\"get\":{},\"get_range\":{},\"head\":{},\"bytes_read\":{},\
+         \"time_in_nanos\":{},\"coordinate_time_in_nanos\":{}}},\
+         \"shard\":{},\"open\":{},\"recheck\":{}}}}}",
+        tally.source_label(),
+        reads(S3Op::Get),
+        reads(S3Op::GetRange),
+        reads(S3Op::Head),
+        tally.bytes_read(),
+        tally.part_nanos(Part::Store),
+        tally.coordinate_store_nanos(),
+        part(Part::Shard),
+        part(Part::Open),
+        part(Part::Recheck),
+    )
+}
+
+/// [`splice`] when `profile` was asked for, else `body` as it is.
+pub(crate) fn splice_if(profile: bool, body: Vec<u8>) -> Vec<u8> {
+    if profile { splice(body) } else { body }
+}
+
+/// `body`, a JSON object, with the profile as its last member.
+pub(crate) fn splice(mut body: Vec<u8>) -> Vec<u8> {
+    let Some(end) = body.iter().rposition(|b| *b == b'}') else {
+        return body;
+    };
+    let tail = body.split_off(end);
+    let empty = body
+        .iter()
+        .rev()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|b| *b == b'{');
+    if !empty {
+        body.push(b',');
+    }
+    body.extend_from_slice(member().as_bytes());
+    body.extend_from_slice(&tail);
+    body
+}
+
+/// A writer that holds back the last byte it is given and, when finished,
+/// writes the profile before it: a streamed response is one JSON object that
+/// ends in `}`.
+pub(crate) struct Closing<'a> {
+    out: &'a mut dyn Write,
+    held: Option<u8>,
+}
+
+impl<'a> Closing<'a> {
+    pub(crate) fn new(out: &'a mut dyn Write) -> Self {
+        Self { out, held: None }
+    }
+
+    /// Writes the profile and the closing brace.
+    pub(crate) fn finish(mut self) -> io::Result<()> {
+        if self.held.take().is_some() {
+            self.out.write_all(b",")?;
+            self.out.write_all(member().as_bytes())?;
+        }
+        self.out.write_all(b"}")
+    }
+}
+
+impl Write for Closing<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let Some((last, rest)) = buf.split_last() else {
+            return Ok(0);
+        };
+        if let Some(held) = self.held.take() {
+            self.out.write_all(&[held])?;
+        }
+        self.out.write_all(rest)?;
+        self.held = Some(*last);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_gets_the_profile_as_its_last_member() {
+        let out = splice(br#"{"took":1,"hits":{"hits":[]}}"#.to_vec());
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.starts_with(
+                r#"{"took":1,"hits":{"hits":[]},"profile":{"shards":[],"serverless":{"#
+            )
+        );
+        assert!(text.ends_with("}}}"));
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["profile"]["serverless"]["source"], "memory");
+        assert!(v["profile"]["serverless"]["took_in_nanos"].is_u64());
+        assert_eq!(v["took"], 1);
+    }
+
+    #[test]
+    fn an_empty_object_takes_no_comma() {
+        let text = String::from_utf8(splice(b"{}".to_vec())).unwrap();
+        serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        assert!(text.starts_with(r#"{"profile""#));
+    }
+
+    #[test]
+    fn a_stream_is_closed_with_the_profile_however_it_was_cut() {
+        for chunks in [
+            vec![&br#"{"a":1}"#[..]],
+            vec![&br#"{"a":"#[..], &b"1"[..], &b"}"[..]],
+            vec![&b"{"[..], &b"\"a\":1"[..], &b"}"[..]],
+        ] {
+            let mut sink = Vec::new();
+            let mut closing = Closing::new(&mut sink);
+            for c in chunks {
+                closing.write_all(c).unwrap();
+            }
+            // The brace is held, so the profile can come before it.
+            closing.finish().unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&sink).unwrap();
+            assert_eq!(v["a"], 1);
+            assert!(v["profile"]["serverless"]["store"]["get"].is_u64());
+        }
+    }
+}

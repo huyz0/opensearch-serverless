@@ -54,12 +54,10 @@ impl Source {
 
     /// The source a finished request's tally shows.
     pub(crate) fn of(cost: &RequestCost) -> Self {
-        if cost.part_calls(Part::Open) > 0 {
-            Source::ColdOpen
-        } else if cost.read_store() {
-            Source::Store
-        } else {
-            Source::Memory
+        match cost.source_label() {
+            "cold_open" => Source::ColdOpen,
+            "store" => Source::Store,
+            _ => Source::Memory,
         }
     }
 }

@@ -56,7 +56,7 @@ fn a_body_profile_false_and_stats_change_nothing() {
         assert_eq!(status, 200, "{extra}: {text}");
         assert_eq!(untimed(&text), untimed(&plain), "{extra}");
     }
-    for extra in [r#""profile":true"#, r#""stats":[1]"#] {
+    for extra in [r#""stats":[1]"#] {
         let (status, text) = post(&format!("{{{extra}}}"));
         assert_eq!(status, 400, "{extra}: {text}");
         assert!(text.contains("is not supported by this node yet"), "{text}");

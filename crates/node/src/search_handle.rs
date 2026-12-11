@@ -63,6 +63,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let started = Instant::now();
+        // The request's tally, when the node's observer has not begun one:
+        // a profile and the insights read it.
+        let _tally = oss_blob::cost::capture().is_none().then(|| {
+            // ALLOC: one small counter set a search on a node with no observer, freed with it.
+            oss_blob::cost::enter(Some(oss_blob::cost::RequestCost::new()))
+        });
         let read = if req.path_param("index").is_none() && self.scope.get().is_some() {
             // A search of a point in time names no index: the view's index is
             // the one the caller is held to.
@@ -206,15 +212,29 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 // ALLOC: error path; one box.
                 .map_err(|_| std::io::Error::other("the request-body pool is full"))
         };
-        write_response(
-            &mut body,
-            shard,
-            &index,
-            &self.node_id,
-            &hits,
-            took,
-            &mut reserve,
-        )?;
+        if source.profile {
+            let mut closing = super::profile::Closing::new(&mut body);
+            write_response(
+                &mut closing,
+                shard,
+                &index,
+                &self.node_id,
+                &hits,
+                took,
+                &mut reserve,
+            )?;
+            closing.finish()?;
+        } else {
+            write_response(
+                &mut body,
+                shard,
+                &index,
+                &self.node_id,
+                &hits,
+                took,
+                &mut reserve,
+            )?;
+        }
         body.flush()?;
         body.finish()
     }

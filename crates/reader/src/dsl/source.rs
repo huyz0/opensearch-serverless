@@ -155,6 +155,8 @@ pub struct SearchSource {
     pub total_as_int: bool,
     /// `typed_keys`: each aggregation's key in the response carries its type, `min#name`.
     pub typed_keys: bool,
+    /// `profile: true`: the response carries where this request's time went.
+    pub profile: bool,
     /// `search_type=dfs_query_then_fetch`: served only over one shard, where stock runs it as `query_then_fetch`.
     pub dfs: bool,
 }
@@ -220,6 +222,7 @@ impl Default for SearchSource {
             now_millis: None,
             total_as_int: false,
             typed_keys: false,
+            profile: false,
             dfs: false,
         }
     }
@@ -339,8 +342,7 @@ impl SearchSource {
                 // ALLOC: one name, bounded by the recorded body.
                 self.stored_fields = Some(vec![p.text().to_owned()]);
             }
-            // A profile is not built, so only the default of no profile is read.
-            "profile" if kind == Kind::Bool && p.text() == "false" => {}
+            "profile" if kind == Kind::Bool => self.profile = bool_value(p)?,
             known if VALUE_KEYS.contains(&known) => return Err(unsupported(known)),
             _ => return Err(unknown_key(p, kind, name)),
         }
