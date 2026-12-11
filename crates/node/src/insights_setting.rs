@@ -1,0 +1,69 @@
+//! The settings of the query insights a node keeps
+//! (`docs/specs/query-insights`).
+
+use oss_types::settings::{BoolSetting, IntSetting, Scope, Setting};
+
+/// `serverless.insights.enabled`: keep the slowest recent searches with their
+/// breakdown. Dynamic.
+pub const ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.insights.enabled",
+    true,
+    Scope::Node,
+    "Keep this node's slowest recent searches, with where their time went, for \
+     GET /_insights/top_queries.",
+)
+.dynamic();
+
+/// `serverless.insights.window_millis`: how long one window of records lasts.
+pub const WINDOW_MILLIS: IntSetting = IntSetting::new(
+    "serverless.insights.window_millis",
+    60_000,
+    1_000,
+    86_400_000,
+    Scope::Node,
+    "How long, in milliseconds, one window of query insight records lasts.",
+)
+.dynamic();
+
+/// `serverless.insights.windows`: closed windows kept beside the current one.
+pub const WINDOWS: IntSetting = IntSetting::new(
+    "serverless.insights.windows",
+    5,
+    0,
+    12,
+    Scope::Node,
+    "How many closed windows of query insight records a node keeps beside the current one.",
+)
+.dynamic();
+
+/// `serverless.insights.top_n_size`: records kept for each metric in a window.
+pub const TOP_N_SIZE: IntSetting = IntSetting::new(
+    "serverless.insights.top_n_size",
+    10,
+    1,
+    100,
+    Scope::Node,
+    "How many records a window keeps for each of latency, io and bytes.",
+)
+.dynamic();
+
+/// `serverless.insights.tracked_tenants`: tenants with a worst-searches list.
+pub const TRACKED_TENANTS: IntSetting = IntSetting::new(
+    "serverless.insights.tracked_tenants",
+    1_000,
+    0,
+    2_000,
+    Scope::Node,
+    "How many tenants keep their own worst searches in a window; the tenant whose worst search \
+     is the least is dropped for a tenant with a worse one; 0 keeps none.",
+)
+.dynamic();
+
+/// Every setting this module defines, for the node's registry.
+pub static SETTINGS: &[&Setting] = &[
+    ENABLED.setting(),
+    WINDOW_MILLIS.setting(),
+    WINDOWS.setting(),
+    TOP_N_SIZE.setting(),
+    TRACKED_TENANTS.setting(),
+];
