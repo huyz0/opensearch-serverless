@@ -26,7 +26,7 @@ pub use footer::RunCheck;
 pub use footer::lucene_file;
 pub use local_first::LocalFirst;
 pub use pace::{NoPace, Pace, PaceClock, RatePace, SystemClock};
-pub use relay::RelayCopier;
+pub use relay::{RangeSource, RelayCopier, SourcedCopier};
 
 use crate::error::BlobResult;
 use crate::fs::FsStore;

@@ -48,6 +48,7 @@ src/publish/error.rs	new		the publish error type
 src/publish/gate.rs	new		the copy gate before every commit-register swap (docs/specs/ebs-copy-confirm)
 src/publish/blob.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java	a segment blob as a streamed PUT body
 src/publish/names.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java	the segment name of a Lucene file (IndexFileNames.parseSegmentName)
+src/publish/own_files.rs	new		a commit's fresh files as a ranged-read source over the publisher's directory, so the node keeps its own copy of an ebs commit with no GET; the shell has no node-disk copies
 src/publish/publisher.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java@429b4cbc	publishCommit: fence, upload fresh files by segment, swap the register; staging in staging.rs and checkpoint.rs, node packs and buckets not ported
 src/mapping_growth/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/MappingGrowthPath.java	growMapping: per-index coalescing of additions, one swap for the batch, a failed batch requeued; the node's reconciler refresh is not ported
 src/mapping_growth/attempts.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/MappingGrowthPath.java	growMappingBy: five attempts, jittered backoff min(500, 20 << min(attempt, 6)), uuid check, the descriptor swap

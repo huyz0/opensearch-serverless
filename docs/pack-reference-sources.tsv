@@ -37,6 +37,7 @@ crates/writer/src/bucket/store.rs	source
 crates/writer/src/pack/commit_refs.rs	source	
 crates/writer/src/pack/store.rs	source	
 crates/writer/src/publish/adopt.rs	source	
+crates/writer/src/publish/own_files.rs	source	reads fresh files' locations from the writer's own directory; skips node-packed ones
 crates/writer/src/publish/register.rs	source	
 crates/writer/src/publish/upload.rs	source	
 crates/writer/src/takeover/checkpoint.rs	source	

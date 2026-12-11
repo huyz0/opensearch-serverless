@@ -16,7 +16,6 @@ use super::staging::Staged;
 use crate::boot_clock::BootInstant;
 
 /// A commit about to be swapped into its register.
-#[derive(Debug)]
 pub struct GateCommit<'a> {
     /// The term the manifest is written in.
     pub term: u64,
@@ -24,6 +23,24 @@ pub struct GateCommit<'a> {
     pub generation: u64,
     /// Every file of the commit, as the manifest names it.
     pub entries: &'a [ManifestEntry<'a>],
+    /// Where the files the register does not hold yet can be read with no
+    /// request (the publisher's directory), for a gate that keeps the
+    /// node's own copy. `None` on a staged or short commit's flush, which
+    /// has no directory in hand: a short commit's files were offered with a
+    /// source when it was first asked, a staged commit's never were, so a
+    /// gate that needs its own copy must not let its shard stage.
+    pub source: Option<&'a dyn oss_blob::copy::RangeSource>,
+}
+
+impl std::fmt::Debug for GateCommit<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GateCommit")
+            .field("term", &self.term)
+            .field("generation", &self.generation)
+            .field("entries", &self.entries)
+            .field("source", &self.source.is_some())
+            .finish()
+    }
 }
 
 /// A gate's answer for one commit.

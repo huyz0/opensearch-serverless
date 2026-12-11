@@ -1,13 +1,47 @@
-//! [`RelayCopier`]: copies blobs from any [`BlobStore`] to local disk.
+//! [`RelayCopier`]: copies blobs from any [`BlobStore`] to local disk, or,
+//! through [`RelayCopier::from_source`], from a borrowed [`RangeSource`]
+//! (a writer's own files, docs/specs/ebs-accept).
 
 use std::io::Write;
 use std::sync::Arc;
 
 use super::footer::RunCheck;
 use super::{Blob, CopyReport, Extents, Pace, ShardCopier, local_key};
+use crate::chunk::ChunkSink;
 use crate::error::{BlobError, BlobResult};
 use crate::fs::{FsStore, io_error};
-use crate::store::{BlobStore, ByteRange, CreateOutcome};
+use crate::store::{BlobStore, ByteRange, CreateOutcome, GetOutcome};
+
+/// What a copy reads extents from: a ranged read of a blob key, streamed
+/// to a sink through a caller's buffer, as [`BlobStore::get`] does. Every
+/// store is one; a writer's own files are another, borrowed for one copy.
+pub trait RangeSource: Send + Sync {
+    /// Streams `range` of blob `key` to `sink` through `buf`.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::NotFound`] for a key or range the source does not
+    /// hold; the source's own errors; the sink's.
+    fn get_range(
+        &self,
+        key: &str,
+        range: ByteRange,
+        buf: &mut [u8],
+        sink: &mut dyn ChunkSink,
+    ) -> BlobResult<GetOutcome>;
+}
+
+impl<T: BlobStore + ?Sized> RangeSource for T {
+    fn get_range(
+        &self,
+        key: &str,
+        range: ByteRange,
+        buf: &mut [u8],
+        sink: &mut dyn ChunkSink,
+    ) -> BlobResult<GetOutcome> {
+        self.get(key, range, buf, sink)
+    }
+}
 
 /// A [`ShardCopier`] that reads each extent from a source store (S3, or a
 /// peer's read-only store) with one ranged GET and writes it locally under
@@ -38,8 +72,44 @@ impl RelayCopier {
         self
     }
 
+    /// A copier with this one's pace and extents index, reading from
+    /// `source` instead, for as long as `source` is borrowed.
+    #[must_use]
+    pub fn from_source<'a>(&'a self, source: &'a dyn RangeSource) -> SourcedCopier<'a> {
+        SourcedCopier {
+            source,
+            pace: &*self.pace,
+            extents: self.extents.as_deref(),
+        }
+    }
+}
+
+/// A store as a [`RangeSource`], since a `dyn BlobStore` does not coerce
+/// to one.
+struct StoreSource<'a>(&'a dyn BlobStore);
+
+impl RangeSource for StoreSource<'_> {
+    fn get_range(
+        &self,
+        key: &str,
+        range: ByteRange,
+        buf: &mut [u8],
+        sink: &mut dyn ChunkSink,
+    ) -> BlobResult<GetOutcome> {
+        self.0.get(key, range, buf, sink)
+    }
+}
+
+/// A [`RelayCopier`]'s pace and index over a borrowed source.
+pub struct SourcedCopier<'a> {
+    source: &'a dyn RangeSource,
+    pace: &'a dyn Pace,
+    extents: Option<&'a Extents>,
+}
+
+impl SourcedCopier<'_> {
     fn held(&self, blob: Blob<'_>) -> BlobResult<()> {
-        match &self.extents {
+        match self.extents {
             Some(extents) => extents.hold(blob.key, blob.offset, blob.len),
             None => Ok(()),
         }
@@ -57,8 +127,8 @@ impl RelayCopier {
         into: &FsStore,
         buf: &mut [u8],
     ) -> BlobResult<CreateOutcome> {
-        let source = &*self.source;
-        let pace = &*self.pace;
+        let source = self.source;
+        let pace = self.pace;
         let range = ByteRange::From {
             start: blob.offset,
             len: blob.len,
@@ -72,7 +142,7 @@ impl RelayCopier {
             if blob.len == 0 {
                 return Ok(());
             }
-            source.get(blob.key, range, buf, &mut |chunk: &[u8]| {
+            source.get_range(blob.key, range, buf, &mut |chunk: &[u8]| {
                 if let Some(check) = check.as_mut()
                     && let Err(e) = check.feed(chunk)
                 {
@@ -101,6 +171,13 @@ impl RelayCopier {
 
 impl ShardCopier for RelayCopier {
     fn copy(&self, blobs: &[Blob<'_>], into: &FsStore, buf: &mut [u8]) -> BlobResult<CopyReport> {
+        let store = StoreSource(&*self.source);
+        self.from_source(&store).copy(blobs, into, buf)
+    }
+}
+
+impl ShardCopier for SourcedCopier<'_> {
+    fn copy(&self, blobs: &[Blob<'_>], into: &FsStore, buf: &mut [u8]) -> BlobResult<CopyReport> {
         let mut report = CopyReport::default();
         for &blob in blobs {
             let local = local_key(blob.key, blob.offset, blob.len);
@@ -123,7 +200,7 @@ impl ShardCopier for RelayCopier {
             let outcome = match self.copy_one(blob, &local, into, buf) {
                 Ok(outcome) => outcome,
                 Err(e) => {
-                    if let Some(extents) = &self.extents {
+                    if let Some(extents) = self.extents {
                         extents.release(blob.key, blob.offset, blob.len);
                     }
                     return Err(e);

@@ -6,12 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lucene_store::Directory;
+use oss_blob::copy::RangeSource;
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{ManifestEntry, ShardRef, encode_manifest_with_docs};
 
 use super::PublishError;
 use super::commit_register::{CommitRegister, OwnRegister};
 use super::gate::GateCommit;
+use super::own_files::OwnFiles;
 use super::packed::{PackPlacement, expired};
 use super::register::{Known, Last, fence};
 use super::staging::{Staged, due};
@@ -387,10 +389,20 @@ impl ShardPublisher {
                     staged: true,
                 });
             }
+            // A gate keeping the node's own copy reads the files the
+            // register does not hold yet from the directory: no GET.
+            let own = self.gate.is_some().then(|| {
+                let fresh = entries
+                    .iter()
+                    .filter(|(name, _)| !base.files.contains_key(*name));
+                let fresh = fresh.map(|(n, k)| (n.as_str(), k.location.as_str(), k.length));
+                OwnFiles::new(dir, &self.base, fresh)
+            });
             let commit = GateCommit {
                 term,
                 generation,
                 entries: &refs,
+                source: own.as_ref().map(|own| own as &dyn RangeSource),
             };
             // Every pack the manifest names: this publish's, an adopted
             // commit's, and a staged or short commit's whose files it reuses.
