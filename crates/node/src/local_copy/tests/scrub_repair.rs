@@ -17,6 +17,8 @@ use super::scrub::{Counted, KEY, Rig, rig, rig_with};
 use crate::copy_confirm::{CopyFailure, CopyFiles};
 use crate::local_copy::{RETRY_FIRST, RETRY_MAX, Repair, Step};
 
+mod peers;
+
 impl Rig {
     /// Flips a byte in the second pinned file, and walks to it.
     fn flip_second(&self) -> Step {
@@ -30,11 +32,11 @@ impl Rig {
     fn held_alone(&self, offset: u64, len: u64) -> bool {
         self.copies
             .extents
-            .runs_of("pack/q")
+            .runs_of(self.key)
             .contains(&(offset, len))
             && FsStore::new(extents_dir(&self.dir))
                 .unwrap()
-                .head(&local_key("pack/q", offset, len))
+                .head(&local_key(self.key, offset, len))
                 .unwrap()
                 .is_some_and(|m| m.len == len)
     }
@@ -43,11 +45,11 @@ impl Rig {
         !self
             .copies
             .extents
-            .runs_of("pack/q")
+            .runs_of(self.key)
             .contains(&(self.at, self.total()))
             && FsStore::new(extents_dir(&self.dir))
                 .unwrap()
-                .head(&local_key("pack/q", self.at, self.total()))
+                .head(&local_key(self.key, self.at, self.total()))
                 .unwrap()
                 .is_none()
     }
@@ -59,7 +61,7 @@ impl Rig {
             (self.at + self.lens[0], self.lens[1]),
         ]
         .map(|(offset, len)| CopyFile {
-            key: "pack/q".to_owned(),
+            key: self.key.to_owned(),
             offset,
             len,
         });

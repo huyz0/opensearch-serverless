@@ -173,6 +173,22 @@ impl DrainCommits {
             .map_or((None, false), |d| (d.node_left, d.on_disks)))
     }
 
+    /// Whether index `index` of uuid `uuid` is on node disks: `None` when
+    /// no index by that name has that uuid (gone, or not seen yet). One
+    /// descriptor read, none when cached.
+    ///
+    /// # Errors
+    ///
+    /// The read failed.
+    pub fn on_disks(&self, index: &str, uuid: &str) -> Result<Option<bool>, String> {
+        // ALLOC: one buffer a read, LOOK_BUFFER; once a bad file scrubbed.
+        let mut buf = vec![0u8; LOOK_BUFFER];
+        Ok(self
+            .descriptor(index, &mut buf)?
+            .filter(|d| d.uuid == uuid)
+            .map(|d| d.on_disks))
+    }
+
     /// Of `held` (shards with their index names), the ones whose index is
     /// gone: no index by that name (absent, tombstoned, an alias), another
     /// uuid, or the shard not in its layout (a split's halves count as in

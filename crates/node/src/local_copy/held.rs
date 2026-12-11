@@ -30,10 +30,13 @@ mod holder_counts;
 mod let_go;
 #[path = "peer_hold.rs"]
 pub(super) mod peer_hold;
+#[path = "scrub_peers.rs"]
+mod scrub_peers;
 #[path = "shed.rs"]
 mod shed;
 
 pub(super) use answer::Holders;
+pub use scrub_peers::{SCRUB_PEER_DEADLINE, ScrubSource, ScrubSources};
 
 /// The buffer one holder copy streams through.
 const COPY_BUFFER: usize = 64 << 10;

@@ -211,6 +211,11 @@ pub(super) fn wire(
     let gc: Arc<OnceLock<Arc<crate::node_gc::Watch>>> = Arc::default();
     let collecting = gc_tick::start(&gc, &live, readiness)
         .map_err(|e| BootError::Cluster(format!("the ebs gc thread: {e}")))?;
+    // Where the scrub copies a bad file from, before it can run.
+    if let Some(copies) = assembled.search.local_copies() {
+        let commits = ebs_drain::deleted_check(config, store).map_err(BootError::Cluster)?;
+        scrub::install_sources(copies, commits, &config.node_id);
+    }
     // The checksum scrub of what the holder pins, off at rate 0.
     let scrubbing = match (assembled.search.local_copies(), &config.local_copy) {
         (Some(copies), Some(local)) => Some(scrub::start(

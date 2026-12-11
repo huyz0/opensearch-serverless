@@ -42,10 +42,12 @@ pub(super) struct Rig {
     pub(super) dir: TempDir,
     pub(super) s3: Arc<Emulator>,
     pub(super) copies: Arc<LocalCopies>,
-    /// The two pinned files of `pack/q`, back to back after an unpinned
+    /// The two pinned files of `key`, back to back after an unpinned
     /// one: one local run from `at`.
     pub(super) lens: [u64; 2],
     pub(super) at: u64,
+    /// The blob holding the pinned files.
+    pub(super) key: &'static str,
 }
 
 /// A holder pinning two touching files of `pack/q` for shard `i/0`, and a
@@ -56,6 +58,11 @@ pub(super) fn rig() -> Rig {
 
 /// As [`rig`], with the extent index bound to `bytes`.
 pub(super) fn rig_with(bytes: u64) -> Rig {
+    rig_on("pack/q", bytes)
+}
+
+/// As [`rig_with`], the pinned files in blob `key`.
+pub(super) fn rig_on(key: &'static str, bytes: u64) -> Rig {
     let a = lucene_file(b"segment info of a small segment");
     let b = lucene_file(&[3_u8; 5_000]);
     let lens = [a.len() as u64, b.len() as u64];
@@ -66,13 +73,13 @@ pub(super) fn rig_with(bytes: u64) -> Rig {
     };
     let first = lucene_file(b"a file no shard here pins");
     let at = first.len() as u64;
-    put("pack/q", &[first, a, b].concat());
+    put(key, &[first, a, b].concat());
     let other = lucene_file(b"a reader's file");
     put("seg/r", &other);
     let dir = TempDir::new("scrub");
     let copies = start_checked(&dir, Arc::clone(&s3) as Arc<dyn BlobStore>, bytes, 100);
     let files = [(at, lens[0]), (at + lens[0], lens[1])].map(|(offset, len)| CopyFile {
-        key: "pack/q".to_owned(),
+        key: key.to_owned(),
         offset,
         len,
     });
@@ -91,6 +98,7 @@ pub(super) fn rig_with(bytes: u64) -> Rig {
         copies,
         lens,
         at,
+        key,
     }
 }
 
@@ -118,7 +126,7 @@ impl Rig {
         FsStore::new(extents_dir(&self.dir))
             .unwrap()
             .put(
-                &local_key("pack/q", self.at, self.total()),
+                &local_key(self.key, self.at, self.total()),
                 &mut SliceSource::new(bytes),
                 &mut [0u8; 4096],
             )
@@ -128,7 +136,7 @@ impl Rig {
     pub(super) fn local_bytes(&self) -> Vec<u8> {
         super::read(
             &FsStore::new(extents_dir(&self.dir)).unwrap(),
-            &local_key("pack/q", self.at, self.total()),
+            &local_key(self.key, self.at, self.total()),
             0,
             self.total(),
         )

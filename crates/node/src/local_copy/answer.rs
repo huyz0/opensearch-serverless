@@ -23,25 +23,23 @@ use crate::local_copy::LocalCopies;
 pub(in crate::local_copy) struct Holders {
     /// Writers' asks.
     pub(super) publish: RelayCopier,
-    /// Drains' and repairs' asks.
-    bulk: RelayCopier,
+    /// Drains' and repairs' asks, and the scrub's copies.
+    pub(super) bulk: RelayCopier,
     /// The writer's copies of its own commits, read from its directory:
     /// no request and nothing sent, so not paced behind holders' asks.
     own: RelayCopier,
     /// Reaches the sources an `ebs` ask names, once the node installs it.
-    dial: OnceLock<Dial>,
+    pub(super) dial: OnceLock<Dial>,
     /// What copies from named sources did.
-    peer_hold: PeerHoldCounts,
+    pub(super) peer_hold: PeerHoldCounts,
+    /// Where the scrub copies a bad file again from, once the node
+    /// installs it (scrub_peers.rs).
+    pub(super) scrub_sources: OnceLock<super::scrub_peers::ScrubSources>,
     /// What the holder classes fetched.
     pub(super) counts: holder_counts::HolderCounts,
 }
 
 impl Holders {
-    /// The copier of drains', repairs' and the scrub's copies.
-    pub(in crate::local_copy) fn bulk(&self) -> &RelayCopier {
-        &self.bulk
-    }
-
     pub(super) fn counts(&self) -> &holder_counts::HolderCounts {
         &self.counts
     }
@@ -65,6 +63,7 @@ impl Holders {
             bulk: class(Class::Bulk),
             own: own.with_extents(Arc::clone(extents)),
             dial: OnceLock::new(),
+            scrub_sources: OnceLock::new(),
             peer_hold: PeerHoldCounts::default(),
             counts: holder_counts::HolderCounts::default(),
         }
