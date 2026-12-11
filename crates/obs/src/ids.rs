@@ -1,5 +1,5 @@
 //! Cheap per-thread id generation: xorshift64*, seeded from the clock, the
-//! thread's own address and a process counter. Ids need to be unique, not
+//! thread-local state and a process counter. Ids need to be unique, not
 //! secret, so there is no system call per id.
 
 use std::cell::Cell;

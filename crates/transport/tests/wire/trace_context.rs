@@ -236,3 +236,51 @@ fn a_failed_call_marks_its_span() {
     let spans = ring::by_trace(TraceId::parse(trace).unwrap());
     assert!(spans.iter().any(|s| s.name == "transport.call" && s.error));
 }
+
+#[test]
+fn a_trace_header_altered_after_signing_is_refused() {
+    let source = holding(Some(secrets(3, K1, None)));
+    let now = clock(NOW);
+    let sender = auth("sender", &source, &now, 16);
+    let receiver = auth("receiver", &source, &now, 16);
+    let _request = oss_obs::context::scope_from_headers(Some(TP), Some("op-7"), Some("t1"));
+    let mac = sender
+        .sign("test:report", b"body", "receiver", &[])
+        .expect("signed");
+    let mut sent = vec![(MAC_HEADER.to_owned(), mac.clone())];
+    sent.extend(oss_obs::context::outgoing_headers());
+    for (name, value) in &mut sent {
+        if name == "x-opaque-id" {
+            *value = "op-8".to_owned();
+        }
+    }
+    assert!(
+        receiver
+            .verify("test:report", b"body", Some(&mac), &sent)
+            .is_err(),
+        "an altered opaque id must not verify"
+    );
+}
+
+#[test]
+fn a_context_that_changed_between_signing_and_sending_is_refused() {
+    let source = holding(Some(secrets(3, K1, None)));
+    let now = clock(NOW);
+    let sender = auth("sender", &source, &now, 16);
+    let receiver = auth("receiver", &source, &now, 16);
+    let mac = {
+        let _request = oss_obs::context::scope_from_headers(Some(TP), Some("op-7"), None);
+        sender
+            .sign("test:report", b"body", "receiver", &[])
+            .expect("signed")
+    };
+    let _other = oss_obs::context::scope_from_headers(Some(TP), Some("op-9"), None);
+    let mut sent = vec![(MAC_HEADER.to_owned(), mac.clone())];
+    sent.extend(oss_obs::context::outgoing_headers());
+    assert!(
+        receiver
+            .verify("test:report", b"body", Some(&mac), &sent)
+            .is_err(),
+        "headers from another scope must not verify"
+    );
+}
