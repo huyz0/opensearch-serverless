@@ -110,6 +110,21 @@ pub enum PeerUse {
     /// each waiting as long as its length allows, the bytes of a part held
     /// delivered ([`PeerBlobStore::pieces`]).
     OnDisks,
+    /// The copier's for a shard on node disks: one call a buffer, on the
+    /// holders' copy lane, off their search slots.
+    OnDisksCopy,
+}
+
+impl PeerUse {
+    /// The transport lane the use's calls take: the copy lane for the
+    /// copier of a shard on node disks, the search lane for the rest.
+    #[must_use]
+    pub const fn lane(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::OnDisksCopy => Some(oss_transport::actions::blob::COPY_READ_LANE_HEADER),
+            Self::Copy | Self::Read | Self::OnDisks => None,
+        }
+    }
 }
 
 impl PeerBlobStore {
@@ -117,7 +132,7 @@ impl PeerBlobStore {
     #[must_use]
     pub fn for_use(peer: Arc<dyn BlobPeer>, using: PeerUse) -> Self {
         match using {
-            PeerUse::Copy => Self::new(peer),
+            PeerUse::Copy | PeerUse::OnDisksCopy => Self::new(peer),
             PeerUse::Read => Self::one_call(peer),
             PeerUse::OnDisks => Self::pieces(peer),
         }

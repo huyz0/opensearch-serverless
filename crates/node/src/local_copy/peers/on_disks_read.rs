@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use oss_blob::{BlobError, BlobResult, ByteRange, ChunkSink, GetOutcome};
 
+use super::read_through::{Named, named};
 use super::{BUSY_FOR, FAILED_FOR, MAX_READ_THROUGH, NOT_FOUND_FOR, PeerReads, SLOW_FOR, note};
 use crate::peer_blob::call_allowance;
 
@@ -57,6 +58,9 @@ pub struct OnDisksReadStats {
     pub cooling: u64,
     /// Whole reads refused: a shard's blob is read by ranges.
     pub whole: u64,
+    /// Extent copies no peer served: each failed and backed off, never
+    /// copied from the object store.
+    pub unserved_copies: u64,
 }
 
 impl OnDisksReadStats {
@@ -65,7 +69,7 @@ impl OnDisksReadStats {
     pub fn json(&self) -> String {
         // ALLOC: one short object a stats call.
         format!(
-            "{{\"reads\":{},\"calls\":{},\"bytes\":{},\"carried\":{},\"missed\":{},\"unanswered\":{},\"cooling\":{},\"whole\":{}}}",
+            "{{\"reads\":{},\"calls\":{},\"bytes\":{},\"carried\":{},\"missed\":{},\"unanswered\":{},\"cooling\":{},\"whole\":{},\"unserved_copies\":{}}}",
             self.reads,
             self.calls,
             self.bytes,
@@ -73,7 +77,8 @@ impl OnDisksReadStats {
             self.missed,
             self.unanswered,
             self.cooling,
-            self.whole
+            self.whole,
+            self.unserved_copies
         )
     }
 }
@@ -89,6 +94,7 @@ pub(in crate::local_copy) struct OnDisksReads {
     unanswered: AtomicU64,
     cooling: AtomicU64,
     whole: AtomicU64,
+    unserved_copies: AtomicU64,
     /// Shards not asked until the instant.
     cool: Mutex<HashMap<String, Instant>>,
 }
@@ -110,6 +116,7 @@ impl OnDisksReads {
             unanswered: get(&self.unanswered),
             cooling: get(&self.cooling),
             whole: get(&self.whole),
+            unserved_copies: get(&self.unserved_copies),
         };
         (stats != OnDisksReadStats::default()).then_some(stats)
     }
@@ -184,6 +191,22 @@ impl crate::local_copy::LocalCopies {
 }
 
 impl PeerReads {
+    /// Whether the extents of `key`, queued for shard `shard` (`index/n`),
+    /// are of a shard this node opened on node disks under the key's uuid:
+    /// the copier then copies them from peers only.
+    pub(in crate::local_copy) fn copies_on_disks(&self, shard: &str, key: &str) -> bool {
+        let Named::Shard(index, uuid, number) = named(key) else {
+            return false;
+        };
+        self.on_disks_shard((index, uuid, number))
+            .is_some_and(|named| named == shard)
+    }
+
+    /// Counts an extent copy of a shard on node disks no peer served.
+    pub(in crate::local_copy) fn unserved_copy(&self) {
+        add(&self.on_disks_reads.unserved_copies, 1);
+    }
+
     /// The name (`index/n`) of the shard a blob key names by `index`,
     /// `uuid` and `number`, when this node opened it on node disks under
     /// that uuid; `None` for any other blob.

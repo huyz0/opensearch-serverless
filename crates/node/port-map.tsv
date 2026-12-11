@@ -1050,5 +1050,7 @@ src/state_role/backend.rs	new		no Java counterpart (the Java shell keeps registe
 src/state_role/tests/plugins.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/breaker.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/local_copy/peers/on_disks.rs	new		the shards on node disks a node opened, with the commit's writer, learned at open; bounded (docs/specs/ebs-accept EA-iv)
+src/local_copy/peers/batch.rs	new		the copier's asks of peers: one batch's peer copiers and one extent's copy from them, every peer for a shard on node disks (moved from peers.rs)
 src/local_copy/peers/on_disks_read.rs	new		reads of a shard on node disks: holders only in their order, cooled last, calls of at most 1 MiB carried on across extents, a retryable NoHolder failure and a short shard cool-down (docs/specs/ebs-accept EA-iv)
 src/local_copy/tests/on_disks_read.rs	new		tests of reads of a shard on node disks from holders only
+src/local_copy/tests/on_disks_copy.rs	new		tests of the copier of a shard on node disks: every peer asked, never the object store

@@ -178,7 +178,7 @@ impl ReadCounters {
 
 /// What a blob key names.
 #[derive(Debug, PartialEq, Eq)]
-enum Named<'a> {
+pub(super) enum Named<'a> {
     /// A blob of a shard's term container: its index, uuid and shard
     /// number.
     Shard(&'a str, &'a str, &'a str),
@@ -191,7 +191,7 @@ enum Named<'a> {
 /// What `key` names, from its spelling alone (crates/format/src/keys.rs):
 /// `{base}segments/<index>#<uuid>#<shard>/t=<term>/<blob>`, where a packed
 /// blob's name may hold `/`, or `{base}packs/<node>/e=<epoch>/<ordinal>`.
-fn named(key: &str) -> Named<'_> {
+pub(super) fn named(key: &str) -> Named<'_> {
     const ROOT: &str = "segments/";
     let mut from = 0;
     while let Some(at) = key.get(from..).and_then(|rest| rest.find(ROOT)) {

@@ -20,6 +20,7 @@ mod held;
 mod holder_room;
 mod holder_runs;
 mod let_go;
+mod on_disks_copy;
 mod on_disks_read;
 mod own_copy;
 mod peer_copy;
