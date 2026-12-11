@@ -91,7 +91,7 @@ pub struct Node {
     loops: Vec<Renewal>,
     provider_loop: Option<Renewal>,
     following: Option<follow::Following>,
-    change_hook: Option<oss_meta::ChangeHookGuard>,
+    hooks: Option<(oss_meta::ChangeHookGuard, oss_meta::PluginStateGuard)>,
     membership: Arc<Membership>,
     farewell: join::Farewell,
     node_id: String,
@@ -163,7 +163,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late_get = transport::Late::default();
     let late_slots = (late.slot(), late_get.slot());
     let (client, tap) = crate::cost_tap::client(config.zone.as_deref(), budget.clone());
-    let cost = Arc::new(crate::cost_stats::CostParts::new(tap));
+    let (cost, plugin_state) = crate::cost_stats::start(tap, &store);
     let mut registry = Registry::new(Arc::clone(&auth));
     let push_slots = push_wiring::register(&mut registry)?;
     registry.add(BULK_ACTION, late).map_err(cluster)?;
@@ -490,7 +490,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         loops,
         pack_collect: collect_packs(&node_config, config, &store, &membership, &clock, &budget),
         following: Some(following),
-        change_hook: Some(change_hook),
+        hooks: Some((change_hook, plugin_state)),
         membership,
         farewell,
         node_id: config.node_id.clone(),

@@ -7,11 +7,11 @@
   - A monitor put whose create failed unapplied drops its body after one index read.
   - The first keep-the-bytes tests were seen failing before the fix with `MissingContent`. Plants caught each landed check (put, fenced, update, monitor read, monitor error path), an `Err` counted as definite, a refusal dropping without the marker check, and an error path skipping the read.
   - `crates/meta/tests/descriptors/doc_sets.rs` keeps its exact counts, with the one settling read added on the two failure paths.
-- AC-2: NOT-RUN: built in PS-ii to PS-v.
-- AC-3: NOT-RUN: built in PS-ii to PS-v.
-- AC-4: NOT-RUN: built in PS-ii to PS-v.
-- AC-5: NOT-RUN: built in PS-ii.
-- AC-6: NOT-RUN: built in PS-ii.
+- AC-2: PARTLY MET (PS-ii). `ScheduleRegistry` (shards, claims, active bitmap, in-use marker, counters) and `PluginJobStore` keep registers in the state store `oss_meta::plugin_state` hands them; a node installs its counted state store for its blob store at boot, before anything assembled builds a registry (`crates/node/src/cost_stats.rs` `start`), and drops it after its server. Until PS-iii, `Monitors` keeps its index on the blob store while its registry is on the plugin state store: the same bucket on today's backend. Tests: `crates/meta/tests/descriptors/registry_on_state.rs` (no register request reaches the bucket, seen failing with `with_state` ignored; plugin jobs follow the installed store, seen failing with installs ignored); `crates/meta/src/plugin_state.rs` unit tests; booted in `crates/node/tests/ebs_plugin_state_boot.rs` (an enabled monitor's put counts at least two state writes more than a disabled one's, seen failing with the install made for another store). NOT-RUN: Monitors, Alerts, AD marker and ip2geo (PS-iii to PS-v).
+- AC-3: PARTLY MET (PS-ii). The registry and plugin job tests over the three backends (`crates/meta/tests/descriptors/alert_registry.rs`, `plugin_jobs.rs`, `registry_revs.rs`) pass unchanged, with their request counts, and `scripts/check-budgets.py` holds the rows. NOT-RUN: the later slices.
+- AC-4: PARTLY MET (PS-ii). `crates/meta/tests/descriptors/registry_on_state.rs` runs the removal race, the two-claimer race and claim contention with registers on `MemState` and blobs on the emulator. NOT-RUN: the later slices.
+- AC-5: MET for claims: rows `alerting.claim.state_ops` (2) and `alerting.claim_hinted.state_ops` (1) in `docs/request-budgets.md`, spent by `crates/meta/tests/descriptors/registry_on_state.rs` (`a_claim_costs_a_read_and_a_create_and_a_hinted_one_a_swap`, seen failing with the state store unused). NOT-RUN: the AD checkpoint row comes with PS-iv.
+- AC-6: MET for the converted files so far: `scripts/check-plugin-registers.py`, planted violations in `scripts/selftest-checks.py` (a read, a swap split over two lines, a read by its full path in a new registry submodule, a listed file missing from its crate; the split one first passed and found a generator bug in the check), row in `docs/mechanical-gates.md`. On its first run it found a register read the conversion missed. Files join its list as later slices convert them.
 - AC-7: NOT-RUN: built in PS-iii.
 - AC-8: NOT-RUN: built in PS-iv.
 - AC-9: NOT-RUN: built in PS-v.

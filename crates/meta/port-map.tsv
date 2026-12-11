@@ -54,3 +54,4 @@ src/commit_segments.rs	new		the segments of a shard's live commit grouped from i
 src/schedule_registry/active.rs	new		the active-shard bitmap's scan, seed, repair and merge; no Java counterpart
 src/snapshots/status.rs	new		bounded snapshot status inventory using published markers and existing name fences
 src/repositories/cleanup.rs	new		native repository marker reclamation follows the shell snapshot register protocol
+src/plugin_state.rs	new		the state store plugin registers go through, installed by a node for its blob store; the Java keeps them in the bucket

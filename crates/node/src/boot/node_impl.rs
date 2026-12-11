@@ -81,9 +81,10 @@ impl Drop for Node {
         self.loops.clear();
         drop(self.provider_loop.take());
         drop(self.following.take());
-        drop(self.change_hook.take());
         drop(self.running.take());
         drop(self.transport.take());
+        // After the server: a request in flight still finds its plugin state.
+        drop(self.hooks.take());
         // Best effort: an unreleased lease lapses in one lifetime.
         if !self.crashed {
             let _ = self.membership.release(&self.node_id);

@@ -27,10 +27,7 @@ impl ScheduleRegistry {
     pub(super) fn seed(&self) -> Result<[u8; ACTIVE_BYTES], MetaError> {
         let scanned = self.scan(&|_| true)?;
         let key = registry_active_key_in(&self.base, &self.namespace)?;
-        if matches!(
-            self.store.create_register(&key, &scanned)?,
-            SwapOutcome::Applied(_)
-        ) {
+        if matches!(self.state.create(&key, &scanned)?, SwapOutcome::Applied(_)) {
             return Ok(scanned);
         }
         self.merge(scanned)
@@ -54,10 +51,7 @@ impl ScheduleRegistry {
         let key = registry_active_key_in(&self.base, &self.namespace)?;
         for _ in 0..ATTEMPTS {
             let Some((mut bits, generation)) = self.read_active()? else {
-                if matches!(
-                    self.store.create_register(&key, &add)?,
-                    SwapOutcome::Applied(_)
-                ) {
+                if matches!(self.state.create(&key, &add)?, SwapOutcome::Applied(_)) {
                     return Ok(add);
                 }
                 continue;
@@ -71,7 +65,7 @@ impl ScheduleRegistry {
                 return Ok(bits);
             }
             if matches!(
-                self.store.swap_register(&key, generation, &bits)?,
+                self.state.swap(&key, generation, &bits)?,
                 SwapOutcome::Applied(_)
             ) {
                 return Ok(bits);

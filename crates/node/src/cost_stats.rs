@@ -68,6 +68,19 @@ impl CostParts {
     }
 }
 
+/// New cost counters, and the plugin registers of `store` sent through a
+/// state store counted into them until the returned guard drops: installed
+/// before anything assembled builds a registry.
+pub(crate) fn start(
+    tap: Arc<CostTap>,
+    store: &Arc<dyn BlobStore>,
+) -> (Arc<CostParts>, oss_meta::PluginStateGuard) {
+    // ALLOC: one set of counters a node, at its start.
+    let cost = Arc::new(CostParts::new(tap));
+    let guard = oss_meta::install_plugin_state(store, cost.state_over(store));
+    (cost, guard)
+}
+
 /// A state store over `store`'s registers, its calls counted into
 /// `assembled`'s cost counters once boot set them.
 #[must_use]
