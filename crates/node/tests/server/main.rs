@@ -203,6 +203,8 @@ mod notifications_smtp;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod observability_replay;
 mod observability_routes;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod painless_execute;
 mod pinned_busy;
 #[cfg(all(feature = "extensions", feature = "reader", feature = "writer"))]
 mod pinned_cost;
@@ -242,7 +244,6 @@ mod rollover_route;
 mod rollover_shape;
 mod rollover_size;
 mod rustfs_rig;
-#[cfg(all(feature = "reader", feature = "writer"))]
 mod script_route;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod search_default_pipeline_setting;
