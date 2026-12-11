@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use oss_transport::actions::copy_confirm::{CopyConfirmResponse, Refusal};
 
 /// Every refusal, in the order the section lists them.
-const REFUSALS: [Refusal; 10] = [
+const REFUSALS: [Refusal; 11] = [
     Refusal::Draining,
     Refusal::NotOwned,
     Refusal::NotValid,
@@ -18,6 +18,7 @@ const REFUSALS: [Refusal; 10] = [
     Refusal::Stale,
     Refusal::NeedWhole,
     Refusal::Expired,
+    Refusal::NoPeerCopy,
 ];
 
 /// A refusal's place in [`REFUSALS`].
@@ -33,6 +34,7 @@ const fn slot(refusal: Refusal) -> usize {
         Refusal::Stale => 7,
         Refusal::NeedWhole => 8,
         Refusal::Expired => 9,
+        Refusal::NoPeerCopy => 10,
     }
 }
 
@@ -49,6 +51,7 @@ const fn name(refusal: Refusal) -> &'static str {
         Refusal::Stale => "stale",
         Refusal::NeedWhole => "need_whole",
         Refusal::Expired => "expired",
+        Refusal::NoPeerCopy => "no_peer_copy",
     }
 }
 
@@ -58,7 +61,7 @@ pub struct Answers {
     confirmed: AtomicU64,
     released: AtomicU64,
     release_failed: AtomicU64,
-    refused: [AtomicU64; 10],
+    refused: [AtomicU64; 11],
     publish: AtomicU64,
     bulk: AtomicU64,
 }

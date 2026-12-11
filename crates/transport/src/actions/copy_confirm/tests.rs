@@ -32,6 +32,7 @@ fn request(files: Vec<CopyFile>) -> CopyConfirmRequest {
         release: false,
         deadline_millis: Some(u64::MAX >> 1),
         bulk: true,
+        sources: Vec::new(),
     }
 }
 
@@ -301,10 +302,10 @@ fn each_answer_round_trips_and_unknown_ones_are_refused() {
     }
     assert_eq!(
         Refusal::ALL.map(Refusal::code),
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
         "codes are pinned"
     );
-    for bad in [[2u8, 0], [REFUSED, 10]] {
+    for bad in [[2u8, 0], [REFUSED, 11]] {
         assert!(
             CopyConfirmResponse::read(&mut Input::new(&bad)).is_err(),
             "{bad:?}"
@@ -339,4 +340,107 @@ fn a_deadline_and_the_bulk_mark_round_trip_and_are_left_out_when_unset() {
         bytes_of(|out| bulk_only.write(out)).len(),
         plain_bytes.len()
     );
+}
+
+/// The most sources a request names, each at its longest.
+fn most_sources() -> Vec<String> {
+    (0..MAX_CONFIRM_SOURCES)
+        .map(|i| format!("{i}{}", "s".repeat(MAX_CONFIRM_SOURCE_BYTES - 1)))
+        .collect()
+}
+
+// docs/specs/ebs-accept AC-6
+#[test]
+fn sources_round_trip_and_a_split_commit_naming_the_most_still_fits() {
+    for (count, key_len) in [(1000, 30), (300, MAX_CONFIRM_KEY_BYTES)] {
+        for batch in split_files((0..count).map(|i| file(i, key_len)).collect()) {
+            let request = CopyConfirmRequest {
+                sources: most_sources(),
+                ..request(batch)
+            };
+            let bytes = bytes_of(|out| request.write(out));
+            assert!(bytes.len() <= 64 << 10, "{} bytes", bytes.len());
+            assert_eq!(reads(&bytes).unwrap(), request);
+        }
+    }
+    // None named: no flag and no byte, as an older holder reads it.
+    let bare = CopyConfirmRequest {
+        index_uuid: "u".to_owned(),
+        ..CopyConfirmRequest::default()
+    };
+    assert_eq!(
+        bytes_of(|out| bare.write(out)),
+        forged("u", 0, 0, 0, |_| Ok(())),
+        "byte for byte the encoding before sources"
+    );
+    let plain = request(Vec::new());
+    let named = CopyConfirmRequest {
+        sources: vec!["n1".to_owned()],
+        ..plain.clone()
+    };
+    assert!(bytes_of(|out| named.write(out)).len() > bytes_of(|out| plain.write(out)).len());
+    assert_eq!(
+        Refusal::of(Refusal::NoPeerCopy.code()),
+        Some(Refusal::NoPeerCopy)
+    );
+}
+
+// docs/specs/ebs-accept AC-6
+#[test]
+fn bad_sources_are_refused_written_or_read() {
+    let base = request(Vec::new());
+    let too_many = CopyConfirmRequest {
+        sources: (0..=MAX_CONFIRM_SOURCES).map(|i| i.to_string()).collect(),
+        ..base.clone()
+    };
+    let too_long = CopyConfirmRequest {
+        sources: vec!["x".repeat(MAX_CONFIRM_SOURCE_BYTES + 1)],
+        ..base.clone()
+    };
+    let empty = CopyConfirmRequest {
+        sources: vec![String::new()],
+        ..base.clone()
+    };
+    let release = CopyConfirmRequest {
+        base: None,
+        release: true,
+        sources: vec!["n1".to_owned()],
+        ..base.clone()
+    };
+    for bad in [too_many, too_long, empty, release] {
+        let mut bytes = Vec::new();
+        assert!(
+            bad.write(&mut Output::new(&mut bytes, 1 << 20)).is_err(),
+            "{:?}",
+            bad.sources
+        );
+    }
+    // Read: the flag with no count, past the count, an empty id, a release.
+    let with = |flags: i64, ids: &'static [&'static str], count: i32| {
+        bytes_of(move |out| {
+            TaskId::default().write(out)?;
+            out.string("u")?;
+            out.vlong(0)?;
+            out.vlong(0)?;
+            out.vlong(0)?;
+            out.vlong(flags)?;
+            out.vint(count)?;
+            for id in ids {
+                out.string(id)?;
+            }
+            out.vint(0)
+        })
+    };
+    assert!(reads(&with(FLAG_SOURCES, &[], 0)).is_err(), "none named");
+    assert!(reads(&with(FLAG_SOURCES, &[""], 1)).is_err(), "an empty id");
+    assert!(
+        reads(&with(FLAG_SOURCES, &["a"; 9], 9)).is_err(),
+        "past the most"
+    );
+    assert!(
+        reads(&with(FLAG_SOURCES | FLAG_RELEASE, &["a"], 1)).is_err(),
+        "a release"
+    );
+    let good = reads(&with(FLAG_SOURCES, &["a", "b"], 2)).unwrap();
+    assert_eq!(good.sources, ["a", "b"]);
 }

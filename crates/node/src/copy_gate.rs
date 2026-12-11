@@ -31,6 +31,7 @@ mod rule;
 mod self_keep;
 mod short;
 mod slots;
+mod sources;
 mod spare;
 #[cfg(test)]
 mod tests;
@@ -352,6 +353,10 @@ impl ShardGate {
                     }
                     Answer::Busy => {
                         g.stats.busy.fetch_add(1, Ordering::Relaxed);
+                        excluded.push(node);
+                    }
+                    Answer::NoSource => {
+                        g.stats.no_source.fetch_add(1, Ordering::Relaxed);
                         excluded.push(node);
                     }
                 }

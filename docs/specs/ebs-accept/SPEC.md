@@ -100,6 +100,8 @@ Each slice is safe alone: the bucket keeps a full copy until EA-vii, and the gat
 
 - **EA-ii-b:** `IndexInfo.on_disks` (`oss_format::on_node_disks`); the writer's gates read it from the index cache (`CopyGates::set_index_on_disks`). For a shard on node disks the gate first keeps the writer's own copy through `OwnKeep` (the node's `Holder::keep_own`, installed once the holdings record is reconciled): `CopyFiles::copy_from` over `GateCommit.source` with the holder's own unpaced copier (it reads the writer's directory and sends nothing), pinned and fsynced, then the shard recorded, refusing only when not self-valid (a draining writer still keeps). No keeper, no source or a failed keep is `Short` with no holder asked (`own_refused`); `ready()` is false until the keeper is installed; such a shard never stages (`CopyGate::keeps_own`). Own copies are not counted as the holder's fetches. A shard's gate learns it is on node disks at open (the descriptor's mode, `ShardGate::opened_on_disks`) or from the index cache, and once known it stays so: a cache miss never makes it hybrid. A file the writer's directory does not hold (a base it never kept: a new writer of the shard, or one kept before this slice) is read from the object store while uploads continue (until EA-iii/EA-vii; counted in `LocalCopies::own_from_bucket`); `OwnFiles` refuses a range before any byte is streamed so that fallback is clean. A writer with no local copies says so at boot. The writer sends itself the whole list (increments and self-release are EA-ii-d).
 
+- **EA-ii-c1:** `CopyConfirmRequest.sources` (flag 32, at most `MAX_CONFIRM_SOURCES` 8 ids of at most `MAX_CONFIRM_SOURCE_BYTES` 64, refused with a release or empty) and `Refusal::NoPeerCopy` (code 10). The gate of a shard on node disks names its sources (`copy_gate/sources.rs`: this node, then the holders it remembers confirming this commit or an earlier one whose same process is live, newest first, never the holder asked); with none it does not ask (`Answer::NoSource`). `NoPeerCopy` substitutes another holder without cooling this one (`no_source`). A malformed answer to a request naming sources is a refusal, never a re-send without flags or an older mark. Holders still copy a flagged ask from the object store until EA-ii-c2.
+
 ## EA-ii design (2026-12-11, two reviews, agreed)
 
 How the writer keeps its own copy with no object-store GET. Options put to two independent reviewers: (A) ask its own holder in-process, copying back from S3; (B) ask its own holder in-process, copying from the publisher's Directory through a read-only source carried on `GateCommit`; (C) tee each blob into the local extents during the upload, then pin and record at the gate.
@@ -132,7 +134,8 @@ How a holder copies an `ebs` commit with no object-store GET. Put to two indepen
   - a failed peer copy leaves pins behind, so EA-v counts a holder only with a complete set;
   - scrub repair still GETs from the bucket for `ebs` pins, so EA-v/vi need a per-held-shard on-disks marker plus sources;
   - copy cost moves from requests to cross-zone bytes, which needs a meter;
-  - the holder should check the ask's deadline between runs.
+  - the holder should check the ask's deadline between runs;
+  - a repair ask (`ebs_repair/gate_copy.rs` through `ShardGate::keep`) names the repairing node first, though it may hold nothing: EA-v gives repair real sources.
 - Sub-slices:
   - EA-ii-c1: the wire (sources flag, `NoPeerCopy`), and the gate sending sources and handling the refusal.
   - EA-ii-c2: the holder's peer source module and peer counters.

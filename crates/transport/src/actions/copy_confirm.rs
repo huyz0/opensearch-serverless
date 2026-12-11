@@ -41,6 +41,12 @@ pub const MAX_CONFIRM_UUID_BYTES: usize = 64;
 /// The longest index name a request names.
 pub const MAX_CONFIRM_NAME_BYTES: usize = 255;
 
+/// The most source nodes one request names.
+pub const MAX_CONFIRM_SOURCES: usize = 8;
+
+/// The longest source node id a request names.
+pub const MAX_CONFIRM_SOURCE_BYTES: usize = 64;
+
 /// The request header, and its value, a request with the bulk mark is sent
 /// with, so a holder queues it on its bulk lane before reading it.
 pub const BULK_LANE_HEADER: (&str, &str) = ("_serverless_copy_lane", "bulk");
@@ -68,6 +74,11 @@ const FLAG_DEADLINE: i64 = 8;
 
 /// Flag: a drain's or a repair's ask for a whole commit.
 const FLAG_BULK: i64 = 16;
+
+/// Flag: the files are copied from the source nodes that follow the
+/// deadline, in the asker's order, and never from the object store (an
+/// index on node disks, docs/specs/ebs-accept).
+const FLAG_SOURCES: i64 = 32;
 
 const CONFIRMED: u8 = 0;
 const REFUSED: u8 = 1;
@@ -108,6 +119,12 @@ pub struct CopyConfirmRequest {
     /// A drain's or a repair's ask for a whole commit, which a holder may
     /// queue apart from writers' asks. Sent only as `deadline_millis` is.
     pub bulk: bool,
+    /// The nodes to copy the files from, best first, at most
+    /// [`MAX_CONFIRM_SOURCES`] ids of at most [`MAX_CONFIRM_SOURCE_BYTES`]:
+    /// an index on node disks, whose files a holder copies from these and
+    /// never from the object store. Empty: copied from the object store. A
+    /// holder that does not read it refuses the request as malformed.
+    pub sources: Vec<String>,
 }
 
 /// Why a holder did not confirm.
@@ -134,10 +151,14 @@ pub enum Refusal {
     /// The request waited on the holder past the asker's deadline: nothing
     /// was copied.
     Expired,
+    /// No source the request named held a run of its files (answered
+    /// only to a request naming sources): nothing was read from the object
+    /// store.
+    NoPeerCopy,
 }
 
 impl Refusal {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Draining,
         Self::NotOwned,
         Self::NotValid,
@@ -148,6 +169,7 @@ impl Refusal {
         Self::Stale,
         Self::NeedWhole,
         Self::Expired,
+        Self::NoPeerCopy,
     ];
 
     fn code(self) -> u8 {
@@ -162,6 +184,7 @@ impl Refusal {
             Self::Stale => 7,
             Self::NeedWhole => 8,
             Self::Expired => 9,
+            Self::NoPeerCopy => 10,
         }
     }
 
@@ -189,6 +212,49 @@ fn check_len(text: &str, max: usize) -> Result<(), WireError> {
         return Err(WireError::too_large("a copy confirm name", max, text.len()));
     }
     Ok(())
+}
+
+/// Checks a request's sources: at most [`MAX_CONFIRM_SOURCES`], each not
+/// empty and at most [`MAX_CONFIRM_SOURCE_BYTES`].
+fn check_sources(sources: &[String]) -> Result<(), WireError> {
+    if sources.len() > MAX_CONFIRM_SOURCES {
+        return Err(WireError::too_large(
+            "a copy confirm request's sources",
+            MAX_CONFIRM_SOURCES,
+            sources.len(),
+        ));
+    }
+    for source in sources {
+        if source.is_empty() {
+            return Err(WireError::malformed(
+                "a copy confirm request",
+                "a source is not empty",
+            ));
+        }
+        check_len(source, MAX_CONFIRM_SOURCE_BYTES)?;
+    }
+    Ok(())
+}
+
+/// Reads a request's sources: a count of one to [`MAX_CONFIRM_SOURCES`],
+/// then each id.
+fn read_sources(input: &mut Input<'_>) -> Result<Vec<String>, WireError> {
+    const WHAT: &str = "a copy confirm request";
+    let count = usize::try_from(input.vint(WHAT)?)
+        .map_err(|_| WireError::malformed(WHAT, "a count is not negative"))?;
+    if count == 0 {
+        return Err(WireError::malformed(WHAT, "the sources flag names one"));
+    }
+    if count > MAX_CONFIRM_SOURCES {
+        return Err(WireError::too_large(WHAT, MAX_CONFIRM_SOURCES, count));
+    }
+    // ALLOC: at most MAX_CONFIRM_SOURCES ids, checked above.
+    let mut sources = Vec::with_capacity(count);
+    for _ in 0..count {
+        sources.push(input.string(WHAT)?);
+    }
+    check_sources(&sources)?;
+    Ok(sources)
 }
 
 /// Checks an index name: not empty, at most [`MAX_CONFIRM_NAME_BYTES`].
@@ -230,6 +296,9 @@ impl CopyConfirmRequest {
                 "a release has no base and no files",
             ));
         }
+        if self.release && !self.sources.is_empty() {
+            return Err(WireError::malformed(WHAT, "a release names no sources"));
+        }
         if self.files.len() > MAX_CONFIRM_FILES {
             return Err(WireError::too_large(
                 WHAT,
@@ -237,6 +306,7 @@ impl CopyConfirmRequest {
                 self.files.len(),
             ));
         }
+        check_sources(&self.sources)?;
         check_len(&self.index_uuid, MAX_CONFIRM_UUID_BYTES)?;
         self.parent.write(out)?;
         out.string(&self.index_uuid)?;
@@ -256,7 +326,12 @@ impl CopyConfirmRequest {
             0
         };
         let bulk = if self.bulk { FLAG_BULK } else { 0 };
-        out.vlong(named | over | release | deadline | bulk)?;
+        let sources = if self.sources.is_empty() {
+            0
+        } else {
+            FLAG_SOURCES
+        };
+        out.vlong(named | over | release | deadline | bulk | sources)?;
         if let Some((term, generation)) = self.base {
             write_u64(out, term, WHAT)?;
             write_u64(out, generation, WHAT)?;
@@ -267,6 +342,13 @@ impl CopyConfirmRequest {
         }
         if let Some(millis) = self.deadline_millis {
             write_u64(out, millis, WHAT)?;
+        }
+        if !self.sources.is_empty() {
+            // At most MAX_CONFIRM_SOURCES, checked above.
+            out.vint(i32::try_from(self.sources.len()).unwrap_or(i32::MAX))?;
+            for source in &self.sources {
+                out.string(source)?;
+            }
         }
         // The count is at most 256, so it fits.
         out.vint(i32::try_from(self.files.len()).unwrap_or(i32::MAX))?;
@@ -298,15 +380,20 @@ impl CopyConfirmRequest {
         let term = read_u64(input, WHAT)?;
         let generation = read_u64(input, WHAT)?;
         let flags = input.vlong(WHAT)?;
-        if flags & !(FLAG_OVER | FLAG_NAMED | FLAG_RELEASE | FLAG_DEADLINE | FLAG_BULK) != 0 {
+        let known =
+            FLAG_OVER | FLAG_NAMED | FLAG_RELEASE | FLAG_DEADLINE | FLAG_BULK | FLAG_SOURCES;
+        if flags & !known != 0 {
             return Err(WireError::malformed(
                 WHAT,
-                "only the base, name, release, deadline and bulk flags are defined",
+                "only the base, name, release, deadline, bulk and sources flags are defined",
             ));
         }
         let release = flags & FLAG_RELEASE != 0;
         if release && flags & FLAG_OVER != 0 {
             return Err(WireError::malformed(WHAT, "a release has no base"));
+        }
+        if release && flags & FLAG_SOURCES != 0 {
+            return Err(WireError::malformed(WHAT, "a release names no sources"));
         }
         let base = if flags & FLAG_OVER == 0 {
             None
@@ -324,6 +411,12 @@ impl CopyConfirmRequest {
             None
         } else {
             Some(read_u64(input, WHAT)?)
+        };
+        let sources = if flags & FLAG_SOURCES == 0 {
+            // ALLOC: none: an empty vector does not allocate.
+            Vec::new()
+        } else {
+            read_sources(input)?
         };
         let count = usize::try_from(input.vint(WHAT)?)
             .map_err(|_| WireError::malformed(WHAT, "a count is not negative"))?;
@@ -355,6 +448,7 @@ impl CopyConfirmRequest {
             release,
             deadline_millis,
             bulk: flags & FLAG_BULK != 0,
+            sources,
         })
     }
 }

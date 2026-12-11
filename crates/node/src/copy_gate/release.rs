@@ -85,6 +85,7 @@ impl ShardGate {
                 release: true,
                 deadline_millis: None,
                 bulk: false,
+                sources: Vec::new(),
             };
             // The answer is not read (a holder answers a release with its
             // process id, which says nothing of a copy): never retried.

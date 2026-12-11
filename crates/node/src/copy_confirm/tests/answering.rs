@@ -126,7 +126,7 @@ fn every_answer_is_counted_by_outcome_and_class() {
             r#"{"confirmed":2,"released":1,"release_failed":0,"refused":{"draining":1,"#,
             r#""not_owned":0,"#,
             r#""not_valid":0,"busy":0,"copy_failed":0,"off":0,"no_room":1,"stale":0,"#,
-            r#""need_whole":0,"expired":1},"publish":3,"bulk":2,"gets":4,"runs":3,"#,
+            r#""need_whole":0,"expired":1,"no_peer_copy":0},"publish":3,"bulk":2,"gets":4,"runs":3,"#,
             r#""bytes":30}"#
         )
     );

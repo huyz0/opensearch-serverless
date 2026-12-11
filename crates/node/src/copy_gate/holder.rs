@@ -28,6 +28,9 @@ pub(super) enum Answer {
     /// No call slot freed up on this node in time: the holder is not at
     /// fault, so it does not cool down.
     Busy,
+    /// No source named held the files, or none could be named (an index on
+    /// node disks): the sources are at fault, so it does not cool down.
+    NoSource,
 }
 
 /// How one list is sent.
@@ -218,8 +221,16 @@ impl ShardGate {
         }
         let mut answered: Option<String> = None;
         let mut mixed = false;
+        let sources = self.sources(&holder.node_id, key);
+        if sources.as_ref().is_some_and(Vec::is_empty) {
+            return Pass::Done(Answer::NoSource);
+        }
         for part in parts {
             let mut request = request(self, key, base, part);
+            if let Some(sources) = &sources {
+                // ALLOC: at most MAX_CONFIRM_SOURCES short ids a part.
+                request.sources = sources.clone();
+            }
             // A slot is waited for no longer than the round's timeout, so a
             // big list does not keep other shards waiting longer than that.
             let _slot = if spare {
@@ -242,6 +253,9 @@ impl ShardGate {
                 Ok(CopyConfirmResponse::Refused(Refusal::Stale)) => {
                     return Pass::Done(Answer::Stale);
                 }
+                Ok(CopyConfirmResponse::Refused(Refusal::NoPeerCopy)) => {
+                    return Pass::Done(Answer::NoSource);
+                }
                 _ => return Pass::Done(Answer::Refused),
             }
         }
@@ -257,7 +271,8 @@ impl ShardGate {
     /// Sends `request` to `holder` with the deadline and, for a drain's or
     /// a repair's ask, the bulk mark, unless the holder's process could not
     /// read them before; one that cannot is asked again at once without
-    /// them, and not sent them again.
+    /// them, and not sent them again. A request naming sources is never
+    /// sent without them: a holder that cannot read it is refused.
     fn call(
         &self,
         holder: &NodeLease,
@@ -278,7 +293,7 @@ impl ShardGate {
         }
         g.stats.calls.fetch_add(1, Ordering::Relaxed);
         match g.link.confirm(holder, request, deadline) {
-            Err(LinkError::Malformed) if flagged => {
+            Err(LinkError::Malformed) if flagged && request.sources.is_empty() => {
                 g.older.note(&holder.ephemeral_id);
                 g.stats.older_asks.fetch_add(1, Ordering::Relaxed);
                 request.deadline_millis = None;
@@ -313,5 +328,6 @@ pub(super) fn request(
         // Set as the call is sent, for a holder that reads them.
         deadline_millis: None,
         bulk: false,
+        sources: Vec::new(),
     }
 }

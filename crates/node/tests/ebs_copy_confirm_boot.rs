@@ -166,6 +166,7 @@ fn request(index_uuid: &str) -> CopyConfirmRequest {
         release: false,
         deadline_millis: None,
         bulk: false,
+        sources: Vec::new(),
     }
 }
 

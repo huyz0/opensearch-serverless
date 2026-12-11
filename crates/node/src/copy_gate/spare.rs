@@ -182,6 +182,9 @@ impl ShardGate {
                     .fetch_add(1, Ordering::Relaxed);
             }
             Answer::Refused => self.cool(node),
+            Answer::NoSource => {
+                self.gates.stats.no_source.fetch_add(1, Ordering::Relaxed);
+            }
             Answer::Busy | Answer::Stale => {}
         }
     }
