@@ -55,6 +55,7 @@ pub(crate) fn register(
         .map_err(store_error)?
         .with_remotes(crate::remote_roots::RemoteRoots::of(config))
         .with_gates(config.live.clone())
+        .with_fleet(config.fleet.clone())
         .with_registry(
             crate::settings::registry().map_err(|e| AssembleError::Settings(e.to_string()))?,
         )

@@ -53,14 +53,7 @@ pub(crate) fn refusal(on: bool, live: &[NodeLease]) -> Option<String> {
         // ALLOC: refusal path; one message.
         return Some("this node has not read the members yet".to_owned());
     }
-    live.iter().find(|l| !l.caps.ebs).map(|l| {
-        // ALLOC: refusal path; one message.
-        format!(
-            "node [{}] (build [{}]) does not serve ebs indices",
-            l.node_id,
-            l.version.as_deref().unwrap_or("unknown")
-        )
-    })
+    crate::writer::lacking_ebs(live)
 }
 
 /// Why `index.serverless.copies.min` set to `value` may not stand on an

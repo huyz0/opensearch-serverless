@@ -32,6 +32,9 @@ pub(super) struct Committers {
     /// so a trim finds its committer with the slot gone. As many as the
     /// role's index names, which it keeps the same way.
     ebs: Mutex<HashSet<String>>,
+    /// The members a shard of an index on node disks checks before it
+    /// opens: each must serve `ebs`.
+    fleet: OnceLock<Arc<super::LiveLeases>>,
 }
 
 impl Committers {
@@ -41,6 +44,7 @@ impl Committers {
             quorum: OnceLock::new(),
             // ALLOC: one uuid an ebs index opened here.
             ebs: Mutex::new(HashSet::new()),
+            fleet: OnceLock::new(),
         }
     }
 
@@ -78,6 +82,12 @@ impl WriterRole {
     #[must_use]
     pub fn with_quorum_log(&self, quorum: Arc<NodeLogCommitter>) -> bool {
         quorum.is_quorum() && self.committer.quorum.set(quorum).is_ok()
+    }
+
+    /// Refuses to open a shard of an index on node disks while a member of
+    /// `fleet` does not serve `ebs`. False when set already.
+    pub fn with_ebs_fleet(&self, fleet: Arc<super::LiveLeases>) -> bool {
+        self.committer.fleet.set(fleet).is_ok()
     }
 
     /// The quorum log's writer counters, on a node writing one.
@@ -164,9 +174,9 @@ impl WriterRole {
         &self,
         index: &IndexInfo,
         shard: u32,
-        settings: &[u8],
+        record: &oss_format::IndexRecord<'_>,
     ) -> Result<Option<IndexInfo>, String> {
-        let ebs = index.ebs || crate::write_log::storage_quorum_logged(settings);
+        let ebs = index.ebs || crate::write_log::storage_quorum_logged(record.settings);
         if let Some(why) = self.refuse_open(ebs) {
             // ALLOC: error path; one message.
             return Err(format!("[{}][{shard}] {why}", index.name));
@@ -176,6 +186,19 @@ impl WriterRole {
             ebs,
             ..index.clone()
         }))
+    }
+
+    /// Why a new head of shard `shard` of `index`, on node disks or not
+    /// (`on_disks`), must not be taken here: a member the lease thread last
+    /// saw does not serve `ebs`, and would read the shard's segments from
+    /// an object store that does not hold them. `None` when it may, and
+    /// before the lease thread's first pass.
+    pub(super) fn refuse_fleet(&self, index: &str, shard: u32, on_disks: bool) -> Option<String> {
+        let why = on_disks
+            .then(|| self.committer.fleet.get().and_then(|f| f.lacking_ebs()))
+            .flatten()?;
+        // ALLOC: error path; one message.
+        Some(format!("[{index}][{shard}] is on node disks and {why}"))
     }
 
     /// Why a shard of an index `ebs` or not must not open here; `None`

@@ -237,7 +237,7 @@ impl HeadOpener {
             None => None,
         };
         // Refused before any head is taken; opened as decided here.
-        let decided = role.decide_ebs(index, shard, record.settings)?;
+        let decided = role.decide_ebs(index, shard, &record)?;
         let index = decided.as_ref().unwrap_or(index);
         let ebs = index.ebs;
         let (ours, handed) = match handed {
@@ -245,6 +245,14 @@ impl HeadOpener {
             None => {
                 let slept = role.take_asleep(&index.uuid, shard);
                 let ours = self.still_ours(index, shard, slept);
+                // A new head is not taken while an old build is alive; one
+                // still ours, or handed over after a prepare, opens.
+                if ours.is_none()
+                    && let Some(why) =
+                        role.refuse_fleet(&index.name, shard, oss_format::on_node_disks(&record))
+                {
+                    return Err(OpenRefused::from(why));
+                }
                 // A bucket member's head is never handed over.
                 let handed = (ours.is_none() && record.bucket.is_none())
                     .then(|| self.transferred(role, index, shard))

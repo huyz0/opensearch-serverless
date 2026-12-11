@@ -57,6 +57,27 @@ impl LiveLeases {
     pub(crate) fn get(&self) -> Arc<[NodeLease]> {
         Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
+
+    /// Why a live member keeps an `ebs` index from being served: the
+    /// first whose lease does not name the capability, which would read
+    /// the index's segments from an object store that does not hold them.
+    /// `None` when every member last set serves `ebs`, or none was set yet.
+    #[must_use]
+    pub fn lacking_ebs(&self) -> Option<String> {
+        lacking_ebs(&self.get())
+    }
+}
+
+/// Why one of `live` keeps an `ebs` index from being served, or `None`.
+pub(crate) fn lacking_ebs(live: &[NodeLease]) -> Option<String> {
+    live.iter().find(|l| !l.caps.ebs).map(|l| {
+        // ALLOC: refusal path; one message.
+        format!(
+            "node [{}] (build [{}]) does not serve ebs indices",
+            l.node_id,
+            l.version.as_deref().unwrap_or("unknown")
+        )
+    })
 }
 
 /// What the timer reads and writes through.

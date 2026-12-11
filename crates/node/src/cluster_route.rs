@@ -49,6 +49,7 @@ pub struct ClusterService {
     registry: Option<Registry>,
     plugin_settings: Option<std::sync::Arc<crate::plugin_gates::settings::PluginSettings>>,
     gates: Option<crate::plugin_gates::PluginGates>,
+    fleet: Option<std::sync::Arc<crate::writer::LiveLeases>>,
 }
 
 /// The keys the register holds that the Java shell reads and this node's
@@ -181,6 +182,7 @@ impl ClusterService {
             registry: None,
             plugin_settings: None,
             gates: None,
+            fleet: None,
         })
     }
 
@@ -209,6 +211,14 @@ impl ClusterService {
         settings: std::sync::Arc<crate::plugin_gates::settings::PluginSettings>,
     ) -> Self {
         self.plugin_settings = Some(settings);
+        self
+    }
+
+    /// Refuses turning `serverless.storage.ebs.enabled` on while a member
+    /// `fleet` last saw does not serve `ebs` indices.
+    #[must_use]
+    pub fn with_fleet(mut self, fleet: Option<std::sync::Arc<crate::writer::LiveLeases>>) -> Self {
+        self.fleet = fleet;
         self
     }
 
@@ -307,6 +317,13 @@ impl ClusterService {
                 &mut warnings,
             )?;
         }
+        if let Some(why) = self
+            .fleet
+            .as_ref()
+            .and_then(|f| ebs_switch_refusal(&settings, f))
+        {
+            return Err(refuse(400, "illegal_argument_exception", why));
+        }
         // ALLOC: one pair of references a setting, bounded by the body.
         let changes: Vec<(&str, Option<&str>)> = settings
             .iter()
@@ -357,6 +374,23 @@ impl ClusterService {
         out.write_all(body.as_bytes())?;
         out.finish()
     }
+}
+
+/// Why an update turning `serverless.storage.ebs.enabled` on is refused:
+/// a member `fleet` last saw does not serve `ebs` indices. `None` for any
+/// other update.
+fn ebs_switch_refusal(settings: &[Setting], fleet: &crate::writer::LiveLeases) -> Option<String> {
+    let switch = &crate::copies_setting::STORAGE_EBS_ENABLED;
+    let on = settings
+        .iter()
+        .filter(|(k, _)| k == switch.key())
+        .any(|(_, v)| {
+            v.as_deref()
+                .is_some_and(|v| switch.parse(v.trim()) == Ok(true))
+        });
+    let why = on.then(|| fleet.lacking_ebs()).flatten()?;
+    // ALLOC: refusal path; one message.
+    Some(format!("{} cannot be turned on: {why}", switch.key()))
 }
 
 /// The routes of cluster settings and remote transport information.

@@ -53,6 +53,9 @@ impl WriterRole {
         // ALLOC: one shared reservation gate, once per writer node.
         self.native_flush = Some(Arc::new(WriteBufferGate(budget.clone())));
         self.set_standby_budget(budget);
+        if let Some(fleet) = &config.fleet {
+            let _ = self.with_ebs_fleet(Arc::clone(fleet));
+        }
     }
 }
 

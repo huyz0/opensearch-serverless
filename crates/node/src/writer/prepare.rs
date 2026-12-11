@@ -144,6 +144,11 @@ impl WriterRole {
             // ALLOC: error path; one message.
             return Err(format!("[{index_name}][{shard}] {why}"));
         }
+        // Nor while an old build is alive: the old holder keeps serving. A
+        // quorum-logged `hybrid` index is refused too; a move is optional.
+        if let Some(why) = self.refuse_fleet(index_name, shard, ebs) {
+            return Err(why);
+        }
         // ALLOC: one key a prepare, of at most PREPARED_NAME_BYTES.
         let key: Key = (index_uuid.to_owned(), shard);
         let room = self.room_for(&key, term, now_millis())?;

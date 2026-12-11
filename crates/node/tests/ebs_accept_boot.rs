@@ -126,3 +126,156 @@ fn an_ebs_index_is_created_only_while_the_switch_is_on() {
     assert_eq!(kept.status, 200, "{}", kept.text());
     assert!(kept.text().contains(r#""ebs""#), "{}", kept.text());
 }
+
+/// Plants a live member `old` beside `n1`, its build serving no `ebs`
+/// index and taking no role, so that nothing is placed on it.
+fn plant_old_member(store: &Arc<dyn BlobStore>) {
+    let mut buf = vec![0u8; oss_format::MAX_LEASE_BYTES];
+    let key = oss_format::lease_key("", "n1").expect("key");
+    let read = store
+        .read_register(&key, &mut buf)
+        .expect("read")
+        .expect("n1's lease");
+    let mut old = oss_format::NodeLease::parse(&buf[..read.len]).expect("parses");
+    old.node_id = "old".to_owned();
+    old.ephemeral_id = "e-old".to_owned();
+    old.version = Some("java".to_owned());
+    old.caps = oss_format::Caps::default();
+    old.set_roles(Vec::<String>::new());
+    // Enrolled as a member, as a node of that build would be.
+    let members = oss_cluster::Membership::new(
+        Arc::clone(store),
+        "",
+        Arc::new(oss_cluster::SystemClock),
+        oss_cluster::LeaseConfig {
+            ttl_millis: 600_000,
+            max_members: 16,
+            conditional_deletes: false,
+        },
+    )
+    .expect("membership");
+    members.renew(&old).expect("planted");
+}
+
+/// Whether a bulk of one document into `index` was taken, and its answer.
+fn bulk(node: &Node, index: &str) -> (bool, String) {
+    let body = format!("{{\"index\":{{\"_index\":\"{index}\",\"_id\":\"1\"}}}}\n{{\"n\":1}}\n");
+    let reply = support::request(node.addr(), "POST", "/_bulk", Some(body.as_bytes()));
+    let text = reply.text();
+    (
+        reply.status == 200 && text.contains("\"errors\":false"),
+        text,
+    )
+}
+
+/// Node `id` in `zone` of a fleet in three zones whose holders confirm
+/// copies, its store at `root/store`.
+fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> Node {
+    let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    oss_meta::ClusterConfig::new(Arc::clone(store), "")
+        .unwrap()
+        .update(
+            &[
+                (
+                    "cluster.routing.allocation.disk.threshold_enabled",
+                    Some("false"),
+                ),
+                (
+                    "cluster.routing.allocation.awareness.attributes",
+                    Some("zone"),
+                ),
+                ("serverless.lease.ttl_millis", Some("3000")),
+                ("serverless.copies.holder.enabled", Some("true")),
+                ("serverless.wal.node_log.quorum.replica.workers", Some("2")),
+                (
+                    "serverless.wal.node_log.quorum.ack_timeout_millis",
+                    Some("1000"),
+                ),
+                ("serverless.wal.node_log.quorum.enabled", Some("true")),
+                (
+                    "serverless.wal.node_log.quorum.replica.enabled",
+                    Some("true"),
+                ),
+            ],
+            &mut buf,
+        )
+        .unwrap();
+    let copies = root.join(format!("copies-{id}")).display().to_string();
+    let root = root.join("store").display().to_string();
+    let lookup = |key: &str| match key {
+        "OSS_LOCAL_COPY_DIR" => Some(copies.clone()),
+        "OSS_LOCAL_COPY_BYTES" => Some("16777216".to_owned()),
+        "OSS_LOCAL_COPY_MAX_EXTENTS" => Some("1000".to_owned()),
+        "OSS_NODE_ID" => Some(id.to_owned()),
+        "OSS_NODE_ATTR_ZONE" => Some(zone.to_owned()),
+        "OSS_STORE" => Some("fs".to_owned()),
+        "OSS_FS_ROOT" => Some(root.clone()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("100".to_owned()),
+        "OSS_JANITOR_EVERY_MS" => Some("200".to_owned()),
+        _ => None,
+    };
+    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    start(&config).expect("starts")
+}
+
+/// Bulks one document into `index` until it is taken or 60 s pass.
+fn bulk_until(node: &Node, index: &str) -> (bool, String) {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(60))
+        .expect("a near instant");
+    loop {
+        let (taken, text) = bulk(node, index);
+        if taken || Instant::now() > deadline {
+            return (taken, text);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+// docs/specs/ebs-accept AC-1, AC-2
+#[test]
+fn an_ebs_shard_does_not_open_while_an_old_build_is_alive() {
+    let dir = TempDir::new("ebs-accept-open");
+    std::fs::create_dir_all(dir.path().join("store")).unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(dir.path().join("store")).unwrap());
+    let n1 = zoned(&store, dir.path(), "n1", "az1");
+    let _rest = [
+        zoned(&store, dir.path(), "n2", "az2"),
+        zoned(&store, dir.path(), "n3", "az3"),
+    ];
+    switch(&n1, true);
+    let (status, text) = create_until(&n1, "first", EBS, 200);
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = create_until(&n1, "second", EBS, 200);
+    assert_eq!(status, 200, "{text}");
+    let (taken, text) = bulk_until(&n1, "first");
+    assert!(taken, "{text}");
+
+    plant_old_member(&store);
+    let (status, text) = create_until(&n1, "third", EBS, 501);
+    assert_eq!(status, 501, "the members now hold the old build: {text}");
+    assert!(text.contains("[old]"), "{text}");
+    // Off is always taken; on is refused while the old build is alive.
+    switch(&n1, false);
+    let again = support::request(
+        n1.addr(),
+        "PUT",
+        "/_cluster/settings",
+        Some(br#"{"persistent":{"serverless.storage.ebs.enabled":true}}"#),
+    );
+    assert_eq!(again.status, 400, "{}", again.text());
+    assert!(again.text().contains("node [old]"), "{}", again.text());
+    let read = support::request(n1.addr(), "GET", "/_cluster/settings?flat_settings", None);
+    assert!(
+        read.text()
+            .contains(r#""serverless.storage.ebs.enabled":"false""#),
+        "still off: {}",
+        read.text()
+    );
+    let (taken, text) = bulk(&n1, "second");
+    assert!(!taken, "{text}");
+    assert!(text.contains("is on node disks and node [old]"), "{text}");
+    let (taken, text) = bulk(&n1, "first");
+    assert!(taken, "a shard open already keeps serving: {text}");
+}
