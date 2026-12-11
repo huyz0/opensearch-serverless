@@ -2205,6 +2205,7 @@ dependencies = [
  "oss-mem",
  "oss-meta",
  "oss-ml",
+ "oss-obs",
  "oss-query",
  "oss-reader",
  "oss-replication",
@@ -2233,6 +2234,10 @@ dependencies = [
  "webpki-roots",
  "zip",
 ]
+
+[[package]]
+name = "oss-obs"
+version = "0.1.0"
 
 [[package]]
 name = "oss-plugin-echo"
@@ -2325,6 +2330,7 @@ dependencies = [
  "flate2",
  "memchr",
  "oss-mem",
+ "oss-obs",
  "oss-testkit",
  "proptest",
  "serde_json",

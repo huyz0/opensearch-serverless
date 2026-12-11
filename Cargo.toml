@@ -7,6 +7,7 @@ members = [
     "crates/types",
     "crates/anomaly",
     "crates/mem",
+    "crates/obs",
     "crates/ml",
     "crates/query",
     "crates/testkit",
@@ -64,6 +65,7 @@ oss-ext-native = { path = "crates/ext-native" }
 oss-plugin-sdk = { path = "crates/plugin-sdk" }
 oss-anomaly = { path = "crates/anomaly" }
 oss-mem = { path = "crates/mem" }
+oss-obs = { path = "crates/obs" }
 oss-ml = { path = "crates/ml" }
 oss-query = { path = "crates/query" }
 oss-edge = { path = "crates/edge" }

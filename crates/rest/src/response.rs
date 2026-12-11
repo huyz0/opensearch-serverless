@@ -54,7 +54,7 @@ pub struct Response<'a> {
     head_only: bool,
     http10: bool,
     connection: Option<&'static str>,
-    echo: [(&'static str, Option<&'a str>); 2],
+    echo: [(&'static str, Option<&'a str>); 3],
     /// What this request's store requests cost, when it asked.
     cost: Option<std::sync::Arc<dyn crate::cost::CostSession>>,
     /// The request's `filter_path`, applied to a JSON body that is not an error.
@@ -129,12 +129,21 @@ impl<'a> Response<'a> {
             head_only,
             http10: false,
             connection,
-            echo: [("x-opaque-id", opaque_id), ("x-request-id", request_id)],
+            echo: [
+                ("x-opaque-id", opaque_id),
+                ("x-request-id", request_id),
+                ("traceparent", None),
+            ],
             cost: None,
             filter: None,
             tap: None,
             warning: None,
         }
+    }
+
+    /// Answers with this `traceparent` (docs/specs/request-tracing).
+    pub(crate) fn set_traceparent(&mut self, traceparent: Option<&'a str>) {
+        self.echo[2].1 = traceparent;
     }
 
     /// Lets `tap` see the body as the handler writes it.
@@ -165,10 +174,11 @@ impl<'a> Response<'a> {
         self.cost = None;
     }
 
-    /// Marks the client as HTTP/1.0, which cannot read a chunked body: one
-    /// of unknown length is sent raw and the connection closes after it.
-    pub(crate) fn set_http10(&mut self) {
-        self.http10 = true;
+    /// Marks the client as HTTP/1.0 or not; HTTP/1.0 cannot read a chunked
+    /// body: one of unknown length is sent raw and the connection closes
+    /// after it.
+    pub(crate) fn set_http10(&mut self, http10: bool) {
+        self.http10 = http10;
     }
 
     /// Whether the connection must close after this response.

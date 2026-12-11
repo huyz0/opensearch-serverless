@@ -1,0 +1,6 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root
+src/trace.rs	new		W3C trace context (traceparent); the Java shell has no tracing yet
+src/ids.rs	new		cheap per-thread id generation
+src/context.rs	new		thread-local request context, the shape of the stock ThreadContext headers that carry it
+src/log.rs	new		JSON log lines with the request context as fields

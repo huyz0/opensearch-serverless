@@ -15,6 +15,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
+    oss_obs::log::set_node(&config.node_id.to_string());
     #[cfg(not(feature = "extensions"))]
     if std::env::var("OSS_EXTENSIONS_PERCENT").is_ok_and(|v| v.trim() != "0") {
         eprintln!(
