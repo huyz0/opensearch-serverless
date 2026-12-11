@@ -31,6 +31,7 @@ pub(crate) mod dangling;
 mod gate;
 #[path = "nodes_info.rs"]
 mod info_sections;
+pub mod io;
 mod path;
 #[path = "nodes_stats.rs"]
 mod stats;
@@ -38,7 +39,7 @@ mod stats;
 #[cfg(feature = "reader")]
 pub(crate) use gate::gate_counts;
 pub use gate::{GateCounts, SlotsReport};
-use path::split;
+use path::{MANAGER_ALIASES, MANAGER_COLUMNS, split};
 
 fn membership_unavailable() -> RestError {
     refuse(
@@ -86,12 +87,6 @@ const CAT_PARAMS: &[&str] = &[
     "cluster_manager_timeout",
 ];
 
-/// `_cat/cluster_manager`'s columns (`RestClusterManagerAction`).
-const MANAGER_COLUMNS: [&str; 4] = ["id", "host", "ip", "node"];
-
-/// Stock's other names for the cluster manager columns.
-const MANAGER_ALIASES: &[(&str, &str)] = &[("h", "host"), ("n", "node")];
-
 /// The answer to the nodes routes, over a [`HealthSource`]'s leases.
 pub struct NodesService {
     source: Arc<dyn HealthSource>,
@@ -109,6 +104,7 @@ pub struct NodesService {
     search_slots: Option<SlotsReport>,
     /// What the HTTP server has accepted and holds open, for `http`.
     connections: Option<Arc<oss_rest::Counters>>,
+    io: io::NodeIo,
     /// The routes the node serves, set once they are all mounted, for the
     /// `plugins` section of `GET /_nodes`.
     #[cfg(feature = "reader")]
@@ -134,6 +130,7 @@ impl NodesService {
             page_cache: None,
             search_slots: None,
             connections: None,
+            io: io::NodeIo::default(),
             #[cfg(feature = "reader")]
             routes: std::sync::OnceLock::new(),
         }

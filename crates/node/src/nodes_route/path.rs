@@ -75,3 +75,9 @@ pub(super) fn split(
     }
     Ok((nodes, metrics))
 }
+
+/// `_cat/cluster_manager`'s columns (`RestClusterManagerAction`).
+pub(super) const MANAGER_COLUMNS: [&str; 4] = ["id", "host", "ip", "node"];
+
+/// Stock's other names for the cluster manager columns.
+pub(super) const MANAGER_ALIASES: &[(&str, &str)] = &[("h", "host"), ("n", "node")];

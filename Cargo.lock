@@ -2220,6 +2220,7 @@ dependencies = [
  "rcgen",
  "regex",
  "ring",
+ "rustix",
  "rustls",
  "self_cell",
  "serde",
