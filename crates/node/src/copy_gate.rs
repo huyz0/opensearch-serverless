@@ -263,11 +263,19 @@ impl ShardGate {
         let Ok(all) = plan::resolve(&g.base, &shard, commit.entries) else {
             return GateVerdict::Short;
         };
-        // On node disks, the writer's copy counts once kept, before any ask.
-        if self.on_disks() && !self.keep_own(commit, &all) {
-            return GateVerdict::Short;
-        }
-        let writer = WriterCopy::Node(&g.node_id);
+        // On node disks, the writer's copy counts once kept, before any ask;
+        // while this node drains it is kept as holders' source alone.
+        let counted = !self.on_disks() || {
+            let Some(counted) = self.keep_own(commit, &all) else {
+                return GateVerdict::Short;
+            };
+            counted
+        };
+        let writer = if counted {
+            WriterCopy::Node(&g.node_id)
+        } else {
+            WriterCopy::Absent
+        };
         self.decide_files(
             rule,
             writer,
@@ -393,7 +401,11 @@ impl CopyGate for ShardGate {
         }
         let leases = g.leases.current();
         let at = (g.clock)();
-        let writer = WriterCopy::Node(&g.node_id);
+        let writer = if self.on_disks() && self.own_uncounted() {
+            WriterCopy::Absent
+        } else {
+            WriterCopy::Node(&g.node_id)
+        };
         let rule = self.rule(&config);
         let ranked = self.ranked(rule, writer, &leases, at);
         let excluded = self.cooling(now);

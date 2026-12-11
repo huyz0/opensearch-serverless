@@ -67,6 +67,9 @@ pub enum Waiting {
     /// A confirmation of this node's came after the barrier: released only
     /// once they are quiet again.
     Confirming,
+    /// This node still writes the shard of an index on node disks: its own
+    /// sets stay until the shard is handed to another writer.
+    Writer,
 }
 
 impl Waiting {
@@ -82,6 +85,7 @@ impl Waiting {
             Self::Moving => "moving",
             Self::Stale => "stale",
             Self::Confirming => "confirming",
+            Self::Writer => "writer",
         }
     }
 }

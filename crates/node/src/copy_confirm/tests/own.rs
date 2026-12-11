@@ -120,6 +120,52 @@ fn holder() -> (Holder, Arc<OwnCopier>, Arc<FakeState>, Arc<Gated>) {
     (holder, copier, node, state)
 }
 
+/// [`holder`] over `activity`, its draining check asserting it is read
+/// while the keep is in flight.
+fn watched(activity: &Arc<Activity>) -> (Holder, Arc<FakeState>, Arc<Gated>) {
+    let (_, copier, node, state) = holder();
+    *node.watched.lock().unwrap() = Some(Arc::clone(activity));
+    let holdings = Holdings::claim(
+        Arc::clone(&state) as Arc<dyn StateStore>,
+        "b/",
+        "node-1",
+        "e3",
+    )
+    .unwrap();
+    let holder = Holder::new(
+        copier as Arc<dyn CopyFiles>,
+        Arc::new(GroupRecord::new(Arc::new(holdings))),
+        Arc::clone(&node) as Arc<dyn HolderState>,
+        Arc::clone(activity),
+    );
+    (holder, node, state)
+}
+
+// docs/specs/ebs-accept EA-v-d: a writer's own copy that may count is in
+// flight from before the draining check and restarts the drain's quiet,
+// as a holder's answer; once this node drains it is kept, recorded, and
+// counts for nothing.
+#[test]
+fn an_own_copy_counts_and_is_waited_out_by_a_drain_only_while_not_draining() {
+    use std::time::Duration;
+    let activity = Arc::new(Activity::default());
+    let (holder, _, state) = watched(&activity);
+    assert_eq!(holder.keep_own_counted(&ask(3), &Directory), Ok(true));
+    assert!(
+        activity
+            .quiet_for()
+            .is_some_and(|q| q < Duration::from_secs(5)),
+        "the counted copy restarts the quiet"
+    );
+    assert_eq!(recorded(&state), ["uuid/3"]);
+    let fresh = Arc::new(Activity::default());
+    let (holder, node, state) = watched(&fresh);
+    node.draining.store(true, Ordering::Relaxed);
+    assert_eq!(holder.keep_own_counted(&ask(4), &Directory), Ok(false));
+    assert_eq!(fresh.quiet_for(), Some(Duration::MAX), "nothing confirmed");
+    assert_eq!(recorded(&state), ["uuid/4"], "kept all the same");
+}
+
 #[test]
 fn the_writers_own_copy_is_recorded_after_it_is_kept_draining_or_not() {
     let (holder, copier, node, state) = holder();

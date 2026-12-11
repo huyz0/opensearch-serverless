@@ -903,6 +903,8 @@ src/ebs_drain/tests.rs	new		the drain's test fakes: held shards, registers, the 
 src/ebs_drain/wiring.rs	new		the drain's real seams: confirm activity, holdings record, index looks over the store
 src/ebs_drain/tests/asks.rs	new		the drain's tests of what it asks, of whom, and when a shard goes
 src/ebs_drain/tests/pause.rs	new		the drain's tests of a writer paused between its gate and its swap
+src/ebs_drain/tests/writer.rs	new		the drain's tests of keeping the sets of a shard on node disks this node still writes
+src/ebs_drain/writes.rs	new		which shards of an index on node disks this node still writes, for the drain
 src/ebs_repair.rs	new		repair of a lost holder in hybrid mode: rendezvous coordinator, owner probe, pending register, record cleared after the grace (docs/specs/ebs-repair)
 src/ebs_repair/find.rs	new		how the repair finds lost processes: dead leases in the view and nodes that left it, with retries
 src/ebs_repair/end.rs	new		how the repair adds entries and ends those it coordinates: grace, backoff, lease read, clear, removal

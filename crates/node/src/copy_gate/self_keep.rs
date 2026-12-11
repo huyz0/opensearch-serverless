@@ -34,6 +34,29 @@ pub trait OwnKeep: Send + Sync {
     /// generation, as a holder does on a release; whether it did.
     fn release_own(&self, ask: &CopyConfirmRequest) -> bool;
 
+    /// [`Self::keep_own`], and whether the copy may count towards the
+    /// commit's copies (false once this node drains: kept as the source
+    /// holders copy from, never counted). The default, always counted, is
+    /// for keepers that never drain (test fakes); the node's holder
+    /// overrides it and [`Self::draining`].
+    ///
+    /// # Errors
+    ///
+    /// Why they were not kept.
+    fn keep_own_counted(
+        &self,
+        ask: &CopyConfirmRequest,
+        source: &dyn RangeSource,
+    ) -> Result<bool, Refusal> {
+        self.keep_own(ask, source).map(|()| true)
+    }
+
+    /// Whether this node drains now, so its own copies count for nothing;
+    /// never, by default (see [`Self::keep_own_counted`]).
+    fn draining(&self) -> bool {
+        false
+    }
+
     /// Copies, pins and records the commit a successor writer opens an
     /// `ebs` shard from, read from the nodes `ask` names and never the
     /// object store, waiting no longer than `until`. A keeper that cannot
@@ -59,6 +82,18 @@ impl OwnKeep for Holder {
 
     fn release_own(&self, ask: &CopyConfirmRequest) -> bool {
         Holder::release_own(self, ask)
+    }
+
+    fn keep_own_counted(
+        &self,
+        ask: &CopyConfirmRequest,
+        source: &dyn RangeSource,
+    ) -> Result<bool, Refusal> {
+        Holder::keep_own_counted(self, ask, source)
+    }
+
+    fn draining(&self) -> bool {
+        Holder::draining(self)
     }
 
     fn keep_taken(
@@ -154,14 +189,15 @@ impl ShardGate {
     /// Keeps the commit at `key` through `keep`: only what it adds to the
     /// set the writer last kept in full, as a holder is sent (a pin log
     /// append of the new files, not the whole list), the whole list when
-    /// that set is gone; remembered once kept.
+    /// that set is gone; remembered once kept. `Some` once kept, saying
+    /// whether the copy counts.
     fn keep_own_from(
         &self,
         keep: &dyn OwnKeep,
         key: Key,
         all: &Arc<[CopyFile]>,
         source: &dyn RangeSource,
-    ) -> bool {
+    ) -> Option<bool> {
         // A successor's first keep builds on the set it opened from.
         let last = self
             .state()
@@ -177,15 +213,15 @@ impl ShardGate {
             holder::request(self, key, base, files)
         };
         let resend = matches!(send, Sent::Over(..));
-        let kept = match keep.keep_own(&ask(send), source) {
+        let kept = match keep.keep_own_counted(&ask(send), source) {
             // The set it was over is gone (let go, shed): the whole list.
             // ALLOC: the commit's list, once a publish whose own set is gone.
             Err(Refusal::NeedWhole) if resend => keep
-                .keep_own(&ask(Sent::Whole(all.to_vec())), source)
-                .is_ok(),
-            answer => answer.is_ok(),
+                .keep_own_counted(&ask(Sent::Whole(all.to_vec())), source)
+                .ok(),
+            answer => answer.ok(),
         };
-        self.state().own = kept.then(|| Remembered {
+        self.state().own = kept.is_some().then(|| Remembered {
             key,
             ephemeral: OWN.to_owned(),
             files: held_after(last.as_ref(), OWN, key, all),
@@ -217,22 +253,35 @@ impl ShardGate {
     }
 
     /// Keeps the writer's own copy of `commit`, whose extents are `all`,
-    /// from the commit's source; false, counted, when there is no keeper
-    /// or source or the keep fails.
-    pub(super) fn keep_own(&self, commit: &GateCommit<'_>, all: &Arc<[CopyFile]>) -> bool {
+    /// from the commit's source: `Some` once kept, saying whether it counts
+    /// (not while this node drains); `None`, counted, when there is no
+    /// keeper or source or the keep fails.
+    pub(super) fn keep_own(&self, commit: &GateCommit<'_>, all: &Arc<[CopyFile]>) -> Option<bool> {
         let g = &self.gates;
         let kept = match (g.own.keep.get(), commit.source) {
             (Some(keep), Some(source)) => {
                 self.keep_own_from(keep.as_ref(), (commit.term, commit.generation), all, source)
             }
-            _ => false,
+            _ => None,
         };
-        let counter = if kept {
-            &g.stats.own_kept
-        } else {
-            &g.stats.own_refused
+        let counter = match kept {
+            Some(true) => &g.stats.own_kept,
+            Some(false) => {
+                g.stats.own_kept.fetch_add(1, Ordering::Relaxed);
+                &g.stats.own_uncounted
+            }
+            None => &g.stats.own_refused,
         };
         counter.fetch_add(1, Ordering::Relaxed);
         kept
+    }
+
+    /// Whether this node's own copies count for nothing now: it drains.
+    pub(super) fn own_uncounted(&self) -> bool {
+        self.gates
+            .own
+            .keep
+            .get()
+            .is_some_and(|keep| keep.draining())
     }
 }

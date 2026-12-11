@@ -286,6 +286,36 @@ impl Holder {
         self.keep(ask, Some(source), None, true)
     }
 
+    /// [`Self::keep_own`], and whether the copy may count towards the
+    /// commit's copies: not once this node drains (it is kept as the
+    /// source holders copy from, and a drain may let it go). A copy that
+    /// may count is in flight on the holder's [`Activity`] from before the
+    /// draining flag is read, and stamps it as a confirmation once kept, so
+    /// a drain's barrier waits it out as any holder's answer.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not kept, as a holder would refuse.
+    pub fn keep_own_counted(
+        &self,
+        ask: &CopyConfirmRequest,
+        source: &dyn RangeSource,
+    ) -> Result<bool, Refusal> {
+        let _flight = self.activity.enter();
+        let counted = !self.state.draining();
+        self.keep_own(ask, source)?;
+        if counted {
+            self.activity.confirmed();
+        }
+        Ok(counted)
+    }
+
+    /// Whether this node drains now: its own copies count for nothing.
+    #[must_use]
+    pub fn draining(&self) -> bool {
+        self.state.draining()
+    }
+
     /// Keeps the commit a successor writer opens an `ebs` shard from,
     /// copied from the nodes `ask` names (never the object store), waiting
     /// no longer than `until`: pinned, fsynced, then the shard recorded, as

@@ -296,6 +296,10 @@ fn holder(
     }
     let (slot, copies) = (Arc::clone(slot), Arc::clone(copies));
     let own_gates = assembled.role.copy_gates();
+    // A drain keeps the sets of the shards this node still writes.
+    let role = Arc::clone(&assembled.role);
+    // ALLOC: once a node.
+    let writes: crate::ebs_drain::Writes = Box::new(move |uuid, number| role.held(uuid, number));
     // Off the boot path: the record is reconciled, then the holder answers;
     // until then the action is refused as starting, and the node renews its
     // lease meanwhile.
@@ -343,7 +347,7 @@ fn holder(
             let drawn = Arc::clone(&watch);
             stats.set(Box::new(move || drawn.stats().json())).ok();
             gc.set(watch).ok();
-            ebs_drain::install(&drain, parts, copies, activity, holdings, live);
+            ebs_drain::install(&drain, parts, copies, activity, holdings, live, writes);
         })
         .map_err(|e| BootError::Cluster(format!("the holdings reconcile thread: {e}")))?;
     Ok(())
