@@ -288,6 +288,8 @@ fn capture_refusal(index: &str, e: CaptureError) -> RestError {
         )),
         CaptureError::Restoring => refuse(503, "cluster_block_exception", e.to_string()),
         CaptureError::Unsupported(why) => unsupported(why),
+        // Only a snapshot's describe answers this; a point in time does not.
+        CaptureError::OnNodeDisks => unsupported(e.to_string()),
         CaptureError::NothingPublished(shard) => refuse(
             409,
             "nothing_published",

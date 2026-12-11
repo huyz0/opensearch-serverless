@@ -73,3 +73,35 @@ fn an_indexs_merge_policy_is_read_flat_or_nested() {
         (Some(2), Some(2))
     );
 }
+
+// docs/specs/ebs-accept AC-4
+#[test]
+fn an_ebs_index_takes_its_own_count_and_never_fewer_than_two() {
+    let mut record = IndexRecord::new("e", "u1", 1);
+    assert_eq!(info(&record).expect("routing").0.min_copies, None, "plain");
+    record.settings = br#"{"index.serverless.storage.mode":"ebs"}"#;
+    assert_eq!(
+        info(&record).expect("routing").0.min_copies,
+        Some(2),
+        "unset"
+    );
+    assert_eq!(index_min_copies(&record), Some(2));
+    record.settings =
+        br#"{"index.serverless.storage.mode":"ebs","index.serverless.copies.min":"1"}"#;
+    assert_eq!(
+        info(&record).expect("routing").0.min_copies,
+        Some(2),
+        "under"
+    );
+    assert_eq!(index_min_copies(&record), Some(2));
+    record.settings =
+        br#"{"index.serverless.storage.mode":"ebs","index.serverless.copies.min":"3"}"#;
+    assert_eq!(info(&record).expect("routing").0.min_copies, Some(3));
+    record.settings = b"{}";
+    record.format = oss_format::EBS_FORMAT;
+    assert_eq!(
+        info(&record).expect("routing").0.min_copies,
+        Some(2),
+        "format"
+    );
+}

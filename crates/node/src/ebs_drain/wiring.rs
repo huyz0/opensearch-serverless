@@ -96,7 +96,7 @@ impl Desc {
             // ALLOC: as above, the layout's bytes.
             layout: record.unit_layout.map(Box::from),
             restoring: is_restoring(record.settings),
-            copies: crate::descriptor_routes::index_min_copies(record.settings),
+            copies: crate::descriptor_routes::index_min_copies(record),
             node_left: crate::descriptor_routes::index_node_left_delayed_millis(record.settings),
         }
     }

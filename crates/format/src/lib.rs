@@ -88,6 +88,7 @@ mod snapshot_restore;
 mod snapshot_state;
 mod snapshot_write;
 mod stock;
+mod storage_mode;
 mod tombstone;
 mod transport_secret;
 mod unit_layout;
@@ -234,6 +235,7 @@ pub use stock::{
     snapshot_info_json as stock_snapshot_info_json, to_json as stock_blob_to_json,
     verified_body as stock_verified_body,
 };
+pub use storage_mode::{STORAGE_MODE_KEY, off_hybrid, on_node_disks};
 pub use tombstone::{MAX_TOMBSTONE_BYTES, Tombstone, tombstone_bucket, tombstone_bucket_start};
 pub use verdicts::{
     MAX_VERDICTS, MAX_VERDICTS_BYTES, MAX_WHO_BYTES, Verdict, decode_verdicts, encode_verdicts,

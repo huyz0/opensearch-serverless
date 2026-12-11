@@ -331,6 +331,7 @@ impl IndexService {
         let (bucket_off, bucket_group) = bucket_settings(&asked.settings)?;
         let cost = cost_settings(&asked.settings)?;
         let ebs_refused = self.ebs_refusal(&asked.settings);
+        crate::ebs_accept::refuse_copies(ebs_refused.as_deref() != Some(""), &asked.settings)?;
         let mut read = crate::create_settings::checked_with(
             &asked.settings,
             asked.shards,

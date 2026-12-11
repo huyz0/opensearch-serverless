@@ -300,7 +300,7 @@ impl SettingsService {
         // Every name is resolved before the first write, so a name that is
         // no index refuses the whole request.
         let targets = self.targets(&expression, &mut read)?;
-        // A metadata block refuses the whole request before the first write.
+        // A metadata block or an ebs index's copy floor refuses all first.
         if !requested
             .iter()
             .all(|(k, _)| k.starts_with("index.blocks."))
@@ -312,6 +312,10 @@ impl SettingsService {
                     .map_err(|e| failed(&e.to_string()))?;
                 if let Target::Index(record) = held.target {
                     metadata_blocked(index, record.settings, &requested)?;
+                    crate::ebs_accept::refuse_copies(
+                        oss_format::on_node_disks(&record),
+                        &requested,
+                    )?;
                 }
             }
         }

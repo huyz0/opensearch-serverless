@@ -13,6 +13,10 @@ pub enum RemoteError {
     Format(String),
     /// The store failed.
     Store(String),
+    /// The leader index keeps its segments on node disks (an `ebs` index):
+    /// a follower copying from the leader's object store would miss them,
+    /// so a follow of it answers 501 until followers copy from holders.
+    OnNodeDisks,
 }
 
 /// A leader shard's published commit.
@@ -128,11 +132,15 @@ impl RemoteStore {
     /// # Errors
     ///
     /// [`RemoteError::Missing`] for no index, an alias or a tombstone;
+    /// [`RemoteError::OnNodeDisks`] for an `ebs` leader;
     /// [`RemoteError::Format`]; [`RemoteError::Store`].
     pub fn index_descriptor(&self, index: &str) -> Result<LeaderIndex, RemoteError> {
         let key = descriptor_key(&self.base, index).map_err(|e| format_error(&e))?;
         let (_, value) = self.read(&key, DESCRIPTOR_READ_BYTES)?;
         match NameRecord::parse(&value).map_err(|e| format_error(&e))? {
+            NameRecord::Index(record) if oss_format::on_node_disks(&record) => {
+                Err(RemoteError::OnNodeDisks)
+            }
             NameRecord::Index(record) => Ok(LeaderIndex {
                 uuid: record.uuid.to_string(), // ALLOC: one uuid a read.
                 number_of_shards: record.number_of_shards,

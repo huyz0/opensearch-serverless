@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use oss_format::NodeLease;
 
+use crate::copies_setting::EBS_MIN_COPIES;
 use crate::writer::LiveLeases;
 
 /// What a create checks before it makes an `ebs` index.
@@ -62,6 +63,53 @@ pub(crate) fn refusal(on: bool, live: &[NodeLease]) -> Option<String> {
     })
 }
 
+/// Why `index.serverless.copies.min` set to `value` may not stand on an
+/// `ebs` index, or `None`: a count under [`EBS_MIN_COPIES`] is refused, a
+/// reset (`None`) or a count that does not parse is left to the setting's
+/// own check.
+#[must_use]
+pub fn copies_refusal(value: Option<&str>) -> Option<String> {
+    let count = crate::copies_setting::INDEX_MIN_COPIES
+        .parse(value?.trim())
+        .ok()?;
+    (usize::try_from(count).unwrap_or(0) < EBS_MIN_COPIES).then(|| {
+        // ALLOC: refusal path; one message.
+        format!(
+            "an ebs index needs {} [{EBS_MIN_COPIES}] or more, not [{count}]",
+            crate::copies_setting::INDEX_MIN_COPIES.key()
+        )
+    })
+}
+
+/// Refuses with 400 a create or settings update that sets
+/// `index.serverless.copies.min` under [`EBS_MIN_COPIES`] on an index on
+/// node disks (`on_disks`); any other index checks nothing.
+///
+/// # Errors
+///
+/// The refusal, as `illegal_argument_exception`.
+pub fn refuse_copies(
+    on_disks: bool,
+    requested: &[(String, Option<String>)],
+) -> Result<(), oss_rest::RestError> {
+    if !on_disks {
+        return Ok(());
+    }
+    let key = crate::copies_setting::INDEX_MIN_COPIES.key();
+    match requested
+        .iter()
+        .filter(|(k, _)| k == key)
+        .find_map(|(_, v)| copies_refusal(v.as_deref()))
+    {
+        Some(why) => Err(crate::route_util::refuse(
+            400,
+            "illegal_argument_exception",
+            why,
+        )),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,5 +148,29 @@ mod tests {
         fleet.set(vec![lease("a", true), lease("b", false)].into());
         assert!(accept.check().is_err(), "an old node joined");
         assert!(EbsAccept::new(switch, None).check().is_err(), "no fleet");
+    }
+
+    // docs/specs/ebs-accept AC-4
+    #[test]
+    fn a_count_under_two_is_refused() {
+        assert!(copies_refusal(Some("1")).is_some());
+        assert!(copies_refusal(Some(" 1 ")).is_some());
+        assert_eq!(copies_refusal(Some("2")), None);
+        assert_eq!(copies_refusal(None), None, "a reset");
+        assert_eq!(copies_refusal(Some("x")), None, "the setting's own check");
+        assert!(
+            refuse_copies(
+                false,
+                &[("index.serverless.copies.min".into(), Some("1".into()))]
+            )
+            .is_ok()
+        );
+        assert!(
+            refuse_copies(
+                true,
+                &[("index.serverless.copies.min".into(), Some("1".into()))]
+            )
+            .is_err()
+        );
     }
 }

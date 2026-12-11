@@ -30,6 +30,9 @@ pub enum CaptureError {
     Restoring,
     /// The index is one this slice cannot freeze.
     Unsupported(&'static str),
+    /// The index keeps its segments on node disks (an `ebs` index), which a
+    /// copy made from the object store would miss.
+    OnNodeDisks,
     /// A shard has published nothing, so there is no commit to freeze, and a
     /// view of the rest would silently cover part of the index.
     NothingPublished(u32),
@@ -48,6 +51,9 @@ impl fmt::Display for CaptureError {
             Self::IsAlias => f.write_str("the name is an alias, not one index"),
             Self::Restoring => f.write_str(oss_format::RESTORING_WHY),
             Self::Unsupported(why) => f.write_str(why),
+            Self::OnNodeDisks => f.write_str(
+                "the index keeps its segments on node disks (index.serverless.storage.mode [ebs]), and copying it is not supported yet",
+            ),
             Self::NothingPublished(shard) => write!(
                 f,
                 "shard {shard} has published nothing yet, so there is no commit to freeze"

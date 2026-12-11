@@ -2,6 +2,8 @@
 
 use crate::support;
 
+mod ebs_copies;
+
 use std::net::TcpListener;
 use std::sync::Arc;
 

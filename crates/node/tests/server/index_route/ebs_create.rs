@@ -98,3 +98,34 @@ fn an_ebs_index_never_joins_a_shared_bucket() {
     assert_eq!(plain.status, 200, "{}", plain.text());
     assert_eq!(bucket_of(&r, "plain").as_deref(), Some("b-plain"));
 }
+
+// docs/specs/ebs-accept AC-4
+#[test]
+fn an_ebs_index_is_created_with_two_copies_or_more() {
+    let r = ebs_rig(true, &[lease("a", true)]);
+    let one = r#"{"settings":{"index.serverless.storage.mode":"ebs","index.serverless.bucket":"off","index.serverless.copies.min":1}}"#;
+    let refused = call(&r, "PUT", "/logs", Some(one));
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(
+        refused.text().contains("ebs index needs"),
+        "{}",
+        refused.text()
+    );
+    assert_eq!(format_of(&r, "logs"), None);
+
+    let three = one.replace(":1}", ":3}");
+    let made = call(&r, "PUT", "/logs", Some(&three));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let plain = call(
+        &r,
+        "PUT",
+        "/plain",
+        Some(r#"{"settings":{"index.serverless.copies.min":1}}"#),
+    );
+    assert_eq!(
+        plain.status,
+        200,
+        "a plain index takes one: {}",
+        plain.text()
+    );
+}

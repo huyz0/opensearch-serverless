@@ -71,6 +71,8 @@ pub(crate) fn captured(e: CaptureError, index: &str) -> RestError {
         CaptureError::IsAlias => refused(is_alias(index)),
         CaptureError::Restoring => refuse(503, "cluster_block_exception", e.to_string()),
         CaptureError::Unsupported(_) => refused(unsupported_layout(index)),
+        // ALLOC: error path; the failure's words.
+        CaptureError::OnNodeDisks => refuse(501, "unsupported_operation_exception", e.to_string()),
         CaptureError::NothingPublished(shard) => refused(nothing_published(index, shard)),
         CaptureError::Replaced => refused(conflict("the index changed while it was captured")),
         CaptureError::Meta(MetaError::Blob(ref b)) => unavailable(b),

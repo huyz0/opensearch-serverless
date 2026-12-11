@@ -94,7 +94,8 @@ impl SnapshotTaker {
     ///
     /// [`CaptureError::NoSuchIndex`], [`CaptureError::IsAlias`] and
     /// [`CaptureError::Unsupported`] for an index whose live units are not
-    /// all its slots (the Java's own record parser refuses such a record).
+    /// all its slots (the Java's own record parser refuses such a record);
+    /// [`CaptureError::OnNodeDisks`] for an `ebs` index.
     pub fn describe(
         &self,
         descriptors: &DescriptorStore,
@@ -105,6 +106,9 @@ impl SnapshotTaker {
             Target::Index(record) => {
                 if oss_format::is_restoring(record.settings) {
                     return Err(CaptureError::Restoring);
+                }
+                if oss_format::on_node_disks(&record) {
+                    return Err(CaptureError::OnNodeDisks);
                 }
                 let units = if record.bucket.is_some() {
                     // ALLOC: the one shard, once a take.

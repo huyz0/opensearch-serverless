@@ -72,6 +72,11 @@ pub const PUBLISH_GATE: ChoiceSetting = ChoiceSetting::new(
 )
 .dynamic();
 
+/// The fewest copies an `ebs` index's commits need, the writer's own
+/// included: its segments are on node disks only, so one copy leaves none
+/// to repair from (docs/specs/ebs-accept).
+pub const EBS_MIN_COPIES: usize = 2;
+
 /// `serverless.copies.min` (was `OSS_EBS_MIN_COPIES`): copies a commit
 /// needs, the writer's own included.
 pub const MIN_COPIES: IntSetting = IntSetting::new(

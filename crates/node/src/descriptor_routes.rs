@@ -95,8 +95,16 @@ fn split_max_bytes(settings: &[(String, Json)]) -> Option<u64> {
 
 /// `index.serverless.copies.min`, flat or nested, when set and within the
 /// setting's bounds.
-fn min_copies(settings: &[(String, Json)]) -> Option<usize> {
-    count(settings, &crate::copies_setting::INDEX_MIN_COPIES)
+///
+/// An index on node disks (`on_disks`) takes its own count, never the
+/// cluster's, and never fewer than two (docs/specs/ebs-accept).
+fn min_copies(settings: &[(String, Json)], on_disks: bool) -> Option<usize> {
+    let own = count(settings, &crate::copies_setting::INDEX_MIN_COPIES);
+    if on_disks {
+        let floor = crate::copies_setting::EBS_MIN_COPIES;
+        return Some(own.map_or(floor, |n| n.max(floor)));
+    }
+    own
 }
 
 /// The count `setting` names, flat or nested, when set and within its bounds.
@@ -174,12 +182,13 @@ pub(crate) fn index_node_left_delayed_millis(settings: &[u8]) -> Option<u64> {
     }
 }
 
-/// `index.serverless.copies.min` in a descriptor's settings JSON, when set
-/// and within bounds.
-pub(crate) fn index_min_copies(settings: &[u8]) -> Option<usize> {
-    match parse(settings) {
-        Ok(Json::Obj(members)) => min_copies(&members),
-        _ => None,
+/// `index.serverless.copies.min` in a descriptor's settings, when set and
+/// within bounds; on an `ebs` index, its own count floored at two.
+pub(crate) fn index_min_copies(record: &IndexRecord<'_>) -> Option<usize> {
+    let on_disks = oss_format::on_node_disks(record);
+    match parse(record.settings) {
+        Ok(Json::Obj(members)) => min_copies(&members, on_disks),
+        _ => on_disks.then_some(crate::copies_setting::EBS_MIN_COPIES),
     }
 }
 
@@ -373,7 +382,7 @@ fn descriptor_info(
         routing_required,
         write_block: write_block(&settings),
         split_max_bytes: split_max_bytes(&settings),
-        min_copies: min_copies(&settings),
+        min_copies: min_copies(&settings, oss_format::on_node_disks(record)),
         spare: count(&settings, &crate::copies_setting::INDEX_SPARE),
         copy_gate: copy_gate(&settings),
         merge: crate::index_merge::policy(|key| scalar(&settings, key)),
