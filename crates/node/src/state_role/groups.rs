@@ -22,6 +22,7 @@ pub struct GroupEntry {
 #[derive(Default)]
 pub struct GroupSet {
     map: RwLock<HashMap<u64, GroupEntry>>,
+    joiner: RwLock<Option<Arc<dyn super::handlers::Joiner>>>,
 }
 
 impl GroupSet {
@@ -49,6 +50,49 @@ impl GroupSet {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&group)
             .cloned()
+    }
+
+    /// Lets a message for an unknown group start it through `joiner`.
+    pub fn set_joiner(&self, joiner: Arc<dyn super::handlers::Joiner>) {
+        *self.joiner.write().unwrap_or_else(PoisonError::into_inner) = Some(joiner);
+    }
+
+    /// What starts unknown groups, if anything.
+    #[must_use]
+    pub fn joiner(&self) -> Option<Arc<dyn super::handlers::Joiner>> {
+        self.joiner
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Forgets `group`.
+    pub fn remove(&self, group: u64) {
+        self.map
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&group);
+    }
+
+    /// Whether `group` is held with this very slot.
+    #[must_use]
+    pub fn has_slot(&self, group: u64, slot: &Arc<ServiceSlot>) -> bool {
+        self.get(group).is_some_and(|e| Arc::ptr_eq(&e.slot, slot))
+    }
+
+    /// How many groups are held.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.map
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    /// Whether no group is held.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// The groups held, in no order.

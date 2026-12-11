@@ -9,7 +9,7 @@ use oss_state::ranges::{RangeStore, SplitOutcome};
 use oss_state::wire::Request;
 
 const ROOT: u64 = 1;
-const CHILD: u64 = 8;
+const CHILD: u64 = (GROUP << 32) | 8;
 
 fn started(cluster: &Cluster) -> RangeStore<super::super::NodeGroups> {
     // The root group starts empty on every node at once: nothing it could
@@ -186,4 +186,69 @@ fn a_range_that_fills_is_split_by_its_leader_and_loses_no_key() {
     for s in &splitters {
         s.stop();
     }
+}
+
+#[test]
+fn a_split_taken_back_drops_the_child_on_every_node() {
+    let cluster = Cluster::new("splitback", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let store = started(&cluster);
+    retry("bootstrap", || store.bootstrap(GROUP).ok());
+    for k in ["a", "n"] {
+        retry("a write", || store.create(k, k.as_bytes()).ok());
+    }
+    retry("begin", || {
+        store.begin_split(GROUP, "m", CHILD, vec![0, 1, 2]).ok()
+    });
+    // The child starts everywhere, but nothing registers it in the root map.
+    for m in &cluster.members {
+        retry("the child on a node", || m.groups.get(CHILD));
+    }
+    let out = retry("abort", || store.abort_split(GROUP).ok());
+    assert_eq!(out, SplitOutcome::Cancelled);
+    for m in &cluster.members {
+        retry("the child gone", || {
+            m.groups.get(CHILD).is_none().then_some(())
+        });
+        let dir = super::super::ChildStarter::dir_of(&m.dir, CHILD);
+        retry("its directory gone", || (!dir.exists()).then_some(()));
+    }
+    // The range serves its whole span again.
+    retry("a write above the cut", || store.create("n2", b"v").ok());
+}
+
+#[test]
+fn a_replica_that_missed_the_cut_starts_as_a_joiner_and_catches_up() {
+    let cluster = Cluster::new("rejoin", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let store = started(&cluster);
+    retry("bootstrap", || store.bootstrap(GROUP).ok());
+    for k in ["a", "m", "n", "z"] {
+        retry("a write", || store.create(k, k.as_bytes()).ok());
+    }
+    // Node 2 cannot make the child's directory when the split is announced,
+    // so it never cuts its own copy.
+    let blocker = super::super::ChildStarter::dir_of(&cluster.members[2].dir, CHILD);
+    std::fs::write(&blocker, b"in the way").expect("blocker");
+    retry("begin", || {
+        store.begin_split(GROUP, "m", CHILD, vec![0, 1, 2]).ok()
+    });
+    retry("finish", || match store.finish_split(GROUP) {
+        Ok(SplitOutcome::Committed) => Some(()),
+        _ => None,
+    });
+    for m in &cluster.members[..2] {
+        retry("the child on a node", || m.groups.get(CHILD));
+    }
+    assert!(cluster.members[2].groups.get(CHILD).is_none());
+    // The way is clear: the child's leader keeps sending to node 2, which
+    // starts the group empty as a joiner, and the leader brings it up.
+    std::fs::remove_file(&blocker).expect("unblock");
+    let service = retry("the child on the missed node", || {
+        cluster.members[2].groups.get(CHILD)?.slot.get()
+    });
+    retry("its configuration and data", || {
+        (service.voters().len() == 3 && service.status().applied >= 2).then_some(())
+    });
+    retry("a write to the child", || store.create("p", b"v").ok());
 }

@@ -354,6 +354,17 @@ impl Outbound for ReplicaOutbound {
         ReplicaOutbound::members(self, members, own);
     }
 
+    fn split_cancelled(&self, child: u64) {
+        let sink = self
+            .splits
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(sink) = sink {
+            sink.split_cancelled(self.group, child);
+        }
+    }
+
     fn split(&self, child: u64, replicas: Vec<NodeId>, kv: Box<oss_state::Kv>) {
         let sink = self
             .splits

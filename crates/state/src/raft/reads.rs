@@ -21,6 +21,12 @@ impl Raft {
         {
             return;
         }
+        if let Op::Range(crate::range::RangeOp::Split { replicas, .. }) = &op
+            && let Err(why) = self.check_split(replicas)
+        {
+            self.respond(req, Reply::Refused(why));
+            return;
+        }
         let bytes = op.bytes();
         if self.uncommitted.saturating_add(bytes) > self.cfg.max_uncommitted_bytes {
             self.respond(req, Reply::Busy);

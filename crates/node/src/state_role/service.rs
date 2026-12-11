@@ -28,6 +28,9 @@ pub trait Outbound: Send + Sync {
     /// again for the same child after a restart.
     #[allow(clippy::boxed_local)]
     fn split(&self, _child: u64, _replicas: Vec<NodeId>, _kv: Box<oss_state::Kv>) {}
+
+    /// The split that made `child` was taken back: drop it.
+    fn split_cancelled(&self, _child: u64) {}
 }
 
 /// How a service runs.
@@ -96,6 +99,7 @@ struct Shared {
     stop: AtomicBool,
     failed: AtomicBool,
     removed: AtomicBool,
+    voters: Mutex<Vec<NodeId>>,
     settings: ServiceSettings,
 }
 
@@ -121,6 +125,7 @@ impl Service {
             stop: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             removed: AtomicBool::new(false),
+            voters: Mutex::new(Vec::new()),
             status: Default::default(),
             settings,
         });
@@ -215,6 +220,16 @@ impl Service {
         }
     }
 
+    /// The voters of the configuration this replica last reported (empty
+    /// until it reports one).
+    pub fn voters(&self) -> Vec<NodeId> {
+        self.shared
+            .voters
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// Whether the driver stopped on a disk failure: the node reports the
     /// role unready and starts the group again from its disk.
     pub fn failed(&self) -> bool {
@@ -248,6 +263,13 @@ impl Drop for Service {
     }
 }
 
+// Remembers the voters of a configuration and tells the outbound side.
+fn report(shared: &Shared, out: &dyn Outbound, m: &oss_state::members::Members, own: NodeId) {
+    *shared.voters.lock().unwrap_or_else(PoisonError::into_inner) =
+        m.voters.iter().copied().collect();
+    out.members(m, own);
+}
+
 fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
     let tick = shared.settings.tick;
     let mut next_tick = Instant::now()
@@ -256,7 +278,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
     let mut pending: HashMap<u64, (Arc<Slot>, Instant, bool)> = HashMap::new();
     let mut next_req = 1u64;
     let own = host.raft().id();
-    out.members(host.raft().members(), own);
+    report(shared, out, host.raft().members(), own);
     while !shared.stop.load(Ordering::SeqCst) {
         let (peers, calls) = {
             let mut q = shared.queues.lock().unwrap_or_else(PoisonError::into_inner);
@@ -311,7 +333,8 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                                 encode_msg(&msg, &mut body);
                                 out.send(to, body);
                             }
-                            Out::Members(m) => out.members(&m, own),
+                            Out::Members(m) => report(shared, out, &m, own),
+                            Out::SplitCancelled { child } => out.split_cancelled(child),
                             Out::Split {
                                 child,
                                 replicas,

@@ -67,7 +67,8 @@ impl Group {
             match o {
                 Out::Send { to, msg } => self.wire.push_back((i as NodeId, to, msg)),
                 Out::Reply { req, reply } => self.replies.push((req, reply)),
-                Out::Members(_) | Out::Removed | Out::Split { .. } => {}
+                Out::Members(_) | Out::Removed | Out::Split { .. } | Out::SplitCancelled { .. } => {
+                }
             }
         }
     }

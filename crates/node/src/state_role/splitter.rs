@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use oss_state::NodeId;
 use oss_state::command::{Query, Reply};
 use oss_state::range::RangeState;
 use oss_state::ranges::{Groups, ROOT, RangeStore, SplitOutcome};
@@ -174,11 +173,14 @@ fn try_split(
     ) {
         return false;
     }
-    let (Some(at), Some(members), Some(draw)) = (at, entry.members.as_ref(), store.groups().draw())
-    else {
+    let (Some(at), Some(draw)) = (at, store.groups().draw()) else {
         return false;
     };
-    let replicas: Vec<NodeId> = members.voters.iter().map(|(v, _)| *v).collect();
+    // The group's current voters, as its driver last reported them.
+    let replicas = service.voters();
+    if replicas.is_empty() {
+        return false;
+    }
     let child = id.checked_shl(32).unwrap_or(0) | (draw & 0xffff_ffff);
     if groups.get(child).is_some() {
         return false;

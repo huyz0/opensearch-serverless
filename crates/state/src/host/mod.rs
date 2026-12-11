@@ -48,6 +48,12 @@ pub enum Out {
         /// What the child starts with.
         kv: Box<crate::kv::Kv>,
     },
+    /// The split announced for `child` was taken back: the replica holding
+    /// it drops it. Sent once, only by a process that announced the split.
+    SplitCancelled {
+        /// The child that never served.
+        child: u64,
+    },
     /// Answer a client request.
     Reply {
         /// The request's id.
@@ -122,6 +128,7 @@ pub struct Host {
     failed: bool,
     cut_at: u64,
     announced: u64,
+    announced_at: String,
 }
 
 impl Host {
@@ -159,6 +166,7 @@ impl Host {
             failed: false,
             cut_at: 0,
             announced: 0,
+            announced_at: String::new(),
         })
     }
 
@@ -294,8 +302,23 @@ impl Host {
     // A pending split whose cut this replica can make is announced once.
     fn announce_split(&mut self, out: &mut Vec<Out>) {
         let kv = self.raft.kv();
-        let Some(p) = kv.range().pending.as_ref() else {
+        let pending = kv.range().pending.as_ref();
+        if self.announced != 0 && pending.is_none_or(|p| p.child != self.announced) {
+            // The announced split ended; one that left this range's end
+            // beyond its split key was taken back.
+            let cancelled = kv
+                .range()
+                .end
+                .as_deref()
+                .is_none_or(|e| e > self.announced_at.as_str());
+            if cancelled {
+                out.push(Out::SplitCancelled {
+                    child: self.announced,
+                });
+            }
             self.announced = 0;
+        }
+        let Some(p) = pending else {
             return;
         };
         if p.child == self.announced {
@@ -308,6 +331,7 @@ impl Host {
                 kv: Box::new(cut),
             });
             self.announced = p.child;
+            self.announced_at.clone_from(&p.at);
         }
     }
 

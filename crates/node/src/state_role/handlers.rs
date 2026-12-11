@@ -93,6 +93,20 @@ fn bad(why: &str) -> RemoteException {
     RemoteException::status(why, "BAD_REQUEST")
 }
 
+/// Starts a group this node was never told of, when a member of the node's
+/// own configuration sends it a message for it.
+pub trait Joiner: Send + Sync {
+    /// A message for `group` came from the node `from`, which this node
+    /// does not hold. Must not block.
+    fn join(&self, group: u64, from: &str);
+}
+
+/// The node a verified request came from.
+fn sender_node<'a>(request: &'a Request<'_>) -> Option<&'a str> {
+    let header = request.variable.header(MAC_HEADER)?;
+    sender_of(header)?.split('/').next()
+}
+
 /// Answers `internal:serverless/state/replica`.
 pub struct ReplicaHandler {
     groups: Arc<GroupSet>,
@@ -114,10 +128,13 @@ impl Handler for ReplicaHandler {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
         let frame = StateFrame::read(&mut Input::new(request.message))
             .map_err(|_| bad("malformed state frame"))?;
-        let entry = self
-            .groups
-            .get(frame.group)
-            .ok_or_else(|| bad("not this node's group"))?;
+        let Some(entry) = self.groups.get(frame.group) else {
+            if let (Some(joiner), Some(from)) = (self.groups.joiner(), sender_node(request)) {
+                joiner.join(frame.group, from);
+                return Err(RemoteException::rejected("the group is starting"));
+            }
+            return Err(bad("not this node's group"));
+        };
         let members = entry
             .members
             .ok_or_else(|| bad("the group has no member list"))?;

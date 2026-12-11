@@ -191,8 +191,41 @@ impl Raft {
         {
             return Err("the learner has not caught up");
         }
+        if self.split_in_flight() && !self.cfg.bug(Bug::MemberDuringSplit) {
+            return Err("a split is pending");
+        }
         let mut probe = self.members.clone();
         probe.apply(op)
+    }
+
+    /// Whether a split is pending or sits in the log above the commit.
+    fn split_in_flight(&self) -> bool {
+        self.kv.range().pending.is_some()
+            || (self.commit.saturating_add(1)..=self.last_index()).any(|i| {
+                matches!(
+                    self.entry(i),
+                    Some(Entry {
+                        op: Op::Range(crate::range::RangeOp::Split { .. }),
+                        ..
+                    })
+                )
+            })
+    }
+
+    /// Why the leader refuses a split now, if it does.
+    pub(super) fn check_split(&self, replicas: &[NodeId]) -> Result<(), &'static str> {
+        if !self.cfg.bug(Bug::SplitDuringMember)
+            && (replicas.len() != self.members.voters.len()
+                || !replicas.iter().all(|r| self.members.voters.contains(r)))
+        {
+            return Err("the replicas are not the group's voters");
+        }
+        if self.cfg_at.last().is_some_and(|i| *i > self.commit)
+            && !self.cfg.bug(Bug::SplitDuringMember)
+        {
+            return Err("membership change in flight");
+        }
+        Ok(())
     }
 
     /// A proposal of a member change: refused with a reason, or appended.

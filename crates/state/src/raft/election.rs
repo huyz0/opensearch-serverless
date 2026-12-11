@@ -247,7 +247,9 @@ impl Raft {
     }
 
     fn on_prevote(&mut self, from: NodeId, term: u64, last_index: u64, last_term: u64) {
-        if self.in_lease() {
+        // A replica that has not learned a configuration holds nothing a
+        // vote could rest on.
+        if self.in_lease() || self.members.voters.is_empty() {
             return;
         }
         let grant = term > self.term && self.up_to_date(last_index, last_term);
@@ -273,7 +275,8 @@ impl Raft {
 
     fn on_vote(&mut self, from: NodeId, last_index: u64, last_term: u64) {
         let free = self.vote.is_none() || self.vote == Some(from);
-        let grant = free && self.up_to_date(last_index, last_term);
+        let grant =
+            free && !self.members.voters.is_empty() && self.up_to_date(last_index, last_term);
         if grant {
             self.vote = Some(from);
             self.persist_hard();

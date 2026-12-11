@@ -11,7 +11,7 @@ fn entry(term: u64, index: u64, op: Op) -> Entry {
 
 // Replica 0 of five holds the old leader's unreplicated-enough entry at
 // index 2 (term 2), campaigns, and is elected with the votes of 1 and 2.
-fn elected(bug: Bug) -> (Raft, u64) {
+pub(super) fn elected(bug: Bug) -> (Raft, u64) {
     let create = Op::Create {
         key: "x".into(),
         value: b"1".to_vec(),
@@ -76,7 +76,7 @@ fn elected(bug: Bug) -> (Raft, u64) {
     (r, term)
 }
 
-fn ack(r: &mut Raft, from: NodeId, term: u64, index: u64) {
+pub(super) fn ack(r: &mut Raft, from: NodeId, term: u64, index: u64) {
     sync_all(
         r,
         Input::Recv {

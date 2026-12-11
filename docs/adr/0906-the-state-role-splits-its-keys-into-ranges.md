@@ -50,3 +50,14 @@ Merge, load-based split points, automatic moves, leases, follower reads, automat
 ## Build order
 
 6a (state crate, simulation): `Op::Range`, bounds and pending split in snapshots/digest/WAL, `WrongRange`/`Moving`, the local cut at index 1, a stub root register for create/tombstone, split under crashes, partitions, loss and snapshots with a routing client; planted faults: empty configured child, pending split missing from the snapshot, key served by both ranges, Shrink before a seeded quorum, duplicate child id, CancelSplit after the create. 6b: `RangeClient` with the root map and per-range listing in the sim. 6c: node `GroupSet`, split driver, boot, a real-transport test.
+
+## Addendum: boot and the plugin client
+
+Two independent reviews agreed (no tie-break needed).
+
+- **Boot layout.** A voter opens group 1 (the root: `ranges/*` only, never split) and group 2 (the first data range) on the voter list. Group 2 may start empty from the voter list only on a true first boot, when neither group has a marker or a directory; this is the one exception to R4(d), for group 2 only. Plugin registers go to the data ranges, never to group 1. Existing group-1 plugin data is not migrated: `serverless.state.backend=group` is new and the default is `blob`, so a test cluster on the old layout is wiped.
+- **Wipe safety.** Every group has an `.opened` marker beside its directory. A group whose marker exists and whose `identity` is missing is refused, and is never started as a joiner under its old id; `reopen` also scans markers, since a wiped directory is what a directory scan cannot see.
+- **Bootstrap.** Any node may run `RangeStore::bootstrap(2)`, because Init applies once and the root create is a compare-and-set. It runs only after the root answered authoritatively with no `ranges/` key, never after a failed reload.
+- **Client.** The plugin store is one `RangeStore<NodeGroups>` per node over the voter list (a non-voter calls the voters), replacing the single-group client. Counters stay outside it; the breaker is per group inside `NodeGroups`. A failed reload keeps the cached map. Reloads are single-flight and rate limited; `Moving` retries back off; `NodeGroups` clients are bounded.
+- **Root rule.** The root refuses any key outside `ranges/`.
+- **Code corrections.** The child directory is `<dir>-g<id>` (not `<dir>/g<id>`); a map value is the 8-byte child id.

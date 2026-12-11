@@ -27,6 +27,9 @@ use super::service::{Service, ServiceSettings};
 pub trait SplitSink: Send + Sync {
     /// Group `parent` applied a split: start `child` on `replicas` from `kv`.
     fn split(&self, parent: u64, child: u64, replicas: Vec<NodeId>, kv: Box<Kv>);
+
+    /// Group `parent` took its split back: drop `child`.
+    fn split_cancelled(&self, parent: u64, child: u64);
 }
 
 struct Running {
@@ -55,6 +58,8 @@ pub struct ChildSettings {
     pub wire_timeout: Duration,
     /// Messages a peer's send lane holds.
     pub lane_cap: usize,
+    /// The most groups this node holds; a joiner is refused past it.
+    pub max_groups: usize,
 }
 
 /// Starts and holds the child groups of a node.
@@ -65,6 +70,12 @@ pub struct ChildStarter {
     settings: ChildSettings,
     running: Mutex<Vec<Running>>,
     starting: Mutex<HashSet<u64>>,
+    // Children dropped after a taken-back split: never joined again.
+    dropped: Mutex<HashSet<u64>>,
+    // Children whose split this node was told of, with their replicas.
+    known: Mutex<std::collections::HashMap<u64, Vec<NodeId>>>,
+    // Joins started and not yet finished.
+    joining: Mutex<HashSet<u64>>,
     stopped: AtomicBool,
 }
 
@@ -79,6 +90,9 @@ impl ChildStarter {
             settings,
             running: Mutex::new(Vec::new()),
             starting: Mutex::new(HashSet::new()),
+            dropped: Mutex::new(HashSet::new()),
+            known: Mutex::new(std::collections::HashMap::new()),
+            joining: Mutex::new(HashSet::new()),
             stopped: AtomicBool::new(false),
         })
     }
@@ -124,7 +138,22 @@ impl ChildStarter {
     /// # Errors
     /// The directory or a thread failed.
     pub fn start(&self, child: u64, replicas: &[NodeId], cut: Option<&Kv>) -> std::io::Result<()> {
-        if self.groups.get(child).is_some() || self.stopped.load(Ordering::SeqCst) {
+        self.start_as(child, replicas, cut, false)
+    }
+
+    // `join`: with no cut and no directory, start empty as a joiner, which
+    // never elects and takes its configuration and data from the leader.
+    fn start_as(
+        &self,
+        child: u64,
+        replicas: &[NodeId],
+        cut: Option<&Kv>,
+        join: bool,
+    ) -> std::io::Result<()> {
+        if self.groups.get(child).is_some()
+            || self.stopped.load(Ordering::SeqCst)
+            || self.is_dropped(child)
+        {
             return Ok(());
         }
         // One start of a child at a time, whoever asks.
@@ -136,7 +165,7 @@ impl ChildStarter {
         {
             return Ok(());
         }
-        let done = self.start_held(child, replicas, cut);
+        let done = self.start_held(child, replicas, cut, join);
         self.starting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -144,7 +173,13 @@ impl ChildStarter {
         done
     }
 
-    fn start_held(&self, child: u64, replicas: &[NodeId], cut: Option<&Kv>) -> std::io::Result<()> {
+    fn start_held(
+        &self,
+        child: u64,
+        replicas: &[NodeId],
+        cut: Option<&Kv>,
+        join: bool,
+    ) -> std::io::Result<()> {
         let s = &self.settings;
         let dir = Self::dir_of(&s.dir, child);
         if dir.exists() && !dir.join("identity").exists() {
@@ -155,17 +190,23 @@ impl ChildStarter {
         if !dir.join("identity").exists() {
             // With nothing to start from there is nothing to do: a replica
             // never makes a child empty.
-            let Some(kv) = cut else {
-                return Ok(());
-            };
-            Host::seed(disk.as_ref(), s.me, replicas, kv)
-                .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+            match cut {
+                Some(kv) => Host::seed(disk.as_ref(), s.me, replicas, kv)
+                    .map_err(|e| std::io::Error::other(format!("{e:?}")))?,
+                None if join => {}
+                None => return Ok(()),
+            }
         }
         let mut cfg = s.config.clone();
         cfg.seed = fnv(&s.node_id, child);
         let host = Host::open(s.me, replicas.to_vec(), cfg, s.host.clone(), disk)
             .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
-        let voters: Vec<NodeId> = host.raft().members().voters.iter().copied().collect();
+        let mut voters: Vec<NodeId> = host.raft().members().voters.iter().copied().collect();
+        if voters.is_empty() {
+            // A joiner does not know the group yet: it talks to every node
+            // that may hold it, and the group's own list takes over.
+            voters = s.names.iter().map(|(id, _)| *id).collect();
+        }
         let peers: Vec<(NodeId, String)> = s
             .names
             .iter()
@@ -220,6 +261,56 @@ impl ChildStarter {
         Ok(())
     }
 
+    /// Stops `child`, forgets it and deletes its directory: its split was
+    /// taken back, so it never served and holds nothing a client wrote.
+    pub fn drop_child(&self, child: u64) {
+        self.dropped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(child);
+        // No start of this child runs while it is taken apart: claim it,
+        // waiting out one that is under way.
+        let until = std::time::Instant::now()
+            .checked_add(Duration::from_secs(10))
+            .unwrap_or_else(std::time::Instant::now);
+        while !self
+            .starting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(child)
+        {
+            if std::time::Instant::now() > until {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let gone = {
+            let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+            running
+                .iter()
+                .position(|r| r.slot.get().is_some() && self.groups.has_slot(child, &r.slot))
+                .map(|i| running.remove(i))
+        };
+        self.groups.remove(child);
+        if let Some(r) = gone {
+            r.slot.clear();
+            r.service.stop();
+            r.out.stop();
+        }
+        let _ = std::fs::remove_dir_all(Self::dir_of(&self.settings.dir, child));
+        self.starting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&child);
+    }
+
+    fn is_dropped(&self, child: u64) -> bool {
+        self.dropped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&child)
+    }
+
     /// Stops every child.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
@@ -233,7 +324,21 @@ impl ChildStarter {
 }
 
 impl SplitSink for ChildStarter {
+    fn split_cancelled(&self, _parent: u64, child: u64) {
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        // Stopping a driver waits for it: not on the parent's driver.
+        let _ = thread::Builder::new()
+            .name(format!("state-drop-{child}"))
+            .spawn(move || me.drop_child(child));
+    }
+
     fn split(&self, _parent: u64, child: u64, replicas: Vec<NodeId>, kv: Box<Kv>) {
+        self.known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(child, replicas.clone());
         if !replicas.contains(&self.settings.me) || self.groups.get(child).is_some() {
             return;
         }
@@ -247,6 +352,58 @@ impl SplitSink for ChildStarter {
             .spawn(move || {
                 let _ = me.start(child, &replicas, Some(&kv));
             });
+    }
+}
+
+impl super::handlers::Joiner for ChildStarter {
+    fn join(&self, group: u64, from: &str) {
+        // Only for a child whose split this node was told of and holds a
+        // place in, from a configured peer, one at a time and while there
+        // is room: a node never grows a group on a stranger's say-so.
+        let me = self.settings.me;
+        let told = self
+            .known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&group)
+            .is_some_and(|r| r.contains(&me));
+        if !told
+            || self.groups.get(group).is_some()
+            || self.is_dropped(group)
+            || !self.settings.names.iter().any(|(_, n)| n == from)
+        {
+            return;
+        }
+        {
+            let mut joining = self.joining.lock().unwrap_or_else(PoisonError::into_inner);
+            if joining.contains(&group)
+                || self.groups.len().saturating_add(joining.len()) >= self.settings.max_groups
+            {
+                return;
+            }
+            joining.insert(group);
+        }
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        let spawned = thread::Builder::new()
+            .name(format!("state-join-{group}"))
+            .spawn({
+                let me = Arc::clone(&me);
+                move || {
+                    let _ = me.start_as(group, &[], None, true);
+                    me.joining
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&group);
+                }
+            });
+        if spawned.is_err() {
+            me.joining
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&group);
+        }
     }
 }
 

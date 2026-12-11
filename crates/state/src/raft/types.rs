@@ -41,6 +41,10 @@ pub enum Bug {
     NoRevert,
     /// A learner is promoted before it caught up.
     PromoteEarly,
+    /// A member change may start while a split is pending.
+    MemberDuringSplit,
+    /// A split may start while a member change is uncommitted.
+    SplitDuringMember,
     /// A leader commits an entry of an earlier term once a quorum holds it
     /// (the case the paper's figure 8 shows losing a committed entry).
     CommitOldTerm,

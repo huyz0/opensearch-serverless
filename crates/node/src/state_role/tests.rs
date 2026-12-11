@@ -274,9 +274,11 @@ impl Cluster {
                 },
                 wire_timeout: Duration::from_secs(10),
                 lane_cap: 256,
+                max_groups: 8,
             },
         );
         outbound.set_splits(Arc::clone(&starter) as _);
+        self.members[i].groups.set_joiner(Arc::clone(&starter) as _);
         self.members[i].starter = Some(starter);
         self.members[i].outbound = Some(outbound);
         self.members[i].slot.set(Arc::new(service));

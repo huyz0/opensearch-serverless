@@ -169,9 +169,11 @@ pub(super) fn wire(
             service: state.resolved.service.clone(),
             wire_timeout: WIRE_TIMEOUT,
             lane_cap: PEER_LANE_CAP,
+            max_groups: state.resolved.split.max_groups,
         },
     );
     out.set_splits(Arc::clone(&starter) as _);
+    groups.set_joiner(Arc::clone(&starter) as _);
     let service = Arc::new(
         Service::start(host, Arc::clone(&out) as _, state.resolved.service.clone())
             .map_err(|e| fail("the state driver", &e))?,
