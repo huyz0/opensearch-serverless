@@ -13,7 +13,7 @@ A search runs wholly on the node that received it; the call it makes to another 
 "slowest_node": "w"
 ```
 
-`nodes` lists the nodes this search called, slowest first, at most 8; calls to more than 8 distinct nodes are added to one entry named `others` (a real node of that name merges into it); `slowest_node` can name it. It is an empty array, and `slowest_node` is absent, for a search that called no node (the usual case: a held shard under a grant). The time is the wall time of each call as the caller saw it, so it includes the network and the peer's own work and cannot be split between them; calls made on parallel threads add up and can exceed the search's wall time.
+`nodes` lists the nodes this search called, slowest first, at most 8; calls to more than 8 distinct nodes are added to one entry named `others` (a real node of that name merges into it); `slowest_node` names the slowest named node, never `others`. It is an empty array, and `slowest_node` is absent, for a search that called no node (the usual case: a held shard under a grant). The time is the wall time of each call as the caller saw it, so it includes the network and the peer's own work and cannot be split between them; calls made on parallel threads add up and can exceed the search's wall time.
 
 Not in this slice: the peer's own breakdown carried back on its reply (the tail action's reply is a fixed wire shape shared with the Java shell), and a Java peer's time beyond the round trip.
 

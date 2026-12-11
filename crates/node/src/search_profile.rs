@@ -18,7 +18,8 @@ fn escaped(name: &str) -> String {
     let mut out = Vec::new(); // ALLOC: one node name, only for a profile.
     let _ = oss_rest::write_json_str(&mut out, name);
     let text = String::from_utf8(out).unwrap_or_default();
-    text.trim_matches('"').to_owned()
+    let inner = text.strip_prefix('"').unwrap_or(&text);
+    inner.strip_suffix('"').unwrap_or(inner).to_owned()
 }
 
 /// The `"profile":{...}` member of a response, from the tally of the request
@@ -52,9 +53,12 @@ pub(crate) fn member() -> String {
         })
         .collect::<Vec<_>>() // ALLOC: at most NAMED + 1 entries, only for a profile.
         .join(",");
-    let slowest = legs.first().map_or(String::new(), |(node, _, _)| {
-        format!(",\"slowest_node\":\"{}\"", escaped(node))
-    });
+    let slowest = legs
+        .iter()
+        .find(|(node, _, _)| node != cost::PEER_OTHERS)
+        .map_or(String::new(), |(node, _, _)| {
+            format!(",\"slowest_node\":\"{}\"", escaped(node))
+        });
     // ALLOC: one small string, only for a search that asked for a profile.
     format!(
         "\"profile\":{{\"shards\":[],\"serverless\":{{\"took_in_nanos\":{total},\
@@ -224,6 +228,22 @@ mod tests {
             let v: serde_json::Value = serde_json::from_slice(&sink).unwrap();
             assert_eq!(v["a"], 1);
             assert!(v["profile"]["serverless"]["store"]["get"].is_u64());
+        }
+    }
+}
+
+#[cfg(test)]
+mod peer_tests {
+    use super::escaped;
+
+    // docs/specs/search-profile-peers AC-3: a name is written as the inside of
+    // a JSON string, whatever it holds.
+    #[test]
+    fn a_node_name_with_quotes_and_backslashes_stays_valid_json() {
+        for name in ["w", "a\"", "\"a", "b\\", "\"\"", "c\nd"] {
+            let json = format!("\"{}\"", escaped(name));
+            let back: String = serde_json::from_str(&json).expect("valid json");
+            assert_eq!(back.replace(['\n'], "\n"), name.replace(['\n'], "\n"));
         }
     }
 }

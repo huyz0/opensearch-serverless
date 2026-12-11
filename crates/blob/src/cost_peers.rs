@@ -63,21 +63,23 @@ impl RequestCost {
 
 /// Adds the time since its creation to a node's leg of the request on drop.
 #[must_use = "the call is timed until the timer drops"]
-pub struct PeerTimer(Option<(std::sync::Arc<RequestCost>, String, Instant)>);
+pub struct PeerTimer<'a>(Option<(std::sync::Arc<RequestCost>, &'a str, Instant)>);
 
-impl Drop for PeerTimer {
+impl Drop for PeerTimer<'_> {
     fn drop(&mut self) {
         if let Some((cost, node, began)) = self.0.take() {
             let nanos = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            cost.legs.add(&node, nanos);
+            cost.legs.add(node, nanos);
         }
     }
 }
 
 /// Times a call to `node` on this thread until the timer drops; nothing when
-/// the thread works for no single request.
-pub fn peer_call(node: &str) -> PeerTimer {
-    PeerTimer(capture().map(|cost| (cost, node.to_owned(), Instant::now()))) // ALLOC: one name a peer call of a request with a tally.
+/// the thread works for no single request (a scope shared by several
+/// requests adds to none). A failed call counts, and the time includes
+/// decoding the answer.
+pub fn peer_call(node: &str) -> PeerTimer<'_> {
+    PeerTimer(capture().map(|cost| (cost, node, Instant::now())))
 }
 
 #[cfg(test)]

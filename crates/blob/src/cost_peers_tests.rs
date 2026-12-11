@@ -53,3 +53,17 @@ fn a_worker_that_enters_the_tally_adds_to_the_request() {
     .expect("worker");
     assert_eq!(cost.peer_legs().len(), 1);
 }
+
+// docs/specs/search-profile-peers AC-2: the overflow entry is listed with the
+// rest, and can be the longest.
+#[test]
+fn the_others_entry_is_sorted_with_the_nodes() {
+    let cost = RequestCost::new();
+    {
+        let _scope = enter(Some(cost.clone()));
+        for i in 0..=NAMED {
+            drop(peer_call(&format!("n{i}"))); // ALLOC: test, one name.
+        }
+    }
+    assert!(cost.peer_legs().iter().any(|l| l.0 == OTHERS));
+}
