@@ -15,6 +15,7 @@ use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
 
+use super::groups::GroupSet;
 use super::service::Service;
 
 /// The group's voters: a numeric id each, and the node id that speaks for
@@ -94,14 +95,18 @@ fn bad(why: &str) -> RemoteException {
 
 /// Answers `internal:serverless/state/replica`.
 pub struct ReplicaHandler {
-    members: Members,
-    service: Arc<ServiceSlot>,
+    groups: Arc<GroupSet>,
 }
 
 impl ReplicaHandler {
-    /// Handles messages for the group's service once it is set.
+    /// Handles messages for one group's service once it is set.
     pub fn new(members: Members, service: Arc<ServiceSlot>) -> Self {
-        Self { members, service }
+        Self::over(GroupSet::single(members.group, Some(members), service))
+    }
+
+    /// Handles messages for every group in `groups`.
+    pub fn over(groups: Arc<GroupSet>) -> Self {
+        Self { groups }
     }
 }
 
@@ -109,16 +114,19 @@ impl Handler for ReplicaHandler {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
         let frame = StateFrame::read(&mut Input::new(request.message))
             .map_err(|_| bad("malformed state frame"))?;
-        if frame.group != self.members.group {
-            return Err(bad("not this node's group"));
-        }
-        let from = self
+        let entry = self
+            .groups
+            .get(frame.group)
+            .ok_or_else(|| bad("not this node's group"))?;
+        let members = entry
             .members
+            .ok_or_else(|| bad("the group has no member list"))?;
+        let from = members
             .voter_of(request)
             .ok_or_else(|| RemoteException::security("not a member of the group", "FORBIDDEN"))?;
         let msg = decode_msg(&frame.body).ok_or_else(|| bad("malformed replica message"))?;
-        let service = self
-            .service
+        let service = entry
+            .slot
             .get()
             .ok_or_else(|| RemoteException::rejected("the state role is starting"))?;
         // A full queue drops the message, as the network may.
@@ -129,9 +137,8 @@ impl Handler for ReplicaHandler {
 
 /// Answers `internal:serverless/state/call`.
 pub struct CallHandler {
-    group: u64,
+    groups: Arc<GroupSet>,
     wait: Duration,
-    service: Arc<ServiceSlot>,
 }
 
 impl CallHandler {
@@ -139,11 +146,13 @@ impl CallHandler {
     /// most `wait` for the driver. `wait` must not exceed the clients'
     /// per-attempt timeout, or a worker stays parked after its caller left.
     pub fn new(group: u64, wait: Duration, service: Arc<ServiceSlot>) -> Self {
-        Self {
-            group,
-            wait,
-            service,
-        }
+        Self::over(GroupSet::single(group, None, service), wait)
+    }
+
+    /// Runs calls on every group in `groups`. A range operation is taken
+    /// only from a member of the group it is for.
+    pub fn over(groups: Arc<GroupSet>, wait: Duration) -> Self {
+        Self { groups, wait }
     }
 }
 
@@ -151,12 +160,24 @@ impl Handler for CallHandler {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
         let frame = StateFrame::read(&mut Input::new(request.message))
             .map_err(|_| bad("malformed state frame"))?;
-        if frame.group != self.group {
-            return Err(bad("not this node's group"));
-        }
+        let entry = self
+            .groups
+            .get(frame.group)
+            .ok_or_else(|| bad("not this node's group"))?;
         let call = decode_request(&frame.body).ok_or_else(|| bad("malformed state request"))?;
-        let service = self
-            .service
+        if matches!(call, oss_state::wire::Request::Op(oss_state::Op::Range(_)))
+            && !entry
+                .members
+                .as_ref()
+                .is_some_and(|m| m.voter_of(request).is_some())
+        {
+            return Err(RemoteException::security(
+                "a range operation is for the group's own members",
+                "FORBIDDEN",
+            ));
+        }
+        let service = entry
+            .slot
             .get()
             .ok_or_else(|| RemoteException::rejected("the state role is starting"))?;
         let reply = service.call(call, self.wait);
@@ -166,7 +187,7 @@ impl Handler for CallHandler {
         // After the driver has answered, a failure is not a refusal: it is
         // not a 400, so a client never replays the write.
         StateFrame {
-            group: self.group,
+            group: frame.group,
             body,
             ..StateFrame::default()
         }

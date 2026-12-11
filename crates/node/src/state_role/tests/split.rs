@@ -1,0 +1,116 @@
+//! A range split over the real transport: three nodes, a root group, a
+//! data range that splits into a child each replica cuts for itself
+//! (`#[cfg(test)]`, docs/specs/ebs-state-role AC-32).
+
+use super::*;
+use oss_state::Kv;
+use oss_state::command::{Query, Reply};
+use oss_state::ranges::{RangeStore, SplitOutcome};
+use oss_state::wire::Request;
+
+const ROOT: u64 = 1;
+const CHILD: u64 = 8;
+
+fn started(cluster: &Cluster) -> RangeStore<super::super::NodeGroups> {
+    // The root group starts empty on every node at once: nothing it could
+    // lose.
+    let replicas: Vec<NodeId> = cluster.names.iter().map(|(id, _)| *id).collect();
+    for m in &cluster.members {
+        let starter = m.starter.as_ref().expect("starter");
+        starter
+            .start(ROOT, &replicas, Some(&Kv::new(Config::default().max_bytes)))
+            .expect("root");
+    }
+    // Range operations are taken from the group's own members only: the
+    // driver speaks as the first node.
+    let groups = super::super::NodeGroups::new(
+        cluster.names.clone(),
+        link(&cluster.addresses, &identity(&node_name(0), "e0")),
+        ClientSettings {
+            deadline: Duration::from_secs(20),
+            attempt: Duration::from_secs(10),
+            ..ClientSettings::default()
+        },
+    );
+    RangeStore::new(groups)
+}
+
+fn retry<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let until = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
+    while Instant::now() < until {
+        if let Some(v) = f() {
+            return v;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("timed out: {what}");
+}
+
+#[test]
+fn a_range_splits_and_every_replica_serves_the_child_it_cut() {
+    let cluster = Cluster::new("split", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let store = started(&cluster);
+    // A node that is not a member of the group cannot change its range.
+    let outsider = super::super::NodeGroups::new(
+        cluster.names.clone(),
+        link(&cluster.addresses, &identity("client", "ec")),
+        ClientSettings {
+            deadline: Duration::from_secs(5),
+            attempt: Duration::from_secs(2),
+            ..ClientSettings::default()
+        },
+    );
+    let init = Request::Op(oss_state::Op::Range(oss_state::range::RangeOp::Init {
+        start: String::new(),
+        end: None,
+    }));
+    let refused = oss_state::ranges::Groups::exchange(&outsider, GROUP, &init);
+    assert!(!matches!(refused, Some(Reply::Done)), "{refused:?}");
+    retry("bootstrap", || store.bootstrap(GROUP).ok());
+    for k in ["a", "b", "c", "m", "n", "z"] {
+        retry("a write", || store.create(k, k.as_bytes()).ok());
+    }
+    retry("begin", || {
+        store.begin_split(GROUP, "m", CHILD, vec![0, 1, 2]).ok()
+    });
+    let out = retry("finish", || match store.finish_split(GROUP) {
+        Ok(SplitOutcome::Committed) => Some(SplitOutcome::Committed),
+        _ => None,
+    });
+    assert_eq!(out, SplitOutcome::Committed);
+    for k in ["a", "m", "z"] {
+        let got = retry("a read", || store.read(k, &mut [0u8; 8]).ok());
+        let _ = got;
+    }
+    retry("a write above the split", || store.create("n2", b"v").ok());
+    retry("a write below the split", || store.create("b2", b"v").ok());
+    // Every node holds the child group, in a directory of its own.
+    for m in &cluster.members {
+        assert!(m.groups.get(CHILD).is_some());
+    }
+    // Only the child holds the upper half.
+    let ask = Request::Query(Query::Range);
+    let parent = retry("range", || {
+        let g = super::super::Group::new(
+            GROUP,
+            cluster.names.clone(),
+            link(&cluster.addresses, &identity("client", "ec")),
+            ClientSettings::default(),
+        );
+        match oss_state::store::Exchange::exchange(&g, &ask) {
+            Some(Reply::Range(r)) => Some(r),
+            _ => None,
+        }
+    });
+    assert_eq!(parent.end.as_deref(), Some("m"));
+    let all = retry("a listing", || {
+        let mut keys = Vec::new();
+        store
+            // LIST: the in-memory groups, no object store.
+            .list("", None, 100, &mut |k, _| keys.push(k.to_owned()))
+            .ok()
+            .map(|_| keys)
+    });
+    assert_eq!(all, ["a", "b", "b2", "c", "m", "n", "n2", "z"]);
+}

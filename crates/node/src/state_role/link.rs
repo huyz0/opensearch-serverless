@@ -184,9 +184,15 @@ pub struct ReplicaOutbound {
     cap: usize,
     learned: Learned,
     stop: Arc<AtomicBool>,
+    splits: RwLock<Option<Arc<dyn super::children::SplitSink>>>,
 }
 
 impl ReplicaOutbound {
+    /// Sends the splits this group applies to `sink`.
+    pub fn set_splits(&self, sink: Arc<dyn super::children::SplitSink>) {
+        *self.splits.write().unwrap_or_else(PoisonError::into_inner) = Some(sink);
+    }
+
     /// Sends `group`'s messages to `peers` (`(voter id, node id)`) through
     /// `link`, each call waiting at most `timeout`, each peer's queue
     /// holding at most `cap` messages. Members the group adds later are
@@ -216,6 +222,7 @@ impl ReplicaOutbound {
             cap,
             learned,
             stop: Arc::new(AtomicBool::new(false)),
+            splits: RwLock::new(None),
         });
         for (id, node) in peers {
             out.open(id, node)?;
@@ -345,6 +352,17 @@ impl Outbound for ReplicaOutbound {
 
     fn members(&self, members: &oss_state::members::Members, own: NodeId) {
         ReplicaOutbound::members(self, members, own);
+    }
+
+    fn split(&self, child: u64, replicas: Vec<NodeId>, kv: Box<oss_state::Kv>) {
+        let sink = self
+            .splits
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(sink) = sink {
+            sink.split(self.group, child, replicas, kv);
+        }
     }
 }
 

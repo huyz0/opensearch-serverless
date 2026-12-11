@@ -5,15 +5,21 @@
 //! [ADR 0904]: ../../../../docs/adr/0904-the-state-role-speaks-over-the-transport.md
 //! [`StateStore`]: oss_blob::state::StateStore
 
+mod children;
 mod client;
+mod groups;
 mod handlers;
 mod link;
+mod node_groups;
 mod service;
 pub mod settings;
 
+pub use children::{ChildSettings, ChildStarter, SplitSink};
 pub use client::{ClientSettings, Group, GroupClient};
+pub use groups::{GroupEntry, GroupSet};
 pub use handlers::{CallHandler, Members, ReplicaHandler, ServiceSlot};
 pub use link::{LeaseOf, LinkError, Peer, PeerProcess, ReplicaOutbound, TransportLink};
+pub use node_groups::NodeGroups;
 pub use service::{Outbound, Service, ServiceSettings, Status};
 
 #[cfg(test)]

@@ -18,6 +18,8 @@ use oss_transport::node::{DiscoveryNode, NodeRole, TransportAddress};
 use oss_transport::server::{Handlers, Lane, Server, ServerConfig};
 use oss_transport::version::WireVersion;
 
+use super::children::{ChildSettings, ChildStarter};
+use super::groups::GroupSet;
 use super::handlers::ServiceSlot;
 use super::*;
 
@@ -65,6 +67,8 @@ struct Member {
     slot: Arc<ServiceSlot>,
     outbound: Option<Arc<ReplicaOutbound>>,
     dir: PathBuf,
+    groups: Arc<GroupSet>,
+    starter: Option<Arc<ChildStarter>>,
 }
 
 struct Cluster {
@@ -152,19 +156,20 @@ impl Cluster {
                 voters: names.clone(),
                 learned: slot.learned(),
             };
+            let groups = GroupSet::single(GROUP, Some(m), Arc::clone(&slot));
             let mut handlers = Handlers::new();
             handlers.insert(
                 REPLICA_ACTION.to_owned(),
                 Arc::new(Guarded::new(
                     Arc::clone(&me),
-                    ReplicaHandler::new(m, Arc::clone(&slot)),
+                    ReplicaHandler::over(Arc::clone(&groups)),
                 )),
             );
             handlers.insert(
                 CALL_ACTION.to_owned(),
                 Arc::new(Guarded::new(
                     me,
-                    CallHandler::new(GROUP, Duration::from_secs(8), Arc::clone(&slot)),
+                    CallHandler::over(Arc::clone(&groups), Duration::from_secs(8)),
                 )),
             );
             assert_eq!(handlers.len(), ACTIONS.len());
@@ -175,6 +180,8 @@ impl Cluster {
                 slot,
                 outbound: None,
                 dir: root.join(format!("r{i}")),
+                groups,
+                starter: None,
             });
         }
         let mut cluster = Self {
@@ -235,6 +242,30 @@ impl Cluster {
             },
         )
         .expect("service");
+        let starter = ChildStarter::new(
+            Arc::clone(&self.members[i].groups),
+            link(&self.addresses, &identity(&node_name(i), &format!("e{i}"))),
+            ChildSettings {
+                dir: self.members[i].dir.clone(),
+                me: i as NodeId,
+                node_id: node_name(i),
+                names: self.names.clone(),
+                config: Config {
+                    election_ticks: 60,
+                    heartbeat_ticks: 4,
+                    ..Config::default()
+                },
+                host: self.settings.clone(),
+                service: ServiceSettings {
+                    tick: Duration::from_millis(20),
+                    ..ServiceSettings::default()
+                },
+                wire_timeout: Duration::from_secs(10),
+                lane_cap: 256,
+            },
+        );
+        outbound.set_splits(Arc::clone(&starter) as _);
+        self.members[i].starter = Some(starter);
         self.members[i].outbound = Some(outbound);
         self.members[i].slot.set(Arc::new(service));
     }
@@ -246,6 +277,9 @@ impl Cluster {
         }
         if let Some(out) = self.members[i].outbound.take() {
             out.stop();
+        }
+        if let Some(starter) = self.members[i].starter.take() {
+            starter.stop();
         }
     }
 
@@ -398,3 +432,4 @@ fn a_stranger_and_a_wrong_group_are_refused_and_a_dead_group_is_an_error() {
 }
 
 mod members;
+mod split;

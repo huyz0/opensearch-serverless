@@ -1037,3 +1037,7 @@ src/copies_parts.rs	new		the local copies' parts of the serverless_copies stats 
 src/copy_confirm/stats.rs	new		a holder's answers by outcome and class, and what it fetched, for node stats
 src/local_copy/holder_counts.rs	new		a holder's GETs, runs and bytes fetched for confirmations
 src/local_copy/stats.rs	new		the local copies' counters since start and their stats object
+src/state_role/groups.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/children.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/node_groups.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/split.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

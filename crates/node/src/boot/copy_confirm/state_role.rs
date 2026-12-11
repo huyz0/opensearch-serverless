@@ -21,8 +21,8 @@ use crate::boot::config::NodeConfig;
 use crate::boot::config::local_copy::state_role::StateConfig;
 use crate::boot::renew::Renewal;
 use crate::state_role::{
-    CallHandler, Members, PeerProcess, ReplicaHandler, ReplicaOutbound, Service, ServiceSlot,
-    TransportLink,
+    CallHandler, ChildSettings, ChildStarter, GroupSet, Members, PeerProcess, ReplicaHandler,
+    ReplicaOutbound, Service, ServiceSlot, TransportLink,
 };
 
 /// The group the one replica set runs (ranges come later).
@@ -38,7 +38,7 @@ const PEER_LANE_CAP: usize = 256;
 pub(super) fn register(
     registry: &mut crate::handlers::Registry,
     config: &NodeConfig,
-) -> Result<Option<Arc<ServiceSlot>>, BootError> {
+) -> Result<Option<Arc<GroupSet>>, BootError> {
     let Some(state) = config.state_role.as_ref() else {
         return Ok(None);
     };
@@ -48,20 +48,18 @@ pub(super) fn register(
         voters: state.voters.clone(),
         learned: slot.learned(),
     };
+    let groups = GroupSet::single(GROUP, Some(members), slot);
     let cluster = |e: crate::handlers::Duplicate| BootError::Cluster(e.to_string());
     registry
-        .add(
-            REPLICA_ACTION,
-            ReplicaHandler::new(members, Arc::clone(&slot)),
-        )
+        .add(REPLICA_ACTION, ReplicaHandler::over(Arc::clone(&groups)))
         .map_err(cluster)?;
     registry
         .add(
             CALL_ACTION,
-            CallHandler::new(GROUP, call_wait(), Arc::clone(&slot)),
+            CallHandler::over(Arc::clone(&groups), call_wait()),
         )
         .map_err(cluster)?;
-    Ok(Some(slot))
+    Ok(Some(groups))
 }
 
 /// How long a call waits for the driver: no longer than a client attempt.
@@ -100,6 +98,7 @@ pub(super) fn with_lane(config: &NodeConfig, mut transport: ServerConfig) -> Ser
 struct Running {
     service: Arc<Service>,
     out: Arc<ReplicaOutbound>,
+    starter: Arc<ChildStarter>,
 }
 
 /// Opens the replica's directory and starts its driver and senders, then
@@ -109,7 +108,7 @@ struct Running {
 /// The directory cannot be opened, is not this voter's, or a thread cannot
 /// start.
 pub(super) fn wire(
-    slot: &Arc<ServiceSlot>,
+    groups: &Arc<GroupSet>,
     config: &NodeConfig,
     (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
     (client, auth): (&Arc<Client>, &Arc<Authenticator>),
@@ -118,6 +117,10 @@ pub(super) fn wire(
         .state_role
         .as_ref()
         .ok_or_else(|| BootError::Cluster("the state role is off".to_owned()))?;
+    let slot = &groups
+        .get(GROUP)
+        .ok_or_else(|| BootError::Cluster("the state group is not registered".to_owned()))?
+        .slot;
     let fail = |what: &str, e: &dyn std::fmt::Display| BootError::Cluster(format!("{what}: {e}"));
     let disk = open_dir(state).map_err(|e| fail("the state directory", &e))?;
     // A joiner starts with no configuration; its leader sends it.
@@ -161,18 +164,44 @@ pub(super) fn wire(
     let out = ReplicaOutbound::start(
         GROUP,
         peers,
-        link,
+        Arc::clone(&link) as _,
         WIRE_TIMEOUT,
         PEER_LANE_CAP,
         slot.learned(),
     )
     .map_err(|e| fail("the state senders", &e))?;
+    let mut child_config = state.resolved.config.clone();
+    child_config.seed = seed(&config.node_id);
+    let starter = ChildStarter::new(
+        Arc::clone(groups),
+        Arc::clone(&link) as _,
+        ChildSettings {
+            dir: state.dir.clone(),
+            me: state.me,
+            node_id: config.node_id.clone(),
+            names: state.voters.clone(),
+            config: child_config,
+            host: state.resolved.host.clone(),
+            service: state.resolved.service.clone(),
+            wire_timeout: WIRE_TIMEOUT,
+            lane_cap: PEER_LANE_CAP,
+        },
+    );
+    out.set_splits(Arc::clone(&starter) as _);
     let service = Arc::new(
         Service::start(host, Arc::clone(&out) as _, state.resolved.service.clone())
             .map_err(|e| fail("the state driver", &e))?,
     );
     slot.set(Arc::clone(&service));
-    let running = Running { service, out };
+    // Children cut before a restart run again from their directories.
+    starter
+        .reopen()
+        .map_err(|e| fail("the state child groups", &e))?;
+    let running = Running {
+        service,
+        out,
+        starter,
+    };
     let slot = Arc::clone(slot);
     // A guard that does nothing until the node stops: then the slot is
     // emptied first, so no call reaches a stopping driver.
@@ -182,6 +211,7 @@ pub(super) fn wire(
         || {},
         move || {
             slot.clear();
+            running.starter.stop();
             running.service.stop();
             running.out.stop();
         },

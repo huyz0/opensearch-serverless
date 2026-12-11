@@ -74,6 +74,23 @@ pub struct Group {
 }
 
 impl Group {
+    /// A client of `group` reaching `members` through `peer`.
+    #[must_use]
+    pub fn new(
+        group: u64,
+        members: Vec<(NodeId, String)>,
+        peer: Arc<dyn Peer>,
+        settings: ClientSettings,
+    ) -> Self {
+        Self {
+            group,
+            members,
+            peer,
+            settings,
+            leader: AtomicUsize::new(0),
+        }
+    }
+
     fn pause(&self, hop: usize, deadline: Instant) {
         let shift = u32::try_from(hop.min(5)).unwrap_or(5);
         let base = self

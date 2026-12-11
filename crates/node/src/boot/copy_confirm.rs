@@ -48,7 +48,7 @@ pub(super) struct Slots {
     confirm: Option<Arc<Slot>>,
     serve: Option<Arc<Slot>>,
     quorum: Arc<crate::quorum_replica::ReplicaSlot>,
-    state: Option<Arc<crate::state_role::ServiceSlot>>,
+    state: Option<Arc<crate::state_role::GroupSet>>,
     /// The quorum log writer's parts, until [`wire`] installs it.
     writer: std::sync::Mutex<Option<WriterParts>>,
 }
