@@ -140,6 +140,15 @@ pub struct FixedHeader {
 }
 
 impl FixedHeader {
+    /// The frame's bytes on the wire: the fixed header, the variable header
+    /// and the message as sent (compressed, when it was).
+    #[must_use]
+    pub fn wire_bytes(&self) -> usize {
+        FIXED_HEADER_BYTES
+            .saturating_add(self.variable_header_bytes)
+            .saturating_add(self.message_bytes)
+    }
+
     /// Reads the 23 fixed bytes, prefix included.
     ///
     /// # Errors

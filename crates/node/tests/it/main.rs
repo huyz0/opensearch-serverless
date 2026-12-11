@@ -28,6 +28,7 @@ mod function_score_script;
 mod hybrid;
 mod hybrid_budget;
 mod hybrid_page;
+mod insights_route;
 mod ltr_log;
 mod ltr_rescore;
 mod msearch;

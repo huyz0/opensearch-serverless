@@ -47,6 +47,7 @@ mod async_search_routes;
 mod boot;
 mod boot_alias_search;
 mod boot_auto_create;
+mod boot_binary_field;
 mod boot_boolean_search;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_buckets;
@@ -203,6 +204,8 @@ mod notifications_smtp;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod observability_replay;
 mod observability_routes;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod painless_execute;
 mod pinned_busy;
 #[cfg(all(feature = "extensions", feature = "reader", feature = "writer"))]
 mod pinned_cost;
@@ -242,7 +245,6 @@ mod rollover_route;
 mod rollover_shape;
 mod rollover_size;
 mod rustfs_rig;
-#[cfg(all(feature = "reader", feature = "writer"))]
 mod script_route;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod search_default_pipeline_setting;

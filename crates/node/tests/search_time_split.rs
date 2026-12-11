@@ -265,6 +265,68 @@ mod run {
         }
     }
 
+    /// Boots a search node over an index a writer built, with `enabled` for
+    /// `serverless.insights.enabled`, searches once and answers the node's
+    /// top queries.
+    fn top_after_one_search(enabled: &str) -> serde_json::Value {
+        let mut c = Cluster::new(30_000, 100, false).expect("a store");
+        c.set("OSS_ROLES", "ingest");
+        let _ = c.add("w");
+        fill(&c, "main", 300);
+        c.retire(0);
+        c.put_setting("serverless.insights.enabled", enabled);
+        c.set("OSS_ROLES", "search");
+        let slot = c.add("s");
+        let q = r#"{"query":{"match_all":{}}}"#;
+        let r = c.call(slot, "POST", "/main/_search", Some(q));
+        assert_eq!(r.status, 200, "{}", r.text());
+        let r = c.call(slot, "GET", "/_insights/top_queries", None);
+        assert_eq!(r.status, 200, "{}", r.text());
+        serde_json::from_str(&r.text()).expect("json")
+    }
+
+    #[test]
+    fn a_cold_search_is_kept_with_its_store_reads_and_off_keeps_nothing() {
+        let on = top_after_one_search("true");
+        let list = on["top_queries"].as_array().expect("a list");
+        assert_eq!(list.len(), 1, "{on}");
+        let s = &list[0]["x_serverless"];
+        assert_eq!(s["source"], "cold_open", "{on}");
+        assert!(s["store"]["time_in_nanos"].as_u64().unwrap() > 0, "{on}");
+        assert!(s["store"]["bytes_read"].as_u64().unwrap() > 0, "{on}");
+        assert!(s["shard_wait_in_nanos"].as_u64().unwrap() > 0, "{on}");
+        let off = top_after_one_search("false");
+        assert_eq!(off["top_queries"], serde_json::json!([]), "{off}");
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn insights_overhead() {
+        for enabled in ["false", "true", "false", "true"] {
+            let mut c = Cluster::new(30_000, 100, false).expect("a store");
+            c.set("OSS_ROLES", "ingest");
+            let _ = c.add("w");
+            fill(&c, "main", 300);
+            c.retire(0);
+            c.put_setting("serverless.insights.enabled", enabled);
+            c.set("OSS_ROLES", "search");
+            let slot = c.add("s");
+            let q = r#"{"query":{"match_all":{}},"size":3}"#;
+            for _ in 0..200 {
+                assert_eq!(c.call(slot, "POST", "/main/_search", Some(q)).status, 200);
+            }
+            let n = 3_000u32;
+            let start = std::time::Instant::now();
+            for _ in 0..n {
+                c.call(slot, "POST", "/main/_search", Some(q));
+            }
+            println!(
+                "insights {enabled}: {} us a warm search",
+                start.elapsed().as_micros() / u128::from(n)
+            );
+        }
+    }
+
     #[test]
     #[ignore = "a measurement, run by hand"]
     fn warm_cold_and_recheck() {

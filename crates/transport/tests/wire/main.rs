@@ -13,6 +13,7 @@ mod fake_peer;
 mod forwarding;
 mod frames;
 mod held;
+mod insights;
 mod loopback;
 mod mac_rotation;
 mod macs;

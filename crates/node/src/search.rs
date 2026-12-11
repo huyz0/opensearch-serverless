@@ -108,6 +108,15 @@ pub struct SearchService<S: BlobStore + 'static> {
     /// Where each search's time is noted for the warm copy's serve rate;
     /// none, and none is.
     pressure: OnceLock<Arc<crate::warm_pressure::Pressure>>,
+    /// The slowest recent searches, for `GET /_insights/top_queries`.
+    insights: insights::Insights,
+    /// The searches running now, for `GET /_insights/live_queries`.
+    live: Arc<insights_live::LiveTable>,
+    /// The other nodes' insights, asked by the cluster-wide top queries;
+    /// none, and the answer is this node's.
+    insight_peers: OnceLock<Arc<dyn insights_peers::InsightPeers>>,
+    /// Cluster-wide top queries answers being made now.
+    insight_gathers: std::sync::atomic::AtomicUsize,
     /// Loads the modules an index pins; none, and such an index is refused.
     modules: OnceLock<Arc<dyn crate::search_modules::ModuleOpener>>,
     /// Where `?search_pipeline=` finds its pipelines; none, and naming one
@@ -160,6 +169,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
             pits: OnceLock::new(),
             slots: OnceLock::new(),
             pressure: OnceLock::new(),
+            insights: insights::Insights::new(),
+            live: insights_live::LiveTable::new(),
+            insight_peers: OnceLock::new(),
+            insight_gathers: std::sync::atomic::AtomicUsize::new(0),
             modules: OnceLock::new(),
             pipelines: OnceLock::new(),
             templates: OnceLock::new(),
@@ -264,6 +277,7 @@ pub fn routes<S: BlobStore + 'static>(
     let templating = Arc::clone(&service);
     let ranking = Arc::clone(&service);
     let scrolling = Arc::clone(&service);
+    let insights = Arc::clone(&service);
     router
         .route(
             Method::Get,
@@ -297,6 +311,7 @@ pub fn routes<S: BlobStore + 'static>(
         .and_then(|router| template::routes(router, templating))
         .and_then(|router| rank_eval::routes(router, ranking))
         .and_then(|router| scroll::routes(router, scrolling))
+        .and_then(|router| insights_route::routes(router, insights))
 }
 
 #[path = "search_handle.rs"]
@@ -368,6 +383,23 @@ mod coordinate;
 #[cfg(feature = "coordinator")]
 #[path = "search_fanout.rs"]
 pub mod fanout_cap;
+#[path = "insights.rs"]
+pub mod insights;
+#[path = "insights_cluster.rs"]
+mod insights_cluster;
+#[cfg(feature = "writer")]
+#[path = "insights_forward.rs"]
+pub mod insights_forward;
+#[path = "insights_live.rs"]
+pub mod insights_live;
+#[path = "insights_merge.rs"]
+pub mod insights_merge;
+#[path = "insights_peers.rs"]
+pub mod insights_peers;
+#[path = "insights_route.rs"]
+mod insights_route;
+#[path = "insights_setting.rs"]
+pub mod insights_setting;
 #[cfg(feature = "coordinator")]
 #[path = "search_plan.rs"]
 mod plan;

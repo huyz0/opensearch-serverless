@@ -43,6 +43,9 @@ pub enum FieldType {
     /// `wildcard`: one long string per document, as a binary doc value in the
     /// trigram block format, searched by pattern without a term per value.
     Wildcard,
+    /// `binary`: a base64 string kept in `_source`; it adds no index field
+    /// unless it asks for doc values or to be stored.
+    Binary,
 }
 
 impl FieldType {
@@ -70,6 +73,7 @@ impl FieldType {
             "ip" => FieldType::Ip,
             "alias" => FieldType::Alias,
             "wildcard" => FieldType::Wildcard,
+            "binary" => FieldType::Binary,
             _ => return None,
         })
     }
@@ -91,6 +95,7 @@ impl FieldType {
             FieldType::Ip => "ip",
             FieldType::Alias => "alias",
             FieldType::Wildcard => "wildcard",
+            FieldType::Binary => "binary",
         }
     }
 
@@ -112,6 +117,7 @@ impl FieldType {
             FieldType::Ip => IP,
             FieldType::Alias => ALIAS,
             FieldType::Wildcard => WILDCARD,
+            FieldType::Binary => BINARY,
         }
     }
 }
@@ -119,7 +125,6 @@ impl FieldType {
 /// Types OpenSearch knows that this writer does not index yet.
 pub(crate) const OTHER_TYPES: &[&str] = &[
     "nested",
-    "binary",
     "unsigned_long",
     "date_nanos",
     "completion",
@@ -279,6 +284,13 @@ const WILDCARD: &[Def] = &[
     p("normalizer", Kind::Str, Fixed, D::Str("default")),
     p("doc_values", Kind::Bool, Fixed, D::Bool(true)),
     p("meta", Kind::Meta, Upd, D::Empty),
+];
+
+/// `BinaryFieldMapper.Builder.getParameters`, in its order.
+const BINARY: &[Def] = &[
+    p("meta", Kind::Meta, Upd, D::Empty),
+    p("store", Kind::Bool, Fixed, D::Bool(false)),
+    p("doc_values", Kind::Bool, Fixed, D::Bool(false)),
 ];
 
 const NUMBER: &[Def] = &[

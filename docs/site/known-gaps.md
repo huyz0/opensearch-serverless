@@ -29,4 +29,4 @@ What a stock OpenSearch client may send that this system refuses or answers diff
 - **`profile: true`:** a named 400. Per-query timings stock reports cannot be measured here.
 - **Wildcard index patterns on search:** refused. Use an alias.
 - **`number_of_replicas` above 0:** accepted and ignored, and reads back as 0.
-- **`_nodes/stats` `fs` and `transport`:** zeros by design.
+- **`_nodes/stats` `fs.io_stats` and `transport`:** measured on the node, with two differences from stock. `fs.io_stats.devices` is present only where the kernel names the block device behind the store or page-cache directory in `/proc/diskstats`; on an overlay file system it is absent and the totals are zero, while the capacity figures are always real. `transport` counts this node's own frames (handshakes included, pings not), not an HTTP connection or a forwarded byte count.

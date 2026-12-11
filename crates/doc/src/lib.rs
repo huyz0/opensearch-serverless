@@ -5,6 +5,7 @@
 //!
 //! [ADR 0019]: https://github.com/huyz0/opensearch-serverless/blob/main/docs/adr/0019-document-indexing-crate-below-reader-and-writer.md
 
+mod base64;
 pub mod document;
 pub mod fast;
 pub mod geometry;

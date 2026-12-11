@@ -11,6 +11,8 @@ mod cluster_stats_selectors;
 
 #[path = "nodes_routes/info_sections.rs"]
 mod info_sections;
+#[path = "nodes_routes/io_stats.rs"]
+mod io_stats;
 
 use std::sync::atomic::Ordering;
 

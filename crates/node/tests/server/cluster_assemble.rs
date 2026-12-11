@@ -198,6 +198,7 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
             .with_health(
                 Arc::new(Source),
                 ("n1", "assembled", "127.0.0.1:9200".parse().expect("addr")),
+                Default::default(),
             )
             .expect("registers"),
     );

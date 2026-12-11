@@ -458,12 +458,14 @@ impl crate::assemble::Assembled {
         mut self,
         source: Arc<dyn HealthSource>,
         (node, cluster, http): (&str, &str, std::net::SocketAddr),
+        io: crate::nodes_route::io::NodeIo,
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
         let nodes = Arc::new(
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
                 .with_page_cache(Arc::clone(self.search.page_cache()))
                 .with_connections(self.router.connection_counters())
+                .with_io(io)
                 .with_search_slots({
                     let search = Arc::clone(&self.search);
                     Arc::new(move || {

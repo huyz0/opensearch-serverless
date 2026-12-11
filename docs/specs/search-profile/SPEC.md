@@ -54,4 +54,4 @@ None: a search that does not ask pays nothing for it.
 
 ## Risks
 
-A profile's `reduce` ends before the response is written, so it undercounts the write of a large response. The numbers are of this node: a search that waits on another node (a writer's freshness check or tail fetch) shows that wait in its coordinate or shard time, not under that node's name; per-node legs are a later slice.
+A profile's `reduce` ends before the response is written, so it undercounts the write of a large response. The numbers are of this node: a search that waits on another node (a writer's freshness check or tail fetch) shows that wait in its coordinate or shard time, not under that node's name; the calls a search makes to other nodes are listed by [search-profile-peers](../search-profile-peers/SPEC.md).

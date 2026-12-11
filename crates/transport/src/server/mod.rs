@@ -26,6 +26,7 @@ use crate::frame::{FixedHeader, PING, VariableHeader};
 use crate::handshake::{TRANSPORT_HANDSHAKE_ACTION, TransportHandshakeResponse};
 use crate::node::DiscoveryNode;
 use crate::stream::Output;
+use crate::traffic::Traffic;
 use crate::version::WireVersion;
 
 mod reply;
@@ -77,9 +78,19 @@ pub struct ServerConfig {
     pub idle_timeout: Duration,
     /// How long a response write may block.
     pub write_timeout: Duration,
+    /// Where the frames this server reads and writes, and its open
+    /// channels, are counted.
+    pub traffic: Arc<Traffic>,
 }
 
 impl ServerConfig {
+    /// Counts this server's frames and channels in `traffic`.
+    #[must_use]
+    pub fn counting_in(mut self, traffic: &Arc<Traffic>) -> Self {
+        self.traffic = Arc::clone(traffic);
+        self
+    }
+
     /// The defaults ADR 0016 names, for `node` in `cluster_name`, with
     /// `max_members` peers of 16 channels each.
     pub fn new(node: DiscoveryNode, cluster_name: &str, max_members: usize) -> Self {
@@ -94,6 +105,7 @@ impl ServerConfig {
             handshake_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(300),
             write_timeout: Duration::from_secs(30),
+            traffic: Arc::new(Traffic::default()),
         }
     }
 }
@@ -266,6 +278,11 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, jobs: &SyncSender<J
             shared.channels.fetch_sub(1, Ordering::AcqRel);
             continue;
         }
+        shared
+            .config
+            .traffic
+            .server_open
+            .fetch_add(1, Ordering::Relaxed);
         let channel_shared = Arc::clone(shared);
         let jobs = jobs.clone();
         let spawned = thread::Builder::new()
@@ -290,10 +307,20 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, jobs: &SyncSender<J
                     .unwrap_or_else(PoisonError::into_inner)
                     .remove(&id);
                 channel_shared.channels.fetch_sub(1, Ordering::AcqRel);
+                channel_shared
+                    .config
+                    .traffic
+                    .server_open
+                    .fetch_sub(1, Ordering::Relaxed);
             });
         if spawned.is_err() {
             // Out of threads: the closure never ran, so give its count back here.
             shared.channels.fetch_sub(1, Ordering::AcqRel);
+            shared
+                .config
+                .traffic
+                .server_open
+                .fetch_sub(1, Ordering::Relaxed);
         }
     }
 }
@@ -320,6 +347,9 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &SyncSender<
             // channel only; any whole frame shows the channel is the wire.
             seen = true;
             let _ = stream.set_read_timeout(Some(config.idle_timeout));
+        }
+        if let Inbound::Frame(frame) = &inbound {
+            config.traffic.received(frame.header.wire_bytes());
         }
         match inbound {
             Inbound::Ping => {

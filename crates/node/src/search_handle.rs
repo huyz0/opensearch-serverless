@@ -15,8 +15,12 @@ use super::{Answer, SearchService, multi, scope, send, uri_query};
 use super::{cold_cap, plan};
 
 impl<S: BlobStore + 'static> SearchService<S> {
-    /// Handles one `_search`.
-    pub fn handle(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+    /// Handles one `_search`, timing it for the warm copy's serve rate.
+    pub(super) fn handle_pressured(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
         let Some(pressure) = self.pressure.get() else {
             return self.handle_gated(req, resp);
         };
