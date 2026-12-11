@@ -392,6 +392,7 @@ impl Evacuation {
             gate: &gate,
             writer,
             budget: self.config.budget,
+            holds: true,
         };
         let step = keep_up(
             &*self.commits,

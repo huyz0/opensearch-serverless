@@ -103,6 +103,10 @@ pub enum Look {
         generation: u64,
         /// The commit's extents.
         files: Arc<[CopyFile]>,
+        /// For an index on node disks, the nodes its manifest names as
+        /// holding the commit: its confirmed holders, then its writer
+        /// (ADR 0907); `None` for an index in the object store.
+        on_disks: Option<Arc<[String]>>,
     },
 }
 

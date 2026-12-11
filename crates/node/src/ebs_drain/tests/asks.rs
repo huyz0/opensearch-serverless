@@ -217,3 +217,27 @@ fn ac7_with_no_writer_copy_a_one_zone_cut_widens_to_the_whole_ranking() {
     let nodes: Vec<String> = link.sent().into_iter().map(|(n, _)| n).collect();
     assert!(nodes.contains(&"c1".to_owned()), "{nodes:?}");
 }
+
+// docs/specs/ebs-accept EA-v (AC-7)
+#[test]
+fn a_shard_on_node_disks_counts_no_object_store_copy_and_names_its_sources() {
+    let link = Link::confirming();
+    let on_disks = Look::Commit {
+        term: 1,
+        generation: 5,
+        files: files(2),
+        on_disks: Some(Arc::from(vec!["c1".to_owned()])),
+    };
+    let (run, held, _) = one(vec![on_disks], &link);
+    run.drain.run();
+    assert_eq!(held.released(), ["u1/0"]);
+    let sent = link.sent();
+    // The rule's two copies in two zones from holders: the object store
+    // holds none of it, though this drain counts it for hybrid shards.
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for (holder, ask) in &sent {
+        // This draining node first, then the commit's holders.
+        let want: Vec<&str> = ["d", "c1"].into_iter().filter(|s| s != holder).collect();
+        assert_eq!(ask.sources[..want.len()], want, "{holder}");
+    }
+}

@@ -84,6 +84,8 @@ struct Desc {
     restoring: bool,
     copies: Option<usize>,
     node_left: Option<u64>,
+    /// Whether the index is on node disks.
+    on_disks: bool,
 }
 
 impl Desc {
@@ -98,6 +100,7 @@ impl Desc {
             restoring: is_restoring(record.settings),
             copies: crate::descriptor_routes::index_min_copies(record),
             node_left: crate::descriptor_routes::index_node_left_delayed_millis(record.settings),
+            on_disks: oss_format::on_node_disks(record),
         }
     }
 }
@@ -243,7 +246,7 @@ impl DrainCommits {
 
     /// The shard's commit read through `buf`, the descriptor already
     /// checked.
-    fn commit(&self, at: &ShardRef<'_>, buf: &mut [u8]) -> Look {
+    fn commit(&self, (at, on_disks): (&ShardRef<'_>, bool), buf: &mut [u8]) -> Look {
         let Ok(key) = at.manifest_key(&self.base) else {
             return Look::Wait(Waiting::Error);
         };
@@ -257,6 +260,7 @@ impl DrainCommits {
                     term: 0,
                     generation: oss_blob::register::ABSENT_GENERATION,
                     files: Arc::from(Vec::new()),
+                    on_disks: on_disks.then(|| Arc::from(Vec::new())),
                 };
             }
             Err(_) => return Look::Wait(Waiting::Error),
@@ -277,10 +281,23 @@ impl DrainCommits {
         }
         files.sort_unstable();
         files.dedup();
+        // The holders the gate confirmed, then the writer: the nodes a
+        // holder asked copies from.
+        let on_disks = on_disks.then(|| {
+            manifest
+                .holders
+                .iter()
+                .chain(manifest.writer.iter())
+                // ALLOC: at most MAX_HOLDERS and the writer's id.
+                .map(|id| id.to_string())
+                .collect::<Vec<String>>()
+                .into()
+        });
         Look::Commit {
             term: manifest.term,
             generation: read.generation,
             files: files.into(),
+            on_disks,
         }
     }
 }
@@ -299,7 +316,7 @@ impl Commits for DrainCommits {
             return early;
         }
         self.note(uuid, desc.copies);
-        self.commit(&ShardRef { index, uuid, shard }, &mut buf)
+        self.commit((&ShardRef { index, uuid, shard }, desc.on_disks), &mut buf)
     }
 }
 

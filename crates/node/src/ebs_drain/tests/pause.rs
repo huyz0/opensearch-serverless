@@ -10,6 +10,7 @@ fn unpublished() -> Look {
         term: 0,
         generation: 0,
         files: Arc::from(Vec::new()),
+        on_disks: None,
     }
 }
 

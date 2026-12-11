@@ -120,6 +120,7 @@ fn commit(term: u64, generation: u64) -> Look {
         term,
         generation,
         files: files(2),
+        on_disks: None,
     }
 }
 

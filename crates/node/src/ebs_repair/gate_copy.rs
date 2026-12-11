@@ -44,9 +44,11 @@ impl ShardCopy for GateCopy {
             number,
             gate: &gate,
             // Hybrid: the object store keeps every commit, one copy in a
-            // zone of its own.
+            // zone of its own (a commit on node disks counts none).
             writer: WriterCopy::Regional,
             budget: self.budget,
+            // The coordinator of a repair may hold nothing of the shard.
+            holds: false,
         };
         match keep_up(
             &*self.commits,
