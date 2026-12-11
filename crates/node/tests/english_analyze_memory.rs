@@ -1,6 +1,8 @@
 //! The native English setup fits its charged bytes through the real route.
 
 #![cfg(feature = "reader")]
+#[path = "english_analyze_rig/escaped_output.rs"]
+mod escaped_output;
 #[path = "english_analyze_rig/mod.rs"]
 mod rig;
 mod support;
@@ -50,6 +52,7 @@ fn cold_and_warm_english_http_setup_fit_the_fixed_reservation() {
     );
     drop(padding);
     large_input_growth_stays_within_actual_request_reservations(&rig);
+    escaped_output::check();
 }
 
 fn large_input_growth_stays_within_actual_request_reservations(rig: &rig::Rig) {
