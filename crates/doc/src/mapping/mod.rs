@@ -14,6 +14,7 @@
 
 mod alias;
 mod analyzers;
+mod binary;
 mod copy_to;
 mod date_pattern;
 mod date_text;

@@ -26,6 +26,7 @@ impl Mapping {
         }
         mapping.check_nested(options)?;
         mapping.check_wildcard(options, before)?;
+        mapping.check_binary()?;
         mapping.check_aliases()?;
         mapping.check_geo(options)?;
         mapping.check_percolator(options)?;
