@@ -431,3 +431,24 @@ impl oss_writer::log::EpochLease for NoLease {
         Ok(())
     }
 }
+
+// docs/specs/ebs-accept EA-iii design D4
+#[test]
+fn an_index_on_node_disks_naming_a_shared_bucket_is_refused_before_any_head() {
+    let r = rig_with(true, None);
+    let dir = TempDir::new("writer-ebs-bucket");
+    assert!(r.role.with_quorum_log(quorum(&r, &dir)));
+    let mut record = oss_format::IndexRecord::new("pooled", "u9", 1);
+    record.settings = EBS;
+    record.bucket = Some("s02-1".into());
+    r.descriptors
+        .create(&record, 1, &mut vec![0u8; 1 << 16])
+        .expect("created");
+    let (_, reason) = failed(&write_doc(&r.role, "pooled", "1", r#"{"n":1}"#));
+    assert!(reason.contains("names a shared bucket"), "{reason}");
+    assert_eq!(
+        r.heads.read("pooled", 0).expect("reads"),
+        None,
+        "no head taken"
+    );
+}

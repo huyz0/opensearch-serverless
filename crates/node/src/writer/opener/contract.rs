@@ -128,4 +128,23 @@ pub trait ShardOpener: Send + Sync {
     ) -> Result<Option<Standby>, String> {
         Ok(None)
     }
+
+    /// [`Self::standby`] for a shard on node disks: the commit is kept from
+    /// the nodes holding it, `from` (the shard's holder) first, into this
+    /// node's local copies of `role`, and restored from them alone, never
+    /// read from the object store. An opener that keeps no local copies
+    /// keeps none.
+    ///
+    /// # Errors
+    ///
+    /// No memory for the standby.
+    fn standby_on_disks(
+        &self,
+        _role: &WriterRole,
+        _at: &ShardRef<'_>,
+        _budget: (&MemoryBudget, u64),
+        _from: Option<&str>,
+    ) -> Result<Option<Standby>, String> {
+        Ok(None)
+    }
 }

@@ -7,7 +7,7 @@ use lucene_store::ByteBuffersDirectory;
 use oss_blob::BlobStore;
 use oss_format::{CommitManifest, ShardRef};
 use oss_mem::{MemoryBudget, Pool, Reservation};
-use oss_writer::takeover::restore_value;
+use oss_writer::takeover::{Reads, restore_value_as};
 
 /// One file of a restored commit: its name and the blob extent it was read
 /// from. Blobs are immutable, so a later manifest naming the same extent
@@ -63,19 +63,55 @@ pub(in crate::writer) fn restore_standby(
     base: &str,
     at: &ShardRef<'_>,
     buffer_bytes: usize,
-    (budget, max_bytes): (&MemoryBudget, u64),
+    budget: (&MemoryBudget, u64),
 ) -> Result<Option<Standby>, String> {
-    let Ok(key) = at.manifest_key(base) else {
+    let Some(register) = read_register(store, base, at, buffer_bytes) else {
         return Ok(None);
     };
+    standby_from(
+        store,
+        base,
+        at,
+        register,
+        (buffer_bytes, Reads::Spans),
+        budget,
+    )
+}
+
+/// The register shard `at`'s commit is named by, read through a buffer of
+/// `buffer_bytes` and kept at the manifest's length: its bytes and
+/// generation; `None` with no commit or a failed read.
+pub(in crate::writer) fn read_register(
+    store: &dyn BlobStore,
+    base: &str,
+    at: &ShardRef<'_>,
+    buffer_bytes: usize,
+) -> Option<(Vec<u8>, u64)> {
+    let key = at.manifest_key(base).ok()?;
     // ALLOC: one buffer a standby restored, buffer_bytes.
     let mut buf = vec![0u8; buffer_bytes];
-    let Ok(Some(read)) = store.read_register(&key, &mut buf) else {
-        return Ok(None);
-    };
+    let read = store.read_register(&key, &mut buf).ok()??;
     buf.truncate(read.len);
     // Kept with the standby: the manifest's length, not the read buffer's.
     buf.shrink_to_fit();
+    Some((buf, read.generation))
+}
+
+/// A standby of the commit `register` (its manifest's bytes and
+/// generation) names, its files read from `data` as `reads` says through a
+/// buffer of `buffer_bytes`; as [`restore_standby`] otherwise.
+///
+/// # Errors
+///
+/// No memory for it in the pool: the prepare is refused.
+pub(in crate::writer) fn standby_from(
+    data: &dyn BlobStore,
+    base: &str,
+    at: &ShardRef<'_>,
+    (buf, generation): (Vec<u8>, u64),
+    (buffer_bytes, reads): (usize, Reads),
+    (budget, max_bytes): (&MemoryBudget, u64),
+) -> Result<Option<Standby>, String> {
     let Ok(manifest) = CommitManifest::parse(&buf) else {
         return Ok(None);
     };
@@ -107,11 +143,12 @@ pub(in crate::writer) fn restore_standby(
     let dir = ByteBuffersDirectory::new();
     // ALLOC: one buffer a standby restored, buffer_bytes.
     let mut chunk = vec![0u8; buffer_bytes];
-    if restore_value(store, base, at, &buf, read.generation, &dir, &mut chunk).is_err() {
+    let restored = restore_value_as(data, base, at, (&buf, generation), &dir, &mut chunk, reads);
+    if restored.is_err() {
         return Ok(None);
     }
     Ok(Some(Standby {
-        generation: read.generation,
+        generation,
         manifest: buf,
         extents,
         dir,

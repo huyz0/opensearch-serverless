@@ -14,7 +14,7 @@ use oss_testkit::TempDir;
 use oss_transport::actions::copy_confirm::CopyFile;
 
 use super::{body, extents_dir, read, s3, start};
-use crate::copy_confirm::CopyFiles;
+use crate::copy_confirm::{CopyFailure, CopyFiles};
 
 #[test]
 fn the_writers_own_copy_is_read_from_its_source_with_no_request() {
@@ -70,10 +70,12 @@ fn the_writers_own_copy_is_read_from_its_source_with_no_request() {
     assert_eq!(bucket.meter().total(), before, "read from disk");
 }
 
+// docs/specs/ebs-accept EA-iii design D1
 #[test]
-fn a_base_the_writers_directory_does_not_hold_is_read_from_the_bucket() {
+fn a_base_the_writers_directory_does_not_hold_is_refused_and_never_read_from_the_bucket() {
     let bucket = s3();
-    // A new writer of the shard: its directory holds only what it wrote.
+    // A writer whose directory holds only what it wrote, and no copy of an
+    // older base on disk.
     let directory = Arc::new(oss_blob::Emulator::new(64 << 20, 7));
     directory
         .put(
@@ -96,24 +98,25 @@ fn a_base_the_writers_directory_does_not_hold_is_read_from_the_bucket() {
             len: 2_000,
         },
     ];
-    let before = bucket.meter().count(oss_blob::S3Op::GetRange);
+    let before = bucket.meter().total();
     let key = CommitKey {
         term: 2,
         generation: 1,
     };
-    copies
-        .copy_from(("i/0", None), key, Files::Whole, &files, &*directory)
-        .unwrap();
+    let copied = copies.copy_from(("i/0", None), key, Files::Whole, &files, &*directory);
+    assert!(matches!(copied, Err(CopyFailure::Failed)), "{copied:?}");
     assert_eq!(
-        bucket.meter().count(oss_blob::S3Op::GetRange) - before,
-        1,
-        "only the base the directory lacks"
+        bucket.meter().total(),
+        before,
+        "nothing read from the bucket"
     );
-    assert_eq!(copies.own_from_bucket(), 1);
-    let store = copies.reader_store(Arc::clone(&bucket) as Arc<dyn BlobStore>);
-    assert_eq!(
-        read(&*store, "pack/p", 1_500, 100),
-        body(30_000, 2)[1_500..1_600]
+    let local = FsStore::new(extents_dir(&dir)).unwrap();
+    assert!(
+        local
+            .head(&local_key("pack/p", 1_000, 2_000))
+            .unwrap()
+            .is_none(),
+        "the base the directory lacks is not on disk"
     );
 }
 
@@ -168,10 +171,7 @@ fn the_writers_increment_over_its_own_set_reads_no_bucket_and_its_release_keeps_
         1,
         "only the new file read"
     );
-    assert_eq!(
-        (bucket.meter().total(), copies.own_from_bucket()),
-        (before, 0)
-    );
+    assert_eq!(bucket.meter().total(), before);
     let pins = |k: CommitKey| copies.shared.pins.lock().unwrap().keeps("i/0", k);
     assert!(pins(first) && pins(second));
     let sets = copies.shared.pins.lock().unwrap().by_shard["i/0"]

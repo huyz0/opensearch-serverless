@@ -19,6 +19,7 @@ use oss_mem::MemoryBudget;
 mod adopt;
 mod contract;
 mod ebs;
+mod handed;
 mod locks;
 mod restore;
 mod role;
@@ -141,6 +142,16 @@ impl ShardOpener for HeadOpener {
         restore_standby(store, &self.base, at, self.buffer_bytes, budget)
     }
 
+    fn standby_on_disks(
+        &self,
+        role: &WriterRole,
+        at: &ShardRef<'_>,
+        budget: (&MemoryBudget, u64),
+        from: Option<&str>,
+    ) -> Result<Option<Standby>, String> {
+        self.standby_kept(role, at, budget, from)
+    }
+
     fn give_back(&self, index: &str, uuid: &str, shard: u32, term: i64) -> bool {
         // A failed release leaves the head this node's: the next write wakes
         // or takes it as it would have.
@@ -244,6 +255,16 @@ impl HeadOpener {
         let on_disks = oss_format::on_node_disks(&record);
         if on_disks {
             role.note_on_disks(&index.uuid);
+        }
+        // An index on node disks never joins a bucket (docs/specs/ebs-accept):
+        // a record saying both is refused, never read from the object store,
+        // before this node takes a head.
+        if on_disks && record.bucket.is_some() {
+            return Err(format!(
+                "[{}][{shard}] is kept on node disks and names a shared bucket",
+                index.name
+            )
+            .into());
         }
         let (ours, handed) = match handed {
             Some(handed) => (None, Some(handed)),
@@ -383,7 +404,17 @@ impl HeadOpener {
                 )
             });
         if let Some(handed) = handed {
-            self.open_transferred(role, (index, shard), handed, opening, (&at, register))?;
+            // On node disks: what the standby lacks is kept from holders, the
+            // old holder first, and read from local copies.
+            let (local, seed) = if on_disks {
+                let from = handed.from.clone();
+                self.keep_taken(role, &at, register.as_ref(), (false, from.as_deref()))?
+            } else {
+                (None, None)
+            };
+            let reads = (&at, register, local.as_deref());
+            self.open_transferred(role, (index, shard), handed, opening, reads)?;
+            self.seed_taken(role, &at, seed);
         } else {
             match self.takeover.as_ref().filter(|_| history) {
                 None => role

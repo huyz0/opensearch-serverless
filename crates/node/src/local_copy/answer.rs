@@ -3,13 +3,13 @@
 //! (docs/specs/ebs-recopy-time), or the writer's own copier over its own
 //! directory (docs/specs/ebs-accept), then check the set is still kept.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 
 use oss_blob::copy::{
     Class, ClassPace, Extents, NoPace, RangeSource, RelayCopier, SystemClock, TwoClassPace,
 };
-use oss_blob::{BlobError, BlobResult, BlobStore, ByteRange, ChunkSink, GetOutcome, ShardCopier};
+use oss_blob::{BlobStore, ShardCopier};
 use oss_cluster::pins::{CommitKey, Files};
 use oss_transport::actions::copy_confirm::CopyFile;
 
@@ -28,12 +28,6 @@ pub(in crate::local_copy) struct Holders {
     /// The writer's copies of its own commits, read from its directory:
     /// no request and nothing sent, so not paced behind holders' asks.
     own: RelayCopier,
-    /// Where a writer reads what its own directory does not hold: a base
-    /// it never kept (a new writer of the shard, or one kept before it kept
-    /// its own copies), while the object store still holds every commit.
-    bucket: Arc<dyn BlobStore>,
-    /// Ranged reads the writer's own copies made of `bucket`.
-    own_from_bucket: AtomicU64,
     /// Reaches the sources an `ebs` ask names, once the node installs it.
     dial: OnceLock<Dial>,
     /// What copies from named sources did.
@@ -70,37 +64,9 @@ impl Holders {
             publish: class(Class::Publish),
             bulk: class(Class::Bulk),
             own: own.with_extents(Arc::clone(extents)),
-            bucket: Arc::clone(source),
-            own_from_bucket: AtomicU64::new(0),
             dial: OnceLock::new(),
             peer_hold: PeerHoldCounts::default(),
             counts: holder_counts::HolderCounts::default(),
-        }
-    }
-}
-
-/// The writer's directory, then the object store for a range it does not
-/// hold (refused before any byte is streamed).
-struct OrBucket<'a> {
-    first: &'a dyn RangeSource,
-    bucket: &'a dyn BlobStore,
-    reads: &'a AtomicU64,
-}
-
-impl RangeSource for OrBucket<'_> {
-    fn get_range(
-        &self,
-        key: &str,
-        range: ByteRange,
-        buf: &mut [u8],
-        sink: &mut dyn ChunkSink,
-    ) -> BlobResult<GetOutcome> {
-        match self.first.get_range(key, range, buf, sink) {
-            Err(BlobError::NotFound) => {
-                self.reads.fetch_add(1, Ordering::Relaxed);
-                self.bucket.get(key, range, buf, sink)
-            }
-            other => other,
         }
     }
 }
@@ -124,13 +90,6 @@ impl LocalCopies {
     #[must_use]
     pub fn local_only(&self) -> oss_blob::copy::LocalOnly {
         oss_blob::copy::LocalOnly::new(Arc::clone(&self.local), Arc::clone(&self.extents))
-    }
-
-    /// Ranged reads the writer's own copies made of the object store, for
-    /// files its directory did not hold.
-    #[must_use]
-    pub fn own_from_bucket(&self) -> u64 {
-        self.holders.own_from_bucket.load(Ordering::Relaxed)
     }
 
     /// Pins and copies a confirmation's files with `copier`, the publish
@@ -203,14 +162,10 @@ impl CopyFiles for LocalCopies {
         files: &[CopyFile],
         source: &dyn RangeSource,
     ) -> Result<(), CopyFailure> {
-        let h = &self.holders;
-        let source = OrBucket {
-            first: source,
-            bucket: &*h.bucket,
-            reads: &h.own_from_bucket,
-        };
+        // A file the source does not hold is refused, never read from the
+        // object store (docs/specs/ebs-accept, EA-iii design D1).
         self.answer(
-            (&h.own.from_source(&source), false),
+            (&self.holders.own.from_source(source), false),
             shard,
             key,
             shape,
@@ -231,6 +186,8 @@ impl CopyFiles for LocalCopies {
         };
         let named = NamedPeers::new(sources, dial, (&h.peer_hold, until));
         let class = if bulk { &h.bulk } else { &h.publish };
+        // A shard first pinned by this copy is let go of again if it fails.
+        let (started, fresh) = (std::time::Instant::now(), !self.has_pins(shard.0));
         let copied = self.answer(
             (&class.from_source(&named), false),
             shard,
@@ -238,12 +195,19 @@ impl CopyFiles for LocalCopies {
             shape,
             files,
         );
-        match copied {
+        let copied = match copied {
             Err(CopyFailure::Failed) if named.expired() => Err(CopyFailure::Expired),
             Err(CopyFailure::Failed) if named.busy() => Err(CopyFailure::Busy),
             Err(CopyFailure::Failed) if named.exhausted() => Err(CopyFailure::NoSource),
             other => other,
+        };
+        // An expired or busy copy is asked again: what it copied stays, so
+        // the next ask copies only what is not on disk yet.
+        let retried = matches!(copied, Err(CopyFailure::Expired | CopyFailure::Busy));
+        if copied.is_err() && fresh && !retried {
+            self.let_go_failed(shard.0, started);
         }
+        copied
     }
 
     fn release(&self, shard: &str, generation: u64) -> Result<(), CopyFailure> {

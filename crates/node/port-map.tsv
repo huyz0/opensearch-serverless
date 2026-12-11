@@ -1044,4 +1044,5 @@ src/state_role/tests/split.rs	new		no Java counterpart (the Java shell keeps reg
 src/copy_gate/taken.rs	new		a successor writer keeping the commit it opens an ebs shard from, from the live predecessor then ranked nodes
 src/copy_gate/tests/taken.rs	new		tests of a successor's keep: its sources, refusals, and its first publish as an increment
 src/writer/opener/taken.rs	new		opening a taken shard on node disks: kept from holders, restored from local copies
+src/writer/opener/handed.rs	new		a hand-over standby of a shard on node disks: kept from holders, restored from local copies
 src/writer/opener/role.rs	new		the writer role asking the opener for a shard a write names, split from opener.rs for its size

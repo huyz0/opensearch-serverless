@@ -126,6 +126,45 @@ impl LocalCopies {
         self.let_go_locked(&mut named, &mut pins, shard)
     }
 
+    /// Lets every pin of `shard` go after a copy from named sources that
+    /// started at `started` failed for good; called only when the shard
+    /// held nothing before the copy. Nothing is let go while another
+    /// confirmation of it is being answered (the failed copy's own counts
+    /// as one) or when one was answered since: a failed copy leaves no pins
+    /// (docs/specs/ebs-accept, EA-iii design D5). Whether it was let go (or
+    /// held nothing).
+    pub(in crate::local_copy) fn let_go_failed(&self, shard: &str, started: Instant) -> bool {
+        let mut named = self
+            .shared
+            .named
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if pins.answering.get(shard).is_some_and(|n| *n > 1) {
+            return false;
+        }
+        match pins.by_shard.get(shard) {
+            None => return true,
+            Some(held) if held.touched.is_some_and(|t| t >= started) => return false,
+            Some(_) => {}
+        }
+        self.let_go_locked(&mut named, &mut pins, shard)
+    }
+
+    /// Whether `shard` has pins.
+    pub(in crate::local_copy) fn has_pins(&self, shard: &str) -> bool {
+        self.shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .by_shard
+            .contains_key(shard)
+    }
+
     /// Whether `shard` has pins or a confirmation of it is being answered:
     /// a record line naming it stays (docs/specs/ebs-node-gc).
     pub fn holds(&self, shard: &str) -> bool {

@@ -87,7 +87,9 @@ fn seed_ebs(root: &Path, name: &str) {
     let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(root).unwrap());
     let descriptors = DescriptorStore::new(store, "", DeleteMode::Tombstone).unwrap();
     let mut record = IndexRecord::new(name, "ebs-uuid-1", 1);
-    record.settings = br#"{"index.serverless.storage.mode":"ebs","index.refresh_interval":"-1"}"#;
+    // Three copies: the peer killed below may be one of the commit's
+    // holders, and its successor opens only from a node still holding it.
+    record.settings = br#"{"index.serverless.storage.mode":"ebs","index.refresh_interval":"-1","index.serverless.copies.min":"3"}"#;
     record.mapping = Some(std::borrow::Cow::Borrowed(MAPPING));
     descriptors
         .create(&record, 1, &mut vec![0u8; 1 << 16])
