@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::SearchService;
 use super::insights::Metric;
-use super::insights_merge::{GroupBy, group, merge};
+use super::insights_merge::{GroupBy, Rank, group, merge};
 use super::insights_peers::{InsightPeers, LocalInsights, gather};
 use super::insights_setting as set;
 
@@ -37,30 +37,60 @@ impl<S: BlobStore + 'static> SearchService<S> {
         local: bool,
         by: Option<GroupBy>,
     ) -> Result<Vec<u8>, RestError> {
-        let size = usize::try_from(ask.size).unwrap_or(1_000);
         let mine = self.local_body(ask, metric);
-        let own = records(&mine)
+        self.cluster_answer(ask, Rank::Metric(metric), (mine, "top_queries"), local, by)
+    }
+
+    /// As [`Self::cluster_top`] for the searches running now.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::cluster_top`].
+    pub(super) fn cluster_live(
+        &self,
+        ask: &InsightsRequest,
+        local: bool,
+        by: Option<GroupBy>,
+    ) -> Result<Vec<u8>, RestError> {
+        let mine = self.live_body(ask);
+        let untracked = serde_json::from_slice::<Value>(&mine)
+            .ok()
+            .and_then(|v| v.get("x_serverless_untracked").cloned())
+            .unwrap_or(Value::Null);
+        let out = self.cluster_answer(ask, Rank::Running, (mine, "live_queries"), local, by)?;
+        // Only this node's count: a peer's is in its own local answer.
+        let mut whole: Value = serde_json::from_slice(&out)
+            .map_err(|_| RestError::illegal_argument("the answer is unreadable"))?;
+        if let Some(map) = whole.as_object_mut() {
+            map.insert("x_serverless_untracked".to_owned(), untracked);
+        }
+        Ok(serde_json::to_vec(&whole).unwrap_or_default())
+    }
+
+    fn cluster_answer(
+        &self,
+        ask: &InsightsRequest,
+        rank: Rank,
+        (mine, key): (Vec<u8>, &'static str),
+        local: bool,
+        by: Option<GroupBy>,
+    ) -> Result<Vec<u8>, RestError> {
+        let size = usize::try_from(ask.size).unwrap_or(1_000);
+        let own = records(&mine, key)
             .ok_or_else(|| RestError::illegal_argument("the node's own records are unreadable"))?;
         let peers = self
             .insight_peers
             .get()
             .filter(|_| !local && self.node_bool(&set::CLUSTER_ENABLED));
         let Some(peers) = peers else {
-            return Ok(render(own, None, metric, size, by));
+            return Ok(render(own, None, rank, size, by, key));
         };
         let per_node = millis(self.node_int(&set::PEER_TIMEOUT_MILLIS));
         let overall = millis(self.node_int(&set::TIMEOUT_MILLIS));
         // At most two cluster-wide answers at once on a node: each is a call
         // to every other node.
         let _slot = ClusterSlot::take(&self.insight_gathers)?;
-        let got = gather(
-            peers.as_ref(),
-            &self.node_id,
-            ask,
-            metric,
-            per_node,
-            overall,
-        );
+        let got = gather(peers.as_ref(), &self.node_id, ask, rank, per_node, overall);
         let successful = got.answered.saturating_add(1);
         let answers = vec![got.merged, own];
         let failures: Vec<Value> = got
@@ -75,11 +105,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
             "failures": failures,
         });
         Ok(render(
-            merge(answers, metric, size),
+            merge(answers, rank, size),
             Some(nodes),
-            metric,
+            rank,
             size,
             by,
+            key,
         ))
     }
 }
@@ -115,10 +146,13 @@ impl Drop for ClusterSlot<'_> {
 
 impl<S: BlobStore + 'static> LocalInsights for SearchService<S> {
     fn answer(&self, request: &InsightsRequest) -> (u16, String) {
-        let Some(metric) = Metric::parse(&request.metric) else {
+        let body = if request.metric == "live" {
+            self.live_body(request)
+        } else if let Some(metric) = Metric::parse(&request.metric) {
+            self.local_body(request, metric)
+        } else {
             return (400, String::new());
         };
-        let body = self.local_body(request, metric);
         (200, String::from_utf8_lossy(&body).into_owned()) // ALLOC: one answer.
     }
 }
@@ -127,10 +161,10 @@ fn millis(n: i32) -> Duration {
     Duration::from_millis(u64::try_from(n).unwrap_or(0))
 }
 
-fn records(body: &[u8]) -> Option<Vec<Value>> {
+fn records(body: &[u8], key: &str) -> Option<Vec<Value>> {
     match serde_json::from_slice::<Value>(body)
         .ok()?
-        .get_mut("top_queries")?
+        .get_mut(key)?
         .take()
     {
         Value::Array(records) => Some(records),
@@ -141,9 +175,10 @@ fn records(body: &[u8]) -> Option<Vec<Value>> {
 fn render(
     found: Vec<Value>,
     nodes: Option<Value>,
-    metric: Metric,
+    rank: Rank,
     size: usize,
     by: Option<GroupBy>,
+    key: &str,
 ) -> Vec<u8> {
     let mut out = serde_json::Map::new();
     if let Some(nodes) = nodes {
@@ -152,9 +187,9 @@ fn render(
     match by {
         Some(by) => out.insert(
             "groups".to_owned(),
-            Value::Array(group(found, by, metric, size)),
+            Value::Array(group(found, by, rank, size)),
         ),
-        None => out.insert("top_queries".to_owned(), Value::Array(found)),
+        None => out.insert(key.to_owned(), Value::Array(found)),
     };
     serde_json::to_vec(&Value::Object(out)).unwrap_or_default()
 }

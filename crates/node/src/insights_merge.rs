@@ -48,11 +48,40 @@ pub fn value_of(record: &Value, metric: Metric) -> u64 {
     record.pointer(at).and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// The records of every answer, worst first by `metric`, at most `size`.
+/// How long a live search has run, 0 for an entry that does not say.
 #[must_use]
-pub fn merge(answers: Vec<Vec<Value>>, metric: Metric, size: usize) -> Vec<Value> {
+pub fn running_of(record: &Value) -> u64 {
+    record
+        .pointer("/x_serverless/running_time_in_nanos")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
+/// What the records of an answer are ranked by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rank {
+    /// A top queries metric.
+    Metric(Metric),
+    /// The time a live search has run.
+    Running,
+}
+
+impl Rank {
+    /// The ranking value of `record`.
+    #[must_use]
+    pub fn of(self, record: &Value) -> u64 {
+        match self {
+            Self::Metric(m) => value_of(record, m),
+            Self::Running => running_of(record),
+        }
+    }
+}
+
+/// The records of every answer, worst first by `rank`, at most `size`.
+#[must_use]
+pub fn merge(answers: Vec<Vec<Value>>, rank: Rank, size: usize) -> Vec<Value> {
     let mut all: Vec<Value> = answers.into_iter().flatten().collect();
-    all.sort_by_key(|r| std::cmp::Reverse(value_of(r, metric)));
+    all.sort_by_key(|r| std::cmp::Reverse(rank.of(r)));
     all.truncate(size);
     all
 }
@@ -61,16 +90,16 @@ pub fn merge(answers: Vec<Vec<Value>>, metric: Metric, size: usize) -> Vec<Value
 /// nanoseconds, or bytes) and worst record, the worst group first, at most
 /// `size`.
 #[must_use]
-pub fn group(records: Vec<Value>, by: GroupBy, metric: Metric, size: usize) -> Vec<Value> {
+pub fn group(records: Vec<Value>, by: GroupBy, rank: Rank, size: usize) -> Vec<Value> {
     let mut groups: HashMap<String, (u64, u64, Value)> = HashMap::new();
     for record in records {
-        let v = value_of(&record, metric);
+        let v = rank.of(&record);
         let entry = groups
             .entry(by.key(&record))
             .or_insert_with(|| (0, 0, Value::Null));
         entry.0 = entry.0.saturating_add(1);
         entry.1 = entry.1.saturating_add(v);
-        if entry.2.is_null() || v > value_of(&entry.2, metric) {
+        if entry.2.is_null() || v > rank.of(&entry.2) {
             entry.2 = record;
         }
     }
@@ -79,8 +108,8 @@ pub fn group(records: Vec<Value>, by: GroupBy, metric: Metric, size: usize) -> V
         .map(|(k, (count, sum, worst))| (k, count, sum, worst))
         .collect();
     out.sort_by(|a, b| {
-        value_of(&b.3, metric)
-            .cmp(&value_of(&a.3, metric))
+        rank.of(&b.3)
+            .cmp(&rank.of(&a.3))
             .then_with(|| a.0.cmp(&b.0))
     });
     out.truncate(size);
@@ -106,11 +135,32 @@ mod tests {
     }
 
     // docs/specs/query-insights-cluster AC-2
+    // docs/specs/query-insights-live AC-4: running searches merge longest first.
+    #[test]
+    fn running_searches_merge_by_running_time_and_group_by_the_key() {
+        let live = |node: &str, opaque: &str, ns: u64| {
+            json!({"node_id": node, "labels": {"X-Opaque-Id": opaque},
+                   "x_serverless": {"tenant": "", "running_time_in_nanos": ns}})
+        };
+        let a = vec![live("a", "j1", 5), live("a", "j2", 90)];
+        let b = vec![live("b", "j1", 50)];
+        let merged = merge(vec![a, b], Rank::Running, 2);
+        let times: Vec<u64> = merged.iter().map(running_of).collect();
+        assert_eq!(times, [90, 50]);
+        let grouped = group(
+            vec![live("a", "j1", 5), live("b", "j1", 50)],
+            GroupBy::OpaqueId,
+            Rank::Running,
+            5,
+        );
+        assert_eq!(grouped.len(), 1);
+    }
+
     #[test]
     fn answers_merge_worst_first_cut_to_size_and_keep_their_nodes() {
         let a = vec![rec("a", "t1", "", 90), rec("a", "t1", "", 10)];
         let b = vec![rec("b", "t2", "", 50), rec("b", "t2", "", 70)];
-        let merged = merge(vec![a, b], Metric::Latency, 3);
+        let merged = merge(vec![a, b], Rank::Metric(Metric::Latency), 3);
         let seen: Vec<(&str, u64)> = merged
             .iter()
             .map(|r| (r["node_id"].as_str().unwrap(), value_of(r, Metric::Latency)))
@@ -118,7 +168,7 @@ mod tests {
         assert_eq!(seen, [("a", 90), ("b", 70), ("b", 50)]);
         let by_bytes = merge(
             vec![vec![rec("a", "", "", 1), rec("a", "", "", 9)]],
-            Metric::Bytes,
+            Rank::Metric(Metric::Bytes),
             1,
         );
         assert_eq!(value_of(&by_bytes[0], Metric::Bytes), 90);
@@ -133,14 +183,24 @@ mod tests {
             rec("b", "t2", "", 50),
             rec("a", "t3", "other", 5),
         ];
-        let by_tenant = group(records.clone(), GroupBy::Tenant, Metric::Latency, 2);
+        let by_tenant = group(
+            records.clone(),
+            GroupBy::Tenant,
+            Rank::Metric(Metric::Latency),
+            2,
+        );
         assert_eq!(by_tenant.len(), 2, "cut to size");
         assert_eq!(by_tenant[0]["key"], "t1");
         assert_eq!(by_tenant[0]["count"], 2);
         assert_eq!(by_tenant[0]["sum"], 110);
         assert_eq!(by_tenant[0]["worst"]["node_id"], "b");
         assert_eq!(by_tenant[1]["key"], "t2");
-        let by_id = group(records, GroupBy::OpaqueId, Metric::Latency, 10);
+        let by_id = group(
+            records,
+            GroupBy::OpaqueId,
+            Rank::Metric(Metric::Latency),
+            10,
+        );
         let keys: Vec<&str> = by_id.iter().map(|g| g["key"].as_str().unwrap()).collect();
         assert_eq!(
             keys,

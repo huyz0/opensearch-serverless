@@ -94,6 +94,19 @@ pub const TIMEOUT_MILLIS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.insights.live.max_tracked`: running searches kept in the live
+/// table. Dynamic.
+pub const LIVE_MAX_TRACKED: IntSetting = IntSetting::new(
+    "serverless.insights.live.max_tracked",
+    10_000,
+    0,
+    100_000,
+    Scope::Node,
+    "How many running searches a node lists in GET /_insights/live_queries; one past it runs \
+     untracked; 0 lists none.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     ENABLED.setting(),
@@ -104,4 +117,5 @@ pub static SETTINGS: &[&Setting] = &[
     CLUSTER_ENABLED.setting(),
     PEER_TIMEOUT_MILLIS.setting(),
     TIMEOUT_MILLIS.setting(),
+    LIVE_MAX_TRACKED.setting(),
 ];

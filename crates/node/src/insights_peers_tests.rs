@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::*;
 use crate::search::insights::Metric;
+use crate::search::insights_merge::Rank;
 
 struct Fake {
     answers: HashMap<String, Result<InsightsResponse, String>>,
@@ -81,7 +82,7 @@ fn a_peer_that_fails_is_counted_with_a_reason_and_the_others_answer() {
         &fake,
         "me",
         &request(),
-        Metric::Latency,
+        Rank::Metric(Metric::Latency),
         Duration::from_secs(1),
         Duration::from_secs(5),
     );
@@ -112,7 +113,7 @@ fn nothing_is_asked_past_the_deadline_and_a_peer_is_asked_for_no_more_than_is_le
         &fake,
         "me",
         &request(),
-        Metric::Latency,
+        Rank::Metric(Metric::Latency),
         Duration::from_secs(1),
         Duration::ZERO,
     );
@@ -137,7 +138,7 @@ fn one_slow_peer_does_not_hold_the_healthy_ones_behind_it() {
         &fake,
         "me",
         &request(),
-        Metric::Latency,
+        Rank::Metric(Metric::Latency),
         Duration::from_secs(2),
         Duration::from_secs(5),
     );
@@ -164,7 +165,7 @@ fn a_deadline_reached_midway_fails_the_peers_not_yet_started() {
         &fake,
         "me",
         &request(),
-        Metric::Latency,
+        Rank::Metric(Metric::Latency),
         Duration::from_secs(2),
         Duration::from_millis(100),
     );
@@ -195,7 +196,7 @@ fn only_the_best_records_asked_for_are_held() {
         &fake,
         "me",
         &ask,
-        Metric::Latency,
+        Rank::Metric(Metric::Latency),
         Duration::from_secs(1),
         Duration::from_secs(5),
     );
