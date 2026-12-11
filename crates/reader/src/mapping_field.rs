@@ -153,7 +153,7 @@ impl Mapping {
         // search analyzer, is how the field is searched.
         let pinned = analyzer
             .filter(|a| {
-                ty == "text"
+                matches!(ty, "text" | "match_only_text")
                     && (pins.iter().any(|p| p == a) || oss_doc::lucene::builtin::is_builtin(a))
             })
             .filter(|a| search.is_none_or(|s| s == *a) && quote.is_none_or(|q| q == *a));

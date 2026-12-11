@@ -258,8 +258,8 @@ impl Object {
                 }
                 Mapper::Object(object)
             } else {
-                let ty: FieldType = resolve_type(&ty, field, "No handler for type")?;
-                Mapper::Leaf(Leaf::parse(last, ty, node, false)?)
+                let resolved: FieldType = resolve_type(&ty, field, "No handler for type")?;
+                Mapper::Leaf(Leaf::parse(last, resolved, node, false)?.named(&ty))
             };
             // `a.b.c` is `a` holding `b` holding `c`.
             let mut mapper = mapper;

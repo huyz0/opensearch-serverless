@@ -9,7 +9,7 @@ impl Leaf {
     /// without `include_defaults`.
     pub fn write_body(&self, out: &mut String) {
         out.push_str("{\"type\":");
-        write_str(out, self.ty.name());
+        write_str(out, self.type_name());
         let defs = self.ty.defs();
         if self.ty == FieldType::Text {
             for name in TEXT_ORDER {

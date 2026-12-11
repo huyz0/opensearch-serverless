@@ -87,6 +87,7 @@ mod boot_limit;
 mod boot_log_window;
 mod boot_mapping_limits;
 mod boot_mapping_meta;
+mod boot_match_only_text;
 mod boot_ml_containers;
 mod boot_ml_memory;
 mod boot_native_ann_cost;

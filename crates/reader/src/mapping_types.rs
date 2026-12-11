@@ -112,7 +112,7 @@ impl FieldType {
                 // ALLOC: one description a field this reader does not search.
                 FieldType::Unsupported(format!("a [{other}] field with [{option}]"))
             }
-            ("text", None) => FieldType::Text,
+            ("text" | "match_only_text", None) => FieldType::Text,
             ("keyword", None) => FieldType::Keyword,
             ("byte", None) => FieldType::Int {
                 name: "byte",

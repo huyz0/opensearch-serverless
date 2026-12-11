@@ -132,7 +132,6 @@ pub(crate) const OTHER_TYPES: &[&str] = &[
     "token_count",
     "flat_object",
     "constant_keyword",
-    "match_only_text",
     "integer_range",
     "long_range",
     "float_range",

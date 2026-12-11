@@ -73,7 +73,7 @@ fn unmapped_field(ty: &str) -> Result<FieldType, ShardError> {
         "double" => FieldType::Double,
         "float" => FieldType::Float,
         "half_float" => FieldType::HalfFloat,
-        "text" => FieldType::Text,
+        "text" | "match_only_text" => FieldType::Text,
         "geo_point" => FieldType::GeoPoint,
         "scaled_float" => {
             return Err(ShardError::bad_request(Failure::plain(
@@ -82,7 +82,7 @@ fn unmapped_field(ty: &str) -> Result<FieldType, ShardError> {
             )));
         }
         "ip" | "binary" | "wildcard" | "constant_keyword" | "flat_object" | "unsigned_long"
-        | "date_nanos" | "match_only_text" | "search_as_you_type" | "token_count"
+        | "date_nanos" | "search_as_you_type" | "token_count"
         | "completion" | "integer_range" | "long_range" | "float_range" | "double_range"
         | "date_range" | "ip_range" | "geo_shape" | "object" | "nested" | "alias"
         | "knn_vector" | "rank_feature" | "rank_features" | "join" | "percolator" => {
