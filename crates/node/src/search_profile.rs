@@ -13,6 +13,14 @@ use std::io::{self, Write};
 use oss_blob::S3Op;
 use oss_blob::cost::{self, Part};
 
+/// `name` as the inside of a JSON string.
+fn escaped(name: &str) -> String {
+    let mut out = Vec::new(); // ALLOC: one node name, only for a profile.
+    let _ = oss_rest::write_json_str(&mut out, name);
+    let text = String::from_utf8(out).unwrap_or_default();
+    text.trim_matches('"').to_owned()
+}
+
 /// The `"profile":{...}` member of a response, from the tally of the request
 /// so far.
 pub(crate) fn member() -> String {
@@ -33,6 +41,20 @@ pub(crate) fn member() -> String {
             tally.part_nanos(p)
         )
     };
+    let legs = tally.peer_legs();
+    let nodes = legs
+        .iter()
+        .map(|(node, calls, nanos)| {
+            format!(
+                "{{\"node_id\":\"{}\",\"calls\":{calls},\"time_in_nanos\":{nanos}}}",
+                escaped(node)
+            )
+        })
+        .collect::<Vec<_>>() // ALLOC: at most NAMED + 1 entries, only for a profile.
+        .join(",");
+    let slowest = legs.first().map_or(String::new(), |(node, _, _)| {
+        format!(",\"slowest_node\":\"{}\"", escaped(node))
+    });
     // ALLOC: one small string, only for a search that asked for a profile.
     format!(
         "\"profile\":{{\"shards\":[],\"serverless\":{{\"took_in_nanos\":{total},\
@@ -40,7 +62,7 @@ pub(crate) fn member() -> String {
          \"coordinate_in_nanos\":{coordinate},\"shard_wait_in_nanos\":{wait},\"reduce_in_nanos\":{reduce},\
          \"store\":{{\"get\":{},\"get_range\":{},\"head\":{},\"bytes_read\":{},\
          \"time_in_nanos\":{},\"coordinate_time_in_nanos\":{}}},\
-         \"shard\":{},\"open\":{},\"recheck\":{}}}}}",
+         \"shard\":{},\"open\":{},\"recheck\":{},\"nodes\":[{nodes}]{slowest}}}}}",
         tally.source_label(),
         reads(S3Op::Get),
         reads(S3Op::GetRange),
