@@ -45,6 +45,8 @@ pub struct PluginGates {
     /// `serverless.search.pipelines.enabled`: the search pipeline routes, the
     /// pipeline a search runs and `index.search.default_pipeline`.
     pub search_pipelines: Arc<AtomicBool>,
+    /// `serverless.storage.ebs.enabled`: creates of `ebs` indices.
+    pub ebs: Arc<AtomicBool>,
     /// The `serverless.split.*` settings: unit splits and their size.
     #[cfg(feature = "writer")]
     pub split: crate::writer::SplitSwitch,
@@ -82,6 +84,7 @@ impl PluginGates {
                 &self.search_pipelines,
                 &crate::search_pipelines_setting::SEARCH_PIPELINES_ENABLED,
             ),
+            (&self.ebs, &crate::copies_setting::STORAGE_EBS_ENABLED),
         ];
         #[cfg(all(feature = "writer", feature = "coordinator"))]
         all.extend([

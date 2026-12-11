@@ -38,6 +38,9 @@ pub struct Config {
     pub geo_max_buckets: usize,
     /// The plugin switches a running node follows.
     pub live: crate::plugin_gates::PluginGates,
+    /// The live members as the node's lease thread last saw them, for a
+    /// create that checks every node serves `ebs` indices; none refuses them.
+    pub fleet: Option<std::sync::Arc<crate::writer::LiveLeases>>,
     /// `serverless.sql.size_limit`: the most rows a statement returns.
     pub sql_size_limit: usize,
     /// `serverless.sql.max_request_bytes`: the largest request body.
@@ -210,6 +213,7 @@ impl Config {
             index_templates: false,
             ingest_pipelines: false,
             quorum_writes: false,
+            fleet: None,
             geo_max_buckets: 64,
             live: {
                 let live = crate::plugin_gates::PluginGates::default();

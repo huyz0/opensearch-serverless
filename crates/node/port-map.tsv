@@ -712,6 +712,7 @@ src/search_scroll_page.rs	new		read and render a frozen scroll page with its cap
 src/search_scroll_id.rs	new		the scroll id carries the view, the position and the body, so no node keeps a scroll; the Java id names per-shard contexts
 src/search_scroll_request.rs	new		the ids and keep-alive a next page or a clear names, and the search a page runs from the body the id holds
 src/index_route/shard_mode.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexCreation.java@31f9e070	ShardMode.requested/without and withLayout(UnitLayout.initial) at create; the partition refusal is new
+src/index_route/tenancy.rs	new		a create's bucket and cost settings, moved out of index_route.rs
 src/writer/prepare/standby.rs	new		a prepared shard's published commit restored into memory under a reservation; the shell has no warm move
 src/writer/opener/adopt.rs	new		heads this process holds without a swap: a shard that slept here, and a shard handed here, opened from its standby or the whole commit
 src/writer/opener/locks.rs	new		the locks a shard's open takes, split from opener.rs to keep it under the module size limit
@@ -892,6 +893,7 @@ src/copy_gate.rs	new		the writer's copy gate: holders asked before a commit swap
 src/node_gc.rs	new		a running holder lets go of deleted indexes' shards through the change stripes and prunes its holdings record (docs/specs/ebs-node-gc)
 src/node_gc/stats.rs	new		the per-node GC's counters and their JSON, split from node_gc.rs for its size
 src/node_gc_tests.rs	new		tests of the per-node GC over fakes
+src/ebs_accept.rs	new		whether a create may make an ebs index: the cluster switch and every live lease serving ebs
 src/ebs_drain.rs	new		a draining holder's evacuation of its held shards in EBS mode: barrier, asks, register re-read, release
 src/ebs_drain/seams.rs	new		what a drain runs over and reports: its seams and status
 src/ebs_drain/tests.rs	new		the drain's test fakes: held shards, registers, the record and a scripted link

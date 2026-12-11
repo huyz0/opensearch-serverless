@@ -1,0 +1,100 @@
+//! docs/specs/ebs-accept AC-1: a create makes an `ebs` index only on a
+//! fleet that writes the quorum log, under the switch, with every live node
+//! serving `ebs`, and never into a shared bucket.
+
+use std::sync::atomic::AtomicBool;
+
+use oss_node::ebs_accept::EbsAccept;
+use oss_node::writer::LiveLeases;
+
+use super::*;
+
+const EBS: &str =
+    r#"{"settings":{"index.serverless.storage.mode":"ebs","index.serverless.bucket":"off"}}"#;
+
+fn lease(id: &str, ebs: bool) -> oss_format::NodeLease {
+    let mut l = oss_format::NodeLease::new(id, "e", "127.0.0.1:1", 0);
+    l.caps.ebs = ebs;
+    l
+}
+
+/// A rig whose creates join buckets, under `service`'s other options.
+fn ebs_rig(quorum: bool, fleet: &[oss_format::NodeLease]) -> Rig {
+    let store = Arc::new(Emulator::new(1 << 28, 5));
+    let clock: PitClock = Arc::new(|| NOW);
+    let descriptors = || {
+        DescriptorStore::new(
+            Arc::clone(&store) as Arc<dyn BlobStore>,
+            "",
+            DeleteMode::Conditional,
+        )
+        .expect("names")
+    };
+    let live = Arc::new(LiveLeases::default());
+    live.set(fleet.to_vec().into());
+    let service = IndexService::new(descriptors(), clock, BUF)
+        .with_bucket_join(
+            Arc::new(|group, _, _| Ok(format!("b-{group}"))),
+            Arc::new(|_, _| Ok(())),
+        )
+        .with_quorum_writes(quorum)
+        .with_ebs(EbsAccept::new(Arc::new(AtomicBool::new(true)), Some(live)));
+    let budget = MemoryBudget::new(&support::budget_config());
+    let router = routes(Router::new(), Arc::new(service)).expect("routes");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let server =
+        Server::start(listener, support::server_config(), router, &budget).expect("starts");
+    Rig {
+        server,
+        descriptors: descriptors(),
+        store,
+    }
+}
+
+fn format_of(r: &Rig, name: &str) -> Option<i64> {
+    let mut buf = vec![0u8; BUF];
+    Some(r.descriptors.get(name, &mut buf).expect("read")?.format)
+}
+
+// docs/specs/ebs-accept AC-1
+#[test]
+fn an_ebs_index_needs_the_quorum_log_and_every_node_serving_it() {
+    let r = ebs_rig(true, &[lease("a", true), lease("b", true)]);
+    let made = call(&r, "PUT", "/logs", Some(EBS));
+    assert_eq!(made.status, 200, "{}", made.text());
+    assert_eq!(format_of(&r, "logs"), Some(oss_format::EBS_FORMAT));
+
+    let r = ebs_rig(false, &[lease("a", true)]);
+    let no_log = call(&r, "PUT", "/logs", Some(EBS));
+    assert_eq!(no_log.status, 501, "{}", no_log.text());
+    assert!(
+        no_log.text().contains("quorum write log"),
+        "{}",
+        no_log.text()
+    );
+    assert_eq!(format_of(&r, "logs"), None);
+
+    let r = ebs_rig(true, &[lease("a", true), lease("java", false)]);
+    let mixed = call(&r, "PUT", "/logs", Some(EBS));
+    assert_eq!(mixed.status, 501, "{}", mixed.text());
+    assert!(mixed.text().contains("[java]"), "{}", mixed.text());
+    assert_eq!(format_of(&r, "logs"), None);
+}
+
+// docs/specs/ebs-accept AC-4
+#[test]
+fn an_ebs_index_never_joins_a_shared_bucket() {
+    let r = ebs_rig(true, &[lease("a", true)]);
+    let joins = r#"{"settings":{"index.serverless.storage.mode":"ebs"}}"#;
+    let refused = call(&r, "PUT", "/logs", Some(joins));
+    assert_eq!(refused.status, 501, "{}", refused.text());
+    assert!(
+        refused.text().contains("shared bucket"),
+        "{}",
+        refused.text()
+    );
+    assert_eq!(format_of(&r, "logs"), None);
+    let plain = call(&r, "PUT", "/plain", Some("{}"));
+    assert_eq!(plain.status, 200, "{}", plain.text());
+    assert_eq!(bucket_of(&r, "plain").as_deref(), Some("b-plain"));
+}

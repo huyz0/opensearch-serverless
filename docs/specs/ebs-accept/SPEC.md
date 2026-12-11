@@ -89,6 +89,10 @@ Each slice is safe alone: the bucket keeps a full copy until EA-vii, and the gat
 - EA-vii: stop the upload, with the manifest location form; AC-5.
 - EA-viii: end-to-end crash and zone-loss tests with no segment object in the bucket, measurements; the switch's default is decided from them.
 
+## As built
+
+- **EA-i-a:** `serverless.storage.ebs.enabled` (persisted, followed from the cluster register like the plugin switches); lease `caps` (`oss_format::Caps`, written by this build as `["ebs"]`, read leniently, Java and older leases have none); descriptor `format` (`EBS_FORMAT` 2 on an `ebs` index, both descriptor parsers refuse an unknown one, never written for a plain index); a create of an `ebs` index checks the switch and the leases the dead-log pass last saw (`crate::ebs_accept`; none seen yet refuses), else 501 with the reason. A create also refuses `ebs` on a fleet that writes no quorum log (an `ebs` index is quorum-logged, and no writer could open it), a lease names `ebs` only where its node writes the quorum log, and a one-shard `ebs` index never joins a shared bucket (joining is permanent; set `index.serverless.bucket: off`). Deviations: a restore into `ebs` stays 501 until a restore places segments on holders (EA-vii). Left to EA-i-b: the writer-open check, the 501s for routes that read an index's bytes (until then a snapshot take of an `ebs` index runs, and still finds every segment in the bucket), the `copies.min` floor, the shape-cut refusal, the health count, and refusing the switch while an old lease is live. The leases are as fresh as the dead-log pass (`OSS_JANITOR_EVERY_MS`, 60 s), so a node joining in that window is caught only by the writer-open check.
+
 ## Acceptance criteria
 
 - AC-1: With the switch off, `ebs` stays 501 at create, restore and through a template (existing tests unchanged). With it on, a create with `ebs` succeeds, reads back, and its descriptor carries `format: 2`; turning it off refuses new `ebs` creates and keeps serving existing ones; turning it on with a live lease lacking `ebs` in `caps` is refused.

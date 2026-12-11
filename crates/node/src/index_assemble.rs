@@ -76,6 +76,10 @@ pub(crate) fn index_service(
             .with_geo(config.geo)
             .with_pipelines(config.ingest_pipelines)
             .with_quorum_writes(config.quorum_writes)
+            .with_ebs(crate::ebs_accept::EbsAccept::new(
+                Arc::clone(&config.live.ebs),
+                config.fleet.clone(),
+            ))
             .with_search_pipelines_gate(Arc::clone(&config.live.search_pipelines)),
     ))
 }

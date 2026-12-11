@@ -101,6 +101,8 @@ pub mod disk_class;
 pub mod doc_route;
 #[cfg(feature = "writer")]
 pub mod drain_gate;
+#[cfg(all(feature = "writer", feature = "coordinator"))]
+pub mod ebs_accept;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ebs_drain;
 #[cfg(feature = "reader")]

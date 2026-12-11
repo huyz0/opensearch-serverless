@@ -285,14 +285,25 @@ pub const PEER_READ_QUEUE: IntSetting = IntSetting::new(
 
 /// `index.serverless.storage.mode`: `hybrid` (the object store keeps
 /// acknowledged writes; local copies are warm) or `ebs` (node disks keep
-/// them). Final: set at create only. `ebs` is refused until the quorum log
-/// and EBS-only repair exist (docs/specs/ebs-opt-in).
+/// them). Final: set at create only. `ebs` is accepted only while
+/// [`STORAGE_EBS_ENABLED`] is on and every live node serves it
+/// (docs/specs/ebs-accept).
 pub const STORAGE_MODE: ChoiceSetting = ChoiceSetting::new(
     "index.serverless.storage.mode",
     "hybrid",
     &["hybrid", "ebs"],
     Scope::Index,
-    "Where this index's acknowledged writes are kept: hybrid (the object store) or ebs (node disks, not yet accepted). Set at create only.",
+    "Where this index's acknowledged writes are kept: hybrid (the object store) or ebs (node disks, accepted only while serverless.storage.ebs.enabled is on). Set at create only.",
+);
+
+/// `serverless.storage.ebs.enabled`: whether a create may make an `ebs`
+/// index. Off refuses new ones only; existing `ebs` indices are served
+/// either way (docs/specs/ebs-accept).
+pub const STORAGE_EBS_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.storage.ebs.enabled",
+    false,
+    Scope::Node,
+    "Whether a create may make an index with index.serverless.storage.mode ebs (experimental); off refuses new ones and keeps serving existing ones.",
 );
 
 /// `index.serverless.write_log`: the log a `hybrid` index's writes are
@@ -346,6 +357,7 @@ pub static SETTINGS: &[&Setting] = &[
     PEER_READ_WORKERS.setting(),
     PEER_READ_QUEUE.setting(),
     STORAGE_MODE.setting(),
+    STORAGE_EBS_ENABLED.setting(),
     WRITE_LOG.setting(),
     INDEX_PUBLISH_GATE.setting(),
 ];

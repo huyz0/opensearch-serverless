@@ -23,8 +23,10 @@ mod mapping_field;
 mod model_refs;
 mod options;
 mod shard_mode;
+mod tenancy;
 
 use shard_mode::{is_create_key, shard_mode};
+use tenancy::{bucket_settings, cost_settings};
 
 use crate::index_templates::TemplateSets;
 use crate::lifecycle_bus::Bus;
@@ -83,6 +85,7 @@ pub struct IndexService {
     created: Option<Created>,
     events: Option<Bus>,
     model_refs: Option<ModelRefHooks>,
+    ebs: Option<crate::ebs_accept::EbsAccept>,
 }
 
 impl IndexService {
@@ -106,6 +109,44 @@ impl IndexService {
             created: None,
             events: None,
             model_refs: None,
+            ebs: None,
+        }
+    }
+
+    /// Lets a create make an `ebs` index when `accept` says so; without it
+    /// every `ebs` create is refused (docs/specs/ebs-accept).
+    #[must_use]
+    pub fn with_ebs(self, accept: crate::ebs_accept::EbsAccept) -> Self {
+        Self {
+            ebs: Some(accept),
+            ..self
+        }
+    }
+
+    /// Why a create naming `settings` may not make an `ebs` index; `None`
+    /// when it asks for one and one is accepted now. A create that asks for
+    /// none checks nothing.
+    fn ebs_refusal(&self, settings: &[(String, Option<String>)]) -> Option<String> {
+        let asks = settings.iter().any(|(k, v)| {
+            k == crate::create_settings::STORAGE_MODE
+                && v.as_deref()
+                    .map(|v| crate::copies_setting::STORAGE_MODE.parse(v.trim()))
+                    == Some(Ok("ebs"))
+        });
+        if !asks {
+            return Some(String::new());
+        }
+        if !self.quorum_writes {
+            // ALLOC: refusal path; one message.
+            return Some(
+                "this fleet writes no quorum write log (serverless.wal.node_log.quorum.enabled)"
+                    .to_owned(),
+            );
+        }
+        match &self.ebs {
+            // ALLOC: refusal path; one message.
+            None => Some("this node accepts no ebs index".to_owned()),
+            Some(accept) => accept.check().err(),
         }
     }
 
@@ -289,12 +330,14 @@ impl IndexService {
         let mode = shard_mode(&mut asked.settings)?;
         let (bucket_off, bucket_group) = bucket_settings(&asked.settings)?;
         let cost = cost_settings(&asked.settings)?;
-        let mut read = crate::create_settings::checked(
+        let ebs_refused = self.ebs_refusal(&asked.settings);
+        let mut read = crate::create_settings::checked_with(
             &asked.settings,
             asked.shards,
             self.pipelines,
             self.search_pipelines
                 .load(std::sync::atomic::Ordering::Relaxed),
+            ebs_refused.as_deref().map_or(Ok(()), Err),
         )?;
         crate::write_log::refuse_quorum_log(&read, self.quorum_writes)?;
         if mode.is_none() {
@@ -322,6 +365,9 @@ impl IndexService {
             .or_else(|| asked.mapping.as_deref().map(Cow::Borrowed));
         record.created_at_millis = now;
         record.created_version_id = CREATED_VERSION_ID;
+        if ebs_refused.is_none() {
+            record.format = oss_format::EBS_FORMAT;
+        }
         let tenancy = crate::writer::Tenancy {
             group: bucket_group.clone(),
             ..cost
@@ -339,6 +385,11 @@ impl IndexService {
             && !bucket_off
             && let Some(join) = &self.join
         {
+            if ebs_refused.is_none() {
+                return Err(unsupported(
+                    "an index with index.serverless.storage.mode [ebs] does not join a shared bucket: set index.serverless.bucket to off",
+                ));
+            }
             let group = bucket_group.as_deref().unwrap_or(index);
             let bucket = join(group, index, &uuid)
                 .map_err(|e| refuse(500, "index_create_failure", format!("bucket: {e}")))?;
@@ -382,60 +433,6 @@ pub(crate) fn is_bucket_key(key: &str) -> bool {
         || key == policy::GROUP.key()
         || key == crate::writer::COST_TIER
         || key == crate::writer::COST_BUDGET
-}
-
-/// What a create's bucket settings say: whether the index opts out of
-/// buckets, and the group it names.
-fn bucket_settings(
-    settings: &[(String, Option<String>)],
-) -> Result<(bool, Option<String>), RestError> {
-    let mut off = false;
-    let mut group = None;
-    for (key, value) in settings {
-        let value = value.as_deref().unwrap_or("");
-        if key == policy::INDEX_POLICY.key() {
-            policy::check(value)
-                .map_err(|e| refuse(400, "illegal_argument_exception", e.to_string()))?;
-            off = value.eq_ignore_ascii_case("off");
-        } else if key == policy::GROUP.key() && !value.is_empty() {
-            // ALLOC: error-free path; one group name a create.
-            group = Some(value.to_owned());
-        }
-    }
-    Ok((off, group))
-}
-
-/// The cost tier and budget a create names; a tier that is none of the
-/// three, or a budget that is not a positive whole number, is refused.
-fn cost_settings(
-    settings: &[(String, Option<String>)],
-) -> Result<crate::writer::Tenancy, RestError> {
-    let mut out = crate::writer::Tenancy::default();
-    for (key, value) in settings {
-        let value = value.as_deref().unwrap_or("");
-        if key == crate::writer::COST_TIER {
-            if crate::tenants::Tier::parse(value).is_none() {
-                return Err(refuse(
-                    400,
-                    "illegal_argument_exception",
-                    format!("{key} is [{value}], not small, standard or large"),
-                ));
-            }
-            out.tier = Some(value.to_owned()); // ALLOC: one name a create.
-        } else if key == crate::writer::COST_BUDGET {
-            match value.trim().parse::<u64>() {
-                Ok(budget) if budget > 0 => out.budget = Some(budget),
-                _ => {
-                    return Err(refuse(
-                        400,
-                        "illegal_argument_exception",
-                        format!("{key} is [{value}], not a positive whole number"),
-                    ));
-                }
-            }
-        }
-    }
-    Ok(out)
 }
 
 fn unsupported(reason: &str) -> RestError {

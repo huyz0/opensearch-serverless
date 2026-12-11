@@ -78,11 +78,36 @@ pub struct IndexRecord<'a> {
     /// The index's settings, as JSON object bytes in `Settings.toXContent`'s
     /// form.
     pub settings: &'a [u8],
+    /// The record's format: [`PLAIN_FORMAT`], not written, or [`EBS_FORMAT`]
+    /// for an index whose segments are durable on node disks, which readers
+    /// that do not know it refuse.
+    pub format: i64,
+}
+
+/// The format of every record but an `ebs` index's; not written.
+pub const PLAIN_FORMAT: i64 = 1;
+
+/// The format of an `ebs` index's record (docs/specs/ebs-accept): a reader
+/// that knows no such format refuses the record rather than serve the index
+/// from an object store that does not hold its segments. The settings,
+/// which every rewrite keeps, still decide the mode; this is a tripwire.
+pub const EBS_FORMAT: i64 = 2;
+
+/// Refuses a format this build does not know.
+pub(crate) fn known_format(format: i64) -> Result<i64, FormatError> {
+    if format == PLAIN_FORMAT || format == EBS_FORMAT {
+        Ok(format)
+    } else {
+        Err(corrupt(
+            WHAT,
+            "a descriptor of a format this node does not know",
+        ))
+    }
 }
 
 // One bit per known field, for refusing a repeat as Jackson's duplicate
 // detection does.
-const FIELDS: [&str; 12] = [
+const FIELDS: [&str; 13] = [
     "name",
     "uuid",
     "number_of_shards",
@@ -95,6 +120,7 @@ const FIELDS: [&str; 12] = [
     "unit_layout",
     "bucket",
     "settings",
+    "format",
 ];
 
 impl<'a> IndexRecord<'a> {
@@ -115,11 +141,13 @@ impl<'a> IndexRecord<'a> {
             unit_layout: None,
             bucket: None,
             settings: EMPTY_SETTINGS,
+            format: PLAIN_FORMAT,
         }
     }
 
     /// Checks what the Java's constructor checks.
     fn check(&self) -> Result<(), FormatError> {
+        known_format(self.format)?;
         if !(1..=MAX_SHARDS).contains(&self.number_of_shards) {
             return Err(corrupt(WHAT, "number_of_shards must be 1 to 4096"));
         }
@@ -180,6 +208,9 @@ impl<'a> IndexRecord<'a> {
             out.string_field("bucket", bucket);
         }
         out.raw_field("settings", self.settings);
+        if self.format != PLAIN_FORMAT {
+            out.int_field("format", self.format);
+        }
         out.end_object();
         out.finish(WHAT)
     }
@@ -276,6 +307,7 @@ fn parse_index(value: &[u8]) -> Result<IndexRecord<'_>, FormatError> {
                 ("mapping_version", Token::Int(n)) => record.mapping_version = n,
                 ("settings_version", Token::Int(n)) => record.settings_version = n,
                 ("created_at_millis", Token::Int(n)) => record.created_at_millis = n,
+                ("format", Token::Int(n)) => record.format = known_format(n)?,
                 ("created_version_id", Token::Int(n)) => {
                     record.created_version_id = i32::try_from(n)
                         .map_err(|_| json.error("created_version_id must be an int"))?;

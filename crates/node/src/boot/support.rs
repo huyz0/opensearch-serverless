@@ -184,6 +184,14 @@ pub(super) fn orphan_sweep(
     )
 }
 
+/// The members the dead-log thread sets, also given to creates that check
+/// every node serves `ebs` indices.
+pub(super) fn live_members(node: &mut crate::assemble::Config) -> Arc<LiveLeases> {
+    let live = Arc::new(LiveLeases::default());
+    node.fleet = Some(Arc::clone(&live));
+    live
+}
+
 /// The janitor's rhythm and switch and the hibernation threshold, from the
 /// node's configuration.
 pub(super) fn apply_janitor_and_hibernation(
@@ -323,6 +331,10 @@ pub(super) fn own_lease(
         crate::read_forward::BUILD_PREFIX,
         env!("CARGO_PKG_VERSION")
     ));
+    // A node serves `ebs` indices only where it writes the quorum log.
+    if config.quorum_log.is_some_and(|q| q.writes) {
+        lease.caps = oss_format::Caps::THIS_BUILD;
+    }
     lease.set_roles(config.roles.iter().map(|r| (*r).to_owned()));
     lease.set_zone(config.zone.clone());
     lease.node_log = inherited.to_vec();

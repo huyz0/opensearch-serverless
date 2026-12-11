@@ -17,22 +17,23 @@
 //! `copies_short` is the Rust writer's own field, which the Java skips: see
 //! the `copies` module.
 
-use std::cmp::Ordering;
-
 use crate::error::FormatError;
 use crate::json::out::Out;
 use crate::json::{Reader, Token};
 use read::{int, lenient_true, roles, text};
 
+mod caps;
 mod copies;
 mod disk;
 mod drain;
 mod epochs;
 mod read;
 
+pub use caps::Caps;
 pub use copies::{CopiesShort, MAX_SHORT_UUIDS};
 pub use disk::DiskClass;
 pub use drain::DrainPhase;
+pub use read::java_order;
 
 const WHAT: &str = "node lease";
 
@@ -106,16 +107,8 @@ pub struct NodeLease {
     /// dead lease that says so is listed dead and never pruned until a
     /// reaper collected the register; false is not written.
     pub quorum_log: bool,
-}
-
-/// The Java's `String.compareTo`: by UTF-16 code unit, which differs from
-/// byte order only between characters above U+FFFF and those from U+E000.
-pub fn java_order(a: &str, b: &str) -> Ordering {
-    // Equal strings, the common case for keys of one index, compare as bytes.
-    if a == b {
-        return Ordering::Equal;
-    }
-    a.encode_utf16().cmp(b.encode_utf16())
+    /// What this node's build serves; none is not written.
+    pub caps: Caps,
 }
 
 impl NodeLease {
@@ -148,6 +141,7 @@ impl NodeLease {
             drain: None,
             quorum: false,
             quorum_log: false,
+            caps: Caps::default(),
         }
     }
 
@@ -287,6 +281,7 @@ impl NodeLease {
         }
         disk::write(&mut out, self.disk);
         drain::write(&mut out, self.drain);
+        caps::write(&mut out, self.caps);
         // Never cut: a dead node's quorum log is found by it alone.
         if self.quorum_log {
             out.bool_field("quorum_log", true);
@@ -350,9 +345,10 @@ struct Fields {
     drain: Option<DrainPhase>,
     quorum: bool,
     quorum_log: bool,
+    caps: Caps,
 }
 
-const FIELDS: [&str; 21] = [
+const FIELDS: [&str; 22] = [
     "node_id",
     "ephemeral_id",
     "address",
@@ -374,6 +370,7 @@ const FIELDS: [&str; 21] = [
     "quorum",
     "quorum_log",
     "drain",
+    "caps",
 ];
 
 impl Fields {
@@ -401,6 +398,7 @@ impl Fields {
             drain: None,
             quorum: false,
             quorum_log: false,
+            caps: Caps::default(),
         }
     }
 
@@ -444,6 +442,7 @@ impl Fields {
             18 => self.quorum = lenient_true(json)?,
             19 => self.quorum_log = lenient_true(json)?,
             20 => self.drain = drain::read(json)?,
+            21 => self.caps = caps::read(json)?,
             // Every position of FIELDS has its arm above.
             _ => return json.skip_value(),
         }
@@ -480,6 +479,7 @@ impl Fields {
             drain: self.drain,
             quorum: self.quorum,
             quorum_log: self.quorum_log,
+            caps: self.caps,
         };
         lease.set_ramp_permille(
             self.ramp

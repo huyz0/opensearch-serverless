@@ -129,7 +129,8 @@ pub use holdings_pending::{
     MAX_PENDING, PendingRepair, decode_pending_repairs, encode_pending_repairs, pending_repairs_key,
 };
 pub use index_record::{
-    EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord, ROUTING_SHARDS, SHARED_ROUTING_SHARDS,
+    EBS_FORMAT, EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord, PLAIN_FORMAT, ROUTING_SHARDS,
+    SHARED_ROUTING_SHARDS,
 };
 pub use key_owner::index_of_key;
 pub use keys::{
@@ -164,8 +165,8 @@ pub use monitor_index::{
     MAX_SCHEDULE_BYTES, MonitorEntry, MonitorIndex, monitor_content_key, monitor_index_key,
 };
 pub use node_lease::{
-    CopiesShort, DiskClass, DrainPhase, MAX_LEASE_BYTES, MAX_SHORT_UUIDS, NodeLease, NodeLogEpoch,
-    java_order,
+    Caps, CopiesShort, DiskClass, DrainPhase, MAX_LEASE_BYTES, MAX_SHORT_UUIDS, NodeLease,
+    NodeLogEpoch, java_order,
 };
 pub use node_log::{
     EncodedNodeLog, NodeLogEntry, NodeLogFence, NodeLogHeader, OrdinalRange, ShardBatch, ShardKey,

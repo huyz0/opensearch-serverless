@@ -153,6 +153,18 @@ pub(crate) fn checked(
     pipelines: bool,
     search: bool,
 ) -> Result<Vec<(String, String)>, RestError> {
+    checked_with(settings, shards, pipelines, search, Err(""))
+}
+
+/// [`checked`] for a create that may make an `ebs` index: `ebs` is Ok when
+/// one is accepted now, else why not (docs/specs/ebs-accept).
+pub(crate) fn checked_with(
+    settings: &[(String, Option<String>)],
+    shards: u32,
+    pipelines: bool,
+    search: bool,
+    ebs: Result<(), &str>,
+) -> Result<Vec<(String, String)>, RestError> {
     // ALLOC: one entry a setting given, bounded by the body.
     let mut out: Vec<(String, String)> = Vec::new();
     for (key, value) in settings {
@@ -234,14 +246,20 @@ pub(crate) fn checked(
             }
             STORAGE_MODE => match crate::copies_setting::STORAGE_MODE.parse(value) {
                 Ok("hybrid") => {}
+                Ok("ebs") if ebs.is_ok() => {}
                 Ok(_) => {
                     return Err(refuse(
                         501,
                         "unsupported_index_option",
                         // ALLOC: error path; one message.
-                        format!(
-                            "{key} [{value}] is not supported yet: an index kept on node disks needs the quorum write log and EBS-only repair"
-                        ),
+                        match ebs {
+                            Err(why) if !why.is_empty() => {
+                                format!("{key} [{value}] is refused: {why}")
+                            }
+                            _ => format!(
+                                "{key} [{value}] is not supported yet: an index kept on node disks needs the quorum write log and EBS-only repair"
+                            ),
+                        },
                     ));
                 }
                 Err(e) => return Err(bad(e.message)),

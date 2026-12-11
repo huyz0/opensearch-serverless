@@ -24,6 +24,7 @@ src/node_lease.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/
 src/node_lease/copies.rs	new		the Rust writer's copies_short lease field (docs/specs/ebs-settings): read leniently, written last, cut to fit the lease bound
 src/node_lease/disk.rs	new		the Rust node's disk class lease field (docs/specs/ebs-disk-weights): written only when not ok, before copies_short, read leniently
 src/node_lease/drain.rs	new		a lease's drain phase, the Rust node's own field
+src/node_lease/caps.rs	new		what a node's build serves, the Rust node's own lease field
 src/node_lease/epochs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/NodeLogEpoch.java@3920dc36	a lease's node_log entries, checked as the Java checks them (moved out of node_lease.rs)
 src/node_lease/read.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/membership/NodeLease.java@3920dc36	fromStream's text, integer and roles field readers (moved out of node_lease.rs)
 src/members.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/membership/LeaseDigest.java@3920dc36	LeaseDigest NAME, encode and decode byte for byte; with BlobLeaseMembership LEASE_PREFIX, MEMBERS, encodeIds and decodeIds, and RegisterMap.members; refuses bytes after the last lease, which the Java ignores; node ids checked as key segments

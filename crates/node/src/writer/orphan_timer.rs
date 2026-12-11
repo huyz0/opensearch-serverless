@@ -36,7 +36,7 @@ const SNAPSHOT_RECORD_BYTES: usize = 1 << 16;
 const SLICE_RESERVE: usize = 2 << 20;
 
 /// The live members, as the node's lease thread last saw them.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct LiveLeases(Mutex<Arc<[NodeLease]>>);
 
 impl LiveLeases {
@@ -53,7 +53,8 @@ impl LiveLeases {
         oss_cluster::placement::reapers_for(role, live.iter(), 1).contains(&node_id)
     }
 
-    fn get(&self) -> Arc<[NodeLease]> {
+    /// The members last set.
+    pub(crate) fn get(&self) -> Arc<[NodeLease]> {
         Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
