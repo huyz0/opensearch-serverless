@@ -413,6 +413,7 @@ src/plugins/tests.rs	new		the policy reader and the registry's refusals, tested 
 src/alerting_route/mod.rs	new		the alerting monitor routes over a tenant's monitor index; the Java plugin is ported natively by ADR 0075
 src/alerting_route/monitor.rs	new		a monitor body as the plugin takes it: checks, schedule text, bookkeeping fields
 src/alerting_route/routes.rs	new		the route table on /_plugins/_alerting and /_opendistro/_alerting
+src/alerting_route/failed_tests.rs	new		tests: how a store failure under a monitor or alert change answers
 src/security_route/patch.rs	new		list and PATCH of the security configuration
 src/notifications_setting.rs	new		serverless.notifications.enabled
 src/notifications_route/mod.rs	new		the notifications plugin config service over two document sets; the Java plugin is ported natively by ADR 0081

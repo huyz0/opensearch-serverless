@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use oss_blob::register::ABSENT_GENERATION;
+use oss_blob::state::StateStore;
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{MAX_ALERT_SET_BYTES, alert_set_key, check_alert_set};
 
@@ -17,7 +18,7 @@ const ATTEMPTS: u32 = 10;
 
 /// One monitor's alert register.
 pub struct Alerts {
-    store: Arc<dyn BlobStore>,
+    state: Arc<dyn StateStore>,
     key: String,
 }
 
@@ -34,15 +35,23 @@ impl Alerts {
         monitor: &str,
     ) -> Result<Self, MetaError> {
         Ok(Self {
-            store: Arc::clone(store),
+            state: crate::plugin_state::plugin_state(store),
             key: alert_set_key(base, tenant, monitor)?,
         })
+    }
+
+    /// This register in `state` instead of the plugin state installed for
+    /// its blob store.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     fn read_with_generation(&self) -> Result<(Vec<u8>, u64), MetaError> {
         // ALLOC: one set's worth, the most a register here holds, per read.
         let mut buf = vec![0u8; MAX_ALERT_SET_BYTES];
-        match self.store.read_register(&self.key, &mut buf)? {
+        match self.state.read(&self.key, &mut buf)? {
             None => Ok((Vec::new(), ABSENT_GENERATION)),
             Some(read) => {
                 buf.truncate(read.len);
@@ -83,9 +92,9 @@ impl Alerts {
             };
             check_alert_set(&next)?;
             let outcome = if generation == ABSENT_GENERATION {
-                self.store.create_register(&self.key, &next)?
+                self.state.create(&self.key, &next)?
             } else {
-                self.store.swap_register(&self.key, generation, &next)?
+                self.state.swap(&self.key, generation, &next)?
             };
             if matches!(outcome, SwapOutcome::Applied(_)) {
                 return Ok(true);

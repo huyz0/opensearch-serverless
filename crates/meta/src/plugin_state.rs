@@ -1,5 +1,6 @@
 //! The register store plugin registers go through: the schedule registries,
-//! their claims and counters, and the jobs plugins schedule. Callers hold a
+//! their claims and counters, the jobs plugins schedule, a tenant's monitor
+//! index and each monitor's alerts. Callers hold a
 //! blob store for content and announcements; their
 //! registers go through the state store installed for that blob store, so
 //! a node chooses where plugin registers live, and counts them, in one

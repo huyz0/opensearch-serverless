@@ -24,6 +24,8 @@ from checklib import read, report, tracked
 
 # Each listed file must exist where its crate does: a renamed one is caught.
 CONVERTED = (
+    "crates/meta/src/alerts.rs",
+    "crates/meta/src/monitors.rs",
     "crates/meta/src/plugin_jobs.rs",
     "crates/meta/src/registry_rev.rs",
     "crates/meta/src/schedule_registry.rs",

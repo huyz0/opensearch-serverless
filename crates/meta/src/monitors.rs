@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use oss_blob::register::ABSENT_GENERATION;
+use oss_blob::state::StateStore;
 use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource};
 use oss_format::{
     MAX_MONITOR_BYTES, MAX_MONITOR_INDEX_BYTES, MonitorEntry, MonitorIndex, check_tenant_id,
@@ -132,6 +133,15 @@ impl Monitors {
         })
     }
 
+    /// These monitors with their index, and their registry, in `state`
+    /// instead of the plugin state installed for their blob store: one store
+    /// for both, as a put swaps the index and then the registry.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.registry = self.registry.with_state(state);
+        self
+    }
+
     /// The tenant's index and the generation it was read at: one request.
     ///
     /// # Errors
@@ -144,7 +154,7 @@ impl Monitors {
     fn read(&self) -> Result<(MonitorIndex, u64), MetaError> {
         // ALLOC: one index's worth, the most a register here holds, per read.
         let mut buf = vec![0u8; MAX_MONITOR_INDEX_BYTES];
-        match self.store.read_register(&self.index_key, &mut buf)? {
+        match self.registry.state.read(&self.index_key, &mut buf)? {
             None => Ok((MonitorIndex::new(0), ABSENT_GENERATION)),
             Some(read) => Ok((
                 MonitorIndex::parse(buf.get(..read.len).unwrap_or_default())?,
@@ -164,10 +174,11 @@ impl Monitors {
         let len = index.write(&mut buf)?;
         let value = buf.get(..len).unwrap_or_default();
         let outcome = if generation == ABSENT_GENERATION {
-            self.store.create_register(&self.index_key, value)?
+            self.registry.state.create(&self.index_key, value)?
         } else {
-            self.store
-                .swap_register(&self.index_key, generation, value)?
+            self.registry
+                .state
+                .swap(&self.index_key, generation, value)?
         };
         Ok(outcome.into())
     }

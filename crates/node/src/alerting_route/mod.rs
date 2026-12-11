@@ -24,7 +24,7 @@ mod search_query;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use oss_blob::BlobStore;
+use oss_blob::{BlobError, BlobStore};
 use oss_format::{FormatError, MAX_MONITOR_BYTES};
 use oss_meta::{DescriptorStore, MetaError, Monitors, PutGuard, PutOutcome, PutRefusal, new_id};
 use oss_rest::{Exception, JSON, Request, Response, RestError};
@@ -128,6 +128,16 @@ fn failed(e: &MetaError) -> RestError {
             refuse(429, "too_many_requests_exception", e.to_string())
         }
         MetaError::Format(_) | MetaError::InvalidArgument(_) => bad(e.to_string()),
+        // A store that is full, shedding load or out of buffers: retry later.
+        MetaError::Blob(BlobError::CapacityExceeded | BlobError::Throttled | BlobError::Busy) => {
+            // ALLOC: error path; one message.
+            refuse(429, "too_many_requests_exception", e.to_string())
+        }
+        // Unavailable, or another conditional write in flight: retrying may succeed.
+        MetaError::Blob(BlobError::Unavailable | BlobError::Conflict) => {
+            // ALLOC: error path; one message.
+            refuse(503, "alerting_exception", e.to_string())
+        }
         // ALLOC: error path; one message.
         other => refuse(500, "alerting_exception", other.to_string()),
     }
@@ -433,3 +443,6 @@ impl AlertingService {
         resp.send(200, JSON, body.to_string().as_bytes())
     }
 }
+
+#[cfg(test)]
+mod failed_tests;

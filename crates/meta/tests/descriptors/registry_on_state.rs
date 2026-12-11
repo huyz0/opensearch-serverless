@@ -131,3 +131,61 @@ fn plugin_jobs_go_to_the_state_installed_for_their_blob_store() {
     assert!(sent.iter().all(|(_, n)| *n == 0), "{sent:?}");
     assert!(counts.total() > 0);
 }
+
+#[test]
+fn monitors_and_alerts_keep_their_registers_in_the_state_store() {
+    let (blob, state, _) = split();
+    let m = oss_meta::Monitors::new(&blob, BASE, "acme")
+        .unwrap()
+        .with_state(Arc::clone(&state));
+    let put = m
+        .put(
+            "m1",
+            b"{}",
+            true,
+            "period:1:MINUTES",
+            1,
+            oss_meta::PutGuard::Any,
+        )
+        .unwrap();
+    assert!(matches!(put, oss_meta::PutOutcome::Stored(_)));
+    let mut body = [0u8; 16];
+    assert_eq!(m.get("m1", &mut body).unwrap().map(|(_, n)| n), Some(2));
+    let alerts = oss_meta::Alerts::new(&blob, BASE, "acme", "m1")
+        .unwrap()
+        .with_state(Arc::clone(&state));
+    assert!(alerts.change(|_| Ok(Some(b"a".to_vec()))).unwrap());
+    // The registers are in the state store; the bucket holds only the body.
+    let index = oss_format::monitor_index_key(BASE, "acme").unwrap();
+    let set = oss_format::alert_set_key(BASE, "acme", "m1").unwrap();
+    let mut buf = vec![0u8; 1 << 20];
+    for key in [&index, &set] {
+        assert!(
+            blob.read_register(key, &mut buf).unwrap().is_none(),
+            "{key}"
+        );
+        assert!(state.read(key, &mut buf).unwrap().is_some(), "{key}");
+    }
+    assert!(registry(&blob, &state).is_registered("acme").unwrap());
+    assert!(m.delete("m1").unwrap().is_some());
+}
+
+#[test]
+fn a_claimed_run_with_no_alert_change_costs_three_state_operations() {
+    let (blob, state, counts) = split();
+    let r = registry(&blob, &state);
+    let alerts = oss_meta::Alerts::new(&blob, BASE, "acme", "m1")
+        .unwrap()
+        .with_state(Arc::clone(&state));
+    let (won, n) = ops(&counts, || {
+        let won = r.claim("acme", "m1", 1, None).unwrap().won;
+        assert!(!alerts.change(|_| Ok(None)).unwrap());
+        won
+    });
+    assert!(won);
+    budget::check(
+        "alerting.quiet_run.state_ops",
+        n,
+        "a claimed run on the state store whose alerts do not change",
+    );
+}
