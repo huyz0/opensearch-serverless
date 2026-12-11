@@ -441,6 +441,7 @@ impl LocalCopies {
             stale: get(&s.stale),
             torn_pins: get(&s.torn_pins),
             pin_syncs: self.pin_files.syncs(),
+            own_from_bucket: self.own_from_bucket(),
         }
     }
 }

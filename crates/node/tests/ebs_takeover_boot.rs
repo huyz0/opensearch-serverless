@@ -1,0 +1,250 @@
+//! docs/specs/ebs-accept EA-iii-b (AC-7, writer takeover): after the writer
+//! of an `ebs` shard is killed, its successor keeps the published commit
+//! from the nodes holding it before it opens, restores it from its own
+//! local copies, and its first publish keeps only what it adds: its own
+//! copy reads nothing from the object store.
+
+#![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+// ARITH: test offsets, counts and deadlines are small; an overflow panics the test.
+#![allow(clippy::arithmetic_side_effects)]
+
+#[path = "support/mod.rs"]
+mod support;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use oss_blob::{BlobStore, FsStore};
+use oss_node::boot::{Node, start};
+use oss_testkit::TempDir;
+
+const EBS: &str =
+    r#"{"settings":{"index.serverless.storage.mode":"ebs","index.serverless.bucket":"off"}}"#;
+
+/// Node `id` in `zone` of a fleet whose holders confirm copies, its store
+/// at `root/store`.
+fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> Node {
+    let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    oss_meta::ClusterConfig::new(Arc::clone(store), "")
+        .unwrap()
+        .update(
+            &[
+                (
+                    "cluster.routing.allocation.disk.threshold_enabled",
+                    Some("false"),
+                ),
+                (
+                    "cluster.routing.allocation.awareness.attributes",
+                    Some("zone"),
+                ),
+                ("serverless.lease.ttl_millis", Some("3000")),
+                ("serverless.copies.holder.enabled", Some("true")),
+                ("serverless.wal.node_log.quorum.replica.workers", Some("2")),
+                (
+                    "serverless.wal.node_log.quorum.ack_timeout_millis",
+                    Some("1000"),
+                ),
+                ("serverless.wal.node_log.quorum.enabled", Some("true")),
+                (
+                    "serverless.wal.node_log.quorum.replica.enabled",
+                    Some("true"),
+                ),
+            ],
+            &mut buf,
+        )
+        .unwrap();
+    let copies = root.join(format!("copies-{id}")).display().to_string();
+    let root = root.join("store").display().to_string();
+    let lookup = |key: &str| match key {
+        "OSS_LOCAL_COPY_DIR" => Some(copies.clone()),
+        "OSS_LOCAL_COPY_BYTES" => Some("16777216".to_owned()),
+        "OSS_LOCAL_COPY_MAX_EXTENTS" => Some("1000".to_owned()),
+        "OSS_NODE_ID" => Some(id.to_owned()),
+        "OSS_NODE_ATTR_ZONE" => Some(zone.to_owned()),
+        "OSS_STORE" => Some("fs".to_owned()),
+        "OSS_FS_ROOT" => Some(root.clone()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("100".to_owned()),
+        "OSS_JANITOR_EVERY_MS" => Some("200".to_owned()),
+        _ => None,
+    };
+    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    start(&config).expect("starts")
+}
+
+/// Whether `check` holds within `secs` seconds, asked every 200 ms.
+fn until(secs: u64, mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    loop {
+        if check() {
+            return true;
+        }
+        if Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn bulk(node: &Node, index: &str, id: &str) -> (bool, String) {
+    let body = format!("{{\"index\":{{\"_index\":\"{index}\",\"_id\":\"{id}\"}}}}\n{{\"n\":1}}\n");
+    let reply = support::request(node.addr(), "POST", "/_bulk", Some(body.as_bytes()));
+    let text = reply.text();
+    (
+        reply.status == 200 && text.contains("\"errors\":false"),
+        text,
+    )
+}
+
+fn stats(node: &Node) -> String {
+    support::request(
+        node.addr(),
+        "GET",
+        "/_nodes/_local/stats/serverless_copies",
+        None,
+    )
+    .text()
+}
+
+/// The number after `"key":` in `text`.
+fn count(text: &str, key: &str) -> Option<u64> {
+    let at = text.find(&format!("\"{key}\":"))? + key.len() + 3;
+    text[at..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// The object after `"name":` in `text`, up to its matching brace.
+fn part<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let at = text.find(&format!("\"{name}\":{{"))? + name.len() + 3;
+    let mut depth = 0usize;
+    for (i, c) in text[at..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 1 => return Some(&text[at..=at + i]),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The shards node `node`'s holdings record names.
+fn recorded(root: &Path, node: &str) -> Vec<String> {
+    let state = oss_blob::state::BlobState::new(Arc::new(FsStore::new(root).unwrap()));
+    let mut found = Vec::new();
+    oss_cluster::holdings::Holdings::read(&state, "", node, &mut |s| found.push(s.to_owned()))
+        .unwrap();
+    found
+}
+
+// docs/specs/ebs-accept AC-7 (EA-iii-b)
+#[test]
+fn a_successor_opens_an_ebs_shard_from_its_holders_and_keeps_only_what_it_adds() {
+    let dir = TempDir::new("ebs-takeover");
+    let root = dir.path().join("store");
+    std::fs::create_dir_all(&root).unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&root).unwrap());
+    let mut nodes: Vec<Option<Node>> = (1..=3)
+        .map(|i| {
+            Some(zoned(
+                &store,
+                dir.path(),
+                &format!("n{i}"),
+                &format!("az{i}"),
+            ))
+        })
+        .collect();
+    let first = nodes[0].as_ref().expect("running");
+    let on = r#"{"persistent":{"serverless.storage.ebs.enabled":true}}"#;
+    let set = support::request(
+        first.addr(),
+        "PUT",
+        "/_cluster/settings",
+        Some(on.as_bytes()),
+    );
+    assert_eq!(set.status, 200, "{}", set.text());
+    assert!(
+        until(30, || support::request(
+            first.addr(),
+            "PUT",
+            "/taken",
+            Some(EBS.as_bytes())
+        )
+        .status
+            == 200),
+        "created"
+    );
+    assert!(until(60, || bulk(first, "taken", "1").0), "never taken");
+    let got = support::request(first.addr(), "GET", "/taken/_settings", None).text();
+    let at = got.find(r#""uuid":""#).expect("uuid") + 8;
+    let uuid = got[at..].split('"').next().expect("closed").to_owned();
+    // The writer kept its own copy and another node holds the commit.
+    let mut writer = None;
+    assert!(
+        until(60, || {
+            let _ = support::request(first.addr(), "POST", "/taken/_refresh", None);
+            let all: Vec<String> = nodes.iter().flatten().map(stats).collect();
+            writer = all
+                .iter()
+                .position(|s| count(s, "own_kept").is_some_and(|n| n > 0));
+            let held = all.iter().enumerate().any(|(i, s)| {
+                Some(i) != writer
+                    && part(s, "holder")
+                        .and_then(|h| count(h, "confirmed"))
+                        .is_some_and(|n| n > 0)
+            });
+            writer.is_some() && held
+        }),
+        "no writer kept and no holder confirmed"
+    );
+    let writer = writer.expect("a writer");
+    nodes[writer].take().expect("running").crash();
+    // A node in the dead writer's zone, so three zones hold quorum replicas.
+    let zone = writer + 1;
+    nodes.push(Some(zoned(&store, dir.path(), "n4", &format!("az{zone}"))));
+    let survivor = nodes.iter().flatten().next().expect("a survivor");
+    assert!(
+        until(90, || bulk(survivor, "taken", "2").0),
+        "never taken over: {}",
+        bulk(survivor, "taken", "2").1
+    );
+    let mut successor = None;
+    assert!(
+        until(60, || {
+            let _ = support::request(survivor.addr(), "POST", "/taken/_refresh", None);
+            successor = nodes.iter().flatten().map(stats).find(|s| {
+                count(s, "taken_kept").is_some_and(|n| n > 0)
+                    && count(s, "own_kept").is_some_and(|n| n > 0)
+            });
+            successor.is_some()
+        }),
+        "no successor kept the commit from holders and then its own: {:?}",
+        nodes.iter().flatten().map(stats).collect::<Vec<_>>()
+    );
+    let text = successor.expect("a successor");
+    let local = part(&text, "local").unwrap_or_else(|| panic!("local part: {text}"));
+    assert_eq!(count(local, "own_from_bucket"), Some(0), "{local}");
+    // The restored commit is served under the successor's publish: both
+    // documents count.
+    let docs = || {
+        let _ = support::request(survivor.addr(), "POST", "/taken/_refresh", None);
+        let text = support::request(survivor.addr(), "GET", "/taken/_count", None).text();
+        count(&text, "count")
+    };
+    assert!(
+        until(30, || docs() == Some(2)),
+        "both documents: {:?}",
+        docs()
+    );
+    assert!(
+        (1..=4).any(|i| {
+            let name = format!("n{i}");
+            i != writer + 1 && recorded(&root, &name).iter().any(|l| l.starts_with(&uuid))
+        }),
+        "a live node records the shard"
+    );
+}

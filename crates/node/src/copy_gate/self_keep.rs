@@ -16,7 +16,7 @@ use super::plan::{Key, Remembered, Send as Sent, held_after, plan};
 use super::{CopyGates, ShardGate, holder};
 
 /// The process the writer's own copy is remembered under: always this one.
-const OWN: &str = "";
+pub(super) const OWN: &str = "";
 #[cfg(feature = "reader")]
 use crate::copy_confirm::Holder;
 
@@ -77,8 +77,12 @@ pub type IndexOnDisks = Box<dyn Fn(&str, &str) -> Option<bool> + Send + Sync>;
 /// The node's own keeper and the per-index reading, both set once.
 #[derive(Default)]
 pub(super) struct Own {
-    keep: OnceLock<Arc<dyn OwnKeep>>,
+    pub(super) keep: OnceLock<Arc<dyn OwnKeep>>,
     on_disks: OnceLock<IndexOnDisks>,
+    /// What successors kept, until each shard's first own keep.
+    pub(super) seeds: super::taken::Seeds,
+    /// This node's local copies alone, a successor's restore source.
+    local: OnceLock<Arc<dyn oss_blob::BlobStore>>,
 }
 
 /// Whether a shard's index is on node disks, as its gate last learnt.
@@ -89,6 +93,19 @@ impl CopyGates {
     /// once its record is reconciled); false when set already.
     pub fn set_own_keep(&self, keep: Arc<dyn OwnKeep>) -> bool {
         self.own.keep.set(keep).is_ok()
+    }
+
+    /// Restores a successor's shards on node disks from `local`, a store
+    /// over this node's local copies alone (set with the keeper); false
+    /// when set already.
+    pub fn set_on_disks_store(&self, local: Arc<dyn oss_blob::BlobStore>) -> bool {
+        self.own.local.set(local).is_ok()
+    }
+
+    /// This node's local copies alone, once set.
+    #[must_use]
+    pub fn on_disks_store(&self) -> Option<Arc<dyn oss_blob::BlobStore>> {
+        self.own.local.get().map(Arc::clone)
     }
 
     /// Reads whether each index is on node disks from `on_disks`; false
@@ -133,7 +150,12 @@ impl ShardGate {
         all: &Arc<[CopyFile]>,
         source: &dyn RangeSource,
     ) -> bool {
-        let last = self.state().own.clone();
+        // A successor's first keep builds on the set it opened from.
+        let last = self
+            .state()
+            .own
+            .clone()
+            .or_else(|| self.gates.own.seeds.take(&self.uuid, self.shard));
         let send = plan(last.as_ref(), OWN, key, all);
         let ask = |send: Sent| {
             let (base, files) = match send {

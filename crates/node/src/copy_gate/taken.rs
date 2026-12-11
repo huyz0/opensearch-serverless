@@ -1,0 +1,193 @@
+//! A successor writer's keep of the commit it opens an `ebs` shard from
+//! (docs/specs/ebs-accept, EA-iii design): copied from the nodes likely to
+//! hold it (the predecessor while its lease is live, then the shard's
+//! placement ranking), never the object store, pinned and recorded before
+//! the shard opens; the gate's own memory then starts from that set, so
+//! the first publish sends only what it adds.
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use oss_cluster::copies::WriterCopy;
+use oss_format::{CommitManifest, ShardRef};
+use oss_transport::actions::copy_confirm::{
+    CopyFile, MAX_CONFIRM_SOURCE_BYTES, MAX_CONFIRM_SOURCES, Refusal,
+};
+
+use super::plan::{Key, Remembered};
+use super::{CopyGates, ShardGate, holder};
+
+/// The longest a successor waits for the commit it opens from to be kept:
+/// a keep that runs out is refused [`Refusal::Expired`] and the open is
+/// retried, copying only what is not on disk yet.
+pub const TAKEN_DEADLINE: Duration = Duration::from_secs(30);
+
+/// Shards whose kept commit waits for their gate's first keep, at most: a
+/// seed is planted only once its shard opened and is taken by that shard's
+/// first publish, so the few held are of shards opened and not published
+/// yet.
+const SEEDS_MAX: usize = 4_096;
+
+/// What a successor kept: its gate's base once the shard opened.
+#[derive(Debug)]
+pub struct TakenSeed(Remembered);
+
+/// What a successor kept, by shard, until its gate's first keep reads it.
+#[derive(Debug, Default)]
+pub(super) struct Seeds(Mutex<Vec<((String, u32), Remembered)>>);
+
+impl Seeds {
+    /// Remembers `kept` for shard `shard` of index `uuid`, in place of any
+    /// earlier one; the oldest is forgotten when full (its gate then sends
+    /// its first commit whole).
+    fn put(&self, uuid: &str, shard: u32, kept: Remembered) {
+        let mut seeds = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        seeds.retain(|((u, s), _)| !(u == uuid && *s == shard));
+        if seeds.len() >= SEEDS_MAX {
+            seeds.remove(0);
+        }
+        // ALLOC: one uuid and one entry (its extent list shared with the
+        // keep's) a shard taken and not yet published, at most SEEDS_MAX.
+        seeds.push(((uuid.to_owned(), shard), kept));
+    }
+
+    /// Takes what a successor kept for shard `shard` of index `uuid`.
+    pub(super) fn take(&self, uuid: &str, shard: u32) -> Option<Remembered> {
+        let mut seeds = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = seeds
+            .iter()
+            .position(|((u, s), _)| u == uuid && *s == shard)?;
+        Some(seeds.swap_remove(at).1)
+    }
+}
+
+impl CopyGates {
+    /// Keeps the commit `value`, read from shard `at`'s register at version
+    /// `generation`, before this node opens the shard as its writer: from
+    /// `predecessor` while its lease is live, then the shard's ranked
+    /// nodes, never the object store. Kept at the manifest's term and
+    /// `generation`: no set this node keeps is newer (a set kept over
+    /// `generation` and never swapped in is at it, so the keep joins it or
+    /// sits beside it under another term), and the first publish, over
+    /// `generation` under a newer term, builds on it as an increment.
+    /// Holders key the same commit by the generation its swap was over, so
+    /// a node that held it as a holder may pin it twice until its next
+    /// commit. Returns the seed to plant with [`Self::seed_taken`] once the
+    /// shard opened.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not kept: [`Refusal::Off`] with no keeper installed,
+    /// [`Refusal::CopyFailed`] for a manifest that does not resolve, else
+    /// the keeper's refusal.
+    pub fn keep_taken(
+        self: &Arc<Self>,
+        at: &ShardRef<'_>,
+        (value, generation): (&[u8], u64),
+        predecessor: Option<&str>,
+    ) -> Result<TakenSeed, Refusal> {
+        let gate = self.for_shard(at.index, at.uuid, at.shard);
+        let kept = CommitManifest::parse(value)
+            .ok()
+            .and_then(|manifest| Some((manifest.term, extents(&self.base, at, &manifest)?)))
+            .ok_or(Refusal::CopyFailed)
+            .and_then(|(term, all)| gate.keep_taken((term, generation), &all, predecessor));
+        let counter = match kept {
+            Ok(_) => &self.stats.taken_kept,
+            Err(_) => &self.stats.taken_refused,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+        kept
+    }
+
+    /// Hands shard `at`'s gate `seed`, the set its successor kept, for its
+    /// first own keep; planted once the shard opened.
+    pub fn seed_taken(&self, at: &ShardRef<'_>, seed: TakenSeed) {
+        self.own.seeds.put(at.uuid, at.shard, seed.0);
+    }
+
+    /// Whether this node can keep what it takes of a shard on node disks:
+    /// its keeper and its local copies are installed.
+    #[must_use]
+    pub fn can_keep_taken(&self) -> bool {
+        self.own.keep.get().is_some() && self.on_disks_store().is_some()
+    }
+}
+
+/// The commit's extents sorted, each of known length; `None` when a file's
+/// location does not resolve or its length is unknown.
+fn extents(base: &str, at: &ShardRef<'_>, manifest: &CommitManifest) -> Option<Arc<[CopyFile]>> {
+    // ALLOC: one extent a file of the commit, at most manifest::MAX_FILES.
+    let mut files = Vec::with_capacity(manifest.files().len());
+    for file in manifest.files() {
+        let (key, offset) = at.blob_key(base, &file.name, &file.location).ok()?;
+        files.push(CopyFile {
+            key,
+            offset,
+            len: file.length?,
+        });
+    }
+    files.sort_unstable();
+    files.dedup();
+    Some(files.into())
+}
+
+impl ShardGate {
+    /// Keeps the commit at `key` whose extents are `all` from the nodes
+    /// [`Self::taken_sources`] names; the seed of this shard's first own
+    /// keep.
+    fn keep_taken(
+        &self,
+        key: Key,
+        all: &Arc<[CopyFile]>,
+        predecessor: Option<&str>,
+    ) -> Result<TakenSeed, Refusal> {
+        let g = &self.gates;
+        let keep = g.own.keep.get().ok_or(Refusal::Off)?;
+        let mut ask = holder::request(self, key, None, all.to_vec());
+        ask.sources = self.taken_sources(predecessor);
+        keep.keep_taken(&ask, Instant::now().checked_add(TAKEN_DEADLINE))?;
+        Ok(TakenSeed(Remembered {
+            key,
+            // ALLOC: an empty name, once a take.
+            ephemeral: super::self_keep::OWN.to_owned(),
+            files: Arc::clone(all),
+        }))
+    }
+
+    /// The nodes a successor copies from: `predecessor` first while its
+    /// lease is live, then the shard's ranked search nodes, never this
+    /// one, at most [`MAX_CONFIRM_SOURCES`] of at most
+    /// [`MAX_CONFIRM_SOURCE_BYTES`] bytes each.
+    pub(super) fn taken_sources(&self, predecessor: Option<&str>) -> Vec<String> {
+        let g = &self.gates;
+        let leases = g.leases.current();
+        let now = (g.clock)();
+        let rule = self.rule(&self.config());
+        let live = |id: &&str| {
+            leases
+                .iter()
+                .any(|l| l.node_id == *id && !l.revoked && !l.is_expired_at(now))
+        };
+        let first = predecessor.filter(live);
+        let writer = WriterCopy::Node(first.unwrap_or(&g.node_id));
+        let ranked = self.ranked(rule, writer, &leases, now);
+        // ALLOC: at most MAX_CONFIRM_SOURCES ids of at most 64 bytes.
+        let mut sources: Vec<String> = Vec::with_capacity(MAX_CONFIRM_SOURCES);
+        for id in first.into_iter().chain(ranked) {
+            if sources.len() == MAX_CONFIRM_SOURCES {
+                break;
+            }
+            if id != g.node_id
+                && !id.is_empty()
+                && id.len() <= MAX_CONFIRM_SOURCE_BYTES
+                && !sources.iter().any(|s| s == id)
+            {
+                // ALLOC: as above.
+                sources.push(id.to_owned());
+            }
+        }
+        sources
+    }
+}

@@ -320,6 +320,7 @@ fn holder(
             // The writer keeps its own copies of indices on node disks
             // through its holder: until now, their shards are not ready.
             if let Some(gates) = &own_gates {
+                gates.set_on_disks_store(Arc::new(copies.local_only()));
                 gates.set_own_keep(Arc::clone(&holder) as Arc<dyn crate::copy_gate::OwnKeep>);
             }
             slot.set(Arc::new(ConfirmHandler::new(Some(holder)))).ok();

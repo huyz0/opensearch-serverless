@@ -1037,3 +1037,7 @@ src/copies_parts.rs	new		the local copies' parts of the serverless_copies stats 
 src/copy_confirm/stats.rs	new		a holder's answers by outcome and class, and what it fetched, for node stats
 src/local_copy/holder_counts.rs	new		a holder's GETs, runs and bytes fetched for confirmations
 src/local_copy/stats.rs	new		the local copies' counters since start and their stats object
+src/copy_gate/taken.rs	new		a successor writer keeping the commit it opens an ebs shard from, from the live predecessor then ranked nodes
+src/copy_gate/tests/taken.rs	new		tests of a successor's keep: its sources, refusals, and its first publish as an increment
+src/writer/opener/taken.rs	new		opening a taken shard on node disks: kept from holders, restored from local copies
+src/writer/opener/role.rs	new		the writer role asking the opener for a shard a write names, split from opener.rs for its size
