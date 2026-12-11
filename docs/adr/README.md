@@ -168,3 +168,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0203](0203-a-wildcard-field-document-holds-several-values-joined-by-a-byte-text-never-holds.md) | A wildcard field document holds several values, joined by a byte text never holds | Accepted |
 | [0204](0204-a-wildcard-index-is-rust-only-and-a-java-node-fails-closed.md) | A wildcard index is Rust-only, and a Java node fails closed | Accepted |
 | [0205](0205-a-held-shard-rechecks-its-descriptor-so-a-read-block-takes-effect.md) | A held shard rechecks its descriptor, so a read block takes effect | Accepted |
+| [0206](0206-a-node-keeps-its-slowest-recent-searches-in-bounded-windows.md) | A node keeps its slowest recent searches in bounded windows | Accepted |
