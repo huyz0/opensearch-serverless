@@ -151,6 +151,27 @@ fn a_search_of_a_view_answers_what_a_live_search_does() {
 }
 
 #[test]
+fn a_profiled_search_of_a_view_answers_a_profile_after_its_pit_id() {
+    for shards in [1, 2] {
+        let rig = rig(shards, u64::MAX / 2);
+        let body = format!(
+            r#"{{"profile":true,"pit":{{"id":"{ID}"}},"query":{{"term":{{"title":"brown"}}}}}}"#
+        );
+        let r = request(rig.node.addr(), "POST", "/_search", Some(body.as_bytes()));
+        assert_eq!(r.status, 200, "{}", r.text());
+        let v: serde_json::Value = serde_json::from_str(&r.text()).expect("json");
+        assert_eq!(v["pit_id"], ID, "{v}");
+        assert_eq!(v["profile"]["shards"], serde_json::json!([]), "{v}");
+        assert!(
+            v["profile"]["serverless"]["took_in_nanos"]
+                .as_u64()
+                .is_some(),
+            "{shards} shards: {v}"
+        );
+    }
+}
+
+#[test]
 fn a_search_of_a_view_does_not_read_the_live_commit() {
     let rig = rig(1, u64::MAX / 2);
     let at = ShardRef {

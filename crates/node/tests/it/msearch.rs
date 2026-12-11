@@ -191,3 +191,31 @@ fn an_unknown_parameter_is_refused_and_a_warm_run_makes_no_request() {
     assert_eq!(msearch(&node, "/_msearch", &body).0, 200);
     assert_eq!(counts(&node.store), warm);
 }
+
+#[test]
+fn a_profile_in_an_item_is_refused_and_a_profiled_search_names_where_its_time_went() {
+    let node = start();
+    let body = "{\"index\":\"compat-term\"}\n{\"profile\":true,\"query\":{\"match_all\":{}}}\n";
+    let (status, answer) = msearch(&node, "/_msearch", body);
+    assert_eq!(status, 200, "{answer}");
+    assert!(
+        answer.contains("[profile] is not supported by this node yet"),
+        "{answer}"
+    );
+    let r = request(
+        node.addr(),
+        "POST",
+        "/compat-term/_search",
+        Some(br#"{"profile":true,"query":{"match_all":{}}}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v: serde_json::Value = serde_json::from_str(&r.text()).expect("json");
+    assert!(
+        v["profile"]["serverless"]["took_in_nanos"]
+            .as_u64()
+            .unwrap()
+            > 0,
+        "{v}"
+    );
+    assert!(v["hits"]["total"]["value"].as_u64().unwrap() > 0);
+}

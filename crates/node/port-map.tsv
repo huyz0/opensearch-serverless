@@ -1042,3 +1042,4 @@ src/writer/validity.rs	new		whether the node's own lease still stands, asked wit
 src/by_query/reindex_settings.rs	new		the reindex bulk size, retry limit and backoff settings, and the reader that follows them
 src/by_query/sliced.rs	new		a reindex run as several walks at once, each taking the next source shard from a shared queue
 src/request_breakdown.rs	new		where a search or get spent its time, by the source its data came from, for the Prometheus route; the Java shell has none
+src/search_profile.rs	new		the profile member of a search response; stock profiles the Lucene query tree, this node says where the time went

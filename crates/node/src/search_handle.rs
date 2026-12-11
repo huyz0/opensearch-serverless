@@ -78,6 +78,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
+        // A profile needs the request's tally; the node's observer has begun
+        // one unless it is off, and then it starts here, after the body is read.
+        let _tally = (source.profile && oss_blob::cost::capture().is_none()).then(|| {
+            // ALLOC: one small counter set a profiled search on a node with no observer, freed with it.
+            oss_blob::cost::enter(Some(oss_blob::cost::RequestCost::new()))
+        });
         if let Some(slice) = &source.slice {
             // `SearchService`: a slice reads a scroll or a point in time, which is a search of its own.
             let refusal = if source.pit.is_none() {
@@ -206,15 +212,29 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 // ALLOC: error path; one box.
                 .map_err(|_| std::io::Error::other("the request-body pool is full"))
         };
-        write_response(
-            &mut body,
-            shard,
-            &index,
-            &self.node_id,
-            &hits,
-            took,
-            &mut reserve,
-        )?;
+        if source.profile {
+            let mut closing = super::profile::Closing::new(&mut body);
+            write_response(
+                &mut closing,
+                shard,
+                &index,
+                &self.node_id,
+                &hits,
+                took,
+                &mut reserve,
+            )?;
+            closing.finish()?;
+        } else {
+            write_response(
+                &mut body,
+                shard,
+                &index,
+                &self.node_id,
+                &hits,
+                took,
+                &mut reserve,
+            )?;
+        }
         body.flush()?;
         body.finish()
     }

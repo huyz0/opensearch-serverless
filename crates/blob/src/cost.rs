@@ -144,6 +144,19 @@ impl RequestCost {
             .any(|op| self.milli_requests(*op) > 0)
     }
 
+    /// Where the request's data came from, by the furthest it went:
+    /// `cold_open` if it opened a shard, `store` if it read the store, else
+    /// `memory`.
+    pub fn source_label(&self) -> &'static str {
+        if self.part_calls(Part::Open) > 0 {
+            "cold_open"
+        } else if self.read_store() {
+            "store"
+        } else {
+            "memory"
+        }
+    }
+
     /// Body bytes read.
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read.load(Ordering::Relaxed)

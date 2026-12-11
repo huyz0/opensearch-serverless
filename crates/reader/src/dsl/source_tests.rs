@@ -351,12 +351,8 @@ fn profile_false_and_stats_are_read_and_change_nothing() {
 }
 
 #[test]
-fn profile_true_and_a_stats_element_that_is_not_a_string_are_refused() {
-    for body in [
-        r#"{"profile":true}"#,
-        r#"{"stats":[1]}"#,
-        r#"{"stats":[{"a":1}]}"#,
-    ] {
+fn a_stats_element_that_is_not_a_string_is_refused() {
+    for body in [r#"{"stats":[1]}"#, r#"{"stats":[{"a":1}]}"#] {
         assert!(
             reason(body).contains("is not supported by this node yet"),
             "{body}"
@@ -419,4 +415,14 @@ fn stored_fields_names_keep_the_id_and_drop_the_source_unless_asked_for() {
 fn an_empty_ext_is_read_and_a_section_is_refused() {
     assert_eq!(source(r#"{"ext":{}}"#).ok(), Some(SearchSource::default()));
     assert!(reason(r#"{"ext":{"rerank":{"a":1}}}"#).contains("is not supported by this node yet"));
+}
+
+#[test]
+fn profile_true_is_refused_where_nothing_writes_it_and_false_is_the_default() {
+    assert!(
+        reason(r#"{"profile":true}"#).contains("is not supported by this node yet"),
+        "a body read by a caller that does not write a profile"
+    );
+    assert!(!source(r#"{"profile":false}"#).expect("parses").profile);
+    assert!(!SearchSource::default().profile);
 }
