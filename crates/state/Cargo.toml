@@ -46,6 +46,10 @@ name = "host"
 required-features = ["sim"]
 
 [[test]]
+name = "host_split"
+required-features = ["sim"]
+
+[[test]]
 name = "wal"
 required-features = ["sim"]
 

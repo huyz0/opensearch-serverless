@@ -22,6 +22,12 @@ pub trait Outbound: Send + Sync {
     /// The group's configuration changed (`own` is this replica's id): a
     /// sender for each new peer.
     fn members(&self, _members: &oss_state::members::Members, _own: NodeId) {}
+
+    /// The group applied a split: start group `child` on `replicas` from
+    /// `kv`. Called from the driver, so it must not block; it may be called
+    /// again for the same child after a restart.
+    #[allow(clippy::boxed_local)]
+    fn split(&self, _child: u64, _replicas: Vec<NodeId>, _kv: Box<oss_state::Kv>) {}
 }
 
 /// How a service runs.
@@ -306,6 +312,11 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                                 out.send(to, body);
                             }
                             Out::Members(m) => out.members(&m, own),
+                            Out::Split {
+                                child,
+                                replicas,
+                                kv,
+                            } => out.split(child, replicas, kv),
                             Out::Removed => {
                                 shared.removed.store(true, Ordering::SeqCst);
                                 removed = true;

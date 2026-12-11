@@ -36,6 +36,18 @@ pub enum Out {
     /// This replica applied its own removal and has stopped; its directory
     /// is marked and is not opened again.
     Removed,
+    /// A split this replica applied: the group's keys from `at` up were cut
+    /// into `kv`, the start of group `child`, whose replicas are `replicas`.
+    /// Announced once per pending split and again after a restart, so the
+    /// receiver must take a repeat as the same split.
+    Split {
+        /// The new group's id.
+        child: u64,
+        /// The voters that run it.
+        replicas: Vec<NodeId>,
+        /// What the child starts with.
+        kv: Box<crate::kv::Kv>,
+    },
     /// Answer a client request.
     Reply {
         /// The request's id.
@@ -109,6 +121,7 @@ pub struct Host {
     max_bytes: usize,
     failed: bool,
     cut_at: u64,
+    announced: u64,
 }
 
 impl Host {
@@ -145,7 +158,35 @@ impl Host {
             max_bytes,
             failed: false,
             cut_at: 0,
+            announced: 0,
         })
+    }
+
+    /// Writes the first snapshot of a child group (index 1, term 1) holding
+    /// `kv` and then the identity of replica `id` into an unused `disk`, so
+    /// that [`Host::open`] on it with the same `voters` starts from the cut.
+    /// A directory with a snapshot and no identity is a seed that did not
+    /// finish: the caller clears it and seeds again. An empty replica must never start
+    /// a child on its own: with no log it could win an election and lose
+    /// the cut.
+    ///
+    /// # Errors
+    /// The disk failed.
+    pub fn seed(
+        disk: &dyn Disk,
+        id: NodeId,
+        voters: &[NodeId],
+        kv: &crate::kv::Kv,
+    ) -> Result<(), HostError> {
+        let meta = Meta {
+            index: 1,
+            term: 1,
+            digest: 0,
+            members: crate::members::Members::bootstrap(voters),
+        };
+        snapshot::write(disk, meta, kv, true)?;
+        write_identity(disk, id, voters)?;
+        Ok(disk.sync_dir()?)
     }
 
     /// The replica, for reading its state.
@@ -246,7 +287,28 @@ impl Host {
             round = next;
         }
         self.maybe_snapshot()?;
+        self.announce_split(&mut out);
         Ok(out)
+    }
+
+    // A pending split whose cut this replica can make is announced once.
+    fn announce_split(&mut self, out: &mut Vec<Out>) {
+        let kv = self.raft.kv();
+        let Some(p) = kv.range().pending.as_ref() else {
+            self.announced = 0;
+            return;
+        };
+        if p.child == self.announced {
+            return;
+        }
+        if let Some(cut) = kv.cut_child() {
+            out.push(Out::Split {
+                child: p.child,
+                replicas: p.replicas.clone(),
+                kv: Box::new(cut),
+            });
+            self.announced = p.child;
+        }
     }
 
     // The last piece arrived: load the file, or have the leader start over.

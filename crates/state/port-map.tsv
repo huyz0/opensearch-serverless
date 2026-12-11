@@ -43,3 +43,4 @@ tests/range_edges.rs	new		no Java counterpart (the Java shell keeps registers in
 src/ranges.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 tests/ranges.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/ranges/store.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+tests/host_split.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
