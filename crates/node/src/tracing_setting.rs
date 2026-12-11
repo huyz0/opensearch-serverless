@@ -47,9 +47,10 @@ pub const RING_SPANS: IntSetting = IntSetting::new(
     "serverless.tracing.ring_spans",
     4_096,
     0,
-    1_000_000,
+    100_000,
     Scope::Node,
-    "How many recent spans this node keeps for GET /_trace/{id}; the oldest go first.",
+    "How many recent spans this node keeps for GET /_trace/{id}; the oldest go first. A span \
+     holds about 400 bytes, so the ring is at most about 40 MB.",
 )
 .dynamic();
 
@@ -68,10 +69,11 @@ pub const EXPORT_QUEUE_SPANS: IntSetting = IntSetting::new(
     "serverless.tracing.export_queue_spans",
     2_048,
     0,
-    1_000_000,
+    100_000,
     Scope::Node,
     "How many spans wait for the collector; a full queue drops new spans and counts them in \
-     oss_trace_spans_dropped_total, and a request never waits.",
+     oss_trace_spans_dropped_total, and a request never waits. A span holds about 400 bytes, \
+     so the queue is at most about 40 MB.",
 )
 .dynamic();
 
@@ -214,6 +216,24 @@ mod tests {
 
     /// The switches are process-wide: these tests take turns.
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_ring_or_queue_past_its_byte_bound_is_refused_and_keeps_the_one_in_force() {
+        let _t = TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        apply(&source(&[
+            ("serverless.tracing.ring_spans", "100000"),
+            ("serverless.tracing.export_queue_spans", "100000"),
+        ]));
+        assert_eq!(oss_obs::config::ring_spans(), 100_000);
+        apply(&source(&[
+            ("serverless.tracing.ring_spans", "100001"),
+            ("serverless.tracing.export_queue_spans", "100001"),
+        ]));
+        assert_eq!(oss_obs::config::ring_spans(), 100_000, "100,001 refused");
+        apply(&source(&[]));
+    }
 
     #[test]
     fn the_register_drives_the_switches_and_a_bad_value_keeps_the_one_in_force() {
