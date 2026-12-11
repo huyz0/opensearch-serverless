@@ -19,6 +19,8 @@ mod process_metrics;
 mod request_breakdown;
 #[path = "request_stats.rs"]
 pub(crate) mod request_stats;
+#[path = "trace_route.rs"]
+pub mod trace_route;
 
 /// The media type of the text format's version 0.0.4.
 const TEXT: &str = "text/plain; version=0.0.4; charset=utf-8";

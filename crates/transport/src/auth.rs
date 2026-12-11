@@ -152,6 +152,10 @@ impl Authenticator {
         let nonce = hex(&nonce);
         let sender = &self.config.identity;
         let key = unhex(&secrets.current)?;
+        // The call carries the request's trace headers too, and the digest covers every header.
+        // ALLOC: the call's headers and up to three more, a handful.
+        let mut headers = headers.to_vec();
+        headers.extend(oss_obs::context::outgoing_headers());
         let mac = mac(
             &key,
             &Fields {
@@ -162,7 +166,7 @@ impl Authenticator {
                 nonce: &nonce,
             },
             request,
-            headers,
+            &headers,
         )?;
         // ALLOC: one header value per request signed.
         Some(format!(

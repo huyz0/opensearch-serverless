@@ -67,6 +67,11 @@ pub fn set_node(name: &str) {
     let _ = NODE.set(name.to_owned());
 }
 
+/// This node's name, when set.
+pub fn node() -> Option<&'static str> {
+    NODE.get().map(String::as_str)
+}
+
 /// A field value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Field<'a> {

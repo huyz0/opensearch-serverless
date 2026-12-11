@@ -22,9 +22,9 @@ Slice 1 (context and logs):
 Slice 2 (transport and spans):
 - AC-6: a transport request sent inside a context carries `traceparent` (parent = the sending span) and `x-opaque-id`; the receiving handler's context has the same trace id and opaque id, asserted over a real socket pair.
 - AC-7: a Java-origin frame without these headers yields a fresh trace id; an unknown header is ignored.
-- AC-8: a sampled request records a root span and one child span per cross-node leg (writer freshness check, tail fetch, shard call), each with `node`, start, duration and a `kind` of `io`, `cpu` or `wait`.
+- AC-8: a sampled request records a root span and one child span per cross-node leg (writer freshness check, tail fetch, shard call), each with `node`, start, duration, a `kind` of `server`, `client` or `internal`, and numeric attributes (the owner of the search-time tally attaches its io, queue and coordination split there).
 - AC-9: an unsampled request records only a root span, and only into the local ring, and only when its duration is at least `serverless.tracing.slow_millis`.
-- AC-10: `GET /_trace/{id}` returns the spans the node holds for that trace id, 404 when none; the ring is bounded by `serverless.tracing.ring_spans` and evicts the oldest.
+- AC-10: `GET /_trace/{id}` returns the spans this node holds for that trace id (each node answers for itself), 404 when none, 400 for a malformed id; the ring is bounded by `serverless.tracing.ring_spans` and evicts the oldest.
 
 Slice 3 (export and settings):
 - AC-11: with `serverless.tracing.enabled` false (default), a request allocates no span and the exporter thread does not exist; cost is the header parse only.

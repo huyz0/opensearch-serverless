@@ -87,6 +87,7 @@ graph TD
     oss-rest --> oss-obs
     oss-testkit
     oss-transport --> oss-mem
+    oss-transport --> oss-obs
     oss-types
     oss-writer --> chunkjson
     oss-writer --> oss-blob

@@ -317,7 +317,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     let mut resp = Response::new(
         &mut out, write_buf, head_only, connection, opaque, request_id,
     );
-    let (_context, tp) = crate::trace_edge::enter(head.header(buf, "traceparent"), opaque);
+    let (_edge, tp) = crate::trace_edge::enter(head, buf);
     resp.set_traceparent(std::str::from_utf8(&tp).ok());
     resp.set_http10(head.version == Version::Http10);
 

@@ -34,6 +34,7 @@ use crate::version::WireVersion;
 
 mod close;
 mod socket;
+mod traced;
 
 use socket::{classify, connect_error, dropped, io_error, remaining, route, send_and_wait};
 
@@ -206,14 +207,7 @@ impl Client {
         self.sockets.load(Ordering::Acquire)
     }
 
-    /// Sends `call` to `peer` with the message `write_message` writes (the
-    /// whole request as its `writeTo` writes it, parent task id first), and
-    /// waits for the answer.
-    ///
-    /// # Errors
-    ///
-    /// [`CallError`], telling the failures apart.
-    pub fn call<F>(
+    fn call_untraced<F>(
         &self,
         peer: &PeerId,
         call: Call<'_>,
@@ -224,9 +218,12 @@ impl Client {
     {
         let connection = self.connection(peer, call.deadline)?;
         let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        // ALLOC: the call's headers and up to three more, a handful.
+        let mut request_headers = call.headers.to_vec();
+        // The request's trace, opaque id and tenant, also in what `sign` covered.
+        request_headers.extend(oss_obs::context::outgoing_headers());
         let variable = VariableHeader {
-            // ALLOC: the call's headers, a handful.
-            request_headers: call.headers.to_vec(),
+            request_headers,
             // ALLOC: one action name per call.
             action: call.action.to_owned(),
             ..VariableHeader::default()

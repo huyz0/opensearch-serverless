@@ -8,6 +8,13 @@
 use crate::trace::{SpanId, TRACEPARENT_BYTES, TraceId, Traceparent};
 use std::cell::RefCell;
 
+/// The header carrying the W3C trace context between nodes and from clients.
+pub const TRACEPARENT_HEADER: &str = "traceparent";
+/// The header carrying the client's opaque id.
+pub const OPAQUE_ID_HEADER: &str = "x-opaque-id";
+/// The header carrying the tenant between nodes.
+pub const TENANT_HEADER: &str = "x-oss-tenant";
+
 /// The longest opaque id or tenant kept; longer values are cut.
 pub const MAX_FIELD_BYTES: usize = 256;
 
@@ -18,6 +25,8 @@ pub struct RequestContext {
     pub trace_id: TraceId,
     /// The span that called this node; fresh when the request started here.
     pub parent_span: SpanId,
+    /// This node's span for the request: the parent of what it sends onward.
+    pub span_id: SpanId,
     /// Whether the caller, or this node's head sampling, chose to trace it.
     pub sampled: bool,
     /// The client's `X-Opaque-Id`, cut to [`MAX_FIELD_BYTES`]; empty when none.
@@ -31,6 +40,7 @@ impl Default for RequestContext {
         Self {
             trace_id: TraceId([0; 16]),
             parent_span: SpanId([0; 8]),
+            span_id: SpanId([0; 8]),
             sampled: false,
             opaque_id: String::new(),
             tenant: String::new(),
@@ -80,11 +90,31 @@ impl RequestContext {
             None => {
                 self.trace_id = TraceId::generate();
                 self.parent_span = SpanId::generate();
-                self.sampled = false;
+                self.sampled = crate::config::sample_new_request();
             }
         }
+        self.span_id = SpanId::generate();
         set_bounded(&mut self.opaque_id, opaque_id);
         set_bounded(&mut self.tenant, tenant);
+    }
+
+    /// The headers a call to another node carries for this request: its
+    /// trace with this node's span as the parent, the opaque id and the
+    /// tenant when set.
+    pub fn outgoing_headers(&self) -> Vec<(String, String)> {
+        // ALLOC: up to three headers on a call that already allocates its own.
+        let mut headers = Vec::with_capacity(3);
+        headers.push((
+            TRACEPARENT_HEADER.to_owned(),
+            self.traceparent(self.span_id).to_string(),
+        ));
+        if !self.opaque_id.is_empty() {
+            headers.push((OPAQUE_ID_HEADER.to_owned(), self.opaque_id.clone()));
+        }
+        if !self.tenant.is_empty() {
+            headers.push((TENANT_HEADER.to_owned(), self.tenant.clone()));
+        }
+        headers
     }
 
     /// The `traceparent` to send onward: this trace, `span` as the parent.
@@ -112,6 +142,28 @@ thread_local! {
 /// The accessor for log lines and records: no allocation, no clone.
 pub fn with_current<R>(f: impl FnOnce(Option<&RequestContext>) -> R) -> R {
     SLOT.with(|s| f(s.borrow().current.as_ref()))
+}
+
+/// The headers to send with a call from this thread: none without a
+/// request context, so a call outside a request is unchanged.
+pub fn outgoing_headers() -> Vec<(String, String)> {
+    with_current(|c| c.map(RequestContext::outgoing_headers).unwrap_or_default())
+}
+
+/// Makes the context a call's headers describe the thread's, until the
+/// guard drops: the receiving side of [`outgoing_headers`].
+pub fn scope_from_pairs(headers: &[(String, String)]) -> Scope {
+    let get = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    };
+    scope_from_headers(
+        get(TRACEPARENT_HEADER),
+        get(OPAQUE_ID_HEADER),
+        get(TENANT_HEADER),
+    )
 }
 
 /// An owned copy of the thread's context, to hand to another thread (see
@@ -199,7 +251,6 @@ mod tests {
         let a = RequestContext::from_headers(None, None, None);
         let b = RequestContext::from_headers(Some("nonsense"), None, None);
         assert_ne!(a.trace_id, b.trace_id);
-        assert!(!a.sampled && !b.sampled);
         assert_eq!(a.opaque_id, "");
     }
 
@@ -272,6 +323,42 @@ mod tests {
         with_current(|c| {
             let c = c.expect("set");
             assert_eq!((c.opaque_id.as_str(), c.tenant.as_str()), ("", ""));
+        });
+    }
+
+    #[test]
+    fn a_call_outside_a_request_carries_no_headers() {
+        assert!(outgoing_headers().is_empty());
+    }
+
+    #[test]
+    fn outgoing_headers_describe_the_request_and_rebuild_it_on_the_other_side() {
+        let sent = {
+            let _s = scope_from_headers(Some(TP), Some("op-5"), Some("acme"));
+            outgoing_headers()
+        };
+        let names: Vec<&str> = sent.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, ["traceparent", "x-opaque-id", "x-oss-tenant"]);
+        let _there = scope_from_pairs(&sent);
+        with_current(|c| {
+            let c = c.expect("set");
+            assert_eq!(c.trace_id.to_string(), &TP[3..35]);
+            assert!(c.sampled);
+            assert_eq!((c.opaque_id.as_str(), c.tenant.as_str()), ("op-5", "acme"));
+            assert_ne!(
+                c.parent_span.to_string(),
+                "00f067aa0ba902b7",
+                "the caller's span is the parent"
+            );
+        });
+    }
+
+    #[test]
+    fn a_frame_without_the_headers_gets_a_fresh_trace() {
+        let _s = scope_from_pairs(&[("unrelated".to_owned(), "x".to_owned())]);
+        with_current(|c| {
+            let c = c.expect("set");
+            assert_eq!(c.opaque_id, "");
         });
     }
 

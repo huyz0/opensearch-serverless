@@ -2356,6 +2356,7 @@ dependencies = [
  "hmac",
  "miniz_oxide",
  "oss-mem",
+ "oss-obs",
  "sha2 0.11.1",
 ]
 

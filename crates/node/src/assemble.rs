@@ -290,6 +290,7 @@ pub fn assemble(
         })
         .map_err(AssembleError::Route)?;
     let router = pit_route::routes(router, pit).map_err(AssembleError::Route)?;
+    let router = crate::usage_metrics::trace_route::routes(router).map_err(AssembleError::Route)?;
     let router = crate::resolve_route::mount(router, &store, config)?;
     let router = crate::split_route::mount(router, config, &store, &role)?;
     let knn_models = crate::knn_model_cache::wire(config, &store, budget, &role);
