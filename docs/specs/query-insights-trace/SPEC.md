@@ -18,10 +18,13 @@ The goal "measure where search time goes" joined to tracing: from a slow search 
 - AC-4: records a peer returns that are not of the trace asked for are dropped by the node asked; `trace_id` of another case is read and one that is not 32 hex digits is 400.
 - AC-3: the wire request round-trips with the trace id, is read without it when the bytes end after `opaque_id` (an earlier build's request), and every other cut is refused.
 
+- AC-5: the tenant a search's index belongs to is set on the request context when the search is read, so its logs, spans and calls to other nodes (the tenant header) carry the same tenant that insights records name; no request, no change.
+
 ## Test plan
 
 - AC-1: `a_search_is_found_across_the_cluster_by_its_trace_id` (`crates/node/tests/insights_cluster.rs`).
 - AC-2: `a_trace_id_filters_the_live_list_and_is_written_on_the_entry` (`crates/node/src/insights_live_tests.rs`).
+- AC-5: `a_tenant_set_mid_request_is_carried_and_none_is_set_outside_one` (`crates/obs/src/context.rs`).
 - AC-4: `records_of_other_traces_are_dropped_whatever_the_peer_sent` (`crates/node/src/insights_merge.rs`) and the cluster test above.
 - AC-3: `a_request_round_trips_and_refuses_every_cut` (`crates/transport/tests/wire/insights.rs`).
 

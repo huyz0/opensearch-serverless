@@ -32,6 +32,14 @@ fn cut(text: &str) -> String {
 impl<S: BlobStore + 'static> SearchService<S> {
     /// Handles one `_search` and notes it in the insights when they are on.
     pub fn handle(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        // The tenant of the index is named once the request is read: set it on
+        // the request context so its logs and spans carry it.
+        if let Some(tenant) = req
+            .path_param("index")
+            .and_then(|p| self.slots.get().and_then(|g| g.tenant_of(&p)))
+        {
+            oss_obs::context::set_tenant(&tenant);
+        }
         let Some(limits) = self.insight_limits() else {
             return self.handle_pressured(req, resp);
         };
