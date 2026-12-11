@@ -879,6 +879,7 @@ src/local_copy/named.rs	new		which extents the opened shards name, to find garba
 src/local_copy/evict.rs	new		lets go of held extents no open shard names, and makes room from the shard opened longest ago
 src/local_copy/tests/evict.rs	new		the local copy tests of letting go of extents and making room
 src/local_copy/tests/scrub_repair.rs	new		tests of the scrub's copy-first repair of a bad pinned file
+src/local_copy/tests/scrub_repair/peers.rs	new		tests of the scrub's repair of a shard on node disks from holders, never the object store
 src/local_copy/tests/scrub.rs	new		tests of the scrub's walk over a holder's pinned files
 src/local_copy/tests/scrub_run.rs	new		tests of the scrub's pace and cursor file
 src/local_copy/tests/checksums.rs	new		tests of copies checked against each file's own footer
@@ -955,7 +956,9 @@ src/local_copy/scrub_repair.rs	new		the scrub's repair: good files split out of 
 src/local_copy/scrub.rs	new		the checksum scrub's walk: pinned files inside each held run re-read and checked against their footers
 src/local_copy/scrub_run.rs	new		the checksum scrub's pace over ticks and its advisory cursor file
 src/boot/copy_confirm/scrub.rs	new		the holder's scrub thread, its rate read from the persisted setting at each tick
+src/boot/copy_confirm/scrub_tests.rs	new		tests of where the scrub copies a bad file again from, by its index's mode and commit
 src/local_copy/shed.rs	new		shedding one idle held shard: the one freeing the most, never one being answered, pin log removed before deletes
+src/local_copy/scrub_peers.rs	new		where the scrub copies a bad pinned file again from: holders for a shard on node disks, else the object store
 src/local_copy/held_runs.rs	new		a held shard's files joined into runs read with one GET each
 src/local_copy/disk_use.rs	new		what a holder measures for its disk class: filesystem room and the pins' share of the local copies' bounds
 src/local_copy/tests/held.rs	new		the held shard copy tests

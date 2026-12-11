@@ -2,10 +2,12 @@
 //! copy first, then swap. The good pinned files of the bad run are written
 //! to their own local keys from the run's file on disk, each checked
 //! against its footer as it is written; the bad file is copied again from
-//! the object store; only then is the old run released and deleted, under
+//! the object store, or from its holders for a shard on node disks
+//! (scrub_peers.rs); only
+//! then is the old run released and deleted, under
 //! its claim and the named lock. When the extent bound refuses a split
-//! file, the run is removed and every pinned file it held is copied from
-//! the object store. A file whose copy fails is retried on a backoff.
+//! file, the run is removed and every pinned file it held is copied again
+//! the same way. A file whose copy fails is retried on a backoff.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -14,10 +16,10 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_blob::copy::{RunCheck, local_key};
-use oss_blob::{BlobError, BlobResult, BlobStore, ByteRange, CreateOutcome, ShardCopier};
+use oss_blob::{BlobError, BlobResult, BlobStore, ByteRange, CreateOutcome};
 
 use super::{LocalCopies, Step, check_file};
-use crate::local_copy::{Owned, evict, worker};
+use crate::local_copy::{Owned, ScrubSource, evict, worker};
 
 /// The first wait before a failed repair copy is tried again.
 pub const RETRY_FIRST: Duration = Duration::from_secs(60);
@@ -110,7 +112,8 @@ impl LocalCopies {
         }
         if refused {
             // The bound refused a split file: remove the run, then copy
-            // every pinned file it held from the object store.
+            // every pinned file it held again, from where its shard keeps
+            // its commits.
             self.swap_out(run, None);
             for good in files.iter().filter(|f| *f != file) {
                 if !self.copy_alone(key, *good, buf) {
@@ -278,18 +281,30 @@ impl LocalCopies {
         true
     }
 
-    /// Copies the pinned file `(at, len)` of `key` alone from the object
-    /// store with the bulk copier; whether it is held now.
+    /// Copies the pinned file `(at, len)` of `key` alone with the bulk
+    /// copier, from the object store or, for a shard on node disks, from
+    /// its holders (scrub_peers.rs); whether it is held now.
     fn copy_alone(&self, key: &str, (at, len): (u64, u64), buf: &mut [u8]) -> bool {
+        // Its source decided before the claim: the look-up may read the
+        // index.
+        let source = self.holders.scrub_source(key);
         // ALLOC: one extent a repair copy.
         let file: Owned = (key.to_owned(), at, len);
         let _claim = self.shared.claim(&file);
         let lens = [len];
         let blob = [self.shared.blob(&file, &lens)];
-        match self.holders.bulk().copy(&blob, &self.local, buf) {
-            Ok(_) => {
+        let stats = &self.shared.scrub;
+        match self
+            .holders
+            .scrub_copy(&source, &blob, (&self.local, buf), stats)
+        {
+            Ok(()) => {
                 worker::settle(&file, &self.extents, &self.local, &self.shared);
-                self.extents.runs_of(key).contains(&(at, len))
+                let held = self.extents.runs_of(key).contains(&(at, len));
+                if held && matches!(source, ScrubSource::Peers(_)) {
+                    stats.from_peers.fetch_add(1, Relaxed);
+                }
+                held
             }
             Err(BlobError::Corrupt(_)) => {
                 self.shared.corrupt.fetch_add(1, Relaxed);

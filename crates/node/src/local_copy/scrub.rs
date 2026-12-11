@@ -86,6 +86,13 @@ pub struct ScrubStats {
     pub repaired: AtomicU64,
     /// Repair copies that failed, each retried later.
     pub unrepaired: AtomicU64,
+    /// Repair copies (first tries and retries) of files of shards on node
+    /// disks served by their holders.
+    pub from_peers: AtomicU64,
+    /// Repair copies (first tries and retries) served by no holder, or of
+    /// a shard whose index could not be read or is gone: never copied from
+    /// the object store.
+    pub unserved: AtomicU64,
     retries: repair::Retries,
 }
 
@@ -102,7 +109,7 @@ impl ScrubStats {
         format!(
             "{{\"runs\":{},\"files\":{},\"bytes\":{},\"corrupt\":{},\"read_errors\":{},\
              \"missing\":{},\"skipped\":{},\"cycles\":{},\"split\":{},\"repaired\":{},\
-             \"unrepaired\":{},\"unrepaired_now\":{},\"raced\":{}}}",
+             \"unrepaired\":{},\"unrepaired_now\":{},\"raced\":{},\"from_peers\":{},\"unserved\":{}}}",
             self.runs.load(Relaxed),
             self.files.load(Relaxed),
             self.bytes.load(Relaxed),
@@ -116,6 +123,8 @@ impl ScrubStats {
             self.unrepaired.load(Relaxed),
             self.unrepaired_now(),
             self.raced.load(Relaxed),
+            self.from_peers.load(Relaxed),
+            self.unserved.load(Relaxed),
         )
     }
 }

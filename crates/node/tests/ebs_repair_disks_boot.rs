@@ -167,14 +167,27 @@ fn three_nodes_in_three_zones_repair_after_one_is_lost() {
     lose_a_holder(3);
 }
 
-/// `fleet` nodes over three zones; a non-writer holder of an `ebs` shard
-/// is killed and its line is copied up before its record is cleared.
-fn lose_a_holder(fleet: usize) {
+/// A fleet holding an `ebs` index `kept` whose segment blobs are gone from
+/// the object store.
+struct Fleet {
+    dir: TempDir,
+    root: std::path::PathBuf,
+    nodes: Vec<Option<Node>>,
+    uuid: String,
+    /// The shard's writer and a node holding it besides.
+    writer: usize,
+    holder: usize,
+}
+
+/// `fleet` nodes over three zones, the switch on, one document written to
+/// a one-shard `ebs` index and published to a holder besides its writer,
+/// then every segment blob of it deleted from the object store.
+fn ebs_fleet(fleet: usize) -> Fleet {
     let dir = TempDir::new("ebs-repair-disks");
     let root = dir.path().join("store");
     std::fs::create_dir_all(&root).unwrap();
     let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&root).unwrap());
-    let mut nodes: Vec<Option<Node>> = (1..=fleet)
+    let nodes: Vec<Option<Node>> = (1..=fleet)
         .map(|i| {
             Some(zoned(
                 &store,
@@ -240,6 +253,27 @@ fn lose_a_holder(fleet: usize) {
         drop_segment_blobs(&root, "kept") > 0,
         "segment blobs in the bucket"
     );
+    Fleet {
+        dir,
+        root,
+        nodes,
+        uuid,
+        writer,
+        holder,
+    }
+}
+
+/// `fleet` nodes over three zones; a non-writer holder of an `ebs` shard
+/// is killed and its line is copied up before its record is cleared.
+fn lose_a_holder(fleet: usize) {
+    let Fleet {
+        dir: _dir,
+        root,
+        mut nodes,
+        uuid,
+        writer,
+        holder,
+    } = ebs_fleet(fleet);
     let lost = format!("n{}", holder + 1);
     nodes[holder].take().expect("running").crash();
     let live: Vec<&Node> = nodes.iter().flatten().collect();
@@ -267,4 +301,69 @@ fn lose_a_holder(fleet: usize) {
             .any(|s| count(s, "copied").is_some_and(|n| n > 0) && s.contains(r#""ebs_waiting":0"#)),
         "{text}"
     );
+}
+
+// docs/specs/ebs-accept AC-7 (EA-v-c)
+#[test]
+fn a_damaged_copy_of_an_ebs_shard_is_scrubbed_good_again_from_its_holders() {
+    let Fleet {
+        dir, nodes, holder, ..
+    } = ebs_fleet(3);
+    let node = nodes[holder].as_ref().expect("running");
+    let rate = br#"{"persistent":{"serverless.copies.scrub.bytes_per_second":1048576}}"#;
+    let set = support::request(node.addr(), "PUT", "/_cluster/settings", Some(rate));
+    assert_eq!(set.status, 200, "{}", set.text());
+    let extents = dir.path().join(format!("copies-n{}", holder + 1));
+    assert!(damage(&extents) >= 1, "extent files damaged");
+    let scrub = || {
+        let text = stats(node);
+        // Empty until the scrub has started; every count below is then None.
+        text.find(r#""scrub":{"#)
+            .map_or_else(String::new, |at| text[at..].to_owned())
+    };
+    assert!(
+        until(60, || count(&scrub(), "from_peers").is_some_and(|n| n >= 1)),
+        "copied again from holders: {}",
+        scrub()
+    );
+    let after = scrub();
+    assert!(count(&after, "corrupt").is_some_and(|n| n >= 1), "{after}");
+    assert!(count(&after, "repaired").is_some_and(|n| n >= 1), "{after}");
+    assert_eq!(count(&after, "unserved"), Some(0), "{after}");
+}
+
+/// Flips the middle byte, in place, of every extent file under `dir`; pin
+/// logs and every other file are left alone.
+fn damage(dir: &Path) -> usize {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut damaged = 0;
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if !path.ends_with("pins") {
+                damaged += damage(&path);
+            }
+            continue;
+        }
+        if !path.to_string_lossy().contains("extents") {
+            continue;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let middle = file.metadata().unwrap().len() / 2;
+        if middle == 0 {
+            continue;
+        }
+        let mut byte = [0u8];
+        file.seek(SeekFrom::Start(middle)).unwrap();
+        file.read_exact(&mut byte).unwrap();
+        byte[0] ^= 0x40;
+        file.seek(SeekFrom::Start(middle)).unwrap();
+        file.write_all(&byte).unwrap();
+        damaged += 1;
+    }
+    damaged
 }
