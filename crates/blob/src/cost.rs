@@ -397,7 +397,12 @@ mod tests {
         assert!(cost.part_nanos(Part::Shard) >= 2_000_000);
         assert_eq!(cost.part_calls(Part::Shard), 1);
         assert_eq!(cost.part_calls(Part::Open), 0);
-        assert!(cost.coordinate_store_nanos() < 1_000_000);
+        // The sleep before the store call is coordination time, not store time:
+        // whatever the store call itself took, the rest holds the whole sleep.
+        assert!(
+            first.saturating_sub(cost.coordinate_store_nanos()) >= 3_000_000,
+            "{first}"
+        );
         assert!(!cost.read_store());
         add_request(S3Op::GetRange);
         assert!(cost.read_store());
