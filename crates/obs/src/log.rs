@@ -242,6 +242,13 @@ pub fn render(
 /// Writes one line to standard error. Called by the macros after the level
 /// check; a failed write is dropped.
 pub fn emit(level: Level, target: &str, msg: &str, fields: &[(&str, Field<'_>)]) {
+    let line = build_line(level, target, msg, fields);
+    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+}
+
+/// The newline-ended JSON line `emit` writes, with the current request's
+/// context.
+fn build_line(level: Level, target: &str, msg: &str, fields: &[(&str, Field<'_>)]) -> String {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
@@ -258,7 +265,7 @@ pub fn emit(level: Level, target: &str, msg: &str, fields: &[(&str, Field<'_>)])
         render(&mut line, &head, ctx, fields);
     });
     line.push('\n');
-    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+    line
 }
 
 /// Logs at `$level` when enabled; fields are evaluated only then.
@@ -308,6 +315,15 @@ mod tests {
         };
         render(&mut out, &head, ctx, fields);
         out
+    }
+
+    #[test]
+    fn an_emitted_line_ends_in_a_newline_and_carries_its_fields() {
+        let text = build_line(Level::Info, "tgt", "said", &[("shard", Field::U64(3))]);
+        assert!(text.ends_with("}\n"), "{text}");
+        assert!(text.contains("\"msg\":\"said\""), "{text}");
+        assert!(text.contains("\"shard\":3"), "{text}");
+        assert!(text.contains("\"target\":\"tgt\""), "{text}");
     }
 
     #[test]
