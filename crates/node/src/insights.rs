@@ -46,6 +46,7 @@ pub fn note_body(chunk: &[u8]) {
                     end = end.saturating_sub(1);
                 }
                 text.truncate(end);
+                super::insights_live::body_noted(text);
             }
         }
     });

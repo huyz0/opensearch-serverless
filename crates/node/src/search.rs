@@ -110,6 +110,8 @@ pub struct SearchService<S: BlobStore + 'static> {
     pressure: OnceLock<Arc<crate::warm_pressure::Pressure>>,
     /// The slowest recent searches, for `GET /_insights/top_queries`.
     insights: insights::Insights,
+    /// The searches running now, for `GET /_insights/live_queries`.
+    live: Arc<insights_live::LiveTable>,
     /// The other nodes' insights, asked by the cluster-wide top queries;
     /// none, and the answer is this node's.
     insight_peers: OnceLock<Arc<dyn insights_peers::InsightPeers>>,
@@ -168,6 +170,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             slots: OnceLock::new(),
             pressure: OnceLock::new(),
             insights: insights::Insights::new(),
+            live: insights_live::LiveTable::new(),
             insight_peers: OnceLock::new(),
             insight_gathers: std::sync::atomic::AtomicUsize::new(0),
             modules: OnceLock::new(),
@@ -387,6 +390,8 @@ mod insights_cluster;
 #[cfg(feature = "writer")]
 #[path = "insights_forward.rs"]
 pub mod insights_forward;
+#[path = "insights_live.rs"]
+pub mod insights_live;
 #[path = "insights_merge.rs"]
 pub mod insights_merge;
 #[path = "insights_peers.rs"]

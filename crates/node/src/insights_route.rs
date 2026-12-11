@@ -13,6 +13,7 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, w
 
 use super::SearchService;
 use super::insights::{self, Filter, Limits, Metric, Probe, Record};
+use super::insights_live::Start as LiveStart;
 use super::insights_merge::GroupBy;
 use super::insights_setting as set;
 use oss_transport::actions::insights::InsightsRequest;
@@ -35,6 +36,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             return self.handle_pressured(req, resp);
         };
         let _note = insights::arm_body();
+        let max = usize::try_from(self.node_int(&set::LIVE_MAX_TRACKED)).unwrap_or(0);
+        let _running = self.live.begin(max, || self.live_start(req));
         let started = Instant::now();
         let result = self.handle_pressured(req, resp);
         let status = result
@@ -122,33 +125,46 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 "type [{kind}] is not supported; use latency, io or bytes"
             ))
         })?;
-        let size = match req.param("size") {
-            None => 10,
-            Some(n) => n
-                .parse::<usize>()
-                .ok()
-                .filter(|n| (1..=1_000).contains(n))
-                .ok_or_else(|| RestError::illegal_argument("size must be 1 to 1000"))?,
-        };
-        let tenant = req.param("tenant");
-        let opaque = req.param("opaque_id");
-        let local = req.param("local").is_some_and(|v| v == "true");
-        let group = match req.param("group_by") {
-            None => None,
-            Some(g) => Some(GroupBy::parse(&g).ok_or_else(|| {
-                RestError::illegal_argument(format!(
-                    "group_by [{g}] is not supported; use tenant or opaque_id"
-                ))
-            })?),
-        };
-        let ask = InsightsRequest {
-            metric: metric.name().to_owned(), // ALLOC: one short name a request.
-            size: u32::try_from(size).unwrap_or(1_000),
-            tenant: tenant.map(Cow::into_owned).unwrap_or_default(),
-            opaque_id: opaque.map(Cow::into_owned).unwrap_or_default(),
-        };
+        let (ask, local, group) = read_params(req, metric.name())?;
         let out = self.cluster_top(&ask, metric, local, group)?;
         resp.send(200, JSON, &out)
+    }
+
+    fn handle_live_queries(
+        &self,
+        req: &Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let (ask, local, group) = read_params(req, "live")?;
+        let out = self.cluster_live(&ask, local, group)?;
+        resp.send(200, JSON, &out)
+    }
+
+    /// What a running search says about itself, for the live table.
+    fn live_start(&self, req: &Request<'_>) -> LiveStart {
+        let path = req.path_param("index");
+        LiveStart {
+            at_millis: self.wall_millis(),
+            indices: cut(path.as_deref().unwrap_or("")),
+            tenant: path
+                .as_deref()
+                .and_then(|p| self.slots.get().and_then(|g| g.tenant_of(p)))
+                .map(|t| cut(&t))
+                .unwrap_or_default(),
+            opaque_id: cut(req.header("x-opaque-id").unwrap_or("")),
+            tally: cost::capture(),
+        }
+    }
+
+    /// This node's running searches for `ask`, as the body of a `local=true`
+    /// answer.
+    pub(super) fn live_body(&self, ask: &InsightsRequest) -> Vec<u8> {
+        let filter = Filter {
+            tenant: (!ask.tenant.is_empty()).then_some(ask.tenant.as_str()),
+            opaque_id: (!ask.opaque_id.is_empty()).then_some(ask.opaque_id.as_str()),
+        };
+        let size = usize::try_from(ask.size).unwrap_or(1_000);
+        self.live.body(&self.node_id, &filter, size)
     }
 
     /// This node's own records for `ask`, as the body of a `local=true` answer.
@@ -177,6 +193,41 @@ impl<S: BlobStore + 'static> SearchService<S> {
         out.extend_from_slice(b"]}");
         out
     }
+}
+
+/// The `size`, filters, `local` and `group_by` of a request, as a call to
+/// ask for `metric`.
+fn read_params(
+    req: &Request<'_>,
+    metric: &str,
+) -> Result<(InsightsRequest, bool, Option<GroupBy>), RestError> {
+    let size = match req.param("size") {
+        None => 10,
+        Some(n) => n
+            .parse::<u32>()
+            .ok()
+            .filter(|n| (1..=1_000).contains(n))
+            .ok_or_else(|| RestError::illegal_argument("size must be 1 to 1000"))?,
+    };
+    let local = req.param("local").is_some_and(|v| v == "true");
+    let group = match req.param("group_by") {
+        None => None,
+        Some(g) => Some(GroupBy::parse(&g).ok_or_else(|| {
+            RestError::illegal_argument(format!(
+                "group_by [{g}] is not supported; use tenant or opaque_id"
+            ))
+        })?),
+    };
+    let ask = InsightsRequest {
+        metric: metric.to_owned(), // ALLOC: one short name a request.
+        size,
+        tenant: req.param("tenant").map(Cow::into_owned).unwrap_or_default(),
+        opaque_id: req
+            .param("opaque_id")
+            .map(Cow::into_owned)
+            .unwrap_or_default(),
+    };
+    Ok((ask, local, group))
 }
 
 /// Stock's top query entry for `r`, with this node's breakdown beside it.
@@ -238,7 +289,7 @@ fn write_record(out: &mut Vec<u8>, r: &Record) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The insights route.
+/// The insights routes.
 ///
 /// # Errors
 ///
@@ -247,10 +298,22 @@ pub(super) fn routes<S: BlobStore + 'static>(
     router: Router,
     service: Arc<SearchService<S>>,
 ) -> Result<Router, RouteError> {
-    router.route(
-        Method::Get,
-        "/_insights/top_queries",
-        &["type", "size", "tenant", "opaque_id", "local", "group_by"],
-        move |req: &mut Request<'_>, resp: &mut Response<'_>| service.handle_top_queries(req, resp),
-    )
+    let live = Arc::clone(&service);
+    router
+        .route(
+            Method::Get,
+            "/_insights/top_queries",
+            &["type", "size", "tenant", "opaque_id", "local", "group_by"],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                service.handle_top_queries(req, resp)
+            },
+        )?
+        .route(
+            Method::Get,
+            "/_insights/live_queries",
+            &["size", "tenant", "opaque_id", "local", "group_by"],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                live.handle_live_queries(req, resp)
+            },
+        )
 }

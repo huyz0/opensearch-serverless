@@ -1053,5 +1053,7 @@ src/insights_merge.rs	new		merge and group the top queries of several nodes
 src/insights_peers.rs	new		the transport call a node answers and sends for peers top queries
 src/insights_peers_tests.rs	new		unit tests of the peer fan-out
 src/insights_forward.rs	new		the transport handler and signed sender of the peers top queries call
+src/insights_live.rs	new		the table of searches running now and its answer; stock live queries
+src/insights_live_tests.rs	new		unit tests of the live table
 src/nodes_route/io.rs	new		the disks and transport counters _nodes/stats draws fs and transport from; stock reads them from the JVM's monitor service
 src/nodes_route/io/fs.rs	new		statvfs, /proc/self/mountinfo and /proc/diskstats read for the fs section, where stock uses the JVM's file store and its own /proc reader

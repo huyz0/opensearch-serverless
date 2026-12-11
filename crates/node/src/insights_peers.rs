@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 use oss_transport::actions::insights::{InsightsRequest, InsightsResponse};
 use serde_json::Value;
 
-use super::insights::Metric;
-use super::insights_merge::merge;
+use super::insights_merge::{Rank, merge};
 
 /// The most peers asked at once.
 const FANOUT: usize = 32;
@@ -65,7 +64,7 @@ pub fn gather(
     peers: &dyn InsightPeers,
     me: &str,
     request: &InsightsRequest,
-    metric: Metric,
+    rank: Rank,
     per_node: Duration,
     overall: Duration,
 ) -> Gathered {
@@ -107,7 +106,7 @@ pub fn gather(
                             Some(records) => {
                                 let mut st = state.lock().unwrap_or_else(PoisonError::into_inner);
                                 let held = std::mem::take(&mut st.merged);
-                                st.merged = merge(vec![held, records], metric, size);
+                                st.merged = merge(vec![held, records], rank, size);
                                 st.answered = st.answered.saturating_add(1);
                             }
                             None => fail(id, "unreadable answer".to_owned()),
@@ -122,13 +121,15 @@ pub fn gather(
     state.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The `top_queries` of an answer's body.
+/// The `top_queries` or `live_queries` of an answer's body.
 fn records_of(body: &str) -> Option<Vec<Value>> {
-    match serde_json::from_str::<Value>(body)
-        .ok()?
-        .get_mut("top_queries")?
-        .take()
-    {
+    let mut whole = serde_json::from_str::<Value>(body).ok()?;
+    let list = if whole.get("top_queries").is_some() {
+        whole.get_mut("top_queries")?
+    } else {
+        whole.get_mut("live_queries")?
+    };
+    match list.take() {
         Value::Array(records) => Some(records),
         _ => None,
     }
