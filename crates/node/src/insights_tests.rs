@@ -184,6 +184,26 @@ fn a_body_is_noted_up_to_its_cap_by_characters_and_ends_with_its_guard() {
     assert!(take_body().is_empty(), "a thread not armed notes nothing");
 }
 
+// docs/specs/query-insights-cluster AC-3: the filter is applied before the cut.
+#[test]
+fn a_filter_is_applied_before_the_answer_is_cut_to_size() {
+    let i = Insights::new();
+    let l = limits(10, 1, 10);
+    for took in [900, 800, 700] {
+        offer(&i, 10, &l, "loud", took, took, took);
+    }
+    offer(&i, 10, &l, "quiet", 5, 5, 5);
+    let only = Filter {
+        tenant: Some("quiet"),
+        ..Filter::default()
+    };
+    let one = i.top(NOW, &LIM, Metric::Latency, &only, 1);
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].tenant, "quiet");
+    let loudest = i.top(NOW, &LIM, Metric::Latency, &Filter::default(), 1);
+    assert_eq!(loudest[0].tenant, "loud");
+}
+
 #[test]
 #[ignore = "a measurement"]
 fn recording_cost() {
