@@ -59,6 +59,41 @@ pub const TRACKED_TENANTS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.insights.cluster.enabled`: `GET /_insights/top_queries` asks
+/// every other node for its records. Dynamic.
+pub const CLUSTER_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.insights.cluster.enabled",
+    true,
+    Scope::Node,
+    "Answer GET /_insights/top_queries for the whole cluster, one call to each other node; off \
+     answers this node alone.",
+)
+.dynamic();
+
+/// `serverless.insights.cluster.peer_timeout_millis`: what one peer has to
+/// answer.
+pub const PEER_TIMEOUT_MILLIS: IntSetting = IntSetting::new(
+    "serverless.insights.cluster.peer_timeout_millis",
+    3_000,
+    100,
+    30_000,
+    Scope::Node,
+    "How long, in milliseconds, one node has to answer a cluster-wide top queries call.",
+)
+.dynamic();
+
+/// `serverless.insights.cluster.timeout_millis`: what the whole answer may take.
+pub const TIMEOUT_MILLIS: IntSetting = IntSetting::new(
+    "serverless.insights.cluster.timeout_millis",
+    10_000,
+    100,
+    60_000,
+    Scope::Node,
+    "How long, in milliseconds, a cluster-wide top queries answer may take before the nodes not \
+     yet asked are reported as failed.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     ENABLED.setting(),
@@ -66,4 +101,7 @@ pub static SETTINGS: &[&Setting] = &[
     WINDOWS.setting(),
     TOP_N_SIZE.setting(),
     TRACKED_TENANTS.setting(),
+    CLUSTER_ENABLED.setting(),
+    PEER_TIMEOUT_MILLIS.setting(),
+    TIMEOUT_MILLIS.setting(),
 ];

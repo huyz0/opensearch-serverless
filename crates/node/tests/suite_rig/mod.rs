@@ -25,7 +25,7 @@ use oss_blob::{Emulator, S3Op};
 use oss_node::boot::{Node, NodeConfig, start};
 
 #[allow(unused_imports)]
-pub use support::{Reply, request};
+pub use support::{Reply, request, request_with};
 
 const ACCESS: &str = "suiteaccess";
 const SECRET: &str = "suitesecret";

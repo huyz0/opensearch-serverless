@@ -110,6 +110,11 @@ pub struct SearchService<S: BlobStore + 'static> {
     pressure: OnceLock<Arc<crate::warm_pressure::Pressure>>,
     /// The slowest recent searches, for `GET /_insights/top_queries`.
     insights: insights::Insights,
+    /// The other nodes' insights, asked by the cluster-wide top queries;
+    /// none, and the answer is this node's.
+    insight_peers: OnceLock<Arc<dyn insights_peers::InsightPeers>>,
+    /// Cluster-wide top queries answers being made now.
+    insight_gathers: std::sync::atomic::AtomicUsize,
     /// Loads the modules an index pins; none, and such an index is refused.
     modules: OnceLock<Arc<dyn crate::search_modules::ModuleOpener>>,
     /// Where `?search_pipeline=` finds its pipelines; none, and naming one
@@ -163,6 +168,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             slots: OnceLock::new(),
             pressure: OnceLock::new(),
             insights: insights::Insights::new(),
+            insight_peers: OnceLock::new(),
+            insight_gathers: std::sync::atomic::AtomicUsize::new(0),
             modules: OnceLock::new(),
             pipelines: OnceLock::new(),
             templates: OnceLock::new(),
@@ -375,6 +382,15 @@ mod coordinate;
 pub mod fanout_cap;
 #[path = "insights.rs"]
 pub mod insights;
+#[path = "insights_cluster.rs"]
+mod insights_cluster;
+#[cfg(feature = "writer")]
+#[path = "insights_forward.rs"]
+pub mod insights_forward;
+#[path = "insights_merge.rs"]
+pub mod insights_merge;
+#[path = "insights_peers.rs"]
+pub mod insights_peers;
 #[path = "insights_route.rs"]
 mod insights_route;
 #[path = "insights_setting.rs"]
