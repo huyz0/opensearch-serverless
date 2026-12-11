@@ -114,3 +114,76 @@ fn a_range_splits_and_every_replica_serves_the_child_it_cut() {
     });
     assert_eq!(all, ["a", "b", "b2", "c", "m", "n", "n2", "z"]);
 }
+
+#[test]
+fn a_range_that_fills_is_split_by_its_leader_and_loses_no_key() {
+    use super::super::{NodeGroups, SplitSettings, Splitter};
+    // Registers fill the group's 6 KB at about 3 KB, half of it.
+    let cluster = Cluster::with_cap("autosplit", settings(), 6_000);
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let store = started(&cluster);
+    retry("bootstrap", || store.bootstrap(GROUP).ok());
+    let splitters: Vec<Splitter> = (0..3)
+        .map(|i| {
+            let groups = NodeGroups::new(
+                cluster.names.clone(),
+                link(
+                    &cluster.addresses,
+                    &identity(&node_name(i), &format!("e{i}")),
+                ),
+                ClientSettings {
+                    deadline: Duration::from_secs(20),
+                    attempt: Duration::from_secs(10),
+                    ..ClientSettings::default()
+                },
+            );
+            Splitter::start(
+                Arc::clone(&cluster.members[i].groups),
+                RangeStore::new(groups),
+                SplitSettings {
+                    enabled: true,
+                    percent: 50,
+                    check: Duration::from_millis(200),
+                    cooldown: Duration::from_secs(600),
+                    max_groups: 8,
+                },
+            )
+            .expect("splitter")
+        })
+        .collect();
+    let keys: Vec<String> = (0..30)
+        .map(|i| format!("t/{}/{i:02}", ["a", "b", "c"][i % 3]))
+        .collect();
+    for k in &keys {
+        retry("a write", || store.create(k, &[7u8; 60]).ok());
+    }
+    // The leader splits the range, and every node runs the child.
+    let child = retry("a child", || {
+        cluster.members[0]
+            .groups
+            .ids()
+            .into_iter()
+            .find(|id| *id != ROOT && *id != GROUP)
+    });
+    for m in &cluster.members {
+        retry("the child on a node", || m.groups.get(child));
+    }
+    let mut sorted = keys.clone();
+    sorted.sort();
+    let all = retry("a listing", || {
+        let mut got = Vec::new();
+        // LIST: the in-memory groups, no object store.
+        store
+            .list("", None, 100, &mut |k, _| got.push(k.to_owned()))
+            .ok()
+            .map(|_| got)
+            .filter(|g| g.len() == sorted.len())
+    });
+    assert_eq!(all, sorted);
+    for k in &keys {
+        retry("a read", || store.read(k, &mut [0u8; 64]).ok().flatten());
+    }
+    for s in &splitters {
+        s.stop();
+    }
+}

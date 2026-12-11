@@ -92,6 +92,37 @@ impl Kv {
         }
     }
 
+    /// The first key of the upper half when the registers' bytes are cut in
+    /// two: the first key at or past half the bytes whose directory (the
+    /// key up to its last `/`) differs from the key before it, so one
+    /// directory of keys, such as one tenant's, stays whole; the key that
+    /// crosses half when none such follows. `None` below two keys, or when
+    /// the cut would leave the lower half empty.
+    pub fn split_point(&self) -> Option<String> {
+        let served = self
+            .registers
+            .iter()
+            .map(|(k, (_, v))| (k, k.len().saturating_add(v.len())));
+        let total: usize = served.clone().map(|(_, n)| n).sum();
+        let (mut seen, mut crossing, mut prev): (usize, Option<&String>, Option<&String>) =
+            (0, None, None);
+        for (k, n) in served {
+            if seen.saturating_mul(2) >= total && prev.is_some() {
+                crossing = crossing.or(Some(k));
+                let dir = |s: &str| s.rfind('/').map_or(0, |i| i);
+                if prev.is_some_and(|p| p[..dir(p)] != k[..dir(k)]) {
+                    return Some(k.clone());
+                }
+            }
+            seen = seen.saturating_add(n);
+            prev = Some(k);
+        }
+        // A huge last register crosses half only at the end: cut before it.
+        crossing
+            .cloned()
+            .or_else(|| prev.filter(|_| self.registers.len() > 1).cloned())
+    }
+
     /// Bytes charged now.
     pub fn bytes(&self) -> usize {
         self.bytes
@@ -393,6 +424,15 @@ impl Kv {
                 self.page(prefix, start_after.as_deref(), *max)
             }
             Query::Range => Reply::Range(self.range.clone()),
+            Query::SplitPoint => Reply::SplitPoint {
+                used: self.bytes as u64,
+                max: self.max_bytes as u64,
+                // The scan is for a group at least a tenth full, the least a
+                // split is asked at.
+                at: (self.bytes.saturating_mul(10) >= self.max_bytes)
+                    .then(|| self.split_point())
+                    .flatten(),
+            },
             // The registers do not hold the feed; the replica answers it.
             Query::Changes { .. } => Reply::Refused("the feed is the replica's"),
         }

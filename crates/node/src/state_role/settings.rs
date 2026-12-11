@@ -82,6 +82,53 @@ pub const CLIENT_QUEUE: LongSetting = LongSetting::new(
     "Client calls a state driver holds before answering busy.",
 );
 
+/// `serverless.state.split.enabled`: split a range that fills.
+pub const SPLIT_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.state.split.enabled",
+    false,
+    Scope::Node,
+    "Let the leader of a state range split it in two when its registers pass \
+     `serverless.state.split.percent` of its memory cap. Needs the range map; the boot group \
+     never splits.",
+);
+/// `serverless.state.split.percent`: how full a range is when it splits.
+pub const SPLIT_PERCENT: LongSetting = LongSetting::new(
+    "serverless.state.split.percent",
+    50,
+    10,
+    90,
+    Scope::Node,
+    "The share of a state group's byte cap its registers may fill before its leader splits it.",
+);
+/// `serverless.state.split.check_millis`: how often a leader looks.
+pub const SPLIT_CHECK_MILLIS: LongSetting = LongSetting::new(
+    "serverless.state.split.check_millis",
+    10_000,
+    100,
+    3_600_000,
+    Scope::Node,
+    "How often a range leader checks whether its range should split.",
+);
+/// `serverless.state.split.cooldown_millis`: the pause after a split.
+pub const SPLIT_COOLDOWN_MILLIS: LongSetting = LongSetting::new(
+    "serverless.state.split.cooldown_millis",
+    300_000,
+    0,
+    86_400_000,
+    Scope::Node,
+    "How long a range leader leaves a range alone after it split or tried to, so a child that \
+     cannot start does not loop.",
+);
+/// `serverless.state.max_groups`: the most groups a node holds.
+pub const MAX_GROUPS: LongSetting = LongSetting::new(
+    "serverless.state.max_groups",
+    64,
+    1,
+    4_096,
+    Scope::Node,
+    "The most state groups (ranges) a node runs a replica of; no split starts past it.",
+);
+
 /// `serverless.state.dir`: where the replica keeps its log and snapshots.
 pub const DIR: StrSetting = StrSetting::new(
     "serverless.state.dir",
@@ -132,6 +179,11 @@ pub const ID: LongSetting = LongSetting::new(
 
 /// Every state setting, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
+    SPLIT_ENABLED.setting(),
+    SPLIT_PERCENT.setting(),
+    SPLIT_CHECK_MILLIS.setting(),
+    SPLIT_COOLDOWN_MILLIS.setting(),
+    MAX_GROUPS.setting(),
     BACKEND.setting(),
     ENABLED.setting(),
     TICK_MILLIS.setting(),
@@ -210,6 +262,8 @@ pub struct Resolved {
     pub host: HostSettings,
     /// The driver's tick and queues.
     pub service: ServiceSettings,
+    /// When a range leader splits its range.
+    pub split: super::splitter::SplitSettings,
 }
 
 /// Reads the settings from `source`.
@@ -244,6 +298,17 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
             tick: Duration::from_millis(u64::try_from(TICK_MILLIS.get(source)?).unwrap_or(100)),
             peer_queue: count(PEER_QUEUE.get(source)?),
             client_queue: count(CLIENT_QUEUE.get(source)?),
+        },
+        split: super::splitter::SplitSettings {
+            enabled: SPLIT_ENABLED.get(source)?,
+            percent: u64::try_from(SPLIT_PERCENT.get(source)?).unwrap_or(50),
+            check: Duration::from_millis(
+                u64::try_from(SPLIT_CHECK_MILLIS.get(source)?).unwrap_or(10_000),
+            ),
+            cooldown: Duration::from_millis(
+                u64::try_from(SPLIT_COOLDOWN_MILLIS.get(source)?).unwrap_or(300_000),
+            ),
+            max_groups: count(MAX_GROUPS.get(source)?),
         },
     })
 }

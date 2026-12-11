@@ -14,6 +14,7 @@ mod link;
 mod node_groups;
 mod service;
 pub mod settings;
+mod splitter;
 
 pub use backend::{BOOT_GROUP, group_backend, group_store, transport_link};
 pub use children::{ChildSettings, ChildStarter, SplitSink};
@@ -23,6 +24,7 @@ pub use handlers::{CallHandler, Members, ReplicaHandler, ServiceSlot};
 pub use link::{LeaseOf, LinkError, Peer, PeerProcess, ReplicaOutbound, TransportLink};
 pub use node_groups::NodeGroups;
 pub use service::{Outbound, Service, ServiceSettings, Status};
+pub use splitter::{SplitSettings, Splitter, should_split};
 
 #[cfg(test)]
 mod tests;

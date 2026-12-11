@@ -56,6 +56,21 @@ fn get_string(c: &mut Cursor<'_>) -> Option<String> {
     String::from_utf8(c.bytes()?.to_vec()).ok()
 }
 
+fn put_opt_str(out: &mut Vec<u8>, v: Option<&str>) {
+    out.push(u8::from(v.is_some()));
+    if let Some(k) = v {
+        put_str(out, k.as_bytes());
+    }
+}
+
+fn get_opt_str(c: &mut Cursor<'_>) -> Option<Option<String>> {
+    match c.u8()? {
+        0 => Some(None),
+        1 => Some(Some(get_string(c)?)),
+        _ => None,
+    }
+}
+
 fn finish<T>(c: &Cursor<'_>, value: T) -> Option<T> {
     c.0.is_empty().then_some(value)
 }
@@ -257,6 +272,7 @@ pub fn encode_request(request: &Request, out: &mut Vec<u8>) {
             put_u64(out, u64::try_from(*max).unwrap_or(u64::MAX));
         }
         Request::Query(Query::Range) => out.push(5),
+        Request::Query(Query::SplitPoint) => out.push(6),
         Request::Query(Query::Changes { after, prefix, max }) => {
             out.push(4);
             put_u64(out, *after);
@@ -289,6 +305,7 @@ pub fn decode_request(bytes: &[u8]) -> Option<Request> {
             })
         }
         5 => Request::Query(Query::Range),
+        6 => Request::Query(Query::SplitPoint),
         4 => Request::Query(Query::Changes {
             after: c.u64()?,
             prefix: get_string(&mut c)?,
@@ -366,14 +383,14 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
         Reply::WrongRange { start, end, epoch } => {
             out.push(13);
             put_str(out, start.as_bytes());
-            match end {
-                Some(e) => {
-                    out.push(1);
-                    put_str(out, e.as_bytes());
-                }
-                None => out.push(0),
-            }
+            put_opt_str(out, end.as_deref());
             out.extend_from_slice(&epoch.to_le_bytes());
+        }
+        Reply::SplitPoint { used, max, at } => {
+            out.push(16);
+            out.extend_from_slice(&used.to_le_bytes());
+            out.extend_from_slice(&max.to_le_bytes());
+            put_opt_str(out, at.as_deref());
         }
         Reply::Range(state) => {
             out.push(15);
@@ -457,18 +474,19 @@ pub fn decode_reply(bytes: &[u8]) -> Option<Reply> {
         }
         12 => Reply::TooOld,
         13 => {
-            let start = String::from_utf8(c.bytes()?.to_vec()).ok()?;
-            let end = match c.u8()? {
-                0 => None,
-                1 => Some(String::from_utf8(c.bytes()?.to_vec()).ok()?),
-                _ => return None,
-            };
+            let start = get_string(&mut c)?;
+            let end = get_opt_str(&mut c)?;
             Reply::WrongRange {
                 start,
                 end,
                 epoch: c.u64()?,
             }
         }
+        16 => Reply::SplitPoint {
+            used: c.u64()?,
+            max: c.u64()?,
+            at: get_opt_str(&mut c)?,
+        },
         15 => Reply::Range(Box::new(crate::range::RangeState::decode(c.bytes()?)?)),
         14 => Reply::Moving {
             at: String::from_utf8(c.bytes()?.to_vec()).ok()?,

@@ -50,6 +50,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-33: `serverless.state.backend` (node setting, `blob` by default, `group`) sends the schedule, monitor, alert, anomaly-detection marker and ip2geo registers (not the plugin host's `state.*` operations or change announcements) to the boot state group named by `serverless.state.voters`, which a data node that is not a voter may list; the plugin state is installed before any registry is built, its calls counted. The shard heads and commit registers stay on the object store. Limits: the setting must be the same on every node and changed only with the cluster down (no migration, no mixed-backend refusal yet); the group's memory caps total register bytes; the boot group must not split while it holds plugin registers.
 - AC-34: A leader does not commit an entry of an earlier term by counting its copies (figure 8): fed by hand, three of five holding a term-2 entry at index 2 leave the commit below 2 until a quorum holds the leader's own entry; the planted `CommitOldTerm` fault commits at 2 and is caught. Registers on the group are counted apart from the object store (`state_group_ops`).
 - AC-35: A group client whose call ran out its deadline fails the next calls at once for `cooldown` (1 s by default), so a down group holds no caller for the whole deadline each time; calls after the cooldown try again.
+- AC-36: A range leader splits its range when its registers pass `serverless.state.split.percent` (50) of the group's byte cap, at the key that halves the bytes on a directory boundary (`Query::SplitPoint`, `Kv::split_point`): off by default (`serverless.state.split.enabled`), never the boot group, one split at a time, a cooldown after one (`split.cooldown_millis`), no more groups than `serverless.state.max_groups`, an abort when the child does not serve in a minute. Three nodes over the real transport split a filling range by themselves and lose no key. The boot does not yet create the root map, so nothing splits in production until it does.
 
 ## Test plan
 
@@ -73,6 +74,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-33: `crates/node/src/state_role/tests/plugins.rs`, `backend.rs`, `crates/node/src/boot/config/local_copy/state_role.rs`, `crates/node/src/cost_stats.rs`.
 - AC-34: `crates/state/src/raft/figure8_tests.rs`, `crates/node/src/cost_stats_tests.rs`.
 - AC-35: `crates/node/src/state_role/tests/breaker.rs`, `client.rs`.
+- AC-36: `crates/state/tests/split_point.rs`, `crates/node/src/state_role/splitter.rs`, `settings.rs`, `tests/split.rs`.
 - AC-26: `crates/node/tests/ebs_state_role_boot.rs`, `crates/node/src/boot/config/state_role.rs`, `crates/node/src/boot/copy_confirm/state_role.rs`.
 - AC-15: `crates/state/tests/sim.rs` (rough runs use 2 KiB segments and 0.3 percent failing syncs; `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`).
 - AC-9, AC-11: `one_seed_makes_one_run`, `the_crate_makes_no_object_store_request`.

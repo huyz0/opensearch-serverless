@@ -76,6 +76,7 @@ struct Cluster {
     names: Vec<(NodeId, String)>,
     addresses: Addresses,
     settings: Settings,
+    cap: usize,
 }
 
 fn describe(node_id: &str, ephemeral_id: &str, bound: SocketAddr) -> DiscoveryNode {
@@ -131,6 +132,15 @@ impl Cluster {
 
     // Three voters running and `spares` more servers bound, not started.
     fn with_spares(tag: &str, settings: Settings, spares: usize) -> Self {
+        Self::build(tag, settings, spares, Config::default().max_bytes)
+    }
+
+    // Three voters whose registers fill up at `cap` bytes.
+    fn with_cap(tag: &str, settings: Settings, cap: usize) -> Self {
+        Self::build(tag, settings, 0, cap)
+    }
+
+    fn build(tag: &str, settings: Settings, spares: usize, cap: usize) -> Self {
         let total = 3_usize.saturating_add(spares);
         let root =
             std::env::temp_dir().join(format!("oss-state-role-{tag}-{}", std::process::id()));
@@ -189,6 +199,7 @@ impl Cluster {
             names,
             addresses,
             settings,
+            cap,
         };
         for i in 0..3 {
             cluster.start(i);
@@ -214,6 +225,7 @@ impl Cluster {
             // timeout (60 ticks of 20 ms) must outlast it.
             election_ticks: 60,
             heartbeat_ticks: 4,
+            max_bytes: self.cap,
             ..Config::default()
         };
         let disk = FsDisk::open(&self.members[i].dir).expect("disk");

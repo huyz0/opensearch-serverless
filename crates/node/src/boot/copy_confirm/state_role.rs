@@ -20,9 +20,11 @@ use crate::boot::BootError;
 use crate::boot::config::NodeConfig;
 use crate::boot::config::local_copy::state_role::StateConfig;
 use crate::boot::renew::Renewal;
+use oss_state::ranges::RangeStore;
+
 use crate::state_role::{
-    CallHandler, ChildSettings, ChildStarter, GroupSet, Members, ReplicaHandler, ReplicaOutbound,
-    Service, ServiceSlot,
+    CallHandler, ChildSettings, ChildStarter, ClientSettings, GroupSet, Members, NodeGroups,
+    ReplicaHandler, ReplicaOutbound, Service, ServiceSlot, Splitter,
 };
 
 /// The group the one replica set runs (ranges come later).
@@ -99,6 +101,7 @@ struct Running {
     service: Arc<Service>,
     out: Arc<ReplicaOutbound>,
     starter: Arc<ChildStarter>,
+    splitter: Option<Splitter>,
 }
 
 /// Opens the replica's directory and starts its driver and senders, then
@@ -178,10 +181,26 @@ pub(super) fn wire(
     starter
         .reopen()
         .map_err(|e| fail("the state child groups", &e))?;
+    // Leaders split a range that fills, when the setting says so.
+    let splitter = if state.resolved.split.enabled {
+        let names = state.voters.clone();
+        let groups_over = NodeGroups::new(names, Arc::clone(&link) as _, ClientSettings::default());
+        Some(
+            Splitter::start(
+                Arc::clone(groups),
+                RangeStore::new(groups_over),
+                state.resolved.split.clone(),
+            )
+            .map_err(|e| fail("the state splitter", &e))?,
+        )
+    } else {
+        None
+    };
     let running = Running {
         service,
         out,
         starter,
+        splitter,
     };
     let slot = Arc::clone(slot);
     // A guard that does nothing until the node stops: then the slot is
@@ -192,6 +211,9 @@ pub(super) fn wire(
         || {},
         move || {
             slot.clear();
+            if let Some(splitter) = &running.splitter {
+                splitter.stop();
+            }
             running.starter.stop();
             running.service.stop();
             running.out.stop();

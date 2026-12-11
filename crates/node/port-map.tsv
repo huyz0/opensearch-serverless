@@ -1050,3 +1050,4 @@ src/state_role/backend.rs	new		no Java counterpart (the Java shell keeps registe
 src/state_role/tests/plugins.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/breaker.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/local_copy/peers/on_disks.rs	new		the shards on node disks a node opened, with the commit's writer, learned at open; bounded (docs/specs/ebs-accept EA-iv)
+src/state_role/splitter.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

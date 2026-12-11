@@ -95,6 +95,9 @@ pub enum Query {
     },
     /// The key range the group serves now and the split it is in.
     Range,
+    /// How full the group is and where it would cut: see
+    /// [`Reply::SplitPoint`].
+    SplitPoint,
     /// What changed after apply index `after`, for keys with `prefix`: at
     /// most `max` changes, in log order.
     Changes {
@@ -153,6 +156,17 @@ pub enum Reply {
     /// The range the group serves and its pending split (the answer to
     /// [`Query::Range`]).
     Range(Box<crate::range::RangeState>),
+    /// The answer to [`Query::SplitPoint`].
+    SplitPoint {
+        /// Bytes the registers are charged.
+        used: u64,
+        /// The most bytes the group holds.
+        max: u64,
+        /// The first key of the upper half when the bytes are cut in two at
+        /// a directory boundary (a `/` boundary the keys change at); `None`
+        /// when the group holds too few keys to cut.
+        at: Option<String>,
+    },
     /// The write was refused by a check that is the same on every replica
     /// (a bad key or value, a full store, a generation out of range).
     Refused(&'static str),
