@@ -127,6 +127,8 @@ pub(super) fn rig_with(opener: bool, modules: Option<Arc<dyn ModuleLoader>>) -> 
             Arc::new(DescriptorIncarnation::new(Arc::clone(&descriptors))),
             Duration::from_secs(600),
         );
+    // No copy gates here: shards on node disks are taken all the same.
+    role.take_on_disks_ungated();
     if opener {
         let mut inner = HeadOpener::new(
             Arc::clone(&heads),

@@ -37,9 +37,6 @@ pub struct Stats {
     pub torn_pins: u64,
     /// Pin log appends fsynced.
     pub pin_syncs: u64,
-    /// Ranged reads the writer's own copies made of the object store, for
-    /// files its directory did not hold.
-    pub own_from_bucket: u64,
 }
 
 impl Stats {
@@ -61,7 +58,6 @@ impl Stats {
             ("stale", self.stale),
             ("torn_pins", self.torn_pins),
             ("pin_syncs", self.pin_syncs),
-            ("own_from_bucket", self.own_from_bucket),
         ];
         // ALLOC: one small object a stats call.
         let mut out = String::with_capacity(320);
@@ -89,10 +85,7 @@ mod tests {
         };
         let json = stats.json();
         assert!(json.starts_with(r#"{"rebuilt":1,"discarded":0,"#), "{json}");
-        assert!(
-            json.ends_with(r#""pin_syncs":14,"own_from_bucket":0}"#),
-            "{json}"
-        );
-        assert_eq!(json.matches(':').count(), 15);
+        assert!(json.ends_with(r#""pin_syncs":14}"#), "{json}");
+        assert_eq!(json.matches(':').count(), 14);
     }
 }

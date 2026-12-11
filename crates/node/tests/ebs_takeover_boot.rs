@@ -25,6 +25,17 @@ const EBS: &str =
 /// Node `id` in `zone` of a fleet whose holders confirm copies, its store
 /// at `root/store`.
 fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> Node {
+    zoned_with(store, root, id, zone, &[])
+}
+
+/// [`zoned`], with `extra` node settings besides.
+fn zoned_with(
+    store: &Arc<dyn BlobStore>,
+    root: &Path,
+    id: &str,
+    zone: &str,
+    extra: &[(&str, &str)],
+) -> Node {
     let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
     oss_meta::ClusterConfig::new(Arc::clone(store), "")
         .unwrap()
@@ -67,7 +78,10 @@ fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> Node 
         "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
         "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("100".to_owned()),
         "OSS_JANITOR_EVERY_MS" => Some("200".to_owned()),
-        _ => None,
+        other => extra
+            .iter()
+            .find(|(k, _)| *k == other)
+            .map(|(_, v)| (*v).to_owned()),
     };
     let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
     start(&config).expect("starts")
@@ -225,9 +239,10 @@ fn a_successor_opens_an_ebs_shard_from_its_holders_and_keeps_only_what_it_adds()
         "no successor kept the commit from holders and then its own: {:?}",
         nodes.iter().flatten().map(stats).collect::<Vec<_>>()
     );
+    // Its own keep reads nothing from the object store: a base its
+    // directory lacks would refuse it, never be read from the bucket.
     let text = successor.expect("a successor");
-    let local = part(&text, "local").unwrap_or_else(|| panic!("local part: {text}"));
-    assert_eq!(count(local, "own_from_bucket"), Some(0), "{local}");
+    assert!(part(&text, "local").is_some(), "local part: {text}");
     // The restored commit is served under the successor's publish: both
     // documents count.
     let docs = || {
@@ -247,4 +262,123 @@ fn a_successor_opens_an_ebs_shard_from_its_holders_and_keeps_only_what_it_adds()
         }),
         "a live node records the shard"
     );
+}
+
+/// Removes every segment blob of index `index` from the store at `root`,
+/// keeping its registers: a read of one from the object store fails.
+fn drop_segment_blobs(root: &Path, index: &str) -> usize {
+    let mut dropped = 0;
+    for shard in std::fs::read_dir(root.join("segments")).unwrap().flatten() {
+        let name = shard.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(&format!("{index}#")) {
+            continue;
+        }
+        for entry in std::fs::read_dir(shard.path()).unwrap().flatten() {
+            // Term directories hold the blobs; the commit register is a file.
+            if entry.file_type().unwrap().is_dir() {
+                dropped += std::fs::read_dir(entry.path()).unwrap().count();
+                std::fs::remove_dir_all(entry.path()).unwrap();
+            }
+        }
+    }
+    dropped
+}
+
+// docs/specs/ebs-accept AC-7 (EA-iii-c, hand-over)
+#[test]
+fn a_shard_handed_to_a_joiner_is_kept_from_holders_and_read_from_local_copies() {
+    let dir = TempDir::new("ebs-hand-over");
+    let root = dir.path().join("store");
+    std::fs::create_dir_all(&root).unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&root).unwrap());
+    let back = [("OSS_HAND_BACK", "true")];
+    let nodes: Vec<Node> = (1..=3)
+        .map(|i| {
+            zoned_with(
+                &store,
+                dir.path(),
+                &format!("n{i}"),
+                &format!("az{i}"),
+                &back,
+            )
+        })
+        .collect();
+    let first = &nodes[0];
+    let on = r#"{"persistent":{"serverless.storage.ebs.enabled":true}}"#;
+    let set = support::request(
+        first.addr(),
+        "PUT",
+        "/_cluster/settings",
+        Some(on.as_bytes()),
+    );
+    assert_eq!(set.status, 200, "{}", set.text());
+    let create = r#"{"settings":{"index.serverless.storage.mode":"ebs","index.serverless.bucket":"off","index.number_of_shards":6}}"#;
+    assert!(
+        until(30, || support::request(
+            first.addr(),
+            "PUT",
+            "/moved",
+            Some(create.as_bytes())
+        )
+        .status
+            == 200),
+        "created"
+    );
+    let written = std::cell::Cell::new(0usize);
+    let write = |node: &Node, n: usize| {
+        let mut ok = true;
+        for _ in 0..n {
+            let id = format!("d{}", written.get());
+            if bulk(node, "moved", &id).0 {
+                written.set(written.get() + 1);
+            } else {
+                ok = false;
+            }
+        }
+        ok
+    };
+    assert!(until(60, || write(first, 1)), "never taken");
+    assert!(until(60, || write(first, 30)), "writes");
+    assert!(
+        until(60, || {
+            let _ = support::request(first.addr(), "POST", "/moved/_refresh", None);
+            nodes
+                .iter()
+                .map(stats)
+                .any(|s| count(&s, "own_kept").is_some_and(|n| n > 0))
+        }),
+        "no writer kept its own copy"
+    );
+    // The object store no longer holds a segment of the index: a shard
+    // handed over opens only if every byte comes from node disks.
+    let before = written.get();
+    assert!(drop_segment_blobs(&root, "moved") > 0, "no blob dropped");
+    // A joiner placement names for some of the busy shards: their holders
+    // prepare it and hand them over.
+    let joiner = zoned_with(&store, dir.path(), "n4", "az1", &back);
+    let joiner = &joiner;
+    let mut seen = String::new();
+    assert!(
+        until(120, || {
+            let _ = write(first, 6);
+            let _ = support::request(first.addr(), "POST", "/moved/_refresh", None);
+            seen = stats(joiner);
+            count(&seen, "standby_kept").is_some_and(|n| n > 0)
+                && count(&seen, "taken_kept").is_some_and(|n| n > 0)
+                && count(&seen, "own_kept").is_some_and(|n| n > 0)
+        }),
+        "no shard handed over warm and kept from holders: {seen}"
+    );
+    assert_eq!(count(&seen, "standby_refused"), Some(0), "{seen}");
+    // Every document written before the blobs went is served by its
+    // writer, the joiner's shards included (a realtime get reads the
+    // writer's restored directory).
+    let missing: Vec<usize> = (0..before)
+        .filter(|i| {
+            let path = format!("/moved/_doc/d{i}?realtime=true");
+            let got = support::request(first.addr(), "GET", &path, None);
+            !(got.status == 200 && got.text().contains("\"found\":true"))
+        })
+        .collect();
+    assert!(missing.is_empty(), "not served: {missing:?}");
 }

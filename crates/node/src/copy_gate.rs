@@ -44,7 +44,7 @@ pub use rule::{IndexCopies, Shape};
 pub use self_keep::{IndexOnDisks, OwnKeep};
 pub use short::{MAX_SHORT, ShortNow, UNOPENED};
 pub use spare::{IndexSpares, MAX_SPARES};
-pub use taken::{TAKEN_DEADLINE, TakenSeed};
+pub use taken::{STANDBY_DEADLINE, TAKEN_DEADLINE, TakenSeed};
 pub use window::CAP;
 
 use holder::Answer;

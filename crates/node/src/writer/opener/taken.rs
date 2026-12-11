@@ -20,15 +20,21 @@ type Kept = (Option<Arc<dyn BlobStore>>, Option<TakenSeed>);
 
 impl HeadOpener {
     /// Refuses, before any head is taken, a take of a shard on node disks
-    /// this node cannot keep: no copy gates, keeper or local copies yet
-    /// (a node keeping no local copies never takes one).
+    /// this node cannot keep: no copy gates, keeper or local copies yet (a
+    /// node keeping no local copies never takes one), unless the role was
+    /// told to take such shards with no copy gates
+    /// ([`WriterRole::take_on_disks_ungated`]).
     pub(super) fn taken_ready(
         &self,
         role: &WriterRole,
         index: &IndexInfo,
         shard: u32,
     ) -> Result<(), OpenRefused> {
-        if role.copy_gates().is_some_and(|g| g.can_keep_taken()) {
+        let ready = match role.copy_gates() {
+            Some(gates) => gates.can_keep_taken(),
+            None => role.takes_on_disks_ungated(),
+        };
+        if ready {
             return Ok(());
         }
         Err(OpenRefused::from(format!(

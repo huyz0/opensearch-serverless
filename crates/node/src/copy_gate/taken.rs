@@ -23,6 +23,12 @@ use super::{CopyGates, ShardGate, holder};
 /// retried, copying only what is not on disk yet.
 pub const TAKEN_DEADLINE: Duration = Duration::from_secs(30);
 
+/// The longest a hand-over's standby waits for its commit to be kept: the
+/// keep runs inside the old holder's prepare call, so it stays well inside
+/// that call's wait; one that runs out keeps no standby, and the open after
+/// the hand-over keeps what is still missing.
+pub const STANDBY_DEADLINE: Duration = Duration::from_secs(10);
+
 /// Shards whose kept commit waits for their gate's first keep, at most: a
 /// seed is planted only once its shard opened and is taken by that shard's
 /// first publish, so the few held are of shards opened and not published
@@ -84,18 +90,49 @@ impl CopyGates {
     pub fn keep_taken(
         self: &Arc<Self>,
         at: &ShardRef<'_>,
+        register: (&[u8], u64),
+        predecessor: Option<&str>,
+    ) -> Result<TakenSeed, Refusal> {
+        self.keep_as(at, register, predecessor, (false, TAKEN_DEADLINE))
+    }
+
+    /// [`Self::keep_taken`] for a hand-over's standby, before the shard is
+    /// handed here: asked in the bulk class, behind writers' asks, and
+    /// waited for at most [`STANDBY_DEADLINE`]; counted apart from takes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::keep_taken`].
+    pub fn keep_standby(
+        self: &Arc<Self>,
+        at: &ShardRef<'_>,
+        register: (&[u8], u64),
+        holder: Option<&str>,
+    ) -> Result<TakenSeed, Refusal> {
+        self.keep_as(at, register, holder, (true, STANDBY_DEADLINE))
+    }
+
+    fn keep_as(
+        self: &Arc<Self>,
+        at: &ShardRef<'_>,
         (value, generation): (&[u8], u64),
         predecessor: Option<&str>,
+        (bulk, wait): (bool, Duration),
     ) -> Result<TakenSeed, Refusal> {
         let gate = self.for_shard(at.index, at.uuid, at.shard);
         let kept = CommitManifest::parse(value)
             .ok()
             .and_then(|manifest| Some((manifest.term, extents(&self.base, at, &manifest)?)))
             .ok_or(Refusal::CopyFailed)
-            .and_then(|(term, all)| gate.keep_taken((term, generation), &all, predecessor));
-        let counter = match kept {
-            Ok(_) => &self.stats.taken_kept,
-            Err(_) => &self.stats.taken_refused,
+            .and_then(|(term, all)| {
+                gate.keep_taken((term, generation), &all, predecessor, (bulk, wait))
+            });
+        let s = &self.stats;
+        let counter = match (kept.is_ok(), bulk) {
+            (true, false) => &s.taken_kept,
+            (false, false) => &s.taken_refused,
+            (true, true) => &s.standby_kept,
+            (false, true) => &s.standby_refused,
         };
         counter.fetch_add(1, Ordering::Relaxed);
         kept
@@ -142,12 +179,14 @@ impl ShardGate {
         key: Key,
         all: &Arc<[CopyFile]>,
         predecessor: Option<&str>,
+        (bulk, wait): (bool, Duration),
     ) -> Result<TakenSeed, Refusal> {
         let g = &self.gates;
         let keep = g.own.keep.get().ok_or(Refusal::Off)?;
         let mut ask = holder::request(self, key, None, all.to_vec());
         ask.sources = self.taken_sources(predecessor);
-        keep.keep_taken(&ask, Instant::now().checked_add(TAKEN_DEADLINE))?;
+        ask.bulk = bulk;
+        keep.keep_taken(&ask, Instant::now().checked_add(wait))?;
         Ok(TakenSeed(Remembered {
             key,
             // ALLOC: an empty name, once a take.

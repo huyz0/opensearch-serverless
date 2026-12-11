@@ -5,6 +5,7 @@
 //! for its whole life, and nothing hands a quorum position to the S3 one.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use oss_writer::bulk::IndexInfo;
@@ -35,6 +36,8 @@ pub(super) struct Committers {
     /// The members a shard of an index on node disks checks before it
     /// opens: each must serve `ebs`.
     fleet: OnceLock<Arc<super::LiveLeases>>,
+    /// Whether a shard on node disks is taken with no copy gates installed.
+    ungated_on_disks: AtomicBool,
 }
 
 impl Committers {
@@ -45,6 +48,7 @@ impl Committers {
             // ALLOC: one uuid an ebs index opened here.
             ebs: Mutex::new(HashSet::new()),
             fleet: OnceLock::new(),
+            ungated_on_disks: AtomicBool::new(false),
         }
     }
 
@@ -199,6 +203,22 @@ impl WriterRole {
             .flatten()?;
         // ALLOC: error path; one message.
         Some(format!("[{index}][{shard}] is on node disks and {why}"))
+    }
+
+    /// Lets this role take a shard on node disks while it has no copy gates,
+    /// for a role that keeps no copies by design (a test rig): a take with a
+    /// commit then refuses at its keep, after the head is taken. Without
+    /// it such a take is refused before any head until the gates are
+    /// installed.
+    pub fn take_on_disks_ungated(&self) {
+        self.committer
+            .ungated_on_disks
+            .store(true, Ordering::Relaxed);
+    }
+
+    /// Whether [`Self::take_on_disks_ungated`] was called.
+    pub(super) fn takes_on_disks_ungated(&self) -> bool {
+        self.committer.ungated_on_disks.load(Ordering::Relaxed)
     }
 
     /// Why a shard of an index `ebs` or not must not open here; `None`

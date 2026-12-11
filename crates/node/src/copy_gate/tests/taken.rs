@@ -16,7 +16,7 @@ use oss_transport::actions::copy_confirm::{CopyConfirmRequest, Refusal};
 use oss_writer::publish::{CopyGate, GateCommit, GateVerdict};
 
 use super::{LONG, NOW, Scripted, entries, fleet, gates, lease};
-use crate::copy_gate::{CopyGates, Mode, OwnKeep, TAKEN_DEADLINE};
+use crate::copy_gate::{CopyGates, Mode, OwnKeep, STANDBY_DEADLINE, TAKEN_DEADLINE};
 
 struct Directory;
 
@@ -236,4 +236,38 @@ fn at_most_eight_sources_are_named_none_longer_than_an_id_may_be() {
     let sources = keeper.taken.lock().unwrap()[0].0.sources.clone();
     assert_eq!(sources.len(), 8, "{sources:?}");
     assert!(!sources.iter().any(|s| s.len() > 64), "{sources:?}");
+}
+
+// docs/specs/ebs-accept EA-iii design D4
+#[test]
+fn a_standbys_keep_names_the_holder_first_asks_in_the_bulk_class_and_counts_apart() {
+    let (gates, keeper) = rig(fleet(), None);
+    let before = std::time::Instant::now();
+    assert!(
+        gates
+            .keep_standby(&AT, (&register(), 7), Some("b2"))
+            .is_ok()
+    );
+    assert!(gates.keep_taken(&AT, (&register(), 7), Some("b2")).is_ok());
+    let taken = keeper.taken.lock().unwrap();
+    let (standby, until) = &taken[0];
+    assert_eq!(standby.sources.first().map(String::as_str), Some("b2"));
+    assert!(standby.bulk, "behind writers' asks");
+    assert!(!taken[1].0.bulk, "a take is a writer's ask");
+    let until = until.expect("a deadline");
+    assert!(until >= before + STANDBY_DEADLINE && until < before + TAKEN_DEADLINE);
+    let stats = gates.stats();
+    let count = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
+    assert_eq!(
+        (count(&stats.standby_kept), count(&stats.taken_kept)),
+        (1, 1)
+    );
+    drop(taken);
+    let (gates, _) = rig(fleet(), Some(Refusal::NoPeerCopy));
+    assert!(gates.keep_standby(&AT, (&register(), 7), None).is_err());
+    let stats = gates.stats();
+    assert_eq!(
+        (count(&stats.standby_refused), count(&stats.taken_refused)),
+        (1, 0)
+    );
 }

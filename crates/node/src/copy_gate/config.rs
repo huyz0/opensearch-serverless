@@ -84,6 +84,11 @@ pub struct GateStats {
     pub taken_kept: AtomicU64,
     /// Such keeps refused; each refused its open.
     pub taken_refused: AtomicU64,
+    /// Commits kept the same way for a hand-over's standby, before the
+    /// shard was handed here.
+    pub standby_kept: AtomicU64,
+    /// Such keeps refused; each left the prepare with no standby.
+    pub standby_refused: AtomicU64,
     /// Holders of an `ebs` commit whose sources held none of its files
     /// (`NoPeerCopy`), or that no source could be named for: not cooled.
     pub no_source: AtomicU64,

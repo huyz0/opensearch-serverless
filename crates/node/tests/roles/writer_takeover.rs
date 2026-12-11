@@ -262,6 +262,8 @@ pub(crate) fn node_lazy(
         )
         .with_publishing(publishing)
         .with_opener(Arc::new(opener));
+    // No copy gates here: shards on node disks are taken all the same.
+    role.take_on_disks_ungated();
     if logging {
         assert!(role.log_commits(Duration::from_millis(10)));
     }
