@@ -21,6 +21,7 @@ struct Entry {
     indices: String,
     tenant: String,
     opaque_id: String,
+    trace_id: String,
     body: String,
     tally: Option<Arc<RequestCost>>,
 }
@@ -35,6 +36,8 @@ pub struct Start {
     pub tenant: String,
     /// The `X-Opaque-Id` header, cut, empty when none.
     pub opaque_id: String,
+    /// The request's trace id, empty when it has none.
+    pub trace_id: String,
     /// The search's request tally, to read what it has done so far.
     pub tally: Option<Arc<RequestCost>>,
 }
@@ -120,6 +123,7 @@ impl LiveTable {
                 indices: s.indices,
                 tenant: s.tenant,
                 opaque_id: s.opaque_id,
+                trace_id: s.trace_id,
                 body: String::new(),
                 tally: s.tally,
             },
@@ -162,6 +166,7 @@ impl LiveTable {
                 .filter(|(_, e)| {
                     filter.tenant.is_none_or(|t| e.tenant == t)
                         && filter.opaque_id.is_none_or(|o| e.opaque_id == o)
+                        && filter.trace_id.is_none_or(|t| e.trace_id == t)
                 })
                 .map(|(id, e)| (nanos(now.saturating_duration_since(e.started)), *id))
                 .collect() // ALLOC: sixteen bytes a match, bounded by the table.
@@ -233,6 +238,8 @@ fn entry_json(node_id: &str, id: u64, e: &Entry, running: u64) -> String {
              \"source\":\"{source}\",\"tenant\":"
         )?;
         write_json_str(&mut out, &e.tenant)?;
+        write!(out, ",\"trace_id\":")?;
+        write_json_str(&mut out, &e.trace_id)?;
         write!(
             out,
             ",\"store\":{{\"time_in_nanos\":{},\"get\":{},\"get_range\":{},\"head\":{},\

@@ -18,6 +18,7 @@ fn request(size: u32) -> InsightsRequest {
         size,
         tenant: "acme".into(),
         opaque_id: String::new(),
+        trace_id: "0af7651916cd43dd8448eb211c80319c".into(),
     }
 }
 
@@ -30,11 +31,16 @@ fn the_action_is_in_the_serverless_namespace() {
 fn a_request_round_trips_and_refuses_every_cut() {
     let r = request(25);
     let bytes = encode(|o| r.write(o));
+    // Without the trailing trace id the request is an earlier build's, which
+    // is read with no trace id; every other cut is refused.
+    let earlier = bytes.len() - 1 - r.trace_id.len();
     for cut in 0..bytes.len() {
-        assert!(
-            InsightsRequest::read(&mut Input::new(&bytes[..cut])).is_err(),
-            "cut {cut}"
-        );
+        let read = InsightsRequest::read(&mut Input::new(&bytes[..cut]));
+        if cut == earlier {
+            assert_eq!(read.unwrap().trace_id, "");
+        } else {
+            assert!(read.is_err(), "cut {cut}");
+        }
     }
     assert_eq!(InsightsRequest::read(&mut Input::new(&bytes)).unwrap(), r);
 }

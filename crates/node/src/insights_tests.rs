@@ -113,6 +113,7 @@ fn a_tenants_worst_survive_slower_searches_of_others_and_filters_narrow() {
     let neither = Filter {
         tenant: Some("small"),
         opaque_id: Some("nobody"),
+        trace_id: None,
     };
     assert!(i.top(NOW, &LIM, Metric::Latency, &neither, 10).is_empty());
 }

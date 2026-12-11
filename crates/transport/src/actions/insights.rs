@@ -29,6 +29,10 @@ pub struct InsightsRequest {
     pub tenant: String,
     /// Only records sent with this `X-Opaque-Id`; empty for any.
     pub opaque_id: String,
+    /// Only records of this trace; empty for any. Written last, and read
+    /// only when the request has more bytes, so a node of an earlier build
+    /// that sends none is understood.
+    pub trace_id: String,
 }
 
 impl InsightsRequest {
@@ -41,7 +45,8 @@ impl InsightsRequest {
         out.string(&self.metric)?;
         out.vint(i32::try_from(self.size).unwrap_or(i32::MAX))?;
         out.string(&self.tenant)?;
-        out.string(&self.opaque_id)
+        out.string(&self.opaque_id)?;
+        out.string(&self.trace_id)
     }
 
     /// Reads a request.
@@ -56,11 +61,19 @@ impl InsightsRequest {
             .ok()
             .filter(|n| (1..=MAX_SIZE).contains(n))
             .ok_or_else(|| WireError::malformed(WHAT, "a size outside 1 to 1000"))?;
+        let tenant = input.string(WHAT)?;
+        let opaque_id = input.string(WHAT)?;
+        let trace_id = if input.remaining() > 0 {
+            input.string(WHAT)?
+        } else {
+            String::new() // ALLOC: empty, no heap.
+        };
         Ok(Self {
             metric,
             size,
-            tenant: input.string(WHAT)?,
-            opaque_id: input.string(WHAT)?,
+            tenant,
+            opaque_id,
+            trace_id,
         })
     }
 }

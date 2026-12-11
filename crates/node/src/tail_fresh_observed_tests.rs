@@ -258,3 +258,26 @@ fn supplemental_checks_learn_finite_claims_without_treating_release_as_a_checkpo
         );
     }
 }
+
+// docs/specs/search-profile-peers AC-3: the ask a search makes to a writer
+// is the search's own leg, and one with no tally adds nothing.
+#[test]
+fn the_ask_to_a_writer_is_a_leg_of_the_search_that_waits_on_it() {
+    let held = Arc::new(TailHeld::new());
+    held.track("u", 0, 1);
+    let fetcher = Arc::new(Fetches(Mutex::new(VecDeque::from([
+        reply(1, false),
+        reply(1, false),
+    ]))));
+    let fresh = TailFresh::new(held, fetcher, "reader".into(), Arc::new(|| 1000), true);
+    let required = Cell::new(i64::MIN);
+    let _ = fresh.ensure_required("logs", "u", 0, "writer", 1, &|| {}, &required);
+    let cost = oss_blob::cost::RequestCost::new();
+    {
+        let _scope = oss_blob::cost::enter(Some(Arc::clone(&cost)));
+        let _ = fresh.ensure_required("logs", "u", 0, "writer", 1, &|| {}, &required);
+    }
+    let legs = cost.peer_legs();
+    assert_eq!(legs.len(), 1);
+    assert_eq!((legs[0].0.as_str(), legs[0].1), ("writer", 1));
+}

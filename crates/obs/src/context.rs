@@ -172,6 +172,18 @@ pub fn capture() -> Option<RequestContext> {
     with_current(|c| c.cloned())
 }
 
+/// Sets the tenant of the request this thread is serving, where the node
+/// learns it (the headers carry none for a search of a tenant's index); the
+/// logs, spans and calls to other nodes of the rest of the request carry it.
+/// Nothing without a request.
+pub fn set_tenant(tenant: &str) {
+    SLOT.with(|s| {
+        if let Some(c) = s.borrow_mut().current.as_mut() {
+            set_bounded(&mut c.tenant, Some(tenant));
+        }
+    });
+}
+
 /// The thread's trace id, if a request is being served.
 pub fn trace_id() -> Option<TraceId> {
     with_current(|c| c.map(|c| c.trace_id))
@@ -360,6 +372,27 @@ mod tests {
             let c = c.expect("set");
             assert_eq!(c.opaque_id, "");
         });
+    }
+
+    #[test]
+    fn a_tenant_set_mid_request_is_carried_and_none_is_set_outside_one() {
+        set_tenant("ignored");
+        assert!(capture().is_none());
+        let _scope = scope_from_headers(Some(TP), None, None);
+        assert_eq!(
+            with_current(|c| c.map(|c| c.tenant.clone())),
+            Some(String::new())
+        );
+        set_tenant("acme");
+        assert_eq!(
+            with_current(|c| c.map(|c| c.tenant.clone())).as_deref(),
+            Some("acme")
+        );
+        assert!(
+            outgoing_headers()
+                .iter()
+                .any(|(k, v)| k == TENANT_HEADER && v == "acme")
+        );
     }
 
     #[test]

@@ -27,7 +27,7 @@ Not in this slice: the peer's own breakdown carried back on its reply (the tail 
 ## Test plan
 
 - AC-1, AC-2: unit tests in `crates/blob/src/cost_peers.rs`.
-- AC-3: `a_profiled_search_that_asked_a_writer_names_it` in `crates/node/tests/insights_cluster.rs` (a reader with no grant, a writer holding the shard); it fails with the timing line removed, which was checked.
+- AC-3: `the_ask_to_a_writer_is_a_leg_of_the_search_that_waits_on_it` in `crates/node/src/tail_fresh_observed_tests.rs` (a fake writer, no grant, a tally entered), and the shape check `a_profiled_search_that_asked_a_writer_names_it` in `crates/node/tests/insights_cluster.rs`, which names the writer only when the reader had no grant.
 - AC-4: the existing absent-profile test.
 
 ## S3 request budget

@@ -48,6 +48,7 @@ fn request() -> InsightsRequest {
         size: 5,
         tenant: String::new(),
         opaque_id: String::new(),
+        trace_id: String::new(),
     }
 }
 
