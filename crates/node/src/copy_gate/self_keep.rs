@@ -33,6 +33,22 @@ pub trait OwnKeep: Send + Sync {
     /// Lets go of every set the shard `ask` names keeps below its
     /// generation, as a holder does on a release; whether it did.
     fn release_own(&self, ask: &CopyConfirmRequest) -> bool;
+
+    /// Copies, pins and records the commit a successor writer opens an
+    /// `ebs` shard from, read from the nodes `ask` names and never the
+    /// object store, waiting no longer than `until`. A keeper that cannot
+    /// reach them refuses [`Refusal::NoPeerCopy`].
+    ///
+    /// # Errors
+    ///
+    /// Why it was not kept.
+    fn keep_taken(
+        &self,
+        _ask: &CopyConfirmRequest,
+        _until: Option<std::time::Instant>,
+    ) -> Result<(), Refusal> {
+        Err(Refusal::NoPeerCopy)
+    }
 }
 
 #[cfg(feature = "reader")]
@@ -43,6 +59,14 @@ impl OwnKeep for Holder {
 
     fn release_own(&self, ask: &CopyConfirmRequest) -> bool {
         Holder::release_own(self, ask)
+    }
+
+    fn keep_taken(
+        &self,
+        ask: &CopyConfirmRequest,
+        until: Option<std::time::Instant>,
+    ) -> Result<(), Refusal> {
+        Holder::keep_taken(self, ask, until)
     }
 }
 

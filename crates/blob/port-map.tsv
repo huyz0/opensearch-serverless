@@ -69,3 +69,5 @@ src/fs/streamed.rs	new		FsStore::create_streamed: a conditional create whose bod
 src/fs/space.rs	new		FsStore::space: the filesystem's free and total bytes (statvfs), for a holder's disk class; no store request
 src/copy/extent.rs	new		Extents: the unit of a local copy, one contiguous run of a shard's bytes in one blob, with the planner, the local key and the held index
 src/fs/disk.rs	new		counts the disk work of the filesystem store's objects for the EBS cost meter; no Java counterpart
+src/copy/local_only.rs	new		LocalOnly: ranged reads of held local extents only, no remote (EBS successor restore)
+src/copy/local_only_tests.rs	new		tests of LocalOnly

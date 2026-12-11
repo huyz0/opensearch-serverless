@@ -182,3 +182,90 @@ fn a_copy_whose_asker_stopped_waiting_is_expired_with_no_read() {
     );
     assert_eq!(writer.calls.load(Ordering::Relaxed), 0);
 }
+
+fn file(key: &str, offset: u64, len: u64) -> CopyFile {
+    CopyFile {
+        key: key.to_owned(),
+        offset,
+        len,
+    }
+}
+
+fn at(name: &str, f: &CopyFile) -> oss_writer::takeover::FileAt {
+    oss_writer::takeover::FileAt {
+        name: name.to_owned(),
+        key: f.key.clone(),
+        offset: f.offset,
+        length: f.len,
+    }
+}
+
+// docs/specs/ebs-accept EA-iii-a: a successor keeps a commit from holders
+// in two sets (so one blob's files sit in two extents that touch, and a
+// pack's two files have a gap between them), then restores it from its own
+// disk with no request to the object store.
+#[test]
+fn a_commit_kept_from_holders_restores_from_local_extents_alone() {
+    use lucene_store::{ByteBuffersDirectory, Directory};
+    use oss_writer::takeover::{Reads, restore_files_as};
+
+    let bucket = s3();
+    let dir = TempDir::new("peer-copy-restore");
+    let copies = start(&dir, &bucket, 1 << 20, 100);
+    let writer = holding_both();
+    assert!(copies.set_hold_dial(dial(vec![("w", Arc::clone(&writer))])));
+    let first = [file("seg/a", 0, 4_000), file("pack/p", 1_000, 1_000)];
+    let second = [file("seg/a", 4_000, 6_000), file("pack/p", 5_000, 1_000)];
+    let before = bucket.meter().total();
+    copies
+        .copy_peers(
+            ("i/0", None),
+            (KEY, Files::Whole),
+            &first,
+            (&names(&["w"]), false, None),
+        )
+        .unwrap();
+    let next = CommitKey {
+        term: 2,
+        generation: 6,
+    };
+    copies
+        .copy_peers(
+            ("i/0", None),
+            (next, Files::Over(KEY)),
+            &second,
+            (&names(&["w"]), false, None),
+        )
+        .unwrap();
+    assert_eq!(
+        copies.extents().runs_of("seg/a"),
+        [(0, 4_000), (4_000, 6_000)]
+    );
+    let restored: Vec<_> = [("a1", &first[0]), ("p1", &first[1]), ("a2", &second[0])]
+        .into_iter()
+        .chain([("p2", &second[1])])
+        .map(|(name, f)| at(name, f))
+        .collect();
+    let local = copies.local_only();
+    let into = ByteBuffersDirectory::new();
+    restore_files_as(&local, &restored, &into, &mut [0u8; 4_096], Reads::Runs).unwrap();
+    let (seg, pack) = (body(10_000, 1), body(30_000, 2));
+    assert_eq!(into.open("a1").unwrap().to_vec(), seg[..4_000]);
+    assert_eq!(into.open("a2").unwrap().to_vec(), seg[4_000..]);
+    assert_eq!(into.open("p1").unwrap().to_vec(), pack[1_000..2_000]);
+    assert_eq!(into.open("p2").unwrap().to_vec(), pack[5_000..6_000]);
+    assert_eq!(bucket.meter().total(), before, "no object-store request");
+    // One read over the pack's span would ask for bytes no extent holds.
+    let spans = ByteBuffersDirectory::new();
+    let refused = restore_files_as(&local, &restored, &spans, &mut [0u8; 4_096], Reads::Spans);
+    assert!(
+        matches!(
+            refused,
+            Err(oss_writer::takeover::RestoreError::Blob(BlobError::Stream(
+                _
+            )))
+        ),
+        "the gap is never read: {refused:?}"
+    );
+    assert_eq!(bucket.meter().total(), before);
+}

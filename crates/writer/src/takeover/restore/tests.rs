@@ -123,5 +123,66 @@ fn every_restore_error_says_what_failed() {
         "the blob of [_0.cfs] ends before the file does"
     );
     assert_eq!(text(RestoreError::TooLarge), "a manifest too large to read");
+    assert_eq!(
+        // ALLOC: test data, a few bytes.
+        text(RestoreError::Unsized("_0.si".to_owned())),
+        "[_0.si] has no length to read by runs"
+    );
     assert!(text(RestoreError::Blob(BlobError::InvalidRange)).starts_with("reading the commit: "));
+}
+
+#[test]
+fn reading_by_runs_never_asks_for_the_bytes_between_files() {
+    let st = store_with("blob", &pattern(20));
+    let dir = ByteBuffersDirectory::new();
+    let members = [
+        member("a", 2, Some(4)),
+        member("b", 6, Some(2)),
+        member("c", 12, Some(4)),
+    ];
+    spread_as(&st, "blob", &members, &dir, &mut [0u8; 3], Reads::Runs).expect("spread");
+    assert_eq!(file(&dir, "a"), [2, 3, 4, 5]);
+    assert_eq!(file(&dir, "b"), [6, 7]);
+    assert_eq!(file(&dir, "c"), [12, 13, 14, 15]);
+    // a and b touch: one read; c after a gap: another.
+    assert_eq!(st.meter().count(oss_blob::S3Op::GetRange), 2);
+    let spans = ByteBuffersDirectory::new();
+    let before = st.meter().count(oss_blob::S3Op::GetRange);
+    spread_as(&st, "blob", &members, &spans, &mut [0u8; 3], Reads::Spans).expect("spread");
+    assert_eq!(
+        Some(st.meter().count(oss_blob::S3Op::GetRange)),
+        before.checked_add(1)
+    );
+}
+
+#[test]
+fn a_run_ends_only_where_a_file_starts_past_every_earlier_end() {
+    let touching = [member("a", 0, Some(4)), member("b", 4, Some(4))];
+    assert_eq!(run_len(&touching), 2);
+    let nested = [
+        member("a", 0, Some(10)),
+        member("b", 2, Some(2)),
+        member("c", 9, Some(4)),
+    ];
+    assert_eq!(run_len(&nested), 3);
+    let gap = [member("a", 0, Some(4)), member("b", 5, Some(4))];
+    assert_eq!(run_len(&gap), 1);
+    let open = [member("a", 0, None), member("b", 100, Some(4))];
+    assert_eq!(run_len(&open), 2);
+    assert_eq!(run_len(&[]), 0);
+}
+
+#[test]
+fn reading_by_runs_refuses_a_file_of_unknown_length_before_any_read() {
+    let st = store_with("blob", &pattern(10));
+    let dir = ByteBuffersDirectory::new();
+    let before = st.meter().total();
+    let members = [member("a", 0, Some(2)), member("b", 2, None)];
+    let err =
+        spread_as(&st, "blob", &members, &dir, &mut [0u8; 4], Reads::Runs).expect_err("unsized");
+    assert!(
+        matches!(&err, RestoreError::Unsized(n) if n == "b"),
+        "{err}"
+    );
+    assert_eq!(st.meter().total(), before, "nothing read");
 }

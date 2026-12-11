@@ -118,6 +118,14 @@ impl LocalCopies {
         &self.holders.peer_hold
     }
 
+    /// A store over the extents this node holds and nothing else: a
+    /// successor writer restores an `ebs` commit it kept from holders
+    /// through it, with no request to the object store.
+    #[must_use]
+    pub fn local_only(&self) -> oss_blob::copy::LocalOnly {
+        oss_blob::copy::LocalOnly::new(Arc::clone(&self.local), Arc::clone(&self.extents))
+    }
+
     /// Ranged reads the writer's own copies made of the object store, for
     /// files its directory did not hold.
     #[must_use]

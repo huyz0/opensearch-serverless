@@ -16,6 +16,7 @@ mod classes;
 mod extent;
 mod footer;
 mod local_first;
+mod local_only;
 mod pace;
 mod relay;
 
@@ -25,6 +26,7 @@ pub use footer::RunCheck;
 #[cfg(any(test, feature = "emulator"))]
 pub use footer::lucene_file;
 pub use local_first::LocalFirst;
+pub use local_only::LocalOnly;
 pub use pace::{NoPace, Pace, PaceClock, RatePace, SystemClock};
 pub use relay::{RangeSource, RelayCopier, SourcedCopier};
 

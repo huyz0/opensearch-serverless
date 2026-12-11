@@ -37,6 +37,8 @@ struct OwnCopier {
     fail: Mutex<Option<CopyFailure>>,
     /// The deadline each copy from named sources was given.
     peer_untils: Mutex<Vec<Option<std::time::Instant>>>,
+    /// Copies from named sources succeed.
+    peers_hold: std::sync::atomic::AtomicBool,
 }
 
 impl CopyFiles for OwnCopier {
@@ -77,6 +79,13 @@ impl CopyFiles for OwnCopier {
         (_, _, until): (&[String], bool, Option<std::time::Instant>),
     ) -> Result<(), CopyFailure> {
         self.peer_untils.lock().unwrap().push(until);
+        if self.peers_hold.load(Ordering::Relaxed) {
+            assert!(
+                recorded(&self.state).is_empty(),
+                "nothing recorded before the copy is done"
+            );
+            return Ok(());
+        }
         Err(self.fail.lock().unwrap().unwrap_or(CopyFailure::NoSource))
     }
 
@@ -99,6 +108,7 @@ fn holder() -> (Holder, Arc<OwnCopier>, Arc<FakeState>, Arc<Gated>) {
         kept: Mutex::default(),
         fail: Mutex::default(),
         peer_untils: Mutex::default(),
+        peers_hold: std::sync::atomic::AtomicBool::new(false),
     });
     let node = Arc::new(FakeState::default());
     let holder = Holder::new(
@@ -191,4 +201,37 @@ fn a_copy_from_sources_is_given_the_askers_time_left_less_its_wait() {
     );
     assert_eq!(untils[1], None, "no deadline asked, none given");
     assert!(recorded(&state).is_empty());
+}
+
+// docs/specs/ebs-accept EA-iii-a: a successor's keep of the commit it opens
+// from copies from the named nodes only, is recorded after the copy,
+// draining or not, and is refused with nothing copied when no node is named.
+#[test]
+fn a_successors_keep_copies_from_named_nodes_and_is_recorded_after() {
+    use std::time::{Duration, Instant};
+    let (holder, copier, node, state) = holder();
+    assert_eq!(
+        holder.keep_taken(&ask(3), None),
+        Err(Refusal::NoPeerCopy),
+        "no source named"
+    );
+    assert!(
+        copier.peer_untils.lock().unwrap().is_empty(),
+        "nothing copied"
+    );
+    let mut taken = ask(3);
+    taken.sources = vec!["w".to_owned(), "h".to_owned()];
+    assert_eq!(holder.keep_taken(&taken, None), Err(Refusal::NoPeerCopy));
+    assert!(recorded(&state).is_empty(), "nothing recorded");
+    copier.peers_hold.store(true, Ordering::Relaxed);
+    node.draining.store(true, Ordering::Relaxed);
+    let until = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
+    assert_eq!(holder.keep_taken(&taken, Some(until)), Ok(()));
+    assert_eq!(recorded(&state), ["uuid/3"]);
+    assert_eq!(
+        copier.peer_untils.lock().unwrap().last(),
+        Some(&Some(until))
+    );
+    node.invalid.store(true, Ordering::Relaxed);
+    assert_eq!(holder.keep_taken(&taken, None), Err(Refusal::NotValid));
 }

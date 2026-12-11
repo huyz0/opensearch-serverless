@@ -283,21 +283,43 @@ impl Holder {
         ask: &CopyConfirmRequest,
         source: &dyn RangeSource,
     ) -> Result<(), Refusal> {
-        self.keep(ask, Some(source), None)
+        self.keep(ask, Some(source), None, true)
+    }
+
+    /// Keeps the commit a successor writer opens an `ebs` shard from,
+    /// copied from the nodes `ask` names (never the object store), waiting
+    /// no longer than `until`: pinned, fsynced, then the shard recorded, as
+    /// a holder's answer, draining or not. An ask naming no source is
+    /// refused [`Refusal::NoPeerCopy`] with nothing copied.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not kept, as a holder would refuse.
+    pub fn keep_taken(
+        &self,
+        ask: &CopyConfirmRequest,
+        until: Option<Instant>,
+    ) -> Result<(), Refusal> {
+        if ask.sources.is_empty() {
+            return Err(Refusal::NoPeerCopy);
+        }
+        self.keep(ask, None, until, true)
     }
 
     fn try_confirm(&self, ask: &CopyConfirmRequest, until: Option<Instant>) -> Result<(), Refusal> {
-        self.keep(ask, None, until)
+        self.keep(ask, None, until, false)
     }
 
     /// Copies `ask`'s files, from `own` when the writer keeps its own copy,
     /// then records the shard; a copy from named sources waits no longer
-    /// than `until`.
+    /// than `until`. A keep for this node's own writer (`writer`) is made
+    /// while draining too.
     fn keep(
         &self,
         ask: &CopyConfirmRequest,
         own: Option<&dyn RangeSource>,
         until: Option<Instant>,
+        writer: bool,
     ) -> Result<(), Refusal> {
         // ALLOC: one shard name, the uuid (at most 64 bytes) and a number.
         let shard = format!("{}/{}", ask.index_uuid, ask.shard);
@@ -306,7 +328,7 @@ impl Holder {
         if check_holding_name(&shard).is_err() || !plain_uuid(&ask.index_uuid) {
             return Err(Refusal::CopyFailed);
         }
-        self.standing(own.is_some())?;
+        self.standing(writer)?;
         // Until the answer, the record write included.
         self.copier.begin(&shard);
         let _answering = Answering(&*self.copier, &shard);
@@ -352,7 +374,7 @@ impl Holder {
             Err(HoldingsError::Refused(_)) => return Err(Refusal::CopyFailed),
             Err(HoldingsError::Store(_)) => return Err(Refusal::Busy),
         }
-        self.standing(own.is_some())
+        self.standing(writer)
     }
 }
 

@@ -36,6 +36,8 @@ pub enum RestoreError {
     Short(String),
     /// A manifest too large to read.
     TooLarge,
+    /// A file of unknown length (the named one), read by runs.
+    Unsized(String),
 }
 
 impl fmt::Display for RestoreError {
@@ -46,6 +48,7 @@ impl fmt::Display for RestoreError {
             Self::Directory(e) => write!(f, "writing a restored file: {e}"),
             Self::Short(name) => write!(f, "the blob of [{name}] ends before the file does"),
             Self::TooLarge => f.write_str("a manifest too large to read"),
+            Self::Unsized(name) => write!(f, "[{name}] has no length to read by runs"),
         }
     }
 }
@@ -109,6 +112,46 @@ pub fn restore_value(
     dir: &dyn Directory,
     buf: &mut [u8],
 ) -> Result<Restored, RestoreError> {
+    restore_value_as(
+        store,
+        base,
+        shard,
+        (value, generation),
+        dir,
+        buf,
+        Reads::Spans,
+    )
+}
+
+/// How a restore reads the files of one blob.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reads {
+    /// One ranged GET over the span the files cover, gaps included: the
+    /// fewest requests from an object store.
+    Spans,
+    /// One read for each run of files that touch, never a byte between
+    /// them: for a store that holds only the files' extents (a node's
+    /// local copies), which has no gap bytes to serve. Every file's length
+    /// must be known: a file of unknown length is refused before any read,
+    /// since such a store cannot serve a whole blob.
+    Runs,
+}
+
+/// [`restore_value`] reading each blob as `reads` says, from the commit
+/// `value` read at version `generation`.
+///
+/// # Errors
+///
+/// As [`restore`].
+pub fn restore_value_as(
+    store: &dyn BlobStore,
+    base: &str,
+    shard: &ShardRef<'_>,
+    (value, generation): (&[u8], u64),
+    dir: &dyn Directory,
+    buf: &mut [u8],
+    reads: Reads,
+) -> Result<Restored, RestoreError> {
     let manifest = CommitManifest::parse(value)?;
     // ALLOC: one entry a blob of the commit, one member a file.
     let mut blobs: BTreeMap<String, Vec<Member>> = BTreeMap::new();
@@ -121,7 +164,7 @@ pub fn restore_value(
     }
     for (blob, mut members) in blobs {
         members.sort_by_key(|m| m.offset);
-        spread(store, &blob, &members, dir, buf)?;
+        spread_as(store, &blob, &members, dir, buf, reads)?;
     }
     Ok(Restored {
         term: manifest.term,
@@ -155,6 +198,21 @@ pub fn restore_files(
     dir: &dyn Directory,
     buf: &mut [u8],
 ) -> Result<(), RestoreError> {
+    restore_files_as(store, files, dir, buf, Reads::Spans)
+}
+
+/// [`restore_files`] reading each blob as `reads` says.
+///
+/// # Errors
+///
+/// As [`restore`].
+pub fn restore_files_as(
+    store: &dyn BlobStore,
+    files: &[FileAt],
+    dir: &dyn Directory,
+    buf: &mut [u8],
+    reads: Reads,
+) -> Result<(), RestoreError> {
     // ALLOC: one entry a blob named, one member a file.
     let mut blobs: BTreeMap<&str, Vec<Member>> = BTreeMap::new();
     for file in files {
@@ -166,7 +224,7 @@ pub fn restore_files(
     }
     for (blob, mut members) in blobs {
         members.sort_by_key(|m| m.offset);
-        spread(store, blob, &members, dir, buf)?;
+        spread_as(store, blob, &members, dir, buf, reads)?;
     }
     Ok(())
 }
@@ -191,6 +249,51 @@ pub(super) fn read_manifest(
         }
     }
     Err(RestoreError::TooLarge)
+}
+
+/// Streams the files `members` (sorted by offset) of `blob` into one new
+/// file each: in one read of their span, or one read a run of files that
+/// touch.
+fn spread_as(
+    store: &dyn BlobStore,
+    blob: &str,
+    members: &[Member],
+    dir: &dyn Directory,
+    buf: &mut [u8],
+    reads: Reads,
+) -> Result<(), RestoreError> {
+    if reads == Reads::Spans {
+        return spread(store, blob, members, dir, buf);
+    }
+    if let Some(open) = members.iter().find(|m| m.length.is_none()) {
+        // ALLOC: error path; one name.
+        return Err(RestoreError::Unsized(open.name.clone()));
+    }
+    let mut rest = members;
+    while !rest.is_empty() {
+        let n = run_len(rest);
+        let (run, tail) = rest.split_at(n);
+        spread(store, blob, run, dir, buf)?;
+        rest = tail;
+    }
+    Ok(())
+}
+
+/// How many of `members`, from the first, make one run: each starts at or
+/// before where the run so far ends. A file of unknown length runs to the
+/// blob's end, so whatever follows it joins its run.
+fn run_len(members: &[Member]) -> usize {
+    let mut end = members.first().map_or(0, |m| m.offset);
+    for (i, m) in members.iter().enumerate() {
+        if i > 0 && m.offset > end {
+            return i;
+        }
+        end = match m.length {
+            Some(len) => end.max(m.offset.saturating_add(len)),
+            None => u64::MAX,
+        };
+    }
+    members.len()
 }
 
 /// Streams the span of `blob` that `members` cover into one new file each.
