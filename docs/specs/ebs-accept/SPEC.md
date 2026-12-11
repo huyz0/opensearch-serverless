@@ -215,6 +215,21 @@ Decision (both reviews agreed on V1 to V4 and V6; on V5 both rejected (a) and bo
 - Addendum (2026-12-11, two reviews agreed, after EA-v-b's booted test): with V1's `Absent`, a repair gate that never asks its own node cannot confirm a two-copy shard in a three-node fleet that lost one, though two copies exist. Both reviews chose: a repair's gates (never a drain's) ask their own node as a holder through the normal holder path, so its copy counts only as any holder's does; rejected: counting the repairing node as `WriterCopy::Node` on an in-process pin check (a pin is applied before the copy, so it proves nothing, and it reopens what V1 rejected), and refusing fleets with fewer than `copies.min` plus two nodes (the usual three-zone fleet). Built as EA-v-e.
 - Sub-slices: EA-v-a the mode, writer copy and sources for repair and drain gates; EA-v-b the walk for `ebs` lines (no clear, no give-up, unnamed rule, memo, pending bound, health); EA-v-c scrub repair from holders; EA-v-d the drain of a writer's own sets.
 
+
+## EA-v-d design (2026-12-11, two reviews split, tie-break 2-1)
+
+Facts (code): own keeps (`Holder::keep_own`) never enter the holder's `Activity`, so a drain's barrier and settle check miss them: an own keep of N+1 counted and swapped between the drain's re-read and `release_held` leaves N+1 counted on a released copy (H1). After a release the writer's next own keep gets `NeedWhole` and re-copies the whole shard, so the drain walks it again while the node writes (H2). A draining node keeps `ingest`, so placement (filters on `ingest` only) keeps it the writer; hand-back exists (`writer/hand_back`) but is off by default, moves only recently written shards and ignores drains. Holders copy an `ebs` commit's new files only from peers' local copies (`LocalCopies::serving` serves `local` and `extents`, not the writer's directory), and a successor keeps from the old writer first.
+
+Options: (a) the drain waits on its own writer shards until they move; (b) while draining the writer neither keeps nor counts its own copy; (c) a per-shard lock between drain release and own keep.
+
+Decision: (a) as the tie-break refined it (review 1 chose (b); review 2 and the tie-break showed (b) leaves holders with no source, every commit Short, and chose (a)):
+- While draining, the writer's gate still keeps its own copy, as an uncounted source: the commit counts `WriterCopy::Absent` (holders alone meet `copies.min`; on a small fleet the draining writer's commits back off, shown).
+- An own keep enters the holder's `Activity` (in flight, then `confirmed`), so the barrier covers one counted just before the flag.
+- The drain waits as `writer` on a shard whose register or head names this node and releases none of its sets while so; once the head moved (the old gate's swaps then fail the register CAS), `keep_up` with `Absent` and release as any other.
+- Placement and hand-back skip leases with `drain` set; the drain asks hand-back to move each of its `ebs` writer shards, idle ones too, whatever hand-back's switch and activity window say, and even once this node has left the writer list.
+- Not solved: the draining flag is in memory; a restarted node is a normal writer until drained again.
+- Sub-slices: EA-v-d1 uncounted own copy, own keeps in `Activity`, drain `writer` wait; EA-v-d2 placement skips draining leases and the drain-triggered hand-over.
+
 ## Acceptance criteria
 
 - AC-1: With the switch off, `ebs` stays 501 at create, restore and through a template (existing tests unchanged). With it on, a create with `ebs` succeeds, reads back, and its descriptor carries `format: 2`; turning it off refuses new `ebs` creates and keeps serving existing ones; turning it on with a live lease lacking `ebs` in `caps` is refused.
