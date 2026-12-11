@@ -361,6 +361,23 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
             }
         }
         Reply::TooOld => out.push(12),
+        Reply::WrongRange { start, end, epoch } => {
+            out.push(13);
+            put_str(out, start.as_bytes());
+            match end {
+                Some(e) => {
+                    out.push(1);
+                    put_str(out, e.as_bytes());
+                }
+                None => out.push(0),
+            }
+            out.extend_from_slice(&epoch.to_le_bytes());
+        }
+        Reply::Moving { at, child } => {
+            out.push(14);
+            put_str(out, at.as_bytes());
+            out.extend_from_slice(&child.to_le_bytes());
+        }
     }
 }
 
@@ -433,6 +450,23 @@ pub fn decode_reply(bytes: &[u8]) -> Option<Reply> {
             Reply::Changes { events, token }
         }
         12 => Reply::TooOld,
+        13 => {
+            let start = String::from_utf8(c.bytes()?.to_vec()).ok()?;
+            let end = match c.u8()? {
+                0 => None,
+                1 => Some(String::from_utf8(c.bytes()?.to_vec()).ok()?),
+                _ => return None,
+            };
+            Reply::WrongRange {
+                start,
+                end,
+                epoch: c.u64()?,
+            }
+        }
+        14 => Reply::Moving {
+            at: String::from_utf8(c.bytes()?.to_vec()).ok()?,
+            child: c.u64()?,
+        },
         _ => return None,
     };
     finish(&c, reply)

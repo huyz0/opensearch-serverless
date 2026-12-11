@@ -3,6 +3,7 @@
 
 use crate::command::Op;
 use crate::members::MemberOp;
+use crate::range::RangeOp;
 
 pub(crate) fn put_str(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_le_bytes());
@@ -47,6 +48,38 @@ pub(crate) fn put_op(out: &mut Vec<u8>, op: &Op) {
         Op::Member(MemberOp::Remove { id }) => {
             out.push(6);
             out.extend_from_slice(&id.to_le_bytes());
+        }
+        Op::Range(RangeOp::Init { start, end }) => {
+            out.push(8);
+            put_str(out, start.as_bytes());
+            match end {
+                Some(e) => {
+                    out.push(1);
+                    put_str(out, e.as_bytes());
+                }
+                None => out.push(0),
+            }
+        }
+        Op::Range(RangeOp::Split {
+            at,
+            child,
+            replicas,
+        }) => {
+            out.push(9);
+            put_str(out, at.as_bytes());
+            out.extend_from_slice(&child.to_le_bytes());
+            out.push(u8::try_from(replicas.len()).unwrap_or(u8::MAX));
+            for r in replicas {
+                out.extend_from_slice(&r.to_le_bytes());
+            }
+        }
+        Op::Range(RangeOp::Shrink { child }) => {
+            out.push(10);
+            out.extend_from_slice(&child.to_le_bytes());
+        }
+        Op::Range(RangeOp::CancelSplit { child }) => {
+            out.push(11);
+            out.extend_from_slice(&child.to_le_bytes());
         }
         Op::Member(MemberOp::Bootstrap { voters }) => {
             out.push(7);
@@ -118,6 +151,33 @@ pub(crate) fn get_op(c: &mut Cursor<'_>) -> Option<Op> {
             }
             Op::Member(MemberOp::Bootstrap { voters })
         }
+        8 => Op::Range(RangeOp::Init {
+            start: String::from_utf8(c.bytes()?.to_vec()).ok()?,
+            end: match c.u8()? {
+                0 => None,
+                1 => Some(String::from_utf8(c.bytes()?.to_vec()).ok()?),
+                _ => return None,
+            },
+        }),
+        9 => {
+            let at = String::from_utf8(c.bytes()?.to_vec()).ok()?;
+            let child = c.u64()?;
+            let n = usize::from(c.u8()?);
+            if n > crate::range::MAX_REPLICAS {
+                return None;
+            }
+            let mut replicas = Vec::with_capacity(n);
+            for _ in 0..n {
+                replicas.push(c.u64()?);
+            }
+            Op::Range(RangeOp::Split {
+                at,
+                child,
+                replicas,
+            })
+        }
+        10 => Op::Range(RangeOp::Shrink { child: c.u64()? }),
+        11 => Op::Range(RangeOp::CancelSplit { child: c.u64()? }),
         _ => return None,
     })
 }

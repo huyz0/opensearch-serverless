@@ -260,6 +260,8 @@ impl Sim {
             | Reply::Done
             | Reply::Page { .. }
             | Reply::Changes { .. }
+            | Reply::WrongRange { .. }
+            | Reply::Moving { .. }
             | Reply::TooOld => {
                 if let Some(p) = self.pending.remove(&req) {
                     self.drop_op(&p);

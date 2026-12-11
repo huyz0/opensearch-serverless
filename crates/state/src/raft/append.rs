@@ -225,7 +225,7 @@ impl Raft {
             self.digest = (self.digest ^ entry.op.fingerprint() ^ entry.term.rotate_left(17))
                 .wrapping_mul(0x0100_0000_01b3)
                 ^ entry.index;
-            let reply = self.kv.apply(&entry.op);
+            let reply = self.kv.apply_at(&entry.op, entry.index);
             let removal = matches!(entry.op, Op::Member(_)).then(|| entry.op.clone());
             self.feed.note(
                 entry.index,

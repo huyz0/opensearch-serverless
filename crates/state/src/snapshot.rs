@@ -12,7 +12,7 @@ use crate::disk::{Disk, DiskFile};
 use crate::kv::Kv;
 use crate::members::Members;
 
-const MAGIC: &[u8; 4] = b"OSS2";
+const MAGIC: &[u8; 4] = b"OSS3";
 const KIND_HEADER: u8 = 10;
 const KIND_BATCH: u8 = 11;
 const KIND_TRAILER: u8 = 12;
@@ -82,6 +82,9 @@ pub fn write(disk: &dyn Disk, meta: Meta, kv: &Kv, sync: bool) -> io::Result<()>
             .to_le_bytes(),
     );
     head.extend_from_slice(&members);
+    let range = kv.range_for_snapshot().encode();
+    head.extend_from_slice(&u32::try_from(range.len()).unwrap_or(u32::MAX).to_le_bytes());
+    head.extend_from_slice(&range);
     frame(KIND_HEADER, &head, &mut buf);
     let (mut count, mut batch, mut batch_len) = (0u64, Vec::new(), 0usize);
     for (key, generation, value) in kv.iter() {
@@ -182,7 +185,10 @@ fn parse(file: &dyn DiskFile, max_bytes: usize, check_trailer: bool) -> Option<L
         digest,
         members: Members::decode(c.take(members_len)?)?,
     };
+    let range_len = c.u32()?;
+    let range = crate::range::RangeState::decode(c.take(range_len)?)?;
     let mut kv = Kv::new(max_bytes);
+    kv.set_range(range);
     let mut count = 0u64;
     loop {
         let (kind, body) = match read_frame(file, &mut at, total) {

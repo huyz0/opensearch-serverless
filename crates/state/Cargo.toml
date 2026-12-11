@@ -63,3 +63,11 @@ workspace = true
 [[test]]
 name = "members"
 required-features = ["sim"]
+
+[[test]]
+name = "range"
+required-features = ["sim"]
+
+[[test]]
+name = "range_edges"
+required-features = ["sim"]

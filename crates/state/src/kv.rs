@@ -8,6 +8,7 @@ use oss_blob::register::{ABSENT_GENERATION, MAX_REGISTER_VALUE, SwapOutcome, bum
 use oss_blob::store::check_key;
 
 use crate::command::{Op, Query, Reply};
+use crate::range::{RangeBug, RangeOp, RangeState};
 
 /// Bytes charged for each register beyond its key and value, as
 /// `oss_blob::state::ENTRY_OVERHEAD`.
@@ -21,12 +22,61 @@ fn charge(key: &str, value_len: usize) -> usize {
         .saturating_add(ENTRY_OVERHEAD)
 }
 
+fn summary(registers: &BTreeMap<String, (u64, Vec<u8>)>, at: &str) -> (u64, u64) {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    let mut n = 0u64;
+    for (k, (g, v)) in registers.range::<str, _>((Bound::Included(at), Bound::Unbounded)) {
+        for b in k
+            .bytes()
+            .chain(g.to_le_bytes())
+            .chain(v.iter().copied())
+            .chain([0xff])
+        {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        n = n.saturating_add(1);
+    }
+    (h, n)
+}
+
+// The bounds every range entry is held to before it is proposed, so a
+// malformed one never reaches a log.
+fn check_range(op: &RangeOp) -> Result<(), &'static str> {
+    let bad_key = |k: &str| !k.is_empty() && check_key(k).is_err();
+    match op {
+        RangeOp::Init { start, end } => {
+            if bad_key(start) || end.as_deref().is_some_and(|e| e.is_empty() || bad_key(e)) {
+                return Err("invalid range key");
+            }
+        }
+        RangeOp::Split { at, replicas, .. } => {
+            if at.is_empty() || bad_key(at) {
+                return Err("invalid range key");
+            }
+            let distinct = replicas
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            if replicas.is_empty()
+                || replicas.len() > crate::range::MAX_REPLICAS
+                || distinct != replicas.len()
+            {
+                return Err("bad replicas for a split");
+            }
+        }
+        RangeOp::Shrink { .. } | RangeOp::CancelSplit { .. } => {}
+    }
+    Ok(())
+}
+
 /// The registers a group holds.
 #[derive(Debug, Default, Clone)]
 pub struct Kv {
     registers: BTreeMap<String, (u64, Vec<u8>)>,
     bytes: usize,
     max_bytes: usize,
+    range: Box<RangeState>,
+    bug: RangeBug,
 }
 
 impl Kv {
@@ -37,12 +87,73 @@ impl Kv {
             registers: BTreeMap::new(),
             bytes: 0,
             max_bytes,
+            range: Box::default(),
+            bug: RangeBug::None,
         }
     }
 
     /// Bytes charged now.
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// The key range this group serves and the split it is in.
+    pub fn range(&self) -> &RangeState {
+        &self.range
+    }
+
+    /// Plants a fault in the range handling.
+    pub fn plant(&mut self, bug: RangeBug) {
+        self.bug = bug;
+    }
+
+    /// The range as a snapshot records it.
+    pub fn range_for_snapshot(&self) -> RangeState {
+        let mut r = (*self.range).clone();
+        if self.bug == RangeBug::PendingNotSnapshotted {
+            r.pending = None;
+        }
+        r
+    }
+
+    /// Sets the range, as a snapshot holds it.
+    pub fn set_range(&mut self, range: RangeState) {
+        *self.range = range;
+    }
+
+    /// A hash and a count of the registers from `at` on: what a split's
+    /// cut must hold on every replica.
+    pub fn cut_summary(&self, at: &str) -> (u64, u64) {
+        summary(&self.registers, at)
+    }
+
+    /// The child group's registers while a split is pending: the frozen
+    /// keys with their generations, and the range the child starts with
+    /// (`epoch` 1, its snapshot's index). `None` when no split is pending
+    /// or this replica's frozen keys do not match what the entry fixed.
+    pub fn cut_child(&self) -> Option<Self> {
+        let p = self.range.pending.as_ref()?;
+        if self.cut_summary(&p.at) != (p.digest, p.len) {
+            return None;
+        }
+        let mut child = Self::new(self.max_bytes);
+        for (k, (g, v)) in self
+            .registers
+            .range::<str, _>((Bound::Included(p.at.as_str()), Bound::Unbounded))
+        {
+            if !child.load(k, *g, v) {
+                return None;
+            }
+        }
+        *child.range = RangeState {
+            bounded: true,
+            start: p.at.clone(),
+            end: self.range.end.clone(),
+            epoch: 1,
+            pending: None,
+            used: std::collections::BTreeSet::new(),
+        };
+        Some(child)
     }
 
     /// The number of registers.
@@ -77,6 +188,7 @@ impl Kv {
             mix(v);
             mix(&[0xff]);
         }
+        mix(&self.range.encode());
         h
     }
 
@@ -106,6 +218,7 @@ impl Kv {
     pub fn check(op: &Op) -> Result<(), &'static str> {
         let (key, value) = match op {
             Op::Noop | Op::Member(_) => return Ok(()),
+            Op::Range(range) => return check_range(range),
             Op::Create { key, value, .. } | Op::Swap { key, value, .. } => (key, Some(value)),
             Op::Delete { key, .. } => (key, None),
         };
@@ -120,10 +233,23 @@ impl Kv {
 
     /// Applies one entry's operation.
     pub fn apply(&mut self, op: &Op) -> Reply {
+        self.apply_at(op, 0)
+    }
+
+    /// Applies the entry at log `index`.
+    pub fn apply_at(&mut self, op: &Op, index: u64) -> Reply {
         if let Err(why) = Self::check(op) {
             return Reply::Refused(why);
         }
+        if let Some(key) = match op {
+            Op::Create { key, .. } | Op::Swap { key, .. } | Op::Delete { key, .. } => Some(key),
+            _ => None,
+        } && let Some(refusal) = self.refuse_key(key)
+        {
+            return refusal;
+        }
         match op {
+            Op::Range(range) => self.apply_range(range, index),
             // A member change is the core's: it took effect when appended.
             Op::Noop | Op::Member(_) => Reply::Done,
             Op::Create { key, value, rand } => {
@@ -158,6 +284,69 @@ impl Kv {
         }
     }
 
+    // Why this group does not serve `key` now: outside its bounds, or in
+    // the frozen half of a split.
+    fn refuse_key(&self, key: &str) -> Option<Reply> {
+        if self.range.outside(key) {
+            return Some(Reply::WrongRange {
+                start: self.range.start.clone(),
+                end: self.range.end.clone(),
+                epoch: self.range.epoch,
+            });
+        }
+        if self.range.frozen(key) && self.bug != RangeBug::NoFreeze {
+            let p = self.range.pending.as_ref()?;
+            return Some(Reply::Moving {
+                at: p.at.clone(),
+                child: p.child,
+            });
+        }
+        None
+    }
+
+    // A listing of a prefix every key of which this group does not serve is
+    // an error, not an empty page a client would read as "no keys".
+    fn refuse_prefix(&self, prefix: &str) -> Option<Reply> {
+        let r = &self.range;
+        let wholly_outside = r.bounded
+            && (r.end.as_deref().is_some_and(|e| prefix >= e)
+                || (prefix < r.start.as_str() && !r.start.starts_with(prefix)));
+        if wholly_outside || r.frozen(prefix) {
+            return self
+                .refuse_key(if wholly_outside { "" } else { prefix })
+                .or_else(|| {
+                    Some(Reply::WrongRange {
+                        start: r.start.clone(),
+                        end: r.end.clone(),
+                        epoch: r.epoch,
+                    })
+                });
+        }
+        None
+    }
+
+    fn apply_range(&mut self, op: &RangeOp, index: u64) -> Reply {
+        let registers = &self.registers;
+        let summary = |at: &str| summary(registers, at);
+        match self.range.apply(op, index, summary) {
+            Err(why) => Reply::Refused(why),
+            Ok(None) => Reply::Done,
+            Ok(Some(at)) => {
+                let gone: Vec<String> = self
+                    .registers
+                    .range::<str, _>((Bound::Included(at.as_str()), Bound::Unbounded))
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                for k in gone {
+                    if let Some((_, v)) = self.registers.remove(&k) {
+                        self.bytes = self.bytes.saturating_sub(charge(&k, v.len()));
+                    }
+                }
+                Reply::Done
+            }
+        }
+    }
+
     fn put(&mut self, key: &str, from: u64, value: &[u8], rand: u64) -> Reply {
         let Ok(generation) = bump_generation(from, rand) else {
             return Reply::Refused("register generation out of range");
@@ -187,6 +376,9 @@ impl Kv {
                 if check_key(key).is_err() {
                     return Reply::Refused("invalid key");
                 }
+                if let Some(refusal) = self.refuse_key(key) {
+                    return refusal;
+                }
                 Reply::Value(self.registers.get(key).cloned())
             }
             // LIST: a walk of the in-memory map; no store request.
@@ -194,7 +386,12 @@ impl Kv {
                 prefix,
                 start_after,
                 max,
-            } => self.page(prefix, start_after.as_deref(), *max),
+            } => {
+                if let Some(refusal) = self.refuse_prefix(prefix) {
+                    return refusal;
+                }
+                self.page(prefix, start_after.as_deref(), *max)
+            }
             // The registers do not hold the feed; the replica answers it.
             Query::Changes { .. } => Reply::Refused("the feed is the replica's"),
         }
@@ -212,7 +409,8 @@ impl Kv {
         let mut matching = self
             .registers
             .range::<str, _>((from, Bound::Unbounded))
-            .take_while(|(k, _)| k.starts_with(prefix));
+            .take_while(|(k, _)| k.starts_with(prefix))
+            .filter(|(k, _)| !self.range.outside(k) && !self.range.frozen(k));
         // ALLOC: at most MAX_LIST_KEYS keys of one page.
         let keys: Vec<(String, u64)> = matching
             .by_ref()

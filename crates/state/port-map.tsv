@@ -37,3 +37,6 @@ src/sim/members.rs	new		no Java counterpart (the Java shell keeps registers in t
 tests/members.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/members.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/raft/membership.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/range.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+tests/range.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+tests/range_edges.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

@@ -44,6 +44,8 @@ pub enum Op {
     /// A change of the group's members (ADR 0905). It takes effect when
     /// appended, not applied; applying it changes no register.
     Member(crate::members::MemberOp),
+    /// A change of the key range the group serves (ADR 0906).
+    Range(crate::range::RangeOp),
 }
 
 impl Op {
@@ -61,6 +63,13 @@ impl Op {
                 voters.len().saturating_mul(8)
             }
             Self::Member(_) => 0,
+            Self::Range(crate::range::RangeOp::Init { start, end }) => start
+                .len()
+                .saturating_add(end.as_ref().map_or(0, String::len)),
+            Self::Range(crate::range::RangeOp::Split { at, replicas, .. }) => {
+                at.len().saturating_add(replicas.len().saturating_mul(8))
+            }
+            Self::Range(_) => 0,
         };
         body.saturating_add(24)
     }
@@ -142,6 +151,24 @@ pub enum Reply {
     /// The write was refused by a check that is the same on every replica
     /// (a bad key or value, a full store, a generation out of range).
     Refused(&'static str),
+    /// **Definite:** the key is outside the range this group serves now;
+    /// nothing was applied. The client refreshes its map and asks again.
+    WrongRange {
+        /// First key served.
+        start: String,
+        /// First key not served; `None` for no end.
+        end: Option<String>,
+        /// The log index of the last change of the bounds.
+        epoch: u64,
+    },
+    /// **Definite:** the key is in the part of a split that is frozen
+    /// while its child group is made; nothing was applied.
+    Moving {
+        /// First key of the upper half.
+        at: String,
+        /// The child group.
+        child: u64,
+    },
     /// **Definite:** this node is not the leader and did nothing; try the
     /// hinted node or any other.
     NotLeader(Option<NodeId>),
@@ -189,6 +216,24 @@ impl Op {
             }
             Self::Member(crate::members::MemberOp::Remove { id }) => {
                 mix(h, b"mr") ^ id.rotate_left(13)
+            }
+            Self::Range(crate::range::RangeOp::Init { start, end }) => mix(
+                mix(mix(h, b"ri"), start.as_bytes()),
+                end.as_deref().unwrap_or("\u{0}").as_bytes(),
+            ),
+            Self::Range(crate::range::RangeOp::Split {
+                at,
+                child,
+                replicas,
+            }) => replicas.iter().fold(
+                mix(mix(h, b"rs"), at.as_bytes()) ^ child.rotate_left(5),
+                |h, r| (h ^ r).wrapping_mul(0x0100_0000_01b3),
+            ),
+            Self::Range(crate::range::RangeOp::Shrink { child }) => {
+                mix(h, b"rk") ^ child.rotate_left(5)
+            }
+            Self::Range(crate::range::RangeOp::CancelSplit { child }) => {
+                mix(h, b"rc") ^ child.rotate_left(5)
             }
         }
     }

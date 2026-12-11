@@ -129,6 +129,18 @@ impl Sim {
         for n in &sim.nodes {
             n.disk.set_sync_failure(sync_fail);
         }
+        // A child group's replicas start from their cut (ADR 0906).
+        let boot: Vec<NodeId> = (0..sim.cfg.bootstrap_count() as NodeId).collect();
+        let seeds = std::mem::take(&mut sim.cfg.seeds);
+        for (node, kv) in sim.nodes.iter().zip(&seeds) {
+            let meta = crate::snapshot::Meta {
+                index: 1,
+                term: 1,
+                digest: 0,
+                members: crate::members::Members::bootstrap(&boot),
+            };
+            crate::snapshot::write(node.disk.as_ref(), meta, kv, true).expect("a seed snapshot");
+        }
         for id in 0..sim.cfg.nodes {
             sim.start(id as NodeId);
         }

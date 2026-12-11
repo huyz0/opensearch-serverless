@@ -71,6 +71,7 @@ impl Feed {
         prefix: &str,
         max: usize,
         applied: u64,
+        served: &dyn Fn(&str) -> bool,
     ) -> Option<(Vec<Change>, u64)> {
         // Older than kept, or from a future this replica has not applied.
         if after < self.floor || after > applied {
@@ -81,7 +82,7 @@ impl Feed {
         let mut token = applied;
         let mut bytes = 0_usize;
         for change in self.events.iter().skip(start) {
-            if !change.key.starts_with(prefix) {
+            if !change.key.starts_with(prefix) || !served(&change.key) {
                 continue;
             }
             if out.len() >= max || bytes > PAGE_BYTES {
@@ -111,7 +112,10 @@ impl Raft {
                     };
                 }
                 let max = (*max).min(10_000);
-                match self.feed.since(*after, prefix, max, self.applied) {
+                match self.feed.since(*after, prefix, max, self.applied, &|k| {
+                    let r = self.kv.range();
+                    !r.outside(k) && !r.frozen(k)
+                }) {
                     Some((events, token)) => Reply::Changes { events, token },
                     None => Reply::TooOld,
                 }

@@ -22,6 +22,9 @@ pub struct SimConfig {
     pub torn: u64,
     /// The replicas' settings (seed and bug as given).
     pub raft: Config,
+    /// Registers each replica starts with, as a snapshot at index 1 (a
+    /// child group's cut, ADR 0906); empty for a group that starts empty.
+    pub seeds: Vec<crate::kv::Kv>,
     /// Ticks a client waits for an answer.
     pub client_timeout: u64,
     /// Bytes a log segment grows to before the next one starts.
@@ -77,6 +80,7 @@ impl SimConfig {
             snapshot_chunk: 1 << 20,
             snap_bug: SnapBug::None,
             bootstrap: 0,
+            seeds: Vec::new(),
         }
     }
 }
