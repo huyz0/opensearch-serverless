@@ -49,6 +49,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-32: A node runs many groups: its two actions route a frame by its group (`GroupSet`), a split makes each replica start the child from its own cut in a directory beside the state directory (`ChildStarter`, reopened at boot), a range operation is taken only from a member of the group, and `NodeGroups` gives `RangeStore` the groups over the transport; three nodes split a range over the real signed transport and keep serving both halves.
 - AC-33: `serverless.state.backend` (node setting, `blob` by default, `group`) sends the schedule, monitor, alert, anomaly-detection marker and ip2geo registers (not the plugin host's `state.*` operations or change announcements) to the boot state group named by `serverless.state.voters`, which a data node that is not a voter may list; the plugin state is installed before any registry is built, its calls counted. The shard heads and commit registers stay on the object store. Limits: the setting must be the same on every node and changed only with the cluster down (no migration, no mixed-backend refusal yet); the group's memory caps total register bytes; the boot group must not split while it holds plugin registers.
 - AC-34: A leader does not commit an entry of an earlier term by counting its copies (figure 8): fed by hand, three of five holding a term-2 entry at index 2 leave the commit below 2 until a quorum holds the leader's own entry; the planted `CommitOldTerm` fault commits at 2 and is caught. Registers on the group are counted apart from the object store (`state_group_ops`).
+- AC-35: A group client whose call ran out its deadline fails the next calls at once for `cooldown` (1 s by default), so a down group holds no caller for the whole deadline each time; calls after the cooldown try again.
 
 ## Test plan
 
@@ -71,6 +72,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-32: `crates/node/src/state_role/tests/split.rs`, `groups.rs`, `children.rs`, `node_groups.rs`, `handlers.rs`.
 - AC-33: `crates/node/src/state_role/tests/plugins.rs`, `backend.rs`, `crates/node/src/boot/config/local_copy/state_role.rs`, `crates/node/src/cost_stats.rs`.
 - AC-34: `crates/state/src/raft/figure8_tests.rs`, `crates/node/src/cost_stats_tests.rs`.
+- AC-35: `crates/node/src/state_role/tests/breaker.rs`, `client.rs`.
 - AC-26: `crates/node/tests/ebs_state_role_boot.rs`, `crates/node/src/boot/config/state_role.rs`, `crates/node/src/boot/copy_confirm/state_role.rs`.
 - AC-15: `crates/state/tests/sim.rs` (rough runs use 2 KiB segments and 0.3 percent failing syncs; `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`).
 - AC-9, AC-11: `one_seed_makes_one_run`, `the_crate_makes_no_object_store_request`.

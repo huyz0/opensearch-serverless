@@ -4,8 +4,8 @@
 //!
 //! [ADR 0904]: ../../../../docs/adr/0904-the-state-role-speaks-over-the-transport.md
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,10 @@ pub struct ClientSettings {
     /// The first pause after a `Busy` or `NotLeader`; it doubles up to
     /// 32 times this.
     pub backoff: Duration,
+    /// After a call that ran out its deadline, calls fail at once for this
+    /// long, so a down group does not hold every caller for the deadline
+    /// (zero: never).
+    pub cooldown: Duration,
 }
 
 impl Default for ClientSettings {
@@ -37,6 +41,7 @@ impl Default for ClientSettings {
             attempt: Duration::from_secs(2),
             max_hops: 12,
             backoff: Duration::from_millis(20),
+            cooldown: Duration::from_secs(1),
         }
     }
 }
@@ -59,6 +64,7 @@ impl GroupClient {
             peer,
             settings,
             leader: AtomicUsize::new(0),
+            down_until: Mutex::new(None),
         })
     }
 }
@@ -71,6 +77,8 @@ pub struct Group {
     settings: ClientSettings,
     // The member that answered last, so a steady state is one hop.
     leader: AtomicUsize,
+    // Until when calls fail at once, after one ran out its deadline.
+    down_until: Mutex<Option<Instant>>,
 }
 
 impl Group {
@@ -88,6 +96,7 @@ impl Group {
             peer,
             settings,
             leader: AtomicUsize::new(0),
+            down_until: Mutex::new(None),
         }
     }
 
@@ -110,8 +119,8 @@ impl Group {
     }
 }
 
-impl Exchange for Group {
-    fn exchange(&self, request: &Request) -> Option<Reply> {
+impl Group {
+    fn call(&self, request: &Request) -> Option<Reply> {
         let write = matches!(request, Request::Op(_));
         let deadline = Instant::now().checked_add(self.settings.deadline)?;
         // ALLOC: one request body.
@@ -177,6 +186,27 @@ impl Exchange for Group {
             }
         }
         None
+    }
+}
+
+impl Exchange for Group {
+    fn exchange(&self, request: &Request) -> Option<Reply> {
+        let down = *self
+            .down_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if down.is_some_and(|until| Instant::now() < until) {
+            return None;
+        }
+        let answer = self.call(request);
+        if answer.is_none() && !self.settings.cooldown.is_zero() {
+            *self
+                .down_until
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) =
+                Instant::now().checked_add(self.settings.cooldown);
+        }
+        answer
     }
 
     fn draw(&self) -> Option<u64> {

@@ -1048,3 +1048,4 @@ src/writer/opener/handed.rs	new		a hand-over standby of a shard on node disks: k
 src/writer/opener/role.rs	new		the writer role asking the opener for a shard a write names, split from opener.rs for its size
 src/state_role/backend.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/plugins.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/breaker.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
