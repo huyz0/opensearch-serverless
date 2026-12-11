@@ -84,6 +84,18 @@ pub struct PeerBlobStore {
     /// the buffer, and answers a range its peer holds only part of as
     /// [`BlobError::InvalidRange`].
     one_call: bool,
+    /// With `one_call`: a range the peer holds only part of answers the
+    /// bytes it holds (fewer than asked, the caller carries on elsewhere),
+    /// and each call waits [`call_allowance`] of its length.
+    pieces: bool,
+}
+
+/// How long one call for `len` bytes may wait: the first byte's time, then
+/// the slowest rate a peer may send at (the copier's allowance).
+#[must_use]
+pub const fn call_allowance(len: u64) -> std::time::Duration {
+    let millis = len.saturating_mul(1_000) / crate::local_copy::MIN_PEER_RATE;
+    crate::local_copy::FIRST_BYTE.saturating_add(std::time::Duration::from_millis(millis))
 }
 
 /// What a store over a peer is for.
@@ -94,6 +106,10 @@ pub enum PeerUse {
     /// A search's read that missed the local copies: one call of the whole
     /// range, at most 1 MiB ([`PeerBlobStore::one_call`]).
     Read,
+    /// A search's read of a shard on node disks: calls of at most 1 MiB,
+    /// each waiting as long as its length allows, the bytes of a part held
+    /// delivered ([`PeerBlobStore::pieces`]).
+    OnDisks,
 }
 
 impl PeerBlobStore {
@@ -103,6 +119,7 @@ impl PeerBlobStore {
         match using {
             PeerUse::Copy => Self::new(peer),
             PeerUse::Read => Self::one_call(peer),
+            PeerUse::OnDisks => Self::pieces(peer),
         }
     }
 
@@ -113,6 +130,19 @@ impl PeerBlobStore {
             peer,
             meter: Meter::new(),
             one_call: false,
+            pieces: false,
+        }
+    }
+
+    /// A [`Self::one_call`] store whose part-held range answers the bytes
+    /// its peer holds, each call waiting [`call_allowance`] of its length:
+    /// a read of a shard on node disks carries on from where one holder's
+    /// extent ends.
+    #[must_use]
+    pub fn pieces(peer: Arc<dyn BlobPeer>) -> Self {
+        Self {
+            pieces: true,
+            ..Self::one_call(peer)
         }
     }
 
@@ -140,7 +170,12 @@ impl PeerBlobStore {
         answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
     ) -> BlobResult<()> {
         self.meter.record(op);
-        let result = self.peer.read(ask, answer);
+        let result = if self.pieces {
+            let within = call_allowance(u64::from(ask.len));
+            self.peer.read_within(ask, within, answer)
+        } else {
+            self.peer.read(ask, answer)
+        };
         if result.is_err() {
             self.meter.record_error();
         }
@@ -215,7 +250,7 @@ impl BlobStore for PeerBlobStore {
                     // A peer's length is the end of the extent it holds,
                     // not the blob's: a range it holds only part of is one
                     // it does not hold.
-                    if !full && len < wanted_end {
+                    if !full && len < wanted_end && !self.pieces {
                         return Err(part_held.clone());
                     }
                     object_len = Some(len);

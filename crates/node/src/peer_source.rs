@@ -22,7 +22,7 @@ use oss_types::settings::{Live, Source};
 
 use crate::copies_setting::PEER_READS;
 use crate::copy_gate::{GateConfig, Mode, Shape};
-use crate::local_copy::{NoPeer, Peer, PeerSource, READ_DEADLINE, ReadPeers};
+use crate::local_copy::{MAX_READ_THROUGH, NoPeer, Peer, PeerSource, READ_DEADLINE, ReadPeers};
 use crate::push_link::Leases;
 
 /// How long one peer call of a copy waits: a quick answer or S3.
@@ -54,12 +54,15 @@ pub use crate::peer_blob::PeerUse;
 
 impl PeerUse {
     /// How long one call waits: [`PEER_DEADLINE`] for the copier,
-    /// [`READ_DEADLINE`] for a search's read.
+    /// [`READ_DEADLINE`] for a search's read, and for a read of a shard on
+    /// node disks the allowance of a whole call (each call waits its own
+    /// length's).
     #[must_use]
     pub const fn deadline(self) -> Duration {
         match self {
             Self::Copy => PEER_DEADLINE,
             Self::Read => READ_DEADLINE,
+            Self::OnDisks => crate::peer_blob::call_allowance(MAX_READ_THROUGH),
         }
     }
 }
@@ -234,6 +237,10 @@ impl PeerSource for FleetPeers {
 
     fn read_store(&self, id: &str) -> Option<Arc<dyn BlobStore>> {
         Some((self.connect)(id, PeerUse::Read))
+    }
+
+    fn on_disks_store(&self, id: &str) -> Option<Arc<dyn BlobStore>> {
+        Some((self.connect)(id, PeerUse::OnDisks))
     }
 }
 

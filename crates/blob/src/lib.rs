@@ -47,7 +47,7 @@ pub use chunk::{ChunkSink, ChunkSource, SliceSource};
 pub use copy::{LocalFirst, RelayCopier, ShardCopier};
 #[cfg(feature = "emulator")]
 pub use emulator::Emulator;
-pub use error::{BlobError, BlobResult};
+pub use error::{BlobError, BlobResult, NO_HOLDER};
 pub use export_store::ExportStore;
 pub use fs::FsStore;
 pub use hedge_delay::HedgeDelay;

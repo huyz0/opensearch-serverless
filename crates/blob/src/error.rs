@@ -48,7 +48,16 @@ pub enum BlobError {
     /// Copied bytes failed their file's own checksum: the source served
     /// bytes other than the file's (docs/specs/ebs-extent-checksums).
     Corrupt(&'static str),
+    /// No holder of a shard on node disks answered a read of its bytes,
+    /// which have no object-store copy: the read is retryable once a
+    /// holder is back (docs/specs/ebs-accept EA-iv). Its message holds
+    /// [`NO_HOLDER`], which survives an engine's error wrapping.
+    NoHolder,
 }
+
+/// The text a [`BlobError::NoHolder`]'s message holds: a caller holding
+/// only an error's message (an engine error) recognises it by this.
+pub const NO_HOLDER: &str = "no holder of a shard on node disks answered";
 
 impl fmt::Display for BlobError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -66,6 +75,7 @@ impl fmt::Display for BlobError {
             BlobError::Unexpected(status) => write!(f, "unexpected status {status} from the store"),
             BlobError::Protocol(why) => write!(f, "unreadable response: {why}"),
             BlobError::Corrupt(why) => write!(f, "copied bytes are corrupt: {why}"),
+            BlobError::NoHolder => f.write_str(NO_HOLDER),
         }
     }
 }
@@ -116,6 +126,7 @@ mod tests {
                 BlobError::Corrupt("checksum mismatch"),
                 "copied bytes are corrupt: checksum mismatch",
             ),
+            (BlobError::NoHolder, NO_HOLDER),
         ];
         for (err, text) in cases {
             assert_eq!(err.to_string(), text);

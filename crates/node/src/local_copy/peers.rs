@@ -4,6 +4,7 @@
 //! slow, so a wrong guess costs one call a peer, not one an extent.
 
 mod on_disks;
+mod on_disks_read;
 mod read_through;
 mod watched;
 
@@ -16,6 +17,7 @@ use oss_blob::copy::{Blob, CopyReport, Extents, Pace};
 use oss_blob::{BlobError, BlobResult, BlobStore, FsStore, RelayCopier, ShardCopier};
 
 pub use on_disks::OpenedOnDisks;
+pub use on_disks_read::{ON_DISKS_BUDGET, OnDisksReadStats, SHARD_COOL_FOR};
 pub(super) use read_through::PeerFirst;
 pub use read_through::{LARGE_READ, MAX_READ_THROUGH, READ_DEADLINE, ReadStats};
 use watched::{Blame, Watched};
@@ -87,6 +89,14 @@ pub trait PeerSource: Send + Sync {
     /// A store over node `id`'s local copies whose reads wait at most
     /// [`READ_DEADLINE`]; `None` by default.
     fn read_store(&self, _id: &str) -> Option<Arc<dyn BlobStore>> {
+        None
+    }
+
+    /// A store over node `id`'s local copies for a read of a shard on
+    /// node disks: calls of at most 1 MiB, each waiting as long as its
+    /// length allows, a part held answered with the bytes held. `None` by
+    /// default.
+    fn on_disks_store(&self, _id: &str) -> Option<Arc<dyn BlobStore>> {
         None
     }
 }
@@ -245,6 +255,8 @@ pub(super) struct PeerReads {
     read_misses: Mutex<Misses>,
     /// The shards on node disks this node opened.
     on_disks: on_disks::OnDisks,
+    /// What reads of those shards did.
+    on_disks_reads: on_disks_read::OnDisksReads,
 }
 
 fn lock(misses: &Mutex<Misses>) -> std::sync::MutexGuard<'_, Misses> {

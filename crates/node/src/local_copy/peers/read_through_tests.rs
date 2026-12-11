@@ -8,7 +8,7 @@ fn a_term_blob_names_its_shard_under_any_base() {
     for base in ["", "base/", "a/segments/"] {
         for blob in ["blob", "packed/name/x"] {
             let key = format!("{base}segments/logs#u1#3/t=7/{blob}");
-            assert_eq!(named(&key), Named::Shard("logs", "3"), "{key}");
+            assert_eq!(named(&key), Named::Shard("logs", "u1", "3"), "{key}");
         }
     }
 }
