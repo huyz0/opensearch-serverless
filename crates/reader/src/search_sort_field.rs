@@ -82,10 +82,10 @@ fn unmapped_field(ty: &str) -> Result<FieldType, ShardError> {
             )));
         }
         "ip" | "binary" | "wildcard" | "constant_keyword" | "flat_object" | "unsigned_long"
-        | "date_nanos" | "search_as_you_type" | "token_count"
-        | "completion" | "integer_range" | "long_range" | "float_range" | "double_range"
-        | "date_range" | "ip_range" | "geo_shape" | "object" | "nested" | "alias"
-        | "knn_vector" | "rank_feature" | "rank_features" | "join" | "percolator" => {
+        | "date_nanos" | "search_as_you_type" | "token_count" | "completion" | "integer_range"
+        | "long_range" | "float_range" | "double_range" | "date_range" | "ip_range"
+        | "geo_shape" | "object" | "nested" | "alias" | "knn_vector" | "rank_feature"
+        | "rank_features" | "join" | "percolator" => {
             // ALLOC: error path; one message.
             return Err(unsupported(&format!("an [unmapped_type] of [{ty}]")));
         }
