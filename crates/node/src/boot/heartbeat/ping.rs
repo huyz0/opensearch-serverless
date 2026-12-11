@@ -168,9 +168,9 @@ impl ModeCell {
     pub(in crate::boot) fn apply(&self, source: &dyn Source) {
         match Mode::from_source(source) {
             Ok(mode) => self.0.store(mode as u8, Ordering::Relaxed),
-            Err(why) => eprintln!(
-                "cluster settings: {}; the heartbeat mode in force is kept",
-                why.message
+            Err(why) => oss_obs::warn!(
+                "cluster setting refused, the heartbeat mode in force is kept",
+                why = &why.message
             ),
         }
     }

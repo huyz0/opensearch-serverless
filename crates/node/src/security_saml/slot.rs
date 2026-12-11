@@ -153,7 +153,10 @@ impl SamlSlot {
                 }
             }
             Err(why) => {
-                eprintln!("cluster settings: {why}; SAML is off on this node");
+                oss_obs::warn!(
+                    "cluster settings refused; SAML is off on this node",
+                    why = &why.to_string()
+                );
                 state.current = None;
                 state.error = Some(why);
             }

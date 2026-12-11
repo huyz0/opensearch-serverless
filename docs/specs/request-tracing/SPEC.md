@@ -33,7 +33,7 @@ Slice 3 (export and settings):
 - AC-14: head sampling takes the incoming sampled flag when a `traceparent` arrives and the configured rate otherwise; a rate of 0 samples only requests that arrive sampled.
 
 Slice 4 (lint):
-- AC-15: a new tree check (the structured-logs check) fails on `eprintln!` or `println!` in shipped code outside `main.rs` and a listed allowance, with a planted violation in `scripts/selftest-checks.py` and a row in `docs/mechanical-gates.md`; the coding standards state the rule.
+- AC-15: `scripts/check-structured-logs.py` fails on `println!`, `eprintln!` or `dbg!` in shipped code outside `main.rs`, `build.rs`, test code and the exempt standalone crates, with a planted violation in `scripts/selftest-checks.py` and a row in `docs/mechanical-gates.md`; `docs/principles.md` and `AGENTS.md` state the rule.
 
 ## Test plan
 

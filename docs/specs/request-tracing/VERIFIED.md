@@ -1,6 +1,6 @@
 # Request tracing and structured logging: verification
 
-Slices 1 to 3 (context, `traceparent`, JSON log lines, the REST edge, transport headers, spans, the ring and `GET /_trace/{id}`, the exporter and the settings) run in the cloud sandbox with `cargo test -p oss-obs -p oss-rest -p oss-transport` and `cargo test -p oss-node --all-features --lib usage_metrics settings` and `--test trace_route --test metrics_route`. The tests of this slice were written together with the code, not seen failing first.
+Slices 1 to 4 (context, `traceparent`, JSON log lines, the REST edge, transport headers, spans, the ring and `GET /_trace/{id}`, the exporter and the settings) run in the cloud sandbox with `cargo test -p oss-obs -p oss-rest -p oss-transport` and `cargo test -p oss-node --all-features --lib usage_metrics settings` and `--test trace_route --test metrics_route`. The tests of this slice were written together with the code, not seen failing first.
 
 - AC-1: `a_traceparent_round_trips` and `a_malformed_traceparent_is_ignored` (oss-obs, `src/trace.rs`), and `a_missing_or_bad_traceparent_mints_a_fresh_trace` (`src/context.rs`).
 - AC-2: `an_incoming_traceparent_is_adopted_and_returned` and `a_request_without_one_gets_a_fresh_trace_each_time` (rest, `tests/trace_context.rs`); the opaque id echo is `pipelined_requests_are_answered_in_order_and_ids_are_echoed` (`tests/server.rs`).
@@ -16,4 +16,4 @@ Slices 1 to 3 (context, `traceparent`, JSON log lines, the REST edge, transport 
 - AC-12: `spans_reach_the_collector_as_otlp_json`, `a_full_queue_drops_and_counts_without_blocking` and `a_collector_that_refuses_or_is_gone_counts_failed_spans_and_the_thread_goes_on` (oss-obs, `src/export.rs`); `a_batch_is_an_otlp_json_request` (`src/otlp.rs`); `the_counters_are_prometheus_text` (node, `src/tracing_setting.rs`).
 - AC-13: `the_register_drives_the_switches_and_a_bad_value_keeps_the_one_in_force` and `the_nodes_settings_form_a_valid_registry` (node, `src/tracing_setting.rs`, `src/settings.rs`); no `OSS_*` variable is read by `oss-obs` (it reads no environment).
 - AC-14: `a_request_without_a_traceparent_is_sampled_by_the_rate` and `head_sampling_follows_the_rate_and_only_while_enabled` (oss-obs, `src/span.rs`).
-- AC-15: NOT-RUN: slice 4.
+- AC-15: `scripts/check-structured-logs.py` passes on the tree and `scripts/selftest-checks.py` plants a raw `eprintln!` it must catch (`a raw eprintln in shipped code`); the rule is in `docs/principles.md` (Code shape) and `AGENTS.md`.

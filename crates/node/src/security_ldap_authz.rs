@@ -260,7 +260,7 @@ impl DirectoryRoles {
             Lookup::Failed => {
                 self.breaker_until
                     .store(now.saturating_add(BREAKER_MILLIS), Ordering::SeqCst);
-                eprintln!("security: the directory did not answer a role lookup; lookups pause");
+                oss_obs::warn!("the directory did not answer a role lookup; lookups pause");
                 drop(running);
                 return self.served(last, Outcome::Failed);
             }

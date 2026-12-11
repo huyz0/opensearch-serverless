@@ -236,8 +236,9 @@ pub(crate) fn configured_modules(
     #[cfg(feature = "plugins-native")]
     if !native && let Ok(policy) = Policy::parse(policy_text) {
         for name in native_ignored(&policy) {
-            eprintln!(
-                "plugin {name}: serverless.plugins.native.enabled is false; its library is not read"
+            oss_obs::warn!(
+                "serverless.plugins.native.enabled is false; the plugin's library is not read",
+                plugin = &name.to_string()
             );
         }
     } else if let Ok(policy) = Policy::parse(policy_text) {
@@ -329,6 +330,6 @@ struct StderrLog;
 #[cfg(feature = "writer")]
 impl oss_ext::caller::LogSink for StderrLog {
     fn line(&self, plugin: &str, line: &str) {
-        eprintln!("opensearch-serverless node: plugin {plugin}: {line}");
+        oss_obs::info!("plugin log line", plugin = plugin, line = line);
     }
 }

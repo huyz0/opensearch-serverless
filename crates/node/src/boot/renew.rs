@@ -197,7 +197,7 @@ pub(super) fn refresh(
 /// shows it.
 pub(super) fn report<E: std::fmt::Display>(renewed: Result<(), E>) {
     if let Err(e) = renewed {
-        eprintln!("lease renewal failed: {e}");
+        oss_obs::error!("lease renewal failed", why = &e.to_string());
     }
 }
 
@@ -231,10 +231,10 @@ pub(super) fn fence(
             .name("lease-fence".into())
             .spawn(move || {
                 let held = role.release_all();
-                eprintln!("lease revoked or lapsed: released {held} shards");
+                oss_obs::warn!("lease revoked or lapsed: shards released", shards = held);
             });
         if let Err(e) = spawned {
-            eprintln!("lease fence thread not started: {e}");
+            oss_obs::error!("lease fence thread not started", why = &e.to_string());
         }
     }
 }
