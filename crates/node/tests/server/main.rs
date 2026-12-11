@@ -47,6 +47,7 @@ mod async_search_routes;
 mod boot;
 mod boot_alias_search;
 mod boot_auto_create;
+mod boot_binary_field;
 mod boot_boolean_search;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_buckets;

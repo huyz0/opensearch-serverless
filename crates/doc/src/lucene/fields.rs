@@ -283,8 +283,8 @@ impl Spec {
             FieldType::Join => (Shape::Join, IndexOptions::None, false, false),
             // Its values are extraction terms (`Spec::meta_term`) under its sub-fields.
             FieldType::Percolator => (Shape::Join, IndexOptions::None, false, false),
-            // An alias holds no values; the walker refuses a write to it.
-            FieldType::Alias => (Shape::Join, IndexOptions::None, false, false),
+            // An alias or a binary field adds no field of its own.
+            FieldType::Alias | FieldType::Binary => (Shape::Join, IndexOptions::None, false, false),
             FieldType::Wildcard => (
                 super::numbers::WILDCARD_SHAPE,
                 IndexOptions::None,

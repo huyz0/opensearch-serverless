@@ -65,6 +65,7 @@ pub fn take(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
         FieldType::Date => date(leaf, tok, at),
         FieldType::Number(ty) => number(leaf, ty, tok, at),
         FieldType::Ip => ip(leaf, tok, at),
+        FieldType::Binary => binary(tok, at),
         FieldType::RankFeature => super::feature::read(tok, at),
         // Read by the walker, which holds the array's tokens.
         FieldType::Knn => Err(MappingError::unsupported("knn_vector values")),
@@ -104,6 +105,27 @@ fn keyword(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
         value
     };
     Ok(Taken::Value(FieldValue::Keyword(value)))
+}
+
+/// `BinaryFieldMapper.parseCreateField`: the value must be base64 (the
+/// parser's `binaryValue`), and with no doc values and no store it adds no
+/// field: it lives in `_source` alone.
+fn binary(tok: &Tok, at: At) -> Result<Taken, MappingError> {
+    match tok {
+        Tok::Null => Ok(Taken::Nothing),
+        Tok::Str(s) if crate::base64::is_valid(s) => Ok(Taken::Nothing),
+        // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
+        Tok::Str(_) => Err(MappingError::illegal_argument(&format!(
+            "Illegal base64 character{}",
+            jackson_at(at)
+        ))),
+        other => Err(MappingError::illegal_state(&format!(
+            "Current token ({}) not VALUE_STRING or VALUE_EMBEDDED_OBJECT, can not access as binary at {}:{}",
+            other.jackson_name(),
+            at.line,
+            at.column
+        ))),
+    }
 }
 
 /// `IpFieldMapper.getFieldValue`: `textOrNull`, else `null_value`, read by
