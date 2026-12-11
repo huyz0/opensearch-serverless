@@ -216,6 +216,8 @@ struct State {
     backoff: Option<(Instant, Duration)>,
     /// The commit last asked about and every holder asked for it.
     asked: Option<(plan::Key, Vec<String>)>,
+    /// The commit last found enough and the holders that confirmed it.
+    confirmed: Option<(plan::Key, Vec<String>)>,
     /// Spares with an ask still out, at most the spare count.
     spares: Vec<String>,
     /// What the writer's own copy last kept in full (self_keep.rs).
@@ -369,7 +371,7 @@ impl ShardGate {
                 return GateVerdict::Stale;
             }
             if self.enough_now(rule, writer, &confirmed) {
-                return GateVerdict::Enough;
+                return self.enough(key, &confirmed);
             }
             if Instant::now() >= window.round {
                 break;
@@ -378,7 +380,7 @@ impl ShardGate {
         // Nobody left to ask, perhaps nobody at all: the writer's own copy
         // may be enough (a rule of one copy in one zone).
         if self.enough_now(rule, writer, &confirmed) {
-            GateVerdict::Enough
+            self.enough(key, &confirmed)
         } else {
             GateVerdict::Short
         }
@@ -446,7 +448,7 @@ impl CopyGate for ShardGate {
     fn confirm(&self, commit: &GateCommit<'_>, budget: Duration) -> GateVerdict {
         let g = &self.gates;
         // One commit's round runs under the settings it started with.
-        let config = self.config();
+        let config = self.round_config();
         if config.mode == Mode::Off {
             // Not shown short, and no backoff carried to a later enforce.
             self.note_round(Mode::Off, false);
@@ -490,5 +492,9 @@ impl CopyGate for ShardGate {
 
     fn keeps_own(&self) -> bool {
         self.on_disks()
+    }
+
+    fn holders(&self, commit: &GateCommit<'_>) -> Vec<String> {
+        self.confirmed_by((commit.term, commit.generation))
     }
 }

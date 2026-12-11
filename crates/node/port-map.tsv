@@ -975,7 +975,7 @@ src/boot/copy_confirm/ebs_repair.rs	new		the repair of lost holders wired on a h
 src/boot/copy_confirm/gc_tick.rs	new		the holder's GC thread, whose close stops the node's drain
 src/local_copy/peers.rs	new		the copier's peer side: who to ask before S3, at most two an extent, misses remembered a while, counters (docs/specs/ebs-peer-reads)
 src/local_copy/tests/peers.rs	new		the peer-first copy tests over emulator peers
-src/peer_source.rs	new		the peers a node copying a shard asks: the gate's holders and the ranking's next, same zone only, behind serverless.copies.peer_reads
+src/peer_source.rs	new		the peers a node copying a shard asks: the gate's holders and the ranking's next, same zone only, behind serverless.copies.peer_reads; a shard on node disks asks every zone and its writer
 src/peer_source_tests.rs	new		the peer source tests over fixed leases and register
 src/peer_blob/transport_tests.rs	new		peer blob reads over the transport: the deadline, busy against gone
 src/boot/copy_confirm/peer_reads.rs	new		installs the peer source on a node's local copies at boot
@@ -1048,3 +1048,4 @@ src/writer/opener/handed.rs	new		a hand-over standby of a shard on node disks: k
 src/writer/opener/role.rs	new		the writer role asking the opener for a shard a write names, split from opener.rs for its size
 src/state_role/backend.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/plugins.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/local_copy/peers/on_disks.rs	new		the shards on node disks a node opened, with the commit's writer, learned at open; bounded (docs/specs/ebs-accept EA-iv)

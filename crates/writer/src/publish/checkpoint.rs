@@ -99,6 +99,10 @@ impl ShardPublisher {
         };
         let swapped = self.swap_commit(&commit, &staged.manifest, Some(staged.oldest), gated);
         drop(refs);
+        let (swapped, named) = match swapped {
+            Ok((outcome, named)) => (Ok(outcome), named),
+            Err(e) => (Err(e), None),
+        };
         let swapped = match swapped {
             Err(PublishError::CopiesShort) => {
                 // Nothing was swapped: the commit stays staged for the next try.
@@ -122,7 +126,7 @@ impl ShardPublisher {
                     stage_seq: self.sequence,
                 });
                 Ok(Some(Published {
-                    manifest: staged.manifest,
+                    manifest: named.unwrap_or(staged.manifest),
                     generation: now,
                     // ALLOC: none: the flush uploads nothing.
                     blobs: Vec::new(),

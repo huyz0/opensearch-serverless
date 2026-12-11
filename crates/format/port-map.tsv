@@ -93,3 +93,4 @@ src/holdings.rs	new		the keys and bytes of EBS-mode holdings records (docs/specs
 src/holdings_pending.rs	new		the bytes of the pending repairs register (docs/specs/ebs-repair)
 src/log_ensemble.rs	new		the bytes of the quorum write log's ensemble register (docs/specs/ebs-quorum-writer); the Java shell never reads it
 tests/log_ensemble.rs	new		the ensemble register: round trip, refusals, bounds and the key
+src/manifest_holders.rs	new		the holders a commit's copy gate confirmed, written last and read at most 8 (ADR 0907); a Java reader skips the field

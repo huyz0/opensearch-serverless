@@ -287,3 +287,64 @@ fn a_file_merged_away_between_two_keeps_of_one_commit_sends_the_next_whole() {
         [(None, 2), (Some((3, 10)), 2), (None, 3)]
     );
 }
+
+// docs/specs/ebs-accept AC-7, ADR 0907
+#[test]
+fn the_manifest_names_the_holders_that_confirmed_a_shard_on_node_disks_and_only_that_commit() {
+    let r = rig(Some(true), None, true);
+    assert_eq!(publish(&r.gate, Some(&Directory)), GateVerdict::Enough);
+    let asked: Vec<String> = r
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| *l != "own")
+        .cloned()
+        .collect();
+    let entries = entries(&["_0.cfs", "_0.si"]);
+    let at = |generation| GateCommit {
+        term: 3,
+        generation,
+        entries: &entries,
+        source: None,
+    };
+    assert_eq!(
+        r.gate.holders(&at(11)),
+        Vec::<String>::new(),
+        "another commit"
+    );
+    // The miss above left them for the commit they confirmed.
+    let named = r.gate.holders(&at(10));
+    assert!(!named.is_empty());
+    assert!(
+        named.iter().all(|n| asked.contains(n)),
+        "{named:?} {asked:?}"
+    );
+    assert!(named.len() <= oss_format::MAX_HOLDERS);
+    assert!(r.gate.holders(&at(10)).is_empty(), "taken once");
+    // A hybrid shard's manifest stays as it was.
+    let r = rig(Some(false), None, true);
+    assert_eq!(publish(&r.gate, Some(&Directory)), GateVerdict::Enough);
+    assert!(r.gate.holders(&at(10)).is_empty());
+}
+
+// docs/specs/ebs-accept AC-7, ADR 0907
+#[test]
+fn a_round_that_does_not_find_its_commit_enough_names_no_earlier_rounds_holders() {
+    let r = rig(Some(true), None, true);
+    assert_eq!(publish(&r.gate, Some(&Directory)), GateVerdict::Enough);
+    // The swap never ran (a pack deadline passed): the next commit over the
+    // same generation is not asked of anyone.
+    let mut config = r.gates.config();
+    config.mode = Mode::Off;
+    r.gates.set_config(config);
+    assert_eq!(publish(&r.gate, Some(&Directory)), GateVerdict::Enough);
+    let entries = entries(&["_0.cfs", "_0.si"]);
+    let commit = GateCommit {
+        term: 3,
+        generation: 10,
+        entries: &entries,
+        source: None,
+    };
+    assert!(r.gate.holders(&commit).is_empty());
+}

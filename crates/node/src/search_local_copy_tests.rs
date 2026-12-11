@@ -101,3 +101,54 @@ fn an_opened_shard_is_copied_and_a_cold_reopen_reads_no_file_bytes_from_s3() {
         oss_reader::prefetch::OpenPrefetch::default().gap_bytes
     );
 }
+
+// docs/specs/ebs-accept AC-7
+#[test]
+fn an_open_notes_a_shard_on_node_disks_with_its_commits_writer_and_never_one_in_the_bucket() {
+    let s3 = s3();
+    let spec = Spec::new("disks", 20).with_settings(r#"{"index.serverless.storage.mode":"ebs"}"#);
+    for (key, mut bytes) in blobs("", &spec) {
+        if key.ends_with("/manifest") {
+            // The holders its gate confirmed (ADR 0907).
+            let plain: &[u8] = b"\"stage_seq\":1}";
+            let at = bytes
+                .windows(plain.len())
+                .position(|w| w == plain)
+                .expect("end");
+            bytes.truncate(at);
+            bytes.extend_from_slice(b"\"stage_seq\":1,\"holders\":[\"h1\",\"h2\"]}");
+        }
+        s3.put(&key, &mut SliceSource::new(&bytes), &mut [0u8; 4096])
+            .expect("put");
+    }
+    let dir = TempDir::new("search-local-copy-disks");
+    let budget = budget();
+    let copies = LocalCopies::start_paced(
+        &Settings {
+            dir: dir.path().to_path_buf(),
+            bytes: 64 << 20,
+            max_extents: 10_000,
+            bytes_per_second: 1 << 30,
+            confirm: None,
+            confirm_bulk: None,
+        },
+        Arc::clone(&s3) as Arc<dyn BlobStore>,
+        Arc::new(NoPace),
+        &budget,
+    )
+    .expect("starts");
+    let service = service(Arc::clone(&s3) as Arc<dyn BlobStore>, &budget);
+    assert!(service.set_local_copies(Arc::clone(&copies)));
+    service.open("disks", 0).expect("opens");
+    service.open("idx", 0).expect("opens");
+    let noted = copies.on_disks("disks/0").expect("on node disks");
+    assert_eq!(&*noted.uuid, "disks-uuid");
+    assert_eq!(
+        noted.writer.as_deref(),
+        Some("testkit"),
+        "the manifest's writer"
+    );
+    let holders: Vec<&str> = noted.holders.iter().map(|h| &**h).collect();
+    assert_eq!(holders, ["h1", "h2"], "the manifest's holders");
+    assert_eq!(copies.on_disks("idx/0"), None, "in the bucket");
+}

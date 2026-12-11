@@ -1,13 +1,15 @@
 //! Who a node copying a shard's extents asks before S3
 //! (docs/specs/ebs-peer-reads): the nodes the shard's writer gate asks to
 //! hold its copies, then the next few of the same ranking, in this node's
-//! own zone only, while `serverless.copies.peer_reads` is `copies` or
+//! own zone only (every zone for a shard on node disks, below), while `serverless.copies.peer_reads` is `copies` or
 //! `read_through`. The same candidates serve a search's read that misses
 //! the local copies (docs/specs/ebs-holder-routing), asked only under
-//! `read_through` and counted as a shadow otherwise.
+//! `read_through` and counted as a shadow otherwise. A shard on node disks
+//! (docs/specs/ebs-accept EA-iv) asks holders in every zone, same zone
+//! first, and its writer, and always reads through.
 //!
 //! Everything is read from what the node holds: its leases, the cluster
-//! register and the index cache. Finding the peers makes no request.
+//! register, the index cache and what its opens learned. Finding the peers makes no request.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,6 +36,15 @@ pub struct ShardFacts {
     pub min_copies: Option<usize>,
     /// The node that writes the shard, when known.
     pub writer: Option<String>,
+    /// Whether the shard keeps its segments on node disks: its reads go
+    /// to holders in every zone, never the object store
+    /// (docs/specs/ebs-accept EA-iv).
+    pub on_disks: bool,
+    /// The node that published the commit this node opened last, from its
+    /// manifest: it keeps every file the commit names.
+    pub committed_by: Option<String>,
+    /// The holders that commit's copy gate confirmed (ADR 0907).
+    pub holders: Vec<String>,
 }
 
 /// Looks up a shard's facts by index name and shard number.
@@ -105,37 +116,91 @@ fn rule(source: &dyn Source, index: Option<usize>) -> CopyRule {
 }
 
 impl FleetPeers {
-    /// The same-zone candidates for shard `shard` (`index/n`) under the
-    /// register `source`, best first, never empty.
-    fn candidates(&self, source: &dyn Source, shard: &str) -> Result<Vec<String>, NoPeer> {
+    /// The candidates for shard `shard` (`index/n`) under the register
+    /// `source`, best first, never empty: in this node's zone, or for a
+    /// shard on node disks in every zone ([`on_disks_order`]); and whether
+    /// it is on node disks.
+    fn candidates(&self, source: &dyn Source, shard: &str) -> Result<(Vec<String>, bool), NoPeer> {
         let (index, number) = shard.rsplit_once('/').ok_or(NoPeer::Unknown)?;
         let number = number.parse::<u32>().map_err(|_| NoPeer::Unknown)?;
         let facts = (self.facts)(index, number).ok_or(NoPeer::Unknown)?;
         let leases = self.leases.current();
-        // Zoneless: a peer read could cross zones unseen.
-        let own = zones::zone_of(&leases, &self.node_id).ok_or(NoPeer::NoZone)?;
+        let own = zones::zone_of(&leases, &self.node_id);
+        // The gate excludes the writer it runs on: the shard's writer when
+        // known, else the commit's.
         let writer = facts
             .writer
             .as_deref()
+            .or(facts.committed_by.as_deref())
             .map_or(WriterCopy::Absent, WriterCopy::Node);
         let key = ShardKey::new(index, i32::try_from(number).unwrap_or(i32::MAX));
         let rule = rule(source, facts.min_copies);
-        let candidates =
-            peer_candidates(key, rule, writer, (&leases, &self.node_id), (self.clock)());
+        let now = (self.clock)();
+        let candidates = peer_candidates(key, rule, writer, (&leases, &self.node_id), now);
+        let same = |id: &str| own.is_some() && zones::same(own, zones::zone_of(&leases, id));
+        if facts.on_disks {
+            let live = |id: &str| {
+                leases
+                    .iter()
+                    .any(|l| l.node_id == id && !l.revoked && !l.is_expired_at(now))
+            };
+            let writers = [facts.writer.as_deref(), facts.committed_by.as_deref()];
+            // The confirmed holders that are live, then the ranking.
+            let named = facts
+                .holders
+                .iter()
+                .map(String::as_str)
+                .filter(|id| live(id));
+            // ALLOC: at most MAX_HOLDERS and the ranking's few ids.
+            let known: Vec<&str> = named.chain(candidates.iter().copied()).collect();
+            let ids = on_disks_order(&known, writers, (&self.node_id, &same, &live));
+            return if ids.is_empty() {
+                Err(NoPeer::Unknown)
+            } else {
+                Ok((ids, true))
+            };
+        }
+        // Zoneless: a peer read could cross zones unseen.
+        own.ok_or(NoPeer::NoZone)?;
         if candidates.is_empty() {
             return Err(NoPeer::Unknown);
         }
         let ids: Vec<String> = candidates
             .into_iter()
-            .filter(|id| zones::same(Some(own), zones::zone_of(&leases, id)))
+            .filter(|id| same(id))
             // ALLOC: one id a candidate, at most a few a lookup.
             .map(str::to_owned)
             .collect();
         if ids.is_empty() {
             return Err(NoPeer::OtherZone);
         }
-        Ok(ids)
+        Ok((ids, false))
     }
+}
+
+/// A test of a node id.
+type Test<'a> = &'a dyn Fn(&str) -> bool;
+
+/// The order a shard on node disks asks its candidates in: the
+/// `candidates` (the commit's confirmed holders, then the ranking) in this
+/// node's zone (`same`), then the shard's `writers` that are `live` (the
+/// current one, then the commit's), then the candidates in other zones. Never `me`, never one twice.
+fn on_disks_order(
+    candidates: &[&str],
+    writers: [Option<&str>; 2],
+    (me, same, live): (&str, Test<'_>, Test<'_>),
+) -> Vec<String> {
+    let near = candidates.iter().copied().filter(|id| same(id));
+    let writers = writers.into_iter().flatten().filter(|id| live(id));
+    let far = candidates.iter().copied().filter(|id| !same(id));
+    // ALLOC: one id a candidate, at most the ranking's few and two writers.
+    let mut ids: Vec<String> = Vec::new();
+    for id in near.chain(writers).chain(far) {
+        if id != me && !ids.iter().any(|known| known == id) {
+            ids.push(id.to_owned());
+        }
+    }
+    ids
 }
 
 impl PeerSource for FleetPeers {
@@ -149,6 +214,7 @@ impl PeerSource for FleetPeers {
         }
         Ok(self
             .candidates(&*source, shard)?
+            .0
             .into_iter()
             .map(|id| {
                 let store = (self.connect)(&id, PeerUse::Copy);
@@ -159,8 +225,10 @@ impl PeerSource for FleetPeers {
 
     fn read_peers(&self, shard: &str) -> Result<ReadPeers, NoPeer> {
         let source = self.live.current();
-        let on = PEER_READS.get(&*source).ok() == Some("read_through");
-        let ids = self.candidates(&*source, shard)?;
+        let (ids, on_disks) = self.candidates(&*source, shard)?;
+        // A shard on node disks has no other source: it always reads
+        // through, whatever the setting says.
+        let on = on_disks || PEER_READS.get(&*source).ok() == Some("read_through");
         Ok(ReadPeers { on, ids })
     }
 

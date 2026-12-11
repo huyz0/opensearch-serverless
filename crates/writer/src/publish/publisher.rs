@@ -416,7 +416,12 @@ impl ShardPublisher {
                 .min();
             // A commit with no writer (a split's build commit) is never
             // visible to readers, so it asks no one.
-            match self.swap_commit(&commit, &manifest, oldest, writer.is_some()) {
+            let swapped = self.swap_commit(&commit, &manifest, oldest, writer.is_some());
+            let (swapped, named) = match swapped {
+                Ok((outcome, named)) => (Ok(outcome), named),
+                Err(e) => (Err(e), None),
+            };
+            match swapped {
                 Err(PublishError::CopiesShort) => {
                     // Nothing was swapped: the register is still at the
                     // generation asked over, and the commit waits for the
@@ -458,7 +463,7 @@ impl ShardPublisher {
                         stage_seq: stage_sequence,
                     });
                     return Ok(Published {
-                        manifest,
+                        manifest: named.unwrap_or(manifest),
                         generation: now,
                         blobs,
                         superseded: false,

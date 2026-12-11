@@ -79,7 +79,19 @@ pub trait CopyGate: Send + Sync {
     fn keeps_own(&self) -> bool {
         false
     }
+
+    /// The holders that confirmed `commit` in the round that just answered
+    /// [`GateVerdict::Enough`], which the manifest then names (ADR 0907);
+    /// empty when it names none.
+    fn holders(&self, _commit: &GateCommit<'_>) -> Vec<String> {
+        // ALLOC: none: an empty list.
+        Vec::new()
+    }
 }
+
+/// What a swap did, and the manifest it swapped when that is not the one
+/// given: the gate's holders written in (ADR 0907).
+pub(super) type Swapped = (SwapOutcome, Option<Vec<u8>>);
 
 impl ShardPublisher {
     /// Asks `gate` before every swap of this shard's commit (`Some`), or
@@ -118,14 +130,16 @@ impl ShardPublisher {
     /// [`PublishError::CopiesShort`] or [`PublishError::CopiesStale`] from
     /// the gate, [`PublishError::PackExpired`] when the gate outlasted the
     /// pack deadline, and the register's failures; the register is untouched
-    /// on all but the last.
+    /// on all but the last. The manifest swapped names the holders the
+    /// gate confirmed, and is returned when it does.
     pub(super) fn swap_commit(
         &self,
         commit: &GateCommit<'_>,
         manifest: &[u8],
         oldest: Option<BootInstant>,
         gated: bool,
-    ) -> Result<SwapOutcome, PublishError> {
+    ) -> Result<Swapped, PublishError> {
+        let mut named = None;
         if let Some(gate) = self.gate.as_ref().filter(|_| gated) {
             let budget = oldest.map_or(self.swap_deadline, |at| {
                 self.swap_deadline.saturating_sub(at.elapsed())
@@ -138,14 +152,19 @@ impl ShardPublisher {
             if oldest.is_some_and(|at| expired(at.elapsed(), self.swap_deadline)) {
                 return Err(PublishError::PackExpired);
             }
+            let holders = gate.holders(commit);
+            // ALLOC: at most MAX_HOLDERS borrowed ids.
+            let holders: Vec<&str> = holders.iter().map(String::as_str).collect();
+            named = oss_format::manifest_with_holders(manifest, &holders);
         }
-        let outcome = self.register.swap(commit.generation, manifest)?;
+        let swapped = named.as_deref().unwrap_or(manifest);
+        let outcome = self.register.swap(commit.generation, swapped)?;
         if let (Some(gate), SwapOutcome::Applied(_)) =
             (self.gate.as_ref().filter(|_| gated), &outcome)
         {
             gate.swapped(commit);
         }
-        Ok(outcome)
+        Ok((outcome, named))
     }
 
     /// Keeps a commit the gate found short as this publisher's staged

@@ -56,6 +56,7 @@ mod knn_model;
 mod location;
 mod log_ensemble;
 mod manifest;
+mod manifest_holders;
 mod members;
 mod monitor_index;
 mod mutf8;
@@ -153,9 +154,9 @@ pub use log_ensemble::{
     log_ensemble_key,
 };
 pub use manifest::{
-    CommitManifest, ManifestEntry, ManifestFile, encode as encode_manifest,
+    CommitManifest, MAX_HOLDERS, ManifestEntry, ManifestFile, encode as encode_manifest,
     encode_with_digest as encode_manifest_with_digest,
-    encode_with_docs as encode_manifest_with_docs,
+    encode_with_docs as encode_manifest_with_docs, with_holders as manifest_with_holders,
 };
 pub use members::{
     LEASE_PREFIX, LeaseDigest, MAX_NODE_ID_BYTES, MEMBERS_PREFIX, check_node_id, decode_digest,
