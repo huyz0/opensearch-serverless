@@ -110,6 +110,9 @@ impl<L: LiveWriters> TransportTailFetch<L> {
             compress: false,
             deadline: Instant::now().checked_add(FETCH_TIMEOUT)?,
         };
+        // Timed for the search that waits on it (the freshness ask runs on the
+        // search's thread); the overlay builder's own fetches have no tally.
+        let _leg = oss_blob::cost::peer_call(writer);
         let answer = self
             .client
             .call(&peer, call, |out| out.bytes(&message))

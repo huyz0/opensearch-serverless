@@ -244,3 +244,48 @@ fn top_path(c: &Cluster, slot: usize, path: &str) -> serde_json::Value {
     assert_eq!(r.status, 200, "{}", r.text());
     serde_json::from_str(&r.text()).expect("json")
 }
+
+// docs/specs/search-profile-peers AC-3: a reader that asks the writer for its
+// tail names the writer in the profile; a search that asked none lists none.
+#[test]
+fn a_profiled_search_that_asked_a_writer_names_it() {
+    let mut c = Cluster::new(30_000, 100, false).expect("a store");
+    c.set("OSS_ROLES", "ingest");
+    let _ = c.add("w");
+    assert_eq!(
+        c.call(
+            0,
+            "PUT",
+            "/main",
+            Some(r#"{"mappings":{"properties":{"body":{"type":"text"}}}}"#)
+        )
+        .status,
+        200
+    );
+    let bulk = "{\"index\":{\"_id\":\"1\"}}\n{\"body\":\"one two\"}\n";
+    assert_eq!(c.call(0, "POST", "/main/_bulk", Some(bulk)).status, 200);
+    c.set("OSS_ROLES", "search");
+    let s = c.add("s1");
+    wait_for("every node sees two", 30, || {
+        [0, s].iter().all(|n| c.nodes_seen(*n) == 2)
+    });
+    let q = r#"{"profile":true,"query":{"match_all":{}}}"#;
+    let mut named = None;
+    for _ in 0..20 {
+        let r = c.call(s, "POST", "/main/_search", Some(q));
+        assert_eq!(r.status, 200, "{}", r.text());
+        let v: serde_json::Value = serde_json::from_str(&r.text()).expect("json");
+        let p = &v["profile"]["serverless"];
+        assert!(p["nodes"].is_array(), "{p}");
+        if let Some(first) = p["nodes"].as_array().and_then(|n| n.first()) {
+            assert_eq!(first["node_id"], "w", "{p}");
+            assert!(first["calls"].as_u64().unwrap() >= 1, "{p}");
+            assert!(first["time_in_nanos"].as_u64().unwrap() > 0, "{p}");
+            assert_eq!(p["slowest_node"], "w", "{p}");
+            named = Some(());
+            break;
+        }
+        assert!(p.get("slowest_node").is_none(), "{p}");
+    }
+    assert!(named.is_some(), "no search was seen to ask the writer");
+}

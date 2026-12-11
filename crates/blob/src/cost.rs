@@ -11,7 +11,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::op::{PriceClass, S3Op};
+
+#[path = "cost_peers.rs"]
+mod legs;
 use crate::usage::ONE_REQUEST;
+pub use legs::{Leg, NAMED as PEER_NAMED, OTHERS as PEER_OTHERS, PeerTimer, peer_call};
 
 /// A part of a request whose thread time is added up, whichever threads
 /// spend it.
@@ -63,6 +67,8 @@ pub struct RequestCost {
     fan_out_nanos: AtomicU64,
     part_nanos: [AtomicU64; Part::ALL.len()],
     part_calls: [AtomicU64; Part::ALL.len()],
+    /// The calls made to other nodes.
+    pub(crate) legs: legs::Legs,
 }
 
 impl Default for RequestCost {
@@ -77,6 +83,7 @@ impl Default for RequestCost {
             fan_out_nanos: AtomicU64::new(0),
             part_nanos: std::array::from_fn(|_| AtomicU64::new(0)),
             part_calls: std::array::from_fn(|_| AtomicU64::new(0)),
+            legs: legs::Legs::default(),
         }
     }
 }
