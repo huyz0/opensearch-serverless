@@ -22,6 +22,8 @@ pub(crate) struct Volume {
     pub(crate) available: u64,
     /// The device's number, `major:minor`, when known.
     pub(crate) device: Option<(u32, u32)>,
+    /// The file system's id from `statvfs`, to tell two directories apart when no mount is known.
+    pub(crate) fsid: u64,
 }
 
 /// One block device's counters, in stock's units.
@@ -132,6 +134,7 @@ fn volume(path: &Path, mounts: &[Mount]) -> Option<Volume> {
         free: stat.f_bfree.saturating_mul(unit),
         available: stat.f_bavail.saturating_mul(unit),
         device: mount.map(|m| m.device),
+        fsid: stat.f_fsid,
     })
 }
 
@@ -152,9 +155,9 @@ pub(crate) fn read(paths: &[std::path::PathBuf]) -> Reading {
     let mut volumes: Vec<Volume> = Vec::new();
     for path in paths {
         if let Some(v) = volume(path, &mounts)
-            && !volumes
-                .iter()
-                .any(|seen| seen.mount == v.mount && !v.mount.is_empty())
+            && !volumes.iter().any(|seen| {
+                seen.mount == v.mount && !v.mount.is_empty() || seen.fsid == v.fsid && v.fsid != 0
+            })
         {
             // ALLOC: one volume per configured directory.
             volumes.push(v);
