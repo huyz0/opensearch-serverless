@@ -281,3 +281,24 @@ fn a_successors_keep_copies_from_named_nodes_and_is_recorded_after() {
     node.invalid.store(true, Ordering::Relaxed);
     assert_eq!(holder.keep_taken(&taken, None), Err(Refusal::NotValid));
 }
+
+// docs/specs/ebs-accept EA-vi design G: a keep of a shard on node disks
+// naming no index is refused before anything is copied or recorded.
+#[test]
+fn a_keep_on_node_disks_naming_no_index_is_refused_unrecorded() {
+    let (holder, copier, _node, state) = holder();
+    copier.peers_hold.store(true, Ordering::Relaxed);
+    let mut taken = ask(3);
+    taken.sources = vec!["w".to_owned()];
+    taken.index_name = None;
+    assert_eq!(holder.keep_taken(&taken, None), Err(Refusal::CopyFailed));
+    let mut own = ask(4);
+    own.index_name = None;
+    assert_eq!(holder.keep_own(&own, &Directory), Err(Refusal::CopyFailed));
+    assert!(
+        copier.peer_untils.lock().unwrap().is_empty(),
+        "nothing copied"
+    );
+    assert!(copier.kept.lock().unwrap().is_empty(), "nothing copied");
+    assert!(recorded(&state).is_empty(), "nothing recorded");
+}

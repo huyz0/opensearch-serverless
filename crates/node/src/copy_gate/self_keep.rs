@@ -199,11 +199,13 @@ impl ShardGate {
         source: &dyn RangeSource,
     ) -> Option<bool> {
         // A successor's first keep builds on the set it opened from.
-        let last = self
-            .state()
-            .own
-            .clone()
-            .or_else(|| self.gates.own.seeds.take(&self.uuid, self.shard));
+        let own = self.state().own.clone();
+        let last = own.or_else(|| {
+            let (kept, sources) = self.gates.own.seeds.take(&self.uuid, self.shard)?;
+            // Let go of after the first publish, unless it asks them.
+            self.state().taken_from = sources;
+            Some(kept)
+        });
         let send = plan(last.as_ref(), OWN, key, all);
         let ask = |send: Sent| {
             let (base, files) = match send {

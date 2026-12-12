@@ -215,6 +215,10 @@ impl CopyGates {
 struct State {
     /// What each holder last confirmed in full, least recent first.
     remembered: Vec<(String, Remembered)>,
+    /// The nodes a successor named as sources for the commit it opened
+    /// from, at most MAX_CONFIRM_SOURCES: let go of after its first
+    /// publish, unless asked for it.
+    taken_from: Vec<String>,
     /// Holders not asked first until the instant.
     cooling: Vec<(String, Instant)>,
     /// Not ready until the instant; the wait that set it.

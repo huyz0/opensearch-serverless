@@ -3,7 +3,9 @@
 //! hold it (the predecessor while its lease is live, then the shard's
 //! placement ranking), never the object store, pinned and recorded before
 //! the shard opens; the gate's own memory then starts from that set, so
-//! the first publish sends only what it adds.
+//! the first publish sends only what it adds. The nodes it copied from,
+//! the predecessor's own copy among them, are let go of after that first
+//! publish unless it asks them (EA-vi design U).
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -32,22 +34,25 @@ pub const STANDBY_DEADLINE: Duration = Duration::from_secs(10);
 /// Shards whose kept commit waits for their gate's first keep, at most: a
 /// seed is planted only once its shard opened and is taken by that shard's
 /// first publish, so the few held are of shards opened and not published
-/// yet.
+/// yet. Each holds the commit's extent list and at most
+/// `MAX_CONFIRM_SOURCES` node ids of at most 64 bytes.
 const SEEDS_MAX: usize = 4_096;
 
-/// What a successor kept: its gate's base once the shard opened.
+/// What a successor kept: its gate's base once the shard opened, and the
+/// nodes it named as sources.
 #[derive(Debug)]
-pub struct TakenSeed(Remembered);
+pub struct TakenSeed(Remembered, Vec<String>);
 
-/// What a successor kept, by shard, until its gate's first keep reads it.
+/// What a successor kept and the nodes it copied from, by shard, until
+/// its gate's first keep reads them.
 #[derive(Debug, Default)]
-pub(super) struct Seeds(Mutex<Vec<((String, u32), Remembered)>>);
+pub(super) struct Seeds(Mutex<Vec<((String, u32), TakenSeed)>>);
 
 impl Seeds {
     /// Remembers `kept` for shard `shard` of index `uuid`, in place of any
     /// earlier one; the oldest is forgotten when full (its gate then sends
     /// its first commit whole).
-    fn put(&self, uuid: &str, shard: u32, kept: Remembered) {
+    fn put(&self, uuid: &str, shard: u32, kept: TakenSeed) {
         let mut seeds = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         seeds.retain(|((u, s), _)| !(u == uuid && *s == shard));
         if seeds.len() >= SEEDS_MAX {
@@ -58,13 +63,15 @@ impl Seeds {
         seeds.push(((uuid.to_owned(), shard), kept));
     }
 
-    /// Takes what a successor kept for shard `shard` of index `uuid`.
-    pub(super) fn take(&self, uuid: &str, shard: u32) -> Option<Remembered> {
+    /// Takes what a successor kept for shard `shard` of index `uuid`, and
+    /// the nodes it named as sources.
+    pub(super) fn take(&self, uuid: &str, shard: u32) -> Option<(Remembered, Vec<String>)> {
         let mut seeds = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let at = seeds
             .iter()
             .position(|((u, s), _)| u == uuid && *s == shard)?;
-        Some(seeds.swap_remove(at).1)
+        let TakenSeed(kept, sources) = seeds.swap_remove(at).1;
+        Some((kept, sources))
     }
 }
 
@@ -141,7 +148,7 @@ impl CopyGates {
     /// Hands shard `at`'s gate `seed`, the set its successor kept, for its
     /// first own keep; planted once the shard opened.
     pub fn seed_taken(&self, at: &ShardRef<'_>, seed: TakenSeed) {
-        self.own.seeds.put(at.uuid, at.shard, seed.0);
+        self.own.seeds.put(at.uuid, at.shard, seed);
     }
 
     /// Whether this node can keep what it takes of a shard on node disks:
@@ -187,12 +194,15 @@ impl ShardGate {
         ask.sources = self.taken_sources(predecessor);
         ask.bulk = bulk;
         keep.keep_taken(&ask, Instant::now().checked_add(wait))?;
-        Ok(TakenSeed(Remembered {
-            key,
-            // ALLOC: an empty name, once a take.
-            ephemeral: super::self_keep::OWN.to_owned(),
-            files: Arc::clone(all),
-        }))
+        Ok(TakenSeed(
+            Remembered {
+                key,
+                // ALLOC: an empty name, once a take.
+                ephemeral: super::self_keep::OWN.to_owned(),
+                files: Arc::clone(all),
+            },
+            ask.sources,
+        ))
     }
 
     /// The nodes a successor copies from: `predecessor` first while its

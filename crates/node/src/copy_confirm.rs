@@ -358,6 +358,12 @@ impl Holder {
         if check_holding_name(&shard).is_err() || !plain_uuid(&ask.index_uuid) {
             return Err(Refusal::CopyFailed);
         }
+        // A copy of a shard on node disks (its writer's own, or from named
+        // nodes) is kept only under its index's name: the GC and the repair
+        // look a record line up by it, and never an unnamed one.
+        if (own.is_some() || !ask.sources.is_empty()) && ask.index_name.is_none() {
+            return Err(Refusal::CopyFailed);
+        }
         self.standing(writer)?;
         // Until the answer, the record write included.
         self.copier.begin(&shard);
