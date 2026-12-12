@@ -133,10 +133,6 @@ fn call_group(node: &Node, root: &Path, group: u64, request: &Request) -> Option
 }
 
 /// Asks until the group has a leader and answers `request` for real.
-fn settled(node: &Node, root: &Path, request: &Request) -> Reply {
-    settled_group(node, root, 1, request)
-}
-
 fn settled_group(node: &Node, root: &Path, group: u64, request: &Request) -> Reply {
     let until = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
     loop {
@@ -174,9 +170,14 @@ fn a_one_voter_group_serves_writes_and_reads_and_an_emptied_directory_is_refused
             value: b"v".to_vec(),
             rand: 7,
         });
-        assert!(matches!(settled(&node, root.path(), &put), Reply::Swap(_)));
+        assert!(matches!(
+            settled_group(&node, root.path(), 2, &put),
+            Reply::Swap(_)
+        ));
+        // The root takes the range map only.
+        assert!(call(&node, root.path(), &put).is_none());
         let get = Request::Query(Query::Get { key: "k".into() });
-        match settled(&node, root.path(), &get) {
+        match settled_group(&node, root.path(), 2, &get) {
             Reply::Value(Some((_, v))) => assert_eq!(v, b"v"),
             other => panic!("{other:?}"),
         }
@@ -186,7 +187,7 @@ fn a_one_voter_group_serves_writes_and_reads_and_an_emptied_directory_is_refused
         let node = node(root.path(), copies.path(), true).expect("boots again");
         let get = Request::Query(Query::Get { key: "k".into() });
         assert!(matches!(
-            settled(&node, root.path(), &get),
+            settled_group(&node, root.path(), 2, &get),
             Reply::Value(Some(_))
         ));
     }

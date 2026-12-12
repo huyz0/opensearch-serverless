@@ -200,8 +200,13 @@ impl ChildStarter {
             // With nothing to start from there is nothing to do: a replica
             // never makes a child empty.
             match cut {
-                Some(kv) => Host::seed(disk.as_ref(), s.me, replicas, kv)
-                    .map_err(|e| std::io::Error::other(format!("{e:?}")))?,
+                Some(kv) => {
+                    Host::seed(disk.as_ref(), s.me, replicas, kv)
+                        .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+                    // The identity exists now: from here a wiped directory
+                    // is refused, whatever happens before the host opens.
+                    write_marker(&marker, s.me)?;
+                }
                 None if join => {}
                 None => return Ok(()),
             }

@@ -193,6 +193,17 @@ impl Handler for CallHandler {
                 "FORBIDDEN",
             ));
         }
+        // The root holds the range map and nothing else.
+        if frame.group == super::BOOT_GROUP
+            && let oss_state::wire::Request::Op(
+                oss_state::Op::Create { key, .. }
+                | oss_state::Op::Swap { key, .. }
+                | oss_state::Op::Delete { key, .. },
+            ) = &call
+            && !key.starts_with("ranges/")
+        {
+            return Err(bad("the root group holds only the range map"));
+        }
         let service = entry
             .slot
             .get()

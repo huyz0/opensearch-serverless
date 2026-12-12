@@ -416,3 +416,31 @@ fn a_store_with_a_first_range_makes_it_when_the_root_has_no_map_and_refuses_map_
     let bare = RangeStore::new(W(World::new(6, false)));
     assert!(bare.create("a", b"1").is_err());
 }
+
+#[test]
+fn two_stores_that_start_at_once_on_an_empty_root_make_one_range() {
+    let w = World::new(7, false);
+    let handles: Vec<_> = ["a", "b"]
+        .into_iter()
+        .map(|k| {
+            let w = Arc::clone(&w);
+            std::thread::spawn(move || {
+                let store = RangeStore::new(W(w)).with_first_range(2);
+                for _ in 0..30 {
+                    if matches!(store.create(k, k.as_bytes()), Ok(SwapOutcome::Applied(_))) {
+                        return true;
+                    }
+                }
+                false
+            })
+        })
+        .collect();
+    for h in handles {
+        assert!(h.join().unwrap());
+    }
+    let reader = RangeStore::new(W(Arc::clone(&w)));
+    assert_eq!(get(&reader, "a").as_deref(), Some(&b"a"[..]));
+    assert_eq!(get(&reader, "b").as_deref(), Some(&b"b"[..]));
+    // One map entry: the first range.
+    assert_eq!(reader.range_of(2).unwrap().start, "");
+}
