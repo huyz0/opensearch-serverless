@@ -10,6 +10,12 @@ impl Leaf {
     pub fn write_body(&self, out: &mut String) {
         out.push_str("{\"type\":");
         write_str(out, self.type_name());
+        if let Some(value) = &self.constant {
+            out.push_str(",\"value\":");
+            write_str(out, value);
+            out.push('}');
+            return;
+        }
         let defs = self.ty.defs();
         if self.ty == FieldType::Text {
             for name in TEXT_ORDER {

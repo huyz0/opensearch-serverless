@@ -100,3 +100,5 @@ src/mapping/binary.rs	port	server/src/main/java/org/opensearch/index/mapper/Bina
 src/base64.rs	new		Jackson's default base64 variant validates a binary value; no Java file of the server holds it
 src/substring_reserve.rs	new		the memory budget a wildcard field's trigram index asks, installed once by the node
 src/lowercase.rs	new		the lowercase normalizer of a wildcard field: Character.toLowerCase per code point
+src/mapping/constant.rs	port	server/src/main/java/org/opensearch/index/mapper/ConstantKeywordFieldMapper.java@3.10.0	the constant_keyword type: value required, no other parameter, every document carries the value
+src/document/constant.rs	port	server/src/main/java/org/opensearch/index/mapper/ConstantKeywordFieldMapper.java@3.10.0	validateConstantValue: the document value must be the mapping value

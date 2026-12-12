@@ -113,6 +113,7 @@ impl FieldType {
                 FieldType::Unsupported(format!("a [{other}] field with [{option}]"))
             }
             ("text" | "match_only_text", None) => FieldType::Text,
+            ("constant_keyword", None) => FieldType::Keyword,
             ("keyword", None) => FieldType::Keyword,
             ("byte", None) => FieldType::Int {
                 name: "byte",

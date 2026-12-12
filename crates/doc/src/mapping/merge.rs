@@ -32,6 +32,14 @@ impl Leaf {
                 incoming.type_name()
             )));
         }
+        if self.constant != incoming.constant {
+            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
+            return Err(MappingError::illegal_argument(&format!(
+                "Mapper for [{full_name}] conflicts with existing mapper:\n\tCannot update parameter [value] from [{}] to [{}]",
+                self.constant.as_deref().unwrap_or_default(),
+                incoming.constant.as_deref().unwrap_or_default()
+            )));
+        }
         if self.ty == FieldType::Join {
             return super::join::merge(self, incoming, full_name);
         }

@@ -47,6 +47,10 @@ fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
 /// Whether `leaf` sets nothing the plan does not read: a type of the plan's kinds, and every
 /// parameter outside [`FREE`] at its default.
 fn plain(leaf: &Leaf) -> bool {
+    // A constant keyword checks every value against the mapping's and adds its own.
+    if leaf.constant().is_some() {
+        return false;
+    }
     if matches!(leaf.ty(), FieldType::Number(NumType::Byte | NumType::Short)) {
         return false;
     }

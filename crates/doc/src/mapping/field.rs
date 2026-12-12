@@ -20,6 +20,9 @@ use super::types::{
 /// The mapping name of the text type that keeps only document ids in Lucene.
 pub const MATCH_ONLY_TEXT: &str = "match_only_text";
 
+/// The mapping name of the keyword type whose value is in the mapping.
+pub const CONSTANT_KEYWORD: &str = "constant_keyword";
+
 /// A leaf field: its type, every parameter's value and its multi-fields.
 #[derive(Clone, Debug)]
 pub struct Leaf {
@@ -27,6 +30,8 @@ pub struct Leaf {
     pub(super) stored_engine_omitted: bool,
     /// Mapped as `match_only_text`: indexed and searched as `text`.
     pub(super) match_only: bool,
+    /// The value of a `constant_keyword` field.
+    pub(super) constant: Option<String>,
     pub(super) values: Vec<Value>,
     /// Multi-fields by simple name, sorted.
     pub(super) fields: Vec<(String, Leaf)>,
@@ -51,6 +56,7 @@ impl Leaf {
             ty,
             stored_engine_omitted: false,
             match_only: false,
+            constant: None,
             values,
             // ALLOC: none until a multi-field is added.
             fields: Vec::new(),
@@ -74,7 +80,9 @@ impl Leaf {
 
     /// The type name the mapping shows for this field.
     pub fn type_name(&self) -> &'static str {
-        if self.match_only {
+        if self.constant.is_some() {
+            CONSTANT_KEYWORD
+        } else if self.match_only {
             MATCH_ONLY_TEXT
         } else {
             self.ty.name()
@@ -145,6 +153,24 @@ impl Leaf {
     ///
     /// OpenSearch's `MapperParsingException` and `IllegalArgumentException`
     /// messages, or [`MappingError::unsupported`].
+    pub fn parse_typed(
+        name: &str,
+        type_name: &str,
+        ty: FieldType,
+        node: &[(String, Json)],
+        multi: bool,
+    ) -> Result<Self, MappingError> {
+        if type_name == CONSTANT_KEYWORD {
+            return Self::parse_constant(name, node, multi);
+        }
+        Ok(Self::parse(name, ty, node, multi)?.named(type_name))
+    }
+
+    /// Reads a leaf of the type `ty`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Leaf::parse_typed`].
     pub fn parse(
         name: &str,
         ty: FieldType,
@@ -340,7 +366,7 @@ impl Leaf {
                 )));
             }
             let ty = resolve_type(&ty_name, sub, "no handler for type")?;
-            let leaf = Leaf::parse(sub, ty, sub_node, true)?.named(&ty_name);
+            let leaf = Leaf::parse_typed(sub, &ty_name, ty, sub_node, true)?;
             if super::knn::is_native_ann(&leaf) {
                 return Err(MappingError::illegal_argument(
                     "native ANN fields must be defined in properties, outside multi-fields",
@@ -436,6 +462,9 @@ impl Leaf {
 pub fn resolve_type(name: &str, field: &str, no_handler: &str) -> Result<FieldType, MappingError> {
     if name == MATCH_ONLY_TEXT {
         return Ok(FieldType::Text);
+    }
+    if name == CONSTANT_KEYWORD {
+        return Ok(FieldType::Keyword);
     }
     match FieldType::from_name(name) {
         Some(t) => Ok(t),
