@@ -27,6 +27,7 @@ src/sim/checks.rs	new		no Java counterpart (the Java shell keeps registers in th
 src/fsdisk.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/opcodec.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/wire.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/wire/helpers.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/host/mod.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/host/restore.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/store.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

@@ -89,13 +89,31 @@ impl ServiceSlot {
     }
 }
 
-/// What any node may ask of the root: reads, and the compare-and-set that
-/// makes the first range.
+/// What any node may ask of the root: reads only.
 fn open_to_any_node(call: &oss_state::wire::Request) -> bool {
+    matches!(call, oss_state::wire::Request::Query(_))
+}
+
+/// Whether a write to the root's map is shaped like one: a map key and an
+/// 8-byte group id, and the first range's key naming the first range.
+fn map_write_ok(call: &oss_state::wire::Request, first: u64) -> bool {
+    use oss_state::Op;
     match call {
-        oss_state::wire::Request::Query(_) => true,
-        oss_state::wire::Request::Op(oss_state::Op::Create { key, .. }) => key == "ranges/",
-        oss_state::wire::Request::Op(_) => false,
+        oss_state::wire::Request::Op(
+            Op::Create { key, value, .. } | Op::Swap { key, value, .. },
+        ) => {
+            let id = <[u8; 8]>::try_from(&value[..]).map(u64::from_le_bytes);
+            key.starts_with("ranges/")
+                && id.is_ok_and(|id| id != oss_state::ranges::ROOT)
+                && (key != "ranges/" || id.is_ok_and(|v| v == first))
+        }
+        // The first range's key is never deleted.
+        oss_state::wire::Request::Op(Op::Delete { key, .. }) => {
+            key.starts_with("ranges/") && key != "ranges/"
+        }
+        // A range operation is for a data group, never the root.
+        oss_state::wire::Request::Op(Op::Range(_)) => false,
+        _ => true,
     }
 }
 
@@ -205,8 +223,7 @@ impl Handler for CallHandler {
                 "FORBIDDEN",
             ));
         }
-        // The root's map is the members' to change; any node may make the
-        // first range, a compare-and-set the root decides.
+        // Any node reads the root; its map is the members' to change.
         if frame.group == super::BOOT_GROUP
             && !open_to_any_node(&call)
             && entry
@@ -220,14 +237,7 @@ impl Handler for CallHandler {
             ));
         }
         // The root holds the range map and nothing else.
-        if frame.group == super::BOOT_GROUP
-            && let oss_state::wire::Request::Op(
-                oss_state::Op::Create { key, .. }
-                | oss_state::Op::Swap { key, .. }
-                | oss_state::Op::Delete { key, .. },
-            ) = &call
-            && !key.starts_with("ranges/")
-        {
+        if frame.group == super::BOOT_GROUP && !map_write_ok(&call, self.groups.first_range()) {
             return Err(bad("the root group holds only the range map"));
         }
         let service = entry

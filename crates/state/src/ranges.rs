@@ -288,8 +288,16 @@ impl<G: Groups> RangeStore<G> {
     /// # Errors
     /// The root did not answer.
     pub fn map_holds(&self, group: u64) -> BlobResult<bool> {
-        // Never from the cache, or from a read another caller's failed.
-        Ok(self.read_map()?.values().any(|id| *id == group))
+        Ok(self.map_ids()?.contains(&group))
+    }
+
+    /// The groups the root's map names, read fresh (never from the cache,
+    /// or from a read another caller's failed).
+    ///
+    /// # Errors
+    /// The root did not answer.
+    pub fn map_ids(&self) -> BlobResult<Vec<u64>> {
+        Ok(self.read_map()?.into_values().collect())
     }
 
     /// The range group `group` serves now.

@@ -434,7 +434,9 @@ impl Kv {
                     .flatten(),
             },
             // The registers do not hold the feed; the replica answers it.
-            Query::Changes { .. } => Reply::Refused("the feed is the replica's"),
+            Query::Changes { .. } | Query::Members => {
+                Reply::Refused("the feed and the configuration are the replica's")
+            }
         }
     }
 

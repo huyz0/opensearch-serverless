@@ -10,7 +10,10 @@ use oss_blob::register::SwapOutcome;
 
 use crate::command::{Change, Op, Query, Reply};
 use crate::opcodec::{Cursor, get_op, put_op, put_str};
+
+mod helpers;
 use crate::raft::{Entry, Msg};
+use helpers::{finish, get_bool, get_opt_str, get_string, put_bool, put_opt_str, put_u64};
 
 /// The most bytes a message or request may take on the wire; a larger
 /// input is refused before it is read.
@@ -35,45 +38,6 @@ const REASONS: [&str; 6] = [
     "a page must hold a key",
     "refused",
 ];
-
-fn put_u64(out: &mut Vec<u8>, v: u64) {
-    out.extend_from_slice(&v.to_le_bytes());
-}
-
-fn put_bool(out: &mut Vec<u8>, v: bool) {
-    out.push(u8::from(v));
-}
-
-fn get_bool(c: &mut Cursor<'_>) -> Option<bool> {
-    match c.u8()? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
-}
-
-fn get_string(c: &mut Cursor<'_>) -> Option<String> {
-    String::from_utf8(c.bytes()?.to_vec()).ok()
-}
-
-fn put_opt_str(out: &mut Vec<u8>, v: Option<&str>) {
-    out.push(u8::from(v.is_some()));
-    if let Some(k) = v {
-        put_str(out, k.as_bytes());
-    }
-}
-
-fn get_opt_str(c: &mut Cursor<'_>) -> Option<Option<String>> {
-    match c.u8()? {
-        0 => Some(None),
-        1 => Some(Some(get_string(c)?)),
-        _ => None,
-    }
-}
-
-fn finish<T>(c: &Cursor<'_>, value: T) -> Option<T> {
-    c.0.is_empty().then_some(value)
-}
 
 /// Appends the bytes of `msg` to `out`.
 pub fn encode_msg(msg: &Msg, out: &mut Vec<u8>) {
@@ -273,6 +237,7 @@ pub fn encode_request(request: &Request, out: &mut Vec<u8>) {
         }
         Request::Query(Query::Range) => out.push(5),
         Request::Query(Query::SplitPoint) => out.push(6),
+        Request::Query(Query::Members) => out.push(7),
         Request::Query(Query::Changes { after, prefix, max }) => {
             out.push(4);
             put_u64(out, *after);
@@ -306,6 +271,7 @@ pub fn decode_request(bytes: &[u8]) -> Option<Request> {
         }
         5 => Request::Query(Query::Range),
         6 => Request::Query(Query::SplitPoint),
+        7 => Request::Query(Query::Members),
         4 => Request::Query(Query::Changes {
             after: c.u64()?,
             prefix: get_string(&mut c)?,
@@ -395,6 +361,10 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
         Reply::Range(state) => {
             out.push(15);
             put_str(out, &state.encode());
+        }
+        Reply::Members(bytes) => {
+            out.push(17);
+            put_str(out, bytes);
         }
         Reply::Moving { at, child } => {
             out.push(14);
@@ -487,6 +457,7 @@ pub fn decode_reply(bytes: &[u8]) -> Option<Reply> {
             max: c.u64()?,
             at: get_opt_str(&mut c)?,
         },
+        17 => Reply::Members(c.bytes()?.to_vec()),
         15 => Reply::Range(Box::new(crate::range::RangeState::decode(c.bytes()?)?)),
         14 => Reply::Moving {
             at: String::from_utf8(c.bytes()?.to_vec()).ok()?,

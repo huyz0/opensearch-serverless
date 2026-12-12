@@ -35,16 +35,29 @@ pub trait Roots: Send + Sync {
     /// Whether a split of `parent` is pending for `group`; `None` when
     /// `parent` did not answer.
     fn pending(&self, parent: u64, group: u64) -> Option<bool>;
+
+    /// [`Self::in_map`], from an answer at most a second old when there is
+    /// one: for the many unverified frames a node may be sent, never for a
+    /// decision to drop.
+    fn in_map_recent(&self, group: u64) -> Option<bool> {
+        self.in_map(group)
+    }
 }
 
 /// [`Roots`] over a [`RangeStore`].
-pub struct RootsOver(Arc<RangeStore<NodeGroups>>);
+pub struct RootsOver(
+    Arc<RangeStore<NodeGroups>>,
+    Mutex<Option<(Instant, Vec<u64>)>>,
+);
+
+/// How long a read of the map answers the questions of unverified frames.
+const RECENT: Duration = Duration::from_secs(1);
 
 impl RootsOver {
     /// Questions answered by `store`.
     #[must_use]
     pub fn new(store: Arc<RangeStore<NodeGroups>>) -> Self {
-        Self(store)
+        Self(store, Mutex::new(None))
     }
 }
 
@@ -57,6 +70,21 @@ impl Roots for RootsOver {
         let state = self.0.range_of(parent).ok()?;
         Some(state.pending.is_some_and(|p| p.child == group))
     }
+
+    fn in_map_recent(&self, group: u64) -> Option<bool> {
+        // One read at a time: whoever waits takes the answer of the one
+        // ahead of it.
+        let mut held = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, ids)) = held.as_ref()
+            && at.elapsed() < RECENT
+        {
+            return Some(ids.contains(&group));
+        }
+        let ids = self.0.map_ids().ok()?;
+        let answer = ids.contains(&group);
+        *held = Some((Instant::now(), ids));
+        Some(answer)
+    }
 }
 
 /// The root's answers, and the groups refused lately.
@@ -64,7 +92,14 @@ impl Roots for RootsOver {
 pub struct Verify {
     roots: RwLock<Option<Arc<dyn Roots>>>,
     denied: Mutex<HashMap<u64, (Instant, Duration)>>,
+    // Frames about unverified groups a sender may still send: tokens and
+    // when they were counted.
+    buckets: Mutex<HashMap<String, (u32, Instant)>>,
 }
+
+/// A sender's burst of unverified frames, and the pause that earns one back.
+const BURST: u32 = 8;
+const REFILL: Duration = Duration::from_secs(1);
 
 impl Verify {
     fn roots(&self) -> Option<Arc<dyn Roots>> {
@@ -72,6 +107,30 @@ impl Verify {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    // Whether `sender` may be looked into now: eight at once, then one a
+    // second. Senders are the configured nodes, so the table is fixed.
+    fn allow(&self, sender: &str) -> bool {
+        let mut map = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        let (tokens, at) = map.entry(sender.to_owned()).or_insert((BURST, now));
+        let earned = u32::try_from(
+            now.saturating_duration_since(*at)
+                .as_millis()
+                .checked_div(REFILL.as_millis())
+                .unwrap_or(0),
+        )
+        .unwrap_or(u32::MAX);
+        if earned > 0 {
+            *tokens = tokens.saturating_add(earned).min(BURST);
+            *at = at.checked_add(REFILL.saturating_mul(earned)).unwrap_or(now);
+        }
+        if *tokens == 0 {
+            return false;
+        }
+        *tokens = tokens.saturating_sub(1);
+        true
     }
 
     fn denied(&self, group: u64) -> bool {
@@ -213,6 +272,7 @@ impl Joiner for ChildStarter {
             || self.groups.get(group).is_some()
             || self.is_dropped(group)
             || !self.settings.names.iter().any(|(_, n)| n == from)
+            || (!told && !self.verify.allow(from))
         {
             return;
         }
@@ -232,7 +292,7 @@ impl Joiner for ChildStarter {
             let me = Arc::clone(&me);
             move || {
                 // A group no one told this node of must be in the root's map.
-                let named = told || roots.is_some_and(|r| r.in_map(group) == Some(true));
+                let named = told || roots.is_some_and(|r| r.in_map_recent(group) == Some(true));
                 if named {
                     let _ = me.start_as(group, &[], None, true);
                 } else {
@@ -314,6 +374,22 @@ mod tests {
         let mut down = fake(Some(vec![]), vec![]);
         down.parents_down = true;
         assert_eq!(check(&down, &held, 9, 5), Check::Later);
+    }
+
+    #[test]
+    fn a_sender_gets_a_burst_then_one_a_second_and_others_are_unaffected() {
+        let v = Verify::default();
+        assert!((0..BURST).all(|_| v.allow("a")));
+        assert!(!v.allow("a"));
+        assert!(v.allow("b"));
+        {
+            let mut map = v.buckets.lock().unwrap();
+            let (_, at) = map.get_mut("a").unwrap();
+            *at = Instant::now() - Duration::from_millis(2500);
+        }
+        assert!(v.allow("a"));
+        assert!(v.allow("a"));
+        assert!(!v.allow("a"));
     }
 
     #[test]

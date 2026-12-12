@@ -1,0 +1,330 @@
+//! Every group follows the root's configuration ([ADR 0905] addendum): the
+//! leader of a data group makes each voter of group 1 a replica of it
+//! (learner first, promoted once caught up) and removes the ids group 1
+//! removed. Group 1 stays the operator's word; this thread only copies it.
+//!
+//! [ADR 0905]: ../../../../docs/adr/0905-the-state-group-changes-its-members-one-server-at-a-time.md
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use oss_state::command::{Query, Reply};
+use oss_state::members::{MAX_MEMBERS, MAX_VOTERS, MemberOp, Members};
+use oss_state::ranges::{Groups, ROOT};
+use oss_state::wire::Request;
+use oss_state::{NodeId, Op};
+
+use super::groups::GroupSet;
+use super::node_groups::NodeGroups;
+use super::reconcile::Roots;
+
+/// Whether and how often leaders bring their groups to the root's members.
+#[derive(Clone, Debug)]
+pub struct MemberSettings {
+    /// Whether the thread runs at all.
+    pub auto: bool,
+    /// The pause between passes.
+    pub every: Duration,
+}
+
+/// Learners a group catches up at once.
+const MAX_LEARNERS: usize = 2;
+
+/// What a group's leader knows when it decides.
+pub struct Facts<'a> {
+    /// Group 1's configuration.
+    pub root: &'a Members,
+    /// This group's configuration.
+    pub group: &'a Members,
+    /// A split of this group is pending.
+    pub split_pending: bool,
+    /// The root's map names this group.
+    pub in_map: bool,
+    /// This replica's id.
+    pub own: NodeId,
+}
+
+/// The one change that brings the group a step toward the root's members,
+/// if any: promote a caught-up learner the root has as a voter, else add a
+/// root voter the group never held, else remove an id the root removed.
+/// Nothing while a split is pending or the group is not yet in the map.
+#[must_use]
+pub fn plan(f: &Facts<'_>) -> Option<MemberOp> {
+    if f.split_pending || !f.in_map {
+        return None;
+    }
+    // A step the group would refuse for being full is left out, so the
+    // removal that makes room is reached.
+    let room_to_promote = f.group.voters.len() < MAX_VOTERS;
+    let room_to_add = f.group.voters.len().saturating_add(f.group.learners.len()) < MAX_MEMBERS;
+    if room_to_promote && let Some(id) = f.group.learners.iter().find(|i| f.root.voters.contains(i))
+    {
+        return Some(MemberOp::Promote { id: *id });
+    }
+    if room_to_add
+        && f.group.learners.len() < MAX_LEARNERS
+        && let Some((id, node)) = f.root.voters.iter().find_map(|i| {
+            let new = !f.group.voters.contains(i)
+                && !f.group.ever.contains(i)
+                && !f.root.removed.contains(i);
+            f.root.names.get(i).filter(|_| new).map(|n| (*i, n.clone()))
+        })
+    {
+        return Some(MemberOp::AddLearner { id, node });
+    }
+    // Others first: a leader that removes itself hands the group over last.
+    f.group
+        .voters
+        .iter()
+        .chain(f.group.learners.iter())
+        .filter(|i| f.root.removed.contains(i))
+        .min_by_key(|i| **i == f.own)
+        .map(|id| MemberOp::Remove { id: *id })
+}
+
+/// The thread that runs [`plan`] for every group this node leads.
+pub struct MemberDriver {
+    stop: Arc<AtomicBool>,
+    join: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl MemberDriver {
+    /// Starts the thread.
+    ///
+    /// # Errors
+    /// The thread could not be spawned.
+    pub fn start(
+        groups: Arc<GroupSet>,
+        client: Arc<NodeGroups>,
+        roots: Arc<dyn Roots>,
+        own: NodeId,
+        settings: MemberSettings,
+    ) -> std::io::Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let join = thread::Builder::new()
+            .name("state-members".to_owned())
+            .spawn(move || {
+                while !flag.load(Ordering::SeqCst) {
+                    pass((&groups, &client, roots.as_ref(), own), &flag);
+                    let until = Instant::now()
+                        .checked_add(settings.every)
+                        .unwrap_or_else(Instant::now);
+                    while !flag.load(Ordering::SeqCst) && Instant::now() < until {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            })?;
+        Ok(Self {
+            stop,
+            join: Mutex::new(Some(join)),
+        })
+    }
+
+    /// Stops the thread and waits for it.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let join = self
+            .join
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(j) = join {
+            let _ = j.join();
+        }
+    }
+}
+
+impl Drop for MemberDriver {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+// A configuration that is settled: `None` for no answer, or while a change
+// is appended and not committed (it may yet be taken back).
+fn members_of(reply: Reply) -> Option<Members> {
+    match reply {
+        Reply::Members(bytes) => match bytes.split_first() {
+            Some((0, rest)) => Members::decode(rest),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+// One look at every group this node leads. A failed read of group 1 leaves
+// every group as it is.
+fn pass(
+    (groups, client, roots, own): (&GroupSet, &NodeGroups, &dyn Roots, NodeId),
+    stop: &AtomicBool,
+) {
+    let wait = Duration::from_secs(2);
+    let mut leading = Vec::new();
+    for id in groups.ids().into_iter().filter(|g| *g != ROOT) {
+        if let Some(service) = groups.get(id).and_then(|e| e.slot.get())
+            && service.status().leader
+        {
+            leading.push((id, service));
+        }
+    }
+    if leading.is_empty() {
+        return;
+    }
+    let Some(root) = client
+        .exchange(ROOT, &Request::Query(Query::Members))
+        .and_then(members_of)
+    else {
+        return;
+    };
+    for (id, service) in leading {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(group) = members_of(service.call(Request::Query(Query::Members), wait)) else {
+            continue;
+        };
+        let mut facts = Facts {
+            root: &root,
+            group: &group,
+            split_pending: false,
+            in_map: true,
+            own,
+        };
+        // Nothing to do is the usual case: no more reads then.
+        if plan(&facts).is_none() {
+            continue;
+        }
+        let Reply::Range(range) = service.call(Request::Query(Query::Range), wait) else {
+            continue;
+        };
+        facts.split_pending = range.pending.is_some();
+        facts.in_map = roots.in_map_recent(id) == Some(true);
+        if let Some(op) = plan(&facts) {
+            // A refusal (a change in flight, a learner not caught up) is a
+            // retry on the next pass.
+            let _ = service.call(Request::Op(Op::Member(op)), wait);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn members(voters: &[NodeId]) -> Members {
+        Members::bootstrap(voters)
+    }
+
+    fn named(mut m: Members, id: NodeId) -> Members {
+        m.apply(&MemberOp::AddLearner {
+            id,
+            node: format!("n{id}"),
+        })
+        .unwrap();
+        m.apply(&MemberOp::Promote { id }).unwrap();
+        m
+    }
+
+    fn facts<'a>(root: &'a Members, group: &'a Members) -> Facts<'a> {
+        Facts {
+            root,
+            group,
+            split_pending: false,
+            in_map: true,
+            own: 1,
+        }
+    }
+
+    #[test]
+    fn a_voter_the_root_gained_is_added_then_promoted_and_nothing_more_is_planned() {
+        let root = named(members(&[1, 2, 3]), 4);
+        let mut group = members(&[1, 2, 3]);
+        let add = plan(&facts(&root, &group));
+        assert_eq!(
+            add,
+            Some(MemberOp::AddLearner {
+                id: 4,
+                node: "n4".into()
+            })
+        );
+        group.apply(&add.unwrap()).unwrap();
+        assert_eq!(
+            plan(&facts(&root, &group)),
+            Some(MemberOp::Promote { id: 4 })
+        );
+        group.apply(&MemberOp::Promote { id: 4 }).unwrap();
+        assert_eq!(plan(&facts(&root, &group)), None);
+    }
+
+    #[test]
+    fn an_id_the_root_removed_is_removed_others_first_and_never_re_added() {
+        let mut root = named(members(&[1, 2, 3]), 4);
+        root.apply(&MemberOp::Remove { id: 1 }).unwrap();
+        root.apply(&MemberOp::Remove { id: 2 }).unwrap();
+        let group = named(members(&[1, 2, 3]), 4);
+        // Replica 1 leads and is itself removed: it removes 2 first.
+        assert_eq!(
+            plan(&facts(&root, &group)),
+            Some(MemberOp::Remove { id: 2 })
+        );
+        let mut group = group;
+        group.apply(&MemberOp::Remove { id: 2 }).unwrap();
+        assert_eq!(
+            plan(&facts(&root, &group)),
+            Some(MemberOp::Remove { id: 1 })
+        );
+    }
+
+    #[test]
+    fn nothing_is_planned_during_a_split_or_before_the_map_names_the_group() {
+        let root = named(members(&[1, 2, 3]), 4);
+        let group = members(&[1, 2, 3]);
+        let mut f = facts(&root, &group);
+        f.split_pending = true;
+        assert_eq!(plan(&f), None);
+        f.split_pending = false;
+        f.in_map = false;
+        assert_eq!(plan(&f), None);
+    }
+
+    #[test]
+    fn a_voter_without_a_name_and_an_id_the_group_held_are_not_added() {
+        // Bootstrap voters of the root have no names; a data group that
+        // lacks one never learned it by name.
+        let root = members(&[1, 2, 3]);
+        let group = members(&[1, 2]);
+        assert_eq!(plan(&facts(&root, &group)), None);
+        let root = named(members(&[1, 2, 3]), 4);
+        let mut group = named(members(&[1, 2, 3]), 4);
+        group.apply(&MemberOp::Remove { id: 4 }).unwrap();
+        assert_eq!(plan(&facts(&root, &group)), None, "ids are never reused");
+    }
+
+    #[test]
+    fn a_full_group_removes_before_it_promotes_or_adds() {
+        // Seven voters, one of them removed by the root, a new root voter
+        // waiting as a learner: the removal makes the room.
+        let mut root = members(&[1, 2, 3, 4, 5, 6, 7]);
+        root.apply(&MemberOp::Remove { id: 7 }).unwrap();
+        let root = named(root, 8);
+        let mut group = members(&[1, 2, 3, 4, 5, 6, 7]);
+        group
+            .apply(&MemberOp::AddLearner {
+                id: 8,
+                node: "n8".into(),
+            })
+            .unwrap();
+        assert_eq!(
+            plan(&facts(&root, &group)),
+            Some(MemberOp::Remove { id: 7 })
+        );
+        group.apply(&MemberOp::Remove { id: 7 }).unwrap();
+        assert_eq!(
+            plan(&facts(&root, &group)),
+            Some(MemberOp::Promote { id: 8 })
+        );
+    }
+}

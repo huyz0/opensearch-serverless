@@ -102,6 +102,7 @@ struct Running {
     out: Arc<ReplicaOutbound>,
     starter: Arc<ChildStarter>,
     splitter: Option<Splitter>,
+    members: Option<crate::state_role::MemberDriver>,
 }
 
 /// Opens the replica's directory and starts its driver and senders, then
@@ -176,13 +177,14 @@ pub(super) fn wire(
     groups.set_joiner(Arc::clone(&starter) as _);
     // A group no one told this node of, and a child found on disk, are
     // checked against the root's map.
-    starter.set_roots(Arc::new(crate::state_role::RootsOver::new(Arc::new(
-        RangeStore::new(NodeGroups::new(
+    let roots: Arc<dyn crate::state_role::Roots> = Arc::new(crate::state_role::RootsOver::new(
+        Arc::new(RangeStore::new(NodeGroups::new(
             state.voters.clone(),
             Arc::clone(&link) as _,
             ClientSettings::default(),
-        )),
-    ))));
+        ))),
+    ));
+    starter.set_roots(Arc::clone(&roots));
     let service = Arc::new(
         Service::start(host, Arc::clone(&out) as _, state.resolved.service.clone())
             .map_err(|e| fail("the state driver", &e))?,
@@ -224,11 +226,31 @@ pub(super) fn wire(
     } else {
         None
     };
+    // Leaders of data groups bring them to the root's members.
+    let members = if state.resolved.member.auto {
+        Some(
+            crate::state_role::MemberDriver::start(
+                Arc::clone(groups),
+                Arc::new(NodeGroups::new(
+                    state.voters.clone(),
+                    Arc::clone(&link) as _,
+                    ClientSettings::default(),
+                )),
+                roots,
+                state.me,
+                state.resolved.member.clone(),
+            )
+            .map_err(|e| fail("the state member driver", &e))?,
+        )
+    } else {
+        None
+    };
     let running = Running {
         service,
         out,
         starter,
         splitter,
+        members,
     };
     let slot = Arc::clone(slot);
     // A guard that does nothing until the node stops: then the slot is
@@ -241,6 +263,9 @@ pub(super) fn wire(
             slot.clear();
             if let Some(splitter) = &running.splitter {
                 splitter.stop();
+            }
+            if let Some(members) = &running.members {
+                members.stop();
             }
             running.starter.stop();
             running.service.stop();

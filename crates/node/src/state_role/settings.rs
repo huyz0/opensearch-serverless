@@ -119,6 +119,24 @@ pub const SPLIT_COOLDOWN_MILLIS: LongSetting = LongSetting::new(
     "How long a range leader leaves a range alone after it split or tried to, so a child that \
      cannot start does not loop.",
 );
+/// `serverless.state.membership.auto`: data groups follow the root's members.
+pub const MEMBER_AUTO: BoolSetting = BoolSetting::new(
+    "serverless.state.membership.auto",
+    true,
+    Scope::Node,
+    "Let the leader of each data state group add every voter of the root group to it (learner, \
+     then voter once caught up) and remove the ids the root removed. The root group's own \
+     members stay the operator's to change.",
+);
+/// `serverless.state.membership.interval_millis`: the pause between passes.
+pub const MEMBER_INTERVAL_MILLIS: LongSetting = LongSetting::new(
+    "serverless.state.membership.interval_millis",
+    5_000,
+    100,
+    3_600_000,
+    Scope::Node,
+    "How often a data group leader compares its members with the root group's.",
+);
 /// `serverless.state.max_groups`: the most groups a node holds.
 pub const MAX_GROUPS: LongSetting = LongSetting::new(
     "serverless.state.max_groups",
@@ -184,6 +202,8 @@ pub static SETTINGS: &[&Setting] = &[
     SPLIT_CHECK_MILLIS.setting(),
     SPLIT_COOLDOWN_MILLIS.setting(),
     MAX_GROUPS.setting(),
+    MEMBER_AUTO.setting(),
+    MEMBER_INTERVAL_MILLIS.setting(),
     BACKEND.setting(),
     ENABLED.setting(),
     TICK_MILLIS.setting(),
@@ -264,6 +284,8 @@ pub struct Resolved {
     pub service: ServiceSettings,
     /// When a range leader splits its range.
     pub split: super::splitter::SplitSettings,
+    /// Whether data groups follow the root's members.
+    pub member: super::members_driver::MemberSettings,
 }
 
 /// Reads the settings from `source`.
@@ -309,6 +331,12 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
                 u64::try_from(SPLIT_COOLDOWN_MILLIS.get(source)?).unwrap_or(300_000),
             ),
             max_groups: count(MAX_GROUPS.get(source)?),
+        },
+        member: super::members_driver::MemberSettings {
+            auto: MEMBER_AUTO.get(source)?,
+            every: Duration::from_millis(
+                u64::try_from(MEMBER_INTERVAL_MILLIS.get(source)?).unwrap_or(5_000),
+            ),
         },
     })
 }

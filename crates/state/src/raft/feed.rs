@@ -120,6 +120,14 @@ impl Raft {
                     None => Reply::TooOld,
                 }
             }
+            // First byte: 1 while a member change is appended and not yet
+            // committed, so the configuration may yet be taken back.
+            Query::Members => {
+                let open = self.cfg_at.last().is_some_and(|i| *i > self.commit);
+                let mut bytes = vec![u8::from(open)];
+                bytes.extend_from_slice(&self.members.encode());
+                Reply::Members(bytes)
+            }
             other => self.kv.query(other),
         }
     }

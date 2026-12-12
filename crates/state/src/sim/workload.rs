@@ -264,6 +264,7 @@ impl Sim {
             | Reply::Moving { .. }
             | Reply::Range(_)
             | Reply::SplitPoint { .. }
+            | Reply::Members(_)
             | Reply::TooOld => {
                 if let Some(p) = self.pending.remove(&req) {
                     self.drop_op(&p);

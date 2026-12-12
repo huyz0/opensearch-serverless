@@ -98,6 +98,8 @@ pub enum Query {
     /// How full the group is and where it would cut: see
     /// [`Reply::SplitPoint`].
     SplitPoint,
+    /// The group's configuration: see [`Reply::Members`].
+    Members,
     /// What changed after apply index `after`, for keys with `prefix`: at
     /// most `max` changes, in log order.
     Changes {
@@ -156,6 +158,10 @@ pub enum Reply {
     /// The range the group serves and its pending split (the answer to
     /// [`Query::Range`]).
     Range(Box<crate::range::RangeState>),
+    /// The answer to [`Query::Members`]: a byte that is 1 while a member
+    /// change is appended and not committed, then the configuration as
+    /// [`crate::members::Members::encode`] writes it.
+    Members(Vec<u8>),
     /// The answer to [`Query::SplitPoint`].
     SplitPoint {
         /// Bytes the registers are charged.

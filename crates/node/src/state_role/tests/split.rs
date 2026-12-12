@@ -347,6 +347,28 @@ fn only_the_roots_own_members_change_its_map() {
     });
     let refused = oss_state::ranges::Groups::exchange(&outsider, ROOT, &write);
     assert!(!matches!(refused, Some(Reply::Swap(_))), "{refused:?}");
+    // Not even the first range's own key, with its own value.
+    let first = Request::Op(oss_state::Op::Create {
+        key: "ranges/".into(),
+        value: GROUP.to_le_bytes().to_vec(),
+        rand: 6,
+    });
+    let refused = oss_state::ranges::Groups::exchange(&outsider, ROOT, &first);
+    assert!(!matches!(refused, Some(Reply::Swap(_))), "{refused:?}");
+    // A member's write is shaped like a map entry or it is turned away.
+    for (key, value) in [
+        ("ranges/y", vec![1u8; 3]),
+        ("other", vec![0u8; 8]),
+        ("ranges/", vec![9u8; 8]),
+    ] {
+        let op = Request::Op(oss_state::Op::Create {
+            key: key.into(),
+            value,
+            rand: 7,
+        });
+        let got = oss_state::ranges::Groups::exchange(_store.groups(), ROOT, &op);
+        assert!(!matches!(got, Some(Reply::Swap(_))), "{key}: {got:?}");
+    }
     let read = Request::Query(Query::Get {
         key: "ranges/x".into(),
     });
@@ -357,4 +379,82 @@ fn only_the_roots_own_members_change_its_map() {
         )
         .then_some(())
     });
+}
+
+fn members_of(cluster: &Cluster, group: u64) -> Option<oss_state::members::Members> {
+    use oss_state::ranges::Groups;
+    let peer = super::super::NodeGroups::new(
+        cluster.names.clone(),
+        link(&cluster.addresses, &identity(&node_name(0), "e0")),
+        ClientSettings::default(),
+    );
+    match peer.exchange(group, &Request::Query(Query::Members)) {
+        Some(Reply::Members(bytes)) => oss_state::members::Members::decode(bytes.get(1..)?),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_data_group_lets_go_of_a_voter_the_root_removed() {
+    use oss_state::ranges::Groups;
+    let cluster = Cluster::new("follow", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let store = started(&cluster);
+    retry("bootstrap", || store.bootstrap(GROUP).ok());
+    let drivers: Vec<super::super::MemberDriver> = (0..3)
+        .map(|i| {
+            let names = cluster.names.clone();
+            let peer = link(
+                &cluster.addresses,
+                &identity(&node_name(i), &format!("e{i}")),
+            );
+            let roots: Arc<dyn super::super::Roots> = Arc::new(super::super::RootsOver::new(
+                Arc::new(RangeStore::new(super::super::NodeGroups::new(
+                    names.clone(),
+                    Arc::clone(&peer) as _,
+                    ClientSettings::default(),
+                ))),
+            ));
+            super::super::MemberDriver::start(
+                Arc::clone(&cluster.members[i].groups),
+                Arc::new(super::super::NodeGroups::new(
+                    names,
+                    peer as _,
+                    ClientSettings::default(),
+                )),
+                roots,
+                i as NodeId,
+                super::super::MemberSettings {
+                    auto: true,
+                    every: Duration::from_millis(200),
+                },
+            )
+            .expect("driver")
+        })
+        .collect();
+    // Nothing changes while the root and the group agree.
+    std::thread::sleep(Duration::from_millis(800));
+    let before = members_of(&cluster, GROUP).expect("members");
+    assert_eq!(before.voters.len(), 3);
+    assert!(before.learners.is_empty());
+    // The root removes a voter that does not lead the data group.
+    let root = store.groups();
+    let leader = cluster.leader().unwrap_or(0);
+    let victim = (0..3).find(|i| *i != leader).unwrap() as NodeId;
+    retry("a root member change", || {
+        let op = oss_state::Op::Member(oss_state::members::MemberOp::Remove { id: victim });
+        match root.exchange(ROOT, &Request::Op(op)) {
+            Some(Reply::Done) => Some(()),
+            _ => None,
+        }
+    });
+    // The data group lets it go too, with nobody asking it to.
+    retry("the removal in the data group", || {
+        members_of(&cluster, GROUP)
+            .filter(|m| !m.voters.contains(&victim) && m.removed.contains(&victim))
+            .map(|_| ())
+    });
+    for d in &drivers {
+        d.stop();
+    }
 }

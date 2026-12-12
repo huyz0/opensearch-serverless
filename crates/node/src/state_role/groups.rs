@@ -19,13 +19,35 @@ pub struct GroupEntry {
 }
 
 /// Every group this node holds a replica of.
-#[derive(Default)]
 pub struct GroupSet {
     map: RwLock<HashMap<u64, GroupEntry>>,
     joiner: RwLock<Option<Arc<dyn super::handlers::Joiner>>>,
+    first: std::sync::atomic::AtomicU64,
+}
+
+impl Default for GroupSet {
+    fn default() -> Self {
+        Self {
+            map: RwLock::default(),
+            joiner: RwLock::default(),
+            first: std::sync::atomic::AtomicU64::new(super::FIRST_RANGE),
+        }
+    }
 }
 
 impl GroupSet {
+    /// The group the root's first range must name.
+    #[must_use]
+    pub fn first_range(&self) -> u64 {
+        self.first.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Names another first range (a test's).
+    pub fn set_first_range(&self, group: u64) {
+        self.first
+            .store(group, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// A set holding one group.
     #[must_use]
     pub fn single(group: u64, members: Option<Members>, slot: Arc<ServiceSlot>) -> Arc<Self> {
