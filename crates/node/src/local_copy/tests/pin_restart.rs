@@ -58,7 +58,7 @@ fn named(copies: &LocalCopies) -> usize {
 
 /// The pin logs in `dir`, and every other file there.
 fn logs(dir: &TempDir) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(dir.path().join("pins"))
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir.path().join("pins.v2"))
         .unwrap()
         .map(|e| e.unwrap().path())
         .collect();
@@ -175,7 +175,7 @@ fn ac21_a_torn_append_is_cut_and_foreign_files_are_removed() {
         .and_then(|mut f| std::io::Write::write_all(&mut f, &[40, 0, 0, 0, 1, 2]))
         .unwrap();
     // A rewrite a crash left staged, and a log of another name's shard.
-    let pins = dir.path().join("pins");
+    let pins = dir.path().join("pins.v2");
     std::fs::write(pins.join("x.pins.tmp"), b"staged").unwrap();
     std::fs::copy(&log, pins.join(format!("{}.pins", "0".repeat(64)))).unwrap();
     std::fs::write(pins.join("notes.txt"), b"not ours").unwrap();

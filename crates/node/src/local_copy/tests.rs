@@ -19,6 +19,7 @@ mod evict;
 mod held;
 mod holder_room;
 mod holder_runs;
+mod layout;
 mod let_go;
 mod on_disks_copy;
 mod on_disks_read;
@@ -115,7 +116,7 @@ fn start(dir: &TempDir, s3: &Arc<Emulator>, bytes: u64, max: usize) -> Arc<Local
 
 /// The directory the extents live in.
 fn extents_dir(dir: &TempDir) -> std::path::PathBuf {
-    dir.path().join("extents")
+    dir.path().join("extents.v2")
 }
 
 fn read(store: &dyn BlobStore, key: &str, start: u64, len: u64) -> Vec<u8> {

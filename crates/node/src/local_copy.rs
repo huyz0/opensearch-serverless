@@ -27,6 +27,7 @@ mod disk_use;
 mod evict;
 mod held;
 mod held_runs;
+mod layout;
 mod named;
 mod peers;
 mod pin_log;
@@ -55,7 +56,10 @@ mod tests;
 const QUEUE: usize = 64;
 
 /// The subdirectory of the configured directory the extents live in.
-const SUBDIR: &str = "extents";
+const SUBDIR: &str = "extents.v2";
+
+/// The subdirectory older builds keep their extents in.
+const OLD_SUBDIR: &str = "extents";
 
 /// The memory one extent may take: its run in the index (the key kept once
 /// a blob there), its entries in what the open shards name (a shared key
@@ -259,6 +263,13 @@ impl LocalCopies {
                 settings.max_extents
             )
         })?;
+        let moved = layout::versioned(&settings.dir)
+            .map_err(|e| format!("{}: {e}", settings.dir.display()))?;
+        if moved > 0 {
+            eprintln!(
+                "local copies: moved {moved} director(ies) of an older build under versioned names"
+            );
+        }
         let path = settings.dir.join(SUBDIR);
         let dir = path.display();
         let local = Arc::new(FsStore::new(&path).map_err(|e| format!("{dir}: {e}"))?);
@@ -443,6 +454,7 @@ impl LocalCopies {
             stale: get(&s.stale),
             torn_pins: get(&s.torn_pins),
             pin_syncs: self.pin_files.syncs(),
+            held_on_disks: self.held_on_disks(),
         }
     }
 }

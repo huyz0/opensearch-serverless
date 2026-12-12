@@ -137,7 +137,7 @@ fn a_holder_sent_more_than_the_timeout_covers_is_waited_for() {
     let refresh = support::request(addr, "POST", "/big/_refresh", None).text();
     let took = started.elapsed();
     assert_eq!(refresh, ok, "published on the first round");
-    let held = bytes_under(&dir.path().join("c2").join("extents"));
+    let held = bytes_under(&dir.path().join("c2").join("extents.v2"));
     assert!(held > 1 << 20, "the holder copied {held} bytes");
     assert!(
         took > Duration::from_secs(2),

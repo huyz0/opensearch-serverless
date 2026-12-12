@@ -67,7 +67,7 @@ fn seed(root: &Path) {
 }
 
 fn pins(copies: &Path) -> bool {
-    std::fs::read_dir(copies.join("pins")).is_ok_and(|dir| {
+    std::fs::read_dir(copies.join("pins.v2")).is_ok_and(|dir| {
         dir.flatten()
             .any(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
     })
@@ -181,7 +181,7 @@ fn a_damaged_pinned_copy_is_found_corrupt_and_held_good_again() {
     assert_eq!(on.status, 200, "{}", on.text());
     assert!(until(20, || scrubbed(at, "files") >= 1), "{}", stats(at));
     assert_eq!(scrubbed(at, "corrupt"), 0);
-    assert!(damage(&copies[holder].join("extents")) >= 1);
+    assert!(damage(&copies[holder].join("extents.v2")) >= 1);
     assert!(until(30, || scrubbed(at, "repaired") >= 1), "{}", stats(at));
     assert!(scrubbed(at, "corrupt") >= 1);
     // A full cycle after the repair takes in every damaged run; the

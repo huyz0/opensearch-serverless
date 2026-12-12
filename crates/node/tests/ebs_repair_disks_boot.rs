@@ -416,7 +416,7 @@ fn damage(dir: &Path) -> usize {
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if !path.ends_with("pins") {
+            if !path.ends_with("pins.v2") {
                 damaged += damage(&path);
             }
             continue;

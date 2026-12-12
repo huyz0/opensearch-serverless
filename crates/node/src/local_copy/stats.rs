@@ -37,6 +37,8 @@ pub struct Stats {
     pub torn_pins: u64,
     /// Pin log appends fsynced.
     pub pin_syncs: u64,
+    /// Held shards whose index keeps its files on node disks, now.
+    pub held_on_disks: u64,
 }
 
 impl Stats {
@@ -58,9 +60,10 @@ impl Stats {
             ("stale", self.stale),
             ("torn_pins", self.torn_pins),
             ("pin_syncs", self.pin_syncs),
+            ("held_on_disks", self.held_on_disks),
         ];
         // ALLOC: one small object a stats call.
-        let mut out = String::with_capacity(320);
+        let mut out = String::with_capacity(352);
         out.push('{');
         for (i, (name, n)) in fields.iter().enumerate() {
             let comma = if i == 0 { "" } else { "," };
@@ -81,11 +84,15 @@ mod tests {
         let stats = Stats {
             rebuilt: 1,
             pin_syncs: 14,
+            held_on_disks: 15,
             ..Stats::default()
         };
         let json = stats.json();
         assert!(json.starts_with(r#"{"rebuilt":1,"discarded":0,"#), "{json}");
-        assert!(json.ends_with(r#""pin_syncs":14}"#), "{json}");
-        assert_eq!(json.matches(':').count(), 14);
+        assert!(
+            json.ends_with(r#""pin_syncs":14,"held_on_disks":15}"#),
+            "{json}"
+        );
+        assert_eq!(json.matches(':').count(), 15);
     }
 }

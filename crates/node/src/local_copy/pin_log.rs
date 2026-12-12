@@ -3,9 +3,11 @@
 //! confirmation counts on them, and replayed at start before any eviction.
 //!
 //! A log is frames: the payload's length and CRC-32 (each a little-endian
-//! `u32`), then the payload. The first frame names the shard, and its index
-//! when known (docs/specs/ebs-drain: a format older binaries cannot read,
-//! so they discard such a log; no rollback past it); the rest are
+//! `u32`), then the payload. The first frame names the shard, its index
+//! when known and its mode, after a magic and the format's version; a log
+//! of a later version stops the start rather than being removed. The logs
+//! live in their own directory, [`SUBDIR`], which an older build never
+//! reads (docs/specs/ebs-accept, EA-vi design P). The rest are
 //! a request applied ([`Op::Apply`]), a release alone ([`Op::Release`], a
 //! request refused after its generation let sets go) or a set restored
 //! ([`Op::Restore`], what a rewrite writes). Replay stops at the first
@@ -27,10 +29,13 @@ use super::named::Run;
 
 mod codec;
 
-use codec::{Parsed, frame, op_payload, parse, read_frame, shard_payload};
+use codec::{Parsed, VERSION, frame, op_payload, parse, read_frame, shard_payload};
 
 /// The subdirectory of the configured directory the logs live in.
-pub(super) const SUBDIR: &str = "pins";
+pub(super) const SUBDIR: &str = "pins.v2";
+
+/// The subdirectory older builds keep their logs in.
+pub(super) const OLD_SUBDIR: &str = "pins";
 
 /// A log's file name ends with it; a rewrite's staged file adds [`STAGED`].
 const SUFFIX: &str = ".pins";
@@ -73,14 +78,15 @@ pub(super) struct Pending {
 }
 
 /// One held shard a replay found: its name, its index name when the log
-/// knows it, its pins and its log.
-pub(super) type Replay = (String, Option<String>, ShardPins<Run>, LogState);
+/// knows it, whether its index keeps its files on node disks, its pins
+/// and its log.
+pub(super) type Replay = (String, Option<String>, bool, ShardPins<Run>, LogState);
 
 /// What a replay found.
 #[derive(Debug, Default)]
 pub(super) struct Replayed {
     /// Each held shard with pins: its name, its index name when the log
-    /// knows it, its pins and its log.
+    /// knows it, its mode, its pins and its log.
     pub shards: Vec<Replay>,
     /// Logs cut at a frame that did not check.
     pub torn: u64,
@@ -171,7 +177,7 @@ impl PinFiles {
     /// what this one left.
     pub(super) fn record(
         &self,
-        (shard, index): (&str, Option<&str>),
+        (shard, index, on_disks): (&str, Option<&str>, bool),
         state: &mut LogState,
         op: &Op<Run>,
         next: &ShardPins<Run>,
@@ -180,12 +186,12 @@ impl PinFiles {
             return Err(io::Error::other("a pin log fsync failed: restart"));
         }
         if state.stale || self.cut(shard, state) {
-            self.rewrite((shard, index), state, next)?;
+            self.rewrite((shard, index, on_disks), state, next)?;
             return Ok(None);
         }
-        let pending = self.append((shard, index), state, op)?;
+        let pending = self.append((shard, index, on_disks), state, op)?;
         if state.len > COMPACT_MIN.max(state.rewritten.saturating_mul(2))
-            && self.rewrite((shard, index), state, next).is_ok()
+            && self.rewrite((shard, index, on_disks), state, next).is_ok()
         {
             return Ok(None);
         }
@@ -202,14 +208,14 @@ impl PinFiles {
 
     fn append(
         &self,
-        (shard, index): (&str, Option<&str>),
+        (shard, index, on_disks): (&str, Option<&str>, bool),
         state: &mut LogState,
         op: &Op<Run>,
     ) -> io::Result<Pending> {
         // ALLOC: one request's frames, bounded by its 256 files.
         let mut bytes = Vec::new();
         if state.len == 0 {
-            frame(&mut bytes, |p| shard_payload(p, shard, index))?;
+            frame(&mut bytes, |p| shard_payload(p, shard, index, on_disks))?;
         }
         frame(&mut bytes, |p| op_payload(p, op))?;
         let path = self.path(shard);
@@ -240,7 +246,7 @@ impl PinFiles {
     /// The staged file could not be written or put in place.
     pub(super) fn rewrite(
         &self,
-        (shard, index): (&str, Option<&str>),
+        (shard, index, on_disks): (&str, Option<&str>, bool),
         state: &mut LogState,
         pins: &ShardPins<Run>,
     ) -> io::Result<()> {
@@ -254,7 +260,7 @@ impl PinFiles {
         // ALLOC: one restore frame's runs, at most `RESTORE_RUNS`.
         let mut chunk: Vec<Run> = Vec::with_capacity(RESTORE_RUNS);
         let mut len = 0u64;
-        frame(&mut bytes, |p| shard_payload(p, shard, index))?;
+        frame(&mut bytes, |p| shard_payload(p, shard, index, on_disks))?;
         for (key, set) in pins.each() {
             let mut runs = set.iter();
             loop {
@@ -316,6 +322,9 @@ impl PinFiles {
     /// The directory cannot be read, or a log cannot be read, cut or
     /// removed.
     pub(super) fn replay(&self) -> io::Result<Replayed> {
+        // Before any log is cut or removed: a later format stops the start
+        // with every log as it was.
+        self.no_later_format()?;
         let mut replayed = Replayed::default();
         // ALLOC: one key a distinct blob the logs name, shared by their runs.
         let mut keys: HashSet<Arc<str>> = HashSet::new();
@@ -350,6 +359,36 @@ impl PinFiles {
         Ok(replayed)
     }
 
+    /// Fails on the first log whose shard frame is of a later format.
+    fn no_later_format(&self) -> io::Result<()> {
+        // ALLOC: one frame's payload at a time, at most `MAX_FRAME`.
+        let mut payload = Vec::new();
+        // LIST: of the node's own pin directory, once at start; no S3 request.
+        for entry in std::fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let ours = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(SUFFIX));
+            if !ours || !entry.file_type()?.is_file() {
+                continue;
+            }
+            let mut reader = BufReader::new(File::open(&path)?);
+            if read_frame(&mut reader, &mut payload)?.is_none() {
+                continue;
+            }
+            if let Some(Parsed::Later(version)) = parse(&payload, &mut |k| Arc::from(k)) {
+                // ALLOC: one message, the start then stops.
+                return Err(io::Error::other(format!(
+                    "{}: a pin log of format {version}, later than this build's {VERSION}",
+                    path.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     fn replay_one(
         &self,
         path: &Path,
@@ -362,7 +401,7 @@ impl PinFiles {
         // ALLOC: one frame's payload at a time, at most `MAX_FRAME`.
         let mut payload = Vec::new();
         let mut valid = 0u64;
-        let mut shard: Option<(String, Option<String>)> = None;
+        let mut shard: Option<(String, Option<String>, bool)> = None;
         let mut pins = ShardPins::new();
         let mut intern = |key: &str| -> Arc<str> {
             keys.get(key).cloned().unwrap_or_else(|| {
@@ -373,8 +412,13 @@ impl PinFiles {
         };
         while let Some(len) = read_frame(&mut reader, &mut payload)? {
             match (&shard, parse(&payload, &mut intern)) {
-                (None, Some(Parsed::Shard(name, index))) if self.path(&name) == path => {
-                    shard = Some((name, index));
+                (None, Some(Parsed::Shard(name, index, on_disks))) if self.path(&name) == path => {
+                    shard = Some((name, index, on_disks));
+                }
+                // Never read, and never removed: what it pins is not known
+                // (the check before the replay stops the start first).
+                (None, Some(Parsed::Later(_))) => {
+                    return Err(io::Error::other("a pin log of a later format"));
                 }
                 (Some(_), Some(Parsed::Op(op))) => match op {
                     Op::Apply(key, files, runs) => {
@@ -389,7 +433,7 @@ impl PinFiles {
             }
             valid = valid.saturating_add(len);
         }
-        let Some((shard, index)) = shard else {
+        let Some((shard, index, on_disks)) = shard else {
             return Ok(None);
         };
         if valid != on_disk {
@@ -406,8 +450,26 @@ impl PinFiles {
             rewritten: 0,
             stale: false,
         };
-        Ok(Some((shard, index, pins, state)))
+        Ok(Some((shard, index, on_disks, pins, state)))
     }
+}
+
+/// Writes a log at `path` whose shard frame is of a later format.
+#[cfg(test)]
+// ARITH: the version is a small constant; an overflow panics the test.
+#[allow(clippy::arithmetic_side_effects)]
+pub(super) fn plant_later(path: &Path) {
+    let mut payload = Vec::new();
+    assert!(shard_payload(&mut payload, "x/0", None, true));
+    // The tag and the magic come before the version.
+    payload[5] = VERSION + 1;
+    let mut bytes = Vec::new();
+    frame(&mut bytes, |p| {
+        p.extend_from_slice(&payload);
+        true
+    })
+    .unwrap();
+    std::fs::write(path, bytes).unwrap();
 }
 
 const HEX: &[u8; 16] = b"0123456789abcdef";

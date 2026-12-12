@@ -144,7 +144,7 @@ fn the_scrub_off_and_a_good_cycle_ask_for_nothing_and_a_repair_gets_only_the_bad
         "two cycles over one held run of two good pinned files",
     );
     // A byte of the second file flipped on disk.
-    let files = files_under(&r.dir.path().join("extents"));
+    let files = files_under(&r.dir.path().join("extents.v2"));
     assert_eq!(files.len(), 1, "one local run");
     let mut bytes = std::fs::read(&files[0]).unwrap();
     assert_eq!(bytes.len() as u64, r.total);

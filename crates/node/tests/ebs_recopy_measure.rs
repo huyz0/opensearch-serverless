@@ -298,7 +298,7 @@ fn measure(i: usize, cell: Cell) -> Figures {
         spares_confirmed: confirmed,
         lost_bytes: killed
             .iter()
-            .map(|s| du(&dir.path().join(NODES[*s].0).join("extents")))
+            .map(|s| du(&dir.path().join(NODES[*s].0).join("extents.v2")))
             .sum(),
         ..Figures::default()
     };
@@ -333,7 +333,7 @@ fn measure(i: usize, cell: Cell) -> Figures {
     // Only a node that held copies has a record to repair.
     let dead: Vec<String> = killed
         .iter()
-        .filter(|s| du(&dir.path().join(NODES[**s].0).join("pins")) > 0)
+        .filter(|s| du(&dir.path().join(NODES[**s].0).join("pins.v2")) > 0)
         .map(|s| NODES[*s].0.to_owned())
         .collect();
     // A node's drop can wait out a copy ask's deadline: the kills run

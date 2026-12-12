@@ -109,7 +109,9 @@ impl LocalCopies {
         }
         // Every extent the commit's set holds: an increment's base too, so
         // a base whose copy never finished is copied now.
-        let (set, pending) = self.pin((shard, index), key, shape, files)?;
+        // A copy not counted as the object store's is an `ebs` shard's: the
+        // writer's own, a successor's or from named peers.
+        let (set, pending) = self.pin((shard, index, !copier.1), key, shape, files)?;
         if let Some(pending) = pending
             && self.pin_files.sync(pending).is_err()
         {

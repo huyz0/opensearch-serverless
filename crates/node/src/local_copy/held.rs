@@ -62,6 +62,10 @@ pub(super) struct Held {
     log: LogState,
     /// The shard's index name, from a writer's request or the log.
     index: Option<Arc<str>>,
+    /// Whether its index keeps its files on node disks: set by the first
+    /// copy that was not from the object store, and never cleared (an
+    /// index's mode does not change).
+    on_disks: bool,
     /// When a confirmation for it was last answered; `None`: not since start.
     touched: Option<Instant>,
 }
@@ -106,7 +110,7 @@ pub(super) fn restore(files: &PinFiles, shared: &Shared) -> std::io::Result<u64>
     let replayed = files.replay()?;
     let mut named = shared.named.lock().unwrap_or_else(PoisonError::into_inner);
     let mut pins = shared.pins.lock().unwrap_or_else(PoisonError::into_inner);
-    for (shard, index, replayed_pins, log) in replayed.shards {
+    for (shard, index, on_disks, replayed_pins, log) in replayed.shards {
         let pinned = replayed_pins.pinned();
         let name = held_name(&shard);
         if named.pin(&name, &borrowed(&pinned), usize::MAX).is_none() {
@@ -132,6 +136,7 @@ pub(super) fn restore(files: &PinFiles, shared: &Shared) -> std::io::Result<u64>
                 bytes,
                 log,
                 index: index.map(Arc::from),
+                on_disks,
                 touched: None,
             },
         );
@@ -143,6 +148,16 @@ pub(super) fn restore(files: &PinFiles, shared: &Shared) -> std::io::Result<u64>
 }
 
 impl LocalCopies {
+    /// The held shards whose index keeps its files on node disks.
+    pub(super) fn held_on_disks(&self) -> u64 {
+        let pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        pins.by_shard.values().filter(|h| h.on_disks).count() as u64
+    }
+
     /// The pins' share of the extent bound.
     pub(super) fn pin_cap(&self) -> usize {
         self.extents.max_len().saturating_mul(PINNED_PERCENT) / 100
@@ -157,7 +172,7 @@ impl LocalCopies {
     /// copies count.
     fn pin(
         &self,
-        (shard, index): (&str, Option<&str>),
+        (shard, index, on_disks): (&str, Option<&str>, bool),
         key: CommitKey,
         shape: Files,
         files: &[CopyFile],
@@ -190,6 +205,9 @@ impl LocalCopies {
             // rewritten with it by this request's change.
             held.log.stale |= held.log.len > 0;
         }
+        // Set once a log records it: a log started as a hybrid shard's is
+        // rewritten with the mode.
+        let flip = on_disks && !held.on_disks;
         let others = pins.stored.saturating_sub(held.pins.stored());
         let mut next = held.pins.clone();
         let mut result = next
@@ -216,11 +234,19 @@ impl LocalCopies {
             (next.sets() != held.pins.sets()).then_some(Op::Release(key.generation))
         };
         let pending = match op.map(|op| {
-            self.pin_files
-                .record((shard, held.index.as_deref()), &mut held.log, &op, &next)
+            held.log.stale |= flip && held.log.len > 0;
+            self.pin_files.record(
+                (shard, held.index.as_deref(), held.on_disks || flip),
+                &mut held.log,
+                &op,
+                &next,
+            )
         }) {
             None => None,
-            Some(Ok(pending)) => pending,
+            Some(Ok(pending)) => {
+                held.on_disks |= flip;
+                pending
+            }
             Some(Err(_)) => {
                 // Not on disk: the pins stay as they were, and what this
                 // request named is let go.

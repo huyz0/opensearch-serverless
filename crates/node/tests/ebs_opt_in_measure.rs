@@ -251,13 +251,13 @@ fn recopy_after_a_holder_is_lost() {
     std::thread::sleep(Duration::from_secs(1));
     let held: Vec<u64> = copies
         .iter()
-        .map(|c| bytes_under(&c.join("extents")))
+        .map(|c| bytes_under(&c.join("extents.v2")))
         .collect();
     println!("held bytes by node: {held:?}");
     // The node holding the most other than the first (the one asked) is lost.
     let lost = (1..3).max_by_key(|&i| held[i]).unwrap();
     let survivor_dir = &copies[3 - lost];
-    let before = bytes_under(&survivor_dir.join("extents"));
+    let before = bytes_under(&survivor_dir.join("extents.v2"));
     drop(nodes[lost].take());
     println!("stopped n{}", lost + 1);
     let addr = nodes[0].as_ref().unwrap().addr();
@@ -273,7 +273,7 @@ fn recopy_after_a_holder_is_lost() {
         std::thread::sleep(Duration::from_millis(200));
     }
     let took = started.elapsed();
-    let after = bytes_under(&survivor_dir.join("extents"));
+    let after = bytes_under(&survivor_dir.join("extents.v2"));
     let copied = after.saturating_sub(before);
     println!(
         "re-copy: published again after {took:?} ({tries} refused refreshes); n{} copied {:.1} MiB ({:.1} MiB/s)",
