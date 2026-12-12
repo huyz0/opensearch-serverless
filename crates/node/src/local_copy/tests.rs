@@ -33,6 +33,7 @@ mod scrub;
 mod scrub_repair;
 mod scrub_run;
 mod shed;
+mod start_keeps;
 
 const WAIT: Duration = Duration::from_secs(10);
 

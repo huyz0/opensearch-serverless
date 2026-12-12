@@ -16,8 +16,8 @@ use oss_cluster::pins::{CommitKey, Files, PinRefusal, ShardPins};
 use oss_transport::actions::copy_confirm::CopyFile;
 
 use super::named::{Run, held_name};
-use super::pin_log::{LogState, Op, Pending, PinFiles};
-use super::{LocalCopies, Owned, Shared, evict, held_runs, worker};
+use super::pin_log::{LogState, Op, Pending};
+use super::{LocalCopies, Owned, evict, held_runs, worker};
 use crate::copy_confirm::CopyFailure;
 
 #[path = "answer.rs"]
@@ -30,12 +30,15 @@ mod holder_counts;
 mod let_go;
 #[path = "peer_hold.rs"]
 pub(super) mod peer_hold;
+#[path = "held_restore.rs"]
+mod restore;
 #[path = "scrub_peers.rs"]
 mod scrub_peers;
 #[path = "shed.rs"]
 mod shed;
 
 pub(super) use answer::Holders;
+pub(super) use restore::{holds_any, on_disks_runs, restore};
 pub use scrub_peers::{SCRUB_PEER_DEADLINE, ScrubSource, ScrubSources};
 
 /// The buffer one holder copy streams through.
@@ -97,54 +100,6 @@ fn pinned_bytes(pins: &ShardPins<Run>) -> u64 {
 fn borrowed(pinned: &BTreeSet<Run>) -> Vec<(&str, u64, u64)> {
     // ALLOC: one borrowed entry an extent the shard pins.
     pinned.iter().map(|(k, o, l)| (&**k, *o, *l)).collect()
-}
-
-/// Replays the pin logs of `files` into `shared` before any copy or
-/// eviction: every held shard's pins named again under its held name, with
-/// no cap (the pins were taken within it). Returns the logs cut short.
-///
-/// # Errors
-///
-/// A log could not be read, cut or removed.
-pub(super) fn restore(files: &PinFiles, shared: &Shared) -> std::io::Result<u64> {
-    let replayed = files.replay()?;
-    let mut named = shared.named.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut pins = shared.pins.lock().unwrap_or_else(PoisonError::into_inner);
-    for (shard, index, on_disks, replayed_pins, log) in replayed.shards {
-        let pinned = replayed_pins.pinned();
-        let name = held_name(&shard);
-        if named.pin(&name, &borrowed(&pinned), usize::MAX).is_none() {
-            // More pins than the index holds now: the bound shrank. Given
-            // up, so a writer's increment is answered `NeedWhole`.
-            files.remove(&shard)?;
-            shared.discarded.fetch_add(1, Ordering::Relaxed);
-            continue;
-        }
-        // The keys the named extents hold, shared with the pins.
-        let mut shared_keys = ShardPins::new();
-        for (key, set) in replayed_pins.each() {
-            shared_keys.restore(key, set.iter().map(|(k, o, l)| (named.intern(k), *o, *l)));
-        }
-        pins.stored = pins.stored.saturating_add(shared_keys.stored());
-        let bytes = pinned_bytes(&shared_keys);
-        pins.bytes = pins.bytes.saturating_add(bytes);
-        // ALLOC: one entry a held shard, bounded by the pins' share of the index.
-        pins.by_shard.insert(
-            shard,
-            Held {
-                pins: shared_keys,
-                bytes,
-                log,
-                index: index.map(Arc::from),
-                on_disks,
-                touched: None,
-            },
-        );
-    }
-    shared
-        .discarded
-        .fetch_add(replayed.discarded, Ordering::Relaxed);
-    Ok(replayed.torn)
 }
 
 impl LocalCopies {

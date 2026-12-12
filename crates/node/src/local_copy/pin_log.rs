@@ -11,15 +11,15 @@
 //! a request applied ([`Op::Apply`]), a release alone ([`Op::Release`], a
 //! request refused after its generation let sets go) or a set restored
 //! ([`Op::Restore`], what a rewrite writes). Replay stops at the first
-//! frame that is short or does not check (a crash cut the append short:
-//! nothing counted on it) and cuts the file there. A log grown past twice
+//! frame that is short or does not check, and cuts the file there when a
+//! crash cut the append short (nothing counted on it) or the log is a
+//! hybrid shard's; other damage to a log that may be a shard's on node
+//! disks stops the start (`replay.rs`). A log grown past twice
 //! its last rewrite, and past [`COMPACT_MIN`], is rewritten as a snapshot.
 
-use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufReader, BufWriter, ErrorKind, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use oss_cluster::pins::{CommitKey, Files, ShardPins};
@@ -28,8 +28,11 @@ use sha2::{Digest, Sha256};
 use super::named::Run;
 
 mod codec;
+mod replay;
 
-use codec::{Parsed, VERSION, frame, op_payload, parse, read_frame, shard_payload};
+#[cfg(test)]
+use codec::VERSION;
+use codec::{frame, op_payload, shard_payload};
 
 /// The subdirectory of the configured directory the logs live in.
 pub(super) const SUBDIR: &str = "pins.v2";
@@ -154,7 +157,7 @@ impl PinFiles {
     }
 
     /// The log of `shard`: a digest of its name, so any name fits.
-    fn path(&self, shard: &str) -> PathBuf {
+    pub(super) fn path(&self, shard: &str) -> PathBuf {
         let digest = Sha256::digest(shard.as_bytes());
         // ALLOC: one file name, 64 hex digits and the suffix.
         let mut name = String::with_capacity(70);
@@ -310,147 +313,6 @@ impl PinFiles {
             Err(e) => Err(e),
             Ok(()) => sync_dir(&self.dir),
         }
-    }
-
-    /// Replays every log, with keys made by `intern`: cuts each at its first
-    /// frame that does not check, and removes staged rewrites, logs whose
-    /// first frame does not name the shard their name is the digest of,
-    /// and logs that leave nothing pinned.
-    ///
-    /// # Errors
-    ///
-    /// The directory cannot be read, or a log cannot be read, cut or
-    /// removed.
-    pub(super) fn replay(&self) -> io::Result<Replayed> {
-        // Before any log is cut or removed: a later format stops the start
-        // with every log as it was.
-        self.no_later_format()?;
-        let mut replayed = Replayed::default();
-        // ALLOC: one key a distinct blob the logs name, shared by their runs.
-        let mut keys: HashSet<Arc<str>> = HashSet::new();
-        // LIST: of the node's own pin directory, once at start; no S3 request.
-        for entry in std::fs::read_dir(&self.dir)? {
-            let entry = entry?;
-            // Only files are the logs' (a directory of that name is left).
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if name.ends_with(STAGED) {
-                std::fs::remove_file(&path)?;
-                replayed.discarded = replayed.discarded.saturating_add(1);
-                continue;
-            }
-            if !name.ends_with(SUFFIX) {
-                continue;
-            }
-            match self.replay_one(&path, &mut keys, &mut replayed.torn)? {
-                Some(shard) => replayed.shards.push(shard),
-                None => {
-                    std::fs::remove_file(&path)?;
-                    replayed.discarded = replayed.discarded.saturating_add(1);
-                }
-            }
-        }
-        sync_dir(&self.dir)?;
-        Ok(replayed)
-    }
-
-    /// Fails on the first log whose shard frame is of a later format.
-    fn no_later_format(&self) -> io::Result<()> {
-        // ALLOC: one frame's payload at a time, at most `MAX_FRAME`.
-        let mut payload = Vec::new();
-        // LIST: of the node's own pin directory, once at start; no S3 request.
-        for entry in std::fs::read_dir(&self.dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            let ours = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.ends_with(SUFFIX));
-            if !ours || !entry.file_type()?.is_file() {
-                continue;
-            }
-            let mut reader = BufReader::new(File::open(&path)?);
-            if read_frame(&mut reader, &mut payload)?.is_none() {
-                continue;
-            }
-            if let Some(Parsed::Later(version)) = parse(&payload, &mut |k| Arc::from(k)) {
-                // ALLOC: one message, the start then stops.
-                return Err(io::Error::other(format!(
-                    "{}: a pin log of format {version}, later than this build's {VERSION}",
-                    path.display()
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    fn replay_one(
-        &self,
-        path: &Path,
-        keys: &mut HashSet<Arc<str>>,
-        torn: &mut u64,
-    ) -> io::Result<Option<Replay>> {
-        let file = File::open(path)?;
-        let on_disk = file.metadata()?.len();
-        let mut reader = BufReader::new(file);
-        // ALLOC: one frame's payload at a time, at most `MAX_FRAME`.
-        let mut payload = Vec::new();
-        let mut valid = 0u64;
-        let mut shard: Option<(String, Option<String>, bool)> = None;
-        let mut pins = ShardPins::new();
-        let mut intern = |key: &str| -> Arc<str> {
-            keys.get(key).cloned().unwrap_or_else(|| {
-                let key: Arc<str> = Arc::from(key);
-                keys.insert(Arc::clone(&key));
-                key
-            })
-        };
-        while let Some(len) = read_frame(&mut reader, &mut payload)? {
-            match (&shard, parse(&payload, &mut intern)) {
-                (None, Some(Parsed::Shard(name, index, on_disks))) if self.path(&name) == path => {
-                    shard = Some((name, index, on_disks));
-                }
-                // Never read, and never removed: what it pins is not known
-                // (the check before the replay stops the start first).
-                (None, Some(Parsed::Later(_))) => {
-                    return Err(io::Error::other("a pin log of a later format"));
-                }
-                (Some(_), Some(Parsed::Op(op))) => match op {
-                    Op::Apply(key, files, runs) => {
-                        pins.apply(key, files, &runs);
-                    }
-                    Op::Release(generation) => {
-                        pins.release_below(generation);
-                    }
-                    Op::Restore(key, runs) => pins.restore(key, runs),
-                },
-                _ => break,
-            }
-            valid = valid.saturating_add(len);
-        }
-        let Some((shard, index, on_disks)) = shard else {
-            return Ok(None);
-        };
-        if valid != on_disk {
-            *torn = torn.saturating_add(1);
-            let file = OpenOptions::new().write(true).open(path)?;
-            file.set_len(valid)?;
-            file.sync_all()?;
-        }
-        if pins.is_empty() {
-            return Ok(None);
-        }
-        let state = LogState {
-            len: valid,
-            rewritten: 0,
-            stale: false,
-        };
-        Ok(Some((shard, index, on_disks, pins, state)))
     }
 }
 

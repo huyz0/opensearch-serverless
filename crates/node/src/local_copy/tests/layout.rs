@@ -109,6 +109,7 @@ fn an_older_builds_start_over_the_versioned_layout_changes_no_file() {
         &old_extents,
         &Arc::new(oss_blob::copy::Extents::new(100)),
         &shared,
+        &|_, _, _| false,
     )
     .unwrap();
     assert_eq!(snapshot(dir.path()), before, "no file changed");

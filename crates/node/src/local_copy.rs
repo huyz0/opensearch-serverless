@@ -278,13 +278,21 @@ impl LocalCopies {
             named: Mutex::new(named::Named::new(settings.max_extents)),
             ..Shared::default()
         });
-        rebuild::rebuild(&local, &extents, &shared).map_err(|e| format!("{dir}: {e}"))?;
+        // The logs first: what shards on node disks pin is never deleted.
         let pins_dir = settings.dir.join(pin_log::SUBDIR);
         let pins_shown = pins_dir.display().to_string();
         let pin_files =
             pin_log::PinFiles::new(pins_dir).map_err(|e| format!("{pins_shown}: {e}"))?;
         let torn = held::restore(&pin_files, &shared).map_err(|e| format!("{pins_shown}: {e}"))?;
         shared.torn_pins.fetch_add(torn, Ordering::Relaxed);
+        let protected = held::on_disks_runs(&shared);
+        let protected = |key: &str, offset: u64, len: u64| {
+            protected
+                .get(key)
+                .is_some_and(|runs| held::holds_any(runs, offset, len))
+        };
+        rebuild::rebuild(&local, &extents, &shared, &protected)
+            .map_err(|e| format!("{dir}: {e}"))?;
         let holder_pace = Arc::new(TwoClassPace::new(
             settings.bytes_per_second,
             settings.bytes_per_second,
