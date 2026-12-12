@@ -141,6 +141,31 @@ pub const ROLL_AFTER_SECONDS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.wal.node_log.quorum.max_unpublished_millis`: how long a
+/// shard on node disks may hold log records it has not published (its
+/// publishes not confirmed by enough copies) before writes to it are
+/// refused 429; 0 never refuses. Ten minutes by default (docs/specs/ebs-accept,
+/// EA-vi design L): its records hold back the trim of its whole epoch.
+pub const MAX_UNPUBLISHED_MILLIS: LongSetting = LongSetting::new(
+    "serverless.wal.node_log.quorum.max_unpublished_millis",
+    600_000,
+    0,
+    86_400_000,
+    Scope::Node,
+    "Milliseconds a shard on node disks may hold quorum write log records unpublished before its writes are refused 429; 0 never refuses.",
+)
+.dynamic();
+
+/// The unpublished bound `source` (the cluster register) sets; a value
+/// out of bounds keeps the default.
+#[must_use]
+pub fn unpublished_bound(source: &dyn Source) -> std::time::Duration {
+    let value = MAX_UNPUBLISHED_MILLIS
+        .get(source)
+        .unwrap_or_else(|_| MAX_UNPUBLISHED_MILLIS.default());
+    std::time::Duration::from_millis(u64::try_from(value).unwrap_or(0))
+}
+
 /// How the quorum log writer waits, as `source` (the cluster register)
 /// sets it; a value out of bounds keeps the default.
 #[cfg(feature = "writer")]
@@ -213,6 +238,7 @@ pub static SETTINGS: &[&Setting] = &[
     WINDOW_MICROS.setting(),
     SEAL_TIMEOUT_MILLIS.setting(),
     ROLL_AFTER_SECONDS.setting(),
+    MAX_UNPUBLISHED_MILLIS.setting(),
 ];
 
 #[cfg(all(test, feature = "writer"))]
@@ -223,9 +249,22 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::{
-        ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, ROLL_AFTER_SECONDS,
-        SEAL_TIMEOUT_MILLIS, WINDOW_MICROS, epochs_held_warning, writer_config,
+        ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, MAX_UNPUBLISHED_MILLIS,
+        ROLL_AFTER_SECONDS, SEAL_TIMEOUT_MILLIS, WINDOW_MICROS, epochs_held_warning,
+        unpublished_bound, writer_config,
     };
+
+    #[test]
+    fn the_unpublished_bound_is_dynamic_ten_minutes_unset_and_zero_off() {
+        assert!(MAX_UNPUBLISHED_MILLIS.setting().dynamic);
+        let none: BTreeMap<String, String> = BTreeMap::new();
+        assert_eq!(unpublished_bound(&none), Duration::from_secs(600));
+        let key = "serverless.wal.node_log.quorum.max_unpublished_millis";
+        let off: BTreeMap<String, String> = [(key.to_owned(), "0".to_owned())].into();
+        assert_eq!(unpublished_bound(&off), Duration::ZERO);
+        let bad: BTreeMap<String, String> = [(key.to_owned(), "-5".to_owned())].into();
+        assert_eq!(unpublished_bound(&bad), Duration::from_secs(600));
+    }
 
     #[test]
     fn epochs_held_warns_once_a_crossing() {

@@ -30,6 +30,7 @@ mod lanes;
 mod peer_reads;
 mod quorum_log;
 mod quorum_writer;
+mod released;
 mod scrub;
 mod state_role;
 
@@ -177,12 +178,14 @@ pub(super) fn wire(
         )?),
         None => None,
     };
-    // ALLOC: at most five guards, once a node. A Vec drops its items first
+    let releasing = released::wire(&assembled.role, config, store)?;
+    // ALLOC: at most six guards, once a node. A Vec drops its items first
     // to last: the upkeep thread stops before the replica closer runs.
     let mut guards: Vec<_> = quorum_log::upkeep(&slots.quorum, (config, &state), committer)?
         .into_iter()
         .collect();
     guards.extend(quorum_log::closer(&slots.quorum)?);
+    guards.extend(releasing);
     if let Some(state) = slots.state.as_ref() {
         guards.push(state_role::wire(
             state,

@@ -88,6 +88,7 @@ pub use capacity::{
     EVICT_AFTER_MILLIS, EVICT_HEADROOM_PERCENT, MAX_SHARDS, PINNED_INDEXES,
     SETTINGS as CAPACITY_SETTINGS, ShardCap, ShardCapStats,
 };
+pub use committers::{Fate, MAX_LOOKS, MAX_RELEASED, ReleasedLook, ReleasedStats};
 pub use dead_log_pass::{
     DeadLogParts, DeadLogPass, DeadLogReport, DeadMailbox, DeadSnapshot, OwnCover, REAPERS,
 };
@@ -344,6 +345,7 @@ impl WriterRole {
             if let Some(p) = &self.publishing {
                 p.forget(&key);
             }
+            self.note_released(&key);
             self.log_forget(&key);
             if let Some(t) = self.tail.get() {
                 t.released(uuid, shard);
@@ -377,7 +379,7 @@ impl WriterRole {
     ) -> Vec<Result<Written, Failure>> {
         // Held to the end: the slot is given back once the group's records
         // have landed or failed.
-        let _admitted = match self.admit_group(&index.name, group.len()) {
+        let _admitted = match self.admit_shard_group(&slot, (index, shard), group.len()) {
             Ok(permit) => permit,
             Err(refused) => return refused,
         };

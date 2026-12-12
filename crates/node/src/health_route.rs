@@ -377,6 +377,7 @@ impl crate::assemble::Assembled {
                     ];
                     parts.extend(crate::copies_parts::local_parts(search.local_copies()));
                     parts.extend([("holder", holder_part), ("local", local)]);
+                    parts.push(("released_runs", role.released_stats().json()));
                     copies_section(role.gating_copy_gates().map(|g| g.stats_json()), &parts)
                 })),
         );

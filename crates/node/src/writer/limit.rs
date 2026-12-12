@@ -1,10 +1,14 @@
 //! The write limiter's place in the writer role: admitting a group before
 //! anything is applied, and telling the limiter how the log append went.
 
+use std::sync::{Arc, Mutex};
+
 use oss_writer::admission::{Permit, WriteLimiter};
+use oss_writer::bulk::IndexInfo;
 use oss_writer::index::Written;
 
-use super::{Failure, WriterRole};
+use super::slot::ShardSlot;
+use super::{Failure, WriterRole, lock};
 
 impl WriterRole {
     /// Limits the writes this role lets wait on the log with `limiter`.
@@ -29,6 +33,27 @@ impl WriterRole {
     /// Nanoseconds since this role started: the limiter's clock.
     pub(super) fn limiter_now(&self) -> u64 {
         u64::try_from(self.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
+
+    /// [`Self::admit_group`] for a group of `items` to `slot`, shard
+    /// `shard` of `index`, after the unpublished bound: a shard on node
+    /// disks holding records unpublished past it is refused 429 alone.
+    pub(super) fn admit_shard_group(
+        &self,
+        slot: &Arc<Mutex<ShardSlot>>,
+        (index, shard): (&IndexInfo, u32),
+        items: usize,
+    ) -> Result<Option<Permit>, Vec<Result<Written, Failure>>> {
+        let ebs = lock(slot).ebs();
+        // ALLOC: one key a group to a shard on node disks.
+        let key = ebs.then(|| (index.uuid.clone(), shard));
+        if let Some(reason) = key.and_then(|k| self.unpublished_refusal(&k)) {
+            return Err((0..items)
+                // ALLOC: one outcome and one message an item of a refused group.
+                .map(|_| Err(Failure::Throttled(reason.clone())))
+                .collect());
+        }
+        self.admit_group(&index.name, items)
     }
 
     /// A slot for a group of `items`, or the outcomes of a group refused:

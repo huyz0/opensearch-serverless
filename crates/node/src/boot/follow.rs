@@ -132,6 +132,7 @@ pub(super) fn start(
                     .is_some_and(|r| !r.stats().broken),
             );
             role.set_quorum_log_config(crate::quorum_log_setting::writer_config(&*now));
+            role.set_unpublished_bound(crate::quorum_log_setting::unpublished_bound(&*now));
             if let Some(stats) = role.quorum_log_stats()
                 && let Some(warning) =
                     crate::quorum_log_setting::epochs_held_warning(stats.epochs_held, &held_warned)

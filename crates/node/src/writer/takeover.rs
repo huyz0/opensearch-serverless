@@ -193,6 +193,7 @@ impl WriterRole {
         shards.insert(key.clone(), Arc::new(Mutex::new(slot)));
         // A shard opened again has published nothing yet.
         lock(&self.newest).remove(&key);
+        self.note_reopened(&key);
         if let Some(p) = &self.publishing {
             p.forget(&key);
             if done.is_some() {
