@@ -177,7 +177,7 @@ pub(super) fn wire(
         )?),
         None => None,
     };
-    // ALLOC: at most four guards, once a node. A Vec drops its items first
+    // ALLOC: at most five guards, once a node. A Vec drops its items first
     // to last: the upkeep thread stops before the replica closer runs.
     let mut guards: Vec<_> = quorum_log::upkeep(&slots.quorum, (config, &state), committer)?
         .into_iter()
@@ -232,7 +232,7 @@ pub(super) fn wire(
         (membership, readiness, clock, (client, auth, live)),
         &gc,
     )?;
-    guards.push(repairing);
+    guards.extend(repairing);
     guards.push(collecting);
     guards.extend(scrubbing);
     Ok(guards)
@@ -301,6 +301,11 @@ fn holder(
     // ALLOC: once a node.
     let writes: crate::ebs_drain::Writes =
         Box::new(move |uuid, number| role.writes_now(uuid, number));
+    // The repair copies up again what the start dropped of indices on node
+    // disks (started before the holder); the lines wait on the node's disk,
+    // written before the record drops them.
+    let repair = assembled.repair.get().cloned();
+    let relost = relost_file(config);
     // Off the boot path: the record is reconciled, then the holder answers;
     // until then the action is refused as starting, and the node renews its
     // lease meanwhile.
@@ -315,10 +320,22 @@ fn holder(
                     .map(|(shard, index)| oss_format::holding_line(&shard, index.as_deref()))
                     // ALLOC: one record line a held shard, once at start.
                     .collect::<Vec<_>>(),
+                &mut |lines| relost.as_ref().is_some_and(|file| file.keep(lines)),
             ) else {
                 drain.not_owner();
                 return;
             };
+            if let Some(file) = relost {
+                let waiting = file.lines().len();
+                if waiting > 0 {
+                    eprintln!(
+                        "holdings record: {waiting} shard(s) recorded and not held any more wait to be copied up"
+                    );
+                }
+                if let Some(repair) = &repair {
+                    repair.relost(Arc::new(file));
+                }
+            }
             let holdings = Arc::new(holdings);
             let holder = Holder::new(
                 Arc::clone(&copies) as Arc<dyn crate::copy_confirm::CopyFiles>,
@@ -360,15 +377,19 @@ const RETRY_MOST: Duration = Duration::from_secs(60);
 
 /// `holdings` once its record names exactly `held` (record lines of the
 /// shards the replayed pins hold, each with its index's name when known): one read a chunk, a write a chunk changed or inherited from
-/// the previous process. A failure is tried again, backing off, since
+/// the previous process; the lines it drops are added to `dropped`. A failure is tried again, backing off, since
 /// chunks already read are not read again; `None` once another process
 /// owns the record, when this one never confirms.
-fn reconciled(mut holdings: Holdings, held: &[String]) -> Option<Holdings> {
+fn reconciled(
+    mut holdings: Holdings,
+    held: &[String],
+    keep: &mut dyn FnMut(&[String]) -> bool,
+) -> Option<Holdings> {
     // ALLOC: one borrowed name a held shard, once at start.
     let names: Vec<&str> = held.iter().map(String::as_str).collect();
     let mut wait = RETRY_FIRST;
     loop {
-        match holdings.reconcile(&names) {
+        match holdings.reconcile_dropping(&names, keep) {
             Ok(done) => {
                 if done != Reconciled::default() {
                     eprintln!("holdings record reconciled: {done:?}");
@@ -386,4 +407,14 @@ fn reconciled(mut holdings: Holdings, held: &[String]) -> Option<Holdings> {
             }
         }
     }
+}
+
+/// The lines a start dropped, waiting beside the node's local copies;
+/// `None` (the record then keeps every chunk with such a line) when there
+/// is no local copy directory or the file cannot be read.
+fn relost_file(config: &NodeConfig) -> Option<crate::ebs_repair::RelostFile> {
+    let dir = &config.local_copy.as_ref()?.dir;
+    crate::ebs_repair::RelostFile::open(dir)
+        .map_err(|e| eprintln!("relost lines: not read, the record keeps what it names: {e}"))
+        .ok()
 }

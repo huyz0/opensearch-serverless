@@ -304,6 +304,49 @@ fn lose_a_holder(fleet: usize) {
     );
 }
 
+// docs/specs/ebs-accept AC-8 (EA-vi-a3)
+#[test]
+fn a_holder_restarted_without_its_copies_has_its_ebs_shard_copied_up_again() {
+    let Fleet {
+        dir,
+        root,
+        mut nodes,
+        uuid,
+        holder,
+        ..
+    } = ebs_fleet(3);
+    let name = format!("n{}", holder + 1);
+    nodes[holder].take().expect("running").crash();
+    // Its pin log and extents are gone, as on a replaced disk; restarted
+    // before its lease runs out, so only its own start drops the line.
+    let copies = dir.path().join(format!("copies-{name}"));
+    for sub in ["pins.v2", "extents.v2"] {
+        std::fs::remove_dir_all(copies.join(sub)).unwrap();
+    }
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&root).unwrap());
+    let zone = format!("az{}", holder % 3 + 1);
+    let node = zoned(&store, dir.path(), &name, &zone);
+    let relost = || {
+        let text = stats(&node);
+        text.find(r#""relost":{"#)
+            .map_or_else(String::new, |at| text[at..].to_owned())
+    };
+    assert!(
+        until(90, || count(&relost(), "kept").is_some_and(|n| n >= 1)),
+        "copied up again: {}",
+        relost()
+    );
+    assert!(
+        recorded(&root, &name).iter().any(|l| l.starts_with(&uuid)),
+        "the restarted node holds the shard again: {}",
+        relost()
+    );
+    assert!(
+        until(10, || !copies.join("relost.v2").exists()),
+        "the line leaves the node's relost file once kept"
+    );
+}
+
 // docs/specs/ebs-accept AC-7 (EA-v-c)
 #[test]
 fn a_damaged_copy_of_an_ebs_shard_is_scrubbed_good_again_from_its_holders() {

@@ -21,6 +21,8 @@ mod end;
 mod find;
 #[cfg(feature = "writer")]
 mod gate_copy;
+mod relost;
+mod relost_file;
 mod seams;
 #[cfg(test)]
 mod tests;
@@ -29,6 +31,8 @@ mod walking;
 
 #[cfg(feature = "writer")]
 pub use gate_copy::GateCopy;
+pub use relost::{Relost, RelostStats};
+pub use relost_file::RelostFile;
 pub use seams::{Fleet, MembershipFleet, Records, StoreRecords};
 pub use walk::{Copied, ShardCopy, Walk, WalkRecords, WalkSettings, WalkStats};
 
@@ -97,6 +101,8 @@ pub struct RepairStats {
     pub errors: u64,
     /// The repair walks, once one ended (docs/specs/ebs-repair-walk).
     pub walk: Option<WalkStats>,
+    /// The copy-ups of lines this node dropped at its start, with a walk.
+    pub relost: Option<RelostStats>,
 }
 
 impl RepairStats {
@@ -109,11 +115,16 @@ impl RepairStats {
             .as_ref()
             // ALLOC: as above.
             .map_or_else(String::new, |w| format!(",\"walk\":{}", w.json()));
+        let relost = self
+            .relost
+            .as_ref()
+            // ALLOC: as above.
+            .map_or_else(String::new, |r| format!(",\"relost\":{}", r.json()));
         // ALLOC: as above.
         format!(
             "{{\"pending\":{},\"coordinated\":{},\"waiting\":{},\"waiting_room\":{},\"probed\":{},\
              \"added\":{},\"cleared\":{},\"revived\":{},\"chunks_deleted\":{},\"chunks_kept\":{},\
-             \"errors\":{}{walk}}}",
+             \"errors\":{}{walk}{relost}}}",
             self.pending,
             self.coordinated,
             self.waiting,
@@ -160,6 +171,9 @@ struct State {
     last_error: Option<String>,
     /// The walk running, if any.
     job: Option<walking::Job>,
+    /// A relost pass runs: no walk starts until it ends, as both drive
+    /// the repair's gates.
+    relosting: bool,
     /// Walks ended, not yet taken by their entry.
     reports: HashMap<(String, String), walk::Report>,
     /// What each entry walked carries to its next walk.
@@ -173,6 +187,7 @@ pub struct Repair {
     state: Mutex<State>,
     stats: Mutex<RepairStats>,
     walk: Option<Arc<Walk>>,
+    relost: Option<Relost>,
 }
 
 impl Repair {
@@ -188,6 +203,7 @@ impl Repair {
             }),
             stats: Mutex::new(RepairStats::default()),
             walk: None,
+            relost: None,
         }
     }
 
@@ -195,6 +211,8 @@ impl Repair {
     /// while `walk`'s settings say so (docs/specs/ebs-repair-walk).
     #[must_use]
     pub fn walking(mut self, walk: Walk) -> Self {
+        // The lines this node drops at its start are copied up the same way.
+        self.relost = Some(Relost::new(Arc::clone(&walk.copy)));
         // ALLOC: once a node.
         self.walk = Some(Arc::new(walk));
         self
@@ -203,10 +221,51 @@ impl Repair {
     /// The stats so far.
     #[must_use]
     pub fn stats(&self) -> RepairStats {
-        self.stats
+        let mut stats = self
+            .stats
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .clone();
+        stats.relost = self.relost.as_ref().map(Relost::stats);
+        stats
+    }
+
+    /// Takes the lines this node's start dropped, waiting in `file`,
+    /// copied up again at later relost ticks when their index is on node
+    /// disks; nothing without a walk.
+    pub fn relost(&self, file: Arc<RelostFile>) {
+        if let Some(relost) = &self.relost {
+            relost.take_file(file, (self.seams.now)());
+        }
+    }
+
+    /// Copies up some of the lines [`Repair::relost`] took, on a thread
+    /// apart from [`Repair::tick`] so a slow copy never stalls finding lost
+    /// processes. Requests: none while no line waits.
+    pub fn relost_tick(&self) {
+        let (Some(relost), Some(walk)) = (&self.relost, &self.walk) else {
+            return;
+        };
+        if relost.stats().waiting == 0 {
+            return;
+        }
+        // The walk's switches, which also set the repair gates' config.
+        let settings = (walk.settings)();
+        if !settings.on && !settings.ebs {
+            return;
+        }
+        {
+            // A walk drives the same gates: the lines wait for it to end,
+            // and no walk starts while the pass runs.
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.job.is_some() {
+                return;
+            }
+            state.relosting = true;
+        }
+        // Cleared however the pass ends, a panic included.
+        let _ending = Relosting(&self.state);
+        relost.tick((self.seams.now)());
     }
 
     /// One pass: find lost processes, add those this node coordinates to
@@ -284,5 +343,17 @@ fn failed(state: &mut State, stats: &mut RepairStats, what: &str, error: &str) {
     if state.last_error.as_deref() != Some(line.as_str()) {
         eprintln!("{line}");
         state.last_error = Some(line);
+    }
+}
+
+/// Clears [`State::relosting`] when a relost pass ends.
+struct Relosting<'a>(&'a Mutex<State>);
+
+impl Drop for Relosting<'_> {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .relosting = false;
     }
 }
