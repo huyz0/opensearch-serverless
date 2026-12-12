@@ -1,7 +1,7 @@
 //! docs/specs/constant-keyword: a keyword whose value is in the mapping.
 
 use oss_doc::document;
-use oss_doc::mapping::Mapping;
+use oss_doc::mapping::{Mapping, ParseOptions};
 
 fn mapping(body: &str) -> Result<Mapping, String> {
     Mapping::parse(body.as_bytes()).map_err(|e| format!("{e:?}"))
@@ -58,4 +58,26 @@ fn the_value_cannot_be_changed_by_a_merge() {
         "{e:?}"
     );
     assert!(a.merge(&a).is_ok());
+}
+
+// AC-5
+#[test]
+fn a_constant_keyword_inside_a_nested_object_is_refused() {
+    let nested = |body: &str| {
+        let options = ParseOptions {
+            nested: true,
+            ..ParseOptions::default()
+        };
+        Mapping::parse_with(body.as_bytes(), options).map_err(|e| format!("{e:?}"))
+    };
+    for body in [
+        r#"{"properties":{"n":{"type":"nested","properties":{"k":{"type":"constant_keyword","value":"a"}}}}}"#,
+        r#"{"properties":{"n":{"type":"nested","properties":{"o":{"properties":{"k":{"type":"constant_keyword","value":"a"}}}}}}}"#,
+    ] {
+        let e = nested(body).unwrap_err();
+        assert!(e.contains("inside a nested object"), "{body}: {e}");
+    }
+    let plain =
+        r#"{"properties":{"o":{"properties":{"k":{"type":"constant_keyword","value":"a"}}}}}"#;
+    assert!(nested(plain).is_ok());
 }

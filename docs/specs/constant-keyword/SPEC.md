@@ -21,6 +21,7 @@ None added: one keyword term in each document's segment, no extra blob or reques
 - AC-2: a document with another value or a null is refused; one without the field, or with the value, parses and carries the value.
 - AC-3: a merge changing `value` is refused; the same value merges.
 - AC-4: a booted node answers `term`, `prefix`, `exists` and `terms` on the field for every document, none for another value, refuses a wrong value on write, and reports `constant_keyword` in `_field_caps`.
+- AC-5: a `constant_keyword` under a `nested` object, directly or through a plain object, is refused as unsupported; under a plain object it is accepted.
 
 ## Differs
 
