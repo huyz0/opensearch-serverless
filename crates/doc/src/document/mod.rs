@@ -6,6 +6,7 @@
 //! The document is pulled token by token from its bytes; nothing but the
 //! values and the update is built from it.
 
+mod constant;
 mod copy;
 mod dynamic;
 mod feature;
@@ -179,6 +180,11 @@ fn parse_with(
     let (mut doc, update, conflict) = parser.finish();
     if let Some(e) = conflict {
         return Err(e);
+    }
+    // A constant keyword is every document's, whether its source names it or not.
+    for (name, value) in mapping.constants() {
+        // ALLOC: one entry a constant field of the mapping.
+        doc.fields.push((name, FieldValue::Keyword(value)));
     }
     if !update.children().is_empty() {
         let mut delta = Mapping::default();

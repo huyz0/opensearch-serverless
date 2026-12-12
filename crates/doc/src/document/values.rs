@@ -82,6 +82,9 @@ pub fn take(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
 }
 
 fn keyword(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
+    if let Some(constant) = leaf.constant() {
+        return super::constant::check(constant, text_or_null(tok, at)?);
+    }
     let value = match text_or_null(tok, at)? {
         Some(t) => t,
         None => match leaf.get("null_value").and_then(Value::text) {

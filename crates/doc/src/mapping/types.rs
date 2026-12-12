@@ -131,7 +131,6 @@ pub(crate) const OTHER_TYPES: &[&str] = &[
     "search_as_you_type",
     "token_count",
     "flat_object",
-    "constant_keyword",
     "integer_range",
     "long_range",
     "float_range",
