@@ -138,3 +138,74 @@ fn a_leader_that_removes_itself_hands_the_group_over_without_waiting_long() {
     let mut buf = [0u8; 8];
     assert!(store.read("s/1", &mut buf).unwrap().is_some());
 }
+
+#[test]
+fn a_fourth_node_the_root_adds_joins_the_data_group_with_nobody_asking() {
+    use super::split::{member_drivers, retry};
+    use oss_state::members::MemberOp;
+    use oss_state::ranges::Groups;
+    let mut cluster = Cluster::with_spares("fourth", settings(), 1);
+    cluster.wait("a leader", |c| c.leader().is_some());
+    for i in 0..3 {
+        let replicas: Vec<NodeId> = cluster.names.iter().map(|(id, _)| *id).collect();
+        cluster.members[i]
+            .starter
+            .as_ref()
+            .expect("starter")
+            .start(
+                1,
+                &replicas,
+                Some(&oss_state::Kv::new(Config::default().max_bytes)),
+            )
+            .expect("root");
+    }
+    let groups = oss_state::ranges::RangeStore::new(super::super::NodeGroups::new(
+        cluster.names.clone(),
+        link(&cluster.addresses, &identity(&node_name(0), "e0")),
+        ClientSettings {
+            deadline: Duration::from_secs(20),
+            attempt: Duration::from_secs(10),
+            ..ClientSettings::default()
+        },
+    ));
+    retry("bootstrap", || groups.bootstrap(GROUP).ok());
+    // The new node runs the root and the data group as a joiner; the root's
+    // own configuration is changed by hand, the data group's follows.
+    cluster.start_joiner(3);
+    cluster.members[3]
+        .starter
+        .as_ref()
+        .expect("starter")
+        .start_as(1, &[], None, true)
+        .expect("root joiner");
+    let root = groups.groups();
+    let ask = |op: MemberOp| {
+        retry("a root member change", || {
+            match root.exchange(
+                1,
+                &oss_state::wire::Request::Op(oss_state::Op::Member(op.clone())),
+            ) {
+                Some(oss_state::Reply::Done) => Some(()),
+                _ => None,
+            }
+        })
+    };
+    ask(MemberOp::AddLearner {
+        id: 3,
+        node: node_name(3),
+    });
+    retry("the root learner to catch up", || {
+        let s = cluster.members[3].groups.get(1)?.slot.get()?.status();
+        (s.applied > 1).then_some(())
+    });
+    ask(MemberOp::Promote { id: 3 });
+    let drivers = member_drivers(&cluster, 3);
+    retry("the data group to take the new voter", || {
+        super::split::members_of(&cluster, GROUP)
+            .filter(|m| m.voters.contains(&3))
+            .map(|_| ())
+    });
+    for d in &drivers {
+        d.stop();
+    }
+}

@@ -112,3 +112,23 @@ fn a_split_is_refused_unless_its_replicas_are_the_current_voters() {
         Some("the replicas are not the group's voters")
     );
 }
+
+fn open_flag(r: &Raft) -> u8 {
+    match r.answer(&crate::command::Query::Members) {
+        Reply::Members(bytes) => bytes[0],
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_members_answer_says_whether_a_change_is_still_uncommitted() {
+    let mut r = leader(Bug::None);
+    assert_eq!(open_flag(&r), 0);
+    assert_eq!(refused(&mut r, 1, add()), None);
+    assert_eq!(open_flag(&r), 1);
+    let term = r.term();
+    ack(&mut r, 1, term, 4);
+    ack(&mut r, 2, term, 4);
+    assert_eq!(r.commit_index(), 4);
+    assert_eq!(open_flag(&r), 0);
+}

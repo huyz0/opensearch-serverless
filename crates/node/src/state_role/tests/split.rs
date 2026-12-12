@@ -381,27 +381,8 @@ fn only_the_roots_own_members_change_its_map() {
     });
 }
 
-fn members_of(cluster: &Cluster, group: u64) -> Option<oss_state::members::Members> {
-    use oss_state::ranges::Groups;
-    let peer = super::super::NodeGroups::new(
-        cluster.names.clone(),
-        link(&cluster.addresses, &identity(&node_name(0), "e0")),
-        ClientSettings::default(),
-    );
-    match peer.exchange(group, &Request::Query(Query::Members)) {
-        Some(Reply::Members(bytes)) => oss_state::members::Members::decode(bytes.get(1..)?),
-        _ => None,
-    }
-}
-
-#[test]
-fn a_data_group_lets_go_of_a_voter_the_root_removed() {
-    use oss_state::ranges::Groups;
-    let cluster = Cluster::new("follow", settings());
-    cluster.wait("a leader", |c| c.leader().is_some());
-    let store = started(&cluster);
-    retry("bootstrap", || store.bootstrap(GROUP).ok());
-    let drivers: Vec<super::super::MemberDriver> = (0..3)
+pub(super) fn member_drivers(cluster: &Cluster, n: usize) -> Vec<super::super::MemberDriver> {
+    (0..n)
         .map(|i| {
             let names = cluster.names.clone();
             let peer = link(
@@ -431,7 +412,30 @@ fn a_data_group_lets_go_of_a_voter_the_root_removed() {
             )
             .expect("driver")
         })
-        .collect();
+        .collect()
+}
+
+pub(super) fn members_of(cluster: &Cluster, group: u64) -> Option<oss_state::members::Members> {
+    use oss_state::ranges::Groups;
+    let peer = super::super::NodeGroups::new(
+        cluster.names.clone(),
+        link(&cluster.addresses, &identity(&node_name(0), "e0")),
+        ClientSettings::default(),
+    );
+    match peer.exchange(group, &Request::Query(Query::Members)) {
+        Some(Reply::Members(bytes)) => oss_state::members::Members::decode(bytes.get(1..)?),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_data_group_lets_go_of_a_voter_the_root_removed() {
+    use oss_state::ranges::Groups;
+    let cluster = Cluster::new("follow", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let store = started(&cluster);
+    retry("bootstrap", || store.bootstrap(GROUP).ok());
+    let drivers = member_drivers(&cluster, 3);
     // Nothing changes while the root and the group agree.
     std::thread::sleep(Duration::from_millis(800));
     let before = members_of(&cluster, GROUP).expect("members");
