@@ -8,11 +8,13 @@ src/log/committer/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serv
 src/log/committer/write.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	write and openEpoch; admissions one after another (NodeLogAdmissions' concurrency is a later piece)
 src/log/committer/outcome.rs	new		the one table of what an append outcome does to its epoch, shared by the S3 and quorum logs (docs/specs/ebs-quorum-writer)
 src/log/committer/backend.rs	new		where a committer writes its windows: the S3 log or the quorum log (docs/specs/ebs-quorum-writer)
+src/log/committer/held.rs	new		the bytes the log holds for unpublished shards, and the epoch roll past a bound (docs/specs/ebs-accept)
 src/log/committer/write_tests.rs	new		tests for a window whose epoch state is gone
 src/log/committer/track.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	onPublished (with pins), lastPosition, unpublishedRuns, forget, positions, takeComplete, trimPoint
 src/log/committer/pin.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogPins.java@429b4cbc	pin, heldRuns, expire, close (unpin), keptBelow; a pin also lapses past a bound of log blobs, beyond the Java
 src/log/window.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogWindow.java@429b4cbc	the window, with its landed latch as a mutex and condvar
 src/log/epochs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogEpochState.java@429b4cbc	with the pins' retained runs
+src/log/span.rs	new		an epoch's landed bytes with marks, for the bytes at or above its trim point (docs/specs/ebs-accept)
 src/log/settings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogSettings.java@429b4cbc	window, max bytes and records, hedge delay, idle flush; admission concurrency comes with concurrent admissions
 src/log/committer/join.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	joinAll and join
 src/log/committer/types.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	EpochLease, ShardAdmission, Position; the errors as one enum

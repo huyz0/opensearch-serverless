@@ -156,6 +156,32 @@ pub const MAX_UNPUBLISHED_MILLIS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// `serverless.wal.node_log.quorum.max_unpublished_bytes`: the bytes this
+/// node's quorum write log may hold for shards that have not published
+/// before every write to its quorum-log shards is refused 429; 0 never
+/// refuses. 16 GiB by default, a quarter of the replica journal's default
+/// bound; the epoch being written is rolled at a quarter of it, so a
+/// stuck shard's epoch stops growing (docs/specs/ebs-accept, EA-vi design L).
+pub const MAX_UNPUBLISHED_BYTES: LongSetting = LongSetting::new(
+    "serverless.wal.node_log.quorum.max_unpublished_bytes",
+    16 << 30,
+    0,
+    1 << 50,
+    Scope::Node,
+    "Bytes this node's quorum write log may hold for unpublished shards before every write to them is refused 429 (the epoch rolls at a quarter of it); 0 never refuses.",
+)
+.dynamic();
+
+/// The backstop `source` (the cluster register) sets, in bytes; a value
+/// out of bounds keeps the default.
+#[must_use]
+pub fn unpublished_bytes(source: &dyn Source) -> u64 {
+    let value = MAX_UNPUBLISHED_BYTES
+        .get(source)
+        .unwrap_or_else(|_| MAX_UNPUBLISHED_BYTES.default());
+    u64::try_from(value).unwrap_or(0)
+}
+
 /// The unpublished bound `source` (the cluster register) sets; a value
 /// out of bounds keeps the default.
 #[must_use]
@@ -182,6 +208,7 @@ pub fn writer_config(source: &dyn Source) -> oss_writer::log::quorum::QuorumConf
         window: std::time::Duration::from_micros(int(WINDOW_MICROS)),
         seal_timeout: std::time::Duration::from_millis(int(SEAL_TIMEOUT_MILLIS)),
         roll_after: std::time::Duration::from_secs(int(ROLL_AFTER_SECONDS)),
+        roll_held_bytes: unpublished_bytes(source) / 4,
         ..oss_writer::log::quorum::QuorumConfig::default()
     }
 }
@@ -239,6 +266,7 @@ pub static SETTINGS: &[&Setting] = &[
     SEAL_TIMEOUT_MILLIS.setting(),
     ROLL_AFTER_SECONDS.setting(),
     MAX_UNPUBLISHED_MILLIS.setting(),
+    MAX_UNPUBLISHED_BYTES.setting(),
 ];
 
 #[cfg(all(test, feature = "writer"))]
@@ -249,10 +277,22 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::{
-        ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, MAX_UNPUBLISHED_MILLIS,
-        ROLL_AFTER_SECONDS, SEAL_TIMEOUT_MILLIS, WINDOW_MICROS, epochs_held_warning,
-        unpublished_bound, writer_config,
+        ACK_TIMEOUT_MILLIS, ENABLED, LAG_ENTRIES, MAX_UNKNOWN, MAX_UNPUBLISHED_BYTES,
+        MAX_UNPUBLISHED_MILLIS, ROLL_AFTER_SECONDS, SEAL_TIMEOUT_MILLIS, WINDOW_MICROS,
+        epochs_held_warning, unpublished_bound, unpublished_bytes, writer_config,
     };
+
+    #[test]
+    fn the_backstop_is_dynamic_16_gib_unset_and_the_epoch_rolls_at_a_quarter() {
+        assert!(MAX_UNPUBLISHED_BYTES.setting().dynamic);
+        let none: BTreeMap<String, String> = BTreeMap::new();
+        assert_eq!(unpublished_bytes(&none), 16 << 30);
+        assert_eq!(writer_config(&none).roll_held_bytes, 4 << 30);
+        let key = "serverless.wal.node_log.quorum.max_unpublished_bytes";
+        let off: BTreeMap<String, String> = [(key.to_owned(), "0".to_owned())].into();
+        assert_eq!(unpublished_bytes(&off), 0);
+        assert_eq!(writer_config(&off).roll_held_bytes, 0, "no roll either");
+    }
 
     #[test]
     fn the_unpublished_bound_is_dynamic_ten_minutes_unset_and_zero_off() {

@@ -19,6 +19,8 @@ pub(crate) struct EpochState {
     pub(crate) next: u64,
     /// Whether this node still writes it.
     pub(crate) writing: bool,
+    /// The bytes of its entries, for the bytes its trim point holds.
+    pub(crate) span: super::span::Span,
 }
 
 impl Default for EpochState {
@@ -32,6 +34,7 @@ impl Default for EpochState {
             admitted: BTreeMap::new(),
             next: 0,
             writing: true,
+            span: super::span::Span::default(),
         }
     }
 }

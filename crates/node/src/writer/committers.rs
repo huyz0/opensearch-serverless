@@ -116,16 +116,43 @@ impl WriterRole {
         self.committer.bound.set(bound);
     }
 
+    /// Sets the bytes the quorum log may hold for shards that have not
+    /// published before every write to its shards is refused 429; zero
+    /// never refuses.
+    pub fn set_unpublished_bytes(&self, bytes: u64) {
+        self.committer.bound.set_bytes(bytes);
+    }
+
     /// Groups refused for a shard past the unpublished bound.
     #[must_use]
     pub fn unpublished_refused(&self) -> u64 {
         self.committer.bound.refused()
     }
 
+    /// The quorum log's counters with what it holds unpublished, on a
+    /// node writing it.
+    #[must_use]
+    pub fn quorum_log_section_stats(
+        &self,
+    ) -> Option<(QuorumStats, crate::quorum_peer::Unpublished)> {
+        let quorum = self.committer.quorum.get()?;
+        let stats = quorum.quorum_stats()?;
+        let unpublished = crate::quorum_peer::Unpublished {
+            held_bytes: quorum.held_bytes(),
+            refused_shard: self.committer.bound.refused(),
+            refused_node: self.committer.bound.refused_node(),
+        };
+        Some((stats, unpublished))
+    }
+
     /// Why a write to shard `key`, on the quorum write log (`ebs`; its
     /// records hold back its epoch's trim), is refused for its unpublished
     /// records, if it is.
     pub(super) fn unpublished_refusal(&self, key: &super::Key) -> Option<String> {
+        let held = self.committer.quorum.get().map_or(0, |q| q.held_bytes());
+        if let Some(reason) = self.committer.bound.node_refusal(held) {
+            return Some(reason);
+        }
         if self.committer.bound.off() {
             return None;
         }

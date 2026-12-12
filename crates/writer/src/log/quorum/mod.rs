@@ -63,6 +63,10 @@ pub struct QuorumConfig {
     /// How long a peer may stay behind the landed entries before the
     /// epoch is rolled to a new set without it; zero never rolls.
     pub roll_after: Duration,
+    /// The bytes the epoch being written may hold for its trim point (a
+    /// shard whose records stay unpublished) before it is rolled, so the
+    /// held bytes stop growing; zero never rolls for it.
+    pub roll_held_bytes: u64,
 }
 
 impl Default for QuorumConfig {
@@ -76,6 +80,7 @@ impl Default for QuorumConfig {
             seal_timeout: Duration::from_millis(5000),
             forget_idle: FORGET_IDLE,
             roll_after: Duration::ZERO,
+            roll_held_bytes: 0,
         }
     }
 }
@@ -307,6 +312,9 @@ struct Live {
     roll_checked: Option<Instant>,
     /// The replicas a roll chose, and when, for the next open.
     prepared: Option<(Instant, ReplicaSet)>,
+    /// The epoch whose held bytes passed the bound: rolled after its next
+    /// landed append.
+    roll_held: Option<u64>,
 }
 
 /// An epoch's replicas: node id and incarnation, own copy first.
@@ -366,7 +374,7 @@ impl QuorumLog {
         *self.config.lock().unwrap_or_else(PoisonError::into_inner) = config;
     }
 
-    fn config(&self) -> QuorumConfig {
+    pub(crate) fn config(&self) -> QuorumConfig {
         *self.config.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

@@ -148,6 +148,7 @@ impl NodeLogCommitter {
         let shards: Vec<_> = batches.iter().map(|b| b.shard.clone()).collect();
         drop(batches);
         let mut rolled = false;
+        let len = u64::try_from(encoded.bytes.len()).unwrap_or(u64::MAX);
         let (outcome, failure) = match &self.backend {
             Backend::S3 => self.append_s3(epoch, ordinal, encoded.bytes),
             Backend::Quorum(log) => {
@@ -176,6 +177,12 @@ impl NodeLogCommitter {
         if let Some(outcome) = outcome {
             let mut inner = self.lock();
             settle(&mut inner, epoch, ordinal, shards, outcome);
+            if outcome != Outcome::NotLanded
+                && let Some(state) = inner.epochs.get_mut(&epoch)
+            {
+                let trim = state.trim_point();
+                state.span.note(ordinal, len, trim);
+            }
             if rolled {
                 // Landed, and the log rolled the epoch after it: the next
                 // window opens the new one.

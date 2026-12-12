@@ -5,18 +5,34 @@ use std::fmt::Write as _;
 
 use oss_writer::log::quorum::QuorumStats;
 
+/// What the writer's log holds for shards that have not published, and
+/// the writes it refused for it (docs/specs/ebs-accept, EA-vi design L).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unpublished {
+    /// The bytes held at or above the epochs' trim points, at the last
+    /// upkeep.
+    pub held_bytes: u64,
+    /// Groups refused for one shard past the age bound.
+    pub refused_shard: u64,
+    /// Groups refused by the node's byte backstop.
+    pub refused_node: u64,
+}
+
 /// The section from the replica's object, when the node runs one, and the
 /// writer's counters, when it writes the quorum log: `None` with neither.
 #[must_use]
-pub fn section(replica: Option<String>, writer: Option<QuorumStats>) -> Option<String> {
-    let Some(w) = writer else {
+pub fn section(
+    replica: Option<String>,
+    writer: Option<(QuorumStats, Unpublished)>,
+) -> Option<String> {
+    let Some((w, u)) = writer else {
         return replica;
     };
     // ALLOC: one short JSON object, per stats call.
     let mut out = String::with_capacity(512);
     let _ = write!(
         out,
-        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"forgotten\":{},\"rolled\":{},\"roll_skipped\":{{\"no_set\":{},\"bound\":{}}},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
+        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"forgotten\":{},\"rolled\":{},\"roll_skipped\":{{\"no_set\":{},\"bound\":{}}},\"rolled_held\":{},\"unpublished\":{{\"held_bytes\":{},\"refused_shard\":{},\"refused_node\":{}}},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
         w.epochs_opened,
         w.refused_not_ready,
         w.refused_previous,
@@ -32,6 +48,10 @@ pub fn section(replica: Option<String>, writer: Option<QuorumStats>) -> Option<S
         w.rolled,
         w.roll_skipped_no_set,
         w.roll_skipped_bound,
+        w.rolled_held,
+        u.held_bytes,
+        u.refused_shard,
+        u.refused_node,
         w.resent,
         w.peers_lost,
         w.peers_skipped,
@@ -70,7 +90,22 @@ mod tests {
             acks_two: 3,
             ..QuorumStats::default()
         };
-        let joined = section(Some("{\"state\":\"open\"}".into()), Some(stats)).expect("a section");
+        let unpublished = Unpublished {
+            held_bytes: 7,
+            refused_shard: 8,
+            refused_node: 9,
+        };
+        let joined = section(
+            Some("{\"state\":\"open\"}".into()),
+            Some((stats, unpublished)),
+        )
+        .expect("a section");
+        assert!(
+            joined.contains(
+                "\"unpublished\":{\"held_bytes\":7,\"refused_shard\":8,\"refused_node\":9}"
+            ),
+            "{joined}"
+        );
         assert!(
             joined.starts_with("{\"state\":\"open\",\"writer\":{\"epochs_opened\":1,"),
             "{joined}"
@@ -82,7 +117,7 @@ mod tests {
                 && joined.contains("\"two\":3}"),
             "{joined}"
         );
-        let alone = section(None, Some(stats)).expect("a section");
+        let alone = section(None, Some((stats, Unpublished::default()))).expect("a section");
         assert!(
             alone.starts_with("{\"writer\":{") && alone.ends_with("}}"),
             "{alone}"

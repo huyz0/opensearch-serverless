@@ -13,6 +13,12 @@ use std::time::Duration;
 
 /// The bound when the register sets none: ten minutes.
 pub const DEFAULT_MILLIS: u64 = 600_000;
+/// The node backstop when the register sets none: 16 GiB.
+pub const DEFAULT_BYTES: u64 = 16 << 30;
+const _: () = assert!(
+    crate::quorum_log_setting::MAX_UNPUBLISHED_BYTES.default() == 16 << 30,
+    "the setting's default and the role's start differ"
+);
 const _: () = assert!(
     crate::quorum_log_setting::MAX_UNPUBLISHED_MILLIS.default() == 600_000,
     "the setting's default and the role's start differ"
@@ -22,6 +28,10 @@ const _: () = assert!(
 pub(in crate::writer) struct Bound {
     millis: AtomicU64,
     refused: AtomicU64,
+    /// The node backstop: the bytes the quorum log may hold for shards
+    /// that have not published; zero never refuses.
+    bytes: AtomicU64,
+    refused_node: AtomicU64,
 }
 
 impl Default for Bound {
@@ -29,6 +39,8 @@ impl Default for Bound {
         Self {
             millis: AtomicU64::new(DEFAULT_MILLIS),
             refused: AtomicU64::new(0),
+            bytes: AtomicU64::new(DEFAULT_BYTES),
+            refused_node: AtomicU64::new(0),
         }
     }
 }
@@ -54,6 +66,32 @@ impl Bound {
             "this shard has held log records unpublished for {} s, past serverless.wal.node_log.quorum.max_unpublished_millis ({bound} ms): its publishes have not landed (too few copies confirmed?); writes resume once one does",
             waiting / 1_000
         ))
+    }
+
+    /// Sets the node backstop; zero refuses nothing.
+    pub(in crate::writer) fn set_bytes(&self, bytes: u64) {
+        self.bytes.store(bytes, Ordering::Relaxed);
+    }
+
+    /// Why every write to the quorum log's shards is refused while it
+    /// holds `held` bytes for shards that have not published, if it is.
+    pub(in crate::writer) fn node_refusal(&self, held: u64) -> Option<String> {
+        let bound = self.bytes.load(Ordering::Relaxed);
+        if bound == 0 || held <= bound {
+            return None;
+        }
+        self.refused_node.fetch_add(1, Ordering::Relaxed);
+        // ALLOC: refusal path; one message a group refused.
+        Some(format!(
+            "this node's quorum write log holds {} MiB for shards whose publishes have not landed, past serverless.wal.node_log.quorum.max_unpublished_bytes ({} MiB): writes resume once they publish",
+            held >> 20,
+            bound >> 20
+        ))
+    }
+
+    /// Groups refused by the node backstop so far.
+    pub(in crate::writer) fn refused_node(&self) -> u64 {
+        self.refused_node.load(Ordering::Relaxed)
     }
 
     /// Whether the bound is off (zero): nothing to look up.

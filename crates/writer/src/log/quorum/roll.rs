@@ -48,6 +48,9 @@ impl QuorumLog {
     /// for `roll_after` and a new full set answers. Whether it rolled (the
     /// epoch is then ended and the next open uses the prepared set).
     pub(super) fn maybe_roll(&self, live: &mut Live, config: &QuorumConfig, now: Instant) -> bool {
+        if self.roll_held(live) {
+            return true;
+        }
         let roll_after = config.roll_after;
         if roll_after.is_zero() || live.terminal.is_some() {
             return false;
@@ -110,6 +113,46 @@ impl QuorumLog {
         live.next_open = None;
         bump(&self.counters.ended);
         bump(&self.counters.rolled);
+        true
+    }
+
+    /// Asks that epoch `epoch`, whose trim point holds too many bytes, be
+    /// rolled after its next landed append; nothing once it is no longer
+    /// written.
+    pub fn request_roll(&self, epoch: u64) {
+        self.live().roll_held = Some(epoch);
+    }
+
+    /// Rolls the epoch being written when a roll was asked for it: ended,
+    /// the next open choosing its set afresh. Not at or past
+    /// [`ROLL_BOUND`] register epochs. Whether it rolled.
+    fn roll_held(&self, live: &mut Live) -> bool {
+        let Some(asked) = live.roll_held.take() else {
+            return false;
+        };
+        if live.terminal.is_some() || live.epoch.as_ref().is_none_or(|e| e.epoch != asked) {
+            return false;
+        }
+        let held = live.register.as_ref().map_or_else(
+            || {
+                self.counters
+                    .epochs_held
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            },
+            |read| u64::try_from(read.ensemble.epochs.len()).unwrap_or(u64::MAX),
+        );
+        if held >= ROLL_BOUND {
+            bump(&self.counters.roll_skipped_bound);
+            return false;
+        }
+        let Some(epoch) = live.epoch.take() else {
+            return false;
+        };
+        // ALLOC: one number an ended epoch, until the next open closes it.
+        live.ended.push(epoch.epoch);
+        live.next_open = None;
+        bump(&self.counters.ended);
+        bump(&self.counters.rolled_held);
         true
     }
 
