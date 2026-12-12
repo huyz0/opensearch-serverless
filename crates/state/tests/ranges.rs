@@ -20,6 +20,8 @@ struct World {
     seed: u64,
     draws: AtomicU64,
     child_fails: AtomicBool,
+    // Reads of group 2 answered `Moving` while this is above zero.
+    moving: AtomicU64,
     rough: bool,
 }
 
@@ -43,6 +45,7 @@ impl World {
             seed,
             draws: AtomicU64::new(1),
             child_fails: AtomicBool::new(false),
+            moving: AtomicU64::new(0),
             rough,
         });
         for id in [ROOT, 2] {
@@ -66,6 +69,22 @@ struct W(Arc<World>);
 impl Groups for W {
     fn exchange(&self, group: u64, request: &Request) -> Option<Reply> {
         let g = self.0.group(group)?;
+        if group == 2
+            && matches!(
+                request,
+                Request::Query(oss_state::command::Query::Get { .. })
+            )
+            && self
+                .0
+                .moving
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+        {
+            return Some(Reply::Moving {
+                at: "m".into(),
+                child: 9,
+            });
+        }
         let body = match request {
             Request::Op(op) => Req::Op(op.clone()),
             Request::Query(q) => Req::Query(q.clone()),
@@ -443,4 +462,17 @@ fn two_stores_that_start_at_once_on_an_empty_root_make_one_range() {
     assert_eq!(get(&reader, "b").as_deref(), Some(&b"b"[..]));
     // One map entry: the first range.
     assert_eq!(reader.range_of(2).unwrap().start, "");
+}
+
+#[test]
+fn a_moving_answer_is_retried_after_a_pause_and_then_served() {
+    let (w, store) = started(9);
+    assert!(put(&store, "a", b"1"));
+    w.moving.store(3, Ordering::SeqCst);
+    let begun = std::time::Instant::now();
+    // The pauses are 10, 20 and 30 ms: the read waits them out and then
+    // gets its answer.
+    assert_eq!(get(&store, "a").as_deref(), Some(&b"1"[..]));
+    assert!(begun.elapsed() >= std::time::Duration::from_millis(60));
+    assert_eq!(w.moving.load(Ordering::SeqCst), 0);
 }

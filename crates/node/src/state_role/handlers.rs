@@ -89,6 +89,16 @@ impl ServiceSlot {
     }
 }
 
+/// What any node may ask of the root: reads, and the compare-and-set that
+/// makes the first range.
+fn open_to_any_node(call: &oss_state::wire::Request) -> bool {
+    match call {
+        oss_state::wire::Request::Query(_) => true,
+        oss_state::wire::Request::Op(oss_state::Op::Create { key, .. }) => key == "ranges/",
+        oss_state::wire::Request::Op(_) => false,
+    }
+}
+
 fn bad(why: &str) -> RemoteException {
     RemoteException::status(why, "BAD_REQUEST")
 }
@@ -182,14 +192,30 @@ impl Handler for CallHandler {
             .get(frame.group)
             .ok_or_else(|| bad("not this node's group"))?;
         let call = decode_request(&frame.body).ok_or_else(|| bad("malformed state request"))?;
-        if matches!(call, oss_state::wire::Request::Op(oss_state::Op::Range(_)))
-            && !entry
-                .members
-                .as_ref()
-                .is_some_and(|m| m.voter_of(request).is_some())
+        if matches!(
+            call,
+            oss_state::wire::Request::Op(oss_state::Op::Range(_) | oss_state::Op::Member(_))
+        ) && !entry
+            .members
+            .as_ref()
+            .is_some_and(|m| m.voter_of(request).is_some())
         {
             return Err(RemoteException::security(
-                "a range operation is for the group's own members",
+                "a range or member operation is for the group's own members",
+                "FORBIDDEN",
+            ));
+        }
+        // The root's map is the members' to change; any node may make the
+        // first range, a compare-and-set the root decides.
+        if frame.group == super::BOOT_GROUP
+            && !open_to_any_node(&call)
+            && entry
+                .members
+                .as_ref()
+                .is_none_or(|m| m.voter_of(request).is_none())
+        {
+            return Err(RemoteException::security(
+                "the range map is for the group's own members",
                 "FORBIDDEN",
             ));
         }

@@ -18,6 +18,9 @@ use oss_state::wire::Request;
 use super::client::{ClientSettings, Group};
 use super::link::Peer;
 
+/// Clients kept, one a group; the groups a node holds are far fewer.
+const MAX_CLIENTS: usize = 256;
+
 /// Groups reached over the transport.
 pub struct NodeGroups {
     names: Vec<(NodeId, String)>,
@@ -45,6 +48,12 @@ impl NodeGroups {
 
     fn client(&self, group: u64) -> Arc<Group> {
         let mut map = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
+        if map.len() >= MAX_CLIENTS && !map.contains_key(&group) {
+            // Only leader hints are lost: any other client is made again.
+            if let Some(old) = map.keys().copied().find(|g| *g != group && *g > 2) {
+                map.remove(&old);
+            }
+        }
         Arc::clone(map.entry(group).or_insert_with(|| {
             Arc::new(Group::new(
                 group,

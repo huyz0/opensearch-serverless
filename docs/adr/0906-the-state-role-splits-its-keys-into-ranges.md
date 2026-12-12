@@ -61,3 +61,7 @@ Two independent reviews agreed (no tie-break needed).
 - **Client.** The plugin store is one `RangeStore<NodeGroups>` per node over the voter list (a non-voter calls the voters), replacing the single-group client. Counters stay outside it; the breaker is per group inside `NodeGroups`. A failed reload keeps the cached map. Reloads are single-flight and rate limited; `Moving` retries back off; `NodeGroups` clients are bounded.
 - **Root rule.** The root refuses any key outside `ranges/`.
 - **Code corrections.** The child directory is `<dir>-g<id>` (not `<dir>/g<id>`); a map value is the 8-byte child id.
+- **Unknown groups and orphans (second addendum; two reviews agreed).** A frame for a group the node does not hold starts a joiner only if the sender is a configured peer and the node was told of the split or the root's map names the group; refusals back off. A child directory found at boot that no pending split claims and the root's map never names (two checks) is dropped, keeping its marker. A joiner node is added to a data group with `AddLearner` and receives that group through this path.
+- **Child ids** are random 62-bit draws, not `(parent<<32)|index` (that form lost the parent bits at depth two); R1's formula is replaced.
+- **Authorization.** The cluster secret authenticates nodes, not callers, so there is no per-key rule: reads and the first-range create are open to any node; changes to the root's map, and range and member operations on any group, need a member.
+

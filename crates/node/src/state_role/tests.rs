@@ -279,6 +279,13 @@ impl Cluster {
         );
         outbound.set_splits(Arc::clone(&starter) as _);
         self.members[i].groups.set_joiner(Arc::clone(&starter) as _);
+        starter.set_roots(Arc::new(super::RootsOver::new(Arc::new(
+            oss_state::ranges::RangeStore::new(super::NodeGroups::new(
+                self.names.clone(),
+                link(&self.addresses, &identity(&node_name(i), &format!("e{i}"))),
+                ClientSettings::default(),
+            )),
+        ))));
         self.members[i].starter = Some(starter);
         self.members[i].outbound = Some(outbound);
         self.members[i].slot.set(Arc::new(service));

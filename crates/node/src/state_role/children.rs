@@ -64,19 +64,21 @@ pub struct ChildSettings {
 
 /// Starts and holds the child groups of a node.
 pub struct ChildStarter {
-    me: Weak<Self>,
-    groups: Arc<GroupSet>,
+    pub(super) me: Weak<Self>,
+    pub(super) groups: Arc<GroupSet>,
     link: Arc<dyn Peer>,
-    settings: ChildSettings,
+    pub(super) settings: ChildSettings,
     running: Mutex<Vec<Running>>,
     starting: Mutex<HashSet<u64>>,
     // Children dropped after a taken-back split: never joined again.
-    dropped: Mutex<HashSet<u64>>,
+    pub(super) dropped: Mutex<HashSet<u64>>,
     // Children whose split this node was told of, with their replicas.
-    known: Mutex<std::collections::HashMap<u64, Vec<NodeId>>>,
+    pub(super) known: Mutex<std::collections::HashMap<u64, Vec<NodeId>>>,
     // Joins started and not yet finished.
-    joining: Mutex<HashSet<u64>>,
-    stopped: AtomicBool,
+    pub(super) joining: Mutex<HashSet<u64>>,
+    pub(super) stopped: AtomicBool,
+    // What the root says of a group this node was not told of.
+    pub(super) verify: super::reconcile::Verify,
 }
 
 impl ChildStarter {
@@ -94,6 +96,7 @@ impl ChildStarter {
             known: Mutex::new(std::collections::HashMap::new()),
             joining: Mutex::new(HashSet::new()),
             stopped: AtomicBool::new(false),
+            verify: super::reconcile::Verify::default(),
         })
     }
 
@@ -105,16 +108,19 @@ impl ChildStarter {
         name.into()
     }
 
-    /// Starts every child whose directory holds a replica, after a restart.
+    /// Starts every child whose directory holds a replica, after a restart,
+    /// and returns their ids for [`Self::reconcile`], which the caller runs
+    /// once every boot group is up.
     ///
     /// # Errors
     /// A directory could not be read or a child could not start.
-    pub fn reopen(&self) -> std::io::Result<()> {
+    pub fn reopen(&self) -> std::io::Result<Vec<u64>> {
         let dir = &self.settings.dir;
         let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let prefix = format!("{}-g", name.to_string_lossy());
+        let mut reopened = Vec::new();
         for entry in std::fs::read_dir(parent)? {
             let entry = entry?;
             let file = entry.file_name().to_string_lossy().into_owned();
@@ -126,9 +132,11 @@ impl ChildStarter {
             };
             // One child that cannot start (removed, damaged) must not keep
             // the node or its other groups from starting.
-            let _ = self.start(id, &[], None);
+            if self.start(id, &[], None).is_ok() {
+                reopened.push(id);
+            }
         }
-        Ok(())
+        Ok(reopened)
     }
 
     /// Starts group `child`: from `cut` on a first start, from its own
@@ -143,7 +151,7 @@ impl ChildStarter {
 
     // `join`: with no cut and no directory, start empty as a joiner, which
     // never elects and takes its configuration and data from the leader.
-    fn start_as(
+    pub(super) fn start_as(
         &self,
         child: u64,
         replicas: &[NodeId],
@@ -301,6 +309,12 @@ impl ChildStarter {
     /// Stops `child`, forgets it and deletes its directory: its split was
     /// taken back, so it never served and holds nothing a client wrote.
     pub fn drop_child(&self, child: u64) {
+        self.drop_group(child, false);
+    }
+
+    /// [`Self::drop_child`]; with `keep_marker` the id stays refused after
+    /// the directory goes (a drop this replica worked out for itself).
+    pub(super) fn drop_group(&self, child: u64, keep_marker: bool) {
         self.dropped
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -336,14 +350,16 @@ impl ChildStarter {
         }
         let dir = Self::dir_of(&self.settings.dir, child);
         let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_file(marker_of(&dir));
+        if !keep_marker {
+            let _ = std::fs::remove_file(marker_of(&dir));
+        }
         self.starting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&child);
     }
 
-    fn is_dropped(&self, child: u64) -> bool {
+    pub(super) fn is_dropped(&self, child: u64) -> bool {
         self.dropped
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -391,58 +407,6 @@ impl SplitSink for ChildStarter {
             .spawn(move || {
                 let _ = me.start(child, &replicas, Some(&kv));
             });
-    }
-}
-
-impl super::handlers::Joiner for ChildStarter {
-    fn join(&self, group: u64, from: &str) {
-        // Only for a child whose split this node was told of and holds a
-        // place in, from a configured peer, one at a time and while there
-        // is room: a node never grows a group on a stranger's say-so.
-        let me = self.settings.me;
-        let told = self
-            .known
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&group)
-            .is_some_and(|r| r.contains(&me));
-        if !told
-            || self.groups.get(group).is_some()
-            || self.is_dropped(group)
-            || !self.settings.names.iter().any(|(_, n)| n == from)
-        {
-            return;
-        }
-        {
-            let mut joining = self.joining.lock().unwrap_or_else(PoisonError::into_inner);
-            if joining.contains(&group)
-                || self.groups.len().saturating_add(joining.len()) >= self.settings.max_groups
-            {
-                return;
-            }
-            joining.insert(group);
-        }
-        let Some(me) = self.me.upgrade() else {
-            return;
-        };
-        let spawned = thread::Builder::new()
-            .name(format!("state-join-{group}"))
-            .spawn({
-                let me = Arc::clone(&me);
-                move || {
-                    let _ = me.start_as(group, &[], None, true);
-                    me.joining
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remove(&group);
-                }
-            });
-        if spawned.is_err() {
-            me.joining
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&group);
-        }
     }
 }
 

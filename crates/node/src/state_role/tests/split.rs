@@ -252,3 +252,109 @@ fn a_replica_that_missed_the_cut_starts_as_a_joiner_and_catches_up() {
     });
     retry("a write to the child", || store.create("p", b"v").ok());
 }
+
+#[test]
+fn a_replica_never_told_of_a_split_starts_the_child_the_root_names() {
+    let cluster = Cluster::new("untold", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let store = started(&cluster);
+    retry("bootstrap", || store.bootstrap(GROUP).ok());
+    for k in ["a", "m", "n", "z"] {
+        retry("a write", || store.create(k, k.as_bytes()).ok());
+    }
+    let blocker = super::super::ChildStarter::dir_of(&cluster.members[2].dir, CHILD);
+    std::fs::write(&blocker, b"in the way").expect("blocker");
+    retry("begin", || {
+        store.begin_split(GROUP, "m", CHILD, vec![0, 1, 2]).ok()
+    });
+    retry("finish", || match store.finish_split(GROUP) {
+        Ok(SplitOutcome::Committed) => Some(()),
+        _ => None,
+    });
+    // Node 2 forgets that it was ever told: only the root's map vouches.
+    let starter = cluster.members[2].starter.as_ref().expect("starter");
+    starter.known.lock().unwrap().clear();
+    std::fs::remove_file(&blocker).expect("unblock");
+    let service = retry("the child on the untold node", || {
+        cluster.members[2].groups.get(CHILD)?.slot.get()
+    });
+    retry("its configuration", || {
+        (service.voters().len() == 3).then_some(())
+    });
+}
+
+#[test]
+fn a_group_the_root_does_not_name_is_never_started_for_a_stranger_frame() {
+    use super::super::handlers::Joiner;
+    let cluster = Cluster::new("junk", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let _store = started(&cluster);
+    let starter = cluster.members[2].starter.as_ref().expect("starter");
+    for _ in 0..50 {
+        starter.join((GROUP << 32) | 99, &node_name(0));
+        starter.join((GROUP << 32) | 98, "a-stranger");
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(cluster.members[2].groups.get((GROUP << 32) | 99).is_none());
+    assert!(cluster.members[2].groups.get((GROUP << 32) | 98).is_none());
+}
+
+#[test]
+fn a_child_on_disk_that_the_root_never_named_is_dropped_and_its_id_stays_refused() {
+    let cluster = Cluster::new("orphan", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let _store = started(&cluster);
+    let orphan = (GROUP << 32) | 77;
+    let starter = cluster.members[2].starter.as_ref().expect("starter");
+    let empty = Kv::new(Config::default().max_bytes);
+    starter
+        .start(orphan, &[0, 1, 2], Some(&empty))
+        .expect("orphan");
+    assert!(cluster.members[2].groups.get(orphan).is_some());
+    starter.reconcile(vec![orphan]);
+    retry("the orphan dropped", || {
+        cluster.members[2]
+            .groups
+            .get(orphan)
+            .is_none()
+            .then_some(())
+    });
+    let dir = super::super::ChildStarter::dir_of(&cluster.members[2].dir, orphan);
+    assert!(!dir.exists());
+    assert!(super::super::marker_of(&dir).exists());
+    assert!(starter.start(orphan, &[0, 1, 2], Some(&empty)).is_ok());
+    assert!(cluster.members[2].groups.get(orphan).is_none());
+}
+
+#[test]
+fn only_the_roots_own_members_change_its_map() {
+    let cluster = Cluster::new("rootauth", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let _store = started(&cluster);
+    let outsider = super::super::NodeGroups::new(
+        cluster.names.clone(),
+        link(&cluster.addresses, &identity("client", "ec")),
+        ClientSettings {
+            deadline: Duration::from_secs(5),
+            attempt: Duration::from_secs(2),
+            ..ClientSettings::default()
+        },
+    );
+    let write = Request::Op(oss_state::Op::Create {
+        key: "ranges/x".into(),
+        value: vec![0; 8],
+        rand: 5,
+    });
+    let refused = oss_state::ranges::Groups::exchange(&outsider, ROOT, &write);
+    assert!(!matches!(refused, Some(Reply::Swap(_))), "{refused:?}");
+    let read = Request::Query(Query::Get {
+        key: "ranges/x".into(),
+    });
+    retry("an outsider's read", || {
+        matches!(
+            oss_state::ranges::Groups::exchange(&outsider, ROOT, &read),
+            Some(Reply::Value(None))
+        )
+        .then_some(())
+    });
+}

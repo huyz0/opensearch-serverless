@@ -195,6 +195,16 @@ impl<G: Groups> RangeStore<G> {
             return Ok(());
         }
         self.reloaded.fetch_add(1, Ordering::SeqCst);
+        let fresh = self.read_map()?;
+        *self
+            .map
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh;
+        Ok(())
+    }
+
+    // The map as the root holds it now, read page by page.
+    fn read_map(&self) -> BlobResult<BTreeMap<String, u64>> {
         let mut fresh = BTreeMap::new();
         let mut after: Option<String> = None;
         loop {
@@ -219,11 +229,7 @@ impl<G: Groups> RangeStore<G> {
                 _ => break,
             }
         }
-        *self
-            .map
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh;
-        Ok(())
+        Ok(fresh)
     }
 
     // The range a key is in: the last start at or before it.
@@ -275,6 +281,15 @@ impl<G: Groups> RangeStore<G> {
             }
         }
         Err(BlobError::Unavailable)
+    }
+
+    /// Whether the root's map names `group`, read fresh.
+    ///
+    /// # Errors
+    /// The root did not answer.
+    pub fn map_holds(&self, group: u64) -> BlobResult<bool> {
+        // Never from the cache, or from a read another caller's failed.
+        Ok(self.read_map()?.values().any(|id| *id == group))
     }
 
     /// The range group `group` serves now.

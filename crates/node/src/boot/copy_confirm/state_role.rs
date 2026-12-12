@@ -174,13 +174,22 @@ pub(super) fn wire(
     );
     out.set_splits(Arc::clone(&starter) as _);
     groups.set_joiner(Arc::clone(&starter) as _);
+    // A group no one told this node of, and a child found on disk, are
+    // checked against the root's map.
+    starter.set_roots(Arc::new(crate::state_role::RootsOver::new(Arc::new(
+        RangeStore::new(NodeGroups::new(
+            state.voters.clone(),
+            Arc::clone(&link) as _,
+            ClientSettings::default(),
+        )),
+    ))));
     let service = Arc::new(
         Service::start(host, Arc::clone(&out) as _, state.resolved.service.clone())
             .map_err(|e| fail("the state driver", &e))?,
     );
     slot.set(Arc::clone(&service));
     // Children cut before a restart run again from their directories.
-    starter
+    let reopened = starter
         .reopen()
         .map_err(|e| fail("the state child groups", &e))?;
     // The first range group, beside the root: on the voter list at the first
@@ -193,6 +202,8 @@ pub(super) fn wire(
             return Err(fail("the first range group", &e));
         }
     }
+    // Every boot group is up: children on disk are checked against the root.
+    starter.reconcile(reopened);
     // Written last: a crash before it leaves a first boot to repeat.
     if let Err(e) = mark(state) {
         stop_all(slot, &service, &out, &starter);

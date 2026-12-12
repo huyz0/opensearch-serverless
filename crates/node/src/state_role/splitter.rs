@@ -181,7 +181,9 @@ fn try_split(
     if replicas.is_empty() {
         return false;
     }
-    let child = id.checked_shl(32).unwrap_or(0) | (draw & 0xffff_ffff);
+    // A child's id is a random 62-bit draw above every small id: unique to
+    // all but a negligible chance, whatever the depth of the split.
+    let child = (draw >> 2) | (1 << 62);
     if groups.get(child).is_some() {
         return false;
     }

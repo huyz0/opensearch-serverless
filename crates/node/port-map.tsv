@@ -1057,6 +1057,7 @@ src/local_copy/holder_counts.rs	new		a holder's GETs, runs and bytes fetched for
 src/local_copy/stats.rs	new		the local copies' counters since start and their stats object
 src/state_role/groups.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/children.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/reconcile.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/node_groups.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/split.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/copy_gate/taken.rs	new		a successor writer keeping the commit it opens an ebs shard from, from the live predecessor then ranked nodes

@@ -12,6 +12,7 @@ mod groups;
 mod handlers;
 mod link;
 mod node_groups;
+mod reconcile;
 mod service;
 pub mod settings;
 mod splitter;
@@ -23,6 +24,7 @@ pub use groups::{GroupEntry, GroupSet};
 pub use handlers::{CallHandler, Members, ReplicaHandler, ServiceSlot};
 pub use link::{LeaseOf, LinkError, Peer, PeerProcess, ReplicaOutbound, TransportLink};
 pub use node_groups::NodeGroups;
+pub use reconcile::{Roots, RootsOver};
 pub use service::{Outbound, Service, ServiceSettings, Status};
 pub use splitter::{SplitSettings, Splitter, should_split};
 
