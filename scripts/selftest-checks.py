@@ -265,6 +265,10 @@ def main():
                               env=fixture_env(), capture_output=True, text=True)
     if feedback.returncode:
         failures.append(f"dev-feedback-test.py: {feedback.stdout}{feedback.stderr}")
+    slow = subprocess.run([sys.executable, str(HERE / "slow-tests-test.py")],
+                          env=fixture_env(), capture_output=True, text=True)
+    if slow.returncode:
+        failures.append(f"slow-tests-test.py: {slow.stdout}{slow.stderr}")
     checks = sorted({c[0][0] for c in CASES})
     with tempfile.TemporaryDirectory() as d:
         tmp = pathlib.Path(d)
