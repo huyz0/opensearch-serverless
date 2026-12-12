@@ -27,7 +27,7 @@ use oss_writer::log::{CommitterConfig, NodeLogCommitter, NodeLogStore, Refusal, 
 
 use super::writer_opener::{Rig, create_with, failed, rig_with, write_doc};
 
-const EBS: &[u8] = br#"{"index.serverless.storage.mode":"ebs"}"#;
+pub(super) const EBS: &[u8] = br#"{"index.serverless.storage.mode":"ebs"}"#;
 
 /// Three replicas in three zones, called in process; the peers answer
 /// appends after `delay`, and fail them while not `answering`.
@@ -130,7 +130,7 @@ impl ShardAdmission for Admit {
 }
 
 /// A quorum log committer for `node-1`, its replicas in `dir`.
-fn quorum(r: &Rig, dir: &TempDir) -> Arc<NodeLogCommitter> {
+pub(super) fn quorum(r: &Rig, dir: &TempDir) -> Arc<NodeLogCommitter> {
     quorum_slow(r, dir, Duration::ZERO)
 }
 
@@ -190,7 +190,7 @@ fn s3_entry(r: &Rig, ordinal: u64) -> bool {
     log.read_entry(1, ordinal).expect("reads").is_some()
 }
 
-fn written(result: &ItemResult) -> bool {
+pub(super) fn written(result: &ItemResult) -> bool {
     matches!(result, ItemResult::Written { .. })
 }
 

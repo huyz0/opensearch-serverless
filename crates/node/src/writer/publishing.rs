@@ -92,6 +92,8 @@ struct Pending {
     logged: Option<(ShardKey, Position)>,
     /// The highest sequence number they hold.
     through: i64,
+    /// When the oldest write they hold was marked.
+    since: u64,
 }
 
 /// By how much a shard's publish age is stretched: its index uuid in, the
@@ -198,10 +200,14 @@ impl Publishing {
         logged: Option<(ShardKey, Position)>,
         max_seq_no: i64,
     ) {
+        // Read first: `unpublished` takes the lazy lock, then the pending.
+        let since = lock(&self.lazy).unpublished_since(key);
+        let since = since.unwrap_or_else(|| (self.clock)());
         let mut pending = lock(&self.pending);
         let held = pending.entry(key.clone()).or_insert(Pending {
             logged: None,
             through: -1,
+            since,
         });
         held.through = held.through.max(max_seq_no);
         held.logged = match (held.logged.take(), logged) {
@@ -306,6 +312,20 @@ impl Publishing {
     /// of it covers.
     pub(super) fn unpublished(&self, key: &Key, max_seq_no: i64) -> bool {
         lock(&self.lazy).unpublished(key, max_seq_no) || lock(&self.pending).contains_key(key)
+    }
+
+    /// How long `key`'s oldest unpublished write has waited, in
+    /// milliseconds; `None` when none waits or its index never publishes
+    /// by age (`index.refresh_interval` -1).
+    pub(super) fn waiting_millis(&self, key: &Key) -> Option<u64> {
+        if lock(&self.ages).get(key) == Some(&PublishAge::Never) {
+            return None;
+        }
+        // A staged commit's writes stay in the log until its register lands.
+        let staged = lock(&self.pending).get(key).map(|p| p.since);
+        let since = lock(&self.lazy).unpublished_since(key);
+        let since = since.into_iter().chain(staged).min()?;
+        Some((self.clock)().saturating_sub(since))
     }
 
     /// `key` was published through `max_seq_no`.

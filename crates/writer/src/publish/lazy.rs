@@ -180,6 +180,13 @@ impl<K: Ord + Clone> LazyPublish<K> {
         limit > 0 && max_seq_no.saturating_sub(through) >= limit
     }
 
+    /// When `shard`'s oldest write no publish covered was marked, while one
+    /// waits: cleared by a publish covering it.
+    #[must_use]
+    pub fn unpublished_since(&self, shard: &K) -> Option<u64> {
+        self.shards.get(shard).and_then(|s| s.unpublished_since)
+    }
+
     /// Whether `shard`, whose highest sequence number is `max_seq_no`, holds
     /// writes no publish covers: any write at all when it was never
     /// published, else any beyond what the last publish covered.

@@ -379,7 +379,7 @@ impl WriterRole {
     ) -> Vec<Result<Written, Failure>> {
         // Held to the end: the slot is given back once the group's records
         // have landed or failed.
-        let _admitted = match self.admit_group(&index.name, group.len()) {
+        let _admitted = match self.admit_shard_group(&slot, (index, shard), group.len()) {
             Ok(permit) => permit,
             Err(refused) => return refused,
         };

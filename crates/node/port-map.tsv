@@ -969,6 +969,7 @@ src/boot/copy_confirm/scrub.rs	new		the holder's scrub thread, its rate read fro
 src/boot/copy_confirm/scrub_tests.rs	new		tests of where the scrub copies a bad file again from, by its index's mode and commit
 src/boot/copy_confirm/released.rs	new		how the writer looks at a released shard whose log runs wait: its register's term and its descriptor
 src/boot/copy_confirm/released_tests.rs	new		tests of which looks end a released shard's log runs
+src/writer/committers/bound.rs	new		the bound on how long a quorum-log shard may hold records unpublished before its writes are refused 429
 src/writer/committers/released.rs	new		the released shards whose log runs wait, looked at with backoff and marked published once done
 src/writer/committers/released_tests.rs	new		tests of the released-shard list: marks, waits, reopens, bound
 src/local_copy/shed.rs	new		shedding one idle held shard: the one freeing the most, never one being answered, pin log removed before deletes

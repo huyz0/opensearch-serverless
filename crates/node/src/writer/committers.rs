@@ -14,6 +14,7 @@ use oss_writer::log::quorum::QuorumStats;
 
 use super::WriterRole;
 
+mod bound;
 mod released;
 use super::slot::ShardSlot;
 pub use released::{Fate, MAX_LOOKS, MAX_RELEASED, ReleasedLook, ReleasedStats};
@@ -43,6 +44,8 @@ pub(super) struct Committers {
     ungated_on_disks: AtomicBool,
     /// Shards let go of whose log runs wait for a successor or a delete.
     released: released::Released,
+    /// How long a shard on node disks may hold log records unpublished.
+    bound: bound::Bound,
 }
 
 impl Committers {
@@ -55,6 +58,7 @@ impl Committers {
             fleet: OnceLock::new(),
             ungated_on_disks: AtomicBool::new(false),
             released: released::Released::default(),
+            bound: bound::Bound::default(),
         }
     }
 
@@ -104,6 +108,29 @@ impl WriterRole {
     pub(super) fn note_reopened(&self, key: &super::Key) {
         let shard = oss_format::ShardKey::new(key.0.as_str(), key.1, None::<&str>);
         self.committer.released.reopened(&shard);
+    }
+
+    /// Sets how long a shard on node disks may hold log records
+    /// unpublished before its writes are refused 429; zero never refuses.
+    pub fn set_unpublished_bound(&self, bound: std::time::Duration) {
+        self.committer.bound.set(bound);
+    }
+
+    /// Groups refused for a shard past the unpublished bound.
+    #[must_use]
+    pub fn unpublished_refused(&self) -> u64 {
+        self.committer.bound.refused()
+    }
+
+    /// Why a write to shard `key`, on the quorum write log (`ebs`; its
+    /// records hold back its epoch's trim), is refused for its unpublished
+    /// records, if it is.
+    pub(super) fn unpublished_refusal(&self, key: &super::Key) -> Option<String> {
+        if self.committer.bound.off() {
+            return None;
+        }
+        let waiting = self.publishing.as_ref()?.waiting_millis(key);
+        self.committer.bound.refusal(waiting)
     }
 
     /// Installs how a released shard is looked at; false when set already.

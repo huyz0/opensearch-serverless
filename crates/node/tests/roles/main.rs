@@ -22,6 +22,7 @@ mod reclaim_gate;
 mod tombstone_pass;
 mod write_gate;
 mod writer_ebs;
+mod writer_ebs_bound;
 mod writer_ebs_own;
 mod writer_ebs_reap;
 mod writer_ebs_takeover;
