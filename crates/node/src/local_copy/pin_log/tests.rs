@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use oss_cluster::pins::{CommitKey, Files};
 
-use super::codec::{MAX_FRAME, Parsed, frame, op_payload, parse, read_frame, shard_payload};
+use super::codec::{
+    MAX_FRAME, Parsed, VERSION, frame, op_payload, parse, read_frame, shard_payload,
+    shard_payload_v1,
+};
 use super::{Op, PinFiles};
 use crate::local_copy::named::Run;
 
@@ -45,15 +48,95 @@ fn ac21_every_op_and_the_shard_round_trip() {
     ] {
         assert_eq!(reread(&framed(&op)), Some(Parsed::Op(op)));
     }
+    for on_disks in [false, true] {
+        let mut out = Vec::new();
+        frame(&mut out, |p| shard_payload(p, "idx/3", None, on_disks)).unwrap();
+        assert_eq!(
+            reread(&out),
+            Some(Parsed::Shard("idx/3".to_owned(), None, on_disks))
+        );
+        out.clear();
+        frame(&mut out, |p| {
+            shard_payload(p, "idx/3", Some("logs"), on_disks)
+        })
+        .unwrap();
+        assert_eq!(
+            reread(&out),
+            Some(Parsed::Shard(
+                "idx/3".to_owned(),
+                Some("logs".to_owned()),
+                on_disks
+            ))
+        );
+    }
+}
+
+// docs/specs/ebs-accept EA-vi design P
+#[test]
+fn an_older_builds_shard_frames_read_as_hybrid_shards() {
     let mut out = Vec::new();
-    frame(&mut out, |p| shard_payload(p, "idx/3", None)).unwrap();
-    assert_eq!(reread(&out), Some(Parsed::Shard("idx/3".to_owned(), None)));
-    out.clear();
-    frame(&mut out, |p| shard_payload(p, "idx/3", Some("logs"))).unwrap();
+    frame(&mut out, |p| shard_payload_v1(p, "idx/3", None)).unwrap();
     assert_eq!(
         reread(&out),
-        Some(Parsed::Shard("idx/3".to_owned(), Some("logs".to_owned())))
+        Some(Parsed::Shard("idx/3".to_owned(), None, false))
     );
+    out.clear();
+    frame(&mut out, |p| shard_payload_v1(p, "idx/3", Some("logs"))).unwrap();
+    assert_eq!(
+        reread(&out),
+        Some(Parsed::Shard(
+            "idx/3".to_owned(),
+            Some("logs".to_owned()),
+            false
+        ))
+    );
+}
+
+/// A shard frame of this format with its version byte set to `version`.
+fn versioned(version: u8) -> Vec<u8> {
+    let mut payload = Vec::new();
+    assert!(shard_payload(&mut payload, "idx/3", Some("logs"), true));
+    // The tag, then the four bytes of the magic, then the version.
+    payload[5] = version;
+    payload
+}
+
+// docs/specs/ebs-accept EA-vi design P
+#[test]
+fn a_later_format_is_told_apart_and_a_bad_magic_or_earlier_version_refused() {
+    let later = VERSION.checked_add(1).unwrap();
+    assert_eq!(
+        parse(&versioned(later), &mut intern),
+        Some(Parsed::Later(later))
+    );
+    assert_eq!(parse(&versioned(VERSION - 1), &mut intern), None);
+    let mut bad = versioned(VERSION);
+    bad[1] ^= 1;
+    assert_eq!(parse(&bad, &mut intern), None);
+    let mut mode = versioned(VERSION);
+    mode[6] = 2;
+    assert_eq!(parse(&mode, &mut intern), None);
+}
+
+// docs/specs/ebs-accept EA-vi design P
+#[test]
+fn a_log_of_a_later_format_stops_the_replay_and_is_left_as_it_is() {
+    let dir = oss_testkit::TempDir::new("pin-log-later");
+    let files = PinFiles::new(dir.path().join("pins.v2")).unwrap();
+    let path = files.path("idx/3");
+    let mut bytes = Vec::new();
+    let payload = versioned(VERSION.checked_add(1).unwrap());
+    frame(&mut bytes, |p| {
+        p.extend_from_slice(&payload);
+        true
+    })
+    .unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(files.replay().is_err());
+    // A test compares a small file whole.
+    #[allow(clippy::disallowed_methods)]
+    let after = std::fs::read(&path).unwrap();
+    assert_eq!(after, bytes, "left as it was");
 }
 
 #[test]
@@ -97,7 +180,7 @@ fn reread_none(bytes: &[u8]) -> Option<u64> {
 #[test]
 fn ac21_each_shard_has_its_own_log_name() {
     let dir = oss_testkit::TempDir::new("pin-log-names");
-    let files = PinFiles::new(dir.path().join("pins")).unwrap();
+    let files = PinFiles::new(dir.path().join("pins.v2")).unwrap();
     let (a, b) = (files.path("i/0"), files.path("i/1"));
     assert_ne!(a, b);
     let name = a.file_name().unwrap().to_str().unwrap();
@@ -129,6 +212,14 @@ fn ac21_a_frame_past_its_bounds_is_refused_and_appends_nothing() {
         .map(|i| run(&format!("{}{i}", "k".repeat(1_000)), 0, 1))
         .collect();
     assert!(frame(&mut out, |p| op_payload(p, &Op::Restore(key(1, 1), many))).is_err());
-    assert!(frame(&mut out, |p| shard_payload(p, &"s".repeat(70_000), None)).is_err());
+    assert!(
+        frame(&mut out, |p| shard_payload(
+            p,
+            &"s".repeat(70_000),
+            None,
+            false
+        ))
+        .is_err()
+    );
     assert_eq!(out, vec![7u8], "nothing appended");
 }

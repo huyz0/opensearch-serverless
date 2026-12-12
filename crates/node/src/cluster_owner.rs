@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use oss_cluster::placement::{ROLE_INGEST, ShardKey, has_role, owner};
+use oss_cluster::placement::{ShardKey, owner, takes_shards};
 use oss_format::NodeLease;
 use oss_rest::Exception;
 use oss_transport::actions::placement::{
@@ -194,7 +194,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
 /// can pass its stamp for up to a renewal before the next refresh reads
 /// the renewed one, and the refresh itself drops a lease that lapsed.
 pub(crate) fn live_writer(lease: &NodeLease) -> bool {
-    !lease.revoked && has_role(lease, ROLE_INGEST)
+    !lease.revoked && takes_shards(lease)
 }
 
 fn failed_all(

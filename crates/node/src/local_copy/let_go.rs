@@ -58,7 +58,7 @@ impl LocalCopies {
             held.log.stale = true;
             self.pin_files
                 .record(
-                    (shard, held.index.as_deref()),
+                    (shard, held.index.as_deref(), held.on_disks),
                     &mut held.log,
                     &Op::Release(generation),
                     &next,

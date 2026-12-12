@@ -294,6 +294,7 @@ pub(in crate::boot) fn install(
     activity: Arc<Activity>,
     holdings: Arc<Holdings>,
     live: Arc<oss_types::settings::Live>,
+    writes: crate::ebs_drain::Writes,
 ) {
     // ALLOC: once a node.
     let commits = Arc::new(parts.commits);
@@ -321,6 +322,7 @@ pub(in crate::boot) fn install(
             regional: parts.regional,
         },
     );
+    evacuation.set_writes(writes);
     // `node_concurrent_outgoing_recoveries`, as the node follows the
     // register, read at each walk.
     // The copy settings too, enforced whatever the publish gate's mode.

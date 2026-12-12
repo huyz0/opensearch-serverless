@@ -697,6 +697,7 @@ src/plugins/topics_tests.rs	new		a plugin's topics: the event, the per-plugin bo
 src/plugins/topic_route.rs	new		the route a plugin with no host call names a change through, and the registration of its declared topics
 tests/it/plugin_topics.rs	new		the declared topics and the announce route through a real server
 src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
+src/writer/hand_back/drain.rs	new		a draining node hands the shards on node disks it writes to the writer placement names
 src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/writer/hand_back/warm.rs	new		the warm move's first half, before the pause: the owed commit published and the new owner asked to prepare the shard; the shell has no warm move
 src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes; RestClusterManagerAction's row with no elected manager; the explicit info path shares the node and metric selector
@@ -867,6 +868,9 @@ src/peer_blob/tests.rs	new		the peer blob copy unit tests
 src/peer_blob/tests/faults.rs	new		the peer blob copy tests with peers that break the protocol
 src/peer_blob/tests/one_call.rs	new		the read store's one-call peer reads and its answer to a range held in part
 src/local_copy.rs	new		LocalCopies: a reader node's local copies of the shards it opens, as extents, queued and copied from S3 in the background (ADR 0900 hybrid mode); the Java has no local copy
+src/local_copy/layout.rs	new		moves an older build's copy directories under the versioned names this build keeps its extents and pin logs in
+src/local_copy/held_restore.rs	new		replays the held shards' pin logs at start and names the runs shards on node disks pin, which the rebuild never deletes
+src/local_copy/pin_log/replay.rs	new		replays the pin logs: later formats stop the start untouched, a damaged log of a shard on node disks is kept whole
 src/local_copy/rebuild.rs	new		rebuilds the held extents from the copy directory at start, with no S3 request
 src/local_copy/worker.rs	new		the thread that copies queued extents from a peer that holds them, else from S3, paced
 src/local_copy/tests.rs	new		the local copy unit tests over the emulator and a temp directory
@@ -903,6 +907,8 @@ src/ebs_drain/tests.rs	new		the drain's test fakes: held shards, registers, the 
 src/ebs_drain/wiring.rs	new		the drain's real seams: confirm activity, holdings record, index looks over the store
 src/ebs_drain/tests/asks.rs	new		the drain's tests of what it asks, of whom, and when a shard goes
 src/ebs_drain/tests/pause.rs	new		the drain's tests of a writer paused between its gate and its swap
+src/ebs_drain/tests/writer.rs	new		the drain's tests of keeping the sets of a shard on node disks this node still writes
+src/ebs_drain/writes.rs	new		which shards of an index on node disks this node still writes, for the drain
 src/ebs_repair.rs	new		repair of a lost holder in hybrid mode: rendezvous coordinator, owner probe, pending register, record cleared after the grace (docs/specs/ebs-repair)
 src/ebs_repair/find.rs	new		how the repair finds lost processes: dead leases in the view and nodes that left it, with retries
 src/ebs_repair/end.rs	new		how the repair adds entries and ends those it coordinates: grace, backoff, lease read, clear, removal
@@ -913,6 +919,10 @@ src/ebs_drain/step.rs	new		the look, keep, look step a drain and a repair walk s
 src/ebs_repair/walk.rs	new		the repair walk: a lost holder's recorded shards copied up before its record is cleared (docs/specs/ebs-repair-walk)
 src/ebs_repair/walking.rs	new		how the repair tick runs walks: one walk thread, kept chunks and index graces and modes carried between walks
 src/ebs_repair/gate_copy.rs	new		the walk's shard copy over the repair's own gates and the shared drain step
+src/ebs_repair/relost.rs	new		the copy-up of the holdings lines a node's start dropped, for shards of indices on node disks (docs/specs/ebs-accept, EA-vi-a3)
+src/ebs_repair/relost_tests.rs	new		tests of the copy-up of dropped lines over a fake shard copy
+src/ebs_repair/relost_file.rs	new		the dropped holdings lines kept on the node's disk until their copy-up ends
+src/ebs_repair/relost_file_tests.rs	new		tests of the relost lines' file: reopen, bound, failed write
 src/ebs_repair/tests/walk.rs	new		the repair walk's tests over an in-memory record, copies and settings
 src/ebs_repair/tests/walk/again.rs	new		the repair walk's tests of retries, the give-up time and a new winner
 src/ebs_repair/tests/walk/ebs.rs	new		the repair walk's tests of lines of indices on node disks: walked with the repair off, never given up, unnamed lines kept
@@ -965,6 +975,8 @@ src/local_copy/tests/held.rs	new		the held shard copy tests
 src/local_copy/tests/holder_runs.rs	new		tests of a holder's GETs a run of touching files
 src/local_copy/tests/holder_room.rs	new		tests of a holder refusing past flood stage and on a full filesystem
 src/local_copy/tests/let_go.rs	new		tests of a writer's release on the holder, across a restart
+src/local_copy/tests/layout.rs	new		tests of the versioned copy directories, an older build's start over them, and the shard's mode in its pin log
+src/local_copy/tests/start_keeps.rs	new		tests that a start never deletes files or cuts logs of shards on node disks
 src/local_copy/tests/own_copy.rs	new		tests of the writer's own copy read from its source with no object-store request
 src/local_copy/tests/peer_copy.rs	new		tests of a holder's copy of an ebs commit from the named source nodes with no object-store request
 src/local_copy/peer_hold_tests.rs	new		tests of a holder's named sources: order, hand-over, busy sources, the asker's deadline

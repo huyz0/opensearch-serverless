@@ -79,6 +79,9 @@ pub struct GateStats {
     pub own_refused: AtomicU64,
     /// Releases of the writer's own sets below a published commit.
     pub own_released: AtomicU64,
+    /// Writer's own copies kept while this node drains: kept as the source
+    /// holders copy from, never counted (also in `own_kept`).
+    pub own_uncounted: AtomicU64,
     /// Commits successors kept from holders before opening a shard on node
     /// disks.
     pub taken_kept: AtomicU64,

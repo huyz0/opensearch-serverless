@@ -24,18 +24,19 @@ use crate::ebs_repair::{
     GateCopy, MembershipFleet, Repair, Seams, StoreRecords, Walk, WalkSettings,
 };
 
-/// Starts the repair, and leaves it in `slot` for node stats.
+/// Starts the repair and its copy-up of lines the start dropped, and
+/// leaves it in `slot` for node stats.
 ///
 /// # Errors
 ///
-/// The repair's descriptor store cannot be built, or its thread cannot
-/// start.
+/// The repair's descriptor store cannot be built, or one of its threads
+/// cannot start.
 pub(in crate::boot) fn start(
     config: &NodeConfig,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     (client, auth, live): (&Arc<Client>, &Arc<Authenticator>, Arc<Live>),
     (slot, state): (&OnceLock<Arc<Repair>>, &Arc<dyn oss_blob::StateStore>),
-) -> Result<Renewal, BootError> {
+) -> Result<[Renewal; 2], BootError> {
     let fleet = || MembershipFleet::new(Arc::clone(membership), Arc::clone(store), &config.base);
     let state = Arc::clone(state);
     let records = || StoreRecords::new(Arc::clone(&state) as _, &config.base);
@@ -105,6 +106,14 @@ pub(in crate::boot) fn start(
         now: Box::new(now),
     }));
     slot.set(Arc::clone(&repair)).ok();
-    Renewal::spawn_named("ebs-repair", config.refresh_every(), move || repair.tick())
-        .map_err(|e| BootError::Cluster(format!("the ebs repair thread: {e}")))
+    let relost = Arc::clone(&repair);
+    let ticking = Renewal::spawn_named("ebs-repair", config.refresh_every(), move || repair.tick())
+        .map_err(|e| BootError::Cluster(format!("the ebs repair thread: {e}")))?;
+    // The copy-up of what this node's start dropped: a thread apart, so a
+    // slow copy never stalls the tick.
+    let relosting = Renewal::spawn_named("ebs-relost", config.refresh_every(), move || {
+        relost.relost_tick()
+    })
+    .map_err(|e| BootError::Cluster(format!("the ebs relost thread: {e}")))?;
+    Ok([ticking, relosting])
 }

@@ -286,6 +286,36 @@ impl Holder {
         self.keep(ask, Some(source), None, true)
     }
 
+    /// [`Self::keep_own`], and whether the copy may count towards the
+    /// commit's copies: not once this node drains (it is kept as the
+    /// source holders copy from, and a drain may let it go). A copy that
+    /// may count is in flight on the holder's [`Activity`] from before the
+    /// draining flag is read, and stamps it as a confirmation once kept, so
+    /// a drain's barrier waits it out as any holder's answer.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not kept, as a holder would refuse.
+    pub fn keep_own_counted(
+        &self,
+        ask: &CopyConfirmRequest,
+        source: &dyn RangeSource,
+    ) -> Result<bool, Refusal> {
+        let _flight = self.activity.enter();
+        let counted = !self.state.draining();
+        self.keep_own(ask, source)?;
+        if counted {
+            self.activity.confirmed();
+        }
+        Ok(counted)
+    }
+
+    /// Whether this node drains now: its own copies count for nothing.
+    #[must_use]
+    pub fn draining(&self) -> bool {
+        self.state.draining()
+    }
+
     /// Keeps the commit a successor writer opens an `ebs` shard from,
     /// copied from the nodes `ask` names (never the object store), waiting
     /// no longer than `until`: pinned, fsynced, then the shard recorded, as
@@ -326,6 +356,12 @@ impl Holder {
         // A name the record cannot hold is refused before any copy: no
         // node could confirm it, so the writer must not ask again.
         if check_holding_name(&shard).is_err() || !plain_uuid(&ask.index_uuid) {
+            return Err(Refusal::CopyFailed);
+        }
+        // A copy of a shard on node disks (its writer's own, or from named
+        // nodes) is kept only under its index's name: the GC and the repair
+        // look a record line up by it, and never an unnamed one.
+        if (own.is_some() || !ask.sources.is_empty()) && ask.index_name.is_none() {
             return Err(Refusal::CopyFailed);
         }
         self.standing(writer)?;

@@ -76,6 +76,7 @@ fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> Node 
         "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
         "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("100".to_owned()),
         "OSS_JANITOR_EVERY_MS" => Some("200".to_owned()),
+        "OSS_DRAIN_SETTLE_MS" => Some("500".to_owned()),
         _ => None,
     };
     let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
@@ -303,6 +304,49 @@ fn lose_a_holder(fleet: usize) {
     );
 }
 
+// docs/specs/ebs-accept AC-8 (EA-vi-a3)
+#[test]
+fn a_holder_restarted_without_its_copies_has_its_ebs_shard_copied_up_again() {
+    let Fleet {
+        dir,
+        root,
+        mut nodes,
+        uuid,
+        holder,
+        ..
+    } = ebs_fleet(3);
+    let name = format!("n{}", holder + 1);
+    nodes[holder].take().expect("running").crash();
+    // Its pin log and extents are gone, as on a replaced disk; restarted
+    // before its lease runs out, so only its own start drops the line.
+    let copies = dir.path().join(format!("copies-{name}"));
+    for sub in ["pins.v2", "extents.v2"] {
+        std::fs::remove_dir_all(copies.join(sub)).unwrap();
+    }
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&root).unwrap());
+    let zone = format!("az{}", holder % 3 + 1);
+    let node = zoned(&store, dir.path(), &name, &zone);
+    let relost = || {
+        let text = stats(&node);
+        text.find(r#""relost":{"#)
+            .map_or_else(String::new, |at| text[at..].to_owned())
+    };
+    assert!(
+        until(90, || count(&relost(), "kept").is_some_and(|n| n >= 1)),
+        "copied up again: {}",
+        relost()
+    );
+    assert!(
+        recorded(&root, &name).iter().any(|l| l.starts_with(&uuid)),
+        "the restarted node holds the shard again: {}",
+        relost()
+    );
+    assert!(
+        until(10, || !copies.join("relost.v2").exists()),
+        "the line leaves the node's relost file once kept"
+    );
+}
+
 // docs/specs/ebs-accept AC-7 (EA-v-c)
 #[test]
 fn a_damaged_copy_of_an_ebs_shard_is_scrubbed_good_again_from_its_holders() {
@@ -332,6 +376,81 @@ fn a_damaged_copy_of_an_ebs_shard_is_scrubbed_good_again_from_its_holders() {
     assert_eq!(count(&after, "unserved"), Some(0), "{after}");
 }
 
+// docs/specs/ebs-accept AC-7 (EA-v-d)
+#[test]
+fn a_draining_writer_hands_its_ebs_shard_on_then_drains() {
+    let Fleet {
+        dir: _dir,
+        root,
+        nodes,
+        uuid,
+        writer,
+        ..
+    } = ebs_fleet(3);
+    let at = nodes[writer].as_ref().expect("running");
+    let asked = support::request(at.addr(), "POST", "/_serverless/drain", None);
+    assert_eq!(asked.status, 200, "{}", asked.text());
+    let status = || support::request(at.addr(), "GET", "/_serverless/drain", None).text();
+    assert!(
+        until(120, || status().contains(r#""drained":true"#)),
+        "drained: {} {}",
+        status(),
+        stats(at)
+    );
+    let name = format!("n{}", writer + 1);
+    assert!(
+        !recorded(&root, &name).iter().any(|l| l.starts_with(&uuid)),
+        "the drained writer holds nothing of the shard"
+    );
+    // Another node writes and serves the shard, its segment blobs still
+    // gone from the object store: kept from holders, never the bucket.
+    let other = nodes
+        .iter()
+        .enumerate()
+        .find(|(i, _)| *i != writer)
+        .and_then(|(_, n)| n.as_ref())
+        .expect("another node");
+    let doc = br#"{"n":2}"#;
+    assert!(
+        until(60, || {
+            let put = support::request(other.addr(), "PUT", "/kept/_doc/2", Some(doc));
+            (200..300).contains(&put.status)
+        }),
+        "written after the drain"
+    );
+    for id in ["1", "2"] {
+        let got = support::request(other.addr(), "GET", &format!("/kept/_doc/{id}"), None);
+        assert!(
+            got.text().contains(r#""found":true"#),
+            "{id}: {}",
+            got.text()
+        );
+    }
+    // The successor kept the commit from holders before opening it, then
+    // kept its own copy of its first commit.
+    let successor = |n: &Node| {
+        let s = stats(n);
+        let kept = |k: &str| count(&s, k).is_some_and(|n| n > 0);
+        (kept("taken_kept") || kept("standby_kept")) && kept("own_kept")
+    };
+    assert!(
+        until(60, || {
+            let _ = support::request(other.addr(), "POST", "/kept/_refresh", None);
+            nodes
+                .iter()
+                .enumerate()
+                .any(|(i, n)| i != writer && n.as_ref().is_some_and(successor))
+        }),
+        "a successor: {}",
+        nodes
+            .iter()
+            .flatten()
+            .map(stats)
+            .collect::<Vec<_>>()
+            .join(" | ")
+    );
+}
+
 /// Flips the middle byte, in place, of every extent file under `dir`; pin
 /// logs and every other file are left alone.
 fn damage(dir: &Path) -> usize {
@@ -340,7 +459,7 @@ fn damage(dir: &Path) -> usize {
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if !path.ends_with("pins") {
+            if !path.ends_with("pins.v2") {
                 damaged += damage(&path);
             }
             continue;

@@ -27,10 +27,12 @@ mod step;
 #[cfg(test)]
 pub(crate) mod tests;
 mod wiring;
+mod writes;
 
 pub use seams::{Commits, DrainStatus, Held, Look, Phase, Quiet, Record, Waiting};
 pub use step::{Kept, Shard, Step, ToKeep, keep_up};
 pub use wiring::{DrainCommits, HoldingsRecord, Looks};
+pub use writes::Writes;
 
 /// The room left for a writer's swap after the last confirmation its gate
 /// may count.
@@ -92,6 +94,8 @@ pub struct Evacuation {
     /// Where each walk reads its shards at once, when set; else the
     /// config's.
     shards_from: std::sync::OnceLock<Box<dyn Fn() -> usize + Send + Sync>>,
+    /// Which shards this node still writes.
+    writer: writes::WriterCheck,
     /// Every shard let go, for the record at the end.
     released: Mutex<Vec<String>>,
     /// Woken by [`Self::stop`] when the drain sleeps on the thread.
@@ -159,6 +163,7 @@ impl Evacuation {
             stopped: AtomicBool::new(false),
             started: AtomicBool::new(false),
             shards_from: std::sync::OnceLock::new(),
+            writer: writes::WriterCheck::default(),
             released: Mutex::default(),
             woken: Condvar::new(),
             sleep,
@@ -176,6 +181,14 @@ impl Evacuation {
     /// (at least 1); false when a source was set already.
     pub fn set_shards_source(&self, from: Box<dyn Fn() -> usize + Send + Sync>) -> bool {
         self.shards_from.set(from).is_ok()
+    }
+
+    /// Reads whether this node writes a shard from `writes`: a shard of an
+    /// index on node disks it writes waits as [`Waiting::Writer`], its own
+    /// sets kept, since holders copy the writer's next commits from them
+    /// and a successor keeps from them; false when set already.
+    pub fn set_writes(&self, writes: Writes) -> bool {
+        self.writer.set(writes)
     }
 
     /// The shards a walk asks about at once now.
@@ -379,6 +392,9 @@ impl Evacuation {
     fn evacuate(&self, shard: &str, index: Option<&str>) -> Result<(), Waiting> {
         let index = index.ok_or(Waiting::UnknownIndex)?;
         let (uuid, number) = split_shard(shard).ok_or(Waiting::Error)?;
+        if self.writer.on_disks(&*self.commits, (index, uuid, number)) {
+            return Err(Waiting::Writer);
+        }
         let gate = self.gates.for_shard(index, uuid, number);
         let writer = if self.config.regional {
             WriterCopy::Regional
@@ -404,6 +420,10 @@ impl Evacuation {
         // for a commit nobody else holds yet.
         if step == Step::Settled && self.quiet.quiet_for().is_none_or(|q| q < BARRIER) {
             return Err(Waiting::Confirming);
+        }
+        // A shard this node took to write while it was asked about.
+        if self.writer.on_disks(&*self.commits, (index, uuid, number)) {
+            return Err(Waiting::Writer);
         }
         self.release(shard);
         Ok(())

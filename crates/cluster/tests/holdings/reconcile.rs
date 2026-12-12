@@ -1,10 +1,11 @@
 //! docs/specs/ebs-holdings AC-9: a restarted process makes its record
 //! name exactly what it holds on disk.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use oss_blob::StateStore;
-use oss_cluster::holdings::{CHUNKS, HoldingsError, Reconciled, chunk_of};
+use oss_cluster::holdings::{CHUNKS, Holdings, HoldingsError, Reconciled, chunk_of};
 use oss_format::encode_holdings_chunk;
 
 use crate::counted::Counted;
@@ -148,4 +149,110 @@ fn ac9_a_fenced_process_changes_nothing() {
     let done = stale.reconcile(&["bad\nname"]);
     assert!(matches!(done, Err(HoldingsError::Fenced)), "{done:?}");
     assert_eq!(chunk_of(&name), 4);
+}
+
+// docs/specs/ebs-accept EA-vi design: lines a start drops go to repair.
+/// A record of `e1` naming a held, a lost (named) and a gone shard, and
+/// `e2`'s claim of it.
+fn dropping_rig() -> (Arc<Counted>, Holdings, String, Vec<String>) {
+    let state = Counted::new();
+    let first = claim(&state, "e1");
+    let kept = in_chunk("u-kept", 3, 0);
+    let lost = oss_format::holding_line(&in_chunk("u-lost", 3, 1), Some("logs"));
+    let gone = in_chunk("u-gone", 9, 0);
+    first.apply(&[&kept, &lost, &gone], &[]).unwrap();
+    let second = claim(&state, "e2");
+    let mut want = vec![lost, gone];
+    want.sort();
+    (state, second, kept, want)
+}
+
+#[test]
+fn a_reconcile_hands_the_lines_it_drops_with_their_index_before_the_write() {
+    let (state, mut second, kept, want) = dropping_rig();
+    let mut dropped = Vec::new();
+    let swaps = state.swaps.load(Ordering::Relaxed);
+    second
+        .reconcile_dropping(&[&kept], &mut |lines| {
+            assert_eq!(
+                state.swaps.load(Ordering::Relaxed),
+                swaps + dropped.len().min(1),
+                "handed before its chunk is written"
+            );
+            dropped.extend_from_slice(lines);
+            true
+        })
+        .unwrap();
+    dropped.sort();
+    assert_eq!(dropped, want, "with the index name the record kept");
+    let mut again = Vec::new();
+    second
+        .reconcile_dropping(&[&kept], &mut |lines| {
+            again.extend_from_slice(lines);
+            true
+        })
+        .unwrap();
+    assert!(again.is_empty(), "a reconciled record drops nothing more");
+}
+
+#[test]
+fn a_line_the_caller_does_not_keep_stays_recorded() {
+    let (state, mut second, kept, want) = dropping_rig();
+    let done = second.reconcile_dropping(&[&kept], &mut |_| false).unwrap();
+    assert_eq!(done.skipped, 2, "both chunks with a dropped line");
+    let mut recorded = read(&state);
+    recorded.sort();
+    for line in &want {
+        let shard = oss_format::holding_key(line);
+        assert!(
+            recorded.iter().any(|r| r == shard),
+            "{shard} kept in {recorded:?}"
+        );
+    }
+}
+
+#[test]
+fn a_write_whose_answer_is_lost_has_handed_its_lines_already() {
+    let (state, mut second, kept, want) = dropping_rig();
+    state.lose_next.store(true, Ordering::Relaxed);
+    let mut dropped = Vec::new();
+    // The lost answer is retried, or fails the call that then runs again.
+    for _ in 0..2 {
+        if second
+            .reconcile_dropping(&[&kept], &mut |lines| {
+                dropped.extend_from_slice(lines);
+                true
+            })
+            .is_ok()
+        {
+            break;
+        }
+    }
+    dropped.sort();
+    dropped.dedup();
+    assert_eq!(dropped, want);
+    assert_eq!(read(&state), vec![kept]);
+}
+
+#[test]
+fn a_line_another_writer_adds_before_the_write_is_handed_too() {
+    let (state, mut second, kept, want) = dropping_rig();
+    // The older process records `late` right after the reconcile reads
+    // chunk 3, so the first swap conflicts and the chunk is read again.
+    let lost = want.iter().find(|l| l.contains("u-lost")).unwrap().clone();
+    let late = oss_format::holding_line(&in_chunk("u-late", 3, 2), Some("logs"));
+    // A chunk's lines are in order of their shard names.
+    let mut lines = [kept.as_str(), lost.as_str(), late.as_str()];
+    lines.sort_unstable_by_key(|l| oss_format::holding_key(l));
+    let value = encode_holdings_chunk("e1", lines.into_iter());
+    *state.rewrite_after_read.lock().unwrap() = Some((chunk_key(3), Some(value.into_bytes())));
+    let mut dropped = Vec::new();
+    second
+        .reconcile_dropping(&[&kept], &mut |lines| {
+            dropped.extend_from_slice(lines);
+            true
+        })
+        .unwrap();
+    assert!(dropped.contains(&late), "{dropped:?}");
+    assert_eq!(read(&state), vec![kept]);
 }

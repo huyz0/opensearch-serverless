@@ -2,7 +2,9 @@
 //! applied, each holder the gate remembers but did not ask for that commit
 //! is told once to let go of every set below its generation, and then
 //! forgotten. Without it a holder no longer picked (its disk filled, the
-//! ranking moved) keeps its last set until a drain or a repair. It also
+//! ranking moved) keeps its last set until a drain or a repair. The nodes
+//! a takeover copied from are told the same after its first publish,
+//! unless asked for it (docs/specs/ebs-accept, EA-vi-b1). It also
 //! keeps the holders that confirmed the last commit found enough, which
 //! its manifest names (ADR 0907).
 
@@ -80,7 +82,8 @@ impl ShardGate {
 
     /// The commit at `key` was published: tells each remembered holder
     /// that was not asked for it, and does not hold it, to let go of what
-    /// it keeps below `key`'s generation. Nothing when the gate asked
+    /// it keeps below `key`'s generation, and so each node a takeover
+    /// copied from and this commit did not ask. Nothing when the gate asked
     /// nobody for `key` (a gate off, or a commit it never saw).
     pub(super) fn release_after(&self, key: Key) {
         let gone: Vec<String> = {
@@ -92,7 +95,15 @@ impl ShardGate {
                 .into_iter()
                 .partition(|(node, held)| held.key != key && !asked.contains(node));
             state.remembered = stay;
-            gone.into_iter().map(|(node, _)| node).collect()
+            let mut gone: Vec<String> = gone.into_iter().map(|(node, _)| node).collect();
+            // The nodes a takeover copied from, its first publish now.
+            for node in std::mem::take(&mut state.taken_from) {
+                if !asked.contains(&node) && !gone.contains(&node) {
+                    // ALLOC: one name a source, at most MAX_CONFIRM_SOURCES.
+                    gone.push(node);
+                }
+            }
+            gone
         };
         if gone.is_empty() {
             return;

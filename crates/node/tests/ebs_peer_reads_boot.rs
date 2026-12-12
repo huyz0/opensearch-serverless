@@ -123,7 +123,7 @@ fn copied(copies: &Path) -> bool {
             })
         })
     }
-    any_file(&copies.join("extents"))
+    any_file(&copies.join("extents.v2"))
 }
 
 /// Starts three nodes, writes one document, publishes it once a holder

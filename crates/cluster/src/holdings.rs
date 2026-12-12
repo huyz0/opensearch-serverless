@@ -238,20 +238,22 @@ impl Holdings {
         }
         let mut chunks = self.chunks.lock().unwrap_or_else(PoisonError::into_inner);
         for (chunk, (adds, removes)) in by_chunk {
-            self.change(&mut chunks, chunk, &adds, &removes, false)?;
+            self.change(&mut chunks, chunk, (&adds, &removes), false, None)?;
         }
         Ok(())
     }
 
     /// Writes `chunk` with `adds` in and `removes` out, or, when `exact`,
     /// naming `adds` alone, rereading it on a conflict; whether it wrote.
+    /// `before` sees each value the chunk holds before a write is sent,
+    /// and answers false to leave the chunk as it is (`Ok(false)`).
     fn change(
         &self,
         chunks: &mut HashMap<usize, Chunk>,
         chunk: usize,
-        adds: &[&str],
-        removes: &[&str],
+        (adds, removes): (&[&str], &[&str]),
         exact: bool,
+        mut before: Option<&mut dyn FnMut(&Chunk) -> bool>,
     ) -> HoldingsResult<bool> {
         let key =
             holdings_chunk_key(&self.base, &self.node, chunk).map_err(HoldingsError::Refused)?;
@@ -278,6 +280,10 @@ impl Holdings {
             if value.len() > self.state.max_value() {
                 chunks.insert(chunk, current);
                 return Err(HoldingsError::Full);
+            }
+            if before.as_mut().is_some_and(|before| !before(&current)) {
+                chunks.insert(chunk, current);
+                return Ok(false);
             }
             match self.state.swap(&key, current.generation, value.as_bytes()) {
                 Ok(SwapOutcome::Applied(generation)) => {

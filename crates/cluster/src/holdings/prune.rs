@@ -56,7 +56,7 @@ impl Holdings {
             }
             // ALLOC: one borrowed name a line removed, as above.
             let names: Vec<&str> = gone.iter().map(String::as_str).collect();
-            match self.change(&mut chunks, chunk, &[], &names, false) {
+            match self.change(&mut chunks, chunk, (&[], &names), false, None) {
                 Ok(true) => removed = removed.saturating_add(gone.len()),
                 Ok(false) | Err(HoldingsError::Full | HoldingsError::Corrupt(_)) => {}
                 Err(e) => return Err(e),

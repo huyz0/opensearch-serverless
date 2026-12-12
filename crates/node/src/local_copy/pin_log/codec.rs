@@ -1,6 +1,16 @@
 //! The pin log's frames and payloads: a frame is the payload's length and
 //! CRC-32, each a little-endian `u32`, then the payload, a tag byte and
-//! its fields in little-endian order.
+//! its fields in little-endian order. A log this build starts begins
+//! with a [`TAG_SHARD_V2`] frame: a magic, the format's version and the
+//! shard's mode (docs/specs/ebs-accept, EA-vi design P). Logs an older
+//! build wrote start with [`TAG_SHARD`] or [`TAG_SHARD_NAMED`] and read as
+//! shards kept in hybrid mode.
+//!
+//! A later format keeps three things so this build stops on it rather
+//! than removing it: the frame (length and CRC-32 before the payload), the
+//! first frame's tag [`TAG_SHARD_V2`], and the magic and version byte
+//! right after it. Anything else in a first frame reads as no log of this
+//! node's and is removed.
 
 use std::io::{self, ErrorKind, Read};
 use std::sync::Arc;
@@ -19,6 +29,13 @@ const TAG_APPLY: u8 = 2;
 const TAG_RELEASE: u8 = 3;
 const TAG_RESTORE: u8 = 4;
 const TAG_SHARD_NAMED: u8 = 5;
+const TAG_SHARD_V2: u8 = 6;
+
+/// Opens a [`TAG_SHARD_V2`] frame's fields.
+const MAGIC: &[u8; 4] = b"OSPL";
+
+/// The log format this build writes; a later one is never read.
+pub(super) const VERSION: u8 = 2;
 
 /// Appends one frame whose payload `write` puts in.
 ///
@@ -81,9 +98,37 @@ fn read_full(reader: &mut impl Read, buf: &mut [u8]) -> io::Result<bool> {
     }
 }
 
-/// Writes the shard frame's payload, with the shard's index name when
-/// known; `false` if a name is too long.
-pub(super) fn shard_payload(out: &mut Vec<u8>, shard: &str, index: Option<&str>) -> bool {
+/// Writes the shard frame's payload: the magic, [`VERSION`], whether the
+/// shard's index keeps its files on node disks, the shard, and its index
+/// name when known; `false` if a name is too long.
+pub(super) fn shard_payload(
+    out: &mut Vec<u8>,
+    shard: &str,
+    index: Option<&str>,
+    on_disks: bool,
+) -> bool {
+    out.push(TAG_SHARD_V2);
+    out.extend_from_slice(MAGIC);
+    out.push(VERSION);
+    out.push(u8::from(on_disks));
+    if !put_str(out, shard) {
+        return false;
+    }
+    match index {
+        None => {
+            out.push(0);
+            true
+        }
+        Some(index) => {
+            out.push(1);
+            put_str(out, index)
+        }
+    }
+}
+
+/// The shard frame of a log written by an older build: a test writes one.
+#[cfg(test)]
+pub(super) fn shard_payload_v1(out: &mut Vec<u8>, shard: &str, index: Option<&str>) -> bool {
     match index {
         None => {
             out.push(TAG_SHARD);
@@ -157,8 +202,12 @@ fn put_runs(out: &mut Vec<u8>, runs: &[Run]) -> bool {
 /// A decoded frame.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Parsed {
-    /// The shard, and its index name when the log knows it.
-    Shard(String, Option<String>),
+    /// The shard, its index name when the log knows it, and whether its
+    /// index keeps its files on node disks.
+    Shard(String, Option<String>, bool),
+    /// A shard frame of a later format than [`VERSION`]: never read, and
+    /// never removed.
+    Later(u8),
     Op(Op<Run>),
 }
 
@@ -167,10 +216,34 @@ pub(super) enum Parsed {
 pub(super) fn parse(payload: &[u8], intern: &mut dyn FnMut(&str) -> Arc<str>) -> Option<Parsed> {
     let mut at = Cursor(payload);
     let parsed = match at.u8()? {
-        TAG_SHARD => Parsed::Shard(at.str()?.to_owned(), None),
+        TAG_SHARD => Parsed::Shard(at.str()?.to_owned(), None, false),
         TAG_SHARD_NAMED => {
             let shard = at.str()?.to_owned();
-            Parsed::Shard(shard, Some(at.str()?.to_owned()))
+            Parsed::Shard(shard, Some(at.str()?.to_owned()), false)
+        }
+        TAG_SHARD_V2 => {
+            if at.take(MAGIC.len())? != MAGIC {
+                return None;
+            }
+            let version = at.u8()?;
+            if version > VERSION {
+                return Some(Parsed::Later(version));
+            }
+            if version < VERSION {
+                return None;
+            }
+            let on_disks = match at.u8()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+            let shard = at.str()?.to_owned();
+            let index = match at.u8()? {
+                0 => None,
+                1 => Some(at.str()?.to_owned()),
+                _ => return None,
+            };
+            Parsed::Shard(shard, index, on_disks)
         }
         TAG_APPLY => {
             let key = at.key()?;

@@ -63,6 +63,14 @@ fn rig(
     leases: Vec<oss_format::NodeLease>,
     refuse: Option<Refusal>,
 ) -> (Arc<CopyGates>, Arc<Keeper>) {
+    let (gates, keeper, _) = linked(leases, refuse);
+    (gates, keeper)
+}
+
+fn linked(
+    leases: Vec<oss_format::NodeLease>,
+    refuse: Option<Refusal>,
+) -> (Arc<CopyGates>, Arc<Keeper>, Arc<Scripted>) {
     let link = Scripted::new(Box::new(|lease, _| {
         Ok(
             oss_transport::actions::copy_confirm::CopyConfirmResponse::Confirmed {
@@ -81,7 +89,7 @@ fn rig(
     assert!(!gates.can_keep_taken(), "no local copies yet");
     assert!(gates.set_on_disks_store(Arc::new(oss_blob::Emulator::new(1 << 20, 1))));
     assert!(gates.can_keep_taken());
-    (gates, keeper)
+    (gates, keeper, link)
 }
 
 const AT: ShardRef<'static> = ShardRef {
@@ -269,5 +277,63 @@ fn a_standbys_keep_names_the_holder_first_asks_in_the_bulk_class_and_counts_apar
     assert_eq!(
         (count(&stats.standby_refused), count(&stats.taken_refused)),
         (1, 0)
+    );
+}
+
+// docs/specs/ebs-accept AC-8 (EA-vi design U)
+#[test]
+fn the_nodes_a_take_copied_from_are_let_go_after_the_first_publish_unless_asked() {
+    let (gates, _keeper, link) = linked(fleet(), None);
+    let seed = gates.keep_taken(&AT, (&register(), 7), Some("b2")).unwrap();
+    gates.seed_taken(&AT, seed);
+    let gate = gates.for_shard("logs", "u1", 0);
+    let entries = entries(&["_0.cfs", "_0.si", "_1.cfs"]);
+    let commit = GateCommit {
+        term: 3,
+        generation: 7,
+        entries: &entries,
+        source: Some(&Directory),
+    };
+    assert_eq!(gate.confirm(&commit, LONG), GateVerdict::Enough);
+    let sent = link.sent();
+    let asked: Vec<&String> = sent
+        .iter()
+        .filter(|(_, r)| !r.release)
+        .map(|(n, _)| n)
+        .collect();
+    assert!(
+        asked
+            .iter()
+            .all(|n| sent.iter().any(|(m, r)| m == *n && r.base.is_none())),
+        "a source asked gets the whole list, never an increment: {sent:?}"
+    );
+    gate.swapped(&commit);
+    let mut released: Vec<String> = link
+        .sent()
+        .into_iter()
+        .filter(|(_, r)| r.release && r.generation == 7)
+        .map(|(n, _)| n)
+        .collect();
+    released.sort();
+    let mut want: Vec<String> = ["a1", "b1", "b2", "c1"]
+        .into_iter()
+        .filter(|n| !asked.iter().any(|a| a == n))
+        .map(str::to_owned)
+        .collect();
+    want.sort();
+    assert!(!want.is_empty(), "some source not asked: {asked:?}");
+    assert_eq!(released, want, "each source not asked, once");
+    // A second publish lets nobody go again.
+    let before = link.sent().len();
+    let next = GateCommit {
+        generation: 8,
+        ..commit
+    };
+    assert_eq!(gate.confirm(&next, LONG), GateVerdict::Enough);
+    gate.swapped(&next);
+    assert!(
+        link.sent()[before..].iter().all(|(_, r)| !r.release),
+        "{:?}",
+        &link.sent()[before..]
     );
 }

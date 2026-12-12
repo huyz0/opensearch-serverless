@@ -213,3 +213,93 @@ fn with_the_switch_on_a_line_whose_index_cannot_be_read_is_kept_past_the_give_up
     assert_eq!((walked.gave_up, walked.ebs_waiting), (0, 1));
     assert_eq!(walked.waiting, BTreeMap::from([("error", 1)]));
 }
+
+// docs/specs/ebs-accept AC-8
+#[test]
+fn lines_a_start_dropped_are_copied_up_by_their_own_tick_never_the_repair_tick() {
+    let walk = rig(&[]);
+    let repair = walk.repair();
+    let dir = oss_testkit::TempDir::new("relost-repair");
+    let file = crate::ebs_repair::RelostFile::open(dir.path()).unwrap();
+    assert!(file.keep(&[
+        oss_format::holding_line("d/0", Some("disk")),
+        oss_format::holding_line("h/0", Some("logs")),
+    ]));
+    repair.relost(std::sync::Arc::new(file));
+    repair.tick();
+    assert!(walk.copied().is_empty(), "the repair tick leaves them");
+    repair.relost_tick();
+    assert_eq!(walk.copied(), ["disk:d/0"], "only the line on node disks");
+    let relost = repair.stats().relost.expect("a walk keeps the copy-up");
+    assert_eq!((relost.kept, relost.hybrid, relost.waiting), (1, 1, 0));
+    assert!(repair.stats().json().contains("\"relost\":{"));
+}
+
+// docs/specs/ebs-accept AC-8
+#[test]
+fn lines_a_start_dropped_wait_while_a_walk_drives_the_gates() {
+    let walk = rig(&[(1, &[("u/0", Some("logs"))])]);
+    *walk.copies.hold.lock().unwrap() = true;
+    let repair = walk.repair();
+    walk.lost(&repair);
+    repair.tick();
+    let dir = oss_testkit::TempDir::new("relost-walk");
+    let file = crate::ebs_repair::RelostFile::open(dir.path()).unwrap();
+    assert!(file.keep(&[oss_format::holding_line("d/0", Some("disk"))]));
+    repair.relost(std::sync::Arc::new(file));
+    repair.relost_tick();
+    let relost = repair.stats().relost.expect("a walk keeps the copy-up");
+    assert_eq!((relost.waiting, relost.kept), (1, 0), "waits for the walk");
+    *walk.copies.hold.lock().unwrap() = false;
+    walk.copies.held.notify_all();
+    walk.settle(&repair);
+    repair.relost_tick();
+    assert_eq!(repair.stats().relost.map(|r| r.kept), Some(1));
+}
+
+// docs/specs/ebs-accept AC-8
+#[test]
+fn no_walk_starts_while_a_relost_pass_drives_the_gates() {
+    let walk = rig(&[(1, &[("u/0", Some("logs"))])]);
+    *walk.copies.hold.lock().unwrap() = true;
+    let repair = walk.repair();
+    let dir = oss_testkit::TempDir::new("relost-first");
+    let file = crate::ebs_repair::RelostFile::open(dir.path()).unwrap();
+    assert!(file.keep(&[oss_format::holding_line("d/0", Some("disk"))]));
+    repair.relost(std::sync::Arc::new(file));
+    std::thread::scope(|scope| {
+        let pass = scope.spawn(|| repair.relost_tick());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while walk.copies.entered.load(Ordering::SeqCst) == 0 {
+            assert!(std::time::Instant::now() < end, "the pass never copied");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        walk.lost(&repair);
+        repair.tick();
+        let walked = repair.state.lock().unwrap().job.is_some();
+        *walk.copies.hold.lock().unwrap() = false;
+        walk.copies.held.notify_all();
+        pass.join().unwrap();
+        assert!(!walked, "the walk waits for the pass");
+    });
+    walk.settle(&repair);
+    assert_eq!(walk.copied(), ["disk:d/0", "logs:u/0"]);
+}
+
+// docs/specs/ebs-accept AC-8
+#[test]
+fn with_the_walk_and_the_switch_off_dropped_lines_wait() {
+    let walk = rig(&[]);
+    walk.ebs.store(false, Ordering::SeqCst);
+    walk.on.store(false, Ordering::SeqCst);
+    let repair = walk.repair();
+    let dir = oss_testkit::TempDir::new("relost-off");
+    let file = crate::ebs_repair::RelostFile::open(dir.path()).unwrap();
+    assert!(file.keep(&[oss_format::holding_line("d/0", Some("disk"))]));
+    repair.relost(std::sync::Arc::new(file));
+    repair.relost_tick();
+    assert!(walk.copied().is_empty());
+    walk.ebs.store(true, Ordering::SeqCst);
+    repair.relost_tick();
+    assert_eq!(walk.copied(), ["disk:d/0"]);
+}

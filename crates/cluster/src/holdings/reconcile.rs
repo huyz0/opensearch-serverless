@@ -7,7 +7,7 @@ use oss_format::{
     HOLDINGS_CHUNKS, check_holding_line, holding_index, holding_key, holdings_chunk_key,
 };
 
-use super::{Holdings, HoldingsError, HoldingsResult, chunk_of, decode, load};
+use super::{Chunk, Holdings, HoldingsError, HoldingsResult, chunk_of, decode, load};
 
 /// What a reconcile changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,6 +45,25 @@ impl Holdings {
     /// and the store's errors, as [`Holdings::apply`]. The chunks before the
     /// failing one stay written, and the reconcile may run again.
     pub fn reconcile(&mut self, held: &[&str]) -> HoldingsResult<Reconciled> {
+        self.reconcile_dropping(held, &mut |_| true)
+    }
+
+    /// As [`Holdings::reconcile`], handing `keep` the lines (with their
+    /// index names) of the shards a chunk names and this process does not
+    /// hold, before that chunk is written: copies an earlier process
+    /// recorded (docs/specs/ebs-accept, EA-vi design). When `keep` answers
+    /// false the chunk is left as it is and counted skipped, so a line is
+    /// never cleared before the caller has it. A write whose answer is lost,
+    /// or a reconcile run again, may hand the same lines again.
+    ///
+    /// # Errors
+    ///
+    /// As [`Holdings::reconcile`].
+    pub fn reconcile_dropping(
+        &mut self,
+        held: &[&str],
+        keep: &mut dyn FnMut(&[String]) -> bool,
+    ) -> HoldingsResult<Reconciled> {
         let mut done = Reconciled::default();
         // By chunk, then shard name, its line.
         // ALLOC: one entry a held shard, the caller's list.
@@ -106,9 +125,35 @@ impl Holdings {
                 }
                 // ALLOC: the held lines of one chunk, the caller's list.
                 let adds: Vec<&str> = want.values().copied().collect();
+                // The lines each value about to be replaced names and this
+                // process does not hold go to `keep` first: the value read
+                // above, or one a conflict read again (another writer's
+                // lines included).
+                let mut refused = false;
+                let mut before = |current: &Chunk| {
+                    let Ok((_, recorded)) = decode(current) else {
+                        return true;
+                    };
+                    // ALLOC: the lines a value names and is not held, at most one chunk's.
+                    let gone: Vec<String> = recorded
+                        .iter()
+                        .filter(|l| !want.contains_key(holding_key(l)))
+                        // ALLOC: as above.
+                        .map(|l| (*l).to_owned())
+                        // ALLOC: as above.
+                        .collect();
+                    refused = !gone.is_empty() && !keep(&gone);
+                    !refused
+                };
                 // The whole set: every recorded name not held goes, whatever
                 // the chunk holds when it is written.
-                match self.change(&mut chunks, chunk, &adds, &[], true) {
+                let changed =
+                    self.change(&mut chunks, chunk, (&adds, &[]), true, Some(&mut before));
+                if refused {
+                    done.skipped = done.skipped.saturating_add(1);
+                    continue;
+                }
+                match changed {
                     Ok(true) => {}
                     // Nothing to write (a name the bound leaves out).
                     Ok(false) => continue,

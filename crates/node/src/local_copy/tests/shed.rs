@@ -185,7 +185,7 @@ fn a_pin_log_that_cannot_be_removed_leaves_the_shard_held_and_its_files() {
     let since = Instant::now();
     hold(&copies, "i/0", &[file("pack/p", 0, 3_000)]);
     // The log replaced by a directory that is not empty: no remove works.
-    let logs: Vec<_> = std::fs::read_dir(dir.path().join("pins"))
+    let logs: Vec<_> = std::fs::read_dir(dir.path().join("pins.v2"))
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "pins"))

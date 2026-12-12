@@ -72,7 +72,8 @@ impl super::Repair {
         if let Some(report) = state.reports.remove(&key) {
             return Self::settle(state, stats, key, report);
         }
-        if state.job.is_some() {
+        // A relost pass drives the same gates: the walk starts after it.
+        if state.job.is_some() || state.relosting {
             return Walked::Running;
         }
         let memo = state.memos.remove(&key).unwrap_or_default();

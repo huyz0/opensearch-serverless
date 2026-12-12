@@ -66,7 +66,7 @@ fn seed(root: &Path) {
 }
 
 fn pins(copies: &Path) -> bool {
-    std::fs::read_dir(copies.join("pins")).is_ok_and(|dir| {
+    std::fs::read_dir(copies.join("pins.v2")).is_ok_and(|dir| {
         dir.flatten()
             .any(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
     })

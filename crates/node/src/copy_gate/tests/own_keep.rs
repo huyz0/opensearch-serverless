@@ -35,6 +35,8 @@ struct Keeper {
     refuse: Option<Refusal>,
     /// Answers taken before `refuse`, first first.
     script: Mutex<std::collections::VecDeque<Option<Refusal>>>,
+    /// This node drains: its copies are kept and count for nothing.
+    draining: std::sync::atomic::AtomicBool,
 }
 
 impl OwnKeep for Keeper {
@@ -43,6 +45,19 @@ impl OwnKeep for Keeper {
         self.asks.lock().unwrap().push(ask.clone());
         let next = self.script.lock().unwrap().pop_front();
         next.unwrap_or(self.refuse).map_or(Ok(()), Err)
+    }
+
+    fn keep_own_counted(
+        &self,
+        ask: &CopyConfirmRequest,
+        source: &dyn RangeSource,
+    ) -> Result<bool, Refusal> {
+        self.keep_own(ask, source)
+            .map(|()| !self.draining.load(Ordering::Relaxed))
+    }
+
+    fn draining(&self) -> bool {
+        self.draining.load(Ordering::Relaxed)
     }
 
     fn release_own(&self, ask: &CopyConfirmRequest) -> bool {
@@ -81,6 +96,7 @@ fn rig(on_disks: Option<bool>, refuse: Option<Refusal>, installed: bool) -> Rig 
         asks: Mutex::default(),
         refuse,
         script: Mutex::default(),
+        draining: std::sync::atomic::AtomicBool::new(false),
     });
     if installed {
         assert!(gates.set_own_keep(Arc::clone(&keeper) as Arc<dyn OwnKeep>));
@@ -347,4 +363,56 @@ fn a_round_that_does_not_find_its_commit_enough_names_no_earlier_rounds_holders(
         source: None,
     };
     assert!(r.gate.holders(&commit).is_empty());
+}
+
+// docs/specs/ebs-accept EA-v-d: while this node drains, the writer still
+// keeps its own copy, the source holders copy from, but it counts for
+// nothing: holders alone meet the rule, and a fleet that cannot is not
+// ready.
+#[test]
+fn a_draining_writer_keeps_its_own_copy_as_a_source_and_never_counts_it() {
+    let counted = rig(Some(true), None, true);
+    assert_eq!(
+        publish(&counted.gate, Some(&Directory)),
+        GateVerdict::Enough
+    );
+    let asked = counted.link.sent().len();
+    let r = rig(Some(true), None, true);
+    r.keeper.draining.store(true, Ordering::Relaxed);
+    assert!(r.gate.ready());
+    assert_eq!(publish(&r.gate, Some(&Directory)), GateVerdict::Enough);
+    let log = r.log.lock().unwrap().clone();
+    assert_eq!(log.first().map(String::as_str), Some("own"), "{log:?}");
+    let sent = r.link.sent();
+    assert_eq!(sent.len(), asked + 1, "one holder more: {sent:?}");
+    for (_, ask) in &sent {
+        assert_eq!(ask.sources.first().map(String::as_str), Some("w"));
+    }
+    let stats = r.gates.stats();
+    assert_eq!(stats.own_kept.load(Ordering::Relaxed), 1);
+    assert_eq!(stats.own_uncounted.load(Ordering::Relaxed), 1);
+    assert!(r.gates.stats_json().contains(r#""own_uncounted":1"#));
+    // One holder besides the writer: enough with the writer's copy, not
+    // without it.
+    let few = vec![
+        super::lease("w", "e-w", "a"),
+        super::lease("b1", "e-b1", "b"),
+    ];
+    let link = Scripted::new(Box::new(|lease, _| {
+        Ok(
+            oss_transport::actions::copy_confirm::CopyConfirmResponse::Confirmed {
+                ephemeral_id: lease.ephemeral_id.clone(),
+            },
+        )
+    }));
+    let (gates, _) = gates(few, &link, Mode::Enforce);
+    let keeper = Arc::clone(&r.keeper);
+    assert!(gates.set_own_keep(keeper as Arc<dyn OwnKeep>));
+    assert!(gates.set_index_on_disks(Box::new(|_, _| Some(true))));
+    let gate = gates.for_shard("logs", "u1", 0);
+    assert!(!gate.ready(), "holders alone cannot meet the rule");
+    r.keeper.draining.store(false, Ordering::Relaxed);
+    assert!(gate.ready(), "the writer's copy counts again");
+    r.keeper.draining.store(true, Ordering::Relaxed);
+    assert_eq!(publish(&gate, Some(&Directory)), GateVerdict::Short);
 }
