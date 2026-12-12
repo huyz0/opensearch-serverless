@@ -24,6 +24,7 @@ crates/node/src/writer/opener/handed.rs	source	resolves the register's manifest 
 crates/node/src/ebs_drain/wiring.rs	source	reads a held shard's live manifest to ask other holders to copy its extents; persists no reference in the store
 crates/node/src/ebs_drain/tests/wiring.rs	source	writes manifests into the S3 emulator for the drain's look tests
 crates/node/src/boot/copy_confirm/scrub_tests.rs	source	writes a manifest into the S3 emulator for the scrub's source tests
+crates/node/src/boot/copy_confirm/released_tests.rs	source	writes a manifest into the S3 emulator for the released-runs look tests
 crates/node/src/writer/split/trigger.rs	source	reads the manifest a publish just wrote for its file lengths; persists and copies nothing
 crates/meta/src/pit/capture.rs	source	
 crates/meta/src/snapshot_capture.rs	source	

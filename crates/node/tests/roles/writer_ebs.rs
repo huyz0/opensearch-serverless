@@ -14,7 +14,7 @@ use oss_cluster::heads::ShardHeadStore;
 use oss_cluster::{LeaseConfig, LivenessOracle, Membership, SystemClock};
 use oss_format::ShardKey;
 use oss_meta::DeleteMode;
-use oss_node::writer::SplitContext;
+use oss_node::writer::{Fate, SplitContext};
 use oss_quorum_log::{
     FsDisk, QuorumReplica, ReadAnswer, ReadRange, Refusal as ReplicaRefusal, Run, RunAnswer, Sealed,
 };
@@ -451,4 +451,47 @@ fn an_index_on_node_disks_naming_a_shared_bucket_is_refused_before_any_head() {
         None,
         "no head taken"
     );
+}
+
+// docs/specs/ebs-accept EA-vi design G
+#[test]
+fn a_released_shards_log_runs_end_only_when_its_look_says_so() {
+    let r = rig_with(true, None);
+    let dir = TempDir::new("writer-ebs-released");
+    let answering = Arc::new(AtomicBool::new(true));
+    let up = (Arc::new(AtomicBool::new(true)), Arc::clone(&answering));
+    let committer = quorum_with(&r, &dir, Duration::ZERO, up);
+    assert!(r.role.with_quorum_log(Arc::clone(&committer)));
+    create_with(&r, "durable", "u1", EBS);
+    assert!(written(&write_doc(&r.role, "durable", "1", r#"{"n":1}"#)));
+    answering.store(false, Ordering::SeqCst);
+    let (status, reason) = failed(&write_doc(&r.role, "durable", "2", r#"{"n":2}"#));
+    assert_eq!(status, 503, "{reason}");
+    let key = ShardKey::new("u1", 0, None::<&str>);
+    assert!(committer.last_position(&key).is_some(), "runs unpublished");
+    assert_eq!(r.role.released_stats().waiting, 1, "the release is tracked");
+    let done = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&done);
+    assert!(
+        r.role
+            .set_released_look(Box::new(move |name, uuid, shard, term| {
+                assert_eq!((name, uuid, shard), ("durable", "u1", 0));
+                assert!(
+                    term > 0 && term < i64::MAX,
+                    "the term written under: {term}"
+                );
+                [Fate::Wait, Fate::Done][usize::from(seen.load(Ordering::SeqCst))]
+            }))
+    );
+    assert_eq!(r.role.released_pass(), 0);
+    assert!(
+        committer.last_position(&key).is_some(),
+        "kept while waiting"
+    );
+    done.store(true, Ordering::SeqCst);
+    let later = std::time::Instant::now() + Duration::from_secs(2);
+    assert_eq!(r.role.released_pass_at(later), 1);
+    assert_eq!(committer.last_position(&key), None, "marked published");
+    let stats = r.role.released_stats();
+    assert_eq!((stats.waiting, stats.done), (0, 1));
 }

@@ -967,6 +967,10 @@ src/local_copy/scrub.rs	new		the checksum scrub's walk: pinned files inside each
 src/local_copy/scrub_run.rs	new		the checksum scrub's pace over ticks and its advisory cursor file
 src/boot/copy_confirm/scrub.rs	new		the holder's scrub thread, its rate read from the persisted setting at each tick
 src/boot/copy_confirm/scrub_tests.rs	new		tests of where the scrub copies a bad file again from, by its index's mode and commit
+src/boot/copy_confirm/released.rs	new		how the writer looks at a released shard whose log runs wait: its register's term and its descriptor
+src/boot/copy_confirm/released_tests.rs	new		tests of which looks end a released shard's log runs
+src/writer/committers/released.rs	new		the released shards whose log runs wait, looked at with backoff and marked published once done
+src/writer/committers/released_tests.rs	new		tests of the released-shard list: marks, waits, reopens, bound
 src/local_copy/shed.rs	new		shedding one idle held shard: the one freeing the most, never one being answered, pin log removed before deletes
 src/local_copy/scrub_peers.rs	new		where the scrub copies a bad pinned file again from: holders for a shard on node disks, else the object store
 src/local_copy/held_runs.rs	new		a held shard's files joined into runs read with one GET each

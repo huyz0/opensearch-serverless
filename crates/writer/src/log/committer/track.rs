@@ -74,6 +74,18 @@ impl NodeLogCommitter {
             .collect()
     }
 
+    /// The newest term a shard was admitted at in any epoch this node
+    /// tracks: the term its records were written under; `None` when never
+    /// admitted.
+    pub fn admitted_term(&self, shard: &ShardKey) -> Option<i64> {
+        let inner = self.lock();
+        inner
+            .epochs
+            .values()
+            .filter_map(|state| state.admitted.get(shard).copied())
+            .max()
+    }
+
     /// Forgets that a shard was admitted, so its next records in any epoch
     /// are checked again: for a shard this node let go of.
     pub fn forget(&self, shard: &ShardKey) {

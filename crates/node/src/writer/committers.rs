@@ -13,7 +13,10 @@ use oss_writer::log::NodeLogCommitter;
 use oss_writer::log::quorum::QuorumStats;
 
 use super::WriterRole;
+
+mod released;
 use super::slot::ShardSlot;
+pub use released::{Fate, MAX_LOOKS, MAX_RELEASED, ReleasedLook, ReleasedStats};
 
 /// Why an `ebs` shard does not open on a node without the quorum log.
 pub(super) const NO_QUORUM_LOG: &str = "logs to the quorum write log (the ebs storage mode or index.serverless.write_log quorum) and this node writes none (serverless.wal.node_log.quorum.enabled)";
@@ -38,6 +41,8 @@ pub(super) struct Committers {
     fleet: OnceLock<Arc<super::LiveLeases>>,
     /// Whether a shard on node disks is taken with no copy gates installed.
     ungated_on_disks: AtomicBool,
+    /// Shards let go of whose log runs wait for a successor or a delete.
+    released: released::Released,
 }
 
 impl Committers {
@@ -49,6 +54,7 @@ impl Committers {
             ebs: Mutex::new(HashSet::new()),
             fleet: OnceLock::new(),
             ungated_on_disks: AtomicBool::new(false),
+            released: released::Released::default(),
         }
     }
 
@@ -80,6 +86,48 @@ impl Committers {
 }
 
 impl WriterRole {
+    /// Notes that this node let go of `key`: its log runs, if any, wait
+    /// for its index to go or a newer term to publish it.
+    pub(super) fn note_released(&self, key: &super::Key) {
+        let (Some(committer), Some(name)) =
+            (self.committer_of_key(key), self.names.name_of(&key.0))
+        else {
+            return;
+        };
+        let shard = oss_format::ShardKey::new(key.0.as_str(), key.1, Some(name.as_str()));
+        self.committer
+            .released
+            .add(shard, &name, &committer, std::time::Instant::now());
+    }
+
+    /// This node opened `key` again: its log runs are its own once more.
+    pub(super) fn note_reopened(&self, key: &super::Key) {
+        let shard = oss_format::ShardKey::new(key.0.as_str(), key.1, None::<&str>);
+        self.committer.released.reopened(&shard);
+    }
+
+    /// Installs how a released shard is looked at; false when set already.
+    pub fn set_released_look(&self, look: ReleasedLook) -> bool {
+        self.committer.released.set_look(look)
+    }
+
+    /// Looks at a few released shards whose log runs wait; returns how
+    /// many were marked done.
+    pub fn released_pass(&self) -> usize {
+        self.released_pass_at(std::time::Instant::now())
+    }
+
+    /// [`Self::released_pass`] as of `now`.
+    pub fn released_pass_at(&self, now: std::time::Instant) -> usize {
+        self.committer.released.pass(now)
+    }
+
+    /// What the list of released shards whose log runs wait counted.
+    #[must_use]
+    pub fn released_stats(&self) -> ReleasedStats {
+        self.committer.released.stats()
+    }
+
     /// Stages the writes of `ebs` shards in `quorum`, a quorum log
     /// committer. False when the role has one already or `quorum` writes
     /// the S3 log.
