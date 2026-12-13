@@ -56,7 +56,7 @@ With `reader` and `writer`, `resolve_route` serves `GET /_resolve/index/{index}`
 
 `SearchService::open(index, shard)` opens any shard of an index, one open shard each in the `open_indexes` pool; the HTTP search still serves indexes of one shard ([docs/specs/node-multi-shard-open/SPEC.md](../../docs/specs/node-multi-shard-open/SPEC.md)).
 
-`GET|POST /_analyze` and `/{index}/_analyze` serve the native `english` analyzer, opt-in by name. Valid `ext_` pins keep their existing dispatch and unavailable refusals; native `english` never substitutes for `ext_english`. Native setup is reserved before construction; output retains its per-token charge. Mapped English indexing and lexical queries already use the shared built-in analyzer factory; this endpoint adds no default or highlight/ranking behavior. See [native English analysis](../../docs/specs/native-english-analyze/SPEC.md).
+`GET|POST /_analyze` and `/{index}/_analyze` serve the native `english` analyzer, opt-in by name. Valid `ext_` pins keep their existing dispatch and unavailable refusals; native `english` never substitutes for `ext_english`. Native setup is reserved before construction; output charges escaped String capacity before growth ([output budget](../../docs/specs/analyze-output-budget/SPEC.md)). Mapped English indexing and lexical queries already use the shared built-in analyzer factory; this endpoint adds no default or highlight/ranking behavior. See [native English analysis](../../docs/specs/native-english-analyze/SPEC.md).
 
 With `reader` and `writer`, `Assembled::wire_tail` turns the tail overlay on under `serverless.search.tail_overlay.enabled` (on by default): `tail_node::wire` builds the keep, serve, push and flush timer, installs the overlay builder, sets the writer role's `TailSink` and returns the `handlers::Registry` holding the tail fetch and push actions. `tail_node::LeaseWriters` is the `LiveWriters` over the node's leases. Contract: [docs/specs/node-tail-wiring/SPEC.md](../../docs/specs/node-tail-wiring/SPEC.md).
 
@@ -89,3 +89,5 @@ register write even when a tail grant is available, because vector tails are
 not searchable. No per-index timer is added. Unpublished vector search and
 booted newest-commit asks are separate, unqualified public surfaces.
 
+
+The analyze response sizes JSON escaping and reserves each new String capacity before allocation, retaining prior growth charges. Insufficient response capacity refuses with 429 before a response starts. This applies to existing analyzers, including keyword arrays containing control characters; analyzer selection is unchanged. See [analyze output budget](../../docs/specs/analyze-output-budget/SPEC.md).

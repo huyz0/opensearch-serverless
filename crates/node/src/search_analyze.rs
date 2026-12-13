@@ -19,6 +19,9 @@ use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError
 
 use super::{Answer, SearchService, record_body};
 
+#[path = "search_analyze/output.rs"]
+mod output;
+
 /// `index.analyze.max_token_count`'s default.
 const MAX_TOKENS: usize = 10_000;
 
@@ -182,7 +185,15 @@ impl Emitter {
                     ),
                 ));
             }
-            body.reserve(a.term().len().saturating_add(160))?;
+            // The bound includes JSON escaping, every fixed key/numeric field,
+            // punctuation and the final closing bytes of the response.
+            output::reserve(
+                &mut self.out,
+                output::string_bytes(a.term())
+                    .saturating_add(output::string_bytes(a.token_type()))
+                    .saturating_add(160),
+                body,
+            )?;
             if self.count > 1 {
                 self.out.push(',');
             }
@@ -284,9 +295,13 @@ impl<S: BlobStore + 'static> SearchService<S> {
             0
         };
         let body = req.body();
-        // ALLOC: the response, each token's bytes reserved as it is added.
+        // ALLOC: the initial response capacity is reserved before allocation;
+        // every subsequent growth uses the same charged output helper.
+        let mut text = String::new();
+        output::reserve(&mut text, 13, body)?;
+        text.push_str("{\"tokens\":[");
         let mut out = Emitter {
-            out: String::from("{\"tokens\":["),
+            out: text,
             last_position: -1,
             last_offset: 0,
             count: 0,

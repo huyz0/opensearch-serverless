@@ -17,7 +17,11 @@ pub struct Rig {
 }
 
 pub fn rig(settings: Option<&str>, request_bytes: usize) -> Rig {
-    let config = BudgetConfig::new(32 << 20)
+    rig_with_total(settings, request_bytes, 32 << 20)
+}
+
+pub fn rig_with_total(settings: Option<&str>, request_bytes: usize, total_bytes: usize) -> Rig {
+    let config = BudgetConfig::new(total_bytes)
         .with_pool(Pool::Transport, 8 << 20)
         .unwrap()
         .with_pool(Pool::OpenIndexes, 8 << 20)
