@@ -353,7 +353,7 @@ pub(crate) fn fill<S: BlobStore + 'static>(
         // shard whose hits are written.
         let fetches = !result.hits.is_empty();
         if fetches || !result.before.is_empty() {
-            let fields = hit_fields(spec, &shard.meta.mapping);
+            let fields = hit_fields(spec, (&shard.meta.mapping, &shard.meta.analysis));
             let plan = match &spec.highlight {
                 Some(h) => highlight::plan(h, &shard.meta.mapping, query),
                 None => Ok(None),
@@ -386,10 +386,10 @@ pub(crate) fn fill<S: BlobStore + 'static>(
 /// from the `_source`, or its `docvalue_fields`, which the plan keeps apart.
 pub(super) fn hit_fields(
     spec: &TopHitsSpec,
-    mapping: &crate::mapping::Mapping,
+    (mapping, analysis): (&crate::mapping::Mapping, &crate::custom_analysis::Defined),
 ) -> Result<Vec<HitField>, ShardError> {
     if !spec.fields.is_empty() {
-        crate::fetch::source_fields::resolve(&spec.fields, mapping)
+        crate::fetch::source_fields::resolve_with(&spec.fields, mapping, analysis)
     } else if spec.docvalue_fields.is_empty() {
         // ALLOC: empty.
         Ok(Vec::new())

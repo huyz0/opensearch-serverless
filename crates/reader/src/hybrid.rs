@@ -325,7 +325,7 @@ pub(crate) fn search_at_effort<S: BlobStore + 'static>(
         // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
         Vec::new()
     } else {
-        crate::fetch::script_fields::all(source, &meta.mapping)?
+        crate::fetch::script_fields::all(source, (&meta.mapping, &meta.analysis))?
     };
     // The total and the aggregations cover every document any sub-query
     // matches: one pass over the sub-queries as a `should`, no hits.

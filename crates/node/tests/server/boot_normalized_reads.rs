@@ -74,13 +74,27 @@ fn a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values() {
         ));
         assert!(count.contains(r#""a":{"value":3}"#), "{count}");
     }
+    // The fields API writes the normalised value, as stock's fetcher does.
+    let fields = ok(r#"{"fields":["k","l"],"query":{"term":{"n":3}}}"#);
+    assert!(
+        fields.contains(r#""fields":{"k":["bar"],"l":["bär"]}"#)
+            || fields.contains(r#""fields":{"l":["bär"],"k":["bar"]}"#),
+        "{fields}"
+    );
+    // A format is refused as on any keyword.
+    let r = call(
+        &node,
+        "POST",
+        "/r/_search",
+        Some(r#"{"fields":[{"field":"k","format":"x"}]}"#),
+    );
+    assert_eq!(r.status, 400, "{}", r.text());
     // Every other read stays refused.
     for body in [
         r#"{"size":0,"aggs":{"a":{"composite":{"sources":[{"s":{"terms":{"field":"k"}}}]}}}}"#,
         r#"{"size":0,"aggs":{"a":{"rare_terms":{"field":"k"}}}}"#,
         r#"{"size":0,"aggs":{"a":{"significant_terms":{"field":"k"}}}}"#,
         r#"{"size":0,"aggs":{"a":{"min":{"field":"k"}}}}"#,
-        r#"{"fields":["k"]}"#,
         r#"{"collapse":{"field":"k"}}"#,
         r#"{"highlight":{"fields":{"k":{}}},"query":{"match_phrase":{"k":"foo"}}}"#,
     ] {

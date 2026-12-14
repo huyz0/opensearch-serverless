@@ -422,7 +422,7 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     }
     // The fetch phase resolves the fields only when it has a hit to fetch.
     if !hits.hits.is_empty() {
-        hits.fields = crate::fetch::script_fields::all(source, &meta.mapping)?;
+        hits.fields = crate::fetch::script_fields::all(source, (&meta.mapping, &meta.analysis))?;
         ltr_log.attach(shard, &segments, &mut hits)?;
         crate::percolate_slots::attach(shard, source.query.as_ref(), &cx, &mut hits)?;
     }
