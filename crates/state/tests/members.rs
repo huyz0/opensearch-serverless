@@ -131,13 +131,26 @@ fn a_snapshot_that_carries_a_change_not_yet_committed_is_caught() {
     let found = (0..300).any(|seed| {
         let mut cfg = rough(seed, Bug::None);
         cfg.snap_bug = SnapBug::ConfigNotAtIndex;
-        let (sim, verdict) = run(cfg, 4_000);
-        verdict.is_err() || !sim.violations().is_empty()
+        let (sim, _) = run(cfg, 4_000);
+        sim.violations()
+            .iter()
+            .any(|v| v.contains("disagree on the configuration"))
     });
     assert!(
         found,
         "the net did not see a snapshot with the wrong configuration"
     );
+    // The same seeds without the fault never disagree on a configuration.
+    for seed in 0..300 {
+        let (sim, _) = run(rough(seed, Bug::None), 4_000);
+        assert!(
+            sim.violations()
+                .iter()
+                .all(|v| !v.contains("disagree on the configuration")),
+            "seed {seed}: {:?}",
+            sim.violations()
+        );
+    }
 }
 
 #[test]

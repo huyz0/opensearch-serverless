@@ -179,18 +179,25 @@ impl Host {
     /// the cut.
     ///
     /// # Errors
-    /// The disk failed.
+    /// The disk failed, or `voters` are not a configuration a group can hold
+    /// (a seed that could not be read back would start empty).
     pub fn seed(
         disk: &dyn Disk,
         id: NodeId,
         voters: &[NodeId],
         kv: &crate::kv::Kv,
     ) -> Result<(), HostError> {
+        let members = crate::members::Members::bootstrap(voters);
+        if voters.is_empty() || !members.check() {
+            return Err(HostError::Corrupt(
+                "a seed needs one to seven distinct voters".into(),
+            ));
+        }
         let meta = Meta {
             index: 1,
             term: 1,
             digest: 0,
-            members: crate::members::Members::bootstrap(voters),
+            members,
         };
         snapshot::write(disk, meta, kv, true)?;
         write_identity(disk, id, voters)?;

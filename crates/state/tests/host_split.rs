@@ -134,3 +134,22 @@ fn a_split_that_finished_is_not_announced_as_cancelled() {
     assert_eq!(reply, Reply::Done);
     assert!(!outs.iter().any(|o| matches!(o, Out::SplitCancelled { .. })));
 }
+
+#[test]
+fn a_seed_with_no_readable_configuration_is_refused_not_started_empty() {
+    use oss_state::disk::Disk;
+    use oss_state::host::{Host, HostError};
+    let disk = oss_state::sim::SimDisk::new(1);
+    let kv = oss_state::Kv::new(1 << 20);
+    let eight: Vec<u64> = (0..8).collect();
+    assert!(matches!(
+        Host::seed(disk.as_ref(), 0, &eight, &kv),
+        Err(HostError::Corrupt(_))
+    ));
+    assert!(matches!(
+        Host::seed(disk.as_ref(), 0, &[], &kv),
+        Err(HostError::Corrupt(_))
+    ));
+    assert!(disk.names().unwrap().is_empty(), "nothing was written");
+    Host::seed(disk.as_ref(), 0, &[0, 1, 2], &kv).unwrap();
+}

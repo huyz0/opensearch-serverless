@@ -154,4 +154,39 @@ fn a_configuration_a_group_cannot_hold_does_not_decode() {
     let mut m = Members::default();
     m.names.insert(1, "n1".into());
     assert!(!m.check());
+    // A learner or a removed id that was never added, an oversize name,
+    // too many voters or members, and leftovers with nothing configured.
+    bad(&|m| {
+        m.ever.clear();
+        m.ever.insert(1);
+    });
+    bad(&|m| {
+        m.removed.insert(40);
+    });
+    bad(&|m| {
+        m.names.insert(1, "x".repeat(MAX_NODE_NAME + 1));
+    });
+    bad(&|m| {
+        for id in 4..=8 {
+            m.voters.insert(id);
+            m.ever.insert(id);
+        }
+    });
+    bad(&|m| {
+        for id in 4..=20 {
+            m.learners.insert(id);
+            m.ever.insert(id);
+        }
+    });
+    let mut m = Members::default();
+    m.removed.insert(3);
+    assert!(!m.check());
+    // What the rules lead to is always readable.
+    let mut m = Members::bootstrap(&[1, 2, 3]);
+    add(&mut m, 4).unwrap();
+    m.apply(&MemberOp::Promote { id: 4 }).unwrap();
+    m.apply(&MemberOp::Remove { id: 1 }).unwrap();
+    add(&mut m, 5).unwrap();
+    assert!(m.check());
+    assert_eq!(Members::decode(&m.encode()), Some(m));
 }
