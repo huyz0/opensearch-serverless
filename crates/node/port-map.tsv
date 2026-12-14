@@ -1062,3 +1062,4 @@ src/insights_live_tests.rs	new		unit tests of the live table
 src/nodes_route/io.rs	new		the disks and transport counters _nodes/stats draws fs and transport from; stock reads them from the JVM's monitor service
 src/nodes_route/io/fs.rs	new		statvfs, /proc/self/mountinfo and /proc/diskstats read for the fs section, where stock uses the JVM's file store and its own /proc reader
 src/index_route/analysis.rs	new		the analysis settings of a create (docs/specs/custom-analyzers)
+src/search_analyze_body.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestAnalyzeAction.java	_analyze: the request body's text, analyzer, field, normalizer and inline components

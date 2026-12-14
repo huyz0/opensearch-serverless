@@ -123,7 +123,6 @@ fn unknown_analyzers_and_unsupported_keys_are_refused() {
     );
     for body in [
         r#"{"analyzer":"whitespace","text":"a"}"#,
-        r#"{"field":"title","text":"a"}"#,
         r#"{"normalizer":"lowercase","text":"a"}"#,
         r#"{"attributes":["term"],"tokenizer":"standard","text":"a"}"#,
         r#"{"explain":true,"text":"a"}"#,
@@ -139,6 +138,15 @@ fn unknown_analyzers_and_unsupported_keys_are_refused() {
             "{body}: {answer}"
         );
     }
+}
+
+// AC-13
+#[test]
+fn a_field_needs_an_index() {
+    let node = start();
+    let (status, answer) = analyze(&node, "/_analyze", r#"{"field":"title","text":"a"}"#);
+    assert_eq!(status, 400, "{answer}");
+    assert!(answer.contains("[field] needs an index"), "{answer}");
 }
 
 // AC-6
