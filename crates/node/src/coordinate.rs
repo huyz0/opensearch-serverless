@@ -11,12 +11,9 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use oss_blob::BlobStore;
-use oss_coordinator::reduce::aggs::AggsError;
 use oss_coordinator::search::{Params, SearchFailure, Shards, TopHitsWindow, search};
 use oss_format::PointInTime;
 use oss_mem::{Pool, Reservation};
-use oss_reader::aggs::bucket::BUCKET_LIMIT;
-use oss_reader::aggs::bucket::terms_collect::too_many_buckets;
 use oss_reader::dsl::SearchSource;
 use oss_reader::failure::{Failure, SearchError};
 use oss_reader::search::Hits;
@@ -29,6 +26,9 @@ mod hybrid;
 #[path = "coordinate_sorts.rs"]
 mod sorting;
 use sorting::{find_top_hits, sorts};
+#[path = "coordinate_refusal.rs"]
+mod refused;
+pub(super) use refused::refusal;
 #[path = "coordinate_plan.rs"]
 mod plan;
 pub(super) use plan::routed;
@@ -92,6 +92,8 @@ struct Local<'a, S: BlobStore + 'static> {
     members: Option<&'a [(String, u32)]>,
     /// Asked before each shard is queried.
     stop: Option<Stop<'a>>,
+    /// The request's `timeout`, read before each shard is asked.
+    control: Option<&'a super::stop::Control>,
     /// What the plan read ahead of the opens.
     reads: Option<&'a super::plan::PlanReads>,
 }
@@ -104,6 +106,10 @@ impl<S: BlobStore + 'static> Shards for Local<'_, S> {
         self.members
             .and_then(|m| m.get(shard))
             .map_or(self.index, |(index, _)| index.as_str())
+    }
+
+    fn expired(&self) -> bool {
+        self.control.is_some_and(super::stop::Control::is_timed_out)
     }
 
     fn query(&self, shard: usize) -> Result<ShardQuery<S>, ShardError> {
@@ -310,6 +316,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
             per_shard.size = source.from.saturating_add(source.size);
             per_shard.from = 0;
         }
+        // The request's own limits stop it as a job's cancel does.
+        let control = super::stop::current();
+        let limited = || {
+            stop.is_some_and(|stop| stop()) || control.as_deref().is_some_and(|c| c.is_cancelled())
+        };
         let local = Local {
             service: self,
             index,
@@ -318,63 +329,19 @@ impl<S: BlobStore + 'static> SearchService<S> {
             frozen,
             only,
             members,
-            stop,
+            stop: Some(&limited),
+            control: control.as_deref(),
             reads,
         };
-        search(&local, shards, &params)
+        let answer = search(&local, shards, &params);
+        // A cancel after some shards answered fails the search; it is not a partial answer.
+        if answer.is_ok() && control.as_deref().is_some_and(|c| c.is_cancelled()) {
+            return Err(SearchFailure::AllFailed {
+                error: ShardError(cancelled()),
+            });
+        }
+        answer
     }
-}
-
-/// What a search that failed answers.
-pub(super) fn refusal(failure: SearchFailure<ShardError>) -> Box<SearchError> {
-    let (status, failure) = match failure {
-        SearchFailure::AllFailed { error } => return error.into_inner(),
-        SearchFailure::Merge(e) => (
-            400,
-            Failure::plain("illegal_argument_exception", e.to_string()),
-        ),
-        SearchFailure::Fusion(reason) => {
-            // ALLOC: error path; one box.
-            return Box::new(SearchError::phase_failed(
-                400,
-                Failure::plain("illegal_argument_exception", reason),
-            ));
-        }
-        SearchFailure::Aggs(AggsError::TooManyBuckets { made }) => {
-            let refused = too_many_buckets(made, BUCKET_LIMIT);
-            (refused.status, refused.failure)
-        }
-        SearchFailure::Aggs(AggsError::Script { name, message }) => (
-            400,
-            // ALLOC: error path; one message.
-            Failure::plain("script_exception", format!("[{name}] {message}")),
-        ),
-        SearchFailure::Aggs(e) => (
-            501,
-            // ALLOC: error path; one message.
-            Failure::plain(
-                "status_exception",
-                format!("cannot reduce aggregations: {e:?}"),
-            ),
-        ),
-        SearchFailure::Suggest(reason) => {
-            // ALLOC: error path; one box.
-            return Box::new(SearchError::phase_failed(
-                500,
-                Failure::plain("illegal_state_exception", reason),
-            ));
-        }
-        SearchFailure::Fetch { shard, reason } => (
-            500,
-            // ALLOC: error path; one message.
-            Failure::plain(
-                "exception",
-                format!("shard [{shard}] could not fetch its hits: {reason}"),
-            ),
-        ),
-    };
-    // ALLOC: error path; one box.
-    Box::new(SearchError::request(status, failure))
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {

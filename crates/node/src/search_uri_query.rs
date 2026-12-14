@@ -156,6 +156,7 @@ fn read_search_source_recorded(
     apply(req, &mut source, false)?;
     let track_total_hits = req.param("track_total_hits");
     let terminate_after = req.param("terminate_after");
+    let timeout = req.param("timeout");
     let explain = req.param("explain");
     let version = req.param("version");
     let seq_no_primary_term = req.param("seq_no_primary_term");
@@ -171,6 +172,7 @@ fn read_search_source_recorded(
     let params = UrlParams {
         track_total_hits: track_total_hits.as_deref(),
         terminate_after: terminate_after.as_deref(),
+        timeout: timeout.as_deref(),
         explain: explain.as_deref(),
         version: version.as_deref(),
         seq_no_primary_term: seq_no_primary_term.as_deref(),

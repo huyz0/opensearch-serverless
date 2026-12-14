@@ -415,7 +415,7 @@ pub use {coordinate::ShardError, plan::LayoutSource};
 #[path = "open_prefetch.rs"]
 pub mod open_prefetch;
 #[path = "search_stop.rs"]
-mod stop;
+pub mod stop;
 pub use stop::Stop;
 use stop::cancelled;
 #[path = "search_overlay.rs"]

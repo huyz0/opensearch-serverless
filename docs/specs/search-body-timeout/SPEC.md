@@ -6,7 +6,7 @@ The "every other search key OpenSearch knows" refusal of [compatibility](../../c
 
 ## Change
 
-- A body `timeout` that `TimeValue.parseTimeValue` (libs/core/src/main/java/org/opensearch/common/unit/TimeValue.java at 3.10.0) reads is accepted and changes nothing: a number, a fraction allowed, with the unit `nanos`, `micros`, `ms`, `s`, `m`, `h` or `d` (any case, spaces trimmed), or `-1` or `0` with no unit, as a string or a number. The search is not cut short and `timed_out` stays `false`.
+- A body `timeout` that `TimeValue.parseTimeValue` (libs/core/src/main/java/org/opensearch/common/unit/TimeValue.java at 3.10.0) reads is accepted: a number, a fraction allowed, with the unit `nanos`, `micros`, `ms`, `s`, `m`, `h` or `d` (any case, spaces trimmed), or `-1` or `0` with no unit, as a string or a number. What it limits is in [search-limits](../search-limits/SPEC.md).
 - Any other text, and a boolean, is refused as "not supported by this node yet": a unit-less `30`, `soon`, a negative other than `-1`. Java answers its own parse error for these; the exact text is not recorded, so none is claimed.
 - A null and an object or array answer the "Unknown key" error of every other value key.
 - Not here: `timeout` on `_msearch` item bodies (they take this same parser) and on `_count` (which has no such key).

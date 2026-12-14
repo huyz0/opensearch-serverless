@@ -7,17 +7,14 @@
 
 use std::fmt::Display;
 
-use oss_reader::aggs::partial::Partial;
 use oss_reader::search::Hits;
 
 use crate::fanout::{self, TaskError};
-use crate::reduce::aggs::{AggsError, reduce_shards};
+use crate::reduce::aggs::AggsError;
 use crate::reduce::hits::{MergeError, Merger, ShardAnswer, ShardHit, SortSpec};
-use crate::reduce::top_hits::{RenderError, fetch_page, reduce_top_hits, render_page};
+use crate::reduce::top_hits::fetch_page;
 use crate::search_fuse::fuse_shards;
-use crate::search_nested;
 use oss_reader::aggs::metric::top_hits::TopHitsResult;
-use oss_reader::aggs::partial::Value;
 
 /// The shards of one search.
 pub trait Shards: Sync {
@@ -35,6 +32,13 @@ pub trait Shards: Sync {
     ///
     /// Whatever kept the shard from answering.
     fn query(&self, shard: usize) -> Result<Self::Query, Self::Error>;
+
+    /// Whether the search's time limit (`timeout`) is spent: the shards not
+    /// yet asked are then left out and the response says `timed_out`. The
+    /// first shard is always asked, so a response has hits to merge.
+    fn expired(&self) -> bool {
+        false
+    }
 
     /// The hits `query` found.
     fn hits<'a>(&self, query: &'a Self::Query) -> &'a Hits;
@@ -177,16 +181,27 @@ fn search_scoped<T: Shards>(
     let numbers: Vec<usize> = (0..shards).collect();
     let outcomes = {
         let _fan_out = oss_blob::cost::fan_out();
-        fanout::run(p.concurrency, &numbers, |&shard| t.query(shard))
+        fanout::run(p.concurrency, &numbers, |&shard| {
+            if shard > 0 && t.expired() {
+                return Ok(None);
+            }
+            t.query(shard).map(Some)
+        })
     };
     // ALLOC: one slot a shard.
     let mut queries: Vec<Option<T::Query>> = Vec::with_capacity(shards);
     // ALLOC: one entry a failed shard.
     let mut failures: Vec<(usize, String)> = Vec::new();
     let mut first_error = None;
+    // Shards left unasked because the time limit was spent.
+    let mut timed_out = 0_usize;
     for (shard, outcome) in outcomes.into_iter().enumerate() {
         match outcome {
-            Ok(query) => queries.push(Some(query)),
+            Ok(Some(query)) => queries.push(Some(query)),
+            Ok(None) => {
+                queries.push(None);
+                timed_out = timed_out.saturating_add(1);
+            }
             Err(failed) => {
                 queries.push(None);
                 let reason = match failed {
@@ -327,165 +342,17 @@ fn search_scoped<T: Shards>(
         &merged,
         &rendered,
         &failures,
-        (shards, answered),
+        (shards, answered.saturating_add(timed_out)),
+        merged.timed_out || timed_out > 0,
         t,
         (&parts, &top_bodies, &suggest, &phrase),
     );
     Ok(out)
 }
 
-/// The failure a render error is.
-fn fetch_failure<E: Display, T>(e: &RenderError<E>) -> SearchFailure<T> {
-    match e {
-        RenderError::Failed { shard, error } => SearchFailure::Fetch {
-            shard: *shard,
-            // ALLOC: bounded by the shards, the page or the request's aggregations.
-            reason: error.to_string(),
-        },
-        RenderError::Panicked { shard } => SearchFailure::Fetch {
-            shard: *shard,
-            // ALLOC: bounded by the shards, the page or the request's aggregations.
-            reason: "the shard's render panicked".to_owned(),
-        },
-        RenderError::WrongCount { shard, asked, got } => SearchFailure::Fetch {
-            shard: *shard,
-            // ALLOC: bounded by the shards, the page or the request's aggregations.
-            reason: format!("asked {asked} hits and got {got}"),
-        },
-    }
-}
-
-/// A `top_hits` reduced: its name and its written `"hits":{..}` body.
-type TopBody = (String, Vec<u8>);
-
-/// The reduced aggregations and the `top_hits` bodies written with them.
-type Reduced = (Vec<Partial>, Vec<TopBody>);
-
-/// The answering shards' aggregations reduced, as the first shard's
-/// partials hold their names and formats, and the body of each top-level
-/// `top_hits` merged across the shards and fetched from the ones that
-/// ranked its page.
-fn reduce_aggregations<T: Shards>(
-    t: &T,
-    queries: &[Option<T::Query>],
-    p: &Params,
-) -> Result<Reduced, SearchFailure<T::Error>> {
-    let answering: Vec<(usize, &T::Query)> = queries
-        .iter()
-        .enumerate()
-        .filter_map(|(shard, q)| q.as_ref().map(|q| (shard, q)))
-        // ALLOC: one entry an answering shard.
-        .collect();
-    // ALLOC: bounded by the shards, the page or the request's aggregations.
-    let answers: Vec<&Hits> = answering.iter().map(|(_, q)| t.hits(q)).collect();
-    // ALLOC: bounded by the shards, the page or the request's aggregations.
-    let mut tops: Vec<TopBody> = Vec::new();
-    let mut values: Vec<Vec<_>> = answers
-        .iter()
-        .map(|h| {
-            h.aggregations
-                .iter()
-                .filter(|a| {
-                    !matches!(a.value, Value::TopHits(_)) || t.top_hits_window(&a.name).is_none()
-                })
-                // ALLOC: one entry an aggregation of the request.
-                .map(|a| (a.name.clone(), a.value.clone()))
-                .collect()
-        })
-        // ALLOC: bounded by the shards, the page or the request's aggregations.
-        .collect();
-    for (list, (shard, _)) in values.iter_mut().zip(&answering) {
-        for (_, value) in list {
-            search_nested::tag_origins(value, *shard);
-        }
-    }
-    let mut reduced = reduce_shards(&values).map_err(SearchFailure::Aggs)?;
-    for (_, value) in &mut reduced {
-        search_nested::finish(
-            value,
-            p.concurrency,
-            &|name| t.top_hits_window(name),
-            &|shard, result, positions| match queries.get(shard).and_then(Option::as_ref) {
-                Some(query) => t.render_top_hits(shard, query, result, positions),
-                // ALLOC: empty.
-                None => Ok(Vec::new()),
-            },
-        )?;
-    }
-    let first = answers.first().map(|h| &h.aggregations);
-    // ALLOC: bounded by the shards, the page or the request's aggregations.
-    let mut names: Vec<&str> = Vec::new();
-    for h in &answers {
-        for a in &h.aggregations {
-            if matches!(a.value, Value::TopHits(_))
-                && t.top_hits_window(&a.name).is_some()
-                && !names.contains(&a.name.as_str())
-            {
-                names.push(&a.name);
-            }
-        }
-    }
-    for name in names {
-        let Some(window) = t.top_hits_window(name) else {
-            continue;
-        };
-        // The answering shards that hold this aggregation, with their results.
-        // ALLOC: bounded by the shards, the page or the request's aggregations.
-        let mut owners: Vec<usize> = Vec::new();
-        // ALLOC: bounded by the shards, the page or the request's aggregations.
-        let mut results = Vec::new();
-        for ((shard, _), h) in answering.iter().zip(&answers) {
-            if let Some(Value::TopHits(top)) = h
-                .aggregations
-                .iter()
-                .find(|a| a.name == name)
-                .map(|a| &a.value)
-            {
-                owners.push(*shard);
-                results.push((**top).clone());
-            }
-        }
-        let merged = reduce_top_hits(&results, window.from, window.size, window.sorts)
-            .map_err(SearchFailure::Merge)?;
-        let body = render_page(&merged, p.concurrency, |at, positions| {
-            let shard = owners.get(at).copied().unwrap_or(usize::MAX);
-            match queries.get(shard).and_then(Option::as_ref) {
-                Some(query) => match results.get(at) {
-                    Some(result) => t.render_top_hits(shard, query, result, positions),
-                    // ALLOC: empty.
-                    None => Ok(Vec::new()),
-                },
-                // ALLOC: error path only.
-                None => Ok(Vec::new()),
-            }
-        })
-        .map_err(|e| fetch_failure(&e))?;
-        // The writer takes the body by name; the value only marks the kind.
-        // ALLOC: bounded by the shards, the page or the request's aggregations.
-        reduced.push((
-            name.to_owned(),
-            Value::TopHits(Box::new(
-                oss_reader::aggs::metric::top_hits::TopHitsResult::empty(),
-            )),
-        ));
-        // ALLOC: bounded by the shards, the page or the request's aggregations.
-        tops.push((name.to_owned(), body));
-    }
-    let parts = reduced
-        .into_iter()
-        .map(|(name, value)| Partial {
-            format: first
-                .and_then(|f| f.iter().find(|a| a.name == name))
-                .map(|a| a.format)
-                .unwrap_or(oss_reader::aggs::partial::Format::Raw),
-            name,
-            value,
-        })
-        // ALLOC: one entry an aggregation of the request.
-        .collect();
-    Ok((parts, tops))
-}
-
+#[path = "search_reduce.rs"]
+mod reduce_steps;
+use reduce_steps::{fetch_failure, reduce_aggregations};
 #[path = "search_envelope.rs"]
 mod envelope;
 use envelope::write_envelope;

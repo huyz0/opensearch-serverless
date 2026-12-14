@@ -6,7 +6,7 @@ use oss_reader::dsl::parse_chunks;
 
 use crate::support::{Node, put_shard_copy, put_variant, start};
 
-fn two(index: &str, uuid: &str, name: &str) -> Node {
+pub(crate) fn two(index: &str, uuid: &str, name: &str) -> Node {
     let node = start();
     put_variant(&node.store, index, name, |j| {
         j.replace(r#""number_of_shards":1"#, r#""number_of_shards":2"#)
@@ -15,7 +15,7 @@ fn two(index: &str, uuid: &str, name: &str) -> Node {
     node
 }
 
-fn run(
+pub(crate) fn run(
     node: &Node,
     index: &str,
     shards: usize,
@@ -29,7 +29,7 @@ fn run(
         .map_err(|e| format!("{e:?}"))
 }
 
-fn grant(_: usize) -> io::Result<()> {
+pub(crate) fn grant(_: usize) -> io::Result<()> {
     Ok(())
 }
 

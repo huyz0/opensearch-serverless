@@ -21,7 +21,7 @@ fn untimed(text: &str) -> String {
 }
 
 #[test]
-fn a_body_timeout_changes_nothing_and_a_bad_one_is_refused() {
+fn a_body_timeout_that_is_not_spent_changes_nothing_and_a_bad_one_is_refused() {
     let (status, plain) = post(r#"{"query":{"match_all":{}}}"#);
     assert_eq!(status, 200, "{plain}");
     for timeout in [r#""30s""#, r#""1.5m""#, "-1", "0", r#""100ms""#] {

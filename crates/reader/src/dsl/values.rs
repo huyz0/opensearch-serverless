@@ -97,6 +97,32 @@ pub fn is_time_value(text: &str) -> bool {
     }
 }
 
+/// The milliseconds a time value of [`is_time_value`]'s forms stands for,
+/// rounded up to a whole millisecond; none for `-1` and `0`, which set no
+/// limit, and for text that is not a time value.
+pub fn time_millis(text: &str) -> Option<u64> {
+    if !is_time_value(text) {
+        return None;
+    }
+    let normalized = text.to_lowercase();
+    let normalized = normalized.trim();
+    // Longest suffix first: `ms` and `micros` end in `s`, `nanos` too.
+    let (number, per_ms) = [
+        ("nanos", 1e-6),
+        ("micros", 1e-3),
+        ("ms", 1.0),
+        ("s", 1e3),
+        ("m", 6e4),
+        ("h", 3.6e6),
+        ("d", 8.64e7),
+    ]
+    .iter()
+    .find_map(|(unit, per_ms)| normalized.strip_suffix(unit).map(|n| (n.trim(), *per_ms)))?;
+    let millis = (number.parse::<f64>().ok()? * per_ms).ceil();
+    // ARITH: none; a float to integer `as` saturates.
+    (millis > 0.0).then_some(millis as u64)
+}
+
 /// Java's `Integer.parseInt`, with a decimal's fraction dropped as
 /// `Number.intValue()` drops it.
 pub fn parse_int(text: &str) -> Result<i32, DslError> {

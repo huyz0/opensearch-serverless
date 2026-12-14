@@ -346,6 +346,7 @@ src/search_alias/visibility.rs	new		bounded extraction of an index descriptor's 
 src/search_alias/catalog.rs	new		bounded deployment Count descriptor selection
 src/search_multi.rs	new		a search over a list of indexes or an alias of several, merged by the coordinator; stock resolves the index-name expression to the shards of every index
 src/coordinate_plan.rs	new		which shards a search visits (routing narrowing); stock resolves the shards from the routing values in OperationRouting
+src/coordinate_refusal.rs	new		what a failed search answers, from the coordinator's failure kinds
 src/pack_holds.rs	new		the live points in time and snapshots as holds on a node pack's index incarnations, read once a pass on the first question; stock's NodePackCollector reads each snapshot's referenced blobs
 src/pack_pass.rs	new		the node's collect pass: the writer's collector over the live membership with commit and view references; stock's NodePackCollector runs on a timer in every node
 src/boot/pack_collect.rs	new		the thread that runs the node's pack collection pass every minute when collection is on; stock's NodePackCollector runs on a timer in every node
@@ -547,6 +548,7 @@ src/plugins/state_tests.rs	new		the state operations over a metered emulator
 src/plugins/jobs.rs	new		the job.* host operations over a registry of the plugins own, reserved from the plugin pool
 src/plugins/jobs_tests.rs	new		job.*: a plugin starts, reads and deletes its own job and no other plugin or tenant sees it
 src/search_stop.rs	new		the question a running search asks between shards to learn it should give up
+src/search_stop_tests.rs	new		tests of the limits one running search carries; stock keeps them in the search task
 src/ism_run/backend.rs	new		the effects the runner asks of the node, a trait so the decision is tested with a fake
 src/ml_route/artifacts.rs	new		a local model's register_meta and upload_chunk: each chunk streamed from the request body into one blob
 src/ml_route/local.rs	new		what a node holds for local models: the runtime path, the count bound, and the models-pool charge of each deployed model
