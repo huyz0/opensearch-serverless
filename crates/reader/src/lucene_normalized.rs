@@ -8,19 +8,28 @@ use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, unsupported};
 use crate::mapping::Field;
 
-/// The terms a keyword field with a normalizer is searched by: each value
-/// normalised the way the field's values were when indexed.
-pub(crate) fn terms_of<'v>(
+/// The field `field` names when it has a normalizer.
+pub(crate) fn of<'m>(cx: &QueryContext<'m>, field: &str) -> Option<&'m Field> {
+    cx.mapping.get(field).filter(|f| f.normalizer.is_some())
+}
+
+/// `text` as the field's normalizer writes a value
+/// (`KeywordFieldType.indexedValueForSearch`).
+pub(crate) fn normalise(
     cx: &QueryContext<'_>,
     field: &str,
-    f: &crate::mapping::Field,
-    values: impl Iterator<Item = &'v Value>,
-) -> Result<Vec<Vec<u8>>, Failure> {
+    f: &Field,
+    text: &str,
+) -> Result<String, Failure> {
     if !f.indexed {
         // ALLOC: error path; one message.
         return Err(unsupported(&format!(
             "searching the field [{field}], which is not indexed,"
         )));
+    }
+    // The built-in `lowercase` normalizer needs no definition.
+    if f.normalizer.as_deref() == Some("lowercase") {
+        return Ok(oss_doc::lowercase::simple(text));
     }
     let normalizer = f
         .normalizer
@@ -33,14 +42,57 @@ pub(crate) fn terms_of<'v>(
                 format!("the normalizer of field [{field}] is not available"),
             )
         })?;
+    oss_doc::lucene::custom::normalize(normalizer, text)
+        // ALLOC: error path; one message.
+        .map_err(|e| Failure::plain("illegal_argument_exception", e.message().to_owned()))
+}
+
+/// A `wildcard` pattern with each literal run between `*` and `?` normalised
+/// (`StringFieldType.normalizeWildcardPattern`). A pattern with an escape is
+/// refused: where an escaped character ends a run is not modelled.
+pub(crate) fn wildcard_pattern(
+    cx: &QueryContext<'_>,
+    field: &str,
+    f: &Field,
+    pattern: &str,
+) -> Result<String, Failure> {
+    if pattern.contains('\\') {
+        // ALLOC: error path; one message.
+        return Err(unsupported(&format!(
+            "an escape in a wildcard pattern on the normalised field [{field}]"
+        )));
+    }
+    // ALLOC: the pattern, once a wildcard query.
+    let mut out = String::with_capacity(pattern.len());
+    let mut run = String::new();
+    for c in pattern.chars() {
+        if matches!(c, '*' | '?') {
+            if !run.is_empty() {
+                out.push_str(&normalise(cx, field, f, &run)?);
+                run.clear();
+            }
+            out.push(c);
+        } else {
+            run.push(c);
+        }
+    }
+    if !run.is_empty() {
+        out.push_str(&normalise(cx, field, f, &run)?);
+    }
+    Ok(out)
+}
+
+/// The terms a keyword field with a normalizer is searched by: each value
+/// normalised the way the field's values were when indexed.
+pub(crate) fn terms_of<'v>(
+    cx: &QueryContext<'_>,
+    field: &str,
+    f: &crate::mapping::Field,
+    values: impl Iterator<Item = &'v Value>,
+) -> Result<Vec<Vec<u8>>, Failure> {
     // ALLOC: one term a value, at most MAX_TERMS_COUNT.
     values
-        .map(|v| {
-            oss_doc::lucene::custom::normalize(normalizer, v.text())
-                .map(String::into_bytes)
-                // ALLOC: error path; one message.
-                .map_err(|e| Failure::plain("illegal_argument_exception", e.message().to_owned()))
-        })
+        .map(|v| normalise(cx, field, f, v.text()).map(String::into_bytes))
         .collect()
 }
 

@@ -72,6 +72,12 @@ pub(crate) fn clause(
             ),
         ));
     }
+    if let Some(f) = crate::lucene_normalized::of(cx, field) {
+        let value = crate::lucene_normalized::normalise(cx, field, f, value)?;
+        return Ok(Clause::Regexp(
+            RegexpQuery::new(field, &value).with_flags(flags),
+        ));
+    }
     if wildcard_field::is_wildcard(cx, field)? {
         let value = wildcard_field::normalised(cx, field, value)?;
         return wildcard_field::build_regexp(field, &value, flags);

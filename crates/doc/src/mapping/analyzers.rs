@@ -50,7 +50,7 @@ impl Leaf {
     /// here it is only a name this node can look up.
     pub(super) fn check_normalizer_name(&self, name: &str) -> Result<(), MappingError> {
         let n = self.get("normalizer").and_then(Value::text).unwrap_or("");
-        if n.is_empty() || matches!(n, "default" | "lowercase") {
+        if n.is_empty() || n == "default" {
             // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
             return Err(MappingError::unsupported(&format!(
                 "[normalizer] [{n}] on field [{name}]"
@@ -69,7 +69,7 @@ impl Mapping {
                 && leaf
                     .get("normalizer")
                     .and_then(Value::text)
-                    .is_some_and(|n| n != "default")
+                    .is_some_and(|n| !matches!(n, "default" | "lowercase"))
             {
                 // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                 return Err(MappingError::unsupported(&format!(
@@ -120,7 +120,7 @@ impl Mapping {
                 && let Some(n) = leaf
                     .get("normalizer")
                     .and_then(Value::text)
-                    .filter(|n| *n != "default")
+                    .filter(|n| !matches!(*n, "default" | "lowercase"))
             {
                 // ALLOC: as above.
                 names.push(format!("{NORMALIZER_PREFIX}{n}"));
