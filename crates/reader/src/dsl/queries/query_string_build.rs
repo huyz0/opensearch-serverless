@@ -287,6 +287,10 @@ impl Leaves<'_, '_> {
     /// where Java normalizes a keyword's (`keyword_too`: a range, a fuzzy
     /// term and a regexp, not a prefix or wildcard).
     fn normalized(&self, field: &str, text: &str, keyword_too: bool) -> Result<String, Failure> {
+        if crate::lucene_normalized::of(self.cx, field).is_some() {
+            // ALLOC: one string a term, at most the query.
+            return Ok(text.to_owned()); // normalised where the clause is built
+        }
         let pinned = self
             .cx
             .mapping

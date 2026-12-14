@@ -12,7 +12,7 @@ use lucene_search::function::FunctionScoreQuery;
 use lucene_search::query::FieldExistsQuery;
 use lucene_search::{
     BooleanQuery, Clause, ConstantScoreQuery, DisjunctionMaxQuery, FuzzyQuery, PrefixQuery,
-    TermInSetQuery, TermQuery, WildcardQuery,
+    TermInSetQuery, TermQuery,
 };
 
 use crate::dsl::bool_query::MAX_CLAUSES;
@@ -180,60 +180,7 @@ fn constant(inner: Clause) -> Clause {
 
 pub(super) use crate::mapping_types::type_name;
 
-/// `prefixQuery` on one field, as `newPrefixQuery` builds it per field.
-pub(crate) fn prefix_clause(
-    cx: &QueryContext<'_>,
-    field: &str,
-    term: &str,
-) -> Result<Clause, Failure> {
-    if wildcard_field::is_wildcard(cx, field)? {
-        let term = wildcard_field::normalised(cx, field, term)?;
-        return wildcard_field::build(field, wildcard_field::Op::Prefix, &term, false);
-    }
-    string_query(cx, "prefix", field, || {
-        Clause::Prefix(PrefixQuery::new(field, term.as_bytes()))
-    })
-}
-
-/// `wildcardQuery` on one field.
-pub(crate) fn wildcard_clause(
-    cx: &QueryContext<'_>,
-    field: &str,
-    pattern: &str,
-) -> Result<Clause, Failure> {
-    if wildcard_field::is_wildcard(cx, field)? {
-        let pattern = wildcard_field::normalised(cx, field, pattern)?;
-        return wildcard_field::build(field, wildcard_field::Op::Wildcard, &pattern, false);
-    }
-    string_query(cx, "wildcard", field, || {
-        Clause::Wildcard(WildcardQuery::new(field, pattern.as_bytes()))
-    })
-}
-
-/// `prefixQuery`, `wildcardQuery` and `regexpQuery`: string fields only;
-/// any other type is a `QueryShardException`.
-pub(crate) fn string_query(
-    cx: &QueryContext<'_>,
-    kind: &str,
-    field: &str,
-    make: impl FnOnce() -> Clause,
-) -> Result<Clause, Failure> {
-    let Some(ty) = field_type(cx, field)? else {
-        return Ok(match_none());
-    };
-    match ty {
-        FieldType::Text | FieldType::Keyword => Ok(make()),
-        other => Err(Failure::opensearch(
-            "query_shard_exception",
-            // ALLOC: error path; one message.
-            format!(
-                "Can only use {kind} queries on keyword and text fields - not on [{field}] which \
-                 is of type [{}]",
-                type_name(other)
-            ),
-        )),
-    }
-}
+pub(crate) use super::string_terms::{prefix_clause, string_query, wildcard_clause};
 
 /// `MappedFieldType.termsQuery` for each type.
 fn terms(cx: &QueryContext<'_>, field: &str, values: &[Value]) -> Result<Clause, Failure> {
@@ -336,8 +283,14 @@ pub(crate) fn fuzzy(
     max_expansions: i32,
     transpositions: bool,
 ) -> Result<Clause, Failure> {
-    let Some(ty) = field_type(cx, field)? else {
-        return Ok(match_none());
+    let normalised = crate::lucene_normalized::of(cx, field)
+        .map(|f| crate::lucene_normalized::normalise(cx, field, f, value.text()))
+        .transpose()?;
+    let ty = match (&normalised, field_type(cx, field)) {
+        (Some(_), _) => &FieldType::Keyword,
+        (None, Ok(Some(ty))) => ty,
+        (None, Ok(None)) => return Ok(match_none()),
+        (None, Err(e)) => return Err(e),
     };
     if !matches!(ty, FieldType::Text | FieldType::Keyword) {
         return Err(Failure::plain(
@@ -364,7 +317,7 @@ pub(crate) fn fuzzy(
         // ALLOC: the field name, once a fuzzy query.
         field: field.to_owned(),
         // ALLOC: the term's bytes, once a fuzzy query.
-        term: text.as_bytes().to_vec(),
+        term: normalised.as_deref().unwrap_or(text).as_bytes().to_vec(),
         max_edits: fuzziness.as_distance(text),
         prefix_length,
         transpositions,

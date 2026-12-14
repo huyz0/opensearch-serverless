@@ -73,6 +73,28 @@ pub(crate) fn range_in(
     (include_lower, include_upper): (bool, bool),
     spec: DateSpec,
 ) -> Result<Clause, Failure> {
+    if let Some(f) = crate::lucene_normalized::of(cx, field) {
+        if spec.named {
+            // ALLOC: error path; one message.
+            return Err(unsupported(&format!(
+                "a [range] [format] or [time_zone] on the field [{field}], which is not a date"
+            )));
+        }
+        let bound = |v: Option<&Value>| {
+            v.map(|v| {
+                crate::lucene_normalized::normalise(cx, field, f, &bound_text(v)).map(Value::Str)
+            })
+            .transpose()
+        };
+        let (from, to) = (bound(from)?, bound(to)?);
+        return Ok(terms(
+            field,
+            from.as_ref(),
+            to.as_ref(),
+            include_lower,
+            include_upper,
+        ));
+    }
     let Some(ty) = field_type(cx, field)? else {
         return Ok(match_none());
     };

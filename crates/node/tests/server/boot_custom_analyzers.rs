@@ -272,11 +272,7 @@ fn a_keyword_normalizer_folds_values_and_term_queries() {
     // The source is the value as sent.
     assert!(search(r#"{"match_all":{}}"#).text().contains("Café Bar"));
     // What does not normalise its value is refused, not answered raw.
-    for q in [
-        r#"{"prefix":{"k":"caf"}}"#,
-        r#"{"wildcard":{"k":"caf*"}}"#,
-        r#"{"range":{"k":{"gte":"a"}}}"#,
-    ] {
+    for q in [] {
         assert_eq!(search(q).status, 400, "{q}");
     }
     // An undefined normalizer is refused at create.
@@ -345,11 +341,6 @@ fn every_read_of_a_normalised_keyword_is_served_or_refused() {
         r#"{"query":{"match_all":{}},"collapse":{"field":"k"}}"#,
         r#"{"query":{"match_all":{}},"highlight":{"fields":{"k":{}}}}"#,
         r#"{"query":{"match_phrase":{"k":"ABC"}}}"#,
-        r#"{"query":{"fuzzy":{"k":"abd"}}}"#,
-        r#"{"query":{"regexp":{"k":"ab."}}}"#,
-        r#"{"query":{"prefix":{"k":"ab"}}}"#,
-        r#"{"query":{"wildcard":{"k":"ab*"}}}"#,
-        r#"{"query":{"range":{"k":{"gte":"a"}}}}"#,
     ] {
         assert_eq!(search(body).status, 400, "{body}");
     }
@@ -404,10 +395,75 @@ fn the_builtin_lowercase_normalizer_needs_no_definition() {
     }
     let r = search(r#"{"term":{"k":"nope"}}"#);
     assert!(r.text().contains(r#""value":0"#), "{}", r.text());
-    for q in [r#"{"prefix":{"k":"caf"}}"#, r#"{"exists":{"field":"k"}}"#] {
-        assert_eq!(search(q).status, 400, "{q}");
-    }
+    let exists = r#"{"exists":{"field":"k"}}"#;
+    assert_eq!(search(exists).status, 400, "{exists}");
     // Another built-in name is still not a normalizer.
     let bad = r#"{"mappings": {"properties": {"k": {"type": "keyword", "normalizer": "nope"}}}}"#;
     assert_eq!(call(&node, "PUT", "/m", Some(bad)).status, 400);
+}
+
+// AC-15
+#[test]
+fn multi_term_queries_on_a_normalised_keyword_normalise_the_value() {
+    let dir = TempDir::new("boot-normalizer-multi-term");
+    let node = boot(dir.path());
+    let create = r#"{"settings":{"analysis":{"normalizer":{"fold":{"type":"custom","filter":["lowercase"]}}}},
+      "mappings":{"properties":{"k":{"type":"keyword","normalizer":"fold"},"l":{"type":"keyword","normalizer":"lowercase"}}}}"#;
+    assert_eq!(call(&node, "PUT", "/m", Some(create)).status, 200);
+    for (id, v) in [("1", "Abc"), ("2", "ABD"), ("3", "Xyz")] {
+        let r = call(
+            &node,
+            "PUT",
+            &format!("/m/_doc/{id}?refresh=true"),
+            Some(&format!(r#"{{"k":"{v}","l":"{v}"}}"#)),
+        );
+        assert_eq!(r.status, 201, "{}", r.text());
+    }
+    let total = |body: &str| {
+        let r = call(&node, "POST", "/m/_search", Some(body));
+        assert_eq!(r.status, 200, "{body}: {}", r.text());
+        let t = r.text();
+        let at = t.find(r#""total":{"value":"#).expect("total") + 17;
+        t[at..]
+            .split(',')
+            .next()
+            .expect("count")
+            .parse::<u32>()
+            .expect("number")
+    };
+    for field in ["k", "l"] {
+        for (q, want) in [
+            (format!(r#"{{"prefix":{{"{field}":"AB"}}}}"#), 2),
+            (format!(r#"{{"wildcard":{{"{field}":"A*C"}}}}"#), 1),
+            (format!(r#"{{"wildcard":{{"{field}":"A?D"}}}}"#), 1),
+            (format!(r#"{{"regexp":{{"{field}":"AB."}}}}"#), 2),
+            (
+                format!(r#"{{"fuzzy":{{"{field}":{{"value":"ABX","fuzziness":1}}}}}}"#),
+                2,
+            ),
+            (
+                format!(r#"{{"range":{{"{field}":{{"gte":"ABD","lte":"XYZ"}}}}}}"#),
+                2,
+            ),
+            (
+                format!(r#"{{"range":{{"{field}":{{"gt":"ABC","lt":"XYZ"}}}}}}"#),
+                1,
+            ),
+            (
+                format!(r#"{{"query_string":{{"query":"{field}:AB*"}}}}"#),
+                2,
+            ),
+        ] {
+            assert_eq!(total(&format!(r#"{{"query":{q}}}"#)), want, "{q}");
+        }
+    }
+    // An escape in a pattern, a case-insensitive form and a sort are refused.
+    for body in [
+        r#"{"query":{"wildcard":{"k":"A\\*"}}}"#,
+        r#"{"query":{"prefix":{"k":{"value":"AB","case_insensitive":true}}}}"#,
+        r#"{"query":{"match_all":{}},"sort":[{"k":"asc"}]}"#,
+    ] {
+        let r = call(&node, "POST", "/m/_search", Some(body));
+        assert_eq!(r.status, 400, "{body}: {}", r.text());
+    }
 }
