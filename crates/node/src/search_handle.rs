@@ -1,6 +1,7 @@
 //! Admission and execution for the public search route.
 
 use std::io::Write;
+use std::sync::Arc;
 use std::time::Instant;
 
 use lucene_analysis::Analyzer;
@@ -119,50 +120,65 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let ahead = reads.ahead(&index, 0);
         #[cfg(not(feature = "coordinator"))]
         let ahead = oss_reader::ReadAhead::default();
-        let held = match self.open_shard_ahead(&index, 0, true, ahead) {
+        let mut open = match self.open_shard_ahead(&index, 0, true, ahead) {
             Ok(held) => held,
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
-        let (held, view) = match self.fresh_held(held, true) {
-            Ok(opened) => opened,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
-        let shard = view.as_deref().unwrap_or(&held.shard);
-        #[cfg(feature = "coordinator")]
-        let meta = reads.meta(&index).map(AsRef::as_ref);
-        #[cfg(not(feature = "coordinator"))]
-        let meta = None;
-        let effort = self
-            .index_effort(&index, shard, &source, meta, true)
-            .map_err(|e| RestError::breaker(&e, "request_bodies", "<knn_settings>", false))?;
-        req.body()
-            .reserve(hits_bytes_at_effort(&source, shard, effort))?;
         let analyzer = Analyzer::standard(None);
-        let mut hits = match search_at_effort(
-            shard,
-            &index,
-            &source,
-            &analyzer,
-            held.pinned.as_deref(),
-            effort,
-        ) {
-            Ok(hits) => hits,
-            Err(e) => {
-                let shard_failure = ShardFailure {
-                    // ALLOC: error path; the index name.
-                    index: index.clone().into_owned(),
-                    shard: 0,
-                    // ALLOC: error path; the node id.
-                    node: self.node_id.clone(),
-                };
-                return send(
-                    resp,
-                    &SearchError::on_shard(e.status, e.failure, shard_failure),
-                );
+        // A search of a shard on node disks that no holder answered, open
+        // on an older commit, is asked once more on the newest.
+        let mut retried = false;
+        let (held, view, mut hits) = loop {
+            let (held, view) = match self.fresh_held(Arc::clone(&open), true) {
+                Ok(opened) => opened,
+                Err(Answer::Rest(e)) => return Err(e),
+                Err(Answer::Search(e)) => return send(resp, &e),
+            };
+            let shard = view.as_deref().unwrap_or(&held.shard);
+            #[cfg(feature = "coordinator")]
+            let meta = reads.meta(&index).map(AsRef::as_ref);
+            #[cfg(not(feature = "coordinator"))]
+            let meta = None;
+            let effort = self
+                .index_effort(&index, shard, &source, meta, true)
+                .map_err(|e| RestError::breaker(&e, "request_bodies", "<knn_settings>", false))?;
+            req.body()
+                .reserve(hits_bytes_at_effort(&source, shard, effort))?;
+            match search_at_effort(
+                shard,
+                &index,
+                &source,
+                &analyzer,
+                held.pinned.as_deref(),
+                effort,
+            ) {
+                Ok(hits) => {
+                    if retried {
+                        self.older_answered();
+                    }
+                    break (held, view, hits);
+                }
+                Err(e) => {
+                    let shard_failure = ShardFailure {
+                        // ALLOC: error path; the index name.
+                        index: index.clone().into_owned(),
+                        shard: 0,
+                        // ALLOC: error path; the node id.
+                        node: self.node_id.clone(),
+                    };
+                    let failure = SearchError::on_shard(e.status, e.failure, shard_failure);
+                    if !retried && let Some(newest) = self.newer_after(&open, (&index, 0), &failure)
+                    {
+                        retried = true;
+                        open = newest;
+                        continue;
+                    }
+                    return send(resp, &failure);
+                }
             }
         };
+        let shard = view.as_deref().unwrap_or(&held.shard);
         if let Err(e) = hits.finish(source.response_size_cap) {
             return send(resp, &e);
         }
