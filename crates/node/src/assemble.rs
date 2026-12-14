@@ -82,6 +82,8 @@ pub struct Assembled {
     pub(crate) quorum_log: Arc<std::sync::OnceLock<Arc<crate::quorum_replica::ReplicaSlot>>>,
     /// The node's cost counters, once boot makes them: for node stats.
     pub(crate) cost: Arc<std::sync::OnceLock<Arc<crate::cost_stats::CostParts>>>,
+    /// The source a snapshot take of an `ebs` index reads, once boot sets it.
+    pub(crate) snapshot_peers: crate::snapshot_ebs::SnapshotPeers,
 }
 
 /// Draws the per-node GC's stats as JSON.
@@ -485,5 +487,6 @@ pub fn assemble(
         holder: Arc::default(),
         quorum_log: Arc::default(),
         cost: Arc::default(),
+        snapshot_peers: config.live.snapshot_ebs.peers.clone(),
     })
 }

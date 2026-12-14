@@ -32,6 +32,12 @@ mod tests {
     #[test]
     fn only_a_blob_of_a_strictly_older_term_is_judged() {
         assert!(is_older_term_blob("d/segments/i#u#0/t=1/_0.seg", P, 2));
+        // A snapshot's compact blob of an ebs shard is judged the same way.
+        assert!(is_older_term_blob(
+            "d/segments/i#u#0/t=1/_0-a~0123456789abcdef0123456789abcdef.seg",
+            P,
+            2
+        ));
         assert!(!is_older_term_blob("d/segments/i#u#0/t=2/_0.seg", P, 2));
         assert!(!is_older_term_blob("d/segments/i#u#0/t=3/_0.seg", P, 2));
         assert!(is_older_term_blob("d/segments/i#u#0/t=9/_0.seg", P, 10));

@@ -47,6 +47,8 @@ pub struct PluginGates {
     pub search_pipelines: Arc<AtomicBool>,
     /// `serverless.storage.ebs.enabled`: creates of `ebs` indices.
     pub ebs: Arc<AtomicBool>,
+    /// `serverless.snapshots.take.ebs.*`: snapshot takes of `ebs` indices.
+    pub snapshot_ebs: crate::snapshot_ebs::OnDisksTake,
     /// The `serverless.split.*` settings: unit splits and their size.
     #[cfg(feature = "writer")]
     pub split: crate::writer::SplitSwitch,
@@ -85,6 +87,10 @@ impl PluginGates {
                 &crate::search_pipelines_setting::SEARCH_PIPELINES_ENABLED,
             ),
             (&self.ebs, &crate::copies_setting::STORAGE_EBS_ENABLED),
+            (
+                &self.snapshot_ebs.enabled,
+                &crate::snapshot_ebs_setting::TAKE_EBS_ENABLED,
+            ),
         ];
         #[cfg(all(feature = "writer", feature = "coordinator"))]
         all.extend([
@@ -102,6 +108,11 @@ impl PluginGates {
             if let Ok(on) = setting.get(held) {
                 flag.store(on, Ordering::Relaxed);
             }
+        }
+        if let Ok(bytes) = crate::snapshot_ebs_setting::TAKE_EBS_MAX_UPLOAD_BYTES.get(held) {
+            self.snapshot_ebs
+                .max_upload_bytes
+                .store(u64::try_from(bytes).unwrap_or(0), Ordering::Relaxed);
         }
         if let Ok(ms) = crate::ism_setting::ISM_ACTION_TIMEOUT_MS.get(held) {
             self.ism_action_timeout_ms

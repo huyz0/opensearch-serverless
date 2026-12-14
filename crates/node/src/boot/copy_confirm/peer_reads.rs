@@ -44,6 +44,10 @@ pub(super) fn install(
         (Arc::clone(client), Arc::clone(auth)),
         (membership, Arc::clone(clock)),
     ));
+    // A snapshot take of an `ebs` index reads its blobs through the same dial.
+    assembled
+        .snapshot_peers
+        .set(Arc::clone(copies) as Arc<dyn oss_meta::PeerRanges>);
     let role = Arc::clone(&assembled.role);
     let node_id = config.node_id.clone();
     let opened = Arc::clone(copies);

@@ -382,6 +382,8 @@ pub mod settings;
 pub mod settings_route;
 #[cfg(feature = "writer")]
 pub mod shard_matches;
+pub mod snapshot_ebs;
+pub mod snapshot_ebs_setting;
 #[cfg(feature = "writer")]
 pub(crate) mod snapshot_global_capture;
 #[cfg(all(feature = "writer", feature = "coordinator"))]

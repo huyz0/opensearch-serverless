@@ -55,3 +55,6 @@ src/schedule_registry/active.rs	new		the active-shard bitmap's scan, seed, repai
 src/snapshots/status.rs	new		bounded snapshot status inventory using published markers and existing name fences
 src/repositories/cleanup.rs	new		native repository marker reclamation follows the shell snapshot register protocol
 src/plugin_state.rs	new		the state store plugin registers go through, installed by a node for its blob store; the Java keeps them in the bucket
+src/snapshot_on_disks.rs	new		docs/specs/ebs-snapshots: a take of a shard on node disks puts its compact blobs in the bucket from holders
+src/snapshot_on_disks/body.rs	new		docs/specs/ebs-snapshots: a compact blob put together from its header and holders ranges, footers checked
+src/snapshot_on_disks/layout.rs	new		docs/specs/ebs-snapshots: compact blobs a take puts, keyed by a digest of the writer key and files

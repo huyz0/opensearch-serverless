@@ -25,8 +25,8 @@ use oss_format::{
     SnapshotDraft, SnapshotSummary,
 };
 use oss_meta::{
-    CaptureError, DescribedIndex, DescriptorStore, MetaError, PitClock, SnapshotReadError,
-    SnapshotReader, SnapshotTaker, TakeError, new_id,
+    CaptureError, DescribedIndex, DescriptorStore, MetaError, OnDisksError, OnDisksUpload,
+    PitClock, SnapshotReadError, SnapshotReader, SnapshotTaker, TakeError, new_id,
 };
 use oss_rest::{JSON, Request, Response, RestError};
 
@@ -44,9 +44,14 @@ pub struct SnapshotTakeService {
     capture_aliases: bool,
     partial_shards: bool,
     capture_global_state: bool,
+    on_disks: crate::snapshot_ebs::OnDisksTake,
     store: Arc<dyn BlobStore>,
     base: String,
 }
+
+/// The bytes of each of the two buffers a take of an `ebs` index streams
+/// a blob through: one holder call's most.
+const ON_DISKS_CHUNK: usize = 1 << 20;
 
 pub(crate) fn unavailable(e: &dyn std::fmt::Display) -> RestError {
     // ALLOC: error path; the failure's words.
@@ -103,6 +108,7 @@ impl SnapshotTakeService {
             capture_aliases: false,
             partial_shards: false,
             capture_global_state: false,
+            on_disks: crate::snapshot_ebs::OnDisksTake::default(),
             store,
             // ALLOC: one copy of the base, once a service.
             base: base.to_owned(),
@@ -120,6 +126,13 @@ impl SnapshotTakeService {
     #[must_use]
     pub fn with_partial_shards(mut self, on: bool) -> Self {
         self.partial_shards = on;
+        self
+    }
+
+    /// Lets a take name an `ebs` index as `on_disks` says.
+    #[must_use]
+    pub fn with_on_disks(mut self, on_disks: crate::snapshot_ebs::OnDisksTake) -> Self {
+        self.on_disks = on_disks;
         self
     }
 
@@ -187,7 +200,23 @@ impl SnapshotTakeService {
         }
         // The state is read first: a refusal for size costs no shard work.
         let global_state = self.global_state(req, &asked)?;
-        let described = self.describe(&asked, &mut value)?;
+        let described = self.describe(&asked, &mut value, self.on_disks.enabled())?;
+        // A take of an `ebs` index copies its blobs through two buffers.
+        let mut on_disks_bufs = match described.iter().any(DescribedIndex::on_disks) {
+            true if self.on_disks.peers.get().is_none() => {
+                return Err(refuse(
+                    501,
+                    "unsupported_operation_exception",
+                    "this node keeps no local copies, so it cannot read an index on node disks for a snapshot",
+                ));
+            }
+            true => {
+                req.body().reserve(ON_DISKS_CHUNK.saturating_mul(2))?;
+                // ALLOC: two buffers a take of an ebs index, reserved above.
+                Some((vec![0_u8; ON_DISKS_CHUNK], vec![0_u8; ON_DISKS_CHUNK]))
+            }
+            false => None,
+        };
         let start = i64::try_from((self.clock)()).unwrap_or(i64::MAX);
         let generation = new_id().map_err(|e| unavailable(&e))?;
         let uuid = new_id().map_err(|e| unavailable(&e))?;
@@ -234,7 +263,14 @@ impl SnapshotTakeService {
             }
             let end = i64::try_from((self.clock)()).unwrap_or(i64::MAX);
             let mut finished = draft(
-                self.capture_all(&described, asked.partial, &mut value)?,
+                self.capture_all(
+                    &described,
+                    asked.partial,
+                    &mut value,
+                    on_disks_bufs
+                        .as_mut()
+                        .map(|(a, b)| (a.as_mut_slice(), b.as_mut_slice())),
+                )?,
                 end,
             );
             finished.global_state = global_state;
@@ -351,10 +387,13 @@ impl SnapshotTakeService {
 
     /// Resolves each named index, skipping a missing one with
     /// `ignore_unavailable`, and holds the take to its bounds.
+    /// An `ebs` index is taken only when `on_disks` (the native take with
+    /// its switch on), else refused 501.
     pub(crate) fn describe(
         &self,
         asked: &oss_coordinator::snapshot_take_admin::TakeRequest,
         buf: &mut [u8],
+        on_disks: bool,
     ) -> Result<Vec<DescribedIndex>, RestError> {
         // ALLOC: one entry an index, at most MAX_TAKE_INDICES.
         let mut described = Vec::new();
@@ -363,7 +402,10 @@ impl SnapshotTakeService {
             if self.system.contains(index) {
                 return Err(refused(system_index(index)));
             }
-            match self.taker.describe(&self.descriptors, index, buf) {
+            match self
+                .taker
+                .describe_with(&self.descriptors, index, buf, on_disks)
+            {
                 Ok(d) => {
                     shards = shards.saturating_add(d.shard_count());
                     check_shards(shards).map_err(refused)?;
@@ -390,7 +432,12 @@ impl SnapshotTakeService {
         described: &[DescribedIndex],
         partial: bool,
         buf: &mut [u8],
+        on_disks_bufs: Option<(&mut [u8], &mut [u8])>,
     ) -> Result<Vec<IndexCapture>, RestError> {
+        let peers = self.on_disks.peers.get().map(|p| &**p);
+        let mut upload = on_disks_bufs
+            .zip(peers)
+            .map(|(bufs, peers)| OnDisksUpload::new(peers, self.on_disks.max_upload_bytes(), bufs));
         // ALLOC: one entry an index, at most MAX_TAKE_INDICES.
         let mut out = Vec::new();
         'indices: for index in described {
@@ -399,7 +446,19 @@ impl SnapshotTakeService {
             // ALLOC: one number a failed shard, at most the take's shard bound.
             let mut failed = Vec::new();
             for &shard in index.units() {
-                match self.taker.capture_shard(index, shard, buf) {
+                let read = match upload.as_mut().filter(|_| index.on_disks()) {
+                    Some(upload) => {
+                        match self.taker.capture_shard_on_disks(index, shard, buf, upload) {
+                            Ok(s) => Ok(s),
+                            Err(OnDisksError::NothingPublished(s)) => {
+                                Err(CaptureError::NothingPublished(s))
+                            }
+                            Err(e) => return Err(crate::snapshot_ebs::refusal(&e, &index.name)),
+                        }
+                    }
+                    None => self.taker.capture_shard(index, shard, buf),
+                };
+                match read {
                     Ok(s) => shards.push(s),
                     Err(CaptureError::NothingPublished(_)) if partial && self.partial_shards => {
                         failed.push(shard);

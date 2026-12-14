@@ -267,6 +267,8 @@ mod snapshot_restore_search;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod snapshot_route;
 mod snapshot_take;
+#[cfg(feature = "writer")]
+mod snapshot_take_ebs;
 mod snapshot_take_size;
 mod sql_cursor;
 mod sql_names;

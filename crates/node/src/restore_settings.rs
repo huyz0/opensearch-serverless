@@ -37,7 +37,7 @@ pub(crate) fn apply(
             501,
             oss_rest::Exception::new(
                 "unsupported_index_option",
-                "index.serverless.storage.mode other than [hybrid] is not supported yet: an index kept on node disks needs the quorum write log and EBS-only repair",
+                "index.serverless.storage.mode other than [hybrid] is not supported yet on a restore: restore with \"index_settings\": {\"index.serverless.storage.mode\": \"hybrid\"} to keep the restored index in the object store",
             ),
         ));
     }

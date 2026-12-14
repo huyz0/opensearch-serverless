@@ -36,10 +36,13 @@ mod restore;
 mod scrub_peers;
 #[path = "shed.rs"]
 mod shed;
+#[path = "snapshot_peers.rs"]
+mod snapshot_peers;
 
 pub(super) use answer::Holders;
 pub(super) use restore::{holds_any, on_disks_runs, restore};
 pub use scrub_peers::{SCRUB_PEER_DEADLINE, ScrubSource, ScrubSources};
+pub use snapshot_peers::SNAPSHOT_PEER_DEADLINE;
 
 /// The buffer one holder copy streams through.
 const COPY_BUFFER: usize = 64 << 10;

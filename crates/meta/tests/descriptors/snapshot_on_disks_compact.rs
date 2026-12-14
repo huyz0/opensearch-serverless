@@ -1,0 +1,152 @@
+//! docs/specs/ebs-snapshots AC-3 and AC-7 over compact blobs: a take
+//! after a later commit puts only what it adds, an object of another
+//! length at a compact key fails the take, and a retry after a failed PUT
+//! puts only what is missing; bytes a footer does not match land nowhere
+//! (AC-5).
+
+use oss_blob::BlobStore;
+use oss_blob::S3Op::{Head, Put};
+use oss_blob::copy::lucene_file;
+use oss_format::FileLocation;
+use oss_meta::OnDisksError;
+
+use crate::counted;
+use crate::point_in_time::buf;
+use crate::snapshot_on_disks::{
+    File, Holders, assert_restorable, compact_keys, count, lay_out, object, publish, rig, take,
+};
+
+#[test]
+fn a_take_after_a_later_commit_puts_only_the_new_segment_and_commit_point() {
+    let mut r = rig(Holders::default());
+    let first = take(&r, u64::MAX).unwrap();
+    // The writer's next commit: `_1`'s blob still carries `segments_2`,
+    // which this commit no longer names; `_2` carries `segments_3`.
+    let two: &'static [File] = Box::leak(Box::new([
+        ("_2.cfs", lucene_file(&[5_u8; 1_500])),
+        ("segments_3", lucene_file(&[6_u8; 95])),
+    ]));
+    let mut later = Vec::new();
+    lay_out(&r.holders, "_2-c.seg", two, &mut later);
+    let mut entries: Vec<_> = r
+        .entries
+        .iter()
+        .filter(|e| e.0 != "segments_2")
+        .cloned()
+        .collect();
+    entries.extend(later.iter().cloned());
+    publish(&*r.store, 3, &entries, &["h1", "h2"]);
+    r.later = later;
+    let (shard, n) = counted(r.store.meter(), || take(&r, u64::MAX).unwrap());
+    assert_eq!((count(&n, Head), count(&n, Put)), (4, 2), "{n:?}");
+    assert_restorable(&r, &shard);
+    // The earlier record still reads its own bytes.
+    assert_restorable(&r, &first);
+    let ones = |c: &oss_format::ShardCapture| {
+        c.files
+            .iter()
+            .find(|f| f.0 == "_1.cfs")
+            .map(|f| f.1.clone())
+    };
+    assert_eq!(ones(&first), ones(&shard), "one compact blob for `_1`");
+}
+
+#[test]
+fn a_failed_put_fails_the_take_and_a_retry_puts_only_what_is_missing() {
+    let r = rig(Holders::default());
+    r.store.fail_next(Put, 1);
+    assert!(matches!(take(&r, u64::MAX), Err(OnDisksError::Meta(_))));
+    take(&r, u64::MAX).unwrap();
+    let keys = compact_keys(&r);
+    r.store.delete(&keys[1]).unwrap();
+    let (shard, n) = counted(r.store.meter(), || take(&r, u64::MAX).unwrap());
+    assert_eq!((count(&n, Head), count(&n, Put)), (3, 1), "{n:?}");
+    assert_restorable(&r, &shard);
+}
+
+#[test]
+fn an_object_of_another_length_at_a_compact_key_fails_the_take() {
+    let r = rig(Holders::default());
+    let keys = compact_keys(&r);
+    r.store
+        .put(
+            &keys[0],
+            &mut oss_blob::SliceSource::new(b"other"),
+            &mut buf(),
+        )
+        .unwrap();
+    let (e, n) = counted(r.store.meter(), || take(&r, u64::MAX).unwrap_err());
+    assert!(
+        matches!(e, OnDisksError::Corrupt(ref w) if w.contains("holds 5 bytes")),
+        "{e}"
+    );
+    assert_eq!(count(&n, Put), 0);
+}
+
+#[test]
+fn bytes_a_footer_does_not_match_fail_the_take_and_nothing_is_put() {
+    let r = rig(Holders::default());
+    *r.holders.flip.lock().unwrap() = Some(
+        r.holders
+            .blobs
+            .lock()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()
+            .len() as u64
+            - 20,
+    );
+    let e = take(&r, u64::MAX).unwrap_err();
+    assert!(matches!(e, OnDisksError::Corrupt(_)), "{e}");
+    for key in compact_keys(&r) {
+        assert_eq!(object(&r.store, &key), None, "nothing landed: {key}");
+    }
+}
+
+#[test]
+fn a_compact_key_names_its_writer_s_blob_and_each_file_s_offset_and_length() {
+    let r = rig(Holders::default());
+    let keys = compact_keys(&r);
+    assert_eq!(compact_keys(&r), keys, "the same files give the same keys");
+    // `_1.cfs` moved by one byte, grown by one byte, or in another blob:
+    // each gives `_1`'s part another key, and leaves `_0`'s.
+    let ones = keys.iter().filter(|k| k.contains("/_1-b~")).count();
+    assert_eq!(ones, 2, "{keys:?}");
+    for change in 0..3 {
+        let entries: Vec<_> = r
+            .entries
+            .iter()
+            .map(|(n, l, len)| match FileLocation::parse(l).unwrap() {
+                FileLocation::OnDisks {
+                    term_dir,
+                    blob,
+                    offset,
+                    length,
+                } if n == "_1.cfs" => {
+                    let (blob, offset, length) = match change {
+                        0 => (blob, offset + 1, length),
+                        1 => (blob, offset, length + 1),
+                        _ => ("_1-z.seg", offset, length),
+                    };
+                    let l = FileLocation::OnDisks {
+                        term_dir,
+                        blob,
+                        offset,
+                        length,
+                    };
+                    (n.clone(), l.encode(), length)
+                }
+                _ => (n.clone(), l.clone(), *len),
+            })
+            .collect();
+        publish(&*r.store, 3, &entries, &["h1"]);
+        let changed = compact_keys(&r);
+        let common = keys.iter().filter(|k| changed.contains(k)).count();
+        assert_eq!(
+            common,
+            keys.len() - 1,
+            "change {change}: {keys:?} {changed:?}"
+        );
+    }
+}

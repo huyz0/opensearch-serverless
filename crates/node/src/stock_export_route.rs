@@ -180,7 +180,7 @@ impl SnapshotTakeService {
                 format!("[{repo}] is read-only"),
             ));
         }
-        let described = self.describe(asked, value)?;
+        let described = self.describe(asked, value, false)?;
         let mut inputs = Vec::with_capacity(described.len()); // ALLOC: one entry an index.
         for index in &described {
             if index.bucketed() {

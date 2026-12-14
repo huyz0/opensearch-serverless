@@ -153,6 +153,11 @@ impl<'a> NamedPeers<'a> {
         }
     }
 
+    /// Whether the ask reaches no source at all.
+    pub(super) fn is_empty(&self) -> bool {
+        self.sources.is_empty()
+    }
+
     /// Whether some range of this ask found no source.
     pub(super) fn exhausted(&self) -> bool {
         self.exhausted.load(Ordering::Relaxed)

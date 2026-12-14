@@ -66,7 +66,7 @@ Since EA-vii, an `ebs` index's publish puts no segment object in the bucket. The
 
 ## Requests
 
-B is the number of distinct non-empty `OnDisks` blobs a take's commits name, and N is their total bytes.
+B is the number of compact blobs a take's commits need (after the amendment: each writer's blob's segment files, plus its commit points as a part of their own), and N is their total bytes. A new commit adds its new segments' blobs and one commit-point blob.
 
 | Take | S3 requests | Peer reads | Cross-zone bytes |
 |---|---|---|---|
@@ -74,6 +74,19 @@ B is the number of distinct non-empty `OnDisks` blobs a take's commits name, and
 | Repeated | B HEADs, plus one PUT for each blob new since the last take | only for those new blobs | at most the new blobs' bytes |
 
 Requests scale with segments, not documents.
+
+## Amendment: compact blobs (2026-12-14, tie-break 2-1)
+
+A review of S1 found that a writer's segment blob carries the commit points (`segments_N`) of the commit that wrote it, and a later commit no longer names them. The header encoded from the files a later commit names is then shorter than the first offset, so every shard with more than one commit was refused, and the unnamed bytes may be on no holder.
+
+- **Chosen (b): compact blobs under keys the snapshot owns** (reviewer A and the tie-break). For each writer's blob, the files a commit names are split into the segment's own files and its commit points. Each part becomes a compact blob in the same term container: `t=<term>/<stem>~<digest>.seg`, with the header encoded from its files, then the files back to back. The digest is SHA-256, truncated to 128 bits, over the writer's key and each file's (name, offset, length) in offset order. The same key therefore always means the same bytes.
+  - A segment's own files do not change while it lives, so its compact blob keeps one key across takes and is put once. Commit points get a small blob per commit.
+  - Presence is one HEAD. An object of another length at the key is Corrupt. A missing blob is written with `create_if_absent`; AlreadyExists counts as present without another HEAD, since only a take writes that key and the key fixes the bytes. No plain PUT and no overwrite, so an earlier record's bytes never change.
+  - The writer's keys stay free. An ebs reader resolves its `OnDisks` locations to them (frozen.rs), so no object may appear there.
+  - The record names each file by its range of its compact blob, in the `Packed` form. Compact names are one key part in a term container, so the janitor judges and pins them like any term blob.
+- **Rejected (a): zero filler at the writer's key** (reviewer B). It keeps dedupe without splitting, but it puts objects at keys live ebs readers resolve, it makes zeroed headers, and replacing a shorter object is a HEAD-then-PUT race with no If-Match.
+- **Refusals change.** The "header length mismatch" refusal is gone. Instead, files that overlap within one compact blob's part are refused with 501 before any PUT (a segment file and a commit point land in separate compact blobs, so they are not compared).
+- **Follow-up.** A blob in the live term is never judged by the janitor, so compact blobs of a deleted snapshot of an ebs shard whose term never changes stay in the bucket. This needs a janitor pass for snapshot-owned names (later).
 
 ## Slices
 
@@ -88,6 +101,12 @@ Requests scale with segments, not documents.
 - **S2:** stock export from holders.
 - **Later:** multipart uploads, takes off the request thread, and restore into `ebs`.
 
+## As built
+
+- **S1a** (`crates/meta/src/snapshot_on_disks.rs`, `snapshot_on_disks/body.rs`, `snapshot_on_disks/layout.rs`): `PeerRanges` seam; `blobs_of` splits a commit's non-empty `OnDisks` files by writer's blob and commit point into compact blobs (amendment above) and refuses overlapping files; `OnDisksUpload::ensure` HEADs each compact blob (another length is Corrupt), refuses past one PUT or the take's bound before the shard's first PUT, then pulls each missing blob through `BlobBody` (header, then each file's range of the writer's blob from the source, `RunCheck` on the files) into one `create_if_absent`; `SnapshotTaker::capture_shard_on_disks` reads the register again on a lost range, at most `CAPTURE_TRIES` (3); `bucketed_capture` names each file's range of its compact blob in the `Packed` form. `describe_with(.., on_disks)` takes an `ebs` index only when asked.
+- **S1b** (node): settings `serverless.snapshots.take.ebs.enabled` and `.max_upload_bytes` (`snapshot_ebs_setting.rs`, dynamic, followed through `PluginGates.snapshot_ebs`); `LocalCopies` is the `PeerRanges` (`local_copy/snapshot_peers.rs`, the holders' dial, 10 min a blob), set at boot beside the hold dial; the take route reserves two 1 MiB buffers when an `ebs` index is named, refuses 501 on a node with no local copies, and maps the errors (Unsupported 501, Lost 503, holders busy or timed out 503 no_shard_available, Corrupt 500).
+- **Deviation:** the take does not also require `serverless.storage.ebs.enabled`. That switch turned off refuses only new ebs indices while existing ones are served, and their backups should keep working then. The take switch alone gates it. Stock export still refuses `ebs` (describe with false). The restore's 501 names the `index_settings` override.
+
 ## Acceptance criteria
 
 - AC-1: with `serverless.snapshots.take.ebs.enabled` off, a take naming an `ebs` index answers 501 and makes no request beyond today's (row unchanged).
@@ -95,12 +114,12 @@ Requests scale with segments, not documents.
   - `snapshot.take_ebs.requests`: one shard with k blobs costs the one-shard row plus 2k.
   - `snapshot.take_ebs_again.requests`: a repeat with no new commit costs the row plus k HEADs, with no segment PUT and no peer read.
   - One new segment adds one PUT.
-- AC-3: each upload is byte-equal to the blob the writer placed: the header followed by the files in offset order. The record's locations parse as `Packed` and resolve to the uploaded keys.
+- AC-3: each recorded file with bytes parses as `Packed`, resolves to a compact blob that is not the writer's key, and reads there the bytes the writer laid out for it. A take after a later commit puts only the new segment's and the commit point's blobs, and the earlier record still reads its bytes.
 - AC-4: each of these is refused with 501 before any PUT, one test each:
   - a blob over the limit;
   - a total over `max_upload_bytes`;
   - no peer source;
-  - a header length mismatch.
+  - overlapping files of one blob.
 - AC-5: a range with a bad footer CRC or the wrong length fails the take, and nothing is PUT for that blob.
 - AC-6: losing the captured commit's holders gives a record naming a newer commit. Three losses give 503, with the name released and the marker deleted.
 - AC-7: with the Nth HEAD or PUT failing, the take aborts with the original error. A retry PUTs only the missing blobs.

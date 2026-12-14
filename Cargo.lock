@@ -2144,6 +2144,7 @@ dependencies = [
  "oss-blob",
  "oss-format",
  "oss-testkit",
+ "sha2 0.11.1",
 ]
 
 [[package]]
