@@ -207,9 +207,10 @@ impl Mapping {
         // unsupported for every query but the ones that normalise a value.
         let normalizer_name = normalizer.filter(|n| {
             ty == "keyword"
-                && pins.iter().any(|p| {
-                    p.strip_prefix(oss_doc::mapping::analyzers::NORMALIZER_PREFIX) == Some(*n)
-                })
+                && (*n == "lowercase"
+                    || pins.iter().any(|p| {
+                        p.strip_prefix(oss_doc::mapping::analyzers::NORMALIZER_PREFIX) == Some(*n)
+                    }))
         });
         let is_knn = ty == "knn_vector";
         if ty == "join" {

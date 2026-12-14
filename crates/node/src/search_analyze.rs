@@ -16,7 +16,7 @@ use lucene_analysis::{Analyzer, TokenStream};
 use oss_blob::BlobStore;
 use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
 
-use oss_doc::lucene::custom::inline_analyzer;
+use oss_doc::lucene::custom::{Component, inline_analyzer};
 
 use super::{Answer, SearchService, record_body};
 
@@ -262,14 +262,20 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 )
                 .map_err(|e| RestError::illegal_argument(e.message().to_owned()))?,
             ),
+            (None, _) if normalizer == Some("lowercase") => Some(
+                inline_analyzer(
+                    Some(&Component::Name("keyword".to_owned())),
+                    &[],
+                    &[Component::Name("lowercase".to_owned())],
+                )
+                .map_err(|e| RestError::illegal_argument(e.message().to_owned()))?,
+            ),
             (None, _) if normalizer.is_some() => {
                 let name = normalizer.unwrap_or_default();
                 let Some(index) = index.as_deref() else {
-                    return Err(if name == "lowercase" {
-                        not_supported("the global [lowercase] normalizer")
-                    } else {
-                        RestError::illegal_argument(format!("failed to find normalizer [{name}]"))
-                    });
+                    return Err(RestError::illegal_argument(format!(
+                        "failed to find normalizer [{name}]"
+                    )));
                 };
                 match self.open_shard(index, 0, false) {
                     Ok(h)
@@ -282,9 +288,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         held = Some(h);
                         custom = true;
                         None
-                    }
-                    Ok(_) if name == "lowercase" => {
-                        return Err(not_supported("the built-in [lowercase] normalizer"));
                     }
                     Ok(_) => {
                         return Err(RestError::illegal_argument(format!(

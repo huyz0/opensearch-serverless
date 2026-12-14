@@ -173,13 +173,15 @@ fn analyze_reads_a_field_and_a_normalizer_of_the_index() {
     assert!(n.contains(r#""token":"cafe bar""#), "{n}");
     let n = tokens(r#"{"normalizer":"fold","text":"Café Bar"}"#);
     assert!(n.contains(r#""token":"cafe bar""#), "{n}");
+    // The built-in lowercase normalizer needs no definition.
+    let l = tokens(r#"{"normalizer":"lowercase","text":"Café BAR"}"#);
+    assert!(l.contains(r#""token":"café bar""#), "{l}");
     // A field the mapping does not hold reads as the standard analyzer.
     let u = tokens(r#"{"field":"nope","text":"Cafe Bar"}"#);
     assert!(u.contains(r#""token":"cafe""#), "{u}");
     for bad in [
         r#"{"field":"i","text":"1"}"#,
         r#"{"normalizer":"missing","text":"a"}"#,
-        r#"{"normalizer":"lowercase","text":"a"}"#,
         r#"{"normalizer":"fold","analyzer":"folding","text":"a"}"#,
     ] {
         assert_eq!(analyze(bad).status, 400, "{bad}");

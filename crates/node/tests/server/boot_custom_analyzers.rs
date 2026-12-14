@@ -366,3 +366,48 @@ fn every_read_of_a_normalised_keyword_is_served_or_refused() {
     );
     assert_eq!(r.status, 400, "{}", r.text());
 }
+
+// AC-14
+#[test]
+fn the_builtin_lowercase_normalizer_needs_no_definition() {
+    let dir = TempDir::new("boot-lowercase-normalizer");
+    let node = boot(dir.path());
+    let create =
+        r#"{"mappings": {"properties": {"k": {"type": "keyword", "normalizer": "lowercase"}}}}"#;
+    let made = call(&node, "PUT", "/l", Some(create));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let r = call(
+        &node,
+        "PUT",
+        "/l/_doc/1?refresh=true",
+        Some(r#"{"k":"Café BAR"}"#),
+    );
+    assert!(r.status == 200 || r.status == 201, "{}", r.text());
+    let search = |q: &str| {
+        call(
+            &node,
+            "POST",
+            "/l/_search",
+            Some(&format!(r#"{{"query":{q}}}"#)),
+        )
+    };
+    for q in [
+        r#"{"term":{"k":"CAFÉ bar"}}"#,
+        r#"{"terms":{"k":["x","CAFÉ BAR"]}}"#,
+        r#"{"match":{"k":"Café Bar"}}"#,
+    ] {
+        let r = search(q);
+        assert_eq!(r.status, 200, "{q}: {}", r.text());
+        assert!(r.text().contains(r#""value":1"#), "{q}: {}", r.text());
+        // The source is as sent.
+        assert!(r.text().contains("Café BAR"), "{q}: {}", r.text());
+    }
+    let r = search(r#"{"term":{"k":"nope"}}"#);
+    assert!(r.text().contains(r#""value":0"#), "{}", r.text());
+    for q in [r#"{"prefix":{"k":"caf"}}"#, r#"{"exists":{"field":"k"}}"#] {
+        assert_eq!(search(q).status, 400, "{q}");
+    }
+    // Another built-in name is still not a normalizer.
+    let bad = r#"{"mappings": {"properties": {"k": {"type": "keyword", "normalizer": "nope"}}}}"#;
+    assert_eq!(call(&node, "PUT", "/m", Some(bad)).status, 400);
+}
