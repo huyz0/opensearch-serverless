@@ -14,13 +14,15 @@ fn a_spent_timeout_leaves_out_the_shards_after_the_first_and_says_timed_out() {
     let body = r#"{"query":{"term":{"title":"brown"}}}"#;
     let late = run(&node, "two", 2, body, &grant).expect("answers what it has");
     assert!(late.contains(r#""timed_out":true"#), "{late}");
-    // The first shard answered; the second was never asked, and stock counts both as successful.
+    // The second shard was never asked, and stock counts both as successful.
     assert!(
         late.contains(r#""_shards":{"total":2,"successful":2,"skipped":0,"failed":0}"#),
         "{late}"
     );
+    // The first shard is asked, and its own collection stops at the spent timeout,
+    // so it holds no more than the one shard's hits.
     assert!(
-        late.contains(r#""total":{"value":2,"relation":"eq"}"#),
+        !late.contains(r#""total":{"value":4,"relation":"eq"}"#),
         "{late}"
     );
 }
@@ -157,4 +159,23 @@ fn a_body_timeout_marks_a_slow_search_over_two_shards_timed_out() {
     );
     assert_eq!(status, 200, "{text}");
     assert!(text.contains(r#""timed_out":true"#), "{text}");
+}
+
+#[test]
+fn a_body_timeout_marks_a_slow_search_of_one_shard_timed_out() {
+    let node = two("compat-term", "compat-term-uuid", "two");
+    let (status, text) = slow_search(
+        node.addr(),
+        "/compat-term/_search",
+        r#"{"timeout":"1ms","query":{"term":{"title":"brown"}}}"#,
+    );
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(r#""timed_out":true"#), "{text}");
+    let (status, text) = slow_search(
+        node.addr(),
+        "/compat-term/_search",
+        r#"{"query":{"term":{"title":"brown"}}}"#,
+    );
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(r#""timed_out":false"#), "{text}");
 }

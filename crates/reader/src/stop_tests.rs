@@ -1,7 +1,10 @@
 use std::thread::sleep;
 use std::time::Duration;
 
-use super::{Control, current, install, limits_of};
+use crate::stop::{Control, current, install, limits_of};
+
+/// Held by a test that sets the process-wide check window.
+pub(crate) static WINDOW: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
 fn a_new_search_has_no_limit() {
@@ -65,4 +68,51 @@ fn the_url_interval_replaces_the_default_and_a_request_cannot_lift_it() {
     for none in ["-1", "0", "soon"] {
         assert_eq!(limits_of(Some(none), 7_000, 0), (7_000, 0), "{none}");
     }
+}
+
+#[test]
+fn the_check_interval_is_a_dynamic_node_setting_from_zero_to_a_million() {
+    use oss_types::settings::Scope;
+    let s = crate::stop::CHECK_INTERVAL_DOCS.setting();
+    assert_eq!(s.key, "serverless.search.check_interval_docs");
+    assert!(s.dynamic);
+    assert_eq!(s.scope, Scope::Node);
+    assert!(s.check("0").is_ok() && s.check("1048576").is_ok());
+    assert!(s.check("-1").is_err() && s.check("1048577").is_err());
+}
+
+#[test]
+fn a_shard_guard_carries_the_check_window_and_leaves_no_scope_behind() {
+    let _window = WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(Control::new().enter_shard().is_none(), "no limit, no scope");
+    let c = Control::new();
+    c.set_timeout(600_000);
+    crate::stop::set_check_docs(777);
+    {
+        let _g = c.enter_shard().expect("limited");
+        assert_eq!(lucene_util::memory::check_docs(), 777);
+        assert!(lucene_util::memory::in_scope());
+    }
+    crate::stop::set_check_docs(-5);
+    assert!(
+        !lucene_util::memory::in_scope(),
+        "the guard left the thread"
+    );
+    let _g = c.enter_shard().expect("limited");
+    assert_eq!(
+        lucene_util::memory::check_docs(),
+        0,
+        "a negative window is none"
+    );
+    crate::stop::set_check_docs(0);
+}
+
+#[test]
+fn a_search_already_cancelled_enters_a_cancelled_scope() {
+    let c = Control::new();
+    c.cancel();
+    let _g = c.enter_shard().expect("a cancelled search enters");
+    assert!(lucene_util::memory::should_stop());
 }

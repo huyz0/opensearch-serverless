@@ -209,7 +209,9 @@ fn write_scoped<S: BlobStore + 'static>(
         write_json_str(out, id)?;
         out.write_all(b",")?;
     }
-    write!(out, "\"took\":{took_ms},\"timed_out\":false")?;
+    // A shard whose collection the request's `timeout` cut short says so.
+    let timed_out = crate::stop::current().is_some_and(|c| c.collection_cut());
+    write!(out, "\"took\":{took_ms},\"timed_out\":{timed_out}")?;
     if let Some(early) = hits.terminated_early {
         write!(out, ",\"terminated_early\":{early}")?;
     }

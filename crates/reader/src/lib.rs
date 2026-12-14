@@ -110,6 +110,7 @@ mod settings_tests;
 pub mod shard_files;
 pub mod shard_ref;
 mod shared_mapping;
+pub mod stop;
 pub mod template;
 pub mod termvectors_api;
 pub mod unmapped;
@@ -280,3 +281,10 @@ mod search_nested_bytes_tests;
 #[cfg(test)]
 #[path = "search_nested_tests.rs"]
 mod search_nested_tests;
+
+#[cfg(test)]
+#[path = "stop_shard_tests.rs"]
+mod stop_shard_tests;
+#[cfg(test)]
+#[path = "stop_tests.rs"]
+mod stop_tests;
