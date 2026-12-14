@@ -5,7 +5,8 @@
 //! no writer asked about for `serverless.copies.shed_idle_after_millis`.
 //! It stops on the raw class, not the class with hysteresis, which waits
 //! two reads to improve. No request is made: in hybrid mode the object
-//! store keeps the shards.
+//! store keeps the shards. A shard kept on node disks is never shed here
+//! (docs/specs/ebs-accept, EA-vi design S).
 
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};

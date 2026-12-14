@@ -51,8 +51,10 @@ impl LocalCopies {
     }
 
     /// Sheds one held shard idle for at least `idle` at `now` (a shard not
-    /// answered since start counts from `since`) and with no confirmation
-    /// being answered: the one letting go of the most bytes no other shard
+    /// answered since start counts from `since`), with no confirmation
+    /// being answered and whose log records no copy of an index kept on
+    /// node disks (no bucket copy stands behind those: docs/specs/ebs-accept,
+    /// EA-vi design S): the one letting go of the most bytes no other shard
     /// names, then the one storing the most entries, then the one idle
     /// longest. Its pin log is removed before anything is deleted; when
     /// that fails nothing changes. Returns the bytes let go of, or `None`
@@ -74,7 +76,8 @@ impl LocalCopies {
             .iter()
             .filter(|(shard, held)| {
                 let touched = held.touched.unwrap_or(since);
-                !pins.answering.contains_key(*shard)
+                !held.on_disks
+                    && !pins.answering.contains_key(*shard)
                     && now.saturating_duration_since(touched) >= idle
             })
             .map(|(shard, held)| {
