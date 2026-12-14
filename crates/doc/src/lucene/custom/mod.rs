@@ -11,10 +11,12 @@
 mod inline;
 mod normalizer;
 mod special;
+mod stages;
 mod table;
 
 pub use inline::{Component, MAX_INLINE, analyzer as inline_analyzer};
 pub use normalizer::normalize;
+pub use stages::{Part, Staged, staged_inline};
 
 use std::collections::BTreeMap;
 
@@ -254,6 +256,8 @@ pub fn from_descriptor(settings: &[u8]) -> Result<Option<Registry>, AnalysisErro
 pub struct Registry {
     analyzers: BTreeMap<String, Analyzer>,
     normalizers: BTreeMap<String, Analyzer>,
+    /// The settings these were built from, which `explain` builds the stages of one from.
+    settings: Vec<(String, Vec<String>)>,
 }
 
 impl Registry {
@@ -297,9 +301,16 @@ impl Registry {
             // ALLOC: one normalizer a definition, at most MAX_ANALYZERS.
             normalizers.insert(name.clone(), normalizer::build(name, params, &defs)?);
         }
+        // ALLOC: the settings again, inside the 64 KiB bound.
+        let settings = settings
+            .iter()
+            .filter(|(k, _)| k.starts_with(PREFIX) && !is_extension(k))
+            .cloned()
+            .collect();
         Ok(Self {
             analyzers,
             normalizers,
+            settings,
         })
     }
 
@@ -449,3 +460,5 @@ fn factory(at: &str, component: &str, e: &lucene_analysis::factory::FactoryError
 mod tests;
 #[cfg(test)]
 mod tests_components;
+#[cfg(test)]
+mod tests_stages;

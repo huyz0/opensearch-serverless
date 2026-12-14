@@ -106,7 +106,9 @@ src/lucene/analyzers.rs	new		which analyzer indexes a field: a pin, an index def
 src/lucene/custom/inline.rs	new		the analyzer an _analyze request describes inline (docs/specs/custom-analyzers)
 src/lucene/custom/mod.rs	new		the analyzers an index defines in index.analysis (docs/specs/custom-analyzers)
 src/lucene/custom/normalizer.rs	new		the normalizers an index defines in index.analysis (docs/specs/custom-analyzers)
+src/lucene/custom/stages.rs	new		the parts of one custom analyzer, built stage by stage for _analyze explain (docs/specs/custom-analyzers)
 src/lucene/custom/special.rs	new		list-valued and language-named components translated to the Lucene analysis factories
 src/lucene/custom/table.rs	new		OpenSearch component names and parameters translated to the Lucene analysis factories
 src/lucene/custom/tests_components.rs	new		tests of the word delimiter, stemmer, list and synonym filters
+src/lucene/custom/tests_stages.rs	new		tests of the stages of an analyzer
 src/lucene/custom/tests.rs	new		tests of the custom analyzer resolver

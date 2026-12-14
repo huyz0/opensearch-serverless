@@ -123,8 +123,7 @@ fn unknown_analyzers_and_unsupported_keys_are_refused() {
     );
     for body in [
         r#"{"analyzer":"whitespace","text":"a"}"#,
-        r#"{"attributes":["term"],"tokenizer":"standard","text":"a"}"#,
-        r#"{"explain":true,"text":"a"}"#,
+        r#"{"explain":true,"normalizer":"lowercase","text":"a"}"#,
     ] {
         let (status, answer) = analyze(&node, "/_analyze", body);
         assert_eq!(status, 400, "{body}: {answer}");
@@ -137,6 +136,44 @@ fn unknown_analyzers_and_unsupported_keys_are_refused() {
             "{body}: {answer}"
         );
     }
+}
+
+// AC-21
+#[test]
+fn explain_lists_the_tokens_of_a_built_in_analyzer_with_their_attributes() {
+    let node = start();
+    let (status, answer) = analyze(
+        &node,
+        "/_analyze",
+        r#"{"explain":true,"analyzer":"standard","text":"Quick Fox"}"#,
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert!(
+        answer.starts_with(
+            r#"{"detail":{"custom_analyzer":false,"analyzer":{"name":"standard","tokens":["#
+        ),
+        "{answer}"
+    );
+    assert!(
+        answer.contains(r#"{"token":"quick","start_offset":0,"end_offset":5,"type":"<ALPHANUM>","position":0,"bytes":"[71 75 69 63 6b]","positionLength":1,"termFrequency":1}"#),
+        "{answer}"
+    );
+    // Only the attributes asked for.
+    let (status, answer) = analyze(
+        &node,
+        "/_analyze",
+        r#"{"explain":true,"attributes":["BYTES"],"text":"a"}"#,
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains(r#""bytes":"[61]""#), "{answer}");
+    assert!(!answer.contains("termFrequency"), "{answer}");
+    // Attributes are an explain's.
+    let (status, answer) = analyze(&node, "/_analyze", r#"{"attributes":["bytes"],"text":"a"}"#);
+    assert_eq!(status, 400, "{answer}");
+    assert!(
+        answer.contains("action_request_validation_exception"),
+        "{answer}"
+    );
 }
 
 // AC-13
