@@ -37,7 +37,9 @@ mod socket;
 mod tap;
 
 pub use peer::{Call, PeerId};
-use socket::{classify, connect_error, dropped, io_error, remaining, route, send_and_wait};
+use socket::{
+    before_send, classify, connect_error, dropped, io_error, remaining, route, send_and_wait,
+};
 pub use tap::ExchangeTap;
 use tap::wire_bytes;
 
@@ -46,9 +48,13 @@ use tap::wire_bytes;
 pub enum CallError {
     /// The peer's host refused the connection: nothing listens on its port.
     Refused,
-    /// No answer before the deadline (connect, handshake or response), or
-    /// the host or network is unreachable.
+    /// No answer before the deadline after the request may have been sent:
+    /// the peer may have acted on it.
     Timeout,
+    /// The connect or its handshakes timed out, or the host or network is
+    /// unreachable, before any byte of the request was sent: the peer cannot
+    /// have acted on it, so the call is safe to retry elsewhere.
+    Unreached,
     /// The socket was reset or closed during the call, or its bytes were not
     /// the wire.
     Io(io::ErrorKind),
@@ -353,9 +359,12 @@ impl Client {
             self.sockets.fetch_sub(1, Ordering::AcqRel);
             return Ok(None);
         }
-        self.open(peer, deadline).map(Some).inspect_err(|_| {
-            self.sockets.fetch_sub(1, Ordering::AcqRel);
-        })
+        self.open(peer, deadline)
+            .map_err(before_send)
+            .map(Some)
+            .inspect_err(|_| {
+                self.sockets.fetch_sub(1, Ordering::AcqRel);
+            })
     }
 
     /// Opens a socket and makes both handshakes before its reader starts.

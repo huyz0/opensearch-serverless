@@ -119,6 +119,15 @@ pub(super) fn connect_error(e: io::Error) -> CallError {
     }
 }
 
+/// A failure while opening a socket, before any request byte: a timeout
+/// there cannot have reached the peer's handler.
+pub(super) fn before_send(error: CallError) -> CallError {
+    match error {
+        CallError::Timeout => CallError::Unreached,
+        other => other,
+    }
+}
+
 pub(super) fn io_error(e: io::Error) -> CallError {
     match e.kind() {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => CallError::Timeout,

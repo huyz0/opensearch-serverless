@@ -41,6 +41,8 @@ pub(super) fn result_of(outcome: &BulkOutcome, index: &IndexInfo, shard: u32) ->
             (409, "version_conflict_engine_exception")
         } else if outcome.retryable {
             (429, "es_rejected_execution_exception")
+        } else if reason.ends_with(super::UNAVAILABLE_MARK) {
+            (503, "unavailable_shards_exception")
         } else {
             (500, "forwarded_write_exception")
         };
