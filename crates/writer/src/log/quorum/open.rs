@@ -140,6 +140,9 @@ impl QuorumLog {
         super::forget::settle(live, opened);
         live.first_opened.get_or_insert(epoch);
         live.prepared = None;
+        // A return to three zones waits a full roll_after from each open,
+        // so a reopen still degraded is not asked to return every upkeep.
+        live.zones_back_since = None;
         self.workers.reset();
         live.epoch = Some(Epoch {
             epoch,
@@ -151,6 +154,11 @@ impl QuorumLog {
             behind: [None; workers::SLOTS],
         });
         bump(&self.counters.epochs_opened);
+        let degraded = self.same_zone_peers(&replicas_of(live));
+        if degraded {
+            bump(&self.counters.degraded_opens);
+        }
+        self.counters.degraded.store(degraded, Ordering::Relaxed);
         Ok(epoch)
     }
 
@@ -228,11 +236,79 @@ impl QuorumLog {
                 }
             }
         }
+        if filled == 1 && self.config().degraded_zones {
+            self.choose_same_zone(live, &candidates, &mut chosen, asks);
+        }
         chosen
+    }
+
+    /// With one other zone answering, a second peer in that zone, the
+    /// next by rank that answers (docs/specs/ebs-zone-loss-writes Z1): the
+    /// own copy is in every ack, so every acked entry is still in two
+    /// zones.
+    fn choose_same_zone(
+        &self,
+        live: &mut Live,
+        candidates: &[pick::Candidate],
+        chosen: &mut [Option<(String, [u8; 16])>; 2],
+        mut asks: usize,
+    ) {
+        let Some((first, _)) = chosen[0].clone() else {
+            return;
+        };
+        let Some(zone) = candidates
+            .iter()
+            .find(|c| c.node_id == first)
+            .map(|c| c.zone.clone())
+        else {
+            return;
+        };
+        let now = Instant::now();
+        let ranked = pick::rank(&self.node, "", candidates);
+        for candidate in ranked.iter().flatten() {
+            if candidate.zone != zone
+                || candidate.node_id == first
+                || live.refused.iter().any(|(n, _)| n == &candidate.node_id)
+            {
+                continue;
+            }
+            if asks >= MAX_ASKS {
+                return;
+            }
+            asks = asks.saturating_add(1);
+            match self.link.incarnation(&candidate.node_id) {
+                Ok(incarnation) => {
+                    chosen[1] = Some((candidate.node_id.clone(), incarnation));
+                    return;
+                }
+                Err(_) => live.refused.push((candidate.node_id.clone(), now)),
+            }
+        }
+    }
+
+    /// Whether `replicas`' two peers share a zone, by the live candidates.
+    pub(super) fn same_zone_peers(&self, replicas: &[(String, [u8; 16])]) -> bool {
+        let candidates = self.peers.candidates();
+        let zone = |i: usize| {
+            replicas
+                .get(i)
+                .and_then(|(n, _)| candidates.iter().find(|c| c.node_id == *n))
+                .map(|c| c.zone.clone())
+        };
+        matches!((zone(1), zone(2)), (Some(a), Some(b)) if a == b)
     }
 }
 
 const _: () = assert!(workers::SLOTS == 3);
+
+/// The replicas of the epoch being written, none without one.
+fn replicas_of(live: &Live) -> Vec<(String, [u8; 16])> {
+    // ALLOC: three node ids, once an open.
+    live.epoch
+        .as_ref()
+        .map(|e| e.replicas.to_vec())
+        .unwrap_or_default()
+}
 
 /// Keeps the nonces `read` still holds an epoch of: what deposing compares
 /// against is the register, so nothing else needs remembering.

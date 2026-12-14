@@ -163,7 +163,35 @@ impl NodeLogCommitter {
         };
         log.note_complete(&self.take_complete_quorum());
         self.span_upkeep();
+        self.degraded_upkeep(log);
         log.forget_due()
+    }
+
+    /// Moves a degraded epoch back to three zones once they are back
+    /// (docs/specs/ebs-zone-loss-writes Z4): ended now while no window is
+    /// queued or being written, with this lock held so none starts on it,
+    /// and closed once the lock is let go; else rolled after its next
+    /// landed append. Asked again each upkeep until it ends. Ending takes
+    /// the log's lock under this one, which an open or a forget may hold
+    /// across a register request: only on the upkeep a return is due.
+    fn degraded_upkeep(&self, log: &QuorumLog) {
+        let Some(epoch) = log.degraded_return_due() else {
+            return;
+        };
+        let mut inner = self.lock();
+        if !inner.flushing && inner.windows.is_empty() && inner.current == Some(epoch) {
+            if log.end_degraded(epoch) {
+                if let Some(state) = inner.epochs.get_mut(&epoch) {
+                    state.writing = false;
+                }
+                inner.current = None;
+                drop(inner);
+                log.close_ended();
+            }
+            return;
+        }
+        drop(inner);
+        log.request_return(epoch);
     }
 }
 

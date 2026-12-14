@@ -9,6 +9,7 @@ mod choice;
 mod close;
 mod close_jump;
 mod committer;
+mod degraded;
 mod faults;
 mod forget;
 mod held;
