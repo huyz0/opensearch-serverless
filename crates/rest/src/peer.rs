@@ -5,7 +5,8 @@
 //! The connection loop notes its stream for the thread while it serves
 //! requests; a handler asks [`current`] on its own thread, hands the
 //! [`Peer`] to the threads it fans out to, and calls [`Peer::gone`] between
-//! waits. A check is one non-blocking peek, no request.
+//! waits, and a sweep that cancels the search of a client that went. A check
+//! is one non-blocking peek, no request.
 
 use std::cell::RefCell;
 use std::net::TcpStream;
@@ -15,19 +16,21 @@ thread_local! {
     static CURRENT: RefCell<Option<Peer>> = const { RefCell::new(None) };
 }
 
-/// The connection the request being served came in on. A peek flips the
-/// shared socket to non-blocking and back, so [`Peer::gone`] is only to be
-/// called while the serving thread waits on the handler and neither reads
-/// nor writes the stream. A client that half-closes (sends, then shuts its
-/// writing end, still reading) counts as gone.
+/// The connection the request being served came in on. On Unix the peek is
+/// one `recv(MSG_PEEK | MSG_DONTWAIT)` that leaves the socket's blocking mode
+/// alone, so [`Peer::gone`] may run while the serving thread reads or writes
+/// the stream. Elsewhere it flips the shared socket to non-blocking and back
+/// and is only to be called while the serving thread waits on the handler. A
+/// client that half-closes (sends, then shuts its writing end, still reading)
+/// counts as gone.
 #[derive(Clone, Debug)]
 pub struct Peer(Arc<Held>);
 
 #[derive(Debug)]
 struct Held {
     stream: TcpStream,
-    /// A peek flips the socket to non-blocking and back; two at once would
-    /// leave it blocking under the other's peek.
+    /// Where a peek flips the socket to non-blocking and back, two at once
+    /// would leave it blocking under the other's peek.
     peeking: Mutex<()>,
 }
 
@@ -41,7 +44,7 @@ impl Peer {
             .peeking
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        crate::parked::peer_closed(&self.0.stream)
+        crate::parked::peer_gone(&self.0.stream)
     }
 }
 
@@ -103,6 +106,35 @@ mod tests {
         drop(client);
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(peer.gone());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_never_makes_a_concurrent_blocking_read_return_at_once() {
+        use std::io::Read;
+        let (server, _client) = pair();
+        let _scope = enter(&server);
+        let peer = current().expect("noted");
+        server
+            .set_read_timeout(Some(std::time::Duration::from_millis(5)))
+            .expect("timeout");
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    assert!(!peer.gone());
+                }
+            });
+            // Each read waits out its timeout: a socket flipped to
+            // non-blocking by a check would answer at once.
+            for _ in 0..200 {
+                let started = std::time::Instant::now();
+                let mut one = [0u8; 1];
+                let _ = (&server).read(&mut one).expect_err("nothing was sent");
+                assert!(started.elapsed() >= std::time::Duration::from_millis(3));
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
     }
 
     #[test]

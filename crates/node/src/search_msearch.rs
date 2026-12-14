@@ -416,6 +416,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
         template: bool,
     ) -> Result<(), RestError> {
         let started = Instant::now();
+        // The whole request is one task: cancelling it fails the items that
+        // have not run.
+        let control = super::stop::Control::new();
+        let _limits = super::stop::install(&control);
+        let _running = self.track(req, &control, true);
         let default = req.path_param("index").map(std::borrow::Cow::into_owned);
         let search_type = req.param("search_type");
         if let Some(text) = search_type.as_deref() {

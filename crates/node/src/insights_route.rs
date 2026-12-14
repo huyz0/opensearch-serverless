@@ -13,7 +13,7 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, w
 
 use super::SearchService;
 use super::insights::{self, Filter, Limits, Metric, Probe, Record};
-use super::insights_live::Start as LiveStart;
+use super::insights_live::{self, Start as LiveStart};
 use super::insights_merge::GroupBy;
 use super::insights_setting as set;
 use oss_transport::actions::insights::InsightsRequest;
@@ -43,12 +43,13 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let control = super::stop::Control::new();
         self.limit(req, &control);
         let _limits = super::stop::install(&control);
+        // Tracked whether or not insights are on: the table is also what lists
+        // and cancels a search as a task.
+        let _running = self.track(req, &control, false);
         let Some(limits) = self.insight_limits() else {
             return self.handle_pressured(req, resp);
         };
         let _note = insights::arm_body();
-        let max = usize::try_from(self.node_int(&set::LIVE_MAX_TRACKED)).unwrap_or(0);
-        let _running = self.live.begin(max, || self.live_start(req));
         let started = Instant::now();
         let result = self.handle_pressured(req, resp);
         let status = result
@@ -57,6 +58,30 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .map_or_else(|| resp.status(), RestError::status);
         self.note_insight(req, &limits, status, started);
         result
+    }
+
+    /// The node's running searches, as the task registry reads and cancels
+    /// them.
+    #[must_use]
+    pub fn live_tasks(&self) -> Arc<dyn crate::search_task::SearchTasks> {
+        Arc::clone(&self.live) as _
+    }
+
+    /// Puts the search `control` bounds in the live table, as a task, unless
+    /// the table is full or switched off; the guard takes it out.
+    pub(super) fn track(
+        &self,
+        req: &Request<'_>,
+        control: &Arc<super::stop::Control>,
+        msearch: bool,
+    ) -> insights_live::Running {
+        let max = usize::try_from(self.node_int(&set::LIVE_MAX_TRACKED)).unwrap_or(0);
+        self.live.begin(max, || {
+            let mut start = self.live_start(req);
+            start.msearch = msearch;
+            start.control = Some(Arc::clone(control));
+            start
+        })
     }
 
     /// Sets the time limits of the search `control` bounds: `cancel_after_time_interval`
@@ -181,6 +206,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
             opaque_id: cut(req.header("x-opaque-id").unwrap_or("")),
             trace_id: current_trace(),
             tally: cost::capture(),
+            msearch: false,
+            // ALLOC: one user name a tracked search.
+            owner: Some(req.principal().unwrap_or_default().to_owned()),
+            control: None,
+            peer: oss_rest::peer::current(),
         }
     }
 
@@ -353,6 +383,7 @@ pub(super) fn routes<S: BlobStore + 'static>(
     service: Arc<SearchService<S>>,
 ) -> Result<Router, RouteError> {
     let live = Arc::clone(&service);
+    insights_live::disconnect::start(&service);
     router
         .route(
             Method::Get,

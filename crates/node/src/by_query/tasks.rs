@@ -68,6 +68,8 @@ pub struct Tasks {
     budget: MemoryBudget,
     state: Mutex<State>,
     forward: OnceLock<Arc<dyn TaskSend>>,
+    /// The node's running searches, which are tasks too.
+    searches: OnceLock<Arc<dyn crate::search_task::SearchTasks>>,
     per_owner: limit::Cap,
 }
 
@@ -95,6 +97,7 @@ impl Tasks {
             budget: budget.clone(),
             state: Mutex::new(State::default()),
             forward: OnceLock::new(),
+            searches: OnceLock::new(),
             per_owner: limit::Cap::new(),
         }
     }
@@ -314,12 +317,17 @@ impl Tasks {
     ) -> Result<String, RestError> {
         let mut state = self.lock();
         Self::expire(&mut state, now);
-        let entry = state
+        let Some(entry) = state
             .running
             .iter()
             .chain(state.kept.iter())
             .find(|e| e.id == id && visible(e, viewer))
-            .ok_or_else(|| not_found(format!("task [{}:{id}] isn't found", self.node)))?;
+        else {
+            drop(state);
+            return self
+                .search_get(id, viewer)
+                .ok_or_else(|| not_found(format!("task [{}:{id}] isn't found", self.node)));
+        };
         let mut out = String::new();
         let _ = write!(
             out,
@@ -365,6 +373,7 @@ impl Tasks {
         viewer: Option<&str>,
         now: u64,
     ) -> String {
+        let searches = self.search_rows(actions, viewer);
         let mut state = self.lock();
         Self::expire(&mut state, now);
         let mut out = String::new();
@@ -390,6 +399,19 @@ impl Tasks {
                 self.task_json(entry, now, detailed)
             );
         }
+        for task in &searches {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            let _ = write!(
+                out,
+                r#""{}:{}":{}"#,
+                self.node,
+                task.number,
+                self.search_json(task)
+            );
+        }
         out.push_str("}}}}");
         out
     }
@@ -413,11 +435,14 @@ impl Tasks {
     ) -> Result<String, RestError> {
         let mut state = self.lock();
         Self::expire(&mut state, now);
-        let entry = state
+        let Some(entry) = state
             .running
             .iter_mut()
             .find(|e| e.id == id && visible(e, viewer))
-            .ok_or_else(|| not_found(format!("task [{}:{id}] isn't running", self.node)))?;
+        else {
+            drop(state);
+            return self.search_cancel_one(id, viewer, now);
+        };
         entry.cancelled_at.get_or_insert(now);
         entry.cancel.store(true, Ordering::Relaxed);
         let mut out = String::from(r#"{"nodes":{"#);
@@ -431,37 +456,6 @@ impl Tasks {
             self.task_json(entry, now, false)
         );
         Ok(out)
-    }
-
-    fn task_json(&self, entry: &Entry, now: u64, status: bool) -> String {
-        let end = if entry.outcome.is_some() {
-            entry.end
-        } else {
-            now
-        };
-        let nanos = end.saturating_sub(entry.start).saturating_mul(1_000_000);
-        let mut out = String::new();
-        out.push_str(r#"{"node":"#);
-        write_str(&mut out, &self.node);
-        let _ = write!(
-            out,
-            r#","id":{},"type":"transport","action":"{}","description":"#,
-            entry.id, entry.action
-        );
-        write_str(&mut out, &entry.description);
-        let _ = write!(
-            out,
-            r#","start_time_in_millis":{},"running_time_in_nanos":{nanos},"cancellable":true,"cancelled":{},"headers":{{}}}}"#,
-            entry.start,
-            entry.cancel.load(Ordering::Relaxed)
-        );
-        if let (true, Some(progress)) = (status, &entry.progress) {
-            out.pop();
-            out.push_str(r#","status":"#);
-            out.push_str(&progress.status_json(entry.cancel.load(Ordering::Relaxed)));
-            out.push('}');
-        }
-        out
     }
 
     /// The counts of running or kept task `id`, for its walk to write.
@@ -480,12 +474,15 @@ mod limit_tests;
 #[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
+mod searches_tests;
+#[cfg(test)]
 mod tests;
 
 mod answer;
 pub(super) mod bulk_cancel;
 mod limit;
 mod progress;
+mod searches;
 mod slot;
 mod text;
 

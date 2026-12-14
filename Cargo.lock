@@ -2335,6 +2335,7 @@ dependencies = [
  "oss-obs",
  "oss-testkit",
  "proptest",
+ "rustix",
  "serde_json",
 ]
 

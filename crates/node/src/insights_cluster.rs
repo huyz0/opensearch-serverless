@@ -53,16 +53,19 @@ impl<S: BlobStore + 'static> SearchService<S> {
         by: Option<GroupBy>,
     ) -> Result<Vec<u8>, RestError> {
         let mine = self.live_body(ask);
-        let untracked = serde_json::from_slice::<Value>(&mine)
-            .ok()
-            .and_then(|v| v.get("x_serverless_untracked").cloned())
-            .unwrap_or(Value::Null);
+        let own: Value = serde_json::from_slice(&mine).unwrap_or(Value::Null);
+        let count = |key: &str| own.get(key).cloned().unwrap_or(Value::Null);
+        let (untracked, disconnected) = (
+            count("x_serverless_untracked"),
+            count("x_serverless_disconnected"),
+        );
         let out = self.cluster_answer(ask, Rank::Running, (mine, "live_queries"), local, by)?;
         // Only this node's count: a peer's is in its own local answer.
         let mut whole: Value = serde_json::from_slice(&out)
             .map_err(|_| RestError::illegal_argument("the answer is unreadable"))?;
         if let Some(map) = whole.as_object_mut() {
             map.insert("x_serverless_untracked".to_owned(), untracked);
+            map.insert("x_serverless_disconnected".to_owned(), disconnected);
         }
         Ok(serde_json::to_vec(&whole).unwrap_or_default())
     }
