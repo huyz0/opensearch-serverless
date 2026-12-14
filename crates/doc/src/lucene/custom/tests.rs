@@ -100,9 +100,6 @@ fn what_the_node_cannot_build_is_refused_by_name() {
     assert!(e.contains("bogus"), "{e}");
     assert!(error(&[("index.analysis.analyzer.a.filter", &["lowercase"])]).contains("tokenizer"));
     assert!(error(&[("index.analysis.analyzer.a.type", &["standard"])]).contains("standard"));
-    assert!(
-        error(&[("index.analysis.normalizer.n.filter", &["lowercase"])]).contains("normalizer")
-    );
     assert!(error(&[("index.analysis.bogus", &["1"])]).contains("index.analysis.bogus"));
 }
 

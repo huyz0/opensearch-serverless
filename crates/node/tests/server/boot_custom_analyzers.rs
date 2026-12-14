@@ -358,3 +358,139 @@ fn a_synonym_analyzer_matches_through_its_rules() {
     assert_eq!(r.status, 400, "{}", r.text());
     assert!(r.text().contains("lenient"), "{}", r.text());
 }
+
+// AC-12
+#[test]
+fn a_keyword_normalizer_folds_values_and_term_queries() {
+    let dir = TempDir::new("boot-custom-normalizer");
+    let node = boot(dir.path());
+    let create = r#"{
+      "settings": {"analysis": {
+        "normalizer": {"fold": {"type": "custom", "filter": ["lowercase", "asciifolding"]}}
+      }},
+      "mappings": {"properties": {"k": {"type": "keyword", "normalizer": "fold"}}}
+    }"#;
+    let made = call(&node, "PUT", "/n", Some(create));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let r = call(
+        &node,
+        "PUT",
+        "/n/_doc/1?refresh=true",
+        Some(r#"{"k":"Café Bar"}"#),
+    );
+    assert!(r.status == 200 || r.status == 201, "{}", r.text());
+    let search = |q: &str| {
+        call(
+            &node,
+            "POST",
+            "/n/_search",
+            Some(&format!(r#"{{"query":{q}}}"#)),
+        )
+    };
+    let hits = |q: &str| {
+        let r = search(q);
+        assert_eq!(r.status, 200, "{q}: {}", r.text());
+        r.text().contains(r#""value":1"#)
+    };
+    assert!(hits(r#"{"term":{"k":"CAFE bar"}}"#));
+    assert!(hits(r#"{"term":{"k":"café bar"}}"#));
+    assert!(!hits(r#"{"term":{"k":"cafe"}}"#));
+    assert!(hits(r#"{"terms":{"k":["nope","CAFÉ BAR"]}}"#));
+    assert!(hits(r#"{"match":{"k":"Cafe Bar"}}"#));
+    // The source is the value as sent.
+    assert!(search(r#"{"match_all":{}}"#).text().contains("Café Bar"));
+    // What does not normalise its value is refused, not answered raw.
+    for q in [
+        r#"{"prefix":{"k":"caf"}}"#,
+        r#"{"wildcard":{"k":"caf*"}}"#,
+        r#"{"range":{"k":{"gte":"a"}}}"#,
+    ] {
+        assert_eq!(search(q).status, 400, "{q}");
+    }
+    // An undefined normalizer is refused at create.
+    let bad = r#"{"mappings":{"properties":{"k":{"type":"keyword","normalizer":"nope"}}}}"#;
+    let r = call(&node, "PUT", "/m", Some(bad));
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(r.text().contains("nope"), "{}", r.text());
+}
+
+// AC-12
+#[test]
+fn every_read_of_a_normalised_keyword_is_served_or_refused() {
+    let dir = TempDir::new("boot-custom-normalizer-reads");
+    let node = boot(dir.path());
+    let create = r#"{"settings":{"analysis":{"normalizer":{"fold":{"type":"custom","filter":["lowercase"]},
+        "none":{"type":"custom","char_filter":["wipe"]}},
+        "char_filter":{"wipe":{"type":"pattern_replace","pattern":".*","replacement":""}}}},
+      "mappings":{"properties":{
+        "k":{"type":"keyword","normalizer":"fold","ignore_above":8,"null_value":"NULLED"},
+        "w":{"type":"keyword","normalizer":"none"}}}}"#;
+    assert_eq!(call(&node, "PUT", "/p", Some(create)).status, 200);
+    let put = |id: &str, body: &str| {
+        let r = call(
+            &node,
+            "PUT",
+            &format!("/p/_doc/{id}?refresh=true"),
+            Some(body),
+        );
+        r.status
+    };
+    assert_eq!(put("1", r#"{"k":"Abc"}"#), 201);
+    assert_eq!(put("2", r#"{"k":null}"#), 201);
+    // Over ignore_above on the raw value: not indexed, not normalised.
+    assert_eq!(put("3", r#"{"k":"TOOLONGVALUE"}"#), 201);
+    let search = |body: &str| call(&node, "POST", "/p/_search", Some(body));
+    let total = |body: &str| {
+        let r = search(body);
+        assert_eq!(r.status, 200, "{body}: {}", r.text());
+        let t = r.text();
+        let at = t.find(r#""total":{"value":"#).expect("total") + 17;
+        t[at..]
+            .split(',')
+            .next()
+            .expect("count")
+            .parse::<u32>()
+            .expect("number")
+    };
+    assert_eq!(total(r#"{"query":{"term":{"k":"ABC"}}}"#), 1);
+    assert_eq!(total(r#"{"query":{"term":{"k":"nulled"}}}"#), 1);
+    assert_eq!(total(r#"{"query":{"term":{"k":"toolongvalue"}}}"#), 0);
+    for q in [
+        r#"{"multi_match":{"query":"ABC","fields":["k"]}}"#,
+        r#"{"query_string":{"query":"ABC","default_field":"k"}}"#,
+        r#"{"simple_query_string":{"query":"ABC","fields":["k"]}}"#,
+        r#"{"terms_set":{"k":{"terms":["ABC"],"minimum_should_match_script":{"source":"1"}}}}"#,
+    ] {
+        assert_eq!(total(&format!(r#"{{"query":{q}}}"#)), 1, "{q}");
+    }
+    for body in [
+        r#"{"query":{"exists":{"field":"k"}}}"#,
+        r#"{"query":{"match_all":{}},"sort":[{"k":"asc"}]}"#,
+        r#"{"query":{"match_all":{}},"aggs":{"a":{"terms":{"field":"k"}}}}"#,
+        r#"{"query":{"match_all":{}},"aggs":{"a":{"cardinality":{"field":"k"}}}}"#,
+        r#"{"query":{"match_all":{}},"docvalue_fields":["k"]}"#,
+        r#"{"query":{"match_all":{}},"fields":["k"]}"#,
+        r#"{"query":{"match_all":{}},"collapse":{"field":"k"}}"#,
+        r#"{"query":{"match_all":{}},"highlight":{"fields":{"k":{}}}}"#,
+        r#"{"query":{"match_phrase":{"k":"ABC"}}}"#,
+        r#"{"query":{"fuzzy":{"k":"abd"}}}"#,
+        r#"{"query":{"regexp":{"k":"ab."}}}"#,
+        r#"{"query":{"prefix":{"k":"ab"}}}"#,
+        r#"{"query":{"wildcard":{"k":"ab*"}}}"#,
+        r#"{"query":{"range":{"k":{"gte":"a"}}}}"#,
+    ] {
+        assert_eq!(search(body).status, 400, "{body}");
+    }
+    // A normalizer that empties a value still makes its one (empty) term, as
+    // in OpenSearch; a normalizer cannot be set on an existing field.
+    assert_eq!(put("9", r#"{"w":"x"}"#), 201);
+    let r = call(
+        &node,
+        "PUT",
+        "/p/_mapping",
+        Some(
+            r#"{"properties":{"k":{"type":"keyword","normalizer":"none","ignore_above":8,"null_value":"NULLED"}}}"#,
+        ),
+    );
+    assert_eq!(r.status, 400, "{}", r.text());
+}

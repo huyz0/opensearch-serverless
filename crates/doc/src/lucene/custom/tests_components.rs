@@ -428,3 +428,53 @@ fn a_synonym_after_a_parameterised_tokenizer_is_refused() {
     ]);
     assert!(e.contains("tokenizer without parameters"), "{e}");
 }
+
+// AC-12
+#[test]
+fn a_normalizer_makes_one_term_of_a_keyword_value() {
+    let r = Registry::from_settings(&settings(&[
+        ("index.analysis.normalizer.n.type", &["custom"]),
+        ("index.analysis.normalizer.n.char_filter", &["swap"]),
+        (
+            "index.analysis.normalizer.n.filter",
+            &["lowercase", "asciifolding", "trim"],
+        ),
+        ("index.analysis.char_filter.swap.type", &["mapping"]),
+        ("index.analysis.char_filter.swap.mappings", &["& => and"]),
+    ]))
+    .expect("built");
+    assert_eq!(r.normalizer_names().collect::<Vec<_>>(), ["n"]);
+    let n = r.normalizer("n").expect("defined");
+    assert_eq!(
+        normalize(n, "  Café & Bar ").expect("one term"),
+        "cafe and bar"
+    );
+    assert_eq!(normalize(n, "ABC").expect("one term"), "abc");
+    assert_eq!(normalize(n, "").expect("an empty term"), "");
+    assert!(r.get("n").is_none());
+}
+
+// AC-12
+#[test]
+fn a_normalizer_that_cannot_normalise_is_refused_by_name() {
+    let bad = |extra: &[(&str, &[&str])]| {
+        let mut pairs: Vec<(&str, &[&str])> =
+            vec![("index.analysis.normalizer.n.type", &["custom"])];
+        pairs.extend_from_slice(extra);
+        error(&pairs)
+    };
+    let e = bad(&[("index.analysis.normalizer.n.filter", &["stemmer"])]);
+    assert!(e.contains("cannot normalise"), "{e}");
+    let e = bad(&[("index.analysis.normalizer.n.tokenizer", &["standard"])]);
+    assert!(e.contains("tokenizer"), "{e}");
+    let e = bad(&[
+        ("index.analysis.normalizer.n.filter", &["a"]),
+        ("index.analysis.filter.a.type", &["asciifolding"]),
+        ("index.analysis.filter.a.preserve_original", &["true"]),
+    ]);
+    assert!(e.contains("cannot normalise"), "{e}");
+    let e = bad(&[("index.analysis.normalizer.n.char_filter", &["html_strip"])]);
+    assert!(e.contains("cannot normalise"), "{e}");
+    let e = error(&[("index.analysis.normalizer.lowercase.type", &["custom"])]);
+    assert!(e.contains("provides"), "{e}");
+}

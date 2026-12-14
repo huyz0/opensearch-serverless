@@ -388,15 +388,7 @@ impl Leaf {
                 "name cannot be empty string",
             ));
         }
-        for (i, def) in self.ty.defs().iter().enumerate() {
-            if def.only_default && self.configured(i) {
-                // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                return Err(MappingError::unsupported(&format!(
-                    "[{}] on field [{name}]",
-                    def.name
-                )));
-            }
-        }
+        self.check_only_default(name)?;
         if self.ty == FieldType::Number(NumType::ScaledFloat)
             && !matches!(self.get("scaling_factor"), Some(Value::Double(_)))
         {

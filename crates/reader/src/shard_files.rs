@@ -384,6 +384,14 @@ pub(crate) fn meta_of(descriptor: &IndexDescriptor<'_>) -> Result<IndexMeta, Rea
             .flat_map(|r| r.names())
             .map(str::to_owned),
     );
+    // Its normalizers, which a keyword field may name.
+    pins.extend(
+        analysis
+            .registry()
+            .into_iter()
+            .flat_map(|r| r.normalizer_names())
+            .map(|n| format!("{}{n}", oss_doc::mapping::analyzers::NORMALIZER_PREFIX)),
+    );
     let exact_knn = matches!(
         settings.get("index.knn"),
         Some(oss_format::Setting::Value(value)) if value.trim() == "false"

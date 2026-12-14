@@ -203,6 +203,14 @@ impl Mapping {
             Some("lowercase") if ty == "wildcard" => fetch.lowercase = true,
             Some(_) => options = Some("normalizer"),
         }
+        // A keyword's normalizer the index defines: the field stays
+        // unsupported for every query but the ones that normalise a value.
+        let normalizer_name = normalizer.filter(|n| {
+            ty == "keyword"
+                && pins.iter().any(|p| {
+                    p.strip_prefix(oss_doc::mapping::analyzers::NORMALIZER_PREFIX) == Some(*n)
+                })
+        });
         let is_knn = ty == "knn_vector";
         if ty == "join" {
             fetch.unserved = Some("join");
@@ -231,6 +239,8 @@ impl Mapping {
                 analyzer: pinned.map(str::to_owned),
                 search_analyzer,
                 quote_analyzer,
+                // ALLOC: one name a normalized field, at most MAX_FIELDS.
+                normalizer: normalizer_name.map(str::to_owned),
                 indexed,
                 doc_values: doc_values.unwrap_or(true),
                 rank_feature,

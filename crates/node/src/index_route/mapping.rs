@@ -208,7 +208,15 @@ impl IndexService {
             // A field names only an analyzer the index defines.
             let defined: Vec<String> = oss_doc::lucene::custom::from_descriptor(record.settings)
                 .map_err(|e| refuse(400, "illegal_argument_exception", e.message().to_owned()))?
-                .map(|r| r.names().map(str::to_owned).collect())
+                .map(|r| {
+                    r.names()
+                        .map(str::to_owned)
+                        .chain(r.normalizer_names().map(|n| {
+                            // ALLOC: one name a normalizer, at most MAX_ANALYZERS.
+                            format!("{}{n}", oss_doc::mapping::analyzers::NORMALIZER_PREFIX)
+                        }))
+                        .collect()
+                })
                 .unwrap_or_default();
             if let Some(name) = parsed
                 .custom_analyzer_names()
@@ -218,8 +226,7 @@ impl IndexService {
                 return Err(refuse(
                     400,
                     "mapper_parsing_exception",
-                    // ALLOC: error path; one message.
-                    format!("analyzer [{name}] has not been configured in mappings"),
+                    super::analysis::not_configured(&name),
                 ));
             }
             if parsed.context_aware_grouping().is_some()
@@ -352,8 +359,7 @@ impl IndexService {
             return Err(refuse(
                 400,
                 "mapper_parsing_exception",
-                // ALLOC: error path; one message.
-                format!("analyzer [{name}] has not been configured in mappings"),
+                super::analysis::not_configured(&name),
             ));
         }
         if parsed.context_aware_grouping().is_some() && !context_aware {

@@ -230,6 +230,9 @@ pub(crate) fn term(cx: &QueryContext<'_>, field: &str, value: &Value) -> Result<
             "Queries on [rank_feature] fields are not supported",
         ));
     }
+    if let Some(f) = cx.mapping.get(field).filter(|f| f.normalizer.is_some()) {
+        return crate::lucene_normalized::term(cx, field, f, value);
+    }
     let Some(ty) = field_type(cx, field)? else {
         return Ok(match_none());
     };
@@ -311,6 +314,14 @@ pub(crate) fn match_query(
     minimum_should_match: Option<&str>,
     zero_terms_all: bool,
 ) -> Result<Clause, Failure> {
+    // A keyword with a normalizer is searched as a term of the normalised value.
+    if cx
+        .mapping
+        .get(field)
+        .is_some_and(|f| f.normalizer.is_some())
+    {
+        return term(cx, field, value);
+    }
     let Some(ty) = field_type(cx, field)? else {
         return Ok(match_none());
     };

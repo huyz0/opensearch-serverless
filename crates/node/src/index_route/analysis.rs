@@ -22,6 +22,17 @@ pub(super) fn is_custom_analysis_key(key: &str) -> bool {
     ) && !is_pin_key(key)
 }
 
+/// What the 400 for an undefined name says: a keyword's normalizer is listed
+/// by [`oss_doc::mapping::analyzers::NORMALIZER_PREFIX`] and the name after it.
+pub(super) fn not_configured(name: &str) -> String {
+    match name.strip_prefix(oss_doc::mapping::analyzers::NORMALIZER_PREFIX) {
+        // ALLOC: error path; one message.
+        Some(n) => format!("normalizer [{n}] not found for field"),
+        // ALLOC: error path; one message.
+        None => format!("analyzer [{name}] has not been configured in mappings"),
+    }
+}
+
 /// The settings a create stores for its analyzers, and their names.
 pub(super) type Analysis = (Vec<(String, String)>, Vec<String>);
 
@@ -46,6 +57,13 @@ pub(super) fn custom_analysis(
         .filter(|(k, _)| is_custom_analysis_key(k))
         .filter_map(|(k, v)| v.clone().map(|v| (k.clone(), v)))
         .collect();
-    let names = registry.names().map(str::to_owned).collect();
+    let names = registry
+        .names()
+        .map(str::to_owned)
+        .chain(registry.normalizer_names().map(|n| {
+            // ALLOC: one name a normalizer, at most MAX_ANALYZERS.
+            format!("{}{n}", oss_doc::mapping::analyzers::NORMALIZER_PREFIX)
+        }))
+        .collect();
     Ok((members, names))
 }

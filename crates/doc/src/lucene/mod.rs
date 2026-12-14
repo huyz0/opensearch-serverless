@@ -401,12 +401,13 @@ impl Indexer {
                 .and_then(|a| self.modules.get(a))
                 .map(|m| Metered::new(m.as_ref(), &spent));
             let analyzer = self.analyzer_named(named)?;
+            let normalized = self.normalized(leaf, value)?;
             self.value(
                 out,
                 number,
                 name,
                 &spec,
-                value,
+                normalized.as_ref().unwrap_or(value),
                 (analyzer, module.as_ref().map(|m| m as _)),
             )?;
             if spec.field_names() {
