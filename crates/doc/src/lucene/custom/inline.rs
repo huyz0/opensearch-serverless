@@ -33,7 +33,7 @@ pub fn analyzer(
 ) -> Result<Analyzer, AnalysisError> {
     let tokenizer =
         tokenizer.ok_or_else(|| AnalysisError::new("an inline analysis needs a [tokenizer]"))?;
-    if char_filters.len().saturating_add(filters.len()) >= MAX_INLINE {
+    if char_filters.len().saturating_add(filters.len()) > MAX_INLINE {
         return Err(AnalysisError::new(format!(
             "at most {MAX_INLINE} inline char filters and filters"
         )));

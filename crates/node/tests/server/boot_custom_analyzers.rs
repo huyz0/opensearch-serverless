@@ -177,3 +177,68 @@ fn analyze_builds_an_inline_chain() {
         assert_eq!(r.status, 400, "{bad}: {}", r.text());
     }
 }
+
+// AC-8: the inline bounds hold exactly.
+#[test]
+fn analyze_inline_bounds_are_exact() {
+    let dir = TempDir::new("boot-custom-analyze-bounds");
+    let node = boot(dir.path());
+    let run = |body: String| call(&node, "POST", "/_analyze", Some(&body)).status;
+    let lower = |n: usize| vec![r#""lowercase""#; n].join(",");
+    assert_eq!(
+        run(format!(
+            r#"{{"tokenizer":"keyword","filter":[{}],"text":"X"}}"#,
+            lower(32)
+        )),
+        200
+    );
+    assert_eq!(
+        run(format!(
+            r#"{{"tokenizer":"keyword","filter":[{}],"text":"X"}}"#,
+            lower(33)
+        )),
+        400
+    );
+    let params = |n: usize| {
+        (0..n)
+            .map(|i| format!(r#""p{i}":1"#))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    // Over the parameter cap before the type is even read.
+    assert_eq!(
+        run(format!(
+            r#"{{"tokenizer":{{"type":"keyword",{}}},"text":"X"}}"#,
+            params(33)
+        )),
+        400
+    );
+    let words = |n: usize| vec![r#""a""#; n].join(",");
+    assert_eq!(
+        run(format!(
+            r#"{{"tokenizer":"keyword","filter":[{{"type":"stop","stopwords":[{}]}}],"text":"X"}}"#,
+            words(1_024)
+        )),
+        200
+    );
+    assert_eq!(
+        run(format!(
+            r#"{{"tokenizer":"keyword","filter":[{{"type":"stop","stopwords":[{}]}}],"text":"X"}}"#,
+            words(1_025)
+        )),
+        400
+    );
+    // A null or nested value is the wrong type; a named char filter works.
+    assert_eq!(
+        run(r#"{"tokenizer":{"type":"keyword","a":null},"text":"x"}"#.into()),
+        400
+    );
+    assert_eq!(
+        run(r#"{"tokenizer":{"type":"keyword","a":{}},"text":"x"}"#.into()),
+        400
+    );
+    assert_eq!(
+        run(r#"{"tokenizer":"keyword","char_filter":["html_strip"],"text":"<b>x</b>"}"#.into()),
+        200
+    );
+}

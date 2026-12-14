@@ -10,3 +10,4 @@
 - AC-6: `pins_are_left_to_the_extension_tier_and_limits_hold` in crates/doc/src/lucene/custom/tests.rs
 - AC-7: `analyze_runs_an_index_analyzer_by_name` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-8: `analyze_builds_an_inline_chain` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-8: `analyze_inline_bounds_are_exact` in crates/node/tests/server/boot_custom_analyzers.rs

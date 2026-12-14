@@ -97,6 +97,11 @@ fn definition(p: &mut oss_reader::dsl::tokens::Parser<'_>) -> Result<Component, 
     let wrong = || RestError::illegal_argument("an inline component has a value of the wrong type");
     let mut params: Vec<(String, Vec<String>)> = Vec::new();
     while p.next_token() == Some(Kind::FieldName) {
+        if params.len() >= MAX_INLINE_PARAMS {
+            return Err(RestError::illegal_argument(
+                "an inline component has too many parameters",
+            ));
+        }
         let key = p.text().to_owned();
         let values = match p.next_token() {
             Some(Kind::String | Kind::Number | Kind::Bool) => vec![p.text().to_owned()],
@@ -105,26 +110,21 @@ fn definition(p: &mut oss_reader::dsl::tokens::Parser<'_>) -> Result<Component, 
                 loop {
                     match p.next_token() {
                         Some(Kind::String | Kind::Number | Kind::Bool) => {
+                            if values.len() >= MAX_INLINE_VALUES {
+                                return Err(RestError::illegal_argument(
+                                    "an inline parameter lists too many values",
+                                ));
+                            }
                             values.push(p.text().to_owned());
                         }
                         Some(Kind::EndArray) => break,
                         _ => return Err(wrong()),
-                    }
-                    if values.len() > MAX_INLINE_VALUES {
-                        return Err(RestError::illegal_argument(
-                            "an inline parameter lists too many values",
-                        ));
                     }
                 }
                 values
             }
             _ => return Err(wrong()),
         };
-        if params.len() >= MAX_INLINE_PARAMS {
-            return Err(RestError::illegal_argument(
-                "an inline component has too many parameters",
-            ));
-        }
         params.push((key, values));
     }
     Ok(Component::Definition(params))
@@ -134,7 +134,11 @@ fn definition(p: &mut oss_reader::dsl::tokens::Parser<'_>) -> Result<Component, 
 fn components(p: &mut oss_reader::dsl::tokens::Parser<'_>) -> Result<Vec<Component>, RestError> {
     let mut out = Vec::new();
     loop {
-        match p.next_token() {
+        let next = p.next_token();
+        if next != Some(Kind::EndArray) && out.len() >= MAX_INLINE {
+            return Err(RestError::illegal_argument("too many inline components"));
+        }
+        match next {
             Some(Kind::String) => out.push(Component::Name(p.text().to_owned())),
             Some(Kind::StartObject) => out.push(definition(p)?),
             Some(Kind::EndArray) => return Ok(out),
@@ -143,9 +147,6 @@ fn components(p: &mut oss_reader::dsl::tokens::Parser<'_>) -> Result<Vec<Compone
                     "a filter must be a name or an object",
                 ));
             }
-        }
-        if out.len() > MAX_INLINE {
-            return Err(RestError::illegal_argument("too many inline components"));
         }
     }
 }
