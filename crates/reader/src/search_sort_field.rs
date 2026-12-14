@@ -147,6 +147,8 @@ pub(crate) fn field_sort_with<S: BlobStore + 'static>(
             unmapped = Field {
                 ty: unmapped_field(ty)?,
                 analyzer: None,
+                search_analyzer: None,
+                quote_analyzer: None,
                 indexed: true,
                 doc_values: true,
                 knn: None,

@@ -190,7 +190,7 @@ pub(crate) fn tokens<S: BlobStore + 'static>(
             // ALLOC: error path; one message.
             return Err(unsupported(&format!("a suggestion's analyzer [{other}]")));
         }
-        None if field.ty == FieldType::Text && field.analyzer.is_some() => {
+        None if field.ty == FieldType::Text && (field.analyzer.is_some() || field.diverges()) => {
             return Err(unsupported(
                 "a suggestion on a field analysed by an extension",
             ));

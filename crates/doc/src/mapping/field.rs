@@ -439,7 +439,7 @@ impl Leaf {
                         )));
                     }
                 }
-                self.check_builtin_analyzers(name)?;
+                self.check_pinned_analyzers(name)?;
             }
             FieldType::Alias => self.check_alias_path(name)?,
             FieldType::Date => {

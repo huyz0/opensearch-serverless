@@ -63,6 +63,8 @@ pub enum Unmapped {
 static AS_TEXT: Field = Field {
     ty: FieldType::Text,
     analyzer: None,
+    search_analyzer: None,
+    quote_analyzer: None,
     indexed: true,
     doc_values: false,
     knn: None,

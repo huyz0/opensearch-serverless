@@ -329,6 +329,8 @@ pub(crate) fn join_fields(
             let field = Field {
                 ty: FieldType::Keyword,
                 analyzer: None,
+                search_analyzer: None,
+                quote_analyzer: None,
                 indexed: true,
                 doc_values: true,
                 knn: None,

@@ -28,7 +28,21 @@ pub(crate) fn text_query(
         // ALLOC: error path; one message.
         Failure::plain("illegal_argument_exception", e.to_string())
     };
-    let pin = cx.mapping.get(field).and_then(|f| f.analyzer.as_deref());
+    let mapped = cx.mapping.get(field);
+    // A phrase is read by the field's quote analyzer when it has one; `standard`
+    // there is the query context's own analyzer.
+    let search = mapped
+        .and_then(|f| f.search_analyzer.as_deref())
+        .or_else(|| mapped.and_then(|f| f.analyzer.as_deref()));
+    let pin = match mapped
+        .and_then(|f| f.quote_analyzer.as_deref())
+        .filter(|_| quoted)
+    {
+        Some(name) => Some(name),
+        None => search,
+    };
+    // `standard` as a field's search analyzer is the query context's own.
+    let pin = pin.filter(|p| !matches!(*p, "standard" | "default"));
     // A built-in analyzer a mapping names is the one that indexed the field.
     let defined = pin.and_then(|p| cx.custom.and_then(|c| c.get(p)));
     let builtin = pin

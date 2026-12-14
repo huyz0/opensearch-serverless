@@ -151,13 +151,42 @@ impl Mapping {
         };
         // A pin the index holds, named by the analyzer and by no other
         // search analyzer, is how the field is searched.
-        let pinned = analyzer
-            .filter(|a| {
-                matches!(ty, "text" | "match_only_text")
-                    && (pins.iter().any(|p| p == a) || oss_doc::lucene::builtin::is_builtin(a))
-            })
-            .filter(|a| search.is_none_or(|s| s == *a) && quote.is_none_or(|q| q == *a));
-        if pinned.is_none() {
+        let text_ty = matches!(ty, "text" | "match_only_text");
+        let known =
+            |a: &str| pins.iter().any(|p| p == a) || oss_doc::lucene::builtin::is_builtin(a);
+        let standard = |a: &str| matches!(a, "standard" | "default");
+        let named = [analyzer, search, quote];
+        // Built-in and index-defined analyzers may differ between index and
+        // search time; a pin's module reads and searches a field alike.
+        let split = text_ty
+            && named.iter().flatten().any(|a| known(a))
+            && named
+                .iter()
+                .flatten()
+                .all(|a| (known(a) || standard(a)) && !a.starts_with(oss_ext::pin::NAME_PREFIX));
+        let mut quote_analyzer = None;
+        let mut search_analyzer = None;
+        fn norm(a: Option<&str>) -> Option<&str> {
+            a.filter(|a| !matches!(*a, "standard" | "default"))
+        }
+        let pinned = if split {
+            let search_eff = search.or(analyzer);
+            let quote_eff = quote.or(search).or(analyzer);
+            if norm(quote_eff) != norm(search_eff) {
+                // ALLOC: one name a field, at most MAX_FIELDS.
+                quote_analyzer = Some(quote_eff.unwrap_or("standard").to_owned());
+            }
+            if norm(search_eff) != norm(analyzer) || quote_analyzer.is_some() {
+                // ALLOC: one name a field, at most MAX_FIELDS.
+                search_analyzer = Some(search_eff.unwrap_or("standard").to_owned());
+            }
+            norm(analyzer)
+        } else {
+            analyzer
+                .filter(|a| text_ty && known(a))
+                .filter(|a| search.is_none_or(|s| s == *a) && quote.is_none_or(|q| q == *a))
+        };
+        if pinned.is_none() && !split {
             if analyzer.is_some_and(|a| a != "standard") {
                 options = options.or(Some("analyzer"));
             }
@@ -200,6 +229,8 @@ impl Mapping {
                 ty,
                 // ALLOC: one name a pinned field, at most MAX_FIELDS.
                 analyzer: pinned.map(str::to_owned),
+                search_analyzer,
+                quote_analyzer,
                 indexed,
                 doc_values: doc_values.unwrap_or(true),
                 rank_feature,

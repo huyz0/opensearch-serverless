@@ -31,6 +31,15 @@ pub struct Field {
     /// ([ADR 0053](../../../docs/adr/0053-the-analyzer-extension-point.md));
     /// none for the standard analyzer.
     pub analyzer: Option<String>,
+    /// The analyzer that reads an unquoted query when it is not
+    /// [`Self::analyzer`] (the one that indexed the field): the field's
+    /// `search_analyzer`, `standard` for the standard one. [`Self::analyzer`]
+    /// stays the index-time analyzer, so a path that needs it, such as
+    /// highlighting, still refuses a field that names one.
+    pub search_analyzer: Option<String>,
+    /// The analyzer of a quoted (phrase) text when it is not the unquoted
+    /// one: the field's `search_quote_analyzer`, `standard` for the standard one.
+    pub quote_analyzer: Option<String>,
     /// `index`, true by default.
     pub indexed: bool,
     /// `doc_values`, true by default.
@@ -43,6 +52,14 @@ pub struct Field {
     pub rank_feature: Option<bool>,
     /// What the `fields` API reads of the field.
     pub fetch: Fetch,
+}
+
+impl Field {
+    /// Whether a query is read by an analyzer other than the one that indexed
+    /// the field, which a path analysing with [`Self::analyzer`] does not do.
+    pub fn diverges(&self) -> bool {
+        self.search_analyzer.is_some() || self.quote_analyzer.is_some()
+    }
 }
 
 /// What the `fields` API needs of a field: where its values sit in `_source`

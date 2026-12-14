@@ -3,10 +3,10 @@
 use super::{ANALYZER_KEYS, Leaf, Mapping, MappingError, NAME_PREFIX, Value};
 
 impl Leaf {
-    /// A built-in analyzer reads and searches a field alike: a `search_analyzer`
-    /// or `search_quote_analyzer` that differs from it, in either direction, is
-    /// not served.
-    pub(super) fn check_builtin_analyzers(&self, name: &str) -> Result<(), MappingError> {
+    /// A pin's module reads and searches a field alike: a `search_analyzer`
+    /// or `search_quote_analyzer` that differs from a pin, in either direction,
+    /// is not served. Built-in and index-defined analyzers may differ.
+    pub(super) fn check_pinned_analyzers(&self, name: &str) -> Result<(), MappingError> {
         let text = |key: &str| self.get(key).and_then(Value::text);
         let index = text("analyzer").unwrap_or("default");
         for key in ["search_analyzer", "search_quote_analyzer"] {
@@ -14,13 +14,8 @@ impl Leaf {
             let same = search == index
                 || (matches!(search, "default" | "standard")
                     && matches!(index, "default" | "standard"));
-            // A built-in or an analyzer the index defines serves a field alike
-            // in both directions; a pin has its own check.
-            let served = |a: &str| {
-                !matches!(a, "default" | "standard") && !a.starts_with(oss_ext::pin::NAME_PREFIX)
-            };
-            let builtin = served(index) || served(search);
-            if builtin && !same {
+            let pinned = |a: &str| a.starts_with(oss_ext::pin::NAME_PREFIX);
+            if (pinned(index) || pinned(search)) && !same {
                 // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                 return Err(MappingError::unsupported(&format!(
                     "[{key}] [{search}] differing from the analyzer [{index}] on field [{name}]"

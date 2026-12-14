@@ -158,6 +158,12 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
 
 /// Refuses a term query on a pinned field: no query here expands its terms.
 pub(super) fn not_on_a_pin(cx: &QueryContext<'_>, kind: &str, field: &str) -> Result<(), Failure> {
+    if cx.mapping.get(field).is_some_and(|f| f.diverges()) {
+        // ALLOC: error path; one message.
+        return Err(unsupported(&format!(
+            "a [{kind}] query on field [{field}], which reads a query apart from its index analyzer"
+        )));
+    }
     match cx.mapping.get(field).and_then(|f| f.analyzer.as_deref()) {
         // ALLOC: error path; one message.
         Some(pin) => Err(unsupported(&format!(
