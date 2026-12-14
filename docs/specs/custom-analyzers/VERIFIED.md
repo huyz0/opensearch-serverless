@@ -23,3 +23,5 @@
 - AC-12: `every_read_of_a_normalised_keyword_is_served_or_refused` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-13: `analyze_reads_a_field_and_a_normalizer_of_the_index` in crates/node/tests/server/boot_custom_analyze.rs
 - AC-13: `a_field_needs_an_index` in crates/node/tests/it/analyze.rs
+- AC-14: `the_builtin_lowercase_normalizer_needs_no_definition` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-14: `analyze_reads_a_field_and_a_normalizer_of_the_index` in crates/node/tests/server/boot_custom_analyze.rs

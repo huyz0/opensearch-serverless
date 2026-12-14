@@ -22,6 +22,13 @@ pub(crate) fn terms_of<'v>(
             "searching the field [{field}], which is not indexed,"
         )));
     }
+    // The built-in `lowercase` normalizer needs no definition.
+    if f.normalizer.as_deref() == Some("lowercase") {
+        // ALLOC: one term a value, at most MAX_TERMS_COUNT.
+        return Ok(values
+            .map(|v| oss_doc::lowercase::simple(v.text()).into_bytes())
+            .collect());
+    }
     let normalizer = f
         .normalizer
         .as_deref()

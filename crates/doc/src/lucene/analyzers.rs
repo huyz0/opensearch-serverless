@@ -44,6 +44,10 @@ impl Indexer {
         ) else {
             return Ok(None);
         };
+        // The built-in `lowercase` normalizer needs no definition.
+        if name == "lowercase" {
+            return Ok(Some(FieldValue::Keyword(crate::lowercase::simple(text))));
+        }
         let normalizer = self
             .custom
             .as_deref()
