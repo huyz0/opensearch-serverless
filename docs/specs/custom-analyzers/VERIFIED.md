@@ -8,9 +8,9 @@
 - AC-4: `what_the_node_cannot_build_is_refused_by_name` in crates/doc/src/lucene/custom/tests.rs
 - AC-5: `analysis_settings_are_final_after_create` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-6: `pins_are_left_to_the_extension_tier_and_limits_hold` in crates/doc/src/lucene/custom/tests.rs
-- AC-7: `analyze_runs_an_index_analyzer_by_name` in crates/node/tests/server/boot_custom_analyzers.rs
-- AC-8: `analyze_builds_an_inline_chain` in crates/node/tests/server/boot_custom_analyzers.rs
-- AC-8: `analyze_inline_bounds_are_exact` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-7: `analyze_runs_an_index_analyzer_by_name` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-8: `analyze_builds_an_inline_chain` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-8: `analyze_inline_bounds_are_exact` in crates/node/tests/server/boot_custom_analyze.rs
 - AC-9: `a_search_analyzer_reads_a_query_apart_from_the_index_analyzer` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-9: `analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard` in crates/reader/src/mapping_tests.rs
 - AC-10: `word_delimiter_splits_and_protects`, `list_filters_read_their_inline_lists`, `stemmers_and_snowball_stem_by_language` in crates/doc/src/lucene/custom/tests_components.rs
@@ -21,3 +21,5 @@
 - AC-12: `a_normalizer_makes_one_term_of_a_keyword_value`, `a_normalizer_that_cannot_normalise_is_refused_by_name` in crates/doc/src/lucene/custom/tests_components.rs
 - AC-12: `a_keyword_normalizer_folds_values_and_term_queries` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-12: `every_read_of_a_normalised_keyword_is_served_or_refused` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-13: `analyze_reads_a_field_and_a_normalizer_of_the_index` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-13: `a_field_needs_an_index` in crates/node/tests/it/analyze.rs

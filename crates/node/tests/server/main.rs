@@ -55,6 +55,7 @@ mod boot_builtin_analyzers;
 mod boot_cat_templates;
 mod boot_composite_date;
 mod boot_constant_keyword;
+mod boot_custom_analyze;
 mod boot_custom_analyzers;
 mod boot_date_pattern_reader;
 mod boot_doc_alias;

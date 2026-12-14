@@ -8,7 +8,7 @@ use crate::support;
 use oss_node::boot::{Node, NodeConfig, start};
 use oss_testkit::TempDir;
 
-fn boot(root: &std::path::Path) -> Node {
+pub(crate) fn boot(root: &std::path::Path) -> Node {
     let root = root.display().to_string();
     let config = NodeConfig::from_lookup(|key| {
         Some(
@@ -27,11 +27,11 @@ fn boot(root: &std::path::Path) -> Node {
     start(&config).expect("starts")
 }
 
-fn call(node: &Node, method: &str, target: &str, body: Option<&str>) -> support::Reply {
+pub(crate) fn call(node: &Node, method: &str, target: &str, body: Option<&str>) -> support::Reply {
     support::request(node.addr(), method, target, body.map(str::as_bytes))
 }
 
-const CREATE: &str = r#"{
+pub(crate) const CREATE: &str = r#"{
   "settings": {"analysis": {
     "char_filter": {"amp": {"type": "mapping", "mappings": ["& => and"]}},
     "filter": {"no_the": {"type": "stop", "stopwords": ["the"]}},
@@ -113,134 +113,6 @@ fn analysis_settings_are_final_after_create() {
         Some(r#"{"index.analysis.analyzer.folding.tokenizer":"standard"}"#),
     );
     assert_eq!(r.status, 400, "{}", r.text());
-}
-
-// AC-7
-#[test]
-fn analyze_runs_an_index_analyzer_by_name() {
-    let dir = TempDir::new("boot-custom-analyze-name");
-    let node = boot(dir.path());
-    assert_eq!(call(&node, "PUT", "/a", Some(CREATE)).status, 200);
-    let r = call(
-        &node,
-        "POST",
-        "/a/_analyze",
-        Some(r#"{"analyzer":"folding","text":"The Café & Bar"}"#),
-    );
-    assert_eq!(r.status, 200, "{}", r.text());
-    let body = r.text();
-    for want in [r#""token":"cafe""#, r#""token":"and""#, r#""token":"bar""#] {
-        assert!(body.contains(want), "{want} in {body}");
-    }
-    assert!(!body.contains(r#""token":"the""#), "{body}");
-    let r = call(
-        &node,
-        "POST",
-        "/a/_analyze",
-        Some(r#"{"analyzer":"nope","text":"x"}"#),
-    );
-    assert_eq!(r.status, 400, "{}", r.text());
-}
-
-// AC-8
-#[test]
-fn analyze_builds_an_inline_chain() {
-    let dir = TempDir::new("boot-custom-analyze-inline");
-    let node = boot(dir.path());
-    let ok = |body: &str| {
-        let r = call(&node, "POST", "/_analyze", Some(body));
-        assert_eq!(r.status, 200, "{body}: {}", r.text());
-        r.text()
-    };
-    let t = ok(
-        r#"{"tokenizer":"whitespace","filter":["lowercase",{"type":"length","min":3}],"text":"Ab CDE Fghi"}"#,
-    );
-    assert!(
-        t.contains(r#""token":"cde""#) && t.contains(r#""token":"fghi""#),
-        "{t}"
-    );
-    assert!(!t.contains(r#""token":"ab""#), "{t}");
-    let t = ok(
-        r#"{"tokenizer":{"type":"pattern","pattern":"-"},"char_filter":[{"type":"mapping","mappings":["x => y"]}],"text":"ax-bx"}"#,
-    );
-    assert!(
-        t.contains(r#""token":"ay""#) && t.contains(r#""token":"by""#),
-        "{t}"
-    );
-    for bad in [
-        r#"{"tokenizer":"nope","text":"x"}"#,
-        r#"{"filter":["lowercase"],"text":"x"}"#,
-        r#"{"analyzer":"standard","tokenizer":"keyword","text":"x"}"#,
-        r#"{"tokenizer":{"type":"pattern","bogus":1},"text":"x"}"#,
-    ] {
-        let r = call(&node, "POST", "/_analyze", Some(bad));
-        assert_eq!(r.status, 400, "{bad}: {}", r.text());
-    }
-}
-
-// AC-8: the inline bounds hold exactly.
-#[test]
-fn analyze_inline_bounds_are_exact() {
-    let dir = TempDir::new("boot-custom-analyze-bounds");
-    let node = boot(dir.path());
-    let run = |body: String| call(&node, "POST", "/_analyze", Some(&body)).status;
-    let lower = |n: usize| vec![r#""lowercase""#; n].join(",");
-    assert_eq!(
-        run(format!(
-            r#"{{"tokenizer":"keyword","filter":[{}],"text":"X"}}"#,
-            lower(32)
-        )),
-        200
-    );
-    assert_eq!(
-        run(format!(
-            r#"{{"tokenizer":"keyword","filter":[{}],"text":"X"}}"#,
-            lower(33)
-        )),
-        400
-    );
-    let params = |n: usize| {
-        (0..n)
-            .map(|i| format!(r#""p{i}":1"#))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    // Over the parameter cap before the type is even read.
-    assert_eq!(
-        run(format!(
-            r#"{{"tokenizer":{{"type":"keyword",{}}},"text":"X"}}"#,
-            params(33)
-        )),
-        400
-    );
-    let words = |n: usize| vec![r#""a""#; n].join(",");
-    assert_eq!(
-        run(format!(
-            r#"{{"tokenizer":"keyword","filter":[{{"type":"stop","stopwords":[{}]}}],"text":"X"}}"#,
-            words(1_024)
-        )),
-        200
-    );
-    assert_eq!(
-        run(format!(
-            r#"{{"tokenizer":"keyword","filter":[{{"type":"stop","stopwords":[{}]}}],"text":"X"}}"#,
-            words(1_025)
-        )),
-        400
-    );
-    // A null or nested value is the wrong type; a named char filter works.
-    assert_eq!(
-        run(r#"{"tokenizer":{"type":"keyword","a":null},"text":"x"}"#.into()),
-        400
-    );
-    assert_eq!(
-        run(r#"{"tokenizer":{"type":"keyword","a":{}},"text":"x"}"#.into()),
-        400
-    );
-    assert_eq!(
-        run(r#"{"tokenizer":"keyword","char_filter":["html_strip"],"text":"<b>x</b>"}"#.into()),
-        200
-    );
 }
 
 // AC-9
