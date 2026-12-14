@@ -386,3 +386,26 @@ pub fn no_lone_change_hook() {
         (nobody, guard)
     });
 }
+/// The segment objects of index `index` in the store at `root`.
+pub fn segment_objects(root: &Path, index: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for shard in std::fs::read_dir(root.join("segments")).unwrap().flatten() {
+        if !shard
+            .file_name()
+            .to_string_lossy()
+            .starts_with(&format!("{index}#"))
+        {
+            continue;
+        }
+        for entry in std::fs::read_dir(shard.path()).unwrap().flatten() {
+            if entry.file_type().unwrap().is_dir()
+                && entry.file_name().to_string_lossy().starts_with("t=")
+            {
+                for blob in std::fs::read_dir(entry.path()).unwrap().flatten() {
+                    found.push(blob.path().display().to_string());
+                }
+            }
+        }
+    }
+    found
+}

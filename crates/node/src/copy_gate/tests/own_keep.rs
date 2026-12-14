@@ -351,10 +351,9 @@ fn a_round_that_does_not_find_its_commit_enough_names_no_earlier_rounds_holders(
     assert_eq!(publish(&r.gate, Some(&Directory)), GateVerdict::Enough);
     // The swap never ran (a pack deadline passed): the next commit over the
     // same generation is not asked of anyone.
-    let mut config = r.gates.config();
-    config.mode = Mode::Off;
-    r.gates.set_config(config);
-    assert_eq!(publish(&r.gate, Some(&Directory)), GateVerdict::Enough);
+    // A shard on node disks enforces in every mode, so the round is made
+    // short instead: with no source its own copy cannot be kept.
+    assert_eq!(publish(&r.gate, None), GateVerdict::Short);
     let entries = entries(&["_0.cfs", "_0.si"]);
     let commit = GateCommit {
         term: 3,

@@ -46,6 +46,12 @@ impl<'a> OwnFiles<'a> {
                         blob,
                         offset,
                         ..
+                    }
+                    | FileLocation::OnDisks {
+                        term_dir,
+                        blob,
+                        offset,
+                        ..
                     } => (term_dir, blob, offset),
                     FileLocation::NodePacked { .. } => return None,
                 };

@@ -227,6 +227,9 @@ struct State {
     asked: Option<(plan::Key, Vec<String>)>,
     /// The commit last found enough and the holders that confirmed it.
     confirmed: Option<(plan::Key, Vec<String>)>,
+    /// The commit whose round found enough: what lets a shard on node disks
+    /// release the nodes it stopped asking (release.rs).
+    enough_at: Option<plan::Key>,
     /// Spares with an ask still out, at most the spare count.
     spares: Vec<String>,
     /// What the writer's own copy last kept in full (self_keep.rs).

@@ -7,7 +7,12 @@
 //! - `t=<term>/<blob>#<offset>:<length>`: a range of a segment blob (or an
 //!   older multi-segment pack) in a term container;
 //! - `@<node>/e=<epoch>/<ordinal>#<offset>:<length>`: a range of a node pack,
-//!   outside the shard, with epoch and ordinal as 20 zero-padded digits.
+//!   outside the shard, with epoch and ordinal as 20 zero-padded digits;
+//! - `t=<term>/<blob>@<offset>:<length>`: a range of a segment blob that was
+//!   never uploaded, its bytes kept on node disks (an `ebs` index, ADR 0900).
+//!   It has no `#`, so the Java shell's and older Rust parsers refuse it
+//!   (docs/specs/ebs-accept, E2): a reader that does not know the form fails
+//!   closed instead of looking for the blob in the bucket.
 
 use crate::error::{FormatError, corrupt};
 
@@ -26,6 +31,18 @@ pub enum FileLocation<'a> {
     },
     /// A range of `blob` in term container `term_dir`.
     Packed {
+        /// The term container.
+        term_dir: &'a str,
+        /// The blob's name in it.
+        blob: &'a str,
+        /// Where the file starts in the blob.
+        offset: u64,
+        /// The file's length.
+        length: u64,
+    },
+    /// A range of `blob` in term container `term_dir` that is on node disks
+    /// only: the blob's key names the extent, and no object holds it.
+    OnDisks {
         /// The term container.
         term_dir: &'a str,
         /// The blob's name in it.
@@ -69,7 +86,7 @@ impl<'a> FileLocation<'a> {
         };
         // The Java finds the first '#' after the slash, then the first ':' after it.
         let Some((blob, numbers)) = range.split_once('#') else {
-            return Err(corrupt(WHAT, "a packed location has no '#'"));
+            return parse_on_disks(term_dir, range);
         };
         let Some((offset, length)) = numbers.split_once(':') else {
             return Err(corrupt(WHAT, "a packed location has no ':'"));
@@ -104,6 +121,15 @@ impl<'a> FileLocation<'a> {
                 // ALLOC: one location's text, a few dozen bytes, once a file a publish.
                 format!("{term_dir}/{blob}#{offset}:{length}")
             }
+            Self::OnDisks {
+                term_dir,
+                blob,
+                offset,
+                length,
+            } => {
+                // ALLOC: one location's text, a few dozen bytes, once a file a publish.
+                format!("{term_dir}/{blob}@{offset}:{length}")
+            }
             Self::NodePacked {
                 node,
                 epoch,
@@ -121,11 +147,38 @@ impl<'a> FileLocation<'a> {
     pub fn range(&self) -> Option<(u64, u64)> {
         match *self {
             Self::Whole { .. } => None,
-            Self::Packed { offset, length, .. } | Self::NodePacked { offset, length, .. } => {
-                Some((offset, length))
-            }
+            Self::Packed { offset, length, .. }
+            | Self::OnDisks { offset, length, .. }
+            | Self::NodePacked { offset, length, .. } => Some((offset, length)),
         }
     }
+}
+
+/// `<blob>@<offset>:<length>`, after the term container and its slash.
+fn parse_on_disks<'a>(term_dir: &'a str, range: &'a str) -> Result<FileLocation<'a>, FormatError> {
+    let Some((blob, numbers)) = range.rsplit_once('@') else {
+        return Err(corrupt(WHAT, "a packed location has no '#'"));
+    };
+    let Some((offset, length)) = numbers.split_once(':') else {
+        return Err(corrupt(WHAT, "an on-disks location has no ':'"));
+    };
+    if term_dir.is_empty() || blob.is_empty() {
+        return Err(corrupt(WHAT, "an on-disks location has an empty part"));
+    }
+    let (offset_value, length_value) = (java_long(offset)?, java_long(length)?);
+    // Re-encoding must give back the recorded text.
+    if !is_canonical(offset, offset_value) || !is_canonical(length, length_value) {
+        return Err(corrupt(
+            WHAT,
+            "an on-disks range is not written canonically",
+        ));
+    }
+    Ok(FileLocation::OnDisks {
+        term_dir,
+        blob,
+        offset: offset_value,
+        length: length_value,
+    })
 }
 
 /// `<node>/e=<epoch>/<ordinal>#<offset>:<length>`, after the `@`.

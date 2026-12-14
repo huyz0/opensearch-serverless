@@ -24,16 +24,29 @@ impl ShardPublisher {
         &self,
         term_dir: &str,
         name: &str,
+        on_disks: bool,
         uploaded: &mut BTreeMap<String, Known>,
         entries: &mut BTreeMap<String, Known>,
     ) -> Result<(), PublishError> {
-        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-        let key = format!("{}{term_dir}/{name}", self.base);
-        self.store
-            .put(&key, &mut oss_blob::SliceSource::new(&[]), &mut [0u8; 1])?;
-        let known = Known {
+        let location = if on_disks {
+            // Nothing to hold: the form only tells a reader there is no object.
+            FileLocation::OnDisks {
+                term_dir,
+                blob: name,
+                offset: 0,
+                length: 0,
+            }
+            .encode()
+        } else {
             // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-            location: term_dir.to_owned(),
+            let key = format!("{}{term_dir}/{name}", self.base);
+            self.store
+                .put(&key, &mut oss_blob::SliceSource::new(&[]), &mut [0u8; 1])?;
+            // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+            term_dir.to_owned()
+        };
+        let known = Known {
+            location,
             length: 0,
         };
         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
@@ -121,6 +134,55 @@ impl ShardPublisher {
 }
 
 impl ShardPublisher {
+    /// Records where a segment's files lie in a blob that is never uploaded:
+    /// the layout [`Self::put_segment`] writes (header, then the files in
+    /// blob order), under a name no earlier attempt can have used, since an
+    /// extent on a holder is keyed by it.
+    #[allow(clippy::too_many_arguments)]
+    fn place_segment(
+        &mut self,
+        dir: &dyn Directory,
+        term_dir: &str,
+        segment: &str,
+        group: &mut [(&str, u64)],
+        now_millis: u64,
+        uploaded: &mut BTreeMap<String, Known>,
+        entries: &mut BTreeMap<String, Known>,
+    ) -> Result<(), PublishError> {
+        segment_blob_order(group);
+        let header = encode_segment_header(group)?;
+        for (name, length) in group.iter() {
+            if dir.file_length(name).ok() != Some(*length) {
+                // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+                return Err(PublishError::Directory(format!(
+                    "{name} changed length while it was being published"
+                )));
+            }
+        }
+        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+        let blob = format!("{segment}-{}.seg", self.ids.next(now_millis));
+        let mut offset = u64::try_from(header.len()).unwrap_or(u64::MAX);
+        for (name, length) in group.iter() {
+            let location = FileLocation::OnDisks {
+                term_dir,
+                blob: &blob,
+                offset,
+                length: *length,
+            }
+            .encode();
+            offset = offset.saturating_add(*length);
+            let known = Known {
+                location,
+                length: *length,
+            };
+            // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+            uploaded.insert((*name).to_owned(), known.clone());
+            // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+            entries.insert((*name).to_owned(), known);
+        }
+        Ok(())
+    }
+
     /// Uploads what `known` does not hold, returning every file of the
     /// commit with its location.
     #[allow(clippy::too_many_arguments)]
@@ -137,6 +199,10 @@ impl ShardPublisher {
     ) -> Result<BTreeMap<String, Known>, PublishError> {
         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
         let term_dir = format!("t={term}");
+        // A shard whose gate keeps the node's own copy (an `ebs` index) makes
+        // no object-store request for segment bytes: the manifest records
+        // where they would lie, and the gate confirms holders have them.
+        let on_disks = self.gate_keeps_own();
         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
         let mut entries: BTreeMap<String, Known> = BTreeMap::new();
         // Fresh files by segment; the commit points ride in the last
@@ -155,7 +221,7 @@ impl ShardPublisher {
                 // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
                 .map_err(|e| PublishError::Directory(format!("{name}: {e}")))?;
             if length == 0 {
-                self.put_whole(&term_dir, name, uploaded, &mut entries)?;
+                self.put_whole(&term_dir, name, on_disks, uploaded, &mut entries)?;
                 continue;
             }
             if name.starts_with("segments") {
@@ -190,6 +256,18 @@ impl ShardPublisher {
             // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
             let plain = format!("{segment}.seg");
             let taken = published_segments.contains(segment);
+            if on_disks {
+                self.place_segment(
+                    dir,
+                    &term_dir,
+                    segment,
+                    &mut group,
+                    now_millis,
+                    uploaded,
+                    &mut entries,
+                )?;
+                continue;
+            }
             if let Some(found) =
                 self.pack_candidate(dir, segment, &plain, taken, &mut group, now_millis)?
             {

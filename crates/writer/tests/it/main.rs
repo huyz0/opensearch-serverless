@@ -66,6 +66,7 @@ mod publish_gate;
 mod publish_gate_holders;
 mod publish_gate_source;
 mod publish_member;
+mod publish_on_disks;
 mod publish_packs;
 mod publish_packs_merge;
 mod publish_staging;
