@@ -211,17 +211,17 @@ pub(super) fn wire(
             return Err(fail("the first range group", &e));
         }
     }
-    // A group whose driver fails on a disk error starts again from its disk.
-    if let Err(e) = starter.supervise(std::time::Duration::from_secs(1)) {
-        stop_all(slot, &service, &out, &starter);
-        return Err(fail("the state supervisor", &e));
-    }
     // Every boot group is up: children on disk are checked against the root.
     starter.reconcile(reopened);
     // Written last: a crash before it leaves a first boot to repeat.
     if let Err(e) = mark(state) {
         stop_all(slot, &service, &out, &starter);
         return Err(fail("the state marker", &e));
+    }
+    // A group whose driver fails on a disk error starts again from its disk, once the boot is marked complete.
+    if let Err(e) = starter.supervise(std::time::Duration::from_secs(1)) {
+        stop_all(slot, &service, &out, &starter);
+        return Err(fail("the state supervisor", &e));
     }
     // Leaders split a range that fills, when the setting says so.
     let splitter = if state.resolved.split.enabled {

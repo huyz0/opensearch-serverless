@@ -269,11 +269,11 @@ impl ChildStarter {
         if let Some(me) = self.me.upgrade() {
             out.set_splits(me);
         }
-        let service = Arc::new(Service::start(
-            host,
-            Arc::clone(&out) as _,
-            s.service.clone(),
-        )?);
+        let service = Arc::new(
+            Service::start(host, Arc::clone(&out) as _, s.service.clone()).inspect_err(|_| {
+                out.stop();
+            })?,
+        );
         slot.set(Arc::clone(&service));
         let members = Members {
             group: child,

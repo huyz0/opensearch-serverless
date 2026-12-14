@@ -246,7 +246,7 @@ fn a_group_whose_driver_failed_is_torn_down_and_opened_again_from_its_disk() {
 }
 
 #[test]
-fn a_group_that_cannot_be_opened_again_stays_down_and_is_tried_after_a_pause() {
+fn a_group_that_cannot_be_opened_again_stays_down_and_keeps_its_directory() {
     use super::split::{retry, started};
     let cluster = Cluster::new("restartfail", settings());
     cluster.wait("a leader", |c| c.leader().is_some());
@@ -269,4 +269,6 @@ fn a_group_that_cannot_be_opened_again_stays_down_and_is_tried_after_a_pause() {
     // The pause after a failed try has not passed.
     assert_eq!(starter.restart_failed(), 0);
     assert!(cluster.members[2].groups.get(1).is_none());
+    // A refused restart deletes nothing.
+    assert!(dir.exists() && super::super::marker_of(&dir).exists());
 }

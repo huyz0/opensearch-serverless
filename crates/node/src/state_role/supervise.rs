@@ -75,29 +75,47 @@ impl ChildStarter {
     /// down and due again from their directories. Returns how many were
     /// started.
     pub fn restart_failed(&self) -> usize {
-        let failed: Vec<_> = {
-            let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-            let mut gone = Vec::new();
-            let mut i = 0;
-            while i < running.len() {
-                if running.get(i).is_some_and(|r| r.service.failed()) {
-                    gone.push(running.remove(i));
-                } else {
-                    i = i.saturating_add(1);
-                }
-            }
-            gone
-        };
-        for r in failed {
-            // Out of the set first: calls to it are turned away, not parked.
-            self.groups.remove(r.group);
-            r.slot.clear();
-            r.service.stop();
-            r.out.stop();
-            self.down
+        let failed: Vec<u64> = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|r| r.service.failed())
+            .map(|r| r.group)
+            .collect();
+        for id in failed {
+            // The group is claimed while it is taken apart, so a drop of it
+            // waits instead of deleting a directory a driver still holds.
+            if !self
+                .starting
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .insert(r.group, (r.dir.clone(), Instant::now(), FIRST_PAUSE));
+                .insert(id)
+            {
+                continue;
+            }
+            let gone = {
+                let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+                running
+                    .iter()
+                    .position(|r| r.group == id && r.service.failed())
+                    .map(|i| running.remove(i))
+            };
+            if let Some(r) = gone {
+                // Out of the set first: calls to it are turned away.
+                self.groups.remove(r.group);
+                r.slot.clear();
+                r.service.stop();
+                r.out.stop();
+                self.down
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(r.group, (r.dir, Instant::now(), Duration::ZERO));
+            }
+            self.starting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
         }
         let now = Instant::now();
         let due: Vec<(u64, PathBuf, Duration)> = self
@@ -110,7 +128,12 @@ impl ChildStarter {
             .collect();
         let mut started = 0_usize;
         for (id, dir, pause) in due {
-            if self.stopped.load(Ordering::SeqCst) || self.is_dropped(id) {
+            // Started by someone else meanwhile (a join, a split): nothing
+            // is down.
+            if self.stopped.load(Ordering::SeqCst)
+                || self.is_dropped(id)
+                || self.groups.get(id).is_some()
+            {
                 self.down
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -126,7 +149,13 @@ impl ChildStarter {
             {
                 continue;
             }
-            let done = self.start_in(&dir, id, &[], None, false);
+            // Only a directory that holds a replica is opened: a restart
+            // never seeds, clears or joins.
+            let done = if dir.join("identity").exists() {
+                self.start_in(&dir, id, &[], None, false)
+            } else {
+                Err(std::io::Error::other("the replica's identity is gone"))
+            };
             self.starting
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -136,7 +165,7 @@ impl ChildStarter {
                 down.remove(&id);
                 started = started.saturating_add(1);
             } else {
-                let next = pause.saturating_mul(2).min(MAX_PAUSE);
+                let next = pause.saturating_mul(2).clamp(FIRST_PAUSE, MAX_PAUSE);
                 let at = Instant::now()
                     .checked_add(next)
                     .unwrap_or_else(Instant::now);
