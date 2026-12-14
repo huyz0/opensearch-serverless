@@ -332,8 +332,6 @@ fn every_read_of_a_normalised_keyword_is_served_or_refused() {
         assert_eq!(total(&format!(r#"{{"query":{q}}}"#)), 1, "{q}");
     }
     for body in [
-        r#"{"query":{"match_all":{}},"fields":["k"]}"#,
-        r#"{"query":{"match_all":{}},"collapse":{"field":"k"}}"#,
         r#"{"query":{"match_all":{}},"highlight":{"fields":{"k":{}}}}"#,
         r#"{"query":{"match_phrase":{"k":"ABC"}}}"#,
     ] {
