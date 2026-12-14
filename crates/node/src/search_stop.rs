@@ -112,6 +112,22 @@ impl Control {
     }
 }
 
+/// The `(cancel_after, timeout)` milliseconds a search runs under: the URL's
+/// `cancel_after_time_interval` when it is a limit, else the node's default;
+/// and the node's default `timeout`, which the body's or URL's replaces when
+/// it is a limit. 0 is none. A request's `-1` or `0` does not lift a default.
+#[must_use]
+pub fn limits_of(
+    url_cancel_after: Option<&str>,
+    default_cancel_after: u64,
+    default_timeout: u64,
+) -> (u64, u64) {
+    let cancel_after = url_cancel_after
+        .and_then(oss_reader::dsl::values::time_millis)
+        .unwrap_or(default_cancel_after);
+    (cancel_after, default_timeout)
+}
+
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Control>>> = const { RefCell::new(None) };
 }

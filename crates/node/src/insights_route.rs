@@ -63,14 +63,16 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// (the URL's, else the node setting) and the node's default `timeout`; the
     /// body's `timeout`, read later, replaces the default.
     fn limit(&self, req: &Request<'_>, control: &super::stop::Control) {
-        use super::stop::{CANCEL_AFTER_MILLIS, DEFAULT_TIMEOUT_MILLIS};
+        use super::stop::{CANCEL_AFTER_MILLIS, DEFAULT_TIMEOUT_MILLIS, limits_of};
         let node = |s| u64::try_from(self.node_int(s)).unwrap_or(0);
-        let cancel_after = req
-            .param("cancel_after_time_interval")
-            .and_then(|t| oss_reader::dsl::values::time_millis(&t))
-            .unwrap_or_else(|| node(&CANCEL_AFTER_MILLIS));
+        let url = req.param("cancel_after_time_interval");
+        let (cancel_after, timeout) = limits_of(
+            url.as_deref(),
+            node(&CANCEL_AFTER_MILLIS),
+            node(&DEFAULT_TIMEOUT_MILLIS),
+        );
         control.set_cancel_after(cancel_after);
-        control.set_timeout(node(&DEFAULT_TIMEOUT_MILLIS));
+        control.set_timeout(timeout);
     }
 
     /// The limits the settings give, none while insights are off.

@@ -1,7 +1,7 @@
 use std::thread::sleep;
 use std::time::Duration;
 
-use super::{Control, current, install};
+use super::{Control, current, install, limits_of};
 
 #[test]
 fn a_new_search_has_no_limit() {
@@ -21,13 +21,13 @@ fn cancel_sets_the_flag() {
 #[test]
 fn the_time_limits_are_read_from_the_start() {
     let c = Control::new();
-    c.set_timeout(5);
-    c.set_cancel_after(40);
+    c.set_timeout(30);
+    c.set_cancel_after(300);
     assert!(!c.is_timed_out());
-    sleep(Duration::from_millis(15));
+    sleep(Duration::from_millis(40));
     assert!(c.is_timed_out());
     assert!(!c.is_cancelled());
-    sleep(Duration::from_millis(45));
+    sleep(Duration::from_millis(300));
     assert!(c.is_cancelled());
 }
 
@@ -54,4 +54,15 @@ fn the_installed_control_is_this_threads_until_dropped() {
     assert!(std::sync::Arc::ptr_eq(&current().unwrap(), &outer));
     drop(a);
     assert!(current().is_none());
+}
+
+#[test]
+fn the_url_interval_replaces_the_default_and_a_request_cannot_lift_it() {
+    assert_eq!(limits_of(None, 0, 0), (0, 0));
+    assert_eq!(limits_of(None, 7_000, 9_000), (7_000, 9_000));
+    assert_eq!(limits_of(Some("2s"), 7_000, 0), (2_000, 0));
+    // `-1`, `0` and text that is no time value leave the default.
+    for none in ["-1", "0", "soon"] {
+        assert_eq!(limits_of(Some(none), 7_000, 0), (7_000, 0), "{none}");
+    }
 }

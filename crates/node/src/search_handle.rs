@@ -153,6 +153,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
         ) {
             return done;
         }
+        if super::stop::current().is_some_and(|c| c.is_cancelled()) {
+            return send(resp, &super::cancelled());
+        }
         #[cfg(feature = "coordinator")]
         let ahead = reads.ahead(&index, 0);
         #[cfg(not(feature = "coordinator"))]
