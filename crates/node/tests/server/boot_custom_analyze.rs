@@ -194,3 +194,59 @@ fn analyze_reads_a_field_and_a_normalizer_of_the_index() {
     );
     assert_eq!(r.status, 400, "{}", r.text());
 }
+
+// AC-17
+#[test]
+fn a_dynamic_template_names_an_analyzer_or_a_normalizer_the_index_defines() {
+    let dir = TempDir::new("boot-custom-dynamic-template");
+    let node = boot(dir.path());
+    let create = r#"{
+      "settings": {"analysis": {
+        "normalizer": {"fold": {"type": "custom", "filter": ["lowercase", "asciifolding"]}},
+        "char_filter": {"amp": {"type": "mapping", "mappings": ["& => and"]}},
+        "analyzer": {"folding": {"type": "custom", "tokenizer": "whitespace",
+            "char_filter": ["amp"], "filter": ["lowercase"]}}
+      }},
+      "mappings": {"dynamic_templates": [
+        {"texts": {"match": "t_*", "mapping": {"type": "text", "analyzer": "folding"}}},
+        {"keys": {"match": "k_*", "mapping": {"type": "keyword", "normalizer": "fold"}}}
+      ]}
+    }"#;
+    let made = call(&node, "PUT", "/d", Some(create));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let r = call(
+        &node,
+        "PUT",
+        "/d/_doc/1?refresh=true",
+        Some(r#"{"t_a":"Cafe & Bar","k_a":"Café Bar"}"#),
+    );
+    assert!(r.status == 200 || r.status == 201, "{}", r.text());
+    let hits = |q: &str| {
+        let r = call(
+            &node,
+            "POST",
+            "/d/_search",
+            Some(&format!(r#"{{"query":{q}}}"#)),
+        );
+        assert_eq!(r.status, 200, "{q}: {}", r.text());
+        r.text().contains(r#""value":1"#)
+    };
+    assert!(hits(r#"{"match":{"t_a":"AND"}}"#));
+    assert!(hits(r#"{"match_phrase":{"t_a":"cafe and bar"}}"#));
+    assert!(hits(r#"{"term":{"k_a":"CAFE BAR"}}"#));
+    assert!(!hits(r#"{"term":{"k_a":"other"}}"#));
+    // A template naming an analyzer the index does not define is refused at
+    // create, not at the first document.
+    let bad = r#"{"mappings": {"dynamic_templates": [
+        {"x": {"match": "t_*", "mapping": {"type": "text", "analyzer": "nope"}}}]}}"#;
+    assert_eq!(call(&node, "PUT", "/e", Some(bad)).status, 400);
+    let bad = r#"{"mappings": {"dynamic_templates": [
+        {"x": {"match": "k_*", "mapping": {"type": "keyword", "normalizer": "nope"}}}]}}"#;
+    assert_eq!(call(&node, "PUT", "/e", Some(bad)).status, 400);
+    // Built-ins and a placeholder need no definition.
+    let ok = r#"{"mappings": {"dynamic_templates": [
+        {"a": {"match": "t_*", "mapping": {"type": "text", "analyzer": "english"}}},
+        {"b": {"match": "k_*", "mapping": {"type": "keyword", "normalizer": "lowercase"}}},
+        {"c": {"match": "p_*", "mapping": {"type": "text", "analyzer": "{name}"}}}]}}"#;
+    assert_eq!(call(&node, "PUT", "/g", Some(ok)).status, 200);
+}

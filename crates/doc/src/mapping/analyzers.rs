@@ -114,6 +114,24 @@ impl Mapping {
                 }
             }
         }
+        // A dynamic template's analyzers and normalizers are checked at
+        // create, not at the first document that matches.
+        for template in &self.templates {
+            for (key, name) in template.named_analysis() {
+                if key == "normalizer" {
+                    if !matches!(name, "default" | "lowercase") {
+                        // ALLOC: as above.
+                        names.push(format!("{NORMALIZER_PREFIX}{name}"));
+                    }
+                } else if !matches!(name, "default" | "standard")
+                    && !name.starts_with(NAME_PREFIX)
+                    && !crate::lucene::builtin::is_builtin(name)
+                {
+                    // ALLOC: as above.
+                    names.push(name.to_owned());
+                }
+            }
+        }
         // A keyword's normalizer is listed as `normalizer/<name>`.
         for (_, leaf) in self.leaves() {
             if leaf.ty() == FieldType::Keyword
