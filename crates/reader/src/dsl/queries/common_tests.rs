@@ -211,6 +211,7 @@ fn built(body: &str) -> Result<Clause, Failure> {
         max_doc: 5,
         knn: None,
         pinned: Some(&Spaces),
+        custom: None,
         now_millis: None,
         shard: None,
         volatile: None,

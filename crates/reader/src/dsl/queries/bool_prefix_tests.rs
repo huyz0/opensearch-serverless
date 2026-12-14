@@ -24,6 +24,7 @@ fn built(body: &str) -> Result<BooleanQuery, Failure> {
         max_doc: 5,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: None,
         shard: None,
         volatile: None,

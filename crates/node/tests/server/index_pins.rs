@@ -180,18 +180,19 @@ fn a_client_cannot_set_the_limits_or_another_analysis_key() {
         let e = put(&r, "a", &body(extra, USES));
         assert_eq!(e.status, 400, "{extra}: {}", e.text());
     }
-    // Any other analysis key is refused by name, as every unread create setting is.
+    // An analysis setting of another shape is refused by name, as every unread create setting is.
+    let e = put(&r, "a", &body(r#","index.analysis.f":"x""#, USES));
+    assert_eq!(e.status, 501, "{}", e.text());
+    assert!(e.text().contains("index.analysis.f"), "{}", e.text());
+    // A filter definition is the index's own (docs/specs/custom-analyzers): a
+    // type this node does not have is refused by name.
     let e = put(
         &r,
         "a",
         &body(r#","index.analysis.filter.f.type":"x""#, USES),
     );
-    assert_eq!(e.status, 501, "{}", e.text());
-    assert!(
-        e.text().contains("index.analysis.filter.f.type"),
-        "{}",
-        e.text()
-    );
+    assert_eq!(e.status, 400, "{}", e.text());
+    assert!(e.text().contains("[x]"), "{}", e.text());
     assert_eq!((calls(&r), puts(&r)), (0, 0));
 }
 

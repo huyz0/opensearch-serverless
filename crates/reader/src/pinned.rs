@@ -142,6 +142,7 @@ mod tests {
             max_doc: 5,
             knn: None,
             pinned,
+            custom: None,
             now_millis: None,
             shard: None,
             volatile: None,

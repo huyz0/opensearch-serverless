@@ -55,6 +55,8 @@ pub(super) struct Opening<'a> {
     pub(super) mapping: Arc<Mapping>,
     /// The modules its index pins, when it does.
     pub(super) modules: Option<&'a dyn PinnedModules>,
+    /// The analyzers its index defines in `index.analysis`.
+    pub(super) analysis: Option<Arc<oss_doc::lucene::custom::Registry>>,
     /// Its `index.percolator.map_unmapped_fields_as_text`.
     pub(super) unmapped_as_text: bool,
     /// The stored-field and vector format for new segments.
@@ -107,6 +109,7 @@ impl WriterRole {
             Opening {
                 mapping: mapping.into(),
                 modules: None,
+                analysis: None,
                 unmapped_as_text: false,
                 format: Default::default(),
                 gc_deletes: Some(oss_writer::index::GC_DELETES_MILLIS),
@@ -166,7 +169,7 @@ impl WriterRole {
                 opening.gc_deletes,
                 opening.context_aware,
             ),
-            (opening.modules, models),
+            (opening.modules, models, opening.analysis),
             now_millis,
             self.merging_for_open(),
             fill,

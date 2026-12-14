@@ -25,6 +25,7 @@ fn built(query: &str) -> Result<String, Failure> {
         max_doc: 5,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: Some(1_600_000_000_000),
         shard: None,
         volatile: None,

@@ -229,6 +229,7 @@ impl PercolatorAnalyzer for QueryCheck {
             max_doc: 0,
             knn: None,
             pinned: Some(&NoTokens),
+            custom: None,
             now_millis: Some(super::now_millis().try_into().unwrap_or(i64::MAX)),
             shard: None,
             volatile: Some(&volatile),

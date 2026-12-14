@@ -21,6 +21,7 @@ fn built_at(body: &str, now_millis: Option<i64>) -> Result<BooleanQuery, Failure
         max_doc: 5,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis,
         shard: None,
         volatile: None,

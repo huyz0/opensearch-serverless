@@ -135,6 +135,7 @@ pub fn needs_index_effort(source: &crate::dsl::SearchSource, mapping: &Mapping) 
         max_doc: 0,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: None,
         shard: None,
         volatile: None,

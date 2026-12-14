@@ -23,6 +23,7 @@ const MODELS: ParseOptions = ParseOptions {
     geo: false,
     percolator: false,
     wildcard: false,
+    custom_analyzers: false,
 };
 
 fn model(id: &str, similarity: Similarity) -> Arc<SharedModel> {

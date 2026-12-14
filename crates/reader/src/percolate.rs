@@ -377,6 +377,7 @@ pub(crate) fn stored_context<'a, S: BlobStore + 'static>(
         max_doc: overlay.doc_count(),
         knn: None,
         pinned: cx.pinned,
+        custom: None,
         now_millis: cx.now_millis,
         shard: None,
         volatile: None,

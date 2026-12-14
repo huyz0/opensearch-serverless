@@ -90,14 +90,24 @@ pub fn parse(body: Option<&[u8]>, scope: &impl Scope) -> Result<Vec<Setting>, Re
     Ok(requested)
 }
 
-/// A pinned analyzer is set at create and never changed
+/// Analysis settings (a pinned analyzer, or the analyzers an index defines) are set at create and never changed
 /// ([ADR 0053](../../../../docs/adr/0053-the-analyzer-extension-point.md)),
 /// as stock OpenSearch's `index.analysis.*` is final on an open index.
 fn analysis_is_final(requested: &[Setting]) -> Result<(), Refusal> {
-    match requested
+    match requested.iter().find(|(key, _)| {
+        [
+            "analyzer.",
+            "tokenizer.",
+            "filter.",
+            "char_filter.",
+            "normalizer.",
+        ]
         .iter()
-        .find(|(key, _)| key.starts_with("index.analysis.analyzer.ext_"))
-    {
+        .any(|kind| {
+            key.strip_prefix("index.analysis.")
+                .is_some_and(|rest| rest.starts_with(kind))
+        })
+    }) {
         None => Ok(()),
         Some((key, _)) => Err(bad_request(
             "illegal_argument_exception",

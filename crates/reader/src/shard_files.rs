@@ -65,6 +65,8 @@ pub struct IndexMeta {
     /// The index's settings, flat by dotted key; empty when the descriptor
     /// holds none.
     pub settings: oss_format::ClusterSettings,
+    /// The analyzers the index defines in `index.analysis`.
+    pub analysis: crate::custom_analysis::Defined,
 }
 
 /// Every file of one shard's latest published commit, by Lucene file name.
@@ -368,10 +370,20 @@ pub(crate) fn meta_of(descriptor: &IndexDescriptor<'_>) -> Result<IndexMeta, Rea
         return Err(ReaderError::ReadBlocked(descriptor.name.to_string()));
     }
     // An index that pins an analyzer reads its mapping with the pins it holds.
-    let pins: Vec<String> = crate::pin_settings::pins_of(&settings)?
+    let analysis = crate::custom_analysis::Defined::of(descriptor.settings)?;
+    let mut pins: Vec<String> = crate::pin_settings::pins_of(&settings)?
         .into_iter()
         .map(|(pin, _)| pin.name)
         .collect();
+    // The analyzers the index defines are read as its pins are: a field that
+    // names one is searched with it.
+    pins.extend(
+        analysis
+            .registry()
+            .into_iter()
+            .flat_map(|r| r.names())
+            .map(str::to_owned),
+    );
     let exact_knn = matches!(
         settings.get("index.knn"),
         Some(oss_format::Setting::Value(value)) if value.trim() == "false"
@@ -391,6 +403,7 @@ pub(crate) fn meta_of(descriptor: &IndexDescriptor<'_>) -> Result<IndexMeta, Rea
             .transpose()?,
         mapping,
         settings,
+        analysis,
     })
 }
 

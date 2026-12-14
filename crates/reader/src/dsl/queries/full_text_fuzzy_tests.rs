@@ -29,6 +29,7 @@ fn tried_in(json: &str, body: &str) -> Result<Clause, crate::failure::Failure> {
         max_doc: 5,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: None,
         shard: None,
         volatile: None,

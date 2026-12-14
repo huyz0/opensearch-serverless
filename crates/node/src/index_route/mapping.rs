@@ -160,6 +160,7 @@ impl IndexService {
                 geo: self.geo,
                 wildcard: self.wildcard_on(),
                 percolator: cfg!(feature = "reader"),
+                custom_analyzers: true,
                 ..ParseOptions::default()
             };
             let mut comparison = None;
@@ -204,6 +205,23 @@ impl IndexService {
             // descriptor that names them is written, as a create does.
             let parsed = Mapping::from_descriptor(Some(&merged))
                 .map_err(|e| RestError::exception(400, mapping_failure(&e)))?;
+            // A field names only an analyzer the index defines.
+            let defined: Vec<String> = oss_doc::lucene::custom::from_descriptor(record.settings)
+                .map_err(|e| refuse(400, "illegal_argument_exception", e.message().to_owned()))?
+                .map(|r| r.names().map(str::to_owned).collect())
+                .unwrap_or_default();
+            if let Some(name) = parsed
+                .custom_analyzer_names()
+                .into_iter()
+                .find(|n| !defined.contains(n))
+            {
+                return Err(refuse(
+                    400,
+                    "mapper_parsing_exception",
+                    // ALLOC: error path; one message.
+                    format!("analyzer [{name}] has not been configured in mappings"),
+                ));
+            }
             if parsed.context_aware_grouping().is_some()
                 && !crate::writer::opener::context_aware_enabled(record.settings)
             {
@@ -289,6 +307,7 @@ impl IndexService {
         pins: &[(Pin, ResolvedLimits)],
         index_knn: Option<bool>,
         read: &[(String, String)],
+        defined: &[String],
     ) -> Result<(String, Vec<String>), RestError> {
         let limits = crate::create_settings::limits_of(read);
         let context_aware = crate::create_settings::context_aware_of(read);
@@ -303,6 +322,7 @@ impl IndexService {
             geo: self.geo,
             percolator: cfg!(feature = "reader"),
             wildcard: self.wildcard_on(),
+            custom_analyzers: true,
         };
         let parsed = Mapping::parse_limited(text.as_bytes(), options, !pins.is_empty(), limits)
             .map_err(|e| {
@@ -316,6 +336,18 @@ impl IndexService {
             .ext_analyzer_names()
             .into_iter()
             .find(|n| !pins.iter().any(|(p, _)| &p.name == n))
+        {
+            return Err(refuse(
+                400,
+                "mapper_parsing_exception",
+                // ALLOC: error path; one message.
+                format!("analyzer [{name}] has not been configured in mappings"),
+            ));
+        }
+        if let Some(name) = parsed
+            .custom_analyzer_names()
+            .into_iter()
+            .find(|n| !defined.contains(n))
         {
             return Err(refuse(
                 400,

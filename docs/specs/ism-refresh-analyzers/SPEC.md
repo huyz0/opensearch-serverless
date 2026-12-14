@@ -4,7 +4,7 @@ Compat gap ISM-16: `POST /_plugins/_refresh_search_analyzers/{index}` was 404. B
 
 ## Decision
 
-The route reloads an index's updateable search analyzers (synonym filters read from files). This node builds no analyzer from a file or an updateable filter, so there is nothing to reload; the route answers for each index named, with `refreshed_analyzers` empty, which is the plugin's own answer for an index with no updateable analyzer. This rests on `index.analysis.*` other than the pinned `ext_` modules being refused at create and the pins being final: a later change that adds updateable or file-backed analyzers must change this route in the same change. It never reports an analyzer as refreshed that it did not reload. Cost: one descriptor read for each name (plus the alias register for a name with no index record), no write.
+The route reloads an index's updateable search analyzers (synonym filters read from files). This node builds no analyzer from a file or an updateable filter, so there is nothing to reload; the route answers for each index named, with `refreshed_analyzers` empty, which is the plugin's own answer for an index with no updateable analyzer. This rests on no analyzer this node builds reading a file or being updateable (custom analyzers take inline lists only, [custom-analyzers](../custom-analyzers/SPEC.md)) and on `index.analysis.*` being final: a later change that adds updateable or file-backed analyzers must change this route in the same change. It never reports an analyzer as refreshed that it did not reload. Cost: one descriptor read for each name (plus the alias register for a name with no index record), no write.
 
 ## Acceptance criteria
 

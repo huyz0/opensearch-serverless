@@ -30,9 +30,12 @@ pub(crate) fn text_query(
     };
     let pin = cx.mapping.get(field).and_then(|f| f.analyzer.as_deref());
     // A built-in analyzer a mapping names is the one that indexed the field.
-    let builtin = pin.and_then(oss_doc::lucene::builtin::analyzer);
-    let builder = QueryBuilder::new(builtin.as_ref().unwrap_or(cx.analyzer));
-    let Some(pin) = pin.filter(|_| builtin.is_none()) else {
+    let defined = pin.and_then(|p| cx.custom.and_then(|c| c.get(p)));
+    let builtin = pin
+        .filter(|_| defined.is_none())
+        .and_then(oss_doc::lucene::builtin::analyzer);
+    let builder = QueryBuilder::new(defined.or(builtin.as_ref()).unwrap_or(cx.analyzer));
+    let Some(pin) = pin.filter(|_| builtin.is_none() && defined.is_none()) else {
         return builder
             .create_field_query_from_text(occur, field, text, quoted, slop)
             .map_err(illegal);

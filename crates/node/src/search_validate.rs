@@ -111,6 +111,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         max_doc: shard.reader.max_doc(),
                         knn: None,
                         pinned: held.pinned.as_deref(),
+                        custom: None,
                         now_millis: None,
                         shard: None,
                         volatile: None,

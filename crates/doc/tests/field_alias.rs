@@ -11,6 +11,7 @@ const NESTED: ParseOptions = ParseOptions {
     geo: false,
     percolator: false,
     wildcard: false,
+    custom_analyzers: false,
 };
 
 fn parse(json: &str) -> Result<Mapping, String> {

@@ -31,6 +31,7 @@ fn context<'a>(mapping: &'a Mapping, analyzer: &'a Analyzer) -> QueryContext<'a>
         max_doc: 5,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: None,
         shard: None,
         volatile: None,

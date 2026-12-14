@@ -216,6 +216,7 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         max_doc: shard.reader.max_doc(),
         knn: None,
         pinned,
+        custom: meta.analysis.registry(),
         now_millis: source.now_millis,
         shard: Some(shard_reference),
         volatile: None,

@@ -37,6 +37,7 @@ fn built(mapping: &str, body: &str) -> Result<Clause, Failure> {
         max_doc: 5,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: None,
         shard: Some(ShardRef {
             index: "qa",

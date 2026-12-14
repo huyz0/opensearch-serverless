@@ -49,7 +49,12 @@ pub fn with_members(settings: &[u8], extra: &[(String, String)]) -> Vec<u8> {
         first = false;
         let _ = oss_rest::write_json_str(&mut out, key);
         out.push(b':');
-        let _ = oss_rest::write_json_str(&mut out, value);
+        // An analysis array was checked as JSON when the create read it.
+        if key.starts_with("index.analysis.") && value.starts_with('[') && value.ends_with(']') {
+            out.extend_from_slice(value.as_bytes());
+        } else {
+            let _ = oss_rest::write_json_str(&mut out, value);
+        }
     }
     out.push(b'}');
     out

@@ -12,6 +12,7 @@ const ON: ParseOptions = ParseOptions {
     geo: false,
     percolator: false,
     wildcard: false,
+    custom_analyzers: false,
 };
 
 fn field(extra: &str) -> String {

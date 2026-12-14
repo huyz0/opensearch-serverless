@@ -427,9 +427,11 @@ impl Leaf {
                         .unwrap_or("default");
                     // A pin's name is admitted here by its form; `Mapping::parse_with`
                     // refuses it to a caller whose index does not pin analyzers.
-                    if !matches!(a, "default" | "standard")
-                        && !oss_ext::pin::is_pin_name(a)
-                        && !crate::lucene::builtin::is_builtin(a)
+                    // A name that is neither is an analyzer the index defines
+                    // in `index.analysis`; the caller checks it against them.
+                    if a.is_empty()
+                        || (a.starts_with(oss_ext::pin::NAME_PREFIX)
+                            && !oss_ext::pin::is_pin_name(a))
                     {
                         // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                         return Err(MappingError::unsupported(&format!(

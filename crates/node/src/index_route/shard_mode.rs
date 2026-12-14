@@ -6,7 +6,9 @@ use oss_rest::RestError;
 /// Whether `key` is a setting a create takes beside the ones it stores: a
 /// bucket or cost setting, or the shard mode.
 pub(super) fn is_create_key(key: &str) -> bool {
-    super::is_bucket_key(key) || key == oss_format::ShardMode::SETTING
+    super::is_bucket_key(key)
+        || key == oss_format::ShardMode::SETTING
+        || super::analysis::is_custom_analysis_key(key)
 }
 
 /// The shard mode a create asks for, taken out of `settings` (the

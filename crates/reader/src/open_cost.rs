@@ -196,6 +196,7 @@ mod tests {
             mapping: crate::shared_mapping::shared_of(Some(mapping.as_bytes()), false)
                 .expect("mapping"),
             settings: oss_format::ClusterSettings::default(),
+            analysis: crate::custom_analysis::Defined::default(),
         }
     }
 

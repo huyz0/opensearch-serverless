@@ -23,6 +23,14 @@ impl Shard<'_> {
         self
     }
 
+    /// Indexes the fields whose mapping names an analyzer the index defines
+    /// in `index.analysis` with it.
+    #[must_use]
+    pub fn with_analysis(mut self, registry: Arc<oss_doc::lucene::custom::Registry>) -> Self {
+        self.indexer = std::mem::take(&mut self.indexer).with_analysis(registry);
+        self
+    }
+
     /// Indexes the fields whose mapping names `name` as their analyzer with
     /// `module`, the module a pin loaded, never with the built-in analyzer.
     #[must_use]

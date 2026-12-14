@@ -1,0 +1,10 @@
+# Verified: custom analyzers from `index.analysis`
+
+- AC-1: `a_defined_analyzer_indexes_and_matches_with_the_same_terms` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-1: `a_custom_chain_of_filters_runs_in_order` in crates/doc/src/lucene/custom/tests.rs
+- AC-2: `a_defined_analyzer_indexes_and_matches_with_the_same_terms` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-3: `a_descriptor_and_a_create_read_alike` in crates/doc/src/lucene/custom/tests.rs
+- AC-4: `what_an_index_cannot_build_is_refused_at_create` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-4: `what_the_node_cannot_build_is_refused_by_name` in crates/doc/src/lucene/custom/tests.rs
+- AC-5: `analysis_settings_are_final_after_create` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-6: `pins_are_left_to_the_extension_tier_and_limits_hold` in crates/doc/src/lucene/custom/tests.rs

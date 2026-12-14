@@ -108,6 +108,12 @@ struct Partial {
     version: Option<String>,
 }
 
+/// Whether `key` is a setting of a pin: of an analyzer named `ext_...`.
+fn is_pin_key(key: &str) -> bool {
+    key.strip_prefix(ANALYZER)
+        .is_some_and(|rest| rest.starts_with(NAME_PREFIX))
+}
+
 /// The pins in a create's flattened settings. Any `index.analysis.*` key
 /// that is not a pin's `type`, `module` or `version` is refused, including
 /// `limits.*`, which only the coordinator writes.
@@ -248,7 +254,8 @@ pub fn read_pins(
     // ALLOC: the pin keys of one descriptor, at most MAX_PINS pins of six.
     let own: Vec<(String, Option<String>)> = settings
         .iter()
-        .filter(|(k, _)| k.starts_with(ANALYZER) && !k.contains(".limits."))
+        // The analyzers an index defines itself are not pins.
+        .filter(|(k, _)| is_pin_key(k) && !k.contains(".limits."))
         .cloned()
         .collect();
     let mut out = Vec::new();

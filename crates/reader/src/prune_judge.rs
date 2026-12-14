@@ -45,6 +45,7 @@ pub fn excludes(
         max_doc: i32::MAX,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis,
         shard: None,
         volatile: None,

@@ -46,6 +46,14 @@ pub(super) struct ShardSlot {
     unacked: VecDeque<i64>,
 }
 
+/// The analyzers a shard is opened with: its pins' modules, the models its
+/// mapping names and the analyzers its index defines.
+pub(super) type Analyzers<'a> = (
+    Option<&'a dyn super::takeover::PinnedModules>,
+    Option<Arc<dyn oss_doc::lucene::ModelLookup>>,
+    Option<Arc<oss_doc::lucene::custom::Registry>>,
+);
+
 impl ShardSlot {
     pub(super) fn set_native_flush(
         &mut self,
@@ -70,10 +78,7 @@ impl ShardSlot {
             Option<u64>,
             Option<usize>,
         ),
-        (modules, models): (
-            Option<&dyn super::takeover::PinnedModules>,
-            Option<Arc<dyn oss_doc::lucene::ModelLookup>>,
-        ),
+        (modules, models, analysis): Analyzers<'_>,
         clock: fn() -> u64,
         merging: Option<(
             oss_writer::index::MergeSettings,
@@ -118,6 +123,9 @@ impl ShardSlot {
                 }
                 if let Some((settings, gate)) = merging {
                     s = s.with_merging(settings, gate);
+                }
+                if let Some(analysis) = analysis {
+                    s = s.with_analysis(analysis);
                 }
                 // A pinned field is indexed by its module, never by the
                 // built-in analyzer.

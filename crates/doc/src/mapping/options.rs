@@ -29,6 +29,10 @@ pub struct ParseOptions {
     /// Whether `percolator` fields are indexed: the node can check their
     /// queries. Off, a mapping with one is unsupported.
     pub percolator: bool,
+    /// Whether a field may name an analyzer the index defines in
+    /// `index.analysis`: the caller checks each name against them
+    /// ([`Mapping::custom_analyzer_names`]). Off, such a name is unsupported.
+    pub custom_analyzers: bool,
 }
 
 impl ParseOptions {
@@ -42,6 +46,7 @@ impl ParseOptions {
         geo: true,
         wildcard: true,
         percolator: true,
+        custom_analyzers: true,
     };
 }
 

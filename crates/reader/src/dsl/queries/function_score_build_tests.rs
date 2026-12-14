@@ -29,6 +29,7 @@ fn built(body: &str) -> Result<(String, bool), Failure> {
         max_doc: 5,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: None,
         shard: None,
         volatile: None,
@@ -323,6 +324,7 @@ fn the_seed_is_salted_with_the_shard() {
             max_doc: 5,
             knn: None,
             pinned: None,
+            custom: None,
             now_millis: Some(7),
             shard: Some(crate::shard_ref::ShardRef {
                 index,

@@ -8,9 +8,11 @@
 //! `FieldNamesFieldMapper` and `IgnoredFieldMapper` (server, OpenSearch 3.10),
 //! `RankFeatureFieldMapper`, `ParentJoinFieldMapper`, and `IndexingChain.invert`'s postings.
 
+mod analyzers;
 mod block;
 mod builder;
 pub mod builtin;
+pub mod custom;
 pub mod derived;
 mod encode;
 pub(crate) mod fields;
@@ -67,6 +69,8 @@ pub struct Indexer {
     exact_knn: bool,
     /// The pinned analyzers of this index by the name a mapping gives them.
     modules: HashMap<String, Arc<dyn Analyze>>,
+    /// The analyzers the index defines in `index.analysis`.
+    custom: Option<Arc<custom::Registry>>,
     /// Where a field's `model_id` becomes a model, when the node serves them.
     pub(super) models: Option<Arc<dyn ModelLookup>>,
     /// Whether positions come with offsets, for term vectors.
@@ -96,6 +100,7 @@ impl Indexer {
             exact_knn: false,
             // ALLOC: one entry a pin, at most four.
             modules: HashMap::new(),
+            custom: None,
             models: None,
             offsets: false,
         }
@@ -112,15 +117,6 @@ impl Indexer {
     #[must_use]
     pub fn with_models(mut self, models: Arc<dyn ModelLookup>) -> Self {
         self.models = Some(models);
-        self
-    }
-
-    /// Analyzes a field whose mapping names `name` with `analyzer`, the
-    /// module a pin loaded, in place of the built-in analyzer.
-    #[must_use]
-    pub fn with_module(mut self, name: &str, analyzer: Arc<dyn Analyze>) -> Self {
-        // ALLOC: one entry a pin.
-        self.modules.insert(name.to_owned(), analyzer);
         self
     }
 
@@ -404,9 +400,7 @@ impl Indexer {
             let module = named
                 .and_then(|a| self.modules.get(a))
                 .map(|m| Metered::new(m.as_ref(), &spent));
-            let analyzer = named
-                .and_then(|a| self.builtin.get(a))
-                .unwrap_or(&self.analyzer);
+            let analyzer = self.analyzer_named(named);
             self.value(
                 out,
                 number,

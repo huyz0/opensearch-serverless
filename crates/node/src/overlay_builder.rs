@@ -21,7 +21,7 @@ use oss_format::WalRecord;
 use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_reader::commit_push::Stage;
 use oss_reader::overlay::{
-    BuildError, CommitAccess, ExtensionRefusal, OverlaySource, Ready, build_ready_for_index,
+    BuildError, CommitAccess, ExtensionRefusal, OverlaySource, Ready, build_ready_defined,
     estimate_bytes, kept_bytes, local_checkpoint, mask_bytes,
 };
 use oss_transport::actions::tail::{FetchRequest, FetchResponse, NEW, ShardRef};
@@ -467,13 +467,13 @@ impl Inner {
             return;
         };
         self.builds.fetch_add(1, Ordering::Relaxed);
-        let ready = match build_ready_for_index(
+        let ready = match build_ready_defined(
             job.commit.reader(),
             job.commit.mapping_json(),
             &records,
             estimate,
             &job.commit.modules(),
-            job.commit.index_knn(),
+            (job.commit.index_knn(), job.commit.analysis()),
         ) {
             Ok(ready) => ready,
             Err(e) => {

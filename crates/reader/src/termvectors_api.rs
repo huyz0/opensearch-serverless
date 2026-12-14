@@ -114,6 +114,7 @@ pub fn shard_term_vectors<S: BlobStore + 'static>(
                 max_doc: shard.reader.max_doc(),
                 knn: None,
                 pinned,
+                custom: meta.analysis.registry(),
                 now_millis: None,
                 shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
                 volatile: None,
