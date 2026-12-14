@@ -186,6 +186,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             // coordination, what follows the reduce.
             let _fan_out = oss_blob::cost::fan_out();
             let _shard = oss_blob::cost::timed(oss_blob::cost::Part::Shard);
+            // The request's cancel and time limits reach the shard's collecting loops.
+            let _limits = super::stop::current().and_then(|c| c.enter_shard(|| self.check_docs()));
             search_at_effort(
                 shard,
                 &index,
@@ -195,6 +197,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 effort,
             )
         };
+        // A search cancelled inside its shard fails whole, whatever the shard answered.
+        if super::stop::current().is_some_and(|c| c.is_cancelled()) {
+            return send(resp, &super::cancelled());
+        }
         let mut hits = match searched {
             Ok(hits) => hits,
             Err(e) => {

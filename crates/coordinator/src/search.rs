@@ -40,6 +40,12 @@ pub trait Shards: Sync {
         false
     }
 
+    /// Whether a shard's collection stopped at the search's `timeout`, leaving
+    /// the hits it had found: the response then says `timed_out` too.
+    fn cut_short(&self) -> bool {
+        false
+    }
+
     /// The hits `query` found.
     fn hits<'a>(&self, query: &'a Self::Query) -> &'a Hits;
 
@@ -343,7 +349,7 @@ fn search_scoped<T: Shards>(
         &rendered,
         &failures,
         (shards, answered.saturating_add(timed_out)),
-        merged.timed_out || timed_out > 0,
+        merged.timed_out || timed_out > 0 || t.cut_short(),
         t,
         (&parts, &top_bodies, &suggest, &phrase),
     );

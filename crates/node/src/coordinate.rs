@@ -7,7 +7,7 @@
 
 use std::fmt;
 use std::io::{self, Write};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use oss_blob::BlobStore;
@@ -93,7 +93,7 @@ struct Local<'a, S: BlobStore + 'static> {
     /// Asked before each shard is queried.
     stop: Option<Stop<'a>>,
     /// The request's `timeout`, read before each shard is asked.
-    control: Option<&'a super::stop::Control>,
+    control: Option<&'a Arc<super::stop::Control>>,
     /// What the plan read ahead of the opens.
     reads: Option<&'a super::plan::PlanReads>,
 }
@@ -109,11 +109,17 @@ impl<S: BlobStore + 'static> Shards for Local<'_, S> {
     }
 
     fn expired(&self) -> bool {
-        self.control.is_some_and(super::stop::Control::is_timed_out)
+        self.control.is_some_and(|c| c.is_timed_out())
+    }
+
+    fn cut_short(&self) -> bool {
+        self.control.is_some_and(|c| c.collection_cut())
     }
 
     fn query(&self, shard: usize) -> Result<ShardQuery<S>, ShardError> {
         let _shard = oss_blob::cost::timed(oss_blob::cost::Part::Shard);
+        // The shard may run on a helper thread: it searches under the request's limits.
+        let _limits = self.control.map(super::stop::install);
         if self.stop.is_some_and(|stop| stop()) {
             return Err(ShardError(cancelled()));
         }
@@ -330,7 +336,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             only,
             members,
             stop: Some(&limited),
-            control: control.as_deref(),
+            control: control.as_ref(),
             reads,
         };
         let answer = search(&local, shards, &params);

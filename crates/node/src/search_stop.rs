@@ -2,11 +2,6 @@
 //! and the limits of one request (its cancel flag, `cancel_after_time_interval`
 //! and `timeout`) that answer it.
 
-use std::cell::RefCell;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Instant;
-
 use oss_reader::failure::{Failure, SearchError};
 use oss_types::settings::{IntSetting, Scope, Setting};
 
@@ -49,113 +44,52 @@ pub const CANCEL_AFTER_MILLIS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.search.check_interval_docs`: the documents a collecting loop of
+/// a shard scores between two looks at the search's cancel flag and time
+/// limits. 0 keeps the engine's own windows (4,096 documents, doubling to a
+/// million). Dynamic.
+pub const CHECK_INTERVAL_DOCS: IntSetting = IntSetting::new(
+    "serverless.search.check_interval_docs",
+    0,
+    0,
+    1_048_576,
+    Scope::Node,
+    "The documents a shard scores between two checks of the search's cancel \
+     flag, cancel_after_time_interval and timeout; 0 keeps the engine's \
+     windows of 4,096 documents doubling to a million. A smaller window stops \
+     a cancelled search sooner and costs a clock read a window.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     DEFAULT_TIMEOUT_MILLIS.setting(),
     CANCEL_AFTER_MILLIS.setting(),
+    CHECK_INTERVAL_DOCS.setting(),
 ];
 
-/// What bounds one running search. Shared by the thread that serves it and the
-/// shard threads it fans out to, which only read it.
-pub struct Control {
-    started: Instant,
-    cancelled: AtomicBool,
-    /// Milliseconds after `started` the search is cancelled at; 0 is never.
-    cancel_after: AtomicU64,
-    /// Milliseconds after `started` the search stops asking shards at; 0 is never.
-    timeout: AtomicU64,
-}
+pub use oss_reader::stop::{Control, Installed, ShardGuard, current, install, limits_of};
 
-impl Control {
-    /// A search that starts now with no limit.
-    #[must_use]
-    pub fn new() -> Arc<Self> {
-        // ALLOC: one small block a search.
-        Arc::new(Self {
-            started: Instant::now(),
-            cancelled: AtomicBool::new(false),
-            cancel_after: AtomicU64::new(0),
-            timeout: AtomicU64::new(0),
-        })
-    }
-
-    /// Cancels the search at its next check.
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
-
-    /// Cancels the search once it has run `millis` (0: never).
-    pub fn set_cancel_after(&self, millis: u64) {
-        self.cancel_after.store(millis, Ordering::Relaxed);
-    }
-
-    /// Stops asking further shards once the search has run `millis` (0: never).
-    pub fn set_timeout(&self, millis: u64) {
-        self.timeout.store(millis, Ordering::Relaxed);
-    }
-
-    /// Whether the search was cancelled, by [`Self::cancel`] or by its time.
-    #[must_use]
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed) || self.spent(&self.cancel_after)
-    }
-
-    /// Whether the search's `timeout` is spent.
-    #[must_use]
-    pub fn is_timed_out(&self) -> bool {
-        self.spent(&self.timeout)
-    }
-
-    fn spent(&self, limit: &AtomicU64) -> bool {
-        let millis = limit.load(Ordering::Relaxed);
-        millis > 0 && self.started.elapsed().as_millis() >= u128::from(millis)
-    }
-}
-
-/// The `(cancel_after, timeout)` milliseconds a search runs under: the URL's
-/// `cancel_after_time_interval` when it is a limit, else the node's default;
-/// and the node's default `timeout`, which the body's or URL's replaces when
-/// it is a limit. 0 is none. A request's `-1` or `0` does not lift a default.
-#[must_use]
-pub fn limits_of(
-    url_cancel_after: Option<&str>,
-    default_cancel_after: u64,
-    default_timeout: u64,
-) -> (u64, u64) {
-    let cancel_after = url_cancel_after
-        .and_then(oss_reader::dsl::values::time_millis)
-        .unwrap_or(default_cancel_after);
-    (cancel_after, default_timeout)
-}
-
-thread_local! {
-    static CURRENT: RefCell<Option<Arc<Control>>> = const { RefCell::new(None) };
-}
-
-/// The control of the search this thread serves, if any.
-#[must_use]
-pub fn current() -> Option<Arc<Control>> {
-    CURRENT.with(|c| c.borrow().clone())
-}
-
-/// Makes `control` the one of this thread's search until dropped.
-pub struct Installed {
-    previous: Option<Arc<Control>>,
-}
-
-/// Installs `control` for the search this thread serves.
-#[must_use]
-pub fn install(control: &Arc<Control>) -> Installed {
-    let previous = CURRENT.with(|c| c.borrow_mut().replace(Arc::clone(control)));
-    Installed { previous }
-}
-
-impl Drop for Installed {
-    fn drop(&mut self) {
-        CURRENT.with(|c| *c.borrow_mut() = self.previous.take());
+impl<S: oss_blob::BlobStore + 'static> super::SearchService<S> {
+    /// The documents a shard of a limited search scores between two checks of
+    /// its limits, by the setting: the cluster register's, else the node's,
+    /// else 0 (the engine's windows).
+    pub(super) fn check_docs(&self) -> i32 {
+        self.node_int(&CHECK_INTERVAL_DOCS)
     }
 }
 
 #[cfg(test)]
-#[path = "search_stop_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_check_interval_is_a_dynamic_node_setting_from_zero_to_a_million() {
+        let s = CHECK_INTERVAL_DOCS.setting();
+        assert_eq!(s.key, "serverless.search.check_interval_docs");
+        assert!(s.dynamic);
+        assert_eq!(s.scope, Scope::Node);
+        assert!(s.check("0").is_ok() && s.check("1048576").is_ok());
+        assert!(s.check("-1").is_err() && s.check("1048577").is_err());
+    }
+}
