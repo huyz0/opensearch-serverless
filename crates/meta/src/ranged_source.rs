@@ -1,11 +1,28 @@
 //! A range of one blob as a PUT's body.
 
-use oss_blob::{BlobError, BlobResult, BlobStore, ByteRange, ChunkSource};
+use oss_blob::copy::RangeSource;
+use oss_blob::{BlobError, BlobResult, BlobStore, ByteRange, ChunkSink, ChunkSource, GetOutcome};
+
+/// A store as a [`RangeSource`], since a `dyn BlobStore` does not coerce
+/// to one.
+pub(crate) struct StoreRanges<'a>(pub(crate) &'a dyn BlobStore);
+
+impl RangeSource for StoreRanges<'_> {
+    fn get_range(
+        &self,
+        key: &str,
+        range: ByteRange,
+        buf: &mut [u8],
+        sink: &mut dyn ChunkSink,
+    ) -> BlobResult<GetOutcome> {
+        self.0.get(key, range, buf, sink)
+    }
+}
 
 /// A range of one blob as a PUT's body: each fill is one ranged read of at
-/// most the scratch buffer.
+/// most the scratch buffer, from the bucket or from the nodes holding it.
 pub(crate) struct RangedSource<'a> {
-    pub(crate) store: &'a dyn BlobStore,
+    pub(crate) store: &'a dyn RangeSource,
     pub(crate) key: &'a str,
     pub(crate) start: u64,
     pub(crate) length: u64,
@@ -38,7 +55,7 @@ impl ChunkSource for RangedSource<'_> {
             Ok(())
         };
         self.store
-            .get(self.key, range, &mut *self.scratch, &mut sink)?;
+            .get_range(self.key, range, &mut *self.scratch, &mut sink)?;
         if filled != want {
             return Err(BlobError::Stream(
                 "a captured file is shorter than recorded",

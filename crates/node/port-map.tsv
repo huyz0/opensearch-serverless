@@ -1088,3 +1088,6 @@ src/ebs_drain/shed.rs	new		past the high disk mark, sheds superseded sets and th
 src/boot/copy_confirm/ebs_shed.rs	new		the thread that runs the copy-first shed past the high disk mark
 src/ebs_drain/tests/shed.rs	new		tests of the copy-first shed over the drain fakes
 src/state_role/service/bounds.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/local_copy/snapshot_peers.rs	new		docs/specs/ebs-snapshots: a snapshot take reads ebs blobs from the nodes its commit names
+src/snapshot_ebs.rs	new		docs/specs/ebs-snapshots: the switch, bound and holders source a take of an ebs index reads
+src/snapshot_ebs_setting.rs	new		docs/specs/ebs-snapshots: serverless.snapshots.take.ebs settings

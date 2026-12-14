@@ -71,6 +71,7 @@ mod routing;
 mod schedule_registry;
 mod snapshot_aliases;
 mod snapshot_capture;
+mod snapshot_on_disks;
 mod snapshot_remove;
 mod snapshot_restore;
 mod snapshot_take;
@@ -128,6 +129,11 @@ pub use routing::{
 };
 pub use schedule_registry::{AlertRegistry, ScheduleRegistry, set_active_shards_default};
 pub use snapshot_capture::DescribedIndex;
+pub use snapshot_on_disks::{
+    CAPTURE_TRIES, COMPACT_FENCE_MILLIS, COMPACT_RECHECK_MILLIS, MAX_SNAPSHOT_BLOB_BYTES,
+    OnDisksBlob, OnDisksError, OnDisksUpload, PeerRanges, Uploaded, blobs_of, bucketed_capture,
+    holders_of,
+};
 pub use snapshot_restore::{CopyBuffers, RestoreError, SnapshotRestorer};
 pub use snapshot_take::{Reservation, SnapshotTaker, TakeError};
 pub use snapshots::{

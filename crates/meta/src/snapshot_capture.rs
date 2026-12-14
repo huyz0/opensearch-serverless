@@ -42,6 +42,7 @@ pub struct DescribedIndex {
     pub aliases: Vec<AliasCapture>,
     bucket: Option<String>,
     units: Vec<u32>,
+    on_disks: bool,
 }
 
 impl DescribedIndex {
@@ -74,6 +75,13 @@ impl DescribedIndex {
         }
     }
 
+    /// Whether the index keeps its segments on node disks (an `ebs` index):
+    /// its shards are read with [`SnapshotTaker::capture_shard_on_disks`].
+    #[must_use]
+    pub fn on_disks(&self) -> bool {
+        self.on_disks
+    }
+
     /// Whether the index's shard lives in a bucket's shared packs.
     #[must_use]
     pub fn bucketed(&self) -> bool {
@@ -102,12 +110,31 @@ impl SnapshotTaker {
         index: &str,
         buf: &mut [u8],
     ) -> Result<DescribedIndex, CaptureError> {
+        self.describe_with(descriptors, index, buf, false)
+    }
+
+    /// [`Self::describe`], taking an `ebs` index too when `on_disks` says
+    /// a take may copy its segments into the bucket
+    /// (`serverless.snapshots.take.ebs.enabled`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::describe`], [`CaptureError::OnNodeDisks`] only when
+    /// `on_disks` is false.
+    pub fn describe_with(
+        &self,
+        descriptors: &DescriptorStore,
+        index: &str,
+        buf: &mut [u8],
+        on_disks: bool,
+    ) -> Result<DescribedIndex, CaptureError> {
         match descriptors.resolve(index, buf)?.target {
             Target::Index(record) => {
                 if oss_format::is_restoring(record.settings) {
                     return Err(CaptureError::Restoring);
                 }
-                if oss_format::on_node_disks(&record) {
+                let ebs = oss_format::on_node_disks(&record);
+                if ebs && !on_disks {
                     return Err(CaptureError::OnNodeDisks);
                 }
                 let units = if record.bucket.is_some() {
@@ -144,6 +171,7 @@ impl SnapshotTaker {
                     aliases: Vec::new(),
                     bucket: record.bucket.map(std::borrow::Cow::into_owned),
                     units,
+                    on_disks: ebs,
                 })
             }
             Target::Alias(_) => Err(CaptureError::IsAlias),
@@ -229,7 +257,7 @@ impl SnapshotTaker {
     }
 }
 
-fn shard_capture(shard: u32, manifest: &CommitManifest<'_>) -> ShardCapture {
+pub(crate) fn shard_capture(shard: u32, manifest: &CommitManifest<'_>) -> ShardCapture {
     let files = manifest.files();
     ShardCapture {
         shard,
