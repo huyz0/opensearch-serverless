@@ -25,3 +25,4 @@
 - AC-13: `a_field_needs_an_index` in crates/node/tests/it/analyze.rs
 - AC-14: `the_builtin_lowercase_normalizer_needs_no_definition` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-14: `analyze_reads_a_field_and_a_normalizer_of_the_index` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-15: `multi_term_queries_on_a_normalised_keyword_normalise_the_value` in crates/node/tests/server/boot_custom_analyzers.rs
