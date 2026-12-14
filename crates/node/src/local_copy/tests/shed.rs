@@ -267,3 +267,30 @@ fn a_deleted_indexs_shard_is_let_go_unless_answered_since_the_look_up() {
     assert!(copies.release_untouched_since("b/0", Instant::now()));
     assert!(!holds(&copies, "b/0") && !copies.holds("b/0"));
 }
+
+// docs/specs/ebs-accept EA-vi design S
+#[test]
+fn a_shard_kept_on_node_disks_is_never_shed_without_a_copy_first() {
+    let dir = TempDir::new("shed-on-disks");
+    let s3 = s3();
+    let since = Instant::now();
+    let late = since + IDLE + Duration::from_secs(1);
+    let copies = start(&dir, &s3, 1 << 20, 100);
+    // e/0 frees the most, but no object-store copy stands behind it.
+    copies
+        .copy_from(
+            ("e/0", Some("logs")),
+            key(5),
+            Files::Whole,
+            &[file("seg/a", 0, 10_000)],
+            &*s3,
+        )
+        .unwrap();
+    hold(&copies, "h/0", &[file("pack/p", 0, 1_000)]);
+    assert!(copies.wait_idle(WAIT));
+    assert_eq!(copies.shed_one(IDLE, late, since), Some(1_000));
+    assert!(!holds(&copies, "h/0"));
+    assert_eq!(copies.shed_one(IDLE, late, since), None);
+    assert!(holds(&copies, "e/0"));
+    assert!(on_disk(&dir, "seg/a", 0, 10_000));
+}
