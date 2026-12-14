@@ -349,9 +349,7 @@ impl EarlyRevoke {
         if lease.address.parse::<SocketAddr>().ok() != Some(address) {
             return Verdict::Declined(Declined::AnotherAddress);
         }
-        let renewed_at = lease
-            .expires_at_millis
-            .saturating_sub(membership.config.ttl_millis);
+        let renewed_at = lease.renewed_at_millis(membership.config.ttl_millis);
         let settle = MIN_RENEWED_AGO_MILLIS.saturating_add(membership.skew_margin_millis());
         if now.saturating_sub(renewed_at) < settle {
             return Verdict::Declined(Declined::RenewedRecently);

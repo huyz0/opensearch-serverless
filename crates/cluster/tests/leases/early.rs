@@ -260,6 +260,30 @@ fn a_lease_renewed_within_two_seconds_and_the_skew_margin_declines() {
     );
 }
 
+// docs/specs/zone-loss-takeover AC-6: the renewal time is the expiry less
+// the lifetime the lease was stamped for, not less the reader's lease time.
+#[test]
+fn a_lease_stamped_longer_than_the_readers_ttl_is_judged_by_its_own_stamp() {
+    let fleet = Fleet::new();
+    let peer = fleet.node();
+    peer.set_stamp_lifetime(Some(TTL * 5));
+    peer.renew(&peer_lease()).unwrap();
+    fleet.clock.advance(MIN_RENEWED_AGO_MILLIS + TTL / 32 - 1);
+    let early = detector(&fleet, Probe::refusing(), true);
+    let now = fleet.clock.now();
+    assert_eq!(
+        early.on_refused("p", "ep", address(), now),
+        Verdict::Declined(Declined::RenewedRecently)
+    );
+    // Read as expiry less the reader's ttl, this renewal would sit four
+    // lease times in the future and never settle.
+    fleet.clock.advance(1_001);
+    assert_eq!(
+        early.on_refused("p", "ep", address(), now + 1_001 - 500),
+        Verdict::Revoked
+    );
+}
+
 #[test]
 fn a_lease_of_another_process_none_or_an_expired_one_is_gone() {
     let fleet = Fleet::new();

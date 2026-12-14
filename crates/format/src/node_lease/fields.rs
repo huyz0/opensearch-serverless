@@ -4,7 +4,7 @@
 use super::read::{int, lenient_true, roles, text};
 use super::{
     Caps, CopiesShort, DiskClass, DrainPhase, EbsHealth, NodeLease, NodeLogEpoch, caps, copies,
-    disk, drain, ebs, epochs,
+    disk, drain, ebs, epochs, lifetime,
 };
 use crate::error::FormatError;
 use crate::json::{Reader, Token};
@@ -32,9 +32,10 @@ pub(super) struct Fields {
     quorum_log: bool,
     caps: Caps,
     ebs: EbsHealth,
+    lifetime: Option<i64>,
 }
 
-const FIELDS: [&str; 23] = [
+const FIELDS: [&str; 24] = [
     "node_id",
     "ephemeral_id",
     "address",
@@ -58,6 +59,7 @@ const FIELDS: [&str; 23] = [
     "drain",
     "caps",
     "ebs",
+    "lifetime_millis",
 ];
 
 impl Fields {
@@ -87,6 +89,7 @@ impl Fields {
             quorum_log: false,
             caps: Caps::default(),
             ebs: EbsHealth::default(),
+            lifetime: None,
         }
     }
 
@@ -132,6 +135,7 @@ impl Fields {
             20 => self.drain = drain::read(json)?,
             21 => self.caps = caps::read(json)?,
             22 => self.ebs = ebs::read(json)?,
+            23 => self.lifetime = lifetime::read(json)?,
             // Every position of FIELDS has its arm above.
             _ => return json.skip_value(),
         }
@@ -170,6 +174,7 @@ impl Fields {
             quorum_log: self.quorum_log,
             caps: self.caps,
             ebs: self.ebs,
+            lifetime_millis: self.lifetime,
         };
         lease.set_ramp_permille(
             self.ramp

@@ -19,5 +19,7 @@ java -cp "$CP:out" org.opensearch.serverless.membership.NodeLeases fixtures/node
 | `parsed.txt` | for each case, what `toBytes` writes for the lease read, checked to read back to the same bytes, or `refused` |
 | `strict.txt` | leases the Java reads by coercing a JSON type it never writes there (a number as text, text as a number or a flag, a scalar where an array goes, an element that is not an epoch, `null`), or refuses (a repeated field, an `int` past its range), and a lease followed by other bytes; the Rust refuses each |
 | `strict-parsed.txt` | what the Java makes of each |
+| `newer.txt` | leases as the Rust node writes them with its own fields (`lifetime_millis`, `disk`, `drain`, `caps`, `quorum_log`, `quorum`, `copies_short`), and one with a `lifetime_millis` the Rust reads as not said |
+| `newer-parsed.txt` | what the Java makes of each: it reads them all, keeps the expiry and the fields it knows, and skips the rest |
 | `digests.txt` | for each of four fleets (none; case 1; cases 1 to 3; cases 2, 8, 12, 14 and 24), `LeaseDigest.encode` of the leases as read, written at `1700000000000` plus the fleet's number, in hex |
 | `indexes.txt` | for the same fleets, the members index of their ids, in hex |

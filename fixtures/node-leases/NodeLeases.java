@@ -13,7 +13,7 @@ import org.opensearch.core.common.bytes.BytesArray;
 import org.opensearch.core.common.bytes.BytesReference;
 
 /**
- * Reads each line of cases.txt and strict.txt with the shell's own
+ * Reads each line of cases.txt, strict.txt and newer.txt with the shell's own
  * NodeLease.fromStream and writes toBytes of what it read, or "refused";
  * checks that each written lease reads back to the same bytes. Then encodes
  * the lease digests and members indexes of the fleets below with the shell's
@@ -55,6 +55,7 @@ public class NodeLeases {
         final List<String> parsed = record(dir, "cases.txt");
         Files.write(dir.resolve("parsed.txt"), parsed, StandardCharsets.UTF_8);
         Files.write(dir.resolve("strict-parsed.txt"), record(dir, "strict.txt"), StandardCharsets.UTF_8);
+        Files.write(dir.resolve("newer-parsed.txt"), record(dir, "newer.txt"), StandardCharsets.UTF_8);
 
         // Each fleet: the accepted cases at these lines (1-based), digested at this time.
         final int[][] fleets = { {}, { 1 }, { 1, 2, 3 }, { 2, 8, 12, 14, 24 } };
