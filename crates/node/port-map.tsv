@@ -1082,3 +1082,4 @@ src/local_copy/tests/on_disks_read.rs	new		tests of reads of a shard on node dis
 src/local_copy/tests/on_disks_copy.rs	new		tests of the copier of a shard on node disks: every peer asked, never the object store
 src/search_older_commit.rs	new		a search no holder answered on an older commit of a node-disk shard is asked once on the newest
 src/search_older_commit_tests.rs	new		the retry on the newest commit and what it counts
+src/state_role/supervise.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

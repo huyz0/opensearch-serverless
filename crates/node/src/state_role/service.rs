@@ -230,10 +230,17 @@ impl Service {
             .clone()
     }
 
-    /// Whether the driver stopped on a disk failure: the node reports the
-    /// role unready and starts the group again from its disk.
+    /// Whether the driver stopped on a disk failure: the node tears it down
+    /// and starts the group again from its disk.
     pub fn failed(&self) -> bool {
         self.shared.failed.load(Ordering::SeqCst)
+    }
+
+    /// Marks the driver failed as a disk error would, for a test of the
+    /// restart.
+    #[cfg(test)]
+    pub(super) fn poison(&self) {
+        self.shared.failed.store(true, Ordering::SeqCst);
     }
 
     /// Whether this replica applied its own removal from the group and

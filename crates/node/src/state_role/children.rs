@@ -32,10 +32,12 @@ pub trait SplitSink: Send + Sync {
     fn split_cancelled(&self, parent: u64, child: u64);
 }
 
-struct Running {
-    service: Arc<Service>,
-    out: Arc<ReplicaOutbound>,
-    slot: Arc<ServiceSlot>,
+pub(super) struct Running {
+    pub(super) group: u64,
+    pub(super) dir: PathBuf,
+    pub(super) service: Arc<Service>,
+    pub(super) out: Arc<ReplicaOutbound>,
+    pub(super) slot: Arc<ServiceSlot>,
 }
 
 /// What a child group's replica is made from.
@@ -68,8 +70,12 @@ pub struct ChildStarter {
     pub(super) groups: Arc<GroupSet>,
     link: Arc<dyn Peer>,
     pub(super) settings: ChildSettings,
-    running: Mutex<Vec<Running>>,
-    starting: Mutex<HashSet<u64>>,
+    pub(super) running: Mutex<Vec<Running>>,
+    pub(super) starting: Mutex<HashSet<u64>>,
+    // Groups whose driver failed and that are not running: when to try
+    // again, and the pause after that.
+    pub(super) down: Mutex<std::collections::HashMap<u64, (PathBuf, std::time::Instant, Duration)>>,
+    pub(super) supervisor: Mutex<Option<thread::JoinHandle<()>>>,
     // Children dropped after a taken-back split: never joined again.
     pub(super) dropped: Mutex<HashSet<u64>>,
     // Children whose split this node was told of, with their replicas.
@@ -92,6 +98,8 @@ impl ChildStarter {
             settings,
             running: Mutex::new(Vec::new()),
             starting: Mutex::new(HashSet::new()),
+            down: Mutex::new(std::collections::HashMap::new()),
+            supervisor: Mutex::new(None),
             dropped: Mutex::new(HashSet::new()),
             known: Mutex::new(std::collections::HashMap::new()),
             joining: Mutex::new(HashSet::new()),
@@ -188,9 +196,22 @@ impl ChildStarter {
         cut: Option<&Kv>,
         join: bool,
     ) -> std::io::Result<()> {
+        let dir = Self::dir_of(&self.settings.dir, child);
+        self.start_in(&dir, child, replicas, cut, join)
+    }
+
+    // [`Self::start_held`] in `dir`, which the root group does not take from
+    // the child naming.
+    pub(super) fn start_in(
+        &self,
+        dir: &Path,
+        child: u64,
+        replicas: &[NodeId],
+        cut: Option<&Kv>,
+        join: bool,
+    ) -> std::io::Result<()> {
         let s = &self.settings;
-        let dir = Self::dir_of(&s.dir, child);
-        let marker = marker_of(&dir);
+        let marker = marker_of(dir);
         // A replica that ran here and lost its directory could vote twice
         // in a term it already voted in: never started again under its id.
         if marker.exists() && !dir.join("identity").exists() {
@@ -200,10 +221,10 @@ impl ChildStarter {
             )));
         }
         if dir.exists() && !dir.join("identity").exists() {
-            std::fs::remove_dir_all(&dir)?;
+            std::fs::remove_dir_all(dir)?;
         }
-        std::fs::create_dir_all(&dir)?;
-        let disk = FsDisk::open(&dir)?;
+        std::fs::create_dir_all(dir)?;
+        let disk = FsDisk::open(dir)?;
         if !dir.join("identity").exists() {
             // With nothing to start from there is nothing to do: a replica
             // never makes a child empty.
@@ -279,7 +300,13 @@ impl ChildStarter {
             service.stop();
             out.stop();
         } else {
-            running.push(Running { service, out, slot });
+            running.push(Running {
+                group: child,
+                dir: dir.to_path_buf(),
+                service,
+                out,
+                slot,
+            });
         }
         Ok(())
     }
@@ -374,6 +401,16 @@ impl ChildStarter {
             r.slot.clear();
             r.service.stop();
             r.out.stop();
+        }
+        let handle = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(h) = handle
+            && h.thread().id() != thread::current().id()
+        {
+            let _ = h.join();
         }
     }
 }

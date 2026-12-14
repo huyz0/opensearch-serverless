@@ -209,3 +209,64 @@ fn a_fourth_node_the_root_adds_joins_the_data_group_with_nobody_asking() {
         d.stop();
     }
 }
+
+#[test]
+fn a_group_whose_driver_failed_is_torn_down_and_opened_again_from_its_disk() {
+    use super::split::{retry, started};
+    let cluster = Cluster::new("restart", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let store = started(&cluster);
+    retry("bootstrap", || store.bootstrap(GROUP).ok());
+    let starter = cluster.members[2].starter.as_ref().expect("starter");
+    let before = cluster.members[2].groups.get(1).expect("root").slot.get();
+    let before = before.expect("service");
+    assert_eq!(starter.restart_failed(), 0, "nothing failed yet");
+    before.poison();
+    assert!(before.failed());
+    // The first pass tears the failed driver down and opens the directory
+    // again at once.
+    assert_eq!(starter.restart_failed(), 1);
+    let now = cluster.members[2]
+        .groups
+        .get(1)
+        .expect("root")
+        .slot
+        .get()
+        .expect("service");
+    assert!(!now.failed() && !Arc::ptr_eq(&now, &before));
+    // It holds what it held: the map still names the range.
+    retry("the map read", || {
+        let ids = store.map_ids().ok()?;
+        ids.contains(&GROUP).then_some(())
+    });
+    retry("the restarted replica to follow", || {
+        let s = cluster.members[2].groups.get(1)?.slot.get()?.status();
+        (s.applied > 1).then_some(())
+    });
+}
+
+#[test]
+fn a_group_that_cannot_be_opened_again_stays_down_and_is_tried_after_a_pause() {
+    use super::split::{retry, started};
+    let cluster = Cluster::new("restartfail", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let _store = started(&cluster);
+    let starter = cluster.members[2].starter.as_ref().expect("starter");
+    let service = cluster.members[2]
+        .groups
+        .get(1)
+        .and_then(|g| g.slot.get())
+        .expect("root");
+    // A directory that lost its identity is refused: the replica ran here.
+    let dir = super::super::ChildStarter::dir_of(&cluster.members[2].dir, 1);
+    retry("the marker", || {
+        super::super::marker_of(&dir).exists().then_some(())
+    });
+    std::fs::remove_file(dir.join("identity")).expect("identity");
+    service.poison();
+    assert_eq!(starter.restart_failed(), 0, "refused, not started");
+    assert!(cluster.members[2].groups.get(1).is_none(), "out of the set");
+    // The pause after a failed try has not passed.
+    assert_eq!(starter.restart_failed(), 0);
+    assert!(cluster.members[2].groups.get(1).is_none());
+}

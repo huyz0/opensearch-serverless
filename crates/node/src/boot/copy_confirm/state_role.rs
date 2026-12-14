@@ -190,6 +190,13 @@ pub(super) fn wire(
             .map_err(|e| fail("the state driver", &e))?,
     );
     slot.set(Arc::clone(&service));
+    starter.adopt(
+        1,
+        state.dir.clone(),
+        Arc::clone(&service),
+        Arc::clone(&out),
+        Arc::clone(slot),
+    );
     // Children cut before a restart run again from their directories.
     let reopened = starter
         .reopen()
@@ -203,6 +210,11 @@ pub(super) fn wire(
             stop_all(slot, &service, &out, &starter);
             return Err(fail("the first range group", &e));
         }
+    }
+    // A group whose driver fails on a disk error starts again from its disk.
+    if let Err(e) = starter.supervise(std::time::Duration::from_secs(1)) {
+        stop_all(slot, &service, &out, &starter);
+        return Err(fail("the state supervisor", &e));
     }
     // Every boot group is up: children on disk are checked against the root.
     starter.reconcile(reopened);

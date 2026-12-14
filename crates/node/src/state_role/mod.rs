@@ -17,6 +17,7 @@ mod reconcile;
 mod service;
 pub mod settings;
 mod splitter;
+mod supervise;
 
 pub use backend::{BOOT_GROUP, FIRST_RANGE, group_backend, group_store, transport_link};
 pub use children::{ChildSettings, ChildStarter, SplitSink, marker_of, write_marker};
