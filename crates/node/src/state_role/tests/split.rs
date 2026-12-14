@@ -320,8 +320,11 @@ fn a_child_on_disk_that_the_root_never_named_is_dropped_and_its_id_stays_refused
             .then_some(())
     });
     let dir = super::super::ChildStarter::dir_of(&cluster.members[2].dir, orphan);
-    assert!(!dir.exists());
-    assert!(super::super::marker_of(&dir).exists());
+    // The group leaves the set before its directory is deleted: wait for
+    // the end of the drop, which is the marker left behind.
+    retry("the directory deleted", || {
+        (!dir.exists() && super::super::marker_of(&dir).exists()).then_some(())
+    });
     assert!(starter.start(orphan, &[0, 1, 2], Some(&empty)).is_ok());
     assert!(cluster.members[2].groups.get(orphan).is_none());
 }
