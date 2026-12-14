@@ -41,7 +41,7 @@ The append that triggered the roll answers `Landed` and carries `rolled: true`; 
 
 - After the roll the rolled epoch is closed at `L`: own and the remaining peer hold every entry to `L` (the close's recovery fills either from the other). A takeover after a later loss of the writer's zone reads it from the remaining peer alone; no seal quorum is needed for a closed epoch. New entries go to three copies.
 - Exposure left: if own and the remaining peer are both lost before the rolled epoch's runs are published, those entries are lost unless the writer's disk comes back. That is no worse than without a roll and is bounded by time to publish, not by how long the peer stays down. Re-replicating the closed epoch to the new peer is not built (it would name a new replica for a closed epoch: fragments, the ADR's machinery).
-- Idle writers: a roll fires on the append path only. An idle node whose open epoch has a failing peer is still blocked after a zone loss (the takeover must close that open epoch and gets no seal quorum). A trigger from the node's upkeep thread (a peer missing from the live candidates) is a follow-up, not this spec.
+- Idle writers: a roll fires on the append path only. An idle node whose open epoch has a failing peer is still blocked after a zone loss (the takeover must close that open epoch and gets no seal quorum). Amended by R-c: the committer's upkeep rolls an idle epoch.
 - The returning failing peer holds an unsealed prefix of the rolled epoch; the reader takes the closed `L` from the register and reads holders only, and U2 forgets it once the register drops the epoch.
 
 ### R5. Why this needs no fragment change, mark or model check
@@ -65,6 +65,10 @@ A roll makes, on the register's store (S3 under `BlobState`): 2 GETs (the close'
 - AC-9: the rolled epoch becomes complete and is forgotten after a publish (U1); after many rolls with publishing, no `Full` and no false depose.
 - AC-10: a takeover racing a roll replays every acked record.
 - AC-11 (R-b): the stall a roll adds is measured (p99 of appends queued across it, provisional) and RESULTS or this spec records it with the default chosen.
+- AC-12 (R-c): an idle writer whose epoch peer is gone from the live leases for `roll_after` has the epoch rolled and closed by the committer's upkeep with no write, at two register reads and one write; the next window opens on a set without that peer; a takeover with the writer's zone and that peer both down replays every acked record.
+- AC-13 (R-c): a peer left short of its mark for `roll_after` with its lease live rolls an idle epoch the same way.
+- AC-14 (R-c): with no replacement answering, the idle epoch stays open, `roll_skipped_no_set` counts once a `roll_after`, and writes land in it.
+- AC-15 (R-c): no roll and no request while every peer is live (one slow peer caught up included); a lease seen back restarts the wait; `roll_after` zero never rolls; a queued window leaves the epoch to the append path.
 
 ## Sub-slices
 
@@ -96,6 +100,15 @@ A roll makes, on the register's store (S3 under `BlobState`): 2 GETs (the close'
 | hung | 1007 to 1018 ms | 8.2 to 9.3 ms | 12.3 to 14.1 ms | 89 to 136 | 78 to 103 ms (78 to 103) | 0 | 2 GETs, 2 PUTs |
 
 An earlier run of the same ten gave around-the-roll p99 of 81 to 109 ms, also with no failed commit. A roll is one stall of about 80 to 110 ms on the appends queued across it, under the log lock: almost all of it the two register GETs and two conditional PUTs at the emulated latencies (the close's seal and recovery take a few round trips at 2 ms), so with real S3 it scales with those requests' latency. With about 100 acks around a roll, p99 is close to the maximum. Not measured: a candidate that hangs on its incarnation call (bounded by `MAX_ASKS` and `ack_timeout`, plus one call's transport timeout), a flapping peer, real S3 register latency, many writers rolling at once.
+
+## R-c: idle writers roll from the upkeep (decided 2026-12-14, 2 design reviews agreed)
+
+- Trigger, on the committer's upkeep tick (leases only, no request): a peer slot of the epoch being written is failing when its node has been missing from the live candidates for `roll_after` (per-slot `missing_since` in the epoch, reset when it reappears), or its `behind` watch is older than `roll_after` (a hung peer keeping its lease, or an append-path roll due when the node went idle). Every R2 step 1 gate holds: `roll_after` above 0, not terminal, `opened_at` and `roll_checked` floors, below the 48-epoch bound. Skipped on a tick where a degraded return is due.
+- Sequence: prepare() under the log's lock only (incarnation calls, no S3; the committer lock is not held, so new windows queue, and an append arriving meanwhile waits at most as behind an append-path roll: `ack_timeout` plus one transport timeout); no set -> `roll_skipped_no_set`, the epoch stays. With a set: committer lock then log lock, re-check idle (no window queued, not flushing, current is the epoch, same epoch live); end it as a roll (`ended`, `prepared`, `rolled_from`, counters `rolled` and `rolled_idle`), let the committer lock go and close it at once (`close_ended`). Busy at the re-check: the prepared set and a held roll go to the append path.
+- Cost: no request while every peer is live. The idle close: 2 register reads (the open does not keep its read) and 1 conditional write, plus seal/recovery calls to own and the remaining peer; the next open costs any open's. Incarnation calls at most MAX_ASKS.
+- Residual: a peer caught up, hung and keeping its lease is not seen while idle. The rolled epoch's two-copy tail stays deferred (fragments; bounded by time to publish), both reviews agreed.
+- Reviews: A and B both chose this over ending without a prepared set (refuses writes the old epoch could ack), pinging idle peers (requests on idle nodes) and doing nothing (zone-loss wedge stays). Both: prepare outside the committer lock.
+- As built: a gone peer is replaced before a short one (the replacement needs the other peer live); an append's watch clears the missing times, so a peer gone before a busy spell is timed afresh. The idle check runs only while the committer has no window queued or being written, before and after the replacement's incarnation calls. A window that comes in meanwhile leaves the epoch to the append path, whose watch rolls it after `roll_after` of appends (the prepared set is kept for the open while fresh). The close makes two register reads (the open does not keep its read) and one write. Code crates/writer/src/log/quorum/idle_roll.rs and `NodeLogCommitter::idle_roll_upkeep`; stat `rolled_idle` beside `rolled_held`.
 
 ## Design reviews
 

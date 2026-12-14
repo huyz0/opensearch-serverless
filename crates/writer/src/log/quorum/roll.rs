@@ -24,8 +24,12 @@ const COOLDOWN_TIMES: u32 = 10;
 /// append) and the watch restarts from here. A peer that never reaches
 /// its mark keeps the time the watch began. A slot whose thread still
 /// holds a call of an earlier epoch (busy, nothing sent in this one) is
-/// not watched: its peer has not been asked yet.
+/// not watched: its peer has not been asked yet. Clears the idle
+/// upkeep's missing times, so a peer gone before a busy spell is not
+/// judged by that old time.
 pub(super) fn note_behind(epoch: &mut Epoch, slots: &[Slot; SLOTS], ordinal: u64, now: Instant) {
+    // An append saw every peer: the idle upkeep's missing times start over.
+    epoch.missing = [None; SLOTS];
     for (i, slot) in slots.iter().enumerate().skip(1) {
         let Some(behind) = epoch.behind.get_mut(i) else {
             continue;
@@ -190,7 +194,7 @@ impl QuorumLog {
     /// under the log's lock, so they stop at [`MAX_ASKS`] or once the ack
     /// timeout has passed; one call in flight can still run to its
     /// transport timeout, as in an open.
-    fn prepare(
+    pub(super) fn prepare(
         &self,
         live: &mut Live,
         failing: usize,

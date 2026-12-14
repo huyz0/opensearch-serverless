@@ -38,7 +38,7 @@ fn epochs_of(r: &Rig) -> Vec<u64> {
 }
 
 /// The records of shard 1 a takeover replays, every epoch closed first.
-fn replayed(r: &CRig) -> Vec<String> {
+pub(super) fn replayed(r: &CRig) -> Vec<String> {
     let take = NodeLogTakeover::quorum(QuorumSource::new(
         "w",
         Arc::clone(&r.rig.state) as Arc<dyn StateStore>,

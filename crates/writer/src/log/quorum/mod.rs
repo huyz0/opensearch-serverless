@@ -16,6 +16,7 @@
 mod close;
 mod degraded;
 mod forget;
+mod idle_roll;
 mod open;
 mod own;
 mod pick;
@@ -279,6 +280,9 @@ struct Epoch {
     /// For each peer slot, since when it has been behind the landed
     /// entries, and the ordinal it must reach to count as caught up.
     behind: [Option<(Instant, u64)>; workers::SLOTS],
+    /// For each peer slot, since when its node has been missing from the
+    /// live candidates, as the upkeep last looked.
+    missing: [Option<Instant>; workers::SLOTS],
 }
 
 /// What the flusher changes, under one lock.

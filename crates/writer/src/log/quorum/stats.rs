@@ -49,6 +49,9 @@ pub struct QuorumStats {
     pub roll_skipped_bound: u64,
     /// Epochs rolled because their trim point held too many bytes.
     pub rolled_held: u64,
+    /// Idle epochs rolled past a failing peer by the upkeep (counted in
+    /// `rolled` too).
+    pub rolled_idle: u64,
     /// Epochs opened with both peers in one zone, fewer than two other
     /// zones answering (docs/specs/ebs-zone-loss-writes).
     pub degraded_opens: u64,
@@ -84,6 +87,7 @@ pub(super) struct Counters {
     pub(super) roll_skipped_no_set: AtomicU64,
     pub(super) roll_skipped_bound: AtomicU64,
     pub(super) rolled_held: AtomicU64,
+    pub(super) rolled_idle: AtomicU64,
     pub(super) degraded_opens: AtomicU64,
     pub(super) degraded_rolls: AtomicU64,
     pub(super) degraded_returns: AtomicU64,
@@ -123,6 +127,7 @@ impl Counters {
             roll_skipped_no_set: g(&self.roll_skipped_no_set),
             roll_skipped_bound: g(&self.roll_skipped_bound),
             rolled_held: g(&self.rolled_held),
+            rolled_idle: g(&self.rolled_idle),
             degraded_opens: g(&self.degraded_opens),
             degraded_rolls: g(&self.degraded_rolls),
             degraded_returns: g(&self.degraded_returns),
