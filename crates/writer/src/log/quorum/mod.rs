@@ -14,6 +14,7 @@
 //! restart in place (docs/specs/ebs-quorum-takeover T4).
 
 mod close;
+mod degraded;
 mod forget;
 mod open;
 mod own;
@@ -67,6 +68,10 @@ pub struct QuorumConfig {
     /// shard whose records stay unpublished) before it is rolled, so the
     /// held bytes stop growing; zero never rolls for it.
     pub roll_held_bytes: u64,
+    /// With fewer than two other zones answering, open (or roll to) an
+    /// epoch whose two peers are both in the one other zone that answers
+    /// (docs/specs/ebs-zone-loss-writes Z1), instead of refusing.
+    pub degraded_zones: bool,
 }
 
 impl Default for QuorumConfig {
@@ -81,6 +86,7 @@ impl Default for QuorumConfig {
             forget_idle: FORGET_IDLE,
             roll_after: Duration::ZERO,
             roll_held_bytes: 0,
+            degraded_zones: false,
         }
     }
 }
@@ -315,6 +321,12 @@ struct Live {
     /// The epoch whose held bytes passed the bound: rolled after its next
     /// landed append.
     roll_held: Option<u64>,
+    /// The degraded epoch asked to go back to three zones, so its roll is
+    /// counted as a return, not a held-bytes roll.
+    return_asked: Option<u64>,
+    /// Since when two other zones have had live candidates while the epoch
+    /// being written is degraded.
+    zones_back_since: Option<Instant>,
 }
 
 /// An epoch's replicas: node id and incarnation, own copy first.

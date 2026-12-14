@@ -141,6 +141,19 @@ pub const ROLL_AFTER_SECONDS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.wal.node_log.quorum.degraded_zones`: with fewer than two
+/// other zones answering (a zone lost), open the quorum write log on two
+/// peers in the one other zone instead of refusing writes. On by default:
+/// every ack still lands in two zones; the cost is that while degraded the
+/// epoch can be closed only with that zone (docs/specs/ebs-zone-loss-writes Z3).
+pub const DEGRADED_ZONES: BoolSetting = BoolSetting::new(
+    "serverless.wal.node_log.quorum.degraded_zones",
+    true,
+    Scope::Node,
+    "With fewer than two other zones answering, write the quorum log on two peers in the one other zone instead of refusing writes.",
+)
+.dynamic();
+
 /// `serverless.wal.node_log.quorum.max_unpublished_millis`: how long a
 /// shard on node disks may hold log records it has not published (its
 /// publishes not confirmed by enough copies) before writes to it are
@@ -209,6 +222,9 @@ pub fn writer_config(source: &dyn Source) -> oss_writer::log::quorum::QuorumConf
         seal_timeout: std::time::Duration::from_millis(int(SEAL_TIMEOUT_MILLIS)),
         roll_after: std::time::Duration::from_secs(int(ROLL_AFTER_SECONDS)),
         roll_held_bytes: unpublished_bytes(source) / 4,
+        degraded_zones: DEGRADED_ZONES
+            .get(source)
+            .unwrap_or_else(|_| DEGRADED_ZONES.default()),
         ..oss_writer::log::quorum::QuorumConfig::default()
     }
 }
@@ -265,6 +281,7 @@ pub static SETTINGS: &[&Setting] = &[
     WINDOW_MICROS.setting(),
     SEAL_TIMEOUT_MILLIS.setting(),
     ROLL_AFTER_SECONDS.setting(),
+    DEGRADED_ZONES.setting(),
     MAX_UNPUBLISHED_MILLIS.setting(),
     MAX_UNPUBLISHED_BYTES.setting(),
 ];
@@ -341,6 +358,8 @@ mod tests {
         assert_eq!(config.window, Duration::ZERO);
         assert_eq!(config.seal_timeout, Duration::from_secs(5));
         assert_eq!(config.roll_after, Duration::from_secs(30));
+        assert!(config.degraded_zones, "on by default");
+        assert!(super::DEGRADED_ZONES.setting().dynamic);
         let set: BTreeMap<String, String> = [
             ("serverless.wal.node_log.quorum.ack_timeout_millis", "750"),
             ("serverless.wal.node_log.quorum.max_unknown", "3"),
@@ -348,6 +367,7 @@ mod tests {
             ("serverless.wal.node_log.quorum.window_micros", "250"),
             ("serverless.wal.node_log.quorum.seal_timeout_millis", "1500"),
             ("serverless.wal.node_log.quorum.roll_after_seconds", "0"),
+            ("serverless.wal.node_log.quorum.degraded_zones", "false"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -359,6 +379,7 @@ mod tests {
         assert_eq!(config.window, Duration::from_micros(250));
         assert_eq!(config.seal_timeout, Duration::from_millis(1500));
         assert_eq!(config.roll_after, Duration::ZERO, "0 never rolls");
+        assert!(!config.degraded_zones);
         let low: BTreeMap<String, String> = [
             ("serverless.wal.node_log.quorum.ack_timeout_millis", "199"),
             ("serverless.wal.node_log.quorum.max_unknown", "1"),

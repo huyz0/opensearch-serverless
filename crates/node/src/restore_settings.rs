@@ -77,4 +77,23 @@ mod tests {
             "damaged, not naming it"
         );
     }
+
+    // docs/specs/ebs-accept AC-1: a restore into `ebs` stays 501.
+    #[test]
+    fn a_restore_setting_the_storage_mode_to_ebs_is_refused() {
+        let into = SettingsChange {
+            set: vec![(
+                "index.serverless.storage.mode".to_owned(),
+                Some("ebs".to_owned()),
+            )],
+            ignore: Vec::new(),
+        };
+        let plain = br#"{"index.refresh_interval":"1s"}"#.to_vec();
+        let refused = apply(&into, Some(plain), 1).expect_err("into ebs");
+        assert_eq!(refused.status(), 501);
+        assert_eq!(
+            apply(&into, None, 1).expect_err("none captured").status(),
+            501
+        );
+    }
 }

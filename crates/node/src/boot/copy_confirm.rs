@@ -25,6 +25,7 @@ use crate::local_copy::ConfirmLane;
 
 mod ebs_drain;
 mod ebs_repair;
+mod ebs_shed;
 mod gc_tick;
 mod lanes;
 mod peer_reads;
@@ -211,9 +212,19 @@ pub(super) fn wire(
         (&assembled.repair, &state),
     )?;
     // The per-node GC, filled once the holder's record is reconciled.
-    let gc: Arc<OnceLock<Arc<crate::node_gc::Watch>>> = Arc::default();
+    let gc: GcSlot = Arc::default();
     let collecting = gc_tick::start(&gc, &live, readiness)
         .map_err(|e| BootError::Cluster(format!("the ebs gc thread: {e}")))?;
+    // The drain, filled with the GC: past the high mark, it sheds held
+    // shards kept on node disks only after other holders keep them.
+    let shed: ShedSlot = Arc::default();
+    let shedding = match assembled.search.local_copies() {
+        Some(copies) => Some(
+            ebs_shed::start(&shed, copies, &live)
+                .map_err(|e| BootError::Cluster(format!("the ebs shed thread: {e}")))?,
+        ),
+        None => None,
+    };
     // Where the scrub copies a bad file from, before it can run.
     if let Some(copies) = assembled.search.local_copies() {
         let commits = ebs_drain::deleted_check(config, store).map_err(BootError::Cluster)?;
@@ -233,13 +244,20 @@ pub(super) fn wire(
         assembled,
         (config, ephemeral, store),
         (membership, readiness, clock, (client, auth, live)),
-        &gc,
+        (&gc, &shed),
     )?;
     guards.extend(repairing);
     guards.push(collecting);
+    guards.extend(shedding);
     guards.extend(scrubbing);
     Ok(guards)
 }
+
+/// Where the per-node GC goes once the holder's record is reconciled.
+type GcSlot = Arc<OnceLock<Arc<crate::node_gc::Watch>>>;
+
+/// Where the drain goes once built, for the shed thread.
+type ShedSlot = Arc<OnceLock<Arc<crate::ebs_drain::Evacuation>>>;
 
 /// The holder [`wire`] fills `slot` with.
 fn holder(
@@ -247,7 +265,7 @@ fn holder(
     assembled: &crate::assemble::Assembled,
     (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
     (membership, readiness, clock, (client, auth, live)): At<'_>,
-    gc: &Arc<OnceLock<Arc<crate::node_gc::Watch>>>,
+    (gc, shed): (&GcSlot, &ShedSlot),
 ) -> Result<(), BootError> {
     let Some(copies) = assembled.search.local_copies() else {
         // The holder switch is the cluster's: a node that keeps no copies
@@ -297,7 +315,7 @@ fn holder(
             "the node's drain was set twice".to_owned(),
         ));
     }
-    let (slot, copies) = (Arc::clone(slot), Arc::clone(copies));
+    let (slot, copies, shed) = (Arc::clone(slot), Arc::clone(copies), Arc::clone(shed));
     let own_gates = assembled.role.copy_gates();
     // A drain keeps the sets of the shards this node still writes.
     let role = Arc::clone(&assembled.role);
@@ -368,7 +386,8 @@ fn holder(
             let drawn = Arc::clone(&watch);
             stats.set(Box::new(move || drawn.stats().json())).ok();
             gc.set(watch).ok();
-            ebs_drain::install(&drain, parts, copies, activity, holdings, live, writes);
+            let built = ebs_drain::install(&drain, parts, copies, activity, holdings, live, writes);
+            shed.set(built).ok();
         })
         .map_err(|e| BootError::Cluster(format!("the holdings reconcile thread: {e}")))?;
     Ok(())

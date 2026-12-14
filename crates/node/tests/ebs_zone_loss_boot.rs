@@ -71,6 +71,33 @@ fn write_until(addr: std::net::SocketAddr, stop: &AtomicBool) -> Seen {
     seen
 }
 
+/// The node's `serverless_quorum_log` stats.
+fn quorum_stats(node: &oss_node::boot::Node) -> String {
+    support::request(
+        node.addr(),
+        "GET",
+        "/_nodes/_local/stats/serverless_quorum_log",
+        None,
+    )
+    .text()
+}
+
+/// A count under the writer's `degraded` stats, 0 when absent.
+fn degraded_count(text: &str, key: &str) -> u64 {
+    let Some(at) = text.find("\"degraded\":{") else {
+        return 0;
+    };
+    let part = &text[at..];
+    let Some(k) = part.find(&format!("\"{key}\":")) else {
+        return 0;
+    };
+    part[k + key.len() + 3..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
 /// Whether `node` answers every id of `ids` (and document 1) as found.
 fn serves_all(addr: std::net::SocketAddr, ids: &[u32]) -> Result<(), String> {
     for id in std::iter::once(1).chain(ids.iter().copied()) {
@@ -88,21 +115,37 @@ static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Loses the zone of the shard's writer (`writer_zone`) or of its holder,
 /// then brings it back.
 ///
-/// With three zones a quorum log epoch needs a replica in each of the two
-/// zones besides the writer's (ADR 0901), so a shard whose writer is lost
-/// cannot be taken over until the zone returns: its writes are refused
-/// with a retryable 503 and nothing acknowledged is lost. A shard whose
-/// holder is lost keeps its writer and its open epoch on two copies, and
-/// keeps acknowledging.
-fn lose_zone(writer_zone: bool, zone_count: usize) {
+/// A quorum log epoch wants a replica in each of two zones besides the
+/// writer's (ADR 0901). With three zones and a lost writer's zone, a
+/// successor opens a degraded epoch, both peers in the one other zone
+/// (docs/specs/ebs-zone-loss-writes), and writes resume while the zone is
+/// down; with `degraded_zones` off it cannot, and writes are refused with a
+/// retryable 503 until the zone returns. A shard whose holder is lost
+/// keeps its writer and keeps acknowledging. Nothing acknowledged is lost.
+fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
     let _one = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     ebs_rig::ZONES.store(zone_count, Ordering::Relaxed);
     let fleet = zone_count * 2;
-    // With three zones no takeover can open an epoch; with a fourth it can.
-    let blocked = writer_zone && zone_count == 3;
+    // With three zones and the degraded epoch off no takeover can open an
+    // epoch; with it on, or with a fourth zone, one can.
+    let blocked = writer_zone && zone_count == 3 && !degraded;
     let mut f = ebs_fleet(fleet);
+    if degraded {
+        // Back to three zones 2 s after the zone returns, not 30.
+        let fast = br#"{"persistent":{"serverless.wal.node_log.quorum.roll_after_seconds":2}}"#;
+        let first = f.nodes[0].as_ref().expect("running");
+        let set = support::request(first.addr(), "PUT", "/_cluster/settings", Some(fast));
+        assert_eq!(set.status, 200, "{}", set.text());
+    } else {
+        let off = br#"{"persistent":{"serverless.wal.node_log.quorum.degraded_zones":false}}"#;
+        let first = f.nodes[0].as_ref().expect("running");
+        let set = support::request(first.addr(), "PUT", "/_cluster/settings", Some(off));
+        assert_eq!(set.status, 200, "{}", set.text());
+        // Every node follows the register within its 100 ms poll.
+        std::thread::sleep(Duration::from_secs(1));
+    }
     let lost_zone = Fleet::zone(if writer_zone { f.writer } else { f.holder });
     assert!(
         writer_zone || lost_zone != Fleet::zone(f.writer),
@@ -178,15 +221,16 @@ fn lose_zone(writer_zone: bool, zone_count: usize) {
         );
         // A write in flight when the writer died fails once as a 500 whose
         // cause is the closed replica; every other refusal is a 503.
+        let odd: Vec<&String> = outage
+            .other
+            .iter()
+            .filter(|o| !(o.starts_with("500") && o.contains("replica was closed")))
+            .collect();
         assert!(
-            outage.refused > 0
-                && outage
-                    .other
-                    .iter()
-                    .all(|o| o.starts_with("500") && o.contains("replica was closed")),
-            "every refusal is a 503: {} refused, others {:?}",
+            outage.refused > 0 && odd.is_empty(),
+            "every refusal is a 503: {} refused, {} closed-replica 500s, others {odd:?}",
             outage.refused,
-            outage.other
+            outage.other.len() - odd.len()
         );
         assert!(
             outage.last_refusal.contains("node_log_exception")
@@ -209,8 +253,25 @@ fn lose_zone(writer_zone: bool, zone_count: usize) {
             outage.refused,
             outage.last_refusal
         );
+        let first = outage
+            .acked
+            .iter()
+            .find(|(_, at)| *at > dead_at)
+            .map(|(_, at)| at.saturating_duration_since(dead_at));
+        // A provisional bound: leases of 3 s and a takeover, on one sandbox.
+        assert!(
+            first.is_some_and(|d| d < Duration::from_secs(30)),
+            "writes resumed within 30 s of the loss: {first:?}"
+        );
     }
     let ids: Vec<u32> = outage.acked.iter().map(|(id, _)| *id).collect();
+    if writer_zone && zone_count == 3 && degraded {
+        let all: Vec<String> = f.live().iter().map(|n| quorum_stats(n)).collect();
+        assert!(
+            all.iter().any(|t| degraded_count(t, "opens") >= 1),
+            "a survivor opened a degraded epoch: {all:?}"
+        );
+    }
     // Reads of every acknowledged document, from holders alone.
     let _ = support::request(addr, "POST", "/kept/_refresh", None);
     let objects_during = support::segment_objects(&f.root, "kept");
@@ -266,6 +327,32 @@ fn lose_zone(writer_zone: bool, zone_count: usize) {
         f.all_stats()
     );
     let settled = returned.elapsed();
+    if writer_zone && zone_count == 3 && degraded {
+        // Back on three zones: the writer's degraded epoch ends (idle, by
+        // its upkeep) once the zone has been back for roll_after (2 s
+        // here), and the next write opens one with a peer in each zone.
+        assert!(
+            until(60, || f
+                .live()
+                .iter()
+                .any(|n| degraded_count(&quorum_stats(n), "returns") >= 1)),
+            "a degraded epoch went back to three zones: {:?}",
+            f.live().iter().map(|n| quorum_stats(n)).collect::<Vec<_>>()
+        );
+        let put = support::request(addr, "PUT", "/kept/_doc/back", Some(br#"{"n":0}"#));
+        assert!((200..300).contains(&put.status), "{}", put.text());
+        // The writer that returned opened its next epoch on three zones.
+        let returned_writer = f
+            .live()
+            .into_iter()
+            .find(|n| degraded_count(&quorum_stats(n), "returns") >= 1)
+            .expect("the writer that returned");
+        let text = quorum_stats(returned_writer);
+        assert!(
+            text.contains("\"last_open\":false"),
+            "next epoch on three zones: {text}"
+        );
+    }
     let _ = support::request(addr, "POST", "/kept/_refresh", None);
     let objects_after = support::segment_objects(&f.root, "kept");
     assert!(
@@ -294,6 +381,8 @@ fn lose_zone(writer_zone: bool, zone_count: usize) {
          {} then {}",
         if writer_zone && zone_count == 4 {
             "writer's zone, four zones"
+        } else if writer_zone && !degraded {
+            "writer's zone, degraded epochs off"
         } else if writer_zone {
             "writer's zone"
         } else {
@@ -310,21 +399,27 @@ fn lose_zone(writer_zone: bool, zone_count: usize) {
     );
 }
 
-// docs/specs/ebs-accept AC-9 (EA-viii)
+// docs/specs/ebs-accept AC-9 (EA-viii); docs/specs/ebs-zone-loss-writes AC-1
 #[test]
-fn a_lost_writer_zone_loses_no_acknowledged_document() {
-    lose_zone(true, 3);
+fn a_lost_writer_zone_resumes_writes_on_a_degraded_epoch() {
+    lose_zone(true, 3, true);
+}
+
+// docs/specs/ebs-zone-loss-writes AC-3
+#[test]
+fn with_degraded_zones_off_a_lost_writer_zone_refuses_until_it_returns() {
+    lose_zone(true, 3, false);
 }
 
 // docs/specs/ebs-accept AC-9 (EA-viii)
 #[test]
 fn a_lost_holder_zone_loses_no_acknowledged_document() {
-    lose_zone(false, 3);
+    lose_zone(false, 3, true);
 }
 
 // docs/specs/ebs-accept AC-9 (EA-viii): a fourth zone lets a takeover open
 // an epoch on the two zones besides the successor's, so writes resume.
 #[test]
 fn a_lost_writer_zone_with_a_fourth_zone_resumes_writes() {
-    lose_zone(true, 4);
+    lose_zone(true, 4, true);
 }

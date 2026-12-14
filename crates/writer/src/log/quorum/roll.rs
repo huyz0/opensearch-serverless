@@ -152,7 +152,11 @@ impl QuorumLog {
         live.ended.push(epoch.epoch);
         live.next_open = None;
         bump(&self.counters.ended);
-        bump(&self.counters.rolled_held);
+        if live.return_asked.take() == Some(asked) {
+            bump(&self.counters.degraded_returns);
+        } else {
+            bump(&self.counters.rolled_held);
+        }
         true
     }
 
@@ -178,7 +182,8 @@ impl QuorumLog {
     /// A new set for the epoch's replicas: the own copy and the remaining
     /// peer where they are, and in the failing peer's place a live
     /// candidate in a zone other than the writer's and the remaining
-    /// peer's that answers its incarnation. Nodes rolled away from lately
+    /// peer's that answers its incarnation; with `degraded_zones` on and
+    /// none answering there, one in the remaining peer's zone. Nodes rolled away from lately
     /// are passed over unless no other answers; the failing peer never
     /// comes back. None also when the remaining peer is no longer a live
     /// candidate or the own zone is unknown. The incarnation calls run
@@ -215,19 +220,27 @@ impl QuorumLog {
             .as_str();
         let ranked = pick::rank(&self.node, &own_zone, &candidates);
         let mut asks = 0usize;
-        for avoid_recent in [true, false] {
+        // The first pass asks the others, the second the nodes rolled away
+        // from lately; with degraded zones on, a last pass takes a node in
+        // the remaining peer's zone when no third zone answered
+        // (docs/specs/ebs-zone-loss-writes Z2).
+        let passes: &[(bool, bool)] = if config.degraded_zones {
+            &[(true, false), (false, false), (false, true)]
+        } else {
+            &[(true, false), (false, false)]
+        };
+        for &(avoid_recent, same_zone) in passes {
             for candidate in ranked.iter().flatten() {
                 let node = &candidate.node_id;
-                if candidate.zone == remaining_zone
+                if (candidate.zone == remaining_zone) != same_zone
                     || node == failing_node
+                    || node == remaining_node
                     || live.refused.iter().any(|(n, _)| n == node)
                 {
                     continue;
                 }
-                // The first pass asks the others, the second the nodes
-                // rolled away from lately.
                 let recent = live.rolled_from.iter().any(|(n, _)| n == node);
-                if recent == avoid_recent {
+                if !same_zone && recent == avoid_recent {
                     continue;
                 }
                 if asks >= MAX_ASKS || now.elapsed() >= config.ack_timeout {
@@ -240,6 +253,9 @@ impl QuorumLog {
                         let mut set = replicas.clone();
                         if let Some(slot) = set.get_mut(failing) {
                             *slot = (node.clone(), incarnation);
+                        }
+                        if same_zone {
+                            bump(&self.counters.degraded_rolls);
                         }
                         return Some(set);
                     }

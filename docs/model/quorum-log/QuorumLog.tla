@@ -32,6 +32,7 @@ CONSTANTS
     MaxEpoch,
     MaxOrd,
     MaxWipes,   \* volumes lost (replica restarts on a new incarnation)
+    ZoneLosses, \* sets of replicas lost together with their zone, one wipe each
     Bug,
     NoProc      \* model value for "no value"
 
@@ -403,6 +404,13 @@ Wipe(r) ==
     /\ wipes' = wipes + 1
     /\ UNCHANGED <<reg, wp, cl, acked, published>>
 
+\* A zone lost: every replica in it comes back empty, counted as one loss.
+WipeZone(Z) ==
+    /\ wipes < MaxWipes
+    /\ rep' = [r \in R |-> IF r \in Z THEN FreshRep(rep[r].inc + 1) ELSE rep[r]]
+    /\ wipes' = wipes + 1
+    /\ UNCHANGED <<reg, wp, cl, acked, published>>
+
 Next ==
     \/ \E p \in Procs :
           \/ Start(p) \/ Write(p) \/ Ack(p) \/ Publish(p) \/ End(p)
@@ -420,6 +428,7 @@ Next ==
           \/ \E r \in R : ReplicaForget(r, e)
           \/ \E o \in Ords, r \in R : Replay(e, o, r)
     \/ \E r \in R : Wipe(r)
+    \/ \E Z \in ZoneLosses : WipeZone(Z)
 
 Spec == Init /\ [][Next]_vars
 
@@ -457,6 +466,15 @@ ForgetSafe ==
 Replayable ==
     \A e \in Epochs :
         reg[e].st = "closed" => \A o \in 1..reg[e].L : InPublished(e, o) \/ Readable(e, o) # {}
+
+\* Availability: an open epoch keeps two replicas of its fragment whose
+\* incarnations match, a seal quorum, so it can still be closed. With peers
+\* in two zones one lost zone leaves two; a degraded epoch (both peers in
+\* one zone) loses its quorum with that zone: the known wedge of
+\* docs/specs/ebs-zone-loss-writes Z3, not a loss of acked data.
+Sealable ==
+    \A e \in Epochs :
+        reg[e].st = "open" => Cardinality({r \in reg[e].set : Matching(e, r)}) >= 2
 
 \* One value per entry across everything published.
 PublishedUnique ==

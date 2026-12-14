@@ -416,6 +416,7 @@ pub(crate) fn waiting_on_the_thread() -> (Arc<Evacuation>, Box<dyn Fn() -> usize
 
 mod asks;
 mod pause;
+mod shed;
 mod start;
 mod walks;
 mod wiring;

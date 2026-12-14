@@ -286,7 +286,7 @@ pub(in crate::boot) fn release_deleted(
 }
 
 /// Builds the evacuation over `copies`, the holder's `activity` and the
-/// reconciled `holdings`, and installs it in `drain`.
+/// reconciled `holdings`, installs it in `drain` and returns it.
 pub(in crate::boot) fn install(
     drain: &NodeDrain,
     parts: Parts,
@@ -295,7 +295,7 @@ pub(in crate::boot) fn install(
     holdings: Arc<Holdings>,
     live: Arc<oss_types::settings::Live>,
     writes: crate::ebs_drain::Writes,
-) {
+) -> Arc<Evacuation> {
     // ALLOC: once a node.
     let commits = Arc::new(parts.commits);
     let gates = parts.gates;
@@ -334,7 +334,8 @@ pub(in crate::boot) fn install(
         gates.set_shape(crate::copy_gate::Shape::read(&*now));
         crate::copy_tuning::Tuning::read(&*now).outgoing
     }));
-    drain.install(evacuation);
+    drain.install(Arc::clone(&evacuation));
+    evacuation
 }
 
 #[cfg(test)]
