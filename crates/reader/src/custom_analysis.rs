@@ -70,22 +70,22 @@ impl Defined {
         static SHARED: OnceLock<TextInterner<Registry>> = OnceLock::new();
         let shared = SHARED.get_or_init(TextInterner::new);
         // A descriptor that defines none is not stored.
-        let mut none = false;
+        enum Miss {
+            /// The descriptor defines no analyzer.
+            None,
+            Fails(oss_doc::lucene::custom::AnalysisError),
+        }
         let built = shared.get_with(text, |t| {
             match oss_doc::lucene::custom::from_descriptor(t.as_bytes()) {
                 Ok(Some(r)) => Ok(r),
-                Ok(None) => {
-                    none = true;
-                    Err(None)
-                }
-                Err(e) => Err(Some(e)),
+                Ok(None) => Err(Miss::None),
+                Err(e) => Err(Miss::Fails(e)),
             }
         });
         match built {
             Ok(r) => Ok(Self(Some(r))),
-            Err(None) if none => Ok(Self(None)),
-            // ALLOC: error path; empty, only for a case the builder cannot reach.
-            Err(e) => Err(e.map_or_else(|| ReaderError::Mapping(MappingError(String::new())), bad)),
+            Err(Miss::None) => Ok(Self(None)),
+            Err(Miss::Fails(e)) => Err(bad(e)),
         }
     }
 
