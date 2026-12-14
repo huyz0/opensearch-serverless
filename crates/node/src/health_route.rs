@@ -358,7 +358,7 @@ impl crate::assemble::Assembled {
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
                 .with_quorum_log(Box::new(move || {
                     let replica = quorum.get().and_then(|s| s.stats_json());
-                    crate::quorum_peer::section(replica, writer.quorum_log_stats())
+                    crate::quorum_peer::section(replica, writer.quorum_log_section_stats())
                 }))
                 .with_tail(Box::new(move || tail_writer.tail_stats_json()))
                 .with_cost(crate::cost_stats::stats_section(

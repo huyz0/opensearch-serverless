@@ -47,6 +47,8 @@ pub struct QuorumStats {
     pub roll_skipped_no_set: u64,
     /// Rolls not made: the register held too many epochs.
     pub roll_skipped_bound: u64,
+    /// Epochs rolled because their trim point held too many bytes.
+    pub rolled_held: u64,
     /// The log ended and opens no epoch.
     pub terminal: bool,
 }
@@ -71,6 +73,7 @@ pub(super) struct Counters {
     pub(super) rolled: AtomicU64,
     pub(super) roll_skipped_no_set: AtomicU64,
     pub(super) roll_skipped_bound: AtomicU64,
+    pub(super) rolled_held: AtomicU64,
     /// Mirrors `Live::terminal`, so stats never wait on an append.
     pub(super) terminal: AtomicBool,
 }
@@ -104,6 +107,7 @@ impl Counters {
             rolled: g(&self.rolled),
             roll_skipped_no_set: g(&self.roll_skipped_no_set),
             roll_skipped_bound: g(&self.roll_skipped_bound),
+            rolled_held: g(&self.rolled_held),
             terminal: self.terminal.load(Ordering::Relaxed),
         }
     }

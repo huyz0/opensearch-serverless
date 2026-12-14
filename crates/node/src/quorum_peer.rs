@@ -25,7 +25,7 @@ mod stats;
 
 pub use fleet::{LeaseClock, LeasePeers};
 pub use readers::{QuorumReaders, SealTimeoutNow};
-pub use stats::section;
+pub use stats::{Unpublished, section};
 
 /// Room for a run's fields beside its frames: the writer name, the
 /// numbers, and one length a frame.

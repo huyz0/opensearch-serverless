@@ -162,6 +162,7 @@ impl NodeLogCommitter {
             return 0;
         };
         log.note_complete(&self.take_complete_quorum());
+        self.span_upkeep();
         log.forget_due()
     }
 }

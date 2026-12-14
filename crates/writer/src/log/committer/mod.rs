@@ -28,6 +28,7 @@
 //! holding nothing unpublished is complete, deletable, and leaves the lease.
 
 mod backend;
+mod held;
 mod join;
 mod outcome;
 mod pin;
@@ -92,6 +93,9 @@ pub struct NodeLogCommitter {
     pub(crate) records: AtomicU64,
     pub(crate) hedges: AtomicU64,
     pub(crate) hedges_won: AtomicU64,
+    /// The bytes the tracked epochs hold for their trim points, as last
+    /// counted by [`NodeLogCommitter::span_upkeep`].
+    pub(crate) held: AtomicU64,
     pub(crate) timings: CommitTimings,
     /// Where windows are written: the S3 log or the quorum log.
     pub(crate) backend: backend::Backend,
@@ -165,6 +169,7 @@ impl NodeLogCommitter {
             hedges: AtomicU64::new(0),
             timings: CommitTimings::default(),
             hedges_won: AtomicU64::new(0),
+            held: AtomicU64::new(0),
         }
     }
 

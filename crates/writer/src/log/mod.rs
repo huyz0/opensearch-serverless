@@ -16,6 +16,7 @@ mod hedge;
 mod keeper;
 pub mod quorum;
 pub mod settings;
+mod span;
 mod store;
 mod takeover;
 mod window;
