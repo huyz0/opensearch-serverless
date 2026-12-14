@@ -41,6 +41,7 @@ pub mod mapping;
 mod mapping_alias;
 mod mapping_dates;
 mod mapping_error;
+mod mapping_served;
 mod mapping_types;
 mod mapping_unescape;
 pub mod numbers;

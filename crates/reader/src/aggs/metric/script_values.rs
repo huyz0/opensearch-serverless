@@ -106,7 +106,9 @@ pub(crate) fn fill(
 pub(crate) fn counts_ordinals(agg: &MetricAgg, mapping: &Mapping) -> bool {
     agg.metric == Metric::ValueCount
         && matches!(
-            mapping.get(&agg.field).map(|f| &f.ty),
+            mapping
+                .get(&agg.field)
+                .map(|f| f.read_ty(crate::mapping_served::Served::ValueCountAgg)),
             Some(FieldType::Keyword | FieldType::Ip)
         )
 }

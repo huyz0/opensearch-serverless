@@ -1,6 +1,7 @@
 //! Resolving an aggregation's field as `ValuesSourceConfig.resolve` and
 //! `ValuesSourceRegistry.getAggregator` resolve it, at OpenSearch 3.10.0.
 
+use crate::mapping_served::Served;
 use oss_blob::BlobStore;
 
 use crate::OpenShard;
@@ -206,10 +207,17 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
             Resolved::Geo
         });
     }
-    let format = match &field.ty {
+    let served = match agg.metric {
+        Metric::Terms => Some(Served::TermsAgg),
+        Metric::Cardinality => Some(Served::CardinalityAgg),
+        Metric::ValueCount => Some(Served::ValueCountAgg),
+        _ => None,
+    };
+    let ty = served.map_or(&field.ty, |read| field.read_ty(read));
+    let format = match ty {
         FieldType::Int { .. } | FieldType::Long | FieldType::Date
             if agg.metric == Metric::SignificantTerms
-                || (agg.metric == Metric::RareTerms && field.ty == FieldType::Date) =>
+                || (agg.metric == Metric::RareTerms && *ty == FieldType::Date) =>
         {
             return Err(bad_request(Failure::plain(
                 "illegal_argument_exception",
@@ -217,7 +225,7 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                 format!(
                     "[{}] of the {} field [{}] is not supported by this node yet",
                     agg.metric.name(),
-                    type_name(&field.ty),
+                    type_name(ty),
                     agg.field
                 ),
             )));
@@ -241,7 +249,7 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                 format!(
                     "Field [{}] of type [{}] is not supported for aggregation [{}]",
                     agg.field,
-                    type_name(&field.ty),
+                    type_name(ty),
                     agg.metric.name()
                 ),
             )));
@@ -253,7 +261,7 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                 format!(
                     "[{}] of the {} field [{}] is not supported by this node yet",
                     agg.metric.name(),
-                    type_name(&field.ty),
+                    type_name(ty),
                     agg.field
                 ),
             )));
@@ -290,7 +298,7 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                 format!(
                     "Field [{}] of type [{}] is not supported for aggregation [{}]",
                     agg.field,
-                    type_name(&field.ty),
+                    type_name(ty),
                     agg.metric.name()
                 ),
             )));
@@ -372,14 +380,14 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                 "Can't load fielddata on [{}] because fielddata is unsupported on fields of type \
                  [{}]. Use doc values instead.",
                 agg.field,
-                type_name(&field.ty)
+                type_name(ty)
             ),
         )));
     }
     // Once the field is one the aggregation reads, as Java replaces missing
     // values after resolving the values source.
-    super::missing::check(agg, super::missing::Over::Field(&field.ty))?;
-    if (matches!(field.ty, FieldType::Keyword | FieldType::Ip) && agg.metric != Metric::ValueCount)
+    super::missing::check(agg, super::missing::Over::Field(ty))?;
+    if (matches!(ty, FieldType::Keyword | FieldType::Ip) && agg.metric != Metric::ValueCount)
         || agg.metric == Metric::RareTerms
     {
         return Ok(Resolved::Keyword);

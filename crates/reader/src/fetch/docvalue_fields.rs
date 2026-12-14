@@ -279,7 +279,7 @@ fn kind_of(name: &str, mapping: &Mapping) -> Result<ValueKind, ShardError> {
     let Some(field) = mapping.get(name) else {
         return Ok(ValueKind::Term);
     };
-    let (kind, type_name) = match &field.ty {
+    let (kind, type_name) = match field.read_ty(crate::mapping_served::Served::DocValues) {
         FieldType::Text => {
             // ALLOC: error path; one message.
             return Err(bad_request(format!(
