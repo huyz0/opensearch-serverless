@@ -276,6 +276,8 @@ mod sql_settings;
 mod stock_diff;
 mod stock_export;
 mod stock_export_budget;
+#[cfg(feature = "writer")]
+mod stock_export_ebs;
 mod stock_export_refusals;
 mod stock_export_restore;
 mod stock_restore;

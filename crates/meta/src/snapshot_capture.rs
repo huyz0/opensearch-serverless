@@ -257,7 +257,7 @@ impl SnapshotTaker {
     }
 }
 
-fn shard_capture(shard: u32, manifest: &CommitManifest<'_>) -> ShardCapture {
+pub(crate) fn shard_capture(shard: u32, manifest: &CommitManifest<'_>) -> ShardCapture {
     let files = manifest.files();
     ShardCapture {
         shard,

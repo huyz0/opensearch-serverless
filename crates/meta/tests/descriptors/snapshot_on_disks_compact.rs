@@ -5,10 +5,12 @@
 //! (AC-5).
 
 use oss_blob::BlobStore;
+use oss_blob::Emulator;
 use oss_blob::S3Op::{Head, Put};
 use oss_blob::copy::lucene_file;
 use oss_format::FileLocation;
-use oss_meta::OnDisksError;
+use oss_format::ShardRef;
+use oss_meta::{CopyBuffers, ExportError, ExportTarget, OnDisksError};
 
 use crate::counted;
 use crate::point_in_time::buf;
@@ -149,4 +151,55 @@ fn a_compact_key_names_its_writer_s_blob_and_each_file_s_offset_and_length() {
             "change {change}: {keys:?} {changed:?}"
         );
     }
+}
+
+#[test]
+fn an_export_from_holders_names_the_commit_s_holders_and_refuses_none_reached() {
+    let r = rig(Holders {
+        unreached: true,
+        ..Holders::default()
+    });
+    let described = r
+        .taker
+        .describe_with(&r.d, "logs", &mut buf(), true)
+        .unwrap();
+    let (capture, nodes) = r
+        .taker
+        .capture_shard_held(&described, 0, &mut buf())
+        .unwrap();
+    assert_eq!(nodes, ["h1", "h2", "w1"], "holders, then the writer");
+    assert_eq!(capture.files.len(), r.entries.len());
+    let target = Emulator::new(1 << 20, 1);
+    let to = ExportTarget {
+        store: &target,
+        prefix: "",
+    };
+    let (mut a, mut b) = (vec![0_u8; 4096], vec![0_u8; 4096]);
+    let at = ShardRef {
+        index: "logs",
+        uuid: "u1",
+        shard: 0,
+    };
+    for (named, words) in [(&nodes[..], "reaches none"), (&[][..], "names no node")] {
+        let e = r
+            .taker
+            .export_shard_from_holders(
+                &r.holders,
+                named,
+                at,
+                &capture,
+                &to,
+                "id1",
+                &mut CopyBuffers {
+                    read: &mut a,
+                    write: &mut b,
+                },
+            )
+            .unwrap_err();
+        assert!(
+            matches!(e, ExportError::Unsupported(w) if w.contains(words)),
+            "{e}"
+        );
+    }
+    assert_eq!(target.meter().count(Put), 0);
 }

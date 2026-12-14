@@ -44,7 +44,7 @@ pub struct SnapshotTakeService {
     capture_aliases: bool,
     partial_shards: bool,
     capture_global_state: bool,
-    on_disks: crate::snapshot_ebs::OnDisksTake,
+    pub(crate) on_disks: crate::snapshot_ebs::OnDisksTake,
     store: Arc<dyn BlobStore>,
     base: String,
 }

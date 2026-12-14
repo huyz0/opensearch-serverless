@@ -32,15 +32,15 @@ pub(crate) struct Holders {
     /// Each blob's bytes as the writer laid them out, by key.
     pub(crate) blobs: Mutex<BTreeMap<String, Vec<u8>>>,
     /// Reads still to answer as not held.
-    misses: AtomicU64,
+    pub(crate) misses: AtomicU64,
     /// Run once, at the first miss.
-    on_miss: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    pub(crate) on_miss: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// A byte offset to flip in what is served.
     pub(crate) flip: Mutex<Option<u64>>,
     /// Whether no node is reached.
-    unreached: bool,
+    pub(crate) unreached: bool,
     /// Ranges served.
-    reads: AtomicU64,
+    pub(crate) reads: AtomicU64,
 }
 
 impl RangeSource for Holders {
@@ -189,8 +189,8 @@ pub(crate) fn publish(
 
 pub(crate) struct Rig {
     pub(crate) store: Arc<Emulator>,
-    d: DescriptorStore,
-    taker: SnapshotTaker,
+    pub(crate) d: DescriptorStore,
+    pub(crate) taker: SnapshotTaker,
     pub(crate) holders: Holders,
     pub(crate) entries: Vec<(String, String, u64)>,
     /// Files a later commit added.

@@ -127,6 +127,24 @@ fn export_failed(e: ExportError, repo: &str, name: &str) -> RestError {
     }
 }
 
+/// A copy from the nodes holding an `ebs` commit failed: a read they did
+/// not serve (no longer held, busy, past its deadline) is retryable.
+fn from_holders(e: ExportError, repo: &str, name: &str) -> RestError {
+    match e {
+        ExportError::Holders(_) => refuse(
+            503,
+            "no_shard_available_action_exception",
+            // ALLOC: error path; the failure's words.
+            format!("[{name}] the nodes holding its commit did not serve it ({e}); retry the take"),
+        ),
+        other => export_failed(other, repo, name),
+    }
+}
+
+/// A shard's commit and the nodes holding its files (none when it is in
+/// the bucket).
+type Held = (ShardCapture, Vec<String>);
+
 /// The commit's generation, from its `segments_N` (`N` in base 36).
 fn commit_generation(files: &[oss_meta::ExportedFile]) -> u64 {
     files
@@ -180,7 +198,14 @@ impl SnapshotTakeService {
                 format!("[{repo}] is read-only"),
             ));
         }
-        let described = self.describe(asked, value, false)?;
+        // An `ebs` index is read from the nodes holding it, under the
+        // native take's switch.
+        let described = self.describe(asked, value, self.on_disks.enabled())?;
+        if described.iter().any(DescribedIndex::on_disks) && self.on_disks.peers.get().is_none() {
+            return Err(unsupported(
+                "this node keeps no local copies, so it cannot read an index on node disks for a snapshot",
+            ));
+        }
         let mut inputs = Vec::with_capacity(described.len()); // ALLOC: one entry an index.
         for index in &described {
             if index.bucketed() {
@@ -266,7 +291,7 @@ impl SnapshotTakeService {
             indices: described
                 .iter()
                 .zip(captures)
-                .map(|(d, shards)| d.capture(shards, true))
+                .map(|(d, shards)| d.capture(shards.into_iter().map(|(c, _)| c).collect(), true))
                 .collect::<Vec<IndexCapture>>(), // ALLOC: one entry an index.
         };
         req.body().reserve(MAX_SNAPSHOT_RECORD_BYTES)?;
@@ -287,7 +312,7 @@ impl SnapshotTakeService {
         &self,
         described: &[DescribedIndex],
         value: &mut [u8],
-    ) -> Result<Vec<Vec<ShardCapture>>, RestError> {
+    ) -> Result<Vec<Vec<Held>>, RestError> {
         let mut all = Vec::with_capacity(described.len()); // ALLOC: one entry an index.
         for index in described {
             self.taker
@@ -295,17 +320,24 @@ impl SnapshotTakeService {
                 .map_err(|e| captured(e, &index.name))?;
             let mut taken = Vec::with_capacity(index.units().len()); // ALLOC: one entry a shard.
             for &shard in index.units() {
-                let capture = self
-                    .taker
-                    .capture_shard(index, shard, value)
-                    .map_err(|e| captured(e, &index.name))?;
+                let (capture, nodes) = if index.on_disks() {
+                    self.taker
+                        .capture_shard_held(index, shard, value)
+                        .map_err(|e| crate::snapshot_ebs::refusal(&e, &index.name))?
+                } else {
+                    let capture = self
+                        .taker
+                        .capture_shard(index, shard, value)
+                        .map_err(|e| captured(e, &index.name))?;
+                    (capture, Vec::new())
+                };
                 if capture.lengths.iter().any(|(_, n)| *n > MAX_OBJECT_BYTES) {
                     return Err(unsupported(format!(
                         "[{}] has a file above the {MAX_OBJECT_BYTES}-byte limit of one stored object",
                         index.name
                     )));
                 }
-                taken.push(capture);
+                taken.push((capture, nodes));
             }
             all.push(taken);
         }
@@ -316,7 +348,7 @@ impl SnapshotTakeService {
     fn copy_indices(
         &self,
         described: &[DescribedIndex],
-        captures: &[Vec<ShardCapture>],
+        captures: &[Vec<Held>],
         base: &ExportBase,
         target: &ExportTarget<'_>,
         repo: &str,
@@ -330,21 +362,34 @@ impl SnapshotTakeService {
                 None => new_id().map_err(|e| unavailable(&e))?,
             };
             let mut shards = Vec::with_capacity(taken.len()); // ALLOC: one entry a shard.
-            for capture in taken {
-                let files = self
-                    .taker
-                    .export_shard(
-                        ShardRef {
-                            index: &index.name,
-                            uuid: &index.uuid,
-                            shard: capture.shard,
-                        },
-                        capture,
-                        target,
-                        &id,
-                        &mut CopyBuffers { read, write },
-                    )
-                    .map_err(|e| export_failed(e, repo, &index.name))?;
+            for (capture, nodes) in taken {
+                let from = ShardRef {
+                    index: &index.name,
+                    uuid: &index.uuid,
+                    shard: capture.shard,
+                };
+                let mut buffers = CopyBuffers {
+                    read: &mut *read,
+                    write: &mut *write,
+                };
+                let files = match self.on_disks.peers.get().filter(|_| index.on_disks()) {
+                    Some(peers) => self
+                        .taker
+                        .export_shard_from_holders(
+                            &**peers,
+                            nodes,
+                            from,
+                            capture,
+                            target,
+                            &id,
+                            &mut buffers,
+                        )
+                        .map_err(|e| from_holders(e, repo, &index.name)),
+                    None => self
+                        .taker
+                        .export_shard(from, capture, target, &id, &mut buffers)
+                        .map_err(|e| export_failed(e, repo, &index.name)),
+                }?;
                 shards.push(ExportShard {
                     index_version: commit_generation(&files),
                     files,

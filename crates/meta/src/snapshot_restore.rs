@@ -20,7 +20,7 @@ use oss_format::{
 
 use crate::descriptors::{DescriptorStore, Target};
 use crate::error::MetaError;
-use crate::ranged_source::RangedSource;
+use crate::ranged_source::{RangedSource, StoreRanges};
 
 /// The term container a restored shard's files are written to: the new
 /// index's first term.
@@ -327,7 +327,7 @@ impl SnapshotRestorer {
             let length = length_of(shard, name, &location)?;
             let (dest, _) = to.blob_key(&self.base, name, &whole)?;
             let mut body = RangedSource {
-                store: self.store.as_ref(),
+                store: &StoreRanges(self.store.as_ref()),
                 key: &key,
                 start: offset,
                 length,
