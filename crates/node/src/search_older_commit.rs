@@ -61,21 +61,63 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if !copies.older_retry_due(&format!("{index}/{shard}")) {
             return Err(error);
         }
-        let reopen = || {
-            let key = set_key(index, shard);
-            let stale = {
-                let mut set = self.lock();
-                let ours = set.peek(&key).is_some_and(|open| Arc::ptr_eq(open, held));
-                ours.then(|| set.release(&key)).flatten()
-            };
-            // The stale open goes once the set's lock is released.
-            drop(stale);
-            let newest = self
-                .open_shard_ahead(index, shard, false, oss_reader::ReadAhead::default())
-                .map_err(into_error)?;
-            Ok((newest.stage != held.stage).then_some(newest))
-        };
+        let reopen = || self.reopen_newest(held, index, shard);
         retry_on_newest(error, reopen, again, &|what| copies.note_older_commit(what))
+    }
+}
+
+impl<S: BlobStore + 'static> SearchService<S> {
+    /// For a search that handles its own failures: the newest commit's open
+    /// of shard `shard` of `index` when `error` is a read no holder of
+    /// `held`'s commit answered and a newer commit exists (counted as an
+    /// older-commit 503); `None` otherwise, under the same limits as
+    /// [`Self::retry_older`].
+    pub(super) fn newer_after(
+        &self,
+        held: &Arc<Held<S>>,
+        (index, shard): (&str, u32),
+        error: &SearchError,
+    ) -> Option<Arc<Held<S>>> {
+        if !error.is_no_holder() {
+            return None;
+        }
+        let copies = self.local_copies()?;
+        // ALLOC: one shard name a failed search.
+        if !copies.older_retry_due(&format!("{index}/{shard}")) {
+            return None;
+        }
+        let newest = self.reopen_newest(held, index, shard).ok()??;
+        copies.note_older_commit(OlderCommit::Unanswered);
+        Some(newest)
+    }
+
+    /// Counts a search the newest commit answered after its older one failed.
+    pub(super) fn older_answered(&self) {
+        if let Some(copies) = self.local_copies() {
+            copies.note_older_commit(OlderCommit::Answered);
+        }
+    }
+
+    /// Lets go of `held` if it is still the shard's open, and opens the
+    /// shard again: the newest commit's open when it is not `held`'s commit.
+    fn reopen_newest(
+        &self,
+        held: &Arc<Held<S>>,
+        index: &str,
+        shard: u32,
+    ) -> Result<Option<Arc<Held<S>>>, Box<SearchError>> {
+        let key = set_key(index, shard);
+        let stale = {
+            let mut set = self.lock();
+            let ours = set.peek(&key).is_some_and(|open| Arc::ptr_eq(open, held));
+            ours.then(|| set.release(&key)).flatten()
+        };
+        // The stale open goes once the set's lock is released.
+        drop(stale);
+        let newest = self
+            .open_shard_ahead(index, shard, false, oss_reader::ReadAhead::default())
+            .map_err(into_error)?;
+        Ok((newest.stage != held.stage).then_some(newest))
     }
 }
 
