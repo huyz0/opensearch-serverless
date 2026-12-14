@@ -44,11 +44,28 @@ pub const CANCEL_AFTER_MILLIS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.search.check_interval_docs`: the documents a collecting loop of
+/// a shard scores between two looks at the search's cancel flag and time
+/// limits. 0 keeps the engine's own windows (4,096 documents, doubling to a
+/// million). Dynamic.
+pub const CHECK_INTERVAL_DOCS: IntSetting = IntSetting::new(
+    "serverless.search.check_interval_docs",
+    0,
+    0,
+    1_048_576,
+    Scope::Node,
+    "The documents a shard scores between two checks of the search's cancel \
+     flag, cancel_after_time_interval and timeout; 0 keeps the engine's \
+     windows of 4,096 documents doubling to a million. A smaller window stops \
+     a cancelled search sooner and costs a clock read a window.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     DEFAULT_TIMEOUT_MILLIS.setting(),
     CANCEL_AFTER_MILLIS.setting(),
-    oss_reader::stop::CHECK_INTERVAL_DOCS.setting(),
+    CHECK_INTERVAL_DOCS.setting(),
 ];
 
 pub use oss_reader::stop::{Control, Installed, ShardGuard, current, install, limits_of};
@@ -58,6 +75,21 @@ impl<S: oss_blob::BlobStore + 'static> super::SearchService<S> {
     /// its limits, by the setting: the cluster register's, else the node's,
     /// else 0 (the engine's windows).
     pub(super) fn check_docs(&self) -> i32 {
-        self.node_int(&oss_reader::stop::CHECK_INTERVAL_DOCS)
+        self.node_int(&CHECK_INTERVAL_DOCS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_check_interval_is_a_dynamic_node_setting_from_zero_to_a_million() {
+        let s = CHECK_INTERVAL_DOCS.setting();
+        assert_eq!(s.key, "serverless.search.check_interval_docs");
+        assert!(s.dynamic);
+        assert_eq!(s.scope, Scope::Node);
+        assert!(s.check("0").is_ok() && s.check("1048576").is_ok());
+        assert!(s.check("-1").is_err() && s.check("1048577").is_err());
     }
 }

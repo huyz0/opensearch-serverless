@@ -8,24 +8,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lucene_util::memory::{Entered, Scope};
-use oss_types::settings::{IntSetting, Scope as SettingScope};
-
-/// `serverless.search.check_interval_docs`: the documents a collecting loop of
-/// a shard scores between two looks at the search's cancel flag and time
-/// limits. 0 keeps the engine's own windows (4,096 documents, doubling to a
-/// million). Dynamic.
-pub const CHECK_INTERVAL_DOCS: IntSetting = IntSetting::new(
-    "serverless.search.check_interval_docs",
-    0,
-    0,
-    1_048_576,
-    SettingScope::Node,
-    "The documents a shard scores between two checks of the search's cancel \
-     flag, cancel_after_time_interval and timeout; 0 keeps the engine's \
-     windows of 4,096 documents doubling to a million. A smaller window stops \
-     a cancelled search sooner and costs a clock read a window.",
-)
-.dynamic();
 
 /// What bounds one running search. Shared by the thread that serves it and the
 /// shard threads it fans out to, which only read it.

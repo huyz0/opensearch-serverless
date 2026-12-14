@@ -68,17 +68,6 @@ fn the_url_interval_replaces_the_default_and_a_request_cannot_lift_it() {
 }
 
 #[test]
-fn the_check_interval_is_a_dynamic_node_setting_from_zero_to_a_million() {
-    use oss_types::settings::Scope;
-    let s = crate::stop::CHECK_INTERVAL_DOCS.setting();
-    assert_eq!(s.key, "serverless.search.check_interval_docs");
-    assert!(s.dynamic);
-    assert_eq!(s.scope, Scope::Node);
-    assert!(s.check("0").is_ok() && s.check("1048576").is_ok());
-    assert!(s.check("-1").is_err() && s.check("1048577").is_err());
-}
-
-#[test]
 fn a_shard_guard_carries_the_check_window_and_leaves_no_scope_behind() {
     assert!(
         Control::new().enter_shard(|| panic!("asked")).is_none(),
