@@ -3,7 +3,7 @@
 //! the engine's collecting loops (`serverless.search.check_interval_docs`).
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,16 +26,6 @@ pub const CHECK_INTERVAL_DOCS: IntSetting = IntSetting::new(
      a cancelled search sooner and costs a clock read a window.",
 )
 .dynamic();
-
-/// The window the node's setting gave, 0 for the engine's own.
-static CHECK_DOCS: AtomicI32 = AtomicI32::new(0);
-
-/// Sets the documents between two checks of a search inside a shard; 0 keeps
-/// the engine's windows. Process-wide: a node sets it from its setting before
-/// each search.
-pub fn set_check_docs(docs: i32) {
-    CHECK_DOCS.store(docs.max(0), Ordering::Relaxed);
-}
 
 /// What bounds one running search. Shared by the thread that serves it and the
 /// shard threads it fans out to, which only read it.
@@ -84,10 +74,11 @@ impl Control {
     /// Puts this search's limits on the thread that searches one shard until
     /// the guard drops: the engine's collecting loops check the cancel flag,
     /// `cancel_after_time_interval` and `timeout` every window of documents
-    /// ([`set_check_docs`]) and stop. `None` when the search has no limit and
+    /// (`window`, the documents between two checks; 0 is the engine's own) and
+    /// stop. `window` is asked only when a scope is entered. `None` when the search has no limit and
     /// was not cancelled, so a search with none pays nothing.
     #[must_use]
-    pub fn enter_shard(&self) -> Option<ShardGuard> {
+    pub fn enter_shard(&self, window: impl FnOnce() -> i32) -> Option<ShardGuard> {
         let cancel_after = self.cancel_after.load(Ordering::Relaxed);
         let timeout = self.timeout.load(Ordering::Relaxed);
         if cancel_after == 0 && timeout == 0 && !self.cancelled.load(Ordering::Relaxed) {
@@ -95,7 +86,7 @@ impl Control {
         }
         // ALLOC: one scope a shard of a limited search.
         let scope = Scope::new("search", 0, None);
-        scope.set_check_docs(CHECK_DOCS.load(Ordering::Relaxed));
+        scope.set_check_docs(window());
         let left = |limit: u64| Duration::from_millis(limit).saturating_sub(self.started.elapsed());
         if cancel_after > 0 {
             scope.set_cancel_after(left(cancel_after));
@@ -103,10 +94,12 @@ impl Control {
         if timeout > 0 {
             scope.set_deadline(left(timeout));
         }
+        // Registered first, then the flag read: a cancel that lands between
+        // the two reaches the scope through one or the other.
+        self.scopes().push(Arc::clone(&scope));
         if self.cancelled.load(Ordering::Relaxed) {
             scope.cancel();
         }
-        self.scopes().push(Arc::clone(&scope));
         Some(ShardGuard {
             entered: lucene_util::memory::enter(Arc::clone(&scope)),
         })

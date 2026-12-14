@@ -258,9 +258,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let analyzer = Analyzer::standard(None);
         #[cfg(feature = "coordinator")]
         self.apply_segment_slices();
-        self.apply_check_docs();
         // The request's cancel and time limits reach the shard's collecting loops.
-        let limits = super::stop::current().and_then(|c| c.enter_shard());
+        let limits = super::stop::current().and_then(|c| c.enter_shard(|| self.check_docs()));
         let searched = {
             search_at_effort(
                 open,

@@ -170,4 +170,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0205](0205-a-held-shard-rechecks-its-descriptor-so-a-read-block-takes-effect.md) | A held shard rechecks its descriptor, so a read block takes effect | Accepted |
 | [0206](0206-a-node-keeps-its-slowest-recent-searches-in-bounded-windows.md) | A node keeps its slowest recent searches in bounded windows | Accepted |
 | [0207](0207-cluster-wide-top-queries-ask-each-node-once-on-demand.md) | Cluster-wide top queries ask each node once, on demand | Accepted |
-| [0212](0212-the-engine-looks-at-a-searchs-limits-inside-a-shard.md) | The engine looks at a search's limits inside a shard | Proposed |
+| [0212](0212-the-engine-looks-at-a-searchs-limits-inside-a-shard.md) | The engine looks at a search's limits inside a shard | Accepted |

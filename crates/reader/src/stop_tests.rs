@@ -3,9 +3,6 @@ use std::time::Duration;
 
 use crate::stop::{Control, current, install, limits_of};
 
-/// Held by a test that sets the process-wide check window.
-pub(crate) static WINDOW: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[test]
 fn a_new_search_has_no_limit() {
     let c = Control::new();
@@ -83,36 +80,48 @@ fn the_check_interval_is_a_dynamic_node_setting_from_zero_to_a_million() {
 
 #[test]
 fn a_shard_guard_carries_the_check_window_and_leaves_no_scope_behind() {
-    let _window = WINDOW
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert!(Control::new().enter_shard().is_none(), "no limit, no scope");
+    assert!(
+        Control::new().enter_shard(|| panic!("asked")).is_none(),
+        "no limit, no scope, and the window is not asked"
+    );
     let c = Control::new();
     c.set_timeout(600_000);
-    crate::stop::set_check_docs(777);
     {
-        let _g = c.enter_shard().expect("limited");
+        let _g = c.enter_shard(|| 777).expect("limited");
         assert_eq!(lucene_util::memory::check_docs(), 777);
         assert!(lucene_util::memory::in_scope());
     }
-    crate::stop::set_check_docs(-5);
     assert!(
         !lucene_util::memory::in_scope(),
         "the guard left the thread"
     );
-    let _g = c.enter_shard().expect("limited");
+    let _g = c.enter_shard(|| -5).expect("limited");
     assert_eq!(
         lucene_util::memory::check_docs(),
         0,
         "a negative window is none"
     );
-    crate::stop::set_check_docs(0);
+}
+
+#[test]
+fn a_cancel_racing_the_entry_of_a_shard_reaches_its_scope() {
+    for _ in 0..200 {
+        let c = Control::new();
+        c.set_timeout(600_000);
+        let racer = {
+            let c = std::sync::Arc::clone(&c);
+            std::thread::spawn(move || c.cancel())
+        };
+        let _g = c.enter_shard(|| 0).expect("limited");
+        racer.join().expect("joins");
+        assert!(lucene_util::memory::should_stop(), "the cancel was missed");
+    }
 }
 
 #[test]
 fn a_search_already_cancelled_enters_a_cancelled_scope() {
     let c = Control::new();
     c.cancel();
-    let _g = c.enter_shard().expect("a cancelled search enters");
+    let _g = c.enter_shard(|| 0).expect("a cancelled search enters");
     assert!(lucene_util::memory::should_stop());
 }

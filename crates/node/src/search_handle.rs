@@ -186,9 +186,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             // coordination, what follows the reduce.
             let _fan_out = oss_blob::cost::fan_out();
             let _shard = oss_blob::cost::timed(oss_blob::cost::Part::Shard);
-            self.apply_check_docs();
             // The request's cancel and time limits reach the shard's collecting loops.
-            let _limits = super::stop::current().and_then(|c| c.enter_shard());
+            let _limits = super::stop::current().and_then(|c| c.enter_shard(|| self.check_docs()));
             search_at_effort(
                 shard,
                 &index,

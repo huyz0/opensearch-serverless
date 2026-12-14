@@ -19,10 +19,11 @@ fn a_spent_timeout_leaves_out_the_shards_after_the_first_and_says_timed_out() {
         late.contains(r#""_shards":{"total":2,"successful":2,"skipped":0,"failed":0}"#),
         "{late}"
     );
-    // The first shard is asked, and its own collection stops at the spent timeout,
-    // so it holds no more than the one shard's hits.
+    // The first shard is asked, and its own collection stops at the spent
+    // timeout: it holds no more than its two hits, and the second shard none.
     assert!(
-        !late.contains(r#""total":{"value":4,"relation":"eq"}"#),
+        late.contains(r#""total":{"value":0,"relation":"eq"}"#)
+            || late.contains(r#""total":{"value":2,"relation":"eq"}"#),
         "{late}"
     );
 }
@@ -178,4 +179,30 @@ fn a_body_timeout_marks_a_slow_search_of_one_shard_timed_out() {
     );
     assert_eq!(status, 200, "{text}");
     assert!(text.contains(r#""timed_out":false"#), "{text}");
+}
+
+#[test]
+fn a_search_cancelled_while_its_first_shard_is_about_to_collect_fails_whole() {
+    let node = two("compat-term", "compat-term-uuid", "two");
+    let control = oss_node::search::stop::Control::new();
+    control.set_timeout(600_000);
+    let _held = oss_node::search::stop::install(&control);
+    // The first reserve is the shard's own, made after its stop check and
+    // before it collects: the cancel lands inside the shard.
+    let reserves = std::sync::atomic::AtomicUsize::new(0);
+    let reserve = |_: usize| -> io::Result<()> {
+        if reserves.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            control.cancel();
+        }
+        Ok(())
+    };
+    let said = run(
+        &node,
+        "two",
+        2,
+        r#"{"query":{"term":{"title":"brown"}}}"#,
+        &reserve,
+    )
+    .expect_err("cancelled inside the first shard");
+    assert!(said.contains("task_cancelled_exception"), "{said}");
 }

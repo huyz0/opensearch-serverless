@@ -18,9 +18,20 @@ use oss_blob::{Emulator, PooledStore, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
 use oss_reader::dsl::parse_chunks;
 use oss_reader::search::{Hits, ShardError, search};
-use oss_reader::stop::{Control, set_check_docs};
+use oss_reader::stop::Control;
 use oss_reader::{OpenShard, open_shard};
 use oss_testkit::index::{Spec, blobs};
+
+/// The window the run under test checks at.
+static WINDOW: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+fn set_check_docs(n: i32) {
+    WINDOW.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn window() -> i32 {
+    WINDOW.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 const DOCS: usize = 1_000_000;
 
@@ -63,7 +74,7 @@ fn median(mut runs: Vec<Duration>) -> Duration {
 /// Median time of `body` on `shard`, under the limits of `control` when given.
 fn timed(shard: &OpenShard<Emulator>, body: &str, control: Option<&Control>) -> Duration {
     let one = || {
-        let _guard = control.and_then(Control::enter_shard);
+        let _guard = control.and_then(|c| c.enter_shard(window));
         let started = Instant::now();
         run(shard, body).expect("searches");
         started.elapsed()
@@ -116,7 +127,7 @@ fn cancelled_after(
     std::thread::scope(|scope| {
         for _ in 0..shards {
             scope.spawn(|| {
-                let _guard = control.enter_shard();
+                let _guard = control.enter_shard(window);
                 let _ = run(shard, body);
                 ended.lock().expect("lock").push(Instant::now());
             });

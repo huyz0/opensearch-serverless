@@ -54,11 +54,10 @@ pub static SETTINGS: &[&Setting] = &[
 pub use oss_reader::stop::{Control, Installed, ShardGuard, current, install, limits_of};
 
 impl<S: oss_blob::BlobStore + 'static> super::SearchService<S> {
-    /// Hands the reader the documents between two checks of a limited search
-    /// inside a shard, by the setting: the cluster register's, else the node's,
+    /// The documents a shard of a limited search scores between two checks of
+    /// its limits, by the setting: the cluster register's, else the node's,
     /// else 0 (the engine's windows).
-    pub(super) fn apply_check_docs(&self) {
-        let n = self.node_int(&oss_reader::stop::CHECK_INTERVAL_DOCS);
-        oss_reader::stop::set_check_docs(n);
+    pub(super) fn check_docs(&self) -> i32 {
+        self.node_int(&oss_reader::stop::CHECK_INTERVAL_DOCS)
     }
 }

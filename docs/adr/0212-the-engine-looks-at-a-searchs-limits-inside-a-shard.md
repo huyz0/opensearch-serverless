@@ -1,6 +1,6 @@
 # 0212: The engine looks at a search's limits inside a shard
 
-**Status:** Proposed; accepted after two independent reviews (recorded below).
+**Status:** Accepted after two independent reviews (2026-12-14), each briefed with the diff and not the conclusion; both said accept with fixes, and the fixes are in the pull request.
 
 ## Context
 
@@ -27,4 +27,4 @@
 
 ## Reviews
 
-Recorded in the pull request.
+Both reviews agreed on the Scope design and refused the collector wrapper and the timer thread. Fixes taken: a cancelled filtered kNN fell back to an exact scan (now keeps the walk's hits and the scan stops, lucene-rust); a test that a cut aggregation pass caches nothing; a cancel racing the entry of a shard; the window handed to `enter_shard` instead of a process-wide static, asked only when a limit is set; the timing test replaced by a race test, the time to end left to the benchmark.
