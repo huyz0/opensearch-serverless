@@ -18,7 +18,7 @@ use crate::local_copy::OlderCommit;
 /// Runs `again` once on what `reopen` found when `error` is no holder
 /// answering. `reopen` gives the newest commit's shard when it is not the
 /// one that failed, `None` when it is the same commit (nothing newer to
-/// ask), or the error that reading it ended in. `count` is told each step.
+/// ask), or the error that reading it ended in (the original is answered then). `count` is told each step.
 pub(super) fn retry_on_newest<H, T>(
     error: Box<SearchError>,
     reopen: impl FnOnce() -> Result<Option<H>, Box<SearchError>>,
@@ -31,10 +31,11 @@ pub(super) fn retry_on_newest<H, T>(
     let newest = match reopen() {
         Ok(Some(newest)) => newest,
         Ok(None) => return Err(error),
-        Err(e) => return Err(e),
+        // A newest commit that cannot be read does not turn the failure
+        // the caller saw into another.
+        Err(_) => return Err(error),
     };
     count(OlderCommit::Unanswered);
-    count(OlderCommit::Retried);
     let answered = again(newest)?;
     count(OlderCommit::Answered);
     Ok(answered)
@@ -43,9 +44,9 @@ pub(super) fn retry_on_newest<H, T>(
 impl<S: BlobStore + 'static> SearchService<S> {
     /// Runs `again` on the newest commit of shard `shard` of `index` when
     /// `error` is a read no holder of `held`'s commit answered and a newer
-    /// commit exists; `error` itself otherwise. No retry while the shard's
-    /// holders just all failed on the transport, nor on a node keeping no
-    /// local copies.
+    /// commit exists; `error` itself otherwise. At most one look a second for a shard, none
+    /// while its holders just all failed on the transport, nor on a node
+    /// keeping no local copies.
     pub(super) fn retry_older(
         &self,
         held: &Arc<Held<S>>,
@@ -57,7 +58,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             return Err(error);
         };
         // ALLOC: one shard name a failed search.
-        if copies.shard_cooling(&format!("{index}/{shard}")) {
+        if !copies.older_retry_due(&format!("{index}/{shard}")) {
             return Err(error);
         }
         let reopen = || {

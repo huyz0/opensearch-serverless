@@ -17,7 +17,7 @@ use oss_transport::actions::blob::{BlobReadRequest, BlobReadResponse};
 use super::{body, start};
 use crate::local_copy::{
     LocalCopies, MAX_READ_THROUGH, NoPeer, OlderCommit, OnDisksReadStats, OpenedOnDisks, Peer,
-    PeerSource, ReadPeers,
+    PeerSource, ReadPeers, SHARD_COOL_FOR,
 };
 use crate::peer_blob::{BlobPeer, PeerBlobStore, call_allowance};
 
@@ -368,10 +368,8 @@ fn searches_that_lost_an_older_commit_are_counted_apart_from_unanswered_reads() 
     assert_eq!(rig.stats().older_unanswered, 0, "a read is not a search");
     for what in [
         OlderCommit::Unanswered,
-        OlderCommit::Retried,
         OlderCommit::Answered,
         OlderCommit::Unanswered,
-        OlderCommit::Retried,
     ] {
         rig.copies.note_older_commit(what);
     }
@@ -380,16 +378,26 @@ fn searches_that_lost_an_older_commit_are_counted_apart_from_unanswered_reads() 
         (
             stats.unanswered,
             stats.older_unanswered,
-            stats.retried,
             stats.retry_answered
         ),
-        (1, 2, 2, 1)
+        (1, 2, 1)
     );
     assert!(
         stats
             .json()
-            .contains("\"older_unanswered\":2,\"retried\":2,\"retry_answered\":1"),
+            .contains("\"older_unanswered\":2,\"retry_answered\":1"),
         "{}",
         stats.json()
     );
+}
+
+// docs/specs/ebs-accept AC-7 (EA-vi-e)
+#[test]
+fn a_shard_looks_for_a_newer_commit_once_a_second_not_on_every_failed_search() {
+    let (rig, _holders) = rigged("on-disks-due", &[Holds::Down]);
+    assert!(rig.copies.older_retry_due("logs/3"));
+    assert!(!rig.copies.older_retry_due("logs/3"), "asked just now");
+    assert!(rig.copies.older_retry_due("logs/4"), "another shard");
+    std::thread::sleep(SHARD_COOL_FOR + Duration::from_millis(50));
+    assert!(rig.copies.older_retry_due("logs/3"));
 }

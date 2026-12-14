@@ -62,14 +62,7 @@ fn run(
 fn a_search_no_holder_answered_is_asked_again_on_a_newer_commit_and_counted() {
     let ran = run(no_holder(), Ok(Some(2)), Ok("hits"));
     assert_eq!(ran.out.expect("answered"), "hits");
-    assert_eq!(
-        ran.counts,
-        [
-            OlderCommit::Unanswered,
-            OlderCommit::Retried,
-            OlderCommit::Answered
-        ]
-    );
+    assert_eq!(ran.counts, [OlderCommit::Unanswered, OlderCommit::Answered]);
     assert_eq!(
         (ran.reopened, ran.asked),
         (1, 1),
@@ -81,7 +74,7 @@ fn a_search_no_holder_answered_is_asked_again_on_a_newer_commit_and_counted() {
 fn the_retry_is_one_and_its_failure_is_the_answer() {
     let ran = run(no_holder(), Ok(Some(2)), Err(no_holder()));
     assert!(ran.out.expect_err("failed").is_no_holder());
-    assert_eq!(ran.counts, [OlderCommit::Unanswered, OlderCommit::Retried]);
+    assert_eq!(ran.counts, [OlderCommit::Unanswered]);
     assert_eq!(
         (ran.reopened, ran.asked),
         (1, 1),
@@ -106,9 +99,9 @@ fn only_a_read_no_holder_answered_is_retried() {
 }
 
 #[test]
-fn a_reopen_that_fails_answers_its_own_error() {
+fn a_reopen_that_fails_answers_the_original_error() {
     let ran = run(no_holder(), Err(other()), Ok("never"));
-    assert_eq!(ran.out.expect_err("failed").status, 500);
+    assert!(ran.out.expect_err("failed").is_no_holder());
     assert!(ran.counts.is_empty());
     assert_eq!((ran.reopened, ran.asked), (1, 0));
 }
