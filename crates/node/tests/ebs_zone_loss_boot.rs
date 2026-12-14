@@ -94,18 +94,24 @@ static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// with a retryable 503 and nothing acknowledged is lost. A shard whose
 /// holder is lost keeps its writer and its open epoch on two copies, and
 /// keeps acknowledging.
-fn lose_zone(writer_zone: bool) {
+fn lose_zone(writer_zone: bool, zone_count: usize) {
     let _one = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut f = ebs_fleet(6);
+    ebs_rig::ZONES.store(zone_count, Ordering::Relaxed);
+    let fleet = zone_count * 2;
+    // With three zones no takeover can open an epoch; with a fourth it can.
+    let blocked = writer_zone && zone_count == 3;
+    let mut f = ebs_fleet(fleet);
     let lost_zone = Fleet::zone(if writer_zone { f.writer } else { f.holder });
     assert!(
         writer_zone || lost_zone != Fleet::zone(f.writer),
         "the holder is in the writer's zone"
     );
-    let lost: Vec<usize> = (0..6).filter(|&i| Fleet::zone(i) == lost_zone).collect();
-    let client = (0..6)
+    let lost: Vec<usize> = (0..fleet)
+        .filter(|&i| Fleet::zone(i) == lost_zone)
+        .collect();
+    let client = (0..fleet)
         .find(|&i| Fleet::zone(i) != lost_zone)
         .expect("a survivor");
     let addr = f.nodes[client].as_ref().expect("running").addr();
@@ -140,7 +146,7 @@ fn lose_zone(writer_zone: bool) {
         f.all_stats()
     );
     let repaired = killed.elapsed();
-    let holding: Vec<usize> = (0..6)
+    let holding: Vec<usize> = (0..fleet)
         .filter(|&i| Fleet::zone(i) != lost_zone)
         .filter(|&i| {
             recorded(&f.root, &Fleet::name(i).0)
@@ -165,7 +171,7 @@ fn lose_zone(writer_zone: bool) {
         outage.acked.iter().any(|(_, at)| *at < killed),
         "no document acknowledged before the loss"
     );
-    if writer_zone {
+    if blocked {
         assert_eq!(
             after_loss, 0,
             "a write acknowledged by a shard with no writer and no third zone"
@@ -190,8 +196,10 @@ fn lose_zone(writer_zone: bool) {
             outage.last_refusal
         );
     } else {
-        assert_eq!(
-            outage.refused, 0,
+        // A holder's zone leaves the writer alone; a writer's zone is
+        // refused (and retried) only while the takeover runs.
+        assert!(
+            writer_zone || outage.refused == 0,
             "a write refused: {}",
             outage.last_refusal
         );
@@ -284,7 +292,9 @@ fn lose_zone(writer_zone: bool) {
          kill returned {:.1}s, lost zone's lines copied up {:.1}s after the kill, first write \
          {:.1}s and settled {:.1}s after the zone returned; segment objects in the bucket: \
          {} then {}",
-        if writer_zone {
+        if writer_zone && zone_count == 4 {
+            "writer's zone, four zones"
+        } else if writer_zone {
             "writer's zone"
         } else {
             "holder's zone"
@@ -303,11 +313,18 @@ fn lose_zone(writer_zone: bool) {
 // docs/specs/ebs-accept AC-9 (EA-viii)
 #[test]
 fn a_lost_writer_zone_loses_no_acknowledged_document() {
-    lose_zone(true);
+    lose_zone(true, 3);
 }
 
 // docs/specs/ebs-accept AC-9 (EA-viii)
 #[test]
 fn a_lost_holder_zone_loses_no_acknowledged_document() {
-    lose_zone(false);
+    lose_zone(false, 3);
+}
+
+// docs/specs/ebs-accept AC-9 (EA-viii): a fourth zone lets a takeover open
+// an epoch on the two zones besides the successor's, so writes resume.
+#[test]
+fn a_lost_writer_zone_with_a_fourth_zone_resumes_writes() {
+    lose_zone(true, 4);
 }

@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use oss_blob::state::BlobState;
@@ -24,6 +25,10 @@ use crate::support;
 /// Settings of an `ebs` index in the object store's bucket of its own.
 pub const EBS: &str =
     r#"{"settings":{"index.serverless.storage.mode":"ebs","index.serverless.bucket":"off"}}"#;
+
+/// How many zones the fleet's nodes are spread over (3 unless a test sets it,
+/// while it alone starts a fleet).
+pub static ZONES: AtomicUsize = AtomicUsize::new(3);
 
 /// Node `id` in `zone` of a fleet whose holders confirm copies; started
 /// again over the same `root` it takes its local copies back.
@@ -154,12 +159,15 @@ impl Fleet {
     /// The node's id and zone: `n1` in `az1`, `n2` in `az2`, `n3` in `az3`,
     /// `n4` in `az1` again.
     pub fn name(i: usize) -> (String, String) {
-        (format!("n{}", i + 1), format!("az{}", i % 3 + 1))
+        (
+            format!("n{}", i + 1),
+            format!("az{}", i % ZONES.load(Ordering::Relaxed) + 1),
+        )
     }
 
     /// The zone of node `i`.
     pub fn zone(i: usize) -> usize {
-        i % 3
+        i % ZONES.load(Ordering::Relaxed)
     }
 
     /// Starts node `i` again over its own disk.
