@@ -164,7 +164,7 @@ pub(crate) fn sub_values<S: BlobStore + 'static>(
         .iter()
         .flatten()
         .any(|(_, hits)| hits.len() > spec.from);
-    let fields = super::top_hits::hit_fields(spec, &shard.meta.mapping);
+    let fields = super::top_hits::hit_fields(spec, (&shard.meta.mapping, &shard.meta.analysis));
     let fields = match fields {
         Ok(fields) => fields,
         Err(e) if fetches => return Err(e),

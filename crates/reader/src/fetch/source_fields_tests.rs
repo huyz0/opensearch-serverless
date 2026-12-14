@@ -349,3 +349,29 @@ fn an_object_another_writer_opened_is_joined_not_opened_again() {
     write_fields(&mut out, &hit, br#"{"other":1}"#, &mut opened).expect("writes");
     assert!(out.is_empty() && opened);
 }
+
+#[test]
+fn a_keyword_with_a_normalizer_writes_its_normalised_value() {
+    let mapping = Mapping::from_json(
+        r#"{"properties":{"l":{"type":"keyword","normalizer":"lowercase","ignore_above":4}}}"#,
+    )
+    .expect("mapping");
+    let hit = resolve(&asked(r#"{"fields":["l"]}"#), &mapping).expect("resolves");
+    let write = |source: &str| {
+        let mut out = Vec::new();
+        write_closed(&mut out, &hit, source.as_bytes()).expect("writes");
+        String::from_utf8(out).expect("utf-8")
+    };
+    assert_eq!(
+        write(r#"{"l":["ABC","Äb"]}"#),
+        r#","fields":{"l":["abc","äb"]}"#
+    );
+    // Past `ignore_above` before it is normalised.
+    assert_eq!(write(r#"{"l":"ABCDE"}"#), "");
+    let refused = resolve(
+        &asked(r#"{"fields":[{"field":"l","format":"x"}]}"#),
+        &mapping,
+    )
+    .expect_err("a format");
+    assert!(refused.failure.reason.contains("doesn't support formats"));
+}

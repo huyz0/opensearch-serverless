@@ -18,6 +18,7 @@ use super::docvalue_fields::{DocValueField, HitField, ValueKind};
 use super::source_filter::scratch_bytes;
 use super::source_geo::GeoRead;
 use super::source_map::{Value, java_hash_order, read};
+use super::source_normalize::Normalize;
 use super::source_values::{finite, to_double, to_float, to_half, to_text, to_whole};
 use crate::aggs::metric::date_text::write_date;
 use crate::date::parse_to_millis;
@@ -30,6 +31,9 @@ use crate::search::ShardError;
 /// How a field's source values are read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceType {
+    /// `keyword` with a normalizer: the value's text, unless longer than
+    /// `ignore_above`, as the normalizer writes it.
+    Normalized(Option<i64>, Normalize),
     /// `keyword`: the value's text, unless longer than `ignore_above`.
     Keyword(Option<i64>),
     /// `text`: the value's text.
@@ -99,6 +103,19 @@ pub fn check_alone(others: bool) -> Result<(), ShardError> {
 /// OpenSearch's refusal of a `format` on a field that takes none, or this
 /// node's for a field it does not read.
 pub fn resolve(entries: &[DocValueField], mapping: &Mapping) -> Result<Vec<HitField>, ShardError> {
+    resolve_with(entries, mapping, &crate::custom_analysis::Defined(None))
+}
+
+/// As [`resolve`], with the normalizers the index defines for its keyword fields.
+///
+/// # Errors
+///
+/// As [`resolve`], and for a normalizer the index does not define.
+pub fn resolve_with(
+    entries: &[DocValueField],
+    mapping: &Mapping,
+    analysis: &crate::custom_analysis::Defined,
+) -> Result<Vec<HitField>, ShardError> {
     // ALLOC: one field a distinct matched name, at most MAX_FIELDS.
     let mut out: Vec<HitField> = Vec::new();
     for entry in entries {
@@ -125,7 +142,7 @@ pub fn resolve(entries: &[DocValueField], mapping: &Mapping) -> Result<Vec<HitFi
             let Some(field) = mapping.get(n) else {
                 continue;
             };
-            let ty = source_type(n, field, mapping, entry.format.as_deref())?;
+            let ty = source_type(n, field, (mapping, analysis), entry.format.as_deref())?;
             if out.iter().all(|f| f.name != n) {
                 out.push(HitField {
                     // ALLOC: one name a distinct field, as above.
@@ -157,7 +174,7 @@ pub fn resolve(entries: &[DocValueField], mapping: &Mapping) -> Result<Vec<HitFi
 fn source_type(
     name: &str,
     field: &crate::mapping::Field,
-    mapping: &Mapping,
+    (mapping, analysis): (&Mapping, &crate::custom_analysis::Defined),
     format: Option<&str>,
 ) -> Result<SourceType, ShardError> {
     // ALLOC: error path; one message.
@@ -179,6 +196,21 @@ fn source_type(
                 )));
             }
         },
+        FieldType::Unsupported(_) if field.normalizer.is_some() => {
+            if format.is_some() {
+                return Err(no_format("keyword"));
+            }
+            let name = field.normalizer.clone().unwrap_or_default();
+            let registry = analysis.0.clone();
+            if name != "lowercase"
+                && !registry
+                    .as_deref()
+                    .is_some_and(|r| r.normalizer(&name).is_some())
+            {
+                return Err(refuse("a normalizer the index does not define"));
+            }
+            SourceType::Normalized(field.fetch.ignore_above, Normalize { name, registry })
+        }
         other @ FieldType::Unsupported(_) => {
             // ALLOC: error path; one message.
             return Err(unsupported(&format!(
@@ -290,6 +322,14 @@ fn parse(ty: &SourceType, v: &Value<'_>) -> io::Result<Option<Out>> {
             let text = to_text(v)?;
             let units = i64::try_from(text.encode_utf16().count()).unwrap_or(i64::MAX);
             above.is_none_or(|a| units <= a).then_some(Out::Text(text))
+        }
+        SourceType::Normalized(above, normalize) => {
+            let text = to_text(v)?;
+            let units = i64::try_from(text.encode_utf16().count()).unwrap_or(i64::MAX);
+            if above.is_some_and(|a| units > a) {
+                return Ok(None);
+            }
+            Some(Out::Text(normalize.apply(&text)?))
         }
         SourceType::Int(min, max) => {
             if matches!(v, Value::Str("")) {
