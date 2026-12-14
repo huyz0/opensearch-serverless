@@ -17,7 +17,7 @@ pub enum Component {
 /// The most components an inline chain may hold.
 pub const MAX_INLINE: usize = 32;
 
-const NAME: &str = "_inline";
+pub(super) const NAME: &str = "_inline";
 
 /// Builds the analyzer of `tokenizer`, `char_filters` and `filters`, by the
 /// same resolver an index's settings go through.
@@ -31,6 +31,21 @@ pub fn analyzer(
     char_filters: &[Component],
     filters: &[Component],
 ) -> Result<Analyzer, AnalysisError> {
+    Registry::from_settings(&settings(tokenizer, char_filters, filters)?)?
+        .take(NAME)
+        .ok_or_else(|| AnalysisError::new("the inline analyzer was not built"))
+}
+
+/// The flat settings of the analyzer [`analyzer`] builds, named [`NAME`].
+///
+/// # Errors
+///
+/// As [`analyzer`], for a missing tokenizer or too many components.
+pub(super) fn settings(
+    tokenizer: Option<&Component>,
+    char_filters: &[Component],
+    filters: &[Component],
+) -> Result<Vec<(String, Vec<String>)>, AnalysisError> {
     let tokenizer =
         tokenizer.ok_or_else(|| AnalysisError::new("an inline analysis needs a [tokenizer]"))?;
     if char_filters.len().saturating_add(filters.len()) > MAX_INLINE {
@@ -59,9 +74,7 @@ pub fn analyzer(
     if !filts.is_empty() {
         settings.push((format!("{head}.filter"), filts));
     }
-    Registry::from_settings(&settings)?
-        .take(NAME)
-        .ok_or_else(|| AnalysisError::new("the inline analyzer was not built"))
+    Ok(settings)
 }
 
 /// The name `c` goes by in the settings, adding its definition when it has one.

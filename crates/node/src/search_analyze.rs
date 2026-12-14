@@ -24,6 +24,9 @@ use super::{Answer, SearchService, record_body};
 mod body;
 use body::asked;
 
+#[path = "search_analyze_explain.rs"]
+mod explain;
+
 /// `index.analyze.max_token_count`'s default.
 const MAX_TOKENS: usize = 10_000;
 
@@ -127,6 +130,8 @@ struct Emitter {
     last_offset: i32,
     count: usize,
     gap: i32,
+    /// What an explained token lists beyond its position; none for a plain answer.
+    ext: Option<explain::Ext>,
 }
 
 impl Emitter {
@@ -162,7 +167,7 @@ impl Emitter {
                     ),
                 ));
             }
-            body.reserve(a.term().len().saturating_add(160))?;
+            body.reserve(a.term().len().saturating_add(360))?;
             if self.count > 1 {
                 self.out.push(',');
             }
@@ -176,7 +181,9 @@ impl Emitter {
             );
             push_str(&mut self.out, a.token_type());
             let _ = write!(self.out, ",\"position\":{}", self.last_position);
-            if a.position_length() > 1 {
+            if let Some(ext) = &self.ext {
+                ext.write(a, &mut self.out);
+            } else if a.position_length() > 1 {
                 let _ = write!(self.out, ",\"positionLength\":{}", a.position_length());
             }
             self.out.push('}');
@@ -205,6 +212,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Search(e)) => return resp.send(e.status, JSON, &e.to_body()),
         };
         let asked = asked(&rec)?;
+        if !asked.attributes.is_empty() && !asked.explain {
+            return Err(validation("explain must be true when attributes are given"));
+        }
+        if asked.explain && (asked.normalizer.is_some() || asked.field.is_some()) {
+            return Err(not_supported("explain with a [normalizer] or a [field]"));
+        }
         let index = req.path_param("index");
         if asked.texts.is_empty() {
             return Err(validation("text is missing"));
@@ -360,14 +373,50 @@ impl<S: BlobStore + 'static> SearchService<S> {
         } else {
             0
         };
+        if asked.explain {
+            let staged = if inline {
+                Some(
+                    oss_doc::lucene::custom::staged_inline(
+                        asked.tokenizer.as_ref(),
+                        &asked.char_filters,
+                        &asked.filters,
+                    )
+                    .map_err(|e| RestError::illegal_argument(e.message().to_owned()))?,
+                )
+            } else {
+                held.as_ref()
+                    .filter(|_| custom)
+                    .and_then(|h| h.shard.meta.analysis.registry())
+                    .zip(named)
+                    .and_then(|(r, name)| r.staged(name))
+            };
+            if let Some(staged) = staged {
+                let detail =
+                    explain::detail(&staged, &asked.texts, (gap, &asked.attributes), req.body())?;
+                return resp.send(200, JSON, detail.as_bytes());
+            }
+        }
         let body = req.body();
+        let label = named.unwrap_or("standard");
         // ALLOC: the response, each token's bytes reserved as it is added.
         let mut out = Emitter {
-            out: String::from("{\"tokens\":["),
+            out: if asked.explain {
+                let mut head =
+                    String::from("{\"detail\":{\"custom_analyzer\":false,\"analyzer\":{\"name\":");
+                push_str(&mut head, label);
+                head.push_str(",\"tokens\":[");
+                head
+            } else {
+                String::from("{\"tokens\":[")
+            },
             last_position: -1,
             last_offset: 0,
             count: 0,
             gap,
+            ext: asked.explain.then(|| explain::Ext {
+                attributes: asked.attributes.clone(),
+                keyword: label == "english",
+            }),
         };
         let failed = |e: lucene_analysis::AnalysisError| {
             RestError::exception(
@@ -413,7 +462,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             }
         }
         let mut out = out.out;
-        out.push_str("]}");
+        out.push_str(if asked.explain { "]}}}" } else { "]}" });
         resp.send(200, JSON, out.as_bytes())
     }
 }

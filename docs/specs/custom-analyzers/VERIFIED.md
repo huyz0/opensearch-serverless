@@ -31,3 +31,4 @@
 - AC-18: `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs
 - AC-19: `term_vectors_use_the_analyzers_and_normalizers_the_index_defines` in crates/node/tests/server/boot_custom_analyze.rs
 - AC-20: `percolate_refuses_a_field_with_an_index_defined_analyzer` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-21: `explain_shows_each_stage_of_an_index_analyzer` and `explain_names_inline_definitions_and_marks_stemmed_tokens` in crates/node/tests/server/boot_custom_explain.rs; `explain_lists_the_tokens_of_a_built_in_analyzer_with_their_attributes` in crates/node/tests/it/analyze.rs; stages in crates/doc/src/lucene/custom/tests_stages.rs. The detail's shape and attribute set are written from the Java's source, not compared with its output.

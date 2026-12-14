@@ -20,6 +20,9 @@ pub(super) struct Asked<'r> {
     pub(super) tokenizer: Option<Component>,
     pub(super) char_filters: Vec<Component>,
     pub(super) filters: Vec<Component>,
+    pub(super) explain: bool,
+    /// The attributes `explain` shows, lower-cased; all when none.
+    pub(super) attributes: Vec<String>,
 }
 
 /// The parameters of an inline component's object, read as settings carry
@@ -91,6 +94,8 @@ pub(super) fn asked(rec: &oss_reader::dsl::Recorder) -> Result<Asked<'_>, RestEr
         tokenizer: None,
         char_filters: Vec::new(),
         filters: Vec::new(),
+        explain: false,
+        attributes: Vec::new(),
     };
     if rec.is_empty() {
         return Ok(asked);
@@ -121,6 +126,21 @@ pub(super) fn asked(rec: &oss_reader::dsl::Recorder) -> Result<Asked<'_>, RestEr
             ("analyzer", Some(Kind::String)) => asked.analyzer = Some(p.text()),
             ("field", Some(Kind::String)) => asked.field = Some(p.text()),
             ("normalizer", Some(Kind::String)) => asked.normalizer = Some(p.text()),
+            ("explain", Some(Kind::Bool)) => asked.explain = p.text() == "true",
+            ("attributes", Some(Kind::StartArray)) => {
+                while let Some(kind) = p.next_token() {
+                    match kind {
+                        // ALLOC: one name an attribute the request lists, inside its body.
+                        Kind::String => asked.attributes.push(p.text().to_lowercase()),
+                        Kind::EndArray => break,
+                        _ => {
+                            return Err(RestError::illegal_argument(
+                                "[attributes] must be an array of strings",
+                            ));
+                        }
+                    }
+                }
+            }
             ("tokenizer", Some(Kind::String)) => {
                 asked.tokenizer = Some(Component::Name(p.text().to_owned()));
             }
@@ -129,7 +149,7 @@ pub(super) fn asked(rec: &oss_reader::dsl::Recorder) -> Result<Asked<'_>, RestEr
             ("char_filter", Some(Kind::StartArray)) => asked.char_filters = components(&mut p)?,
             (
                 "text" | "analyzer" | "field" | "normalizer" | "tokenizer" | "filter"
-                | "char_filter",
+                | "char_filter" | "explain" | "attributes",
                 _,
             ) => {
                 return Err(RestError::illegal_argument(format!(
