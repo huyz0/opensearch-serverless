@@ -69,6 +69,8 @@ pub trait ShedHeld: Send + Sync {
 pub struct ShedPass {
     /// Hybrid shards shed.
     pub hybrid: usize,
+    /// Shards kept on node disks whose register was read.
+    pub looked: usize,
     /// Shards whose sets below their register's commit were dropped.
     pub superseded: usize,
     /// Shards let go after other holders kept them.
@@ -137,6 +139,7 @@ impl Evacuation {
                 pass.wait(Waiting::Writer);
                 continue;
             }
+            pass.looked = pass.looked.saturating_add(1);
             match self.commits.look(index, uuid, number) {
                 // A gone index's shards are the GC's (docs/specs/ebs-node-gc).
                 Look::Gone => continue,
@@ -211,8 +214,8 @@ impl ShedHeld for crate::local_copy::LocalCopies {
     }
 }
 
-/// When the next shed pass runs: at once while passes let something go,
-/// else after a wait doubling up to [`BACKOFF_MOST`]; at once again once
+/// When the next shed pass runs: at once while passes let something go
+/// or read nothing, else after a wait doubling up to [`BACKOFF_MOST`]; at once again once
 /// the disk is under high.
 #[derive(Debug)]
 pub struct ShedBackoff {
@@ -238,11 +241,12 @@ impl ShedBackoff {
         self.next.is_none_or(|next| now >= next)
     }
 
-    /// Notes `pass`, run at `now`.
+    /// Notes `pass`, run at `now`: a pass that read no register (no idle
+    /// shard kept on node disks yet) leaves the wait as it was.
     pub fn after(&mut self, pass: &ShedPass, now: Instant) {
         if pass.shed_any() {
             self.under_high();
-        } else {
+        } else if pass.looked > 0 {
             self.next = Some(now.checked_add(self.wait).unwrap_or(now));
             self.wait = self.wait.saturating_mul(2).min(BACKOFF_MOST);
         }

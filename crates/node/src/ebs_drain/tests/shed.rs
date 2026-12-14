@@ -141,7 +141,7 @@ fn past_high_a_shard_on_node_disks_goes_only_after_other_holders_keep_it() {
     let (run, held, commits) = shedding(&["u1/0"], on_disks(5), &link);
     let shed = FakeShed::over(&held, &[true]);
     let done = pass(&run, &shed);
-    assert_eq!(done.copied, 1, "{done:?}");
+    assert_eq!((done.copied, done.looked), (1, 1), "{done:?}");
     // The pass's look, and the keep's look before and after its asks.
     assert_eq!(commits.reads.load(Ordering::SeqCst), 3);
     assert_eq!(held.released(), ["u1/0"]);
@@ -295,7 +295,13 @@ fn passes_that_shed_nothing_wait_longer_each_time_up_to_a_bound() {
     let mut backoff = ShedBackoff::new(first);
     let t = Instant::now();
     assert!(backoff.due(t));
-    let nothing = ShedPass::default();
+    // A pass that read no register leaves the wait alone.
+    backoff.after(&ShedPass::default(), t);
+    assert!(backoff.due(t));
+    let nothing = ShedPass {
+        looked: 1,
+        ..ShedPass::default()
+    };
     backoff.after(&nothing, t);
     assert!(!backoff.due(t + first - Duration::from_millis(1)));
     assert!(backoff.due(t + first));

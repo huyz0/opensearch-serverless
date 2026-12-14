@@ -175,7 +175,9 @@ pub const MIN_SHED_IDLE_MILLIS: i64 = MAX_CONFIRM_TIMEOUT_MILLIS + 15_000;
 
 /// `serverless.copies.shed_idle.enabled`: whether a holder past the high
 /// disk mark sheds held shards no writer asked about for
-/// [`SHED_IDLE_MILLIS`] (hybrid mode: the object store keeps them).
+/// [`SHED_IDLE_MILLIS`]: hybrid ones at once (the object store keeps
+/// them), ones kept on node disks once other holders keep them
+/// (docs/specs/ebs-accept, EA-vi design S).
 pub const SHED_IDLE_ENABLED: BoolSetting = BoolSetting::new(
     "serverless.copies.shed_idle.enabled",
     true,
