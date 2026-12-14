@@ -6,6 +6,8 @@ use std::sync::Arc;
 use lucene_analysis::Analyzer;
 use oss_ext::analyzer::Analyze;
 
+use crate::mapping::MappingError;
+
 use super::{Indexer, custom};
 
 impl Indexer {
@@ -27,14 +29,33 @@ impl Indexer {
     }
 
     /// The analyzer a field that names `named` is indexed with.
-    pub(super) fn analyzer_named(&self, named: Option<&str>) -> &Analyzer {
-        named
-            .and_then(|a| {
-                self.custom
-                    .as_deref()
-                    .and_then(|c| c.get(a))
-                    .or_else(|| self.builtin.get(a))
-            })
-            .unwrap_or(&self.analyzer)
+    ///
+    /// # Errors
+    ///
+    /// A name nothing here resolves is refused, never indexed with the
+    /// standard analyzer: this indexer was not given the analyzers its index
+    /// defines.
+    pub(super) fn analyzer_named(&self, named: Option<&str>) -> Result<&Analyzer, MappingError> {
+        let Some(a) = named else {
+            return Ok(&self.analyzer);
+        };
+        if let Some(found) = self
+            .custom
+            .as_deref()
+            .and_then(|c| c.get(a))
+            .or_else(|| self.builtin.get(a))
+        {
+            return Ok(found);
+        }
+        if matches!(a, "default" | "standard")
+            || self.modules.contains_key(a)
+            || a.starts_with(oss_ext::pin::NAME_PREFIX)
+        {
+            return Ok(&self.analyzer);
+        }
+        // ALLOC: error path; one message.
+        Err(MappingError::illegal_state(&format!(
+            "analyzer [{a}] is not available to this indexer"
+        )))
     }
 }

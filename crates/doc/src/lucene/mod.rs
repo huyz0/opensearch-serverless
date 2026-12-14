@@ -400,7 +400,7 @@ impl Indexer {
             let module = named
                 .and_then(|a| self.modules.get(a))
                 .map(|m| Metered::new(m.as_ref(), &spent));
-            let analyzer = self.analyzer_named(named);
+            let analyzer = self.analyzer_named(named)?;
             self.value(
                 out,
                 number,

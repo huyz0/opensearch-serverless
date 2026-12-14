@@ -7,7 +7,7 @@ Stock clients create indices with `index.analysis.analyzer`, `tokenizer`, `filte
 - AC-1: a create may define `custom` analyzers (a tokenizer, char filters and token filters, each a built-in of OpenSearch or a definition of the index with `type` and parameters) and name them as a `text` field's `analyzer`; the field's values are indexed with that analyzer.
 - AC-2: `match`, `match_phrase`, `multi_match` and `query_string` terms on such a field are analysed by the same analyzer, so an indexed term and a searched term agree; the tail overlay of a not yet published commit indexes with it too.
 - AC-3: the descriptor stores the flat `index.analysis.*` keys as given (arrays as JSON arrays), the form the Java shell's `AnalysisRegistry` reads.
-- AC-4: a create that defines a component, type or parameter this node does not know, a path-based resource (`*_path`), a normalizer, an analyzer named `default*`, or past the caps (64 analyzers, 256 components, 64 KiB), is refused with a typed 400 naming the setting; so is a field naming an analyzer the index does not define, or a `search_analyzer` that differs from the field's analyzer. A node that cannot build a stored definition refuses the open and never falls back to `standard`.
+- AC-4: a create that defines a component, type or parameter this node does not know, a path-based resource (`*_path`), a normalizer, an analyzer named `default*`, or past the caps (64 analyzers, 256 components, 64 KiB, gram sizes over 100 or past the Java's `max_ngram_diff` and shingle diff), is refused with a typed 400 naming the setting; so is a field naming an analyzer the index does not define, or a `search_analyzer` that differs from the field's analyzer. A node that cannot build a stored definition refuses the open and never falls back to `standard`.
 - AC-5: `index.analysis.*` is final after create: an update is refused.
 - AC-6: an index that defines no analysis pays nothing: no extra request, no allocation per query.
 
@@ -21,4 +21,4 @@ No request is added: the settings arrive with the descriptor a writer and a read
 
 ## Not covered
 
-`normalizer`, `_analyze` with inline definitions and `field`, `search_analyzer` and `search_quote_analyzer` that differ, synonyms, stemmers by language, word delimiters, prefix, wildcard, regexp and fuzzy queries on these fields (refused as for a built-in), term vectors, highlight, `analyzer.default`, and updates on a closed index. Later slices of the ADR.
+`normalizer`, `_analyze` with inline definitions and `field`, `search_analyzer` and `search_quote_analyzer` that differ, synonyms, stemmers by language, word delimiters, prefix, wildcard, regexp and fuzzy queries on these fields (refused as for a built-in), term vectors, percolate and dynamic-template analyzers (an indexer that was not given the index's analyzers refuses the field, never indexes it with `standard`), highlight, `analyzer.default`, and updates on a closed index. Later slices of the ADR.

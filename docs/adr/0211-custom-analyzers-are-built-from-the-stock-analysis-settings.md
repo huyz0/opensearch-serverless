@@ -13,7 +13,7 @@ Stock clients create indices with `index.analysis.{analyzer,tokenizer,filter,cha
 - **Mutability:** final after create, as pins are; an update of any `index.analysis.*` key is refused. Closed-index updates are a later slice.
 - **Unsupported parts:** a component, parameter or resource path (`synonyms_path`, `stopwords_path`) the resolver does not know is refused at create with a typed 400 naming it, after building the analyzer once as a dry run. A writer or reader open that cannot build an index's analyzers fails loudly; it never falls back to `standard`.
 - **Multi-term queries** (prefix, wildcard, regexp, fuzzy) on a field with a custom analyzer are refused as they are for built-ins, until the normalizer slice.
-- **No switch:** an index that defines no analysis pays nothing, and the cost of one that does is bounded by caps (definitions per index, bytes per definition, inline list bytes) and by a memory reservation made when the analyzer is built, once per index and not per shard or query.
+- **No switch:** an index that defines no analysis pays nothing, and the cost of one that does is bounded by caps (definitions per index, bytes per definition, inline list bytes) and by size limits on grams and shingles (the Java's diff limits and an absolute bound). An analyzer is rebuilt on each shard open; a cache by descriptor is a later optimisation.
 
 ## Refused
 

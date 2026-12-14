@@ -169,7 +169,14 @@ pub fn flat_of_create(
 }
 
 fn strings_of(key: &str, value: &str) -> Result<Vec<String>, AnalysisError> {
-    if !value.starts_with('[') {
+    // An array arrives as compact JSON text; a pattern such as `[a-z]+` is
+    // a scalar that happens to start with a bracket.
+    if !value.starts_with('[')
+        || !matches!(
+            crate::mapping::json::parse(value.as_bytes()),
+            Ok(Json::Arr(_))
+        )
+    {
         return Ok(vec![value.to_owned()]);
     }
     let bad = || {

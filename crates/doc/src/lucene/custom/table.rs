@@ -271,6 +271,7 @@ pub(super) fn translate(
             "Unknown {label} type [{ty}] for [{name}]: this node does not have it"
         )));
     };
+    bounded(kind, ty, params, name)?;
     let mut args = JavaArgs::new();
     for (k, v) in row.defaults {
         args.put(k, v);
@@ -293,6 +294,57 @@ pub(super) fn translate(
         args.put(lucene, &values.join(","));
     }
     Ok((row.spi, args))
+}
+
+/// The most a gram or shingle size may be: a size past it makes a token
+/// count that grows with the text a document or query holds.
+const MAX_SIZE: i64 = 100;
+
+/// OpenSearch's `index.max_ngram_diff` and `index.max_shingle_diff` defaults.
+const MAX_NGRAM_DIFF: i64 = 1;
+const MAX_SHINGLE_DIFF: i64 = 3;
+
+/// The size limits a definition must hold, as the Java checks the diffs at
+/// create, and an absolute bound the Java does not have.
+fn bounded(kind: Kind, ty: &str, params: &Params, name: &str) -> Result<(), AnalysisError> {
+    let num = |key: &str, default: i64| -> Result<i64, AnalysisError> {
+        match params.get(key).and_then(|v| v.first()) {
+            None => Ok(default),
+            Some(v) => v.trim().parse::<i64>().map_err(|_| {
+                AnalysisError::new(format!(
+                    "{} [{name}]: [{key}] must be a whole number",
+                    kind.label()
+                ))
+            }),
+        }
+    };
+    let refuse = |what: String| AnalysisError::new(format!("{} [{name}]: {what}", kind.label()));
+    match ty {
+        "ngram" | "edge_ngram" => {
+            let (min, max) = (num("min_gram", 1)?, num("max_gram", 2)?);
+            if min < 1 || max < min || max > MAX_SIZE {
+                return Err(refuse(format!(
+                    "min_gram and max_gram must satisfy 1 <= min_gram <= max_gram <= {MAX_SIZE}"
+                )));
+            }
+            if ty == "ngram" && max.saturating_sub(min) > MAX_NGRAM_DIFF {
+                return Err(refuse(format!(
+                    "the difference between max_gram and min_gram must be at most {MAX_NGRAM_DIFF}"
+                )));
+            }
+        }
+        "shingle" => {
+            let (min, max) = (num("min_shingle_size", 2)?, num("max_shingle_size", 2)?);
+            if min < 2 || max < min || max > MAX_SIZE || max.saturating_sub(min) > MAX_SHINGLE_DIFF
+            {
+                return Err(refuse(format!(
+                    "shingle sizes must satisfy 2 <= min <= max, with a difference of at most {MAX_SHINGLE_DIFF}"
+                )));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn only_type(
@@ -353,7 +405,12 @@ fn mapping(
     only_type(params, name, &["mappings"], "char filter")?;
     let mut text = String::new();
     for entry in params.get("mappings").into_iter().flatten() {
-        let (from, to) = entry.split_once("=>").ok_or_else(|| {
+        if entry.contains('\\') {
+            return Err(AnalysisError::new(format!(
+                "char filter [{name}]: mapping [{entry}] has a backslash, which this node does not read yet"
+            )));
+        }
+        let (from, to) = entry.rsplit_once("=>").ok_or_else(|| {
             AnalysisError::new(format!(
                 "char filter [{name}]: mapping [{entry}] is not of the form `a => b`"
             ))

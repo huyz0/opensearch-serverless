@@ -156,3 +156,43 @@ fn a_descriptor_and_a_create_read_alike() {
     let null = vec![("index.analysis.analyzer.my.tokenizer".to_owned(), None)];
     assert!(flat_of_create(&null).is_err());
 }
+
+#[test]
+fn hostile_sizes_and_scalar_brackets_are_handled() {
+    let big = |ty: &str, k: &str, v: &str| {
+        error(&[
+            ("index.analysis.analyzer.a.tokenizer", &["t"]),
+            ("index.analysis.tokenizer.t.type", &[ty]),
+            (k, &[v]),
+        ])
+    };
+    assert!(
+        big(
+            "edge_ngram",
+            "index.analysis.tokenizer.t.max_gram",
+            "100000000"
+        )
+        .contains("max_gram")
+    );
+    assert!(big("ngram", "index.analysis.tokenizer.t.max_gram", "5").contains("difference"));
+    let flat = flat_of_create(&[(
+        "index.analysis.tokenizer.t.pattern".to_owned(),
+        Some("[a-z]+".to_owned()),
+    )])
+    .expect("scalar");
+    assert_eq!(flat[0].1, ["[a-z]+"]);
+    let r = Registry::from_settings(&settings(&[
+        ("index.analysis.analyzer.a.tokenizer", &["t"]),
+        ("index.analysis.tokenizer.t.type", &["pattern"]),
+        ("index.analysis.tokenizer.t.pattern", &["[\\s,]+"]),
+    ]))
+    .expect("built");
+    assert_eq!(terms(&r, "a", "a, b c"), ["a", "b", "c"]);
+    assert!(
+        error(&[
+            ("index.analysis.char_filter.m.type", &["mapping"]),
+            ("index.analysis.char_filter.m.mappings", &["\\u0041 => b"]),
+        ])
+        .contains("backslash")
+    );
+}

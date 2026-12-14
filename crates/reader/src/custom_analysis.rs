@@ -10,7 +10,7 @@ use crate::error::ReaderError;
 use crate::mapping::MappingError;
 
 /// The registry of an index, none for an index that defines no analyzer.
-/// Two are equal when built from equal settings, so the settings decide.
+/// Two are equal when they define the same names.
 #[derive(Clone, Default)]
 pub struct Defined(pub Option<Arc<Registry>>);
 
@@ -24,7 +24,14 @@ impl std::fmt::Debug for Defined {
 
 impl PartialEq for Defined {
     fn eq(&self, other: &Self) -> bool {
-        self.0.is_some() == other.0.is_some()
+        // ALLOC: the names of one index's analyzers, at most 64, compared at open.
+        let names = |d: &Self| -> Vec<String> {
+            d.0.iter()
+                .flat_map(|r| r.names())
+                .map(str::to_owned)
+                .collect()
+        };
+        names(self) == names(other)
     }
 }
 
