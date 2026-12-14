@@ -73,6 +73,11 @@ impl Sim {
         if node.snapping.is_some() || index < raft.snapshot_index().saturating_add(every) {
             return;
         }
+        let members = if bug == SnapBug::ConfigNotAtIndex {
+            raft.members().clone()
+        } else {
+            members
+        };
         let meta = Meta {
             index,
             term,

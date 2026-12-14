@@ -72,7 +72,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-22: `crates/state/tests/fsdisk.rs` and `crates/state/tests/host.rs`.
 - AC-23 to AC-25: `crates/node/src/state_role/tests.rs` and `settings.rs`.
 - AC-27: `crates/state/src/raft/feed_tests.rs`, the simulation's `check_feeds`, `crates/state/tests/wire.rs`, and the conformance test in `crates/node/src/state_role/tests.rs`.
-- AC-28: `crates/state/tests/members.rs`, `crates/state/src/members.rs`, `crates/state/src/raft/membership.rs`, the simulation's `check_members`, and the transport test in `crates/node/src/state_role/tests.rs`.
+- AC-28: `crates/state/tests/members.rs`, `crates/state/src/members.rs`, `crates/state/src/raft/membership.rs`, the simulation's `check_members`, and the transport test in `crates/node/src/state_role/tests.rs`. A configuration read from a snapshot or a reply must pass `Members::check`; a snapshot that carries the configuration in effect instead of the one at its index (`SnapBug::ConfigNotAtIndex`) is caught by the simulation.
 - AC-29: `crates/state/tests/range.rs`, `crates/state/tests/range_edges.rs`, `crates/state/src/range.rs`, the range parts of `crates/state/src/kv.rs`.
 - AC-30: `crates/state/tests/ranges.rs`, `crates/state/src/ranges.rs`.
 - AC-31: `crates/state/tests/host_split.rs`, `crates/state/src/host/mod.rs`.

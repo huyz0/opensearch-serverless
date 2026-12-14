@@ -55,6 +55,9 @@ pub enum SnapBug {
     CompactBeforeDurable,
     /// A snapshot file with no trailer is loaded.
     TrustTornSnapshot,
+    /// A snapshot carries the configuration in effect (which may include a
+    /// change not yet committed) instead of the one at its index.
+    ConfigNotAtIndex,
 }
 
 impl SimConfig {

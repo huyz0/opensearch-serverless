@@ -3,7 +3,7 @@
 //! partitions, lost messages, snapshots and a failing disk, and each
 //! planted fault.
 
-use oss_state::sim::{Chaos, Sim, SimConfig};
+use oss_state::sim::{Chaos, Sim, SimConfig, SnapBug};
 use oss_state::{Bug, Reply};
 
 fn chaos(member: u64) -> Chaos {
@@ -124,6 +124,20 @@ fn a_cut_log_that_keeps_its_configuration_is_caught() {
 #[test]
 fn promoting_a_learner_that_has_not_caught_up_is_caught() {
     assert!(caught(Bug::PromoteEarly));
+}
+
+#[test]
+fn a_snapshot_that_carries_a_change_not_yet_committed_is_caught() {
+    let found = (0..300).any(|seed| {
+        let mut cfg = rough(seed, Bug::None);
+        cfg.snap_bug = SnapBug::ConfigNotAtIndex;
+        let (sim, verdict) = run(cfg, 4_000);
+        verdict.is_err() || !sim.violations().is_empty()
+    });
+    assert!(
+        found,
+        "the net did not see a snapshot with the wrong configuration"
+    );
 }
 
 #[test]

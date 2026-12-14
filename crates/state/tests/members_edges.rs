@@ -123,3 +123,35 @@ fn a_configuration_survives_its_bytes_and_nothing_else_decodes() {
     huge[..4].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(Members::decode(&huge), None);
 }
+
+#[test]
+fn a_configuration_a_group_cannot_hold_does_not_decode() {
+    let good = Members::bootstrap(&[1, 2, 3]);
+    assert!(good.check() && Members::default().check());
+    let bad = |f: &dyn Fn(&mut Members)| {
+        let mut m = good.clone();
+        f(&mut m);
+        assert!(!m.check());
+        assert_eq!(Members::decode(&m.encode()), None);
+    };
+    // A voter that was never added.
+    bad(&|m| {
+        m.voters.insert(9);
+    });
+    // A voter that is also a learner, or removed.
+    bad(&|m| {
+        m.learners.insert(1);
+    });
+    bad(&|m| {
+        m.removed.insert(1);
+    });
+    // No voter at all, or a name for a stranger.
+    bad(&|m| m.voters.clear());
+    bad(&|m| {
+        m.names.insert(77, "n77".into());
+    });
+    // Configured, then wiped to nothing but a name.
+    let mut m = Members::default();
+    m.names.insert(1, "n1".into());
+    assert!(!m.check());
+}

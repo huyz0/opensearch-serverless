@@ -155,7 +155,36 @@ impl Members {
         out
     }
 
-    /// Reads [`Members::encode`]; `None` for anything else.
+    /// Whether the configuration is one a group can hold: nothing at all
+    /// (a replica not yet configured), or voters that are members once
+    /// added, never both voter and learner or removed, within the sizes and
+    /// with a name only for each member.
+    #[must_use]
+    pub fn check(&self) -> bool {
+        if self.ever.is_empty() {
+            return self.voters.is_empty()
+                && self.learners.is_empty()
+                && self.removed.is_empty()
+                && self.names.is_empty();
+        }
+        let members = self.voters.len().saturating_add(self.learners.len());
+        !self.voters.is_empty()
+            && self.voters.len() <= MAX_VOTERS
+            && members <= MAX_MEMBERS
+            && self.voters.is_disjoint(&self.learners)
+            && self.voters.is_subset(&self.ever)
+            && self.learners.is_subset(&self.ever)
+            && self.removed.is_subset(&self.ever)
+            && self.removed.is_disjoint(&self.voters)
+            && self.removed.is_disjoint(&self.learners)
+            && self.names.iter().all(|(id, name)| {
+                name.len() <= MAX_NODE_NAME
+                    && (self.voters.contains(id) || self.learners.contains(id))
+            })
+    }
+
+    /// Reads [`Members::encode`]; `None` for anything else, and for a
+    /// configuration that is not one ([`Self::check`]).
     #[must_use]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut c = crate::opcodec::Cursor(bytes);
@@ -185,13 +214,14 @@ impl Members {
             return None;
         }
         let mut sets = sets.into_iter();
-        Some(Self {
+        let read = Self {
             voters: sets.next()?,
             learners: sets.next()?,
             ever: sets.next()?,
             removed: sets.next()?,
             names,
-        })
+        };
+        read.check().then_some(read)
     }
 }
 
