@@ -8,7 +8,10 @@
 //! naming it, never a silent fallback. The writer, the reader and `_analyze`
 //! call this one function, so an indexed term and a searched term agree.
 
+mod inline;
 mod table;
+
+pub use inline::{Component, MAX_INLINE, analyzer as inline_analyzer};
 
 use std::collections::BTreeMap;
 
@@ -283,6 +286,11 @@ impl Registry {
     /// The analyzer named `name`, when the index defines it.
     pub fn get(&self, name: &str) -> Option<&Analyzer> {
         self.analyzers.get(name)
+    }
+
+    /// Removes and returns the analyzer named `name`.
+    pub fn take(mut self, name: &str) -> Option<Analyzer> {
+        self.analyzers.remove(name)
     }
 
     /// The defined names, sorted.
