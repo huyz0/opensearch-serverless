@@ -24,8 +24,14 @@ impl std::fmt::Debug for Defined {
 
 impl PartialEq for Defined {
     fn eq(&self, other: &Self) -> bool {
-        let mut a = self.0.iter().flat_map(|r| r.names());
-        let mut b = other.0.iter().flat_map(|r| r.names());
+        let mut a = self
+            .0
+            .iter()
+            .flat_map(|r| r.names().chain(r.normalizer_names()));
+        let mut b = other
+            .0
+            .iter()
+            .flat_map(|r| r.names().chain(r.normalizer_names()));
         loop {
             match (a.next(), b.next()) {
                 (None, None) => return true,

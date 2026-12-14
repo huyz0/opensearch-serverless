@@ -18,3 +18,6 @@
 - AC-11: `synonyms_expand_after_a_plain_chain`, `a_synonym_filter_that_this_node_cannot_read_as_opensearch_does_is_refused` in crates/doc/src/lucene/custom/tests_components.rs
 - AC-11: `a_synonym_analyzer_matches_through_its_rules` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-11: `synonym_options_and_graph_positions_are_read`, `synonym_settings_are_checked_even_when_no_analyzer_uses_the_filter`, `synonym_rules_are_bounded_by_what_they_expand_to`, `a_synonym_after_a_parameterised_tokenizer_is_refused` in crates/doc/src/lucene/custom/tests_components.rs
+- AC-12: `a_normalizer_makes_one_term_of_a_keyword_value`, `a_normalizer_that_cannot_normalise_is_refused_by_name` in crates/doc/src/lucene/custom/tests_components.rs
+- AC-12: `a_keyword_normalizer_folds_values_and_term_queries` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-12: `every_read_of_a_normalised_keyword_is_served_or_refused` in crates/node/tests/server/boot_custom_analyzers.rs

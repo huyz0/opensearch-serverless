@@ -40,6 +40,10 @@ pub struct Field {
     /// The analyzer of a quoted (phrase) text when it is not the unquoted
     /// one: the field's `search_quote_analyzer`, `standard` for the standard one.
     pub quote_analyzer: Option<String>,
+    /// The normalizer a `keyword` field names, one the index defines: the
+    /// field is otherwise unsupported, and only the queries that normalise a
+    /// value read it.
+    pub normalizer: Option<String>,
     /// `index`, true by default.
     pub indexed: bool,
     /// `doc_values`, true by default.

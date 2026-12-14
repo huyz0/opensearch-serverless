@@ -92,6 +92,7 @@ src/boolean_query.rs	port	server/src/main/java/org/opensearch/index/mapper/Boole
 src/boolean_query_tests.rs	new		tests of boolean_query.rs
 src/ip_query.rs	port	server/src/main/java/org/opensearch/index/mapper/IpFieldMapper.java@3.10.0	IpFieldType.termQuery, termsQuery and rangeQuery as point queries, with InetAddresses.parseCidr and InetAddressPoint.newPrefixQuery, nextUp and nextDown
 src/ip_query_tests.rs	new		tests of ip_query.rs
+src/lucene_normalized.rs	new		the term queries of a keyword field with a normalizer, split out of lucene_query.rs
 src/lucene_query.rs	port	server/src/main/java/org/opensearch/index/search/MatchQuery.java@3.10.0	each builder's doToQuery, AbstractQueryBuilder.toQuery's boost, Queries.calculateMinShouldMatch, applyMinimumShouldMatch and fixNegativeQueryIfNeeded, and the field types' termQuery and rangeQuery
 src/lucene_query_tests.rs	new		tests of lucene_query.rs
 src/mapping.rs	port	server/src/main/java/org/opensearch/index/mapper/MapperService.java@3.10.0	field types and dotted names from the descriptor's mapping, for the subset's types only; the Java builds full mappers; an object, typed or not, as ObjectMapper.TypeParser (server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@3.10.0) reads it

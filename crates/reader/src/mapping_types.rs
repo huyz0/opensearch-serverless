@@ -331,6 +331,7 @@ pub(crate) fn join_fields(
                 analyzer: None,
                 search_analyzer: None,
                 quote_analyzer: None,
+                normalizer: None,
                 indexed: true,
                 doc_values: true,
                 knn: None,

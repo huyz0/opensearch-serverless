@@ -149,6 +149,7 @@ pub(crate) fn field_sort_with<S: BlobStore + 'static>(
                 analyzer: None,
                 search_analyzer: None,
                 quote_analyzer: None,
+                normalizer: None,
                 indexed: true,
                 doc_values: true,
                 knn: None,

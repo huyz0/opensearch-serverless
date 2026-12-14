@@ -9,10 +9,12 @@
 //! call this one function, so an indexed term and a searched term agree.
 
 mod inline;
+mod normalizer;
 mod special;
 mod table;
 
 pub use inline::{Component, MAX_INLINE, analyzer as inline_analyzer};
+pub use normalizer::normalize;
 
 use std::collections::BTreeMap;
 
@@ -68,6 +70,7 @@ struct Definitions {
     tokenizers: BTreeMap<String, Params>,
     filters: BTreeMap<String, Params>,
     char_filters: BTreeMap<String, Params>,
+    normalizers: BTreeMap<String, Params>,
 }
 
 impl Definitions {
@@ -89,16 +92,17 @@ impl Definitions {
             }
             let (kind, rest) = rest.split_once('.').ok_or_else(|| bad_key(key))?;
             let (name, param) = rest.split_once('.').ok_or_else(|| bad_key(key))?;
+            // A `/` would let a name stand for a keyword's normalizer in the
+            // list of names a mapping is checked against.
+            if name.contains('/') {
+                return Err(bad_key(key));
+            }
             let into = match kind {
                 "analyzer" => &mut out.analyzers,
                 "tokenizer" => &mut out.tokenizers,
                 "filter" => &mut out.filters,
                 "char_filter" => &mut out.char_filters,
-                "normalizer" => {
-                    return Err(AnalysisError::new(format!(
-                        "[{key}]: normalizers are not supported by this node yet"
-                    )));
-                }
+                "normalizer" => &mut out.normalizers,
                 _ => return Err(bad_key(key)),
             };
             // ALLOC: one entry a parameter, inside the 64 KiB bound.
@@ -106,7 +110,7 @@ impl Definitions {
                 .or_default()
                 .insert(param.to_owned(), values.clone());
         }
-        if out.analyzers.len() > MAX_ANALYZERS {
+        if out.analyzers.len().saturating_add(out.normalizers.len()) > MAX_ANALYZERS {
             return Err(AnalysisError::new(format!(
                 "at most {MAX_ANALYZERS} analyzers an index"
             )));
@@ -249,6 +253,7 @@ pub fn from_descriptor(settings: &[u8]) -> Result<Option<Registry>, AnalysisErro
 #[derive(Default)]
 pub struct Registry {
     analyzers: BTreeMap<String, Analyzer>,
+    normalizers: BTreeMap<String, Analyzer>,
 }
 
 impl Registry {
@@ -287,7 +292,15 @@ impl Registry {
             // ALLOC: one analyzer a definition, at most MAX_ANALYZERS.
             analyzers.insert(name.clone(), build(name, params, &defs)?);
         }
-        Ok(Self { analyzers })
+        let mut normalizers = BTreeMap::new();
+        for (name, params) in &defs.normalizers {
+            // ALLOC: one normalizer a definition, at most MAX_ANALYZERS.
+            normalizers.insert(name.clone(), normalizer::build(name, params, &defs)?);
+        }
+        Ok(Self {
+            analyzers,
+            normalizers,
+        })
     }
 
     /// The analyzer named `name`, when the index defines it.
@@ -300,6 +313,17 @@ impl Registry {
         self.analyzers.remove(name)
     }
 
+    /// The normalizer named `name`: a keyword tokenizer with the char filters
+    /// and filters it lists, which turns a keyword value into its one term.
+    pub fn normalizer(&self, name: &str) -> Option<&Analyzer> {
+        self.normalizers.get(name)
+    }
+
+    /// The defined normalizer names, sorted.
+    pub fn normalizer_names(&self) -> impl Iterator<Item = &str> {
+        self.normalizers.keys().map(String::as_str)
+    }
+
     /// The defined names, sorted.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.analyzers.keys().map(String::as_str)
@@ -307,7 +331,7 @@ impl Registry {
 
     /// Whether no analyzer is defined.
     pub fn is_empty(&self) -> bool {
-        self.analyzers.is_empty()
+        self.analyzers.is_empty() && self.normalizers.is_empty()
     }
 }
 

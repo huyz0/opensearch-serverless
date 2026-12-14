@@ -28,6 +28,37 @@ impl Indexer {
         self
     }
 
+    /// A keyword value as its field's normalizer makes it, when it names one
+    /// (`KeywordFieldMapper.normalizeValue`); `None` for a value as it is.
+    pub(super) fn normalized(
+        &self,
+        leaf: &crate::mapping::Leaf,
+        value: &crate::document::FieldValue,
+    ) -> Result<Option<crate::document::FieldValue>, MappingError> {
+        use crate::document::FieldValue;
+        let (FieldValue::Keyword(text), Some(name)) = (
+            value,
+            leaf.get("normalizer")
+                .and_then(crate::mapping::Value::text)
+                .filter(|n| *n != "default" && leaf.ty() == crate::mapping::FieldType::Keyword),
+        ) else {
+            return Ok(None);
+        };
+        let normalizer = self
+            .custom
+            .as_deref()
+            .and_then(|c| c.normalizer(name))
+            .ok_or_else(|| {
+                // ALLOC: error path; one message.
+                MappingError::illegal_state(&format!(
+                    "normalizer [{name}] is not available to this indexer"
+                ))
+            })?;
+        super::custom::normalize(normalizer, text)
+            .map(|t| Some(FieldValue::Keyword(t)))
+            .map_err(|e| MappingError::illegal_state(e.message()))
+    }
+
     /// The analyzer a field that names `named` is indexed with.
     ///
     /// # Errors

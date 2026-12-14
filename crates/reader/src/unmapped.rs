@@ -65,6 +65,7 @@ static AS_TEXT: Field = Field {
     analyzer: None,
     search_analyzer: None,
     quote_analyzer: None,
+    normalizer: None,
     indexed: true,
     doc_values: false,
     knn: None,

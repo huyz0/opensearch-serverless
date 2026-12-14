@@ -13,7 +13,7 @@
 //! does not support) is refused with [`MappingError::unsupported`].
 
 mod alias;
-mod analyzers;
+pub mod analyzers;
 mod binary;
 mod constant;
 mod copy_to;
