@@ -4,6 +4,7 @@
 
 use lucene_analysis::factory::{JavaArgs, MapResourceLoader};
 
+use super::special;
 use super::{AnalysisError, Params};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,7 +39,7 @@ impl Resources {
             })
     }
 
-    fn add(&mut self, text: String) -> String {
+    pub(super) fn add(&mut self, text: String) -> String {
         // ALLOC: one resource an inline list, inside the settings bound.
         let name = format!("inline-{}.txt", self.files.len());
         self.files.push((name.clone(), text));
@@ -53,6 +54,13 @@ enum P {
     Plain(&'static str),
     /// A list joined with commas.
     Csv(&'static str),
+    /// A list written as an inline resource, one entry a line; the argument
+    /// names the resource.
+    List(&'static str),
+    /// A boolean the Lucene factory reads as `1` or `0`.
+    Flag(&'static str),
+    /// A boolean the Lucene factory reads as `true` or `false`.
+    Bool(&'static str),
 }
 
 /// One component: OpenSearch name, factory name, parameter rows and the
@@ -150,7 +158,80 @@ const TOKENIZERS: &[Row] = &[
     ),
 ];
 
+const fn flag(os: &'static str, lucene: &'static str) -> (&'static str, P) {
+    (os, P::Flag(lucene))
+}
+
+const WORD_DELIMITER: &[(&str, P)] = &[
+    flag("generate_word_parts", "generateWordParts"),
+    flag("generate_number_parts", "generateNumberParts"),
+    flag("catenate_words", "catenateWords"),
+    flag("catenate_numbers", "catenateNumbers"),
+    flag("catenate_all", "catenateAll"),
+    flag("split_on_case_change", "splitOnCaseChange"),
+    flag("split_on_numerics", "splitOnNumerics"),
+    flag("preserve_original", "preserveOriginal"),
+    flag("stem_english_possessive", "stemEnglishPossessive"),
+    ("protected_words", P::List("protected")),
+];
+
+const WORD_DELIMITER_GRAPH: &[(&str, P)] = &[
+    flag("generate_word_parts", "generateWordParts"),
+    flag("generate_number_parts", "generateNumberParts"),
+    flag("catenate_words", "catenateWords"),
+    flag("catenate_numbers", "catenateNumbers"),
+    flag("catenate_all", "catenateAll"),
+    flag("split_on_case_change", "splitOnCaseChange"),
+    flag("split_on_numerics", "splitOnNumerics"),
+    flag("preserve_original", "preserveOriginal"),
+    flag("stem_english_possessive", "stemEnglishPossessive"),
+    flag("ignore_keywords", "ignoreKeywords"),
+    ("adjust_offsets", P::Bool("adjustOffsets")),
+    ("protected_words", P::List("protected")),
+];
+
 const FILTERS: &[Row] = &[
+    row("word_delimiter", "wordDelimiter", WORD_DELIMITER, &[]),
+    row(
+        "word_delimiter_graph",
+        "wordDelimiterGraph",
+        WORD_DELIMITER_GRAPH,
+        &[],
+    ),
+    row(
+        "snowball",
+        "snowballPorter",
+        &[("language", P::Plain("language"))],
+        &[],
+    ),
+    row(
+        "elision",
+        "elision",
+        &[
+            ("articles", P::List("articles")),
+            ("articles_case", P::Bool("ignoreCase")),
+        ],
+        &[],
+    ),
+    row(
+        "keep",
+        "keepWord",
+        &[
+            ("keep_words", P::List("words")),
+            ("keep_words_case", P::Bool("ignoreCase")),
+        ],
+        &[],
+    ),
+    row(
+        "keyword_marker",
+        "keywordMarker",
+        &[
+            ("keywords", P::List("protected")),
+            ("ignore_case", P::Bool("ignoreCase")),
+        ],
+        &[],
+    ),
+    row("remove_duplicates", "removeDuplicates", &[], &[]),
     row("lowercase", "lowercase", &[], &[]),
     row("uppercase", "upperCase", &[], &[]),
     row(
@@ -262,8 +343,9 @@ pub(super) fn translate(
     let label = kind.label();
     // The ones that take a list build a resource.
     match (kind, ty) {
-        (Kind::Filter, "stop") => return stop(params, name, resources),
-        (Kind::CharFilter, "mapping") => return mapping(params, name, resources),
+        (Kind::Filter, "stop") => return special::stop(params, name, resources),
+        (Kind::Filter, "stemmer") => return special::stemmer(params, name),
+        (Kind::CharFilter, "mapping") => return special::mapping(params, name, resources),
         _ => {}
     }
     let Some(row) = rows(kind).iter().find(|r| r.os == ty) else {
@@ -272,6 +354,19 @@ pub(super) fn translate(
         )));
     };
     bounded(kind, ty, params, name)?;
+    // Parameters OpenSearch refuses a definition without, so none silently
+    // falls back to a default list.
+    let required = match (kind, ty) {
+        (Kind::Filter, "elision") => Some("articles"),
+        (Kind::Filter, "keep") => Some("keep_words"),
+        (Kind::Filter, "keyword_marker") => Some("keywords"),
+        _ => None,
+    };
+    if let Some(key) = required.filter(|k| !params.contains_key(*k)) {
+        return Err(AnalysisError::new(format!(
+            "{label} [{name}] of type [{ty}] requires [{key}]"
+        )));
+    }
     let mut args = JavaArgs::new();
     for (k, v) in row.defaults {
         args.put(k, v);
@@ -290,8 +385,40 @@ pub(super) fn translate(
                 "{label} [{name}] of type [{ty}]: parameter [{key}] is not supported by this node yet"
             )));
         };
-        let (P::Plain(lucene) | P::Csv(lucene)) = to;
-        args.put(lucene, &values.join(","));
+        match to {
+            P::Plain(lucene) | P::Csv(lucene) => {
+                args.put(lucene, &values.join(","));
+            }
+            P::List(lucene) => {
+                if let Some(bad) = values
+                    .iter()
+                    .find(|v| v.contains('\n') || v.starts_with('#'))
+                {
+                    return Err(AnalysisError::new(format!(
+                        "{label} [{name}]: [{key}] entry [{bad}] cannot be read as a list entry (a newline or a leading #)"
+                    )));
+                }
+                args.put(lucene, &resources.add(values.join("\n")));
+            }
+            P::Flag(lucene) | P::Bool(lucene) => {
+                let on = match (values.as_slice(), matches!(to, P::Flag(_))) {
+                    ([v], flag) => match (v.trim(), flag) {
+                        ("true", true) => "1",
+                        ("false", true) => "0",
+                        ("true", false) => "true",
+                        ("false", false) => "false",
+                        _ => "",
+                    },
+                    _ => "",
+                };
+                if on.is_empty() {
+                    return Err(AnalysisError::new(format!(
+                        "{label} [{name}]: [{key}] must be true or false"
+                    )));
+                }
+                args.put(lucene, on);
+            }
+        }
     }
     Ok((row.spi, args))
 }
@@ -345,80 +472,4 @@ fn bounded(kind: Kind, ty: &str, params: &Params, name: &str) -> Result<(), Anal
         _ => {}
     }
     Ok(())
-}
-
-fn only_type(
-    params: &Params,
-    name: &str,
-    allowed: &[&str],
-    label: &str,
-) -> Result<(), AnalysisError> {
-    for key in params.keys() {
-        if key != "type" && !allowed.contains(&key.as_str()) {
-            return Err(AnalysisError::new(format!(
-                "{label} [{name}]: parameter [{key}] is not supported by this node yet"
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// `stop`: `stopwords` (`_english_`, `_none_` or a list), `ignore_case`.
-fn stop(
-    params: &Params,
-    name: &str,
-    resources: &mut Resources,
-) -> Result<(&'static str, JavaArgs), AnalysisError> {
-    only_type(params, name, &["stopwords", "ignore_case"], "token filter")?;
-    let mut args = JavaArgs::new();
-    if let Some(case) = params.get("ignore_case") {
-        args.put("ignoreCase", &case.join(","));
-    }
-    let words = params.get("stopwords").map(Vec::as_slice);
-    match words {
-        None | Some([]) => {}
-        Some([one]) if one == "_english_" => {}
-        Some([one]) if one == "_none_" => {
-            args.put("words", &resources.add(String::new()));
-            args.put("format", "wordset");
-        }
-        Some(list) => {
-            if list.iter().any(|w| w.starts_with('_') && w.ends_with('_')) {
-                return Err(AnalysisError::new(format!(
-                    "token filter [{name}]: the named stop word lists other than _english_ and _none_ are not supported by this node yet"
-                )));
-            }
-            let text = list.join("\n");
-            args.put("words", &resources.add(text));
-            args.put("format", "wordset");
-        }
-    }
-    Ok(("stop", args))
-}
-
-/// `mapping`: `mappings` as `a => b` entries, written as Lucene's file.
-fn mapping(
-    params: &Params,
-    name: &str,
-    resources: &mut Resources,
-) -> Result<(&'static str, JavaArgs), AnalysisError> {
-    only_type(params, name, &["mappings"], "char filter")?;
-    let mut text = String::new();
-    for entry in params.get("mappings").into_iter().flatten() {
-        if entry.contains('\\') {
-            return Err(AnalysisError::new(format!(
-                "char filter [{name}]: mapping [{entry}] has a backslash, which this node does not read yet"
-            )));
-        }
-        let (from, to) = entry.rsplit_once("=>").ok_or_else(|| {
-            AnalysisError::new(format!(
-                "char filter [{name}]: mapping [{entry}] is not of the form `a => b`"
-            ))
-        })?;
-        let quote = |s: &str| s.trim().replace('\\', "\\\\").replace('"', "\\\"");
-        text.push_str(&format!("\"{}\" => \"{}\"\n", quote(from), quote(to)));
-    }
-    let mut args = JavaArgs::new();
-    args.put("mapping", &resources.add(text));
-    Ok(("mapping", args))
 }

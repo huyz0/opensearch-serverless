@@ -11,6 +11,7 @@ Stock clients create indices with `index.analysis.analyzer`, `tokenizer`, `filte
 - AC-5: `index.analysis.*` is final after create: an update is refused.
 - AC-6: an index that defines no analysis pays nothing: no extra request, no allocation per query.
 - AC-9: a text field's `search_analyzer` and `search_quote_analyzer` (an analyzer the index defines, a built-in or `standard`) read a query apart from the index analyzer; a pin's module still reads and searches alike.
+- AC-10: token filters `word_delimiter`, `word_delimiter_graph`, `snowball`, `stemmer` (`english`, `porter`, `light_english`, `minimal_english`, `porter2`), `elision`, `keep`, `keyword_marker` and `remove_duplicates` build with OpenSearch's parameters, lists inline; an `elision`, `keep` or `keyword_marker` without its list, another stemmer language, or a `*_path`, `type_table` or `keywords_pattern` parameter is a 400 at create naming it.
 - AC-7: `_analyze` with an index in the path and an `analyzer` the index defines returns that analyzer's tokens; an undefined name is a 400.
 - AC-8: `_analyze` with `tokenizer`, `filter` and `char_filter` (names or objects) builds the chain through the same resolver; an unknown component or parameter, a missing tokenizer, or an `analyzer` beside inline parts is a 400.
 
@@ -24,4 +25,4 @@ No request is added: the settings arrive with the descriptor a writer and a read
 
 ## Not covered
 
-`normalizer`, `_analyze` with `field`, synonyms, stemmers by language, word delimiters, prefix, wildcard, regexp and fuzzy queries on these fields (refused as for a built-in, and on a field whose search analyzer differs from its index analyzer: also highlighting, `more_like_this`, `intervals` and suggesters), term vectors, percolate and dynamic-template analyzers (an indexer that was not given the index's analyzers refuses the field, never indexes it with `standard`), highlight, `analyzer.default`, and updates on a closed index. Later slices of the ADR.
+`normalizer`, `_analyze` with `field`, synonyms, stemmer languages other than English (the `snowball` filter takes its language), prefix, wildcard, regexp and fuzzy queries on these fields (refused as for a built-in, and on a field whose search analyzer differs from its index analyzer: also highlighting, `more_like_this`, `intervals` and suggesters), term vectors, percolate and dynamic-template analyzers (an indexer that was not given the index's analyzers refuses the field, never indexes it with `standard`), highlight, `analyzer.default`, and updates on a closed index. Later slices of the ADR.

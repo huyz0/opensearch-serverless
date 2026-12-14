@@ -9,6 +9,7 @@
 //! call this one function, so an indexed term and a searched term agree.
 
 mod inline;
+mod special;
 mod table;
 
 pub use inline::{Component, MAX_INLINE, analyzer as inline_analyzer};
