@@ -157,11 +157,27 @@ impl WriterRole {
             return Err("the shard is held here already".to_owned());
         }
         // An `ebs` shard handed here could not open: refused before the old
-        // holder hands it over, from the index cache (no request).
-        let cached = self
+        // holder hands it over, from the index cache (no request). While an
+        // old build is alive an index the cache lacks is read once: the
+        // hand-over's open trusts this prepare and checks the fleet no more.
+        let mut cached = self
             .routes
             .cached(index_name)
             .filter(|i| i.uuid == index_uuid);
+        if cached.is_none()
+            && let Some(why) = self.fleet_lacking_ebs()
+        {
+            cached = self
+                .routes
+                .index(index_name)
+                .filter(|i| i.uuid == index_uuid);
+            if cached.is_none() {
+                // ALLOC: error path; one message.
+                return Err(format!(
+                    "[{index_name}][{shard}] could not be read while {why}"
+                ));
+            }
+        }
         let ebs = cached.as_ref().is_some_and(|i| i.ebs);
         let on_disks = cached.as_ref().is_some_and(|i| i.on_disks);
         if let Some(why) = self.refuse_open(ebs) {

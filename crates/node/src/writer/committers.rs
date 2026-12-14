@@ -307,6 +307,13 @@ impl WriterRole {
         Some(format!("[{index}][{shard}] is on node disks and {why}"))
     }
 
+    /// Why the fleet cannot serve `ebs` indices: a live node whose build
+    /// does not, from the leases last set (no request); `None` when every
+    /// one does or none was set yet.
+    pub(super) fn fleet_lacking_ebs(&self) -> Option<String> {
+        self.committer.fleet.get().and_then(|f| f.lacking_ebs())
+    }
+
     /// Lets this role take a shard on node disks while it has no copy gates,
     /// for a role that keeps no copies by design (a test rig): a take with a
     /// commit then refuses at its keep, after the head is taken. Without
