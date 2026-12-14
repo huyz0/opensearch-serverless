@@ -31,7 +31,8 @@ pub enum CaptureError {
     /// The index is one this slice cannot freeze.
     Unsupported(&'static str),
     /// The index keeps its segments on node disks (an `ebs` index), which a
-    /// copy made from the object store would miss.
+    /// copy made from the object store would miss, and whose holders keep no
+    /// older commit for a view to read.
     OnNodeDisks,
     /// A shard has published nothing, so there is no commit to freeze, and a
     /// view of the rest would silently cover part of the index.
@@ -182,6 +183,11 @@ impl PointInTimeStore {
             Target::Index(record) => {
                 if oss_format::is_restoring(record.settings) {
                     return Err(CaptureError::Restoring);
+                }
+                // Holders keep only the newest commits of a shard on node
+                // disks, so a view could not be read once they let go.
+                if oss_format::on_node_disks(&record) {
+                    return Err(CaptureError::OnNodeDisks);
                 }
                 // A bucketed index is one shard, whose commit is in its bucket.
                 let units = if record.bucket.is_some() {

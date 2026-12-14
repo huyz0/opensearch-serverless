@@ -272,17 +272,17 @@ fn a_shard_whose_gate_keeps_its_own_copy_never_packs() {
     let published = p
         .publish(&dir, &commit(&mut s, "a"), 3, NODE, 0, 1)
         .expect("published");
-    assert_eq!(published.blobs.len(), 1, "a blob of its own");
+    assert!(published.blobs.is_empty(), "nothing uploaded");
     let manifest = CommitManifest::parse(&published.manifest).unwrap();
     assert!(
         manifest
             .files()
             .iter()
-            .all(|f| !matches!(f.location, FileLocation::NodePacked { .. }))
+            .all(|f| matches!(f.location, FileLocation::OnDisks { .. }))
     );
     assert_eq!(
         e.meter().count(S3Op::Put),
-        2,
-        "the blob and the swap; no pack, no ledger"
+        1,
+        "the swap alone: no blob, no pack, no ledger"
     );
 }

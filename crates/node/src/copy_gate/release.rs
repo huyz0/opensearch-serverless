@@ -30,7 +30,9 @@ impl ShardGate {
     pub(super) fn enough(&self, key: Key, confirmed: &[(String, String)]) -> GateVerdict {
         // ALLOC: at most MAX_HOLDERS names, once a round found enough.
         let names = confirmed.iter().take(MAX_HOLDERS).map(|(n, _)| n.clone());
-        self.state().confirmed = Some((key, names.collect()));
+        let mut state = self.state();
+        state.confirmed = Some((key, names.collect()));
+        state.enough_at = Some(key);
         GateVerdict::Enough
     }
 
@@ -57,7 +59,11 @@ impl ShardGate {
     /// enough names any (a round cut short after it, by a pack deadline,
     /// never hands them to a later commit over the same generation).
     pub(super) fn round_config(&self) -> super::GateConfig {
-        self.state().confirmed = None;
+        {
+            let mut state = self.state();
+            state.confirmed = None;
+            state.enough_at = None;
+        }
         self.config()
     }
 
@@ -88,6 +94,12 @@ impl ShardGate {
     pub(super) fn release_after(&self, key: Key) {
         let gone: Vec<String> = {
             let mut state = self.state();
+            // A shard on node disks has no bucket copy to fall back on: what
+            // it let go of is released only after a round that found this
+            // commit enough, never after one a gate in observe mode let by.
+            if self.on_disks() && state.enough_at.take() != Some(key) {
+                return;
+            }
             let Some((_, asked)) = state.asked.take().filter(|(k, _)| *k == key) else {
                 return;
             };

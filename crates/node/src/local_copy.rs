@@ -40,8 +40,8 @@ pub use held::peer_hold::{Dial, Dialed, HOLD_DEADLINE, PeerHoldCounts};
 pub use held::{SCRUB_PEER_DEADLINE, ScrubSource, ScrubSources};
 pub use peers::{
     FIRST_BYTE, LARGE_READ, MAX_ASKED, MAX_READ_THROUGH, MIN_PEER_RATE, MISSES_MAX, NoPeer,
-    ON_DISKS_BUDGET, OnDisksReadStats, OpenedOnDisks, Peer, PeerSource, PeerStats, READ_DEADLINE,
-    ReadPeers, ReadStats, SHARD_COOL_FOR,
+    ON_DISKS_BUDGET, OlderCommit, OnDisksReadStats, OpenedOnDisks, Peer, PeerSource, PeerStats,
+    READ_DEADLINE, ReadPeers, ReadStats, SHARD_COOL_FOR,
 };
 pub use scrub::{
     Cursor, Found, REPAIRS_PER_TICK, RETRY_FIRST, RETRY_MAX, Repair, SAVE_AFTER, ScrubRun,

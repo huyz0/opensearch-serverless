@@ -337,3 +337,48 @@ fn the_nodes_a_take_copied_from_are_let_go_after_the_first_publish_unless_asked(
         &link.sent()[before..]
     );
 }
+
+// docs/specs/ebs-accept EA-vii: an `ebs` shard has no bucket copy, so a gate
+// in observe mode still answers by its round, and what a take copied from is
+// released only after a round that found the commit enough.
+#[test]
+fn an_observing_gate_on_node_disks_enforces_and_releases_nothing_after_a_short_round() {
+    for mode in [Mode::Observe, Mode::Off] {
+        observing_gate_short(mode);
+    }
+}
+
+fn observing_gate_short(mode: Mode) {
+    let link = Scripted::new(Box::new(|_, _| Err(crate::copy_gate::LinkError::Lost)));
+    let (gates, _) = gates(fleet(), &link, mode);
+    let keeper = Arc::new(Keeper {
+        own: Mutex::default(),
+        taken: Mutex::default(),
+        refuse: None,
+    });
+    assert!(gates.set_own_keep(keeper as Arc<dyn OwnKeep>));
+    assert!(gates.set_index_on_disks(Box::new(|_, _| Some(true))));
+    assert!(gates.set_on_disks_store(Arc::new(oss_blob::Emulator::new(1 << 20, 1))));
+    let seed = gates.keep_taken(&AT, (&register(), 7), Some("b2")).unwrap();
+    gates.seed_taken(&AT, seed);
+    let gate = gates.for_shard("logs", "u1", 0);
+    let entries = entries(&["_0.cfs", "_0.si", "_1.cfs"]);
+    let commit = GateCommit {
+        term: 3,
+        generation: 7,
+        entries: &entries,
+        source: Some(&Directory),
+    };
+    assert_eq!(
+        gate.confirm(&commit, LONG),
+        GateVerdict::Short,
+        "no copy confirmed: observe does not let it through"
+    );
+    // Even if its swap were reported, nobody is let go of.
+    let before = link.sent().len();
+    gate.swapped(&commit);
+    assert!(
+        link.sent()[before..].iter().all(|(_, r)| !r.release),
+        "nothing released after a short round"
+    );
+}

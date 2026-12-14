@@ -263,6 +263,13 @@ fn a_successor_opens_an_ebs_shard_from_its_holders_and_keeps_only_what_it_adds()
         }),
         "a live node records the shard"
     );
+    // AC-5 (EA-vii): neither the first writer's publishes nor the successor's
+    // put a segment object in the bucket.
+    assert_eq!(
+        support::segment_objects(&root, "taken"),
+        Vec::<String>::new(),
+        "no segment object"
+    );
 }
 
 /// Removes every segment blob of index `index` from the store at `root`,

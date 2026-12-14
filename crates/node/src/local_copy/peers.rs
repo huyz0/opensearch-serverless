@@ -18,7 +18,7 @@ use oss_blob::copy::{Extents, Pace};
 use oss_blob::{BlobError, BlobStore};
 
 pub use on_disks::OpenedOnDisks;
-pub use on_disks_read::{ON_DISKS_BUDGET, OnDisksReadStats, SHARD_COOL_FOR};
+pub use on_disks_read::{ON_DISKS_BUDGET, OlderCommit, OnDisksReadStats, SHARD_COOL_FOR};
 pub(super) use read_through::PeerFirst;
 pub use read_through::{LARGE_READ, MAX_READ_THROUGH, READ_DEADLINE, ReadStats};
 pub(in crate::local_copy) use read_through::{Named, named};

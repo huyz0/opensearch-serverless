@@ -193,6 +193,12 @@ impl ShardGate {
         if let Some(mode) = *known {
             config.mode = mode;
         }
+        // A shard on node disks publishes no bucket copy: only a round that
+        // confirms copies may let a commit through, whatever the mode (off
+        // included: an off gate would swap a manifest naming no object).
+        if self.on_disks() {
+            config.mode = Mode::Enforce;
+        }
         config
     }
 
