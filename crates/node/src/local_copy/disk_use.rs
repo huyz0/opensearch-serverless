@@ -22,6 +22,10 @@ pub(super) struct Disk {
     pub(super) shed_bytes: AtomicU64,
     /// Sheds given up because the shard's pin log could not be removed.
     pub(super) shed_failed: AtomicU64,
+    /// Shards kept on node disks whose superseded sets a shed dropped.
+    pub(super) superseded: AtomicU64,
+    /// Shards kept on node disks shed after other holders kept them.
+    pub(super) copied_first: AtomicU64,
     /// Unit tests: the free bytes the filesystem is taken to have.
     #[cfg(test)]
     pub(super) free: Mutex<Option<u64>>,
@@ -98,6 +102,23 @@ impl LocalCopies {
             ..self.disk_use()
         };
         raw(used, marks) == DiskClass::Flood
+    }
+
+    /// Whether the disk is past the high mark now, measured afresh, as the
+    /// shed measures it; never when the marks are off.
+    #[must_use]
+    pub fn past_high(&self) -> bool {
+        let marks = *self
+            .shared
+            .disk
+            .marks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        marks.enabled
+            && matches!(
+                raw(self.disk_use(), marks),
+                DiskClass::High | DiskClass::Flood
+            )
     }
 
     /// Whether the filesystem has fewer than `len` bytes free: a failed

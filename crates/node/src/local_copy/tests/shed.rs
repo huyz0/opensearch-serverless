@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use oss_blob::copy::local_key;
-use oss_blob::{BlobStore, FsStore};
+use oss_blob::{BlobStore, Emulator, FsStore};
 use oss_cluster::pins::{CommitKey, Files};
 use oss_testkit::TempDir;
 use oss_transport::actions::copy_confirm::CopyFile;
@@ -106,7 +106,7 @@ fn the_idle_shard_freeing_the_most_goes_first_and_shared_extents_stay() {
         assert_eq!(s3.meter().total(), requests, "a shed makes no request");
         assert_eq!(
             copies.shed_stats_json().as_deref(),
-            Some(r#"{"shed":3,"shed_bytes":13000,"failed":0}"#)
+            Some(r#"{"shed":3,"shed_bytes":13000,"failed":0,"superseded":0,"copied_first":0}"#)
         );
     }
     // Over a restart the shed shards are not held.
@@ -199,7 +199,7 @@ fn a_pin_log_that_cannot_be_removed_leaves_the_shard_held_and_its_files() {
     assert!(on_disk(&dir, "pack/p", 0, 3_000));
     assert_eq!(
         copies.shed_stats_json().as_deref(),
-        Some(r#"{"shed":0,"shed_bytes":0,"failed":1}"#)
+        Some(r#"{"shed":0,"shed_bytes":0,"failed":1,"superseded":0,"copied_first":0}"#)
     );
 }
 
@@ -293,4 +293,75 @@ fn a_shard_kept_on_node_disks_is_never_shed_without_a_copy_first() {
     assert_eq!(copies.shed_one(IDLE, late, since), None);
     assert!(holds(&copies, "e/0"));
     assert!(on_disk(&dir, "seg/a", 0, 10_000));
+}
+
+fn keep_on_disks(
+    copies: &LocalCopies,
+    s3: &Emulator,
+    shard: &str,
+    generation: u64,
+    files: &[CopyFile],
+) {
+    copies
+        .copy_from(
+            (shard, Some("logs")),
+            key(generation),
+            Files::Whole,
+            files,
+            s3,
+        )
+        .unwrap();
+}
+
+// docs/specs/ebs-accept EA-vi design S
+#[test]
+fn shards_on_node_disks_are_listed_freeing_most_first_and_shed_only_untouched() {
+    let dir = TempDir::new("shed-copy-first");
+    let s3 = s3();
+    let since = Instant::now();
+    let late = since + IDLE + Duration::from_secs(1);
+    let copies = start(&dir, &s3, 1 << 20, 100);
+    keep_on_disks(&copies, &s3, "e/0", 4, &[file("pack/p", 20_000, 1_000)]);
+    keep_on_disks(&copies, &s3, "e/0", 5, &[file("seg/a", 0, 10_000)]);
+    keep_on_disks(&copies, &s3, "f/0", 5, &[file("pack/p", 0, 1_000)]);
+    hold(&copies, "h/0", &[file("pack/p", 10_000, 3_000)]);
+    assert!(copies.wait_idle(WAIT));
+    let names = |list: Vec<(String, Option<Arc<str>>)>| {
+        list.into_iter().map(|(s, _)| s).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(copies.idle_on_disks((IDLE, late, since), 8)),
+        ["e/0", "f/0"]
+    );
+    assert_eq!(names(copies.idle_on_disks((IDLE, late, since), 1)), ["e/0"]);
+    assert!(
+        copies
+            .idle_on_disks((IDLE, since + IDLE / 2, since), 8)
+            .is_empty()
+    );
+    // Being answered: not listed.
+    copies.begin("f/0");
+    assert_eq!(names(copies.idle_on_disks((IDLE, late, since), 8)), ["e/0"]);
+    copies.end("f/0");
+    // Superseded: the set below the register's generation goes, once.
+    assert_eq!(copies.kept_keys("e/0"), [(1, 4), (1, 5)]);
+    assert!(copies.drop_superseded("e/0", 5));
+    assert_eq!(copies.kept_keys("e/0"), [(1, 5)]);
+    assert!(!copies.drop_superseded("e/0", 5));
+    assert!(on_disk(&dir, "seg/a", 0, 10_000));
+    assert!(!on_disk(&dir, "pack/p", 20_000, 1_000), "its own file goes");
+    // Answered after it was listed: kept.
+    let listed = Instant::now();
+    copies.begin("f/0");
+    copies.end("f/0");
+    assert!(!copies.shed_copied("f/0", listed));
+    assert!(holds(&copies, "f/0"));
+    assert!(copies.shed_copied("f/0", Instant::now()));
+    assert!(!holds(&copies, "f/0"));
+    assert!(!on_disk(&dir, "pack/p", 0, 1_000));
+    assert!(!copies.shed_copied("x/0", Instant::now()), "nothing held");
+    assert_eq!(
+        copies.shed_stats_json().as_deref(),
+        Some(r#"{"shed":1,"shed_bytes":1000,"failed":0,"superseded":1,"copied_first":1}"#)
+    );
 }

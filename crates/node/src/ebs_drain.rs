@@ -23,6 +23,7 @@ use oss_transport::actions::copy_confirm::CopyFile;
 use crate::copy_gate::CopyGates;
 
 mod seams;
+mod shed;
 mod step;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -30,6 +31,7 @@ mod wiring;
 mod writes;
 
 pub use seams::{Commits, DrainStatus, Held, Look, Phase, Quiet, Record, Waiting};
+pub use shed::{BACKOFF_MOST, MAX_COPY_FIRST, ShedBackoff, ShedHeld, ShedPass};
 pub use step::{Kept, Shard, Step, ToKeep, keep_up};
 pub use wiring::{DrainCommits, HoldingsRecord, Looks};
 pub use writes::Writes;
@@ -395,27 +397,7 @@ impl Evacuation {
         if self.writer.on_disks(&*self.commits, (index, uuid, number)) {
             return Err(Waiting::Writer);
         }
-        let gate = self.gates.for_shard(index, uuid, number);
-        let writer = if self.config.regional {
-            WriterCopy::Regional
-        } else {
-            WriterCopy::Absent
-        };
-        let at = Shard {
-            index,
-            uuid,
-            number,
-            gate: &gate,
-            writer,
-            budget: self.config.budget,
-            holds: true,
-        };
-        let step = keep_up(
-            &*self.commits,
-            &at,
-            &|key, files| self.to_keep(shard, key, files),
-            &|| self.stopped.load(Ordering::Acquire),
-        )?;
+        let step = self.keep_elsewhere(shard, (index, uuid, number))?;
         // A confirmation that came after the barrier may count this node
         // for a commit nobody else holds yet.
         if step == Step::Settled && self.quiet.quiet_for().is_none_or(|q| q < BARRIER) {
@@ -431,6 +413,38 @@ impl Evacuation {
 }
 
 impl Evacuation {
+    /// Has other holders keep `shard` (shard `number` of `index`, uuid
+    /// `uuid`): the commit its register names and every set this node
+    /// keeps at or above it, this node their first source and never
+    /// counted.
+    fn keep_elsewhere(
+        &self,
+        shard: &str,
+        (index, uuid, number): (&str, &str, u32),
+    ) -> Result<Step, Waiting> {
+        let gate = self.gates.for_shard(index, uuid, number);
+        let writer = if self.config.regional {
+            WriterCopy::Regional
+        } else {
+            WriterCopy::Absent
+        };
+        let at = Shard {
+            index,
+            uuid,
+            number,
+            gate: &gate,
+            writer,
+            budget: self.config.budget,
+            holds: true,
+        };
+        keep_up(
+            &*self.commits,
+            &at,
+            &|key, files| self.to_keep(shard, key, files),
+            &|| self.stopped.load(Ordering::Acquire),
+        )
+    }
+
     /// What other holders must keep of `shard` before it goes: the
     /// published commit at `key` with `files`, then every set this node
     /// keeps at or above its generation, in generation order (commits a

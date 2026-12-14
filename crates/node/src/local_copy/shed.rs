@@ -5,8 +5,8 @@
 //! without copying it anywhere. Its next publish asks holders afresh.
 
 use std::cmp::Reverse;
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -98,6 +98,114 @@ impl LocalCopies {
             .shed_bytes
             .fetch_add(freed, Ordering::Relaxed);
         Some(freed)
+    }
+
+    /// Up to `max` held shards kept on node disks, idle for at least `idle`
+    /// at `now` (counting from `since` for one not answered since start)
+    /// and not being answered, the one letting go of the most bytes no
+    /// other shard names first: what a copy-first shed looks at
+    /// (docs/specs/ebs-accept, EA-vi design S).
+    pub fn idle_on_disks(
+        &self,
+        (idle, now, since): (Duration, Instant, Instant),
+        max: usize,
+    ) -> Vec<(String, Option<Arc<str>>)> {
+        let named = self
+            .shared
+            .named
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut idle_shards: Vec<_> = pins
+            .by_shard
+            .iter()
+            .filter(|(shard, held)| {
+                let touched = held.touched.unwrap_or(since);
+                held.on_disks
+                    && !pins.answering.contains_key(*shard)
+                    && now.saturating_duration_since(touched) >= idle
+            })
+            .map(|(shard, held)| (Reverse(named.own_bytes(&held_name(shard))), shard, held))
+            // ALLOC: one entry a held shard, once a shed pass past the high mark.
+            .collect();
+        // The `max` freeing the most, then in order: no full sort under
+        // the locks.
+        fn order<T>(
+            a: &(Reverse<u64>, &String, T),
+            b: &(Reverse<u64>, &String, T),
+        ) -> std::cmp::Ordering {
+            (a.0, a.1).cmp(&(b.0, b.1))
+        }
+        if max == 0 {
+            return Vec::new();
+        }
+        if idle_shards.len() > max {
+            idle_shards.select_nth_unstable_by(max.saturating_sub(1), order);
+            idle_shards.truncate(max);
+        }
+        idle_shards.sort_unstable_by(order);
+        idle_shards
+            .into_iter()
+            // ALLOC: at most `max` names, once a shed pass.
+            .map(|(_, shard, held)| (shard.clone(), held.index.clone()))
+            .collect()
+    }
+
+    /// The (term, generation) of each set `shard` keeps, oldest first.
+    pub fn kept_keys(&self, shard: &str) -> Vec<(u64, u64)> {
+        let pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        pins.by_shard.get(shard).map_or_else(Vec::new, |held| {
+            // ALLOC: one entry a kept set of the shard, a few.
+            held.pins
+                .each()
+                .map(|(key, _)| (key.term, key.generation))
+                .collect()
+        })
+    }
+
+    /// Lets go of every set `shard` keeps below `generation`, the
+    /// generation its register names and this node keeps (superseded: no
+    /// other holder needs them); whether any went. Counted.
+    pub fn drop_superseded(&self, shard: &str, generation: u64) -> bool {
+        let before = self.kept_keys(shard);
+        if !before.iter().any(|(_, g)| *g < generation)
+            || self.drop_below(shard, generation).is_err()
+        {
+            return false;
+        }
+        self.shared.disk.superseded.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    /// Lets `shard` go after other holders kept its commit, unless a
+    /// confirmation of it is being answered or was answered at or after
+    /// `listed`, when the shed listed it; whether it went. Counted as a
+    /// shed with its bytes.
+    pub fn shed_copied(&self, shard: &str, listed: Instant) -> bool {
+        let bytes = {
+            let named = self
+                .shared
+                .named
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            named.own_bytes(&held_name(shard))
+        };
+        if !self.has_pins(shard) || !self.release_untouched_since(shard, listed) {
+            return false;
+        }
+        let disk = &self.shared.disk;
+        disk.shed.fetch_add(1, Ordering::Relaxed);
+        disk.shed_bytes.fetch_add(bytes, Ordering::Relaxed);
+        disk.copied_first.fetch_add(1, Ordering::Relaxed);
+        true
     }
 
     /// Lets every pin of `shard` go unless a confirmation of it is being
@@ -209,9 +317,16 @@ impl LocalCopies {
             disk.shed_bytes.load(Ordering::Relaxed),
             disk.shed_failed.load(Ordering::Relaxed),
         );
+        let (superseded, copied) = (
+            disk.superseded.load(Ordering::Relaxed),
+            disk.copied_first.load(Ordering::Relaxed),
+        );
         // ALLOC: one short object a stats request.
-        (shed > 0 || failed > 0)
-            .then(|| format!(r#"{{"shed":{shed},"shed_bytes":{bytes},"failed":{failed}}}"#))
+        (shed > 0 || failed > 0 || superseded > 0).then(|| {
+            format!(
+                r#"{{"shed":{shed},"shed_bytes":{bytes},"failed":{failed},"superseded":{superseded},"copied_first":{copied}}}"#
+            )
+        })
     }
 }
 
