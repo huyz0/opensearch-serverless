@@ -114,3 +114,66 @@ fn analysis_settings_are_final_after_create() {
     );
     assert_eq!(r.status, 400, "{}", r.text());
 }
+
+// AC-7
+#[test]
+fn analyze_runs_an_index_analyzer_by_name() {
+    let dir = TempDir::new("boot-custom-analyze-name");
+    let node = boot(dir.path());
+    assert_eq!(call(&node, "PUT", "/a", Some(CREATE)).status, 200);
+    let r = call(
+        &node,
+        "POST",
+        "/a/_analyze",
+        Some(r#"{"analyzer":"folding","text":"The Café & Bar"}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let body = r.text();
+    for want in [r#""token":"cafe""#, r#""token":"and""#, r#""token":"bar""#] {
+        assert!(body.contains(want), "{want} in {body}");
+    }
+    assert!(!body.contains(r#""token":"the""#), "{body}");
+    let r = call(
+        &node,
+        "POST",
+        "/a/_analyze",
+        Some(r#"{"analyzer":"nope","text":"x"}"#),
+    );
+    assert_eq!(r.status, 400, "{}", r.text());
+}
+
+// AC-8
+#[test]
+fn analyze_builds_an_inline_chain() {
+    let dir = TempDir::new("boot-custom-analyze-inline");
+    let node = boot(dir.path());
+    let ok = |body: &str| {
+        let r = call(&node, "POST", "/_analyze", Some(body));
+        assert_eq!(r.status, 200, "{body}: {}", r.text());
+        r.text()
+    };
+    let t = ok(
+        r#"{"tokenizer":"whitespace","filter":["lowercase",{"type":"length","min":3}],"text":"Ab CDE Fghi"}"#,
+    );
+    assert!(
+        t.contains(r#""token":"cde""#) && t.contains(r#""token":"fghi""#),
+        "{t}"
+    );
+    assert!(!t.contains(r#""token":"ab""#), "{t}");
+    let t = ok(
+        r#"{"tokenizer":{"type":"pattern","pattern":"-"},"char_filter":[{"type":"mapping","mappings":["x => y"]}],"text":"ax-bx"}"#,
+    );
+    assert!(
+        t.contains(r#""token":"ay""#) && t.contains(r#""token":"by""#),
+        "{t}"
+    );
+    for bad in [
+        r#"{"tokenizer":"nope","text":"x"}"#,
+        r#"{"filter":["lowercase"],"text":"x"}"#,
+        r#"{"analyzer":"standard","tokenizer":"keyword","text":"x"}"#,
+        r#"{"tokenizer":{"type":"pattern","bogus":1},"text":"x"}"#,
+    ] {
+        let r = call(&node, "POST", "/_analyze", Some(bad));
+        assert_eq!(r.status, 400, "{bad}: {}", r.text());
+    }
+}
