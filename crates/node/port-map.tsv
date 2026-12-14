@@ -1080,3 +1080,5 @@ src/local_copy/peers/batch.rs	new		the copier's asks of peers: one batch's peer 
 src/local_copy/peers/on_disks_read.rs	new		reads of a shard on node disks: holders only in their order, cooled last, calls of at most 1 MiB carried on across extents, a retryable NoHolder failure and a short shard cool-down (docs/specs/ebs-accept EA-iv)
 src/local_copy/tests/on_disks_read.rs	new		tests of reads of a shard on node disks from holders only
 src/local_copy/tests/on_disks_copy.rs	new		tests of the copier of a shard on node disks: every peer asked, never the object store
+src/search_older_commit.rs	new		a search no holder answered on an older commit of a node-disk shard is asked once on the newest
+src/search_older_commit_tests.rs	new		the retry on the newest commit and what it counts

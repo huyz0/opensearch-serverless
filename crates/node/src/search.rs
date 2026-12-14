@@ -321,6 +321,8 @@ mod local_copy;
 mod msearch;
 #[path = "search_multi.rs"]
 mod multi;
+#[path = "search_older_commit.rs"]
+mod older_commit;
 #[path = "search_open.rs"]
 pub(crate) mod open_shard;
 #[path = "search_rank_eval.rs"]

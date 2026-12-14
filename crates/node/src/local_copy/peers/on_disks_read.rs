@@ -61,6 +61,26 @@ pub struct OnDisksReadStats {
     /// Extent copies no peer served: each failed and backed off, never
     /// copied from the object store.
     pub unserved_copies: u64,
+    /// Searches whose shard was open on a commit older than the newest and
+    /// no holder answered it: each a 503 on an older commit, counted apart
+    /// from `unanswered`, which also counts reads of the newest one.
+    pub older_unanswered: u64,
+    /// Of those, searches asked again on the newest commit.
+    pub retried: u64,
+    /// Of those retried, searches the newest commit answered.
+    pub retry_answered: u64,
+}
+
+/// What a search of a shard on node disks, open on an older commit than the
+/// newest, did when no holder answered it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OlderCommit {
+    /// No holder answered the older commit.
+    Unanswered,
+    /// The search was asked again on the newest commit.
+    Retried,
+    /// The newest commit answered the search.
+    Answered,
 }
 
 impl OnDisksReadStats {
@@ -69,7 +89,7 @@ impl OnDisksReadStats {
     pub fn json(&self) -> String {
         // ALLOC: one short object a stats call.
         format!(
-            "{{\"reads\":{},\"calls\":{},\"bytes\":{},\"carried\":{},\"missed\":{},\"unanswered\":{},\"cooling\":{},\"whole\":{},\"unserved_copies\":{}}}",
+            "{{\"reads\":{},\"calls\":{},\"bytes\":{},\"carried\":{},\"missed\":{},\"unanswered\":{},\"cooling\":{},\"whole\":{},\"unserved_copies\":{},\"older_unanswered\":{},\"retried\":{},\"retry_answered\":{}}}",
             self.reads,
             self.calls,
             self.bytes,
@@ -78,7 +98,10 @@ impl OnDisksReadStats {
             self.unanswered,
             self.cooling,
             self.whole,
-            self.unserved_copies
+            self.unserved_copies,
+            self.older_unanswered,
+            self.retried,
+            self.retry_answered
         )
     }
 }
@@ -95,6 +118,9 @@ pub(in crate::local_copy) struct OnDisksReads {
     cooling: AtomicU64,
     whole: AtomicU64,
     unserved_copies: AtomicU64,
+    older_unanswered: AtomicU64,
+    retried: AtomicU64,
+    retry_answered: AtomicU64,
     /// Shards not asked until the instant.
     cool: Mutex<HashMap<String, Instant>>,
 }
@@ -117,8 +143,22 @@ impl OnDisksReads {
             cooling: get(&self.cooling),
             whole: get(&self.whole),
             unserved_copies: get(&self.unserved_copies),
+            older_unanswered: get(&self.older_unanswered),
+            retried: get(&self.retried),
+            retry_answered: get(&self.retry_answered),
         };
         (stats != OnDisksReadStats::default()).then_some(stats)
+    }
+
+    pub(in crate::local_copy) fn note_older(&self, what: OlderCommit) {
+        add(
+            match what {
+                OlderCommit::Unanswered => &self.older_unanswered,
+                OlderCommit::Retried => &self.retried,
+                OlderCommit::Answered => &self.retry_answered,
+            },
+            1,
+        );
     }
 
     fn cooling(&self, shard: &str, now: Instant) -> bool {
@@ -183,6 +223,22 @@ impl Misses {
 }
 
 impl crate::local_copy::LocalCopies {
+    /// Counts what a search open on an older commit did when no holder
+    /// answered it.
+    pub fn note_older_commit(&self, what: OlderCommit) {
+        self.shared.peers.on_disks_reads.note_older(what);
+    }
+
+    /// Whether every holder of `shard` (`index/n`) just failed on the
+    /// transport, so its reads fail at once for a moment.
+    #[must_use]
+    pub fn shard_cooling(&self, shard: &str) -> bool {
+        self.shared
+            .peers
+            .on_disks_reads
+            .cooling(shard, Instant::now())
+    }
+
     /// What reads of shards on node disks did; `None` while none was asked.
     #[must_use]
     pub fn on_disks_read_stats(&self) -> Option<OnDisksReadStats> {

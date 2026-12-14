@@ -137,6 +137,41 @@ fn what_cannot_be_frozen_is_refused_with_the_javas_status() {
     );
 }
 
+// docs/specs/ebs-accept AC-7 (EA-vi-e): a point in time or a scroll over an
+// index on node disks answers 501 and pins nothing.
+#[test]
+fn an_index_on_node_disks_has_no_point_in_time_and_no_scroll() {
+    let r = rig_routed(BUF, scroll_routes);
+    index(&r, "plain", 1);
+    let ebs = IndexRecord {
+        settings: br#"{"index.serverless.storage.mode":"ebs"}"#,
+        ..IndexRecord::new("disks", "u9", 1)
+    };
+    r.descriptors
+        .create(&ebs, 1, &mut vec![0u8; BUF])
+        .expect("created");
+    for target in [
+        "/disks/_search/point_in_time",
+        "/disks/_pit",
+        "/disks/_freeze",
+    ] {
+        let reply = call(&r, "POST", target, None);
+        assert_eq!(reply.status, 501, "{target}: {}", reply.text());
+        assert!(
+            reply.text().contains("unsupported_point_in_time")
+                && reply.text().contains("node disks"),
+            "{target}: {}",
+            reply.text()
+        );
+    }
+    assert_eq!(call(&r, "POST", "/plain/_freeze", None).status, 200);
+    assert_eq!(
+        r.pits.live(&mut vec![0u8; BUF]).expect("live").len(),
+        1,
+        "only the plain index's view is pinned"
+    );
+}
+
 #[test]
 fn a_delete_by_path_body_and_all_releases_and_says_which() {
     let r = rig();

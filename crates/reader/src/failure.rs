@@ -172,6 +172,13 @@ impl SearchError {
         Self::request(500, Failure::opensearch("exception", message))
     }
 
+    /// Whether this is the retryable failure of a read no holder of a
+    /// shard on node disks answered ([`NO_SHARD_AVAILABLE`], 503).
+    #[must_use]
+    pub fn is_no_holder(&self) -> bool {
+        self.status == 503 && self.failure.kind == NO_SHARD_AVAILABLE
+    }
+
     /// A failure of the request itself.
     pub fn request(status: u16, failure: Failure) -> Self {
         Self {

@@ -116,7 +116,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let held = self
             .open_shard_ahead(index, shard, false, oss_reader::ReadAhead::default())
             .map_err(into_error)?;
-        self.query_held(held, index, shard, source, None, ReadView::Live(None))
+        let run = |held| self.query_held(held, index, shard, source, None, ReadView::Live(None));
+        match run(Arc::clone(&held)) {
+            Err(error) => self.retry_older(&held, (index, shard), error, run),
+            done => done,
+        }
     }
 
     /// As [`Self::query_shard`], first asking `reserve` for the bytes this
@@ -171,14 +175,20 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let held = self
             .open_shard_ahead(index, shard, false, ahead)
             .map_err(into_error)?;
-        self.query_held(
-            held,
-            index,
-            shard,
-            source,
-            Some(reserve),
-            ReadView::Live(meta),
-        )
+        let run = |held| {
+            self.query_held(
+                held,
+                index,
+                shard,
+                source,
+                Some(reserve),
+                ReadView::Live(meta),
+            )
+        };
+        match run(Arc::clone(&held)) {
+            Err(error) => self.retry_older(&held, (index, shard), error, run),
+            done => done,
+        }
     }
 
     /// As [`Self::query_shard_reserving`], over shard `shard` of the view
