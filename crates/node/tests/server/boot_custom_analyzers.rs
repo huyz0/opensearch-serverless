@@ -95,7 +95,7 @@ fn what_an_index_cannot_build_is_refused_at_create() {
     assert!(r.text().contains("has not been configured"), "{}", r.text());
     let r = bad(
         r#"{"analyzer":{"a":{"tokenizer":"standard"}}}"#,
-        r#"{"properties":{"t":{"type":"text","analyzer":"a","search_analyzer":"standard"}}}"#,
+        r#"{"properties":{"t":{"type":"text","analyzer":"a","search_analyzer":"undefined"}}}"#,
     );
     assert_eq!(r.status, 400, "{}", r.text());
 }
@@ -240,5 +240,83 @@ fn analyze_inline_bounds_are_exact() {
     assert_eq!(
         run(r#"{"tokenizer":"keyword","char_filter":["html_strip"],"text":"<b>x</b>"}"#.into()),
         200
+    );
+}
+
+// AC-9
+#[test]
+fn a_search_analyzer_reads_a_query_apart_from_the_index_analyzer() {
+    let dir = TempDir::new("boot-custom-search-analyzer");
+    let node = boot(dir.path());
+    let create = r#"{
+      "settings": {"analysis": {
+        "filter": {"grams": {"type": "edge_ngram", "min_gram": 2, "max_gram": 5}},
+        "analyzer": {"prefixes": {"type": "custom", "tokenizer": "standard", "filter": ["lowercase", "grams"]}}
+      }},
+      "mappings": {"properties": {
+        "t": {"type": "text", "analyzer": "prefixes", "search_analyzer": "standard"},
+        "u": {"type": "text", "analyzer": "prefixes"},
+        "q": {"type": "text", "analyzer": "prefixes", "search_analyzer": "prefixes",
+              "search_quote_analyzer": "standard"}
+      }}
+    }"#;
+    let made = call(&node, "PUT", "/s", Some(create));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let doc = r#"{"t":"Searching","u":"Searching","q":"Searching"}"#;
+    let r = call(&node, "PUT", "/s/_doc/1?refresh=true", Some(doc));
+    assert!(r.status == 200 || r.status == 201, "{}", r.text());
+    let hits = |field: &str, text: &str| {
+        let q = format!(r#"{{"query":{{"match":{{"{field}":"{text}"}}}}}}"#);
+        let r = call(&node, "POST", "/s/_search", Some(&q));
+        assert_eq!(r.status, 200, "{}", r.text());
+        r.text().contains(r#""value":1"#)
+    };
+    // The standard search analyzer keeps the query whole: a prefix matches,
+    // a longer word than the grams does not.
+    assert!(hits("t", "sear"));
+    assert!(!hits("t", "searchingly"));
+    // Without one the query is cut into grams too, so a long word matches by its head.
+    assert!(hits("u", "searchingly"));
+    // The same holds for the other queries that analyse text.
+    let other = |q: &str| {
+        let r = call(
+            &node,
+            "POST",
+            "/s/_search",
+            Some(&format!(r#"{{"query":{q}}}"#)),
+        );
+        assert_eq!(r.status, 200, "{q}: {}", r.text());
+        r.text().contains(r#""value":1"#)
+    };
+    assert!(!other(
+        r#"{"multi_match":{"query":"searchingly","fields":["t"]}}"#
+    ));
+    assert!(!other(
+        r#"{"query_string":{"query":"searchingly","default_field":"t"}}"#
+    ));
+    assert!(other(
+        r#"{"query_string":{"query":"sear","default_field":"t"}}"#
+    ));
+    assert!(other(r#"{"match_phrase":{"t":"sear"}}"#));
+    // A phrase is read by the quote analyzer: whole, where a match is cut into grams.
+    assert!(other(r#"{"match":{"q":"searchingly"}}"#));
+    assert!(!other(r#"{"match_phrase":{"q":"searchingly"}}"#));
+    assert!(!other(
+        r#"{"query_string":{"query":"\"searchingly\"","default_field":"q"}}"#
+    ));
+    // What reads the index analyzer or expands terms is refused, not answered
+    // from the wrong analyzer.
+    let refused = |path: &str, body: &str| {
+        let r = call(&node, "POST", path, Some(body));
+        assert_eq!(r.status, 400, "{body}: {}", r.text());
+    };
+    refused(
+        "/s/_search",
+        r#"{"query":{"match_all":{}},"highlight":{"fields":{"t":{}}}}"#,
+    );
+    refused("/s/_search", r#"{"query":{"prefix":{"t":"sea"}}}"#);
+    refused(
+        "/s/_search",
+        r#"{"query":{"more_like_this":{"fields":["t"],"like":"searching","min_term_freq":1,"min_doc_freq":1}}}"#,
     );
 }

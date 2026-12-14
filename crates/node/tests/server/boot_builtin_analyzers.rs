@@ -105,8 +105,8 @@ fn builtin_analyzers_index_and_match_with_the_same_terms() {
         );
         assert_eq!(r.status, 400, "{q}: {}", r.text());
     }
-    // A search analyzer that differs from the analyzer is not served.
-    let bad = call(
+    // A search analyzer may differ from a built-in analyzer.
+    let ok = call(
         &node,
         "PUT",
         "/b",
@@ -114,10 +114,5 @@ fn builtin_analyzers_index_and_match_with_the_same_terms() {
             r#"{"mappings":{"properties":{"w":{"type":"text","analyzer":"whitespace","search_analyzer":"standard"}}}}"#,
         ),
     );
-    assert_eq!(bad.status, 400, "{}", bad.text());
-    assert!(
-        bad.text().contains("differing from the analyzer"),
-        "{}",
-        bad.text()
-    );
+    assert_eq!(ok.status, 200, "{}", ok.text());
 }

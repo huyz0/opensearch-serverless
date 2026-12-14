@@ -11,3 +11,5 @@
 - AC-7: `analyze_runs_an_index_analyzer_by_name` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-8: `analyze_builds_an_inline_chain` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-8: `analyze_inline_bounds_are_exact` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-9: `a_search_analyzer_reads_a_query_apart_from_the_index_analyzer` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-9: `analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard` in crates/reader/src/mapping_tests.rs

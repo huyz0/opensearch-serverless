@@ -234,6 +234,14 @@ fn check_fields(cx: &QueryContext<'_>, fields: &[(&str, f32)]) -> Result<(), Fai
         let Some(f) = cx.field(name)? else {
             continue;
         };
+        if f.diverges() {
+            return Err(illegal(
+                // ALLOC: error path; one message.
+                format!(
+                    "[{NAME}] on field [{name}], which reads a query apart from its index analyzer, is not supported by this node yet"
+                ),
+            ));
+        }
         let analyzer = f.analyzer.as_deref();
         if shared.is_some_and(|s| s != analyzer) {
             return Err(illegal(
