@@ -18,6 +18,7 @@ struct Group {
     cut: Vec<bool>,
     wire: VecDeque<(NodeId, NodeId, Msg)>,
     replies: Vec<(u64, Reply)>,
+    removed: Vec<usize>,
     settings: Settings,
 }
 
@@ -30,6 +31,7 @@ impl Group {
             cut: vec![false; n],
             wire: VecDeque::new(),
             replies: Vec::new(),
+            removed: Vec::new(),
             settings,
         };
         for i in 0..n {
@@ -67,8 +69,8 @@ impl Group {
             match o {
                 Out::Send { to, msg } => self.wire.push_back((i as NodeId, to, msg)),
                 Out::Reply { req, reply } => self.replies.push((req, reply)),
-                Out::Members(_) | Out::Removed | Out::Split { .. } | Out::SplitCancelled { .. } => {
-                }
+                Out::Removed => self.removed.push(i),
+                Out::Members(_) | Out::Split { .. } | Out::SplitCancelled { .. } => {}
             }
         }
     }
@@ -336,4 +338,45 @@ fn a_directory_keeps_its_replica_and_member_list_and_a_batch_syncs_once() {
         Host::open(0, vec![0], Config::default(), Settings::default(), stray),
         Err(HostError::Corrupt(_))
     ));
+}
+
+#[test]
+fn a_removed_replica_writes_a_retired_mark_and_is_never_opened_again() {
+    let mut g = Group::new(sim_disks(3), Settings::default());
+    g.rounds(60);
+    let leader = g.leader().expect("a leader");
+    let victim = (0..3).find(|i| *i != leader).unwrap();
+    let op = Op::Member(oss_state::members::MemberOp::Remove {
+        id: victim as NodeId,
+    });
+    g.input(leader, Input::Propose { req: 1, op });
+    g.rounds(20);
+    assert_eq!(g.removed, vec![victim], "only the removed replica retires");
+    assert!(
+        g.disks[victim]
+            .names()
+            .unwrap()
+            .iter()
+            .any(|n| n == "retired")
+    );
+    assert!(
+        g.disks[leader]
+            .names()
+            .unwrap()
+            .iter()
+            .all(|n| n != "retired")
+    );
+    g.hosts[victim] = None;
+    let again = Host::open(
+        victim as NodeId,
+        vec![0, 1, 2],
+        Config::default(),
+        Settings::default(),
+        g.disks[victim].clone(),
+    );
+    assert!(
+        matches!(&again, Err(HostError::Corrupt(why)) if why.contains("removed from its group")),
+        "{:?}",
+        again.err()
+    );
 }

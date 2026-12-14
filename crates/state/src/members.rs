@@ -132,24 +132,6 @@ impl Members {
         Ok(())
     }
 
-    /// A hash of the configuration, folded into the digest of what was
-    /// applied.
-    #[must_use]
-    pub fn fingerprint(&self) -> u64 {
-        let mut h = 0xcbf2_9ce4_8422_2325_u64;
-        let mut mix = |tag: u8, ids: &BTreeSet<NodeId>| {
-            h = (h ^ u64::from(tag)).wrapping_mul(0x0100_0000_01b3);
-            for id in ids {
-                h = (h ^ id).wrapping_mul(0x0100_0000_01b3);
-            }
-        };
-        mix(1, &self.voters);
-        mix(2, &self.learners);
-        mix(3, &self.ever);
-        mix(4, &self.removed);
-        h
-    }
-
     /// The bytes of the configuration, for a snapshot's metadata.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
