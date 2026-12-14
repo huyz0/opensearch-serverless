@@ -89,7 +89,7 @@ pub const QUEUE_BYTES: LongSetting = LongSetting::new(
     4 << 30,
     Scope::Node,
     "Bytes of replica messages, and of client calls, a state driver holds per group before it \
-     drops the newest message or answers busy. One larger than this is taken alone, from an \
+     drops the newest message or answers busy; a group may briefly hold about twice this per queue while it syncs a batch. One larger than this is taken alone, from an \
      empty queue.",
 );
 

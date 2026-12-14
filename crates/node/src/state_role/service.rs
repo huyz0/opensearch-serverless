@@ -42,8 +42,10 @@ pub struct ServiceSettings {
     pub peer_queue: usize,
     /// Client calls waiting for the driver, at most.
     pub client_queue: usize,
-    /// Bytes the peer queue, and the call queue, hold at most (one larger
-    /// message is taken alone, from an empty queue).
+    /// Bytes the peer queue, and the call queue, hold at most while the
+    /// driver is busy (one larger message is taken alone, from an empty
+    /// queue). The driver takes a whole queue at a time, so a group holds up
+    /// to about twice this per queue while a batch is being synced.
     pub queue_bytes: usize,
 }
 
@@ -86,21 +88,6 @@ struct Queues {
     call_bytes: usize,
     // The driver is gone: nothing queued now would ever be answered.
     closed: bool,
-}
-
-// Whether a queue holding `held` bytes in `count` items takes `add` more:
-// within `cap`, or alone when it is empty (a message above the cap is not
-// refused for ever).
-fn admits(count: usize, held: usize, add: usize, cap: usize) -> bool {
-    count == 0 || held.saturating_add(add) <= cap
-}
-
-// Bytes a call holds while it waits.
-fn call_bytes(request: &Request) -> usize {
-    match request {
-        Request::Op(op) => op.bytes(),
-        Request::Query(_) => 256,
-    }
 }
 
 /// What a replica reports about itself, for health and metrics.
@@ -156,7 +143,10 @@ impl Service {
         let driver = Arc::clone(&shared);
         let join = thread::Builder::new()
             .name("state-driver".to_owned())
-            .spawn(move || drive(&driver, host, out.as_ref()))?;
+            .spawn(move || {
+                let exit = Exit(Arc::clone(&driver));
+                drive(&exit.0, host, out.as_ref());
+            })?;
         Ok(Self {
             shared,
             join: Mutex::new(Some(join)),
@@ -320,6 +310,30 @@ fn report(shared: &Shared, out: &dyn Outbound, m: &oss_state::members::Members, 
     out.members(m, own);
 }
 
+// However the driver ends, a panic included: the queues close, whatever
+// waits is turned away, and a panic counts as a failure so the node starts
+// the group again.
+struct Exit(Arc<Shared>);
+
+impl Drop for Exit {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.failed.store(true, Ordering::SeqCst);
+        }
+        let rest = {
+            let mut q = self.0.queues.lock().unwrap_or_else(PoisonError::into_inner);
+            q.closed = true;
+            q.peers.clear();
+            q.peer_bytes = 0;
+            q.call_bytes = 0;
+            std::mem::take(&mut q.calls)
+        };
+        for call in rest {
+            call.slot.put(Reply::NotLeader(None));
+        }
+    }
+}
+
 fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
     let tick = shared.settings.tick;
     let mut next_tick = Instant::now()
@@ -454,6 +468,9 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
         slot.put(if write { Reply::Ambiguous } else { Reply::Busy });
     }
 }
+
+mod bounds;
+use bounds::{admits, call_bytes};
 
 #[cfg(test)]
 mod queue_tests;

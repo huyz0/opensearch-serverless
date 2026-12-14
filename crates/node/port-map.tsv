@@ -1087,3 +1087,4 @@ src/state_role/service/queue_tests.rs	new		no Java counterpart (the Java shell k
 src/ebs_drain/shed.rs	new		past the high disk mark, sheds superseded sets and then copy-first the idle shards kept on node disks
 src/boot/copy_confirm/ebs_shed.rs	new		the thread that runs the copy-first shed past the high disk mark
 src/ebs_drain/tests/shed.rs	new		tests of the copy-first shed over the drain fakes
+src/state_role/service/bounds.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
