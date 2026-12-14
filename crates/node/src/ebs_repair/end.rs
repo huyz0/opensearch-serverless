@@ -99,6 +99,13 @@ impl super::Repair {
         let entries = state.pending.clone();
         for entry in entries {
             if winner(&entry.node_id, live, now) != Some(self.self_id.as_str()) {
+                // Another node walks it: what this one's walks found of its
+                // lines goes from this node's lease (docs/specs/ebs-health).
+                for ((n, e), memo) in &mut state.memos {
+                    if *n == entry.node_id && *e == entry.ephemeral_id {
+                        memo.ebs = super::lines::EbsLines::default();
+                    }
+                }
                 continue;
             }
             coordinated = coordinated.saturating_add(1);
@@ -149,6 +156,7 @@ impl super::Repair {
                     Ended::Cleared => stats.cleared = stats.cleared.saturating_add(1),
                 }
                 state.backoff.remove(&key);
+                state.memos.remove(&key);
                 // ALLOC: as above.
                 state.ended.insert(key.clone());
             }

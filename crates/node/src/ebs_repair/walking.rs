@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 
 use oss_format::PendingRepair;
 
+use super::lines::EbsLines;
 use super::walk::{Report, Walk, WalkEnd, WalkStats, run};
 use super::{RepairStats, State, count, failed};
 
@@ -25,6 +26,8 @@ pub(super) struct Memo {
     pub(super) graces: HashMap<String, (u64, bool)>,
     /// Shards repaired by earlier walks.
     pub(super) repaired: HashSet<String>,
+    /// The lines of indices on node disks the last whole walk left waiting.
+    pub(super) ebs: EbsLines,
 }
 
 /// Where an entry's walk stands after a tick.
@@ -50,6 +53,7 @@ impl super::Repair {
                 graces: HashMap::new(),
                 repaired: HashSet::new(),
                 stats: WalkStats::default(),
+                ebs: super::lines::EbsLines::default(),
             });
             // ALLOC: one report an entry walked, at most MAX_PENDING.
             state.reports.insert(key, report);
@@ -121,6 +125,13 @@ impl super::Repair {
         let memo = state.memos.entry(key).or_default();
         memo.graces = report.graces;
         memo.repaired = report.repaired;
+        memo.ebs = match &report.end {
+            // A walk cut short: what the last whole one found stands.
+            WalkEnd::Failed(_) => std::mem::take(&mut memo.ebs),
+            WalkEnd::Cleared(_, kept) if !kept.is_empty() => report.ebs.after(&memo.ebs),
+            // Ended, or another node coordinates it now: names nothing.
+            _ => EbsLines::default(),
+        };
         match report.end {
             WalkEnd::Revived => Walked::Revived,
             WalkEnd::NotWinner => Walked::Again,

@@ -246,6 +246,17 @@ pub struct Short<'a> {
     pub per_index: &'a [usize],
 }
 
+/// What the leases say of indices on node disks (docs/specs/ebs-health):
+/// a status for the cluster when no index is asked about, and one for each
+/// index asked about, in the order asked; missing entries are green.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ebs<'a> {
+    /// The cluster's, when no index is asked about.
+    pub cluster: Status,
+    /// Each index's, in the order asked.
+    pub per_index: &'a [Status],
+}
+
 /// [`compute_with_short`] with nothing short.
 #[must_use]
 pub fn compute(
@@ -267,6 +278,20 @@ pub fn compute_with_short(
     per_shard: bool,
     short: Short<'_>,
 ) -> Health {
+    compute_with_ebs(nodes, inputs, per_shard, short, Ebs::default())
+}
+
+/// [`compute_with_short`], with what the leases say of indices on node
+/// disks: each index's status, or the cluster's without an index, is at
+/// least `ebs`'s.
+#[must_use]
+pub fn compute_with_ebs(
+    nodes: Result<usize, ()>,
+    inputs: &[(String, IndexInput)],
+    per_shard: bool,
+    short: Short<'_>,
+    ebs: Ebs<'_>,
+) -> Health {
     let mut health = Health::default();
     match nodes {
         Ok(n) => health.nodes = n,
@@ -280,6 +305,9 @@ pub fn compute_with_short(
     if inputs.is_empty() && short.total > 0 {
         health.status = Status::Yellow;
         health.short_shards = short.total;
+    }
+    if inputs.is_empty() {
+        health.status = health.status.max(ebs.cluster);
     }
     for (at, (name, input)) in inputs.iter().enumerate() {
         let mut each = IndexHealth::default();
@@ -322,6 +350,9 @@ pub fn compute_with_short(
         {
             each.counts.short = n;
             each.status = Status::Yellow;
+        }
+        if let Some(&status) = ebs.per_index.get(at) {
+            each.status = each.status.max(status);
         }
         health.short_shards = health.short_shards.saturating_add(each.counts.short);
         health.active_shards = health.active_shards.saturating_add(each.counts.active);

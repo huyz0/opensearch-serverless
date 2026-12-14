@@ -6,7 +6,8 @@
 //! [`super::MAX_LEASE_BYTES`]: its uuids first, then the field. It is read
 //! leniently.
 
-use super::{WHAT, int};
+use super::WHAT;
+use super::read::int;
 use crate::error::FormatError;
 use crate::json::out::Out;
 use crate::json::{Reader, Token};

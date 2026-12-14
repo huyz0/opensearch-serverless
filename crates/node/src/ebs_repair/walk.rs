@@ -30,7 +30,12 @@ use std::sync::Arc;
 use oss_cluster::holdings::Cleared;
 use oss_format::PendingRepair;
 
+use super::lines::EbsLines;
 use super::{Fleet, gone, winner};
+
+/// A copy-up's reason to wait when every holder asked had no source with
+/// the files (docs/specs/ebs-health D1).
+pub const NO_COPY: &str = "no_copy";
 
 /// The most indices on node disks [`WalkStats::ebs_indices`] names.
 pub const MAX_EBS_NAMED: usize = 16;
@@ -218,6 +223,8 @@ pub(super) struct Report {
     /// again.
     pub(super) repaired: HashSet<String>,
     pub(super) stats: WalkStats,
+    /// The lines of indices on node disks this walk left waiting.
+    pub(super) ebs: EbsLines,
 }
 
 /// One walk of `entry`, coordinated by `self_id`, after the cluster
@@ -236,6 +243,7 @@ pub(super) fn run(
         graces,
         repaired,
         stats: WalkStats::default(),
+        ebs: EbsLines::default(),
     };
     report.end = walk_record(walk, self_id, (entry, grace), kept, &mut report);
     report.stats.walks = 1;
@@ -271,6 +279,7 @@ fn walk_record(
     // ALLOC: one entry a shard to copy, at most the record's lines.
     let mut to_copy: Vec<(String, String, bool)> = Vec::new();
     let stats = &mut report.stats;
+    let ebs = &mut report.ebs;
     for (key, index) in lines {
         if repaired.contains(&key) {
             continue;
@@ -326,6 +335,7 @@ fn walk_record(
             stats.in_grace = stats.in_grace.saturating_add(1);
             if on_disks {
                 note_ebs(stats, Some(&index));
+                ebs.wait(&key, false);
             }
             continue;
         }
@@ -352,6 +362,7 @@ fn walk_record(
                     note(stats, reason);
                     if *on_disks {
                         note_ebs(stats, Some(index));
+                        ebs.wait(key, reason == NO_COPY);
                     }
                 }
             }

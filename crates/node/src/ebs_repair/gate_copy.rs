@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use oss_cluster::copies::WriterCopy;
 
-use super::walk::{Copied, ShardCopy};
+use super::walk::{Copied, NO_COPY, ShardCopy};
 use crate::copy_gate::CopyGates;
-use crate::ebs_drain::{DrainCommits, Shard, Step, keep_up};
+use crate::ebs_drain::{DrainCommits, Shard, Step, Waiting, keep_up};
 
 /// Copies shards up through `gates`, reading indices through `commits`.
 pub struct GateCopy {
@@ -59,6 +59,8 @@ impl ShardCopy for GateCopy {
         ) {
             Ok(Step::Settled) => Ok(Copied::Kept),
             Ok(Step::Gone) => Ok(Copied::Gone),
+            // Every holder asked had no source with the files.
+            Err(Waiting::Fleet) if gate.found_none() => Err(NO_COPY),
             Err(reason) => Err(reason.as_str()),
         }
     }

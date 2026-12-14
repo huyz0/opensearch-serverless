@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_cluster::Membership;
-use oss_format::{CopiesShort, DiskClass, NodeLease, NodeLogEpoch};
+use oss_format::{CopiesShort, DiskClass, EbsHealth, EbsNamed, NodeLease, NodeLogEpoch};
 use oss_writer::log::{LeaseWrite, Refusal};
 
 /// What the node holds and may hold, as its lease reports it to peers.
@@ -24,6 +24,8 @@ pub struct LoadReport {
     /// Whether the node runs a quorum log writer, so its log ensemble
     /// register may hold epochs.
     quorum_log: AtomicBool,
+    /// What the lease says of indices on node disks.
+    ebs: EbsReport,
 }
 
 impl Default for LoadReport {
@@ -36,6 +38,7 @@ impl Default for LoadReport {
             disk: AtomicI64::new(0),
             quorum: AtomicBool::new(false),
             quorum_log: AtomicBool::new(false),
+            ebs: EbsReport::default(),
         }
     }
 }
@@ -52,6 +55,11 @@ impl LoadReport {
     /// The shards held back short of copies the lease reports.
     pub fn copies(&self) -> &CopiesReport {
         &self.copies
+    }
+
+    /// What the lease says of indices on node disks (docs/specs/ebs-health).
+    pub fn ebs(&self) -> &EbsReport {
+        &self.ebs
     }
 
     /// Records the disk class the next lease says (docs/specs/ebs-disk-weights).
@@ -81,6 +89,47 @@ impl LoadReport {
         lease.cap = self.cap.load(Ordering::Relaxed);
         lease.disk = DiskClass::from_wire(self.disk.load(Ordering::Relaxed));
         self.copies.stamp(lease);
+        self.ebs.stamp(lease);
+    }
+}
+
+/// What the lease says of indices on node disks (docs/specs/ebs-health):
+/// each part set by what knows it, put in the lease at each renewal.
+#[derive(Debug, Default)]
+pub struct EbsReport {
+    state: Mutex<EbsHealth>,
+}
+
+impl EbsReport {
+    fn with(&self, change: impl FnOnce(&mut EbsHealth)) {
+        change(&mut self.state.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// Records whether the node's open quorum epoch is degraded.
+    pub fn set_degraded(&self, degraded: bool) {
+        self.with(|s| s.degraded = degraded);
+    }
+
+    /// Records the indices the node keeps copies of on node disks.
+    pub fn set_held(&self, held: Option<EbsNamed>) {
+        self.with(|s| s.held = held.filter(|n| n.count > 0));
+    }
+
+    /// Records what the node's repair walk found: lines no node keeps a
+    /// copy of, and lines waiting for copies, in their grace or past it.
+    pub fn set_walk(&self, lost: Option<EbsNamed>, waiting: Option<EbsNamed>) {
+        self.with(|s| {
+            s.lost = lost.filter(|n| n.count > 0);
+            s.waiting = waiting.filter(|n| n.count > 0);
+        });
+    }
+
+    /// Puts the report in `lease`.
+    pub fn stamp(&self, lease: &mut NodeLease) {
+        // ALLOC: at most three parts of MAX_EBS_UUIDS uuids, once a lease write.
+        lease
+            .ebs
+            .clone_from(&self.state.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
 
@@ -274,5 +323,34 @@ mod tests {
         load.set_quorum_log(true);
         load.stamp(&mut lease);
         assert!(lease.quorum_log && !lease.quorum);
+    }
+
+    // docs/specs/ebs-health AC-7, AC-8
+    #[test]
+    fn the_ebs_part_a_lease_reports_is_what_was_last_set() {
+        let load = LoadReport::default();
+        let mut lease = NodeLease::new("n", "e", "a", 0);
+        load.stamp(&mut lease);
+        assert!(lease.ebs.is_empty());
+        let one = EbsNamed {
+            count: 1,
+            uuids: vec!["u".to_owned()],
+        };
+        load.ebs().set_degraded(true);
+        load.ebs().set_held(Some(one.clone()));
+        load.ebs().set_walk(Some(one.clone()), Some(one.clone()));
+        load.stamp(&mut lease);
+        assert!(lease.ebs.degraded);
+        assert_eq!(lease.ebs.held, Some(one.clone()));
+        assert_eq!(
+            (lease.ebs.lost.as_ref(), lease.ebs.waiting.as_ref()),
+            (Some(&one), Some(&one))
+        );
+        // Back in three zones, nothing held, nothing waiting.
+        load.ebs().set_degraded(false);
+        load.ebs().set_held(Some(EbsNamed::default()));
+        load.ebs().set_walk(None, None);
+        load.stamp(&mut lease);
+        assert!(lease.ebs.is_empty(), "{:?}", lease.ebs);
     }
 }

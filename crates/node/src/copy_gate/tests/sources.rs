@@ -269,3 +269,31 @@ fn past_the_named_nodes_come_the_remembered_holders_then_the_ranking() {
     // (never this node, which holds nothing, nor the holder), each once.
     assert_eq!(sources, ["c1", "b2", "b1"]);
 }
+
+// docs/specs/ebs-health AC-6
+#[test]
+fn a_round_every_holder_of_which_had_no_source_finds_none() {
+    let (_, gate, _) = rig(
+        true,
+        Box::new(|_, _| Ok(CopyConfirmResponse::Refused(Refusal::NoPeerCopy))),
+    );
+    assert_eq!(publish(&gate, 10), GateVerdict::Short);
+    assert!(gate.found_none(), "every holder had no source");
+    // One holder refusing otherwise may still have a copy.
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let (_, gate, _) = rig(
+        true,
+        Box::new(move |_, _| {
+            if first.swap(false, Ordering::SeqCst) {
+                Err(LinkError::Malformed)
+            } else {
+                Ok(CopyConfirmResponse::Refused(Refusal::NoPeerCopy))
+            }
+        }),
+    );
+    assert_eq!(publish(&gate, 10), GateVerdict::Short);
+    assert!(!gate.found_none(), "a refusal says nothing");
+    let (_, gate, _) = rig(true, Box::new(|node, _| confirm(node)));
+    assert_eq!(publish(&gate, 10), GateVerdict::Enough);
+    assert!(!gate.found_none());
+}

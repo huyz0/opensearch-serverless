@@ -21,6 +21,7 @@ mod end;
 mod find;
 #[cfg(feature = "writer")]
 mod gate_copy;
+mod lines;
 mod relost;
 mod relost_file;
 mod seams;
@@ -61,6 +62,9 @@ pub fn winner<'a>(dead: &str, live: &'a [NodeLease], now: i64) -> Option<&'a str
     }
     best.map(|(_, id)| id)
 }
+
+/// The lost and the waiting lines of indices on node disks, for the lease.
+pub type EbsParts = (Option<oss_format::EbsNamed>, Option<oss_format::EbsNamed>);
 
 /// What the repair reaches: the fleet, the records, the clock and the grace.
 pub struct Seams {
@@ -186,6 +190,9 @@ pub struct Repair {
     seams: Seams,
     state: Mutex<State>,
     stats: Mutex<RepairStats>,
+    /// The lost and waiting lines as the last tick left them, apart from
+    /// `state` so a reader never waits on a tick's requests.
+    ebs: Mutex<EbsParts>,
     walk: Option<Arc<Walk>>,
     relost: Option<Relost>,
 }
@@ -202,6 +209,7 @@ impl Repair {
                 ..State::default()
             }),
             stats: Mutex::new(RepairStats::default()),
+            ebs: Mutex::default(),
             walk: None,
             relost: None,
         }
@@ -228,6 +236,17 @@ impl Repair {
             .clone();
         stats.relost = self.relost.as_ref().map(Relost::stats);
         stats
+    }
+
+    /// The lines of indices on node disks the walks this node coordinates
+    /// left: the lost ones (no holder asked had a copy, two walks in a
+    /// row), then every waiting one (docs/specs/ebs-health D1, D2).
+    #[must_use]
+    pub fn ebs_lines(&self) -> EbsParts {
+        self.ebs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Takes the lines this node's start dropped, waiting in `file`,
@@ -320,7 +339,9 @@ impl Repair {
         self.repair(&mut state, &mut stats, &live, now);
         stats.pending = state.pending.len();
         stats.waiting_room = state.waiting_room.len();
+        let ebs = lines::named(state.memos.values().map(|m| &m.ebs));
         drop(state);
+        *self.ebs.lock().unwrap_or_else(PoisonError::into_inner) = ebs;
         *self.stats.lock().unwrap_or_else(PoisonError::into_inner) = stats;
     }
 }

@@ -15,6 +15,7 @@ use oss_cluster::holdings::Cleared;
 
 mod again;
 mod ebs;
+mod lost;
 
 type Line = (String, Option<String>);
 

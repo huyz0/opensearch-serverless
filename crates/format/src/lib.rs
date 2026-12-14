@@ -167,8 +167,8 @@ pub use monitor_index::{
     MAX_SCHEDULE_BYTES, MonitorEntry, MonitorIndex, monitor_content_key, monitor_index_key,
 };
 pub use node_lease::{
-    Caps, CopiesShort, DiskClass, DrainPhase, MAX_LEASE_BYTES, MAX_SHORT_UUIDS, NodeLease,
-    NodeLogEpoch, java_order,
+    Caps, CopiesShort, DiskClass, DrainPhase, EbsHealth, EbsNamed, MAX_EBS_UUIDS, MAX_LEASE_BYTES,
+    MAX_SHORT_UUIDS, NodeLease, NodeLogEpoch, java_order,
 };
 pub use node_log::{
     EncodedNodeLog, NodeLogEntry, NodeLogFence, NodeLogHeader, OrdinalRange, ShardBatch, ShardKey,

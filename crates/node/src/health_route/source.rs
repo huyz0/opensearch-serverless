@@ -34,6 +34,14 @@ pub trait HealthSource: Send + Sync {
         (self.index(name), 0)
     }
 
+    /// [`HealthSource::index_short`], and whether the index is on node
+    /// disks with its status from what live leases say of such indices
+    /// (docs/specs/ebs-health); by default a plain index.
+    fn index_ebs(&self, name: &str) -> (IndexInput, usize, super::ebs::IndexEbs) {
+        let (input, short) = self.index_short(name);
+        (input, short, super::ebs::IndexEbs::default())
+    }
+
     /// How many shards every live writer's lease holds short of copies.
     fn short_total(&self) -> usize {
         0

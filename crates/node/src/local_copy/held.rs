@@ -116,6 +116,36 @@ impl LocalCopies {
         pins.by_shard.values().filter(|h| h.on_disks).count() as u64
     }
 
+    /// The indices whose shards this node keeps on node disks, for its
+    /// lease (docs/specs/ebs-health D4): how many, and their uuids, or none
+    /// named when more than [`oss_format::MAX_EBS_UUIDS`]. None when it
+    /// keeps none.
+    pub fn on_disks_indices(&self) -> Option<oss_format::EbsNamed> {
+        let pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // ALLOC: one uuid an index held on node disks, bounded by the held shards.
+        let uuids: BTreeSet<&str> = pins
+            .by_shard
+            .iter()
+            .filter(|(_, h)| h.on_disks)
+            .filter_map(|(shard, _)| shard.split_once('/').map(|(uuid, _)| uuid))
+            .collect();
+        let count = u32::try_from(uuids.len()).unwrap_or(u32::MAX);
+        (count > 0).then(|| oss_format::EbsNamed {
+            count,
+            // ALLOC: at most MAX_EBS_UUIDS uuids, once a lease renewal.
+            // More than can be named: none named.
+            uuids: if uuids.len() > oss_format::MAX_EBS_UUIDS {
+                Vec::new()
+            } else {
+                uuids.into_iter().map(str::to_owned).collect()
+            },
+        })
+    }
+
     /// The pins' share of the extent bound.
     pub(super) fn pin_cap(&self) -> usize {
         self.extents.max_len().saturating_mul(PINNED_PERCENT) / 100

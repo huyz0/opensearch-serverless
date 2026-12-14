@@ -63,7 +63,7 @@ fn the_give_up_time_counts_from_a_longer_index_grace() {
 }
 
 /// A node id that `x`'s repair picks over `a`.
-fn beats_a() -> String {
+pub(super) fn beats_a() -> String {
     (0..1000)
         .map(|n| format!("b{n}"))
         .find(|id| {
