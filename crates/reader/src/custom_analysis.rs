@@ -24,14 +24,15 @@ impl std::fmt::Debug for Defined {
 
 impl PartialEq for Defined {
     fn eq(&self, other: &Self) -> bool {
-        // ALLOC: the names of one index's analyzers, at most 64, compared at open.
-        let names = |d: &Self| -> Vec<String> {
-            d.0.iter()
-                .flat_map(|r| r.names())
-                .map(str::to_owned)
-                .collect()
-        };
-        names(self) == names(other)
+        let mut a = self.0.iter().flat_map(|r| r.names());
+        let mut b = other.0.iter().flat_map(|r| r.names());
+        loop {
+            match (a.next(), b.next()) {
+                (None, None) => return true,
+                (x, y) if x == y => {}
+                _ => return false,
+            }
+        }
     }
 }
 
