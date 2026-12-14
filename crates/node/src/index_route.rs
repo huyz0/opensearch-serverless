@@ -17,6 +17,7 @@ use oss_rest::{
 use oss_writer::bucket::policy;
 
 mod aliases;
+mod analysis;
 mod auto;
 mod backing;
 mod caller;
@@ -31,6 +32,7 @@ mod shard_mode;
 mod tenant;
 
 pub use crate::doc_route::scratch::{Caller, Detached, Scratch};
+use analysis::custom_analysis;
 use shard_mode::{is_create_key, shard_mode};
 
 use crate::index_templates::TemplateSets;
@@ -256,6 +258,7 @@ impl IndexService {
         let mode = shard_mode(&mut asked.settings)?;
         let (bucket_off, bucket_group) = bucket_settings(&asked.settings)?;
         let cost = cost_settings(&asked.settings)?;
+        let (analysis_members, defined) = custom_analysis(&asked.settings)?;
         let mut read = crate::create_settings::checked(
             &asked.settings,
             asked.shards,
@@ -269,7 +272,7 @@ impl IndexService {
         let (canonical, models) = match asked.mapping.as_deref() {
             Some(text) => {
                 let knn = crate::create_settings::knn_of(&asked.settings)?;
-                let (text, models) = self.create_mapping(text, pins, knn, &read)?;
+                let (text, models) = self.create_mapping(text, pins, knn, &read, &defined)?;
                 (Some(text), models)
             }
             None => (None, Vec::new()),
@@ -292,7 +295,8 @@ impl IndexService {
             group: bucket_group.clone(),
             ..cost
         };
-        let rendered = render(pins);
+        let mut rendered = render(pins);
+        rendered.extend(analysis_members);
         let tenancy_settings = (!tenancy.is_empty() || !read.is_empty())
             .then(|| crate::writer::tenancy::tenancy_settings_with(&tenancy, &read));
         let settings = (!rendered.is_empty())

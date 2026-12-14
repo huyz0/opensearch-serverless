@@ -168,11 +168,11 @@ fn a_context_aware_grouping_is_refused_unless_the_create_enables_the_setting() {
     let text =
         r#"{"properties":{"t":{"type":"keyword"}},"context_aware_grouping":{"fields":["t"]}}"#;
     let refused = svc
-        .create_mapping(text, &[], None, &[])
+        .create_mapping(text, &[], None, &[], &[])
         .expect_err("refused");
     assert!(format!("{refused:?}").contains("index.context_aware.enabled"));
     let (canonical, _) = svc
-        .create_mapping(text, &[], None, &on)
+        .create_mapping(text, &[], None, &on, &[])
         .expect("accepted with the setting on");
     assert!(canonical.contains(r#""context_aware_grouping":{"fields":["t"]}"#));
 }
@@ -189,12 +189,12 @@ fn a_grouping_script_that_does_not_compile_is_refused_with_the_mapping() {
         )
     };
     let refused = svc
-        .create_mapping(&with("ctx.t +"), &[], None, &on)
+        .create_mapping(&with("ctx.t +"), &[], None, &on, &[])
         .expect_err("refused");
     let text = format!("{refused:?}");
     assert!(text.contains("script does not compile"), "{text}");
     let (canonical, _) = svc
-        .create_mapping(&with("ctx.t + 1"), &[], None, &on)
+        .create_mapping(&with("ctx.t + 1"), &[], None, &on, &[])
         .expect("accepted");
     assert!(
         canonical.contains(r#""script":{"source":"ctx.t + 1""#),

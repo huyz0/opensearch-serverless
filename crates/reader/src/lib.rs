@@ -11,6 +11,7 @@ pub mod aggs;
 pub mod alias_resolve;
 mod boolean_query;
 pub mod commit_push;
+pub mod custom_analysis;
 pub mod date;
 mod date_bound;
 pub mod date_math;

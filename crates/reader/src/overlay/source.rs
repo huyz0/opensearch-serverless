@@ -106,6 +106,30 @@ pub fn build_ready_for_index(
     modules: &[(String, Arc<dyn Analyze>)],
     index_knn: bool,
 ) -> Result<Ready, BuildError> {
+    build_ready_defined(
+        commit,
+        mapping_json,
+        records,
+        max_bytes,
+        modules,
+        (index_knn, None),
+    )
+}
+
+/// As [`build_ready_for_index`], indexing the fields that name an analyzer
+/// the index defines in `index.analysis` with it.
+///
+/// # Errors
+///
+/// As [`build_ready_with`].
+pub fn build_ready_defined(
+    commit: &DirectoryReader,
+    mapping_json: &str,
+    records: &[WalRecord<'_>],
+    max_bytes: usize,
+    modules: &[(String, Arc<dyn Analyze>)],
+    (index_knn, analysis): (bool, Option<Arc<oss_doc::lucene::custom::Registry>>),
+) -> Result<Ready, BuildError> {
     let checkpoint = local_checkpoint(commit);
     let ids = candidate_ids(records, checkpoint)?;
     let copies = find_copies(commit, &ids)?;
@@ -118,7 +142,13 @@ pub fn build_ready_for_index(
     // ALLOC: one message on a failed build.
     .map_err(|e| BuildError::Engine(format!("mapping: {e:?}")))?;
     let overlay = Overlay::build_over_for_index(
-        &mapping, records, checkpoint, max_bytes, &copies, modules, index_knn,
+        &mapping,
+        records,
+        checkpoint,
+        max_bytes,
+        &copies,
+        modules,
+        (index_knn, analysis),
     )?;
     Ok(Ready::new(overlay, copies))
 }
@@ -139,6 +169,12 @@ pub trait CommitAccess: Send + Sync {
 
     /// The name of the index the commit belongs to.
     fn index_name(&self) -> &str;
+
+    /// The analyzers the index defines in `index.analysis`; none for an
+    /// index that defines none.
+    fn analysis(&self) -> Option<Arc<oss_doc::lucene::custom::Registry>> {
+        None
+    }
 
     /// The analyzers the index's pins loaded, by pin name; none for an
     /// index that pins nothing.

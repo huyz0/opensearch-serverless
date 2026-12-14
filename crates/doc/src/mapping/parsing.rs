@@ -34,6 +34,9 @@ impl Mapping {
         if !pinned {
             mapping.check_ext_analyzers()?;
         }
+        if !options.custom_analyzers {
+            mapping.check_no_custom_analyzers()?;
+        }
         // `MapperService` checks the limits after the parse, unwrapped.
         // A stored mapping was checked against its index's limits when it was accepted.
         if !stored {

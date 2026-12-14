@@ -204,6 +204,7 @@ pub(crate) fn write<S: BlobStore + 'static>(
             max_doc: i32::try_from(node.documents.len()).unwrap_or(i32::MAX),
             knn: None,
             pinned: None,
+            custom: None,
             now_millis: percolated.now_millis,
             shard: None,
             volatile: None,

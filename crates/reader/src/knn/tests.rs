@@ -287,6 +287,7 @@ fn a_tree_built_without_the_searchs_answers_refuses_the_knn_node() {
         max_doc: 1,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: None,
         shard: None,
         volatile: None,

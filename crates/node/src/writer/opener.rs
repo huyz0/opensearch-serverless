@@ -230,6 +230,12 @@ impl HeadOpener {
                 .map_err(OpenRefused::from)?,
             None => None,
         };
+        // The analyzers the index defines are built before the head is
+        // claimed too: a descriptor this node cannot build is refused, never
+        // indexed with the standard analyzer.
+        let analysis = oss_doc::lucene::custom::from_descriptor(record.settings)
+            .map_err(|e| format!("[{}] analysis settings: {e}", index.name))?
+            .map(Arc::new);
         let (ours, handed) = match handed {
             Some(handed) => (None, Some(handed)),
             None => {
@@ -340,6 +346,7 @@ impl HeadOpener {
         let opening = Opening {
             mapping,
             modules: pinned.as_deref(),
+            analysis,
             unmapped_as_text,
             format: super::stored_codec::of(record.settings),
             gc_deletes: super::delete_retention::of(record.settings),

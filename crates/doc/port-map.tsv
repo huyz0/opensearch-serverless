@@ -102,3 +102,7 @@ src/substring_reserve.rs	new		the memory budget a wildcard field's trigram index
 src/lowercase.rs	new		the lowercase normalizer of a wildcard field: Character.toLowerCase per code point
 src/mapping/constant.rs	port	server/src/main/java/org/opensearch/index/mapper/ConstantKeywordFieldMapper.java@3.10.0	the constant_keyword type: value required, no other parameter, every document carries the value
 src/document/constant.rs	port	server/src/main/java/org/opensearch/index/mapper/ConstantKeywordFieldMapper.java@3.10.0	validateConstantValue: the document value must be the mapping value
+src/lucene/analyzers.rs	new		which analyzer indexes a field: a pin, an index definition or a built-in
+src/lucene/custom/mod.rs	new		the analyzers an index defines in index.analysis (docs/specs/custom-analyzers)
+src/lucene/custom/table.rs	new		OpenSearch component names and parameters translated to the Lucene analysis factories
+src/lucene/custom/tests.rs	new		tests of the custom analyzer resolver

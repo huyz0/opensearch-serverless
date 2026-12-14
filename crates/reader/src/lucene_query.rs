@@ -44,6 +44,9 @@ pub struct QueryContext<'a> {
     /// What analyses a pinned field's text; none on a node that cannot run a
     /// pin, which then refuses a query on such a field.
     pub pinned: Option<&'a dyn crate::pinned::PinnedTokens>,
+    /// The analyzers the index defines in `index.analysis`, which analyse a
+    /// field that names one as they analysed its documents.
+    pub custom: Option<&'a oss_doc::lucene::custom::Registry>,
     /// The instant `now` in date math means; a date math `now` is refused
     /// without one.
     pub now_millis: Option<i64>,

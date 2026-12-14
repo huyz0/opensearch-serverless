@@ -35,6 +35,8 @@ impl IndexService {
             .cloned()
             .collect();
         crate::create_settings::refuse_others(&own, is_create_key)?;
+        // The index's own analyzers are checked before any pinned module is read.
+        super::analysis::custom_analysis(&asked.settings)?;
         let pins = self.pinned(caller.identity, &asked.settings)?;
         asked.settings = own;
         let asked = match &self.templates {

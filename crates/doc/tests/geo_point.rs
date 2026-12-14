@@ -29,6 +29,7 @@ const ON: ParseOptions = ParseOptions {
     geo: true,
     percolator: false,
     wildcard: false,
+    custom_analyzers: false,
 };
 
 const MAPPING: &str = r#"{"properties":{"loc":{"type":"geo_point"},"lax":{"type":"geo_point","ignore_malformed":true}}}"#;

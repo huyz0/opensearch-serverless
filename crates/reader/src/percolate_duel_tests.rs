@@ -102,6 +102,7 @@ fn written(query: &str) -> String {
         max_doc: 5,
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: Some(1_700_000_000_000),
         shard: None,
         volatile: Some(&volatile),

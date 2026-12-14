@@ -1,6 +1,6 @@
 //! The built-in analyzers a `text` field names, checked at parse.
 
-use super::{Leaf, MappingError, Value};
+use super::{ANALYZER_KEYS, Leaf, Mapping, MappingError, NAME_PREFIX, Value};
 
 impl Leaf {
     /// A built-in analyzer reads and searches a field alike: a `search_analyzer`
@@ -14,8 +14,12 @@ impl Leaf {
             let same = search == index
                 || (matches!(search, "default" | "standard")
                     && matches!(index, "default" | "standard"));
-            let builtin = crate::lucene::builtin::is_builtin(index)
-                || crate::lucene::builtin::is_builtin(search);
+            // A built-in or an analyzer the index defines serves a field alike
+            // in both directions; a pin has its own check.
+            let served = |a: &str| {
+                !matches!(a, "default" | "standard") && !a.starts_with(oss_ext::pin::NAME_PREFIX)
+            };
+            let builtin = served(index) || served(search);
             if builtin && !same {
                 // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                 return Err(MappingError::unsupported(&format!(
@@ -24,5 +28,54 @@ impl Leaf {
             }
         }
         Ok(())
+    }
+}
+
+impl Mapping {
+    /// A caller whose index defines no analyzers refuses a name that is not
+    /// `standard`, a built-in or a pin, as it refused every such name before.
+    pub(super) fn check_no_custom_analyzers(&self) -> Result<(), MappingError> {
+        for (name, leaf) in self.leaves() {
+            for key in ANALYZER_KEYS {
+                let a = leaf.get(key).and_then(Value::text);
+                if let Some(a) = a.filter(|a| self.custom_analyzer_names_contain(a)) {
+                    // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
+                    return Err(MappingError::unsupported(&format!(
+                        "analyzer [{a}] on field [{name}]"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn custom_analyzer_names_contain(&self, a: &str) -> bool {
+        !matches!(a, "default" | "standard")
+            && !a.starts_with(NAME_PREFIX)
+            && !crate::lucene::builtin::is_builtin(a)
+    }
+
+    /// The analyzer names the mapping's fields use that the index must
+    /// define in `index.analysis`: not `default`, `standard`, a built-in or a
+    /// pin. Sorted, once each.
+    pub fn custom_analyzer_names(&self) -> Vec<String> {
+        // ALLOC: one name a distinct analyzer, at most one a field.
+        let mut names: Vec<String> = Vec::new();
+        for (_, leaf) in self.leaves() {
+            for key in ANALYZER_KEYS {
+                let a = leaf.get(key).and_then(Value::text);
+                if let Some(a) = a.filter(|a| {
+                    !matches!(*a, "default" | "standard")
+                        && !a.starts_with(NAME_PREFIX)
+                        && !crate::lucene::builtin::is_builtin(a)
+                }) {
+                    // ALLOC: as above.
+                    names.push(a.to_owned());
+                }
+            }
+        }
+        names.sort();
+        names.dedup();
+        names
     }
 }

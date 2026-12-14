@@ -27,8 +27,8 @@ use oss_format::WalRecord;
 
 pub use commit::{Copies, Copy, find_copies, local_checkpoint, mask_bytes};
 pub use source::{
-    CommitAccess, ExtensionRefusal, OverlaySource, Ready, build_ready, build_ready_for_index,
-    build_ready_with,
+    CommitAccess, ExtensionRefusal, OverlaySource, Ready, build_ready, build_ready_defined,
+    build_ready_for_index, build_ready_with,
 };
 pub use view::{Masks, combine};
 
@@ -243,7 +243,7 @@ impl Overlay {
             max_bytes,
             copies,
             modules,
-            true,
+            (true, None),
         )
     }
 
@@ -254,7 +254,7 @@ impl Overlay {
         max_bytes: usize,
         copies: &Copies,
         modules: &[(String, Arc<dyn Analyze>)],
-        index_knn: bool,
+        (index_knn, analysis): (bool, Option<Arc<oss_doc::lucene::custom::Registry>>),
     ) -> Result<Self, BuildError> {
         // Nothing is allocated for the index until both caps have passed.
         let (kept, ids) = latest(records, local_checkpoint, copies)?;
@@ -278,6 +278,9 @@ impl Overlay {
             }
             for (name, module) in modules {
                 indexer = indexer.with_module(name, Arc::clone(module));
+            }
+            if let Some(analysis) = &analysis {
+                indexer = indexer.with_analysis(Arc::clone(analysis));
             }
             let mut fast = FastIngest::new();
             // ALLOC: one document a kept index record, at most MAX_IDS.

@@ -436,6 +436,7 @@ fn verified(queries: &[String], docs: &[String]) -> BTreeSet<i32> {
         max_doc: given.doc_count(),
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: Some(1_700_000_000_000),
         shard: None,
         volatile: None,

@@ -450,6 +450,7 @@ mod tests {
             layout: None,
             mapping: Arc::new(mapping),
             settings: settings(32),
+            analysis: Default::default(),
         };
         let mut state = ScrollState {
             view: "view".to_owned(),

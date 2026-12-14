@@ -31,6 +31,7 @@ const ON: ParseOptions = ParseOptions {
     geo: true,
     percolator: false,
     wildcard: false,
+    custom_analyzers: false,
 };
 
 fn mapping(params: &str) -> Result<Mapping, MappingError> {
