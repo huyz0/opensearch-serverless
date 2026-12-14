@@ -28,3 +28,4 @@
 - AC-15: `multi_term_queries_on_a_normalised_keyword_normalise_the_value` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-16: `shards_of_one_descriptor_share_one_registry`, `a_descriptor_without_analysis_holds_none_and_a_bad_one_is_refused` in crates/reader/src/custom_analysis.rs
 - AC-17: `a_dynamic_template_names_an_analyzer_or_a_normalizer_the_index_defines` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-18: `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs

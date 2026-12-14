@@ -359,7 +359,7 @@ fn exists_one(cx: &QueryContext<'_>, field: &str) -> Result<Clause, Failure> {
     if f.rank_feature.is_some() {
         return Ok(constant(super::rank_feature::exists(field)));
     }
-    if let FieldType::Unsupported(what) = &f.ty {
+    if let FieldType::Unsupported(what) = f.read_ty(crate::mapping_served::Served::Exists) {
         // ALLOC: error path; one message.
         return Err(unsupported(&format!("an exists query on {what} [{field}]")));
     }

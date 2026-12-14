@@ -332,11 +332,6 @@ fn every_read_of_a_normalised_keyword_is_served_or_refused() {
         assert_eq!(total(&format!(r#"{{"query":{q}}}"#)), 1, "{q}");
     }
     for body in [
-        r#"{"query":{"exists":{"field":"k"}}}"#,
-        r#"{"query":{"match_all":{}},"sort":[{"k":"asc"}]}"#,
-        r#"{"query":{"match_all":{}},"aggs":{"a":{"terms":{"field":"k"}}}}"#,
-        r#"{"query":{"match_all":{}},"aggs":{"a":{"cardinality":{"field":"k"}}}}"#,
-        r#"{"query":{"match_all":{}},"docvalue_fields":["k"]}"#,
         r#"{"query":{"match_all":{}},"fields":["k"]}"#,
         r#"{"query":{"match_all":{}},"collapse":{"field":"k"}}"#,
         r#"{"query":{"match_all":{}},"highlight":{"fields":{"k":{}}}}"#,
@@ -396,7 +391,7 @@ fn the_builtin_lowercase_normalizer_needs_no_definition() {
     let r = search(r#"{"term":{"k":"nope"}}"#);
     assert!(r.text().contains(r#""value":0"#), "{}", r.text());
     let exists = r#"{"exists":{"field":"k"}}"#;
-    assert_eq!(search(exists).status, 400, "{exists}");
+    assert_eq!(search(exists).status, 200, "{exists}");
     // Another built-in name is still not a normalizer.
     let bad = r#"{"mappings": {"properties": {"k": {"type": "keyword", "normalizer": "nope"}}}}"#;
     assert_eq!(call(&node, "PUT", "/m", Some(bad)).status, 400);
@@ -457,11 +452,10 @@ fn multi_term_queries_on_a_normalised_keyword_normalise_the_value() {
             assert_eq!(total(&format!(r#"{{"query":{q}}}"#)), want, "{q}");
         }
     }
-    // An escape in a pattern, a case-insensitive form and a sort are refused.
+    // An escape in a pattern and a case-insensitive form are refused.
     for body in [
         r#"{"query":{"wildcard":{"k":"A\\*"}}}"#,
         r#"{"query":{"prefix":{"k":{"value":"AB","case_insensitive":true}}}}"#,
-        r#"{"query":{"match_all":{}},"sort":[{"k":"asc"}]}"#,
     ] {
         let r = call(&node, "POST", "/m/_search", Some(body));
         assert_eq!(r.status, 400, "{body}: {}", r.text());

@@ -94,6 +94,7 @@ mod boot_match_only_text;
 mod boot_ml_containers;
 mod boot_ml_memory;
 mod boot_native_ann_cost;
+mod boot_normalized_reads;
 mod boot_page_cache;
 mod boot_peer_view;
 mod boot_plugin_switches;

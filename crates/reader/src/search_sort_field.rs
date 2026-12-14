@@ -197,17 +197,12 @@ fn typed_sort<S: BlobStore + 'static>(
             "the field [{name}] without doc values"
         )));
     }
-    if matches!(field.ty, FieldType::Unsupported(_)) {
+    let ty = field.read_ty(crate::mapping_served::Served::Sort);
+    if matches!(ty, FieldType::Unsupported(_)) {
         // ALLOC: error path; one message.
-        return Err(unsupported(&format!(
-            "{} [{name}]",
-            field.ty.refusal_name()
-        )));
+        return Err(unsupported(&format!("{} [{name}]", ty.refusal_name())));
     }
-    let numeric = !matches!(
-        field.ty,
-        FieldType::Keyword | FieldType::GeoPoint | FieldType::Ip
-    );
+    let numeric = !matches!(ty, FieldType::Keyword | FieldType::GeoPoint | FieldType::Ip);
     if !numeric && options.mode.is_some_and(SortMode::numeric_only) {
         return Err(shard_exception(
             // ALLOC: error path; one message.
@@ -229,7 +224,7 @@ fn typed_sort<S: BlobStore + 'static>(
     }
     let selector = selector(options.mode, reverse);
     let missing = options.missing.as_ref();
-    match &field.ty {
+    match ty {
         FieldType::Keyword => keyword_sort(name, reverse, selector, missing),
         // `IpFieldType.fielddataBuilder`: the sorted-set bytes, ordered as a keyword's.
         FieldType::Ip => {

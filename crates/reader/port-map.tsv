@@ -612,3 +612,4 @@ src/stop.rs	new		the cancel flag and time limits one running search carries, ent
 src/stop_shard_tests.rs	new		tests of the limits inside a shard: timeout, cancel, cancel_after and a cancel from another thread
 src/stop_tests.rs	new		tests of the search control: its limits, installing it, the check-interval setting and the shard guard
 src/dsl/queries/string_terms.rs	port	server/src/main/java/org/opensearch/index/mapper/StringFieldType.java@3.10.0	prefixQuery, wildcardQuery and regexpQuery on string fields, normalising a normalized keyword's value
+src/mapping_served.rs	port	server/src/main/java/org/opensearch/index/mapper/KeywordFieldMapper.java@3.10.0	the reads that treat a normalised keyword's doc values as a keyword's
