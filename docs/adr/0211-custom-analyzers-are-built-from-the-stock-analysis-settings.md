@@ -26,7 +26,7 @@ Stock clients create indices with `index.analysis.{analyzer,tokenizer,filter,cha
 1. Resolver, create-time validation, writer and reader use, `match`-family query time.
 2. `multi_match`, `query_string`, `search_analyzer`, `search_quote_analyzer`.
 3. `_analyze` with inline `tokenizer`, `filter`, `char_filter` and `field`.
-4. Wider component coverage (synonym, ngram, word delimiter, stemmers).
+4. Wider component coverage: word delimiter, stemmers (English), snowball, elision, keep and keyword marker are in; synonyms are next.
 5. `normalizer` on keyword fields, then multi-term normalisation.
 6. Updates on a closed index.
 

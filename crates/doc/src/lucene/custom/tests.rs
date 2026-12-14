@@ -196,3 +196,187 @@ fn hostile_sizes_and_scalar_brackets_are_handled() {
         .contains("backslash")
     );
 }
+
+fn chain(filter: &[&str], defs: &[(&str, &[&str])]) -> Registry {
+    let mut pairs: Vec<(String, Vec<String>)> = vec![
+        (
+            "index.analysis.analyzer.a.tokenizer".to_owned(),
+            vec!["standard".to_owned()],
+        ),
+        (
+            "index.analysis.analyzer.a.filter".to_owned(),
+            filter.iter().map(|s| (*s).to_owned()).collect(),
+        ),
+    ];
+    pairs.extend(settings(defs));
+    Registry::from_settings(&pairs).expect("built")
+}
+
+// AC-10
+#[test]
+fn word_delimiter_splits_and_protects() {
+    let r = chain(
+        &["wd"],
+        &[
+            ("index.analysis.filter.wd.type", &["word_delimiter"]),
+            ("index.analysis.filter.wd.preserve_original", &["true"]),
+            ("index.analysis.filter.wd.protected_words", &["Keep_Me"]),
+        ],
+    );
+    assert_eq!(terms(&r, "a", "PowerShot"), ["PowerShot", "Power", "Shot"]);
+    assert_eq!(terms(&r, "a", "Keep_Me"), ["Keep_Me"]);
+    let r = chain(
+        &["wdg"],
+        &[
+            ("index.analysis.filter.wdg.type", &["word_delimiter_graph"]),
+            ("index.analysis.filter.wdg.split_on_case_change", &["false"]),
+        ],
+    );
+    assert_eq!(terms(&r, "a", "PowerShot"), ["PowerShot"]);
+    assert!(
+        error(&[
+            ("index.analysis.analyzer.a.tokenizer", &["standard"]),
+            ("index.analysis.filter.w.type", &["word_delimiter"]),
+            ("index.analysis.filter.w.catenate_all", &["maybe"]),
+        ])
+        .contains("must be true or false")
+    );
+}
+
+// AC-10
+#[test]
+fn list_filters_read_their_inline_lists() {
+    let r = chain(
+        &["lowercase", "k", "e"],
+        &[
+            ("index.analysis.filter.k.type", &["keep"]),
+            ("index.analysis.filter.k.keep_words", &["l'avion", "plane"]),
+            ("index.analysis.filter.e.type", &["elision"]),
+            ("index.analysis.filter.e.articles", &["l"]),
+        ],
+    );
+    assert_eq!(terms(&r, "a", "Plane Train"), ["plane"]);
+    let r = chain(
+        &["k"],
+        &[
+            ("index.analysis.filter.k.type", &["keep"]),
+            ("index.analysis.filter.k.keep_words", &["plane"]),
+            ("index.analysis.filter.k.keep_words_case", &["true"]),
+        ],
+    );
+    assert_eq!(terms(&r, "a", "PLANE plane"), ["PLANE", "plane"]);
+    let r = chain(
+        &["rd"],
+        &[("index.analysis.filter.rd.type", &["remove_duplicates"])],
+    );
+    assert_eq!(terms(&r, "a", "a b"), ["a", "b"]);
+    let r = chain(
+        &["e"],
+        &[
+            ("index.analysis.filter.e.type", &["elision"]),
+            ("index.analysis.filter.e.articles", &["l"]),
+        ],
+    );
+    assert_eq!(terms(&r, "a", "l'avion"), ["avion"]);
+}
+
+// AC-10
+#[test]
+fn stemmers_and_snowball_stem_by_language() {
+    let r = chain(&["s"], &[("index.analysis.filter.s.type", &["stemmer"])]);
+    assert_eq!(terms(&r, "a", "running"), ["run"]);
+    let r = chain(
+        &["s"],
+        &[
+            ("index.analysis.filter.s.type", &["snowball"]),
+            ("index.analysis.filter.s.language", &["German"]),
+        ],
+    );
+    assert_eq!(terms(&r, "a", "Häuser"), ["Haus"]);
+    let r = chain(
+        &["km", "m"],
+        &[
+            ("index.analysis.filter.m.type", &["stemmer"]),
+            ("index.analysis.filter.m.language", &["minimal_english"]),
+            ("index.analysis.filter.km.type", &["keyword_marker"]),
+            ("index.analysis.filter.km.keywords", &["dogs"]),
+        ],
+    );
+    assert_eq!(terms(&r, "a", "dogs cats"), ["dogs", "cat"]);
+    assert!(
+        error(&[
+            ("index.analysis.analyzer.a.tokenizer", &["standard"]),
+            ("index.analysis.filter.s.type", &["stemmer"]),
+            ("index.analysis.filter.s.language", &["klingon"]),
+        ])
+        .contains("klingon")
+    );
+}
+
+// AC-10
+#[test]
+fn a_list_filter_without_its_list_and_unreadable_parameters_are_refused() {
+    let refused = |ty: &str, extra: &[(&str, &[&str])]| {
+        let ty = [ty];
+        let mut pairs: Vec<(&str, &[&str])> = vec![
+            ("index.analysis.analyzer.a.tokenizer", &["standard"]),
+            ("index.analysis.filter.f.type", &ty),
+        ];
+        pairs.extend_from_slice(extra);
+        error(&pairs)
+    };
+    assert!(refused("elision", &[]).contains("requires [articles]"));
+    assert!(refused("keep", &[]).contains("requires [keep_words]"));
+    assert!(refused("keyword_marker", &[]).contains("requires [keywords]"));
+    assert!(
+        refused(
+            "keep",
+            &[
+                ("index.analysis.filter.f.keep_words", &["a"]),
+                ("index.analysis.filter.f.keep_words_path", &["x"]),
+            ]
+        )
+        .contains("keep_words_path")
+    );
+    assert!(
+        refused(
+            "keyword_marker",
+            &[
+                ("index.analysis.filter.f.keywords", &["a"]),
+                ("index.analysis.filter.f.keywords_pattern", &["a.*"]),
+            ]
+        )
+        .contains("keywords_pattern")
+    );
+    assert!(
+        refused(
+            "word_delimiter",
+            &[("index.analysis.filter.f.type_table", &["x"])]
+        )
+        .contains("type_table")
+    );
+    assert!(
+        refused("keep", &[("index.analysis.filter.f.keep_words", &["a\nb"])])
+            .contains("list entry")
+    );
+    assert!(
+        refused("keep", &[("index.analysis.filter.f.keep_words", &["#a"])]).contains("list entry")
+    );
+    assert!(
+        refused(
+            "word_delimiter",
+            &[("index.analysis.filter.f.catenate_all", &["true", "false"])]
+        )
+        .contains("must be true or false")
+    );
+    assert!(
+        refused(
+            "elision",
+            &[
+                ("index.analysis.filter.f.articles", &["l"]),
+                ("index.analysis.filter.f.articles_case", &["perhaps"]),
+            ]
+        )
+        .contains("must be true or false")
+    );
+}
