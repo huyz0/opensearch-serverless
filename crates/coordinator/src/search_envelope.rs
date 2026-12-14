@@ -29,10 +29,11 @@ pub(super) fn write_envelope<T: Shards>(
     rendered: &[Vec<u8>],
     failures: &[(usize, String)],
     (shards, answered): (usize, usize),
+    timed_out: bool,
     t: &T,
     (parts, top_bodies, suggest, phrase): Tail<'_>,
 ) -> std::io::Result<()> {
-    write!(out, "{{\"took\":{},\"timed_out\":false", p.took_ms,)?;
+    write!(out, "{{\"took\":{},\"timed_out\":{timed_out}", p.took_ms)?;
     if let Some(early) = merged.terminated_early {
         write!(out, ",\"terminated_early\":{early}")?;
     }

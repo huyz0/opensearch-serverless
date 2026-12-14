@@ -403,3 +403,80 @@ fn a_weighted_avg_reduces_over_two_shards() {
         "{body}"
     );
 }
+
+#[test]
+fn a_spent_timeout_leaves_out_the_shards_after_the_first_and_says_timed_out() {
+    let node = two("compat-term", "compat-term-uuid", "two");
+    let control = oss_node::search::stop::Control::new();
+    control.set_timeout(1);
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    let _held = oss_node::search::stop::install(&control);
+    let body = r#"{"query":{"term":{"title":"brown"}}}"#;
+    let late = run(&node, "two", 2, body, &grant).expect("answers what it has");
+    assert!(late.contains(r#""timed_out":true"#), "{late}");
+    // The first shard answered; the second was never asked, and stock counts both as successful.
+    assert!(
+        late.contains(r#""_shards":{"total":2,"successful":2,"skipped":0,"failed":0}"#),
+        "{late}"
+    );
+    assert!(
+        late.contains(r#""total":{"value":2,"relation":"eq"}"#),
+        "{late}"
+    );
+}
+
+#[test]
+fn a_timeout_not_yet_spent_changes_nothing() {
+    let node = two("compat-term", "compat-term-uuid", "two");
+    let control = oss_node::search::stop::Control::new();
+    control.set_timeout(600_000);
+    let _held = oss_node::search::stop::install(&control);
+    let both = run(
+        &node,
+        "two",
+        2,
+        r#"{"query":{"term":{"title":"brown"}}}"#,
+        &grant,
+    )
+    .expect("two shards");
+    assert!(both.contains(r#""timed_out":false"#), "{both}");
+    assert!(
+        both.contains(r#""total":{"value":4,"relation":"eq"}"#),
+        "{both}"
+    );
+}
+
+#[test]
+fn a_cancelled_search_fails_whole() {
+    let node = two("compat-term", "compat-term-uuid", "two");
+    let control = oss_node::search::stop::Control::new();
+    control.cancel();
+    let _held = oss_node::search::stop::install(&control);
+    let said = run(
+        &node,
+        "two",
+        2,
+        r#"{"query":{"term":{"title":"brown"}}}"#,
+        &grant,
+    )
+    .expect_err("cancelled");
+    assert!(said.contains("task_cancelled_exception"), "{said}");
+}
+
+#[test]
+fn a_search_cancelled_after_its_time_fails_whole() {
+    let node = two("compat-term", "compat-term-uuid", "two");
+    let control = oss_node::search::stop::Control::new();
+    control.set_cancel_after(1);
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    let _held = oss_node::search::stop::install(&control);
+    let said = run(
+        &node,
+        "two",
+        2,
+        r#"{"query":{"term":{"title":"brown"}}}"#,
+        &grant,
+    )
+    .expect_err("cancelled by its time");
+    assert!(said.contains("task_cancelled_exception"), "{said}");
+}

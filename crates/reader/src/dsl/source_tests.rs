@@ -290,7 +290,7 @@ fn a_caller_that_runs_no_pipeline_refuses_one() {
 }
 
 #[test]
-fn a_body_timeout_is_read_as_a_time_value_and_changes_nothing() {
+fn a_body_timeout_is_read_as_a_time_value() {
     for ok in [
         r#"{"timeout":"30s"}"#,
         r#"{"timeout":"1.5s"}"#,
@@ -306,7 +306,7 @@ fn a_body_timeout_is_read_as_a_time_value_and_changes_nothing() {
         r#"{"timeout":0}"#,
         r#"{"timeout":"000"}"#,
     ] {
-        assert_eq!(source(ok).expect(ok), SearchSource::default(), "{ok}");
+        source(ok).expect(ok);
     }
     for bad in [
         r#"{"timeout":"30"}"#,
@@ -425,4 +425,26 @@ fn profile_true_is_refused_where_nothing_writes_it_and_false_is_the_default() {
     );
     assert!(!source(r#"{"profile":false}"#).expect("parses").profile);
     assert!(!SearchSource::default().profile);
+}
+
+#[test]
+fn a_body_timeout_sets_the_limit_in_milliseconds() {
+    let limit = |text: &str| source(text).expect("parses").timeout_millis;
+    assert_eq!(limit(r#"{"timeout":"30s"}"#), Some(30_000));
+    assert_eq!(limit(r#"{"timeout":"1.5s"}"#), Some(1_500));
+    assert_eq!(limit(r#"{"timeout":"100ms"}"#), Some(100));
+    assert_eq!(limit(r#"{"timeout":" 5 m "}"#), Some(300_000));
+    assert_eq!(limit(r#"{"timeout":"2h"}"#), Some(7_200_000));
+    assert_eq!(limit(r#"{"timeout":"1d"}"#), Some(86_400_000));
+    // Under a millisecond rounds up: a limit is never read as none.
+    assert_eq!(limit(r#"{"timeout":"5nanos"}"#), Some(1));
+    assert_eq!(limit(r#"{"timeout":"1500micros"}"#), Some(2));
+    for none in [
+        r#"{"timeout":-1}"#,
+        r#"{"timeout":"-1"}"#,
+        r#"{"timeout":0}"#,
+        "{}",
+    ] {
+        assert_eq!(limit(none), None, "{none}");
+    }
 }

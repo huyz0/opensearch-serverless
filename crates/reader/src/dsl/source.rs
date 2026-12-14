@@ -16,7 +16,9 @@ use crate::dsl::query::{Query, parse_inner, parse_top};
 use crate::dsl::search_after::{AfterValue, parse_search_after};
 use crate::dsl::sort::{SortKey, parse_sort};
 use crate::dsl::tokens::{Kind, Parser};
-use crate::dsl::values::{bool_value, float_value, int_value, is_time_value, non_negative};
+use crate::dsl::values::{
+    bool_value, float_value, int_value, is_time_value, non_negative, time_millis,
+};
 use crate::fetch::docvalue_fields::{DocValueField, parse_docvalue_fields};
 use crate::fetch::highlight_parse::{HighlightSpec, parse_highlight};
 use crate::fetch::source_filter::{SourceFilter, parse_source};
@@ -117,6 +119,10 @@ pub struct SearchSource {
     /// `terminate_after`: collect only the first this many matches of the
     /// shard; 0 is off.
     pub terminate_after: u64,
+    /// `timeout`, in milliseconds: the search stops asking further shards once
+    /// it has run this long and answers what it has with `timed_out`; none is
+    /// no limit (`-1` and `0` too).
+    pub timeout_millis: Option<u64>,
     /// `track_scores`: whether a field sort still scores each hit and tracks
     /// the best score of every match.
     pub track_scores: bool,
@@ -205,6 +211,7 @@ impl Default for SearchSource {
             min_score: None,
             post_filter: None,
             terminate_after: 0,
+            timeout_millis: None,
             track_scores: false,
             version: false,
             seq_no_primary_term: false,
@@ -335,8 +342,8 @@ impl SearchSource {
                 // ALLOC: one id, bounded by the recorded body.
                 self.search_pipeline = Some(p.text().to_owned());
             }
-            // A time limit changes nothing here: a search is not cut short.
             "timeout" if matches!(kind, Kind::String | Kind::Number) && is_time_value(p.text()) => {
+                self.timeout_millis = time_millis(p.text());
             }
             "stored_fields" if kind == Kind::String => {
                 // ALLOC: one name, bounded by the recorded body.

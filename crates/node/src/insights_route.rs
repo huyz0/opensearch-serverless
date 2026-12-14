@@ -40,6 +40,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
         {
             oss_obs::context::set_tenant(&tenant);
         }
+        let control = super::stop::Control::new();
+        self.limit(req, &control);
+        let _limits = super::stop::install(&control);
         let Some(limits) = self.insight_limits() else {
             return self.handle_pressured(req, resp);
         };
@@ -54,6 +57,20 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .map_or_else(|| resp.status(), RestError::status);
         self.note_insight(req, &limits, status, started);
         result
+    }
+
+    /// Sets the time limits of the search `control` bounds: `cancel_after_time_interval`
+    /// (the URL's, else the node setting) and the node's default `timeout`; the
+    /// body's `timeout`, read later, replaces the default.
+    fn limit(&self, req: &Request<'_>, control: &super::stop::Control) {
+        use super::stop::{CANCEL_AFTER_MILLIS, DEFAULT_TIMEOUT_MILLIS};
+        let node = |s| u64::try_from(self.node_int(s)).unwrap_or(0);
+        let cancel_after = req
+            .param("cancel_after_time_interval")
+            .and_then(|t| oss_reader::dsl::values::time_millis(&t))
+            .unwrap_or_else(|| node(&CANCEL_AFTER_MILLIS));
+        control.set_cancel_after(cancel_after);
+        control.set_timeout(node(&DEFAULT_TIMEOUT_MILLIS));
     }
 
     /// The limits the settings give, none while insights are off.

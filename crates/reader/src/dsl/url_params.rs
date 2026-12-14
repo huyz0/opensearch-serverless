@@ -8,7 +8,7 @@
 use crate::dsl::error::DslError;
 use crate::dsl::sort::{SortKey, push};
 use crate::dsl::source::{DEFAULT_TRACK_TOTAL_HITS, SearchSource};
-use crate::dsl::values::parse_int;
+use crate::dsl::values::{parse_int, time_millis};
 
 /// The refusal of `dfs_query_then_fetch` over several shards: stock gathers
 /// every shard's term statistics first, a round this node does not make.
@@ -22,6 +22,8 @@ pub struct UrlParams<'a> {
     pub track_total_hits: Option<&'a str>,
     /// `terminate_after`: a number of matches a shard.
     pub terminate_after: Option<&'a str>,
+    /// `timeout`: a time value, which replaces the body's.
+    pub timeout: Option<&'a str>,
     /// `explain`.
     pub explain: Option<&'a str>,
     /// `version`.
@@ -93,6 +95,10 @@ impl SearchSource {
             self.terminate_after = u64::try_from(parse_int(text)?)
                 // ALLOC: error path; one message.
                 .map_err(|_| DslError::illegal("terminateAfter must be > 0".to_owned()))?;
+        }
+        if let Some(text) = params.timeout {
+            // A text that is no time value sets no limit, as the URL's was always accepted.
+            self.timeout_millis = time_millis(text);
         }
         self.apply_total_as_int(params.rest_total_hits_as_int)?;
         self.apply_typed_keys(params.typed_keys)?;
@@ -248,6 +254,26 @@ mod tests {
         );
         assert!(hits("-2").is_err());
         assert!(hits("lots").is_err());
+    }
+
+    #[test]
+    fn the_url_timeout_replaces_the_bodys() {
+        let mut source = SearchSource {
+            timeout_millis: Some(5),
+            ..SearchSource::default()
+        };
+        let with = |text| UrlParams {
+            timeout: Some(text),
+            ..UrlParams::default()
+        };
+        source.apply_url(&with("2s")).unwrap();
+        assert_eq!(source.timeout_millis, Some(2_000));
+        // No limit, or text that is no time value, sets none.
+        source.apply_url(&with("-1")).unwrap();
+        assert_eq!(source.timeout_millis, None);
+        source.apply_url(&with("2s")).unwrap();
+        source.apply_url(&with("soon")).unwrap();
+        assert_eq!(source.timeout_millis, None);
     }
 
     #[test]

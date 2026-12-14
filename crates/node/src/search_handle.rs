@@ -82,6 +82,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
+        if let (Some(ms), Some(control)) = (source.timeout_millis, super::stop::current()) {
+            control.set_timeout(ms);
+        }
         // A profile needs the request's tally; the node's observer has begun
         // one unless it is off, and then it starts here, after the body is read.
         let _tally = (source.profile && oss_blob::cost::capture().is_none()).then(|| {
