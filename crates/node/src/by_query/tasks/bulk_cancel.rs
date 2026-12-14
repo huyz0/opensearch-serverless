@@ -16,6 +16,10 @@ use crate::by_query::tasks_wait::Wait;
 /// relay the same bound as a response to an ordinary task call.
 pub(in crate::by_query) const CANCEL_REPLY_BYTES: usize = 1 << 17;
 
+/// The most records of a cancel's reply that name a task, searches included;
+/// the rest are cancelled and counted.
+const SEARCH_RECORDS_MAX: usize = 256;
+
 pub(in crate::by_query) struct CancelReceipt {
     pub(in crate::by_query) body: String,
     _held: Reservation,
@@ -40,47 +44,91 @@ impl Tasks {
             .map_err(|_| rejected("this node cannot hold a task cancellation response"))?;
         let (body, mut ids) = {
             let mut state = self.lock();
+            let mut found = number.is_none();
+            let mut searches = Vec::new();
             if let Some(number) = number {
                 let entry = state.running.iter().find(|entry| {
                     u64::try_from(number).ok() == Some(entry.id) && owned_by(entry, viewer)
                 });
-                let Some(entry) = entry else {
-                    // ALLOC: error path, one task ID.
-                    return Err(not_found(format!(
-                        "task [{}:{number}] is not found",
-                        self.node()
-                    )));
-                };
-                if parent_filtered || !matches_actions(actions, &entry.action) {
-                    return Err(RestError::illegal_argument(format!(
-                        "task [{}:{number}] doesn't support this operation",
-                        self.node()
-                    )));
+                if let Some(entry) = entry {
+                    found = true;
+                    if parent_filtered || !matches_actions(actions, &entry.action) {
+                        return Err(RestError::illegal_argument(format!(
+                            "task [{}:{number}] doesn't support this operation",
+                            self.node()
+                        )));
+                    }
+                } else if let Some(task) = u64::try_from(number).ok().and_then(|n| {
+                    self.search_owned(viewer)
+                        .into_iter()
+                        .find(|t| t.number == n)
+                }) {
+                    found = true;
+                    if parent_filtered || !matches_actions(actions, task.action) {
+                        return Err(RestError::illegal_argument(format!(
+                            "task [{}:{number}] doesn't support this operation",
+                            self.node()
+                        )));
+                    }
                 }
             }
-            let mut body = String::with_capacity(CANCEL_REPLY_BYTES);
-            body.push_str(r#"{"nodes":{"#);
-            let mut ids = Vec::new();
+            if !found {
+                // ALLOC: error path, one task ID.
+                return Err(not_found(format!(
+                    "task [{}:{}] is not found",
+                    self.node(),
+                    number.unwrap_or_default()
+                )));
+            }
+            if !parent_filtered {
+                searches = self
+                    .search_owned(viewer)
+                    .into_iter()
+                    .filter(|t| {
+                        number.is_none_or(|id| u64::try_from(id).ok() == Some(t.number))
+                            && matches_actions(actions, t.action)
+                    })
+                    .collect(); // ALLOC: the searches cancelled, bounded by the live table.
+            }
             let selected = |entry: &super::Entry| {
                 !parent_filtered
                     && number.is_none_or(|id| u64::try_from(id).ok() == Some(entry.id))
                     && matches_actions(actions, &entry.action)
                     && owned_by(entry, viewer)
             };
-            let mut entries = state.running.iter().filter(|entry| selected(entry));
-            if let Some(first) = entries.next() {
+            let by_query: Vec<(u64, String)> = state
+                .running
+                .iter()
+                .filter(|entry| selected(entry))
+                .map(|entry| (entry.id, task_info(self.node(), entry, now)))
+                .collect(); // ALLOC: one record a by-query task, at most MAX_RUNNING.
+            // Every matching search is cancelled; records are written only
+            // while the reply has room, and the rest are counted.
+            let mut omitted = 0usize;
+            let mut infos = by_query;
+            for t in &searches {
+                if infos.len() >= SEARCH_RECORDS_MAX {
+                    omitted = omitted.saturating_add(1);
+                } else {
+                    // ALLOC: one record a search, at most SEARCH_RECORDS_MAX.
+                    infos.push((t.number, self.search_cancel_info(t, now)));
+                }
+            }
+            let mut body = String::with_capacity(CANCEL_REPLY_BYTES);
+            body.push_str(r#"{"nodes":{"#);
+            let mut ids = Vec::new();
+            if !infos.is_empty() {
                 write_str(&mut body, self.node());
                 body.push_str(":{");
                 body.push_str(&self.node_fields());
                 body.push_str(r#","tasks":{"#);
-                for entry in std::iter::once(first).chain(entries) {
-                    let task = task_info(self.node(), entry, now);
+                for (id, task) in &infos {
                     // ALLOC: one escaped key, bounded by the held node ID
                     // and a local task number.
                     let mut key = String::new();
                     write_str(&mut key, self.node());
                     key.pop();
-                    let _ = write!(key, ":{}\"", entry.id);
+                    let _ = write!(key, ":{id}\"");
                     // A comma, colon and four closing braces are the
                     // longest remaining framing for this task.
                     let needed = body
@@ -96,16 +144,29 @@ impl Tasks {
                     }
                     body.push_str(&key);
                     body.push(':');
-                    body.push_str(&task);
-                    ids.push(entry.id);
+                    body.push_str(task);
+                    ids.push(*id);
                 }
                 body.push_str("}}");
             }
             body.push_str("}}");
+            if omitted > 0 {
+                body.pop();
+                let _ = write!(body, r#","x_serverless_omitted_tasks":{omitted}}}"#);
+            }
             for entry in state.running.iter_mut().filter(|entry| selected(entry)) {
                 entry.cancelled_at.get_or_insert(now);
                 entry.cancel.store(true, Ordering::Relaxed);
             }
+            let numbers: Vec<u64> = searches.iter().map(|t| t.number).collect(); // ALLOC: one number a search cancelled.
+            self.search_cancel(&numbers, viewer, now);
+            // The searches left out of the reply are cancelled and waited for too.
+            ids.extend(
+                searches
+                    .iter()
+                    .skip(searches.len().saturating_sub(omitted))
+                    .map(|t| t.number),
+            );
             (body, ids)
         };
         ids.sort_unstable();
@@ -132,7 +193,8 @@ impl Tasks {
                 .running
                 .iter()
                 .any(|entry| owned_by(entry, viewer) && ids.binary_search(&entry.id).is_ok());
-            Ok((!running).then_some(()))
+            drop(state);
+            Ok((!running && !self.search_running(ids)).then_some(()))
         })
     }
 }

@@ -10,9 +10,22 @@ use std::time::Instant;
 
 use oss_blob::S3Op;
 use oss_blob::cost::{Part, RequestCost};
+use oss_rest::peer::Peer;
 use oss_rest::write_json_str;
 
 use super::insights::Filter;
+use super::stop::Control;
+
+#[path = "insights_live_tasks.rs"]
+mod tasks;
+
+#[path = "search_disconnect.rs"]
+pub mod disconnect;
+
+/// Where the task numbers of searches begin: above every by-query number
+/// (those count up from the start time in milliseconds) and below 2^53, so a
+/// JSON client reads one exactly.
+const TASK_BASE: u64 = 1 << 52;
 
 /// What the table keeps of one running search.
 struct Entry {
@@ -24,9 +37,20 @@ struct Entry {
     trace_id: String,
     body: String,
     tally: Option<Arc<RequestCost>>,
+    msearch: bool,
+    /// The user that sent it; none for a search nobody owns.
+    owner: Option<String>,
+    /// What cancels it; none for a search that cannot be.
+    control: Option<Arc<Control>>,
+    /// Its client's connection, for the disconnect sweep.
+    peer: Option<Peer>,
+    cancelled_at: Option<u64>,
+    /// The sweep found its client gone and cancelled it.
+    disconnected: bool,
 }
 
 /// What a search says about itself when it starts.
+#[derive(Default)]
 pub struct Start {
     /// Wall clock, ms since the epoch.
     pub at_millis: u64,
@@ -40,6 +64,14 @@ pub struct Start {
     pub trace_id: String,
     /// The search's request tally, to read what it has done so far.
     pub tally: Option<Arc<RequestCost>>,
+    /// An `_msearch`, which is one task of its own action.
+    pub msearch: bool,
+    /// The user that sent it, as a task's owner.
+    pub owner: Option<String>,
+    /// What cancels it, by task id or when its client goes.
+    pub control: Option<Arc<Control>>,
+    /// Its client's connection.
+    pub peer: Option<Peer>,
 }
 
 thread_local! {
@@ -47,11 +79,33 @@ thread_local! {
 }
 
 /// The running searches of one node.
-#[derive(Default)]
 pub struct LiveTable {
     next: AtomicU64,
     untracked: AtomicU64,
+    /// Searches the sweep cancelled because their client went.
+    disconnected: AtomicU64,
+    /// Added to a counter value to make a task number: the base and this
+    /// node's start time, so a number does not name a search of an earlier
+    /// process.
+    origin: u64,
     entries: Mutex<HashMap<u64, Entry>>,
+}
+
+impl Default for LiveTable {
+    fn default() -> Self {
+        // The start time in seconds (20 bits, about 12 days) above a 31 bit
+        // counter: a restart within the wrap never reuses a number.
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| (d.as_secs() & 0xF_FFFF) << 31);
+        Self {
+            next: AtomicU64::new(0),
+            untracked: AtomicU64::new(0),
+            disconnected: AtomicU64::new(0),
+            origin: TASK_BASE.saturating_add(started),
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
 }
 
 /// A running search in the table, taken out of it when dropped.
@@ -126,6 +180,12 @@ impl LiveTable {
                 trace_id: s.trace_id,
                 body: String::new(),
                 tally: s.tally,
+                msearch: s.msearch,
+                owner: s.owner,
+                control: s.control,
+                peer: s.peer,
+                cancelled_at: None,
+                disconnected: false,
             },
         );
         drop(entries);
@@ -133,6 +193,12 @@ impl LiveTable {
         Running {
             tracked: Some((Arc::clone(self), id)),
         }
+    }
+
+    /// How many searches the sweep cancelled because their client went.
+    #[must_use]
+    pub fn disconnected(&self) -> u64 {
+        self.disconnected.load(Ordering::Relaxed)
     }
 
     /// How many searches were not tracked because the table was full.
@@ -190,7 +256,12 @@ impl LiveTable {
             out.extend_from_slice(json.as_bytes());
         }
         out.extend_from_slice(
-            format!("],\"x_serverless_untracked\":{}}}", self.untracked()).as_bytes(),
+            format!(
+                "],\"x_serverless_untracked\":{},\"x_serverless_disconnected\":{}}}",
+                self.untracked(),
+                self.disconnected()
+            )
+            .as_bytes(),
         );
         out
     }

@@ -88,7 +88,9 @@ pub(crate) async fn serve(
     tokio::select! {
         _ = &mut down => {}
         sent = &mut up => {
-            if sent.is_ok() {
+            // The write half stays open until the answer is in: closing it
+            // would tell the node the client went while the request waits.
+            if let Ok(_open) = sent {
                 let _ = down.await;
             }
         }
@@ -100,7 +102,7 @@ async fn upload(
     mut body: RecvStream,
     mut wr: OwnedWriteHalf,
     length: Option<u64>,
-) -> Result<(), ()> {
+) -> Result<OwnedWriteHalf, ()> {
     let mut sent: u64 = 0;
     while let Some(next) = body.data().await {
         let data = next.map_err(|_| ())?;
@@ -127,7 +129,7 @@ async fn upload(
     if length.is_none() {
         wr.write_all(b"0\r\n\r\n").await.map_err(|_| ())?;
     }
-    Ok(())
+    Ok(wr)
 }
 
 /// Reads the answer and sends it, a bounded piece at a time, within the client's window.
@@ -137,7 +139,14 @@ async fn download(
     alt_svc: Option<HeaderValue>,
     mut respond: SendResponse<Bytes>,
 ) -> Result<(), ()> {
-    let mut head = match upstream.head(head_request).await {
+    // A client that resets its stream or closes its connection ends the
+    // bridge here: dropping the loopback socket is what tells the node the
+    // client went (docs/specs/search-tasks).
+    let head = tokio::select! {
+        head = upstream.head(head_request) => head,
+        _ = std::future::poll_fn(|cx| respond.poll_reset(cx)) => return Err(()),
+    };
+    let mut head = match head {
         Ok(h) => h,
         Err(_) => {
             status_only(&mut respond, StatusCode::BAD_GATEWAY);
@@ -158,7 +167,11 @@ async fn download(
         return Ok(());
     }
     loop {
-        match upstream.next(&mut head).await {
+        let next = tokio::select! {
+            next = upstream.next(&mut head) => next,
+            _ = std::future::poll_fn(|cx| send.poll_reset(cx)) => return Err(()),
+        };
+        match next {
             Ok(Some(piece)) => send_all(&mut send, piece).await?,
             Ok(None) => {
                 send.send_data(Bytes::new(), true).map_err(|_| ())?;

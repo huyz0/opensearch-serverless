@@ -1,4 +1,5 @@
 use super::*;
+use crate::search_task::SearchTasks;
 
 fn start(indices: &str, tenant: &str, opaque: &str) -> Start {
     Start {
@@ -6,8 +7,7 @@ fn start(indices: &str, tenant: &str, opaque: &str) -> Start {
         indices: indices.to_owned(),
         tenant: tenant.to_owned(),
         opaque_id: opaque.to_owned(),
-        trace_id: String::new(),
-        tally: None,
+        ..Start::default()
     }
 }
 
@@ -155,4 +155,134 @@ fn a_trace_id_filters_the_live_list_and_is_written_on_the_entry() {
     let rows = listed(&table, &only, 10);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["x_serverless"]["trace_id"], "bbbb");
+}
+
+fn tracked(owner: Option<&str>, opaque: &str) -> (Start, Arc<Control>) {
+    let control = Control::new();
+    let mut s = start("logs", "", opaque);
+    s.owner = owner.map(str::to_owned);
+    s.control = Some(Arc::clone(&control));
+    (s, control)
+}
+
+// docs/specs/search-tasks AC-1, AC-4
+#[test]
+fn a_tracked_search_is_a_task_numbered_above_the_by_query_range() {
+    let table = LiveTable::new();
+    let (s, _control) = tracked(Some("amy"), "job-1");
+    let guard = table.begin(10, || s);
+    body_noted(r#"{"query":{"match_all":{}}}"#);
+    let rows = table.running(Some("amy"));
+    assert_eq!(rows.len(), 1);
+    let t = &rows[0];
+    assert!(t.number > 1 << 52 && t.number < 1 << 53, "{}", t.number);
+    assert_eq!(t.action, "indices:data/read/search");
+    assert_eq!(t.opaque_id, "job-1");
+    assert!(
+        t.description.starts_with("indices[logs], source[{"),
+        "{}",
+        t.description
+    );
+    assert_eq!(
+        table.find(t.number, Some("amy")).expect("found").number,
+        t.number
+    );
+    drop(guard);
+    assert!(table.running(Some("amy")).is_empty());
+    assert!(table.find(t.number, Some("amy")).is_none());
+}
+
+// docs/specs/search-tasks AC-12
+#[test]
+fn a_msearch_is_one_task_of_its_own_action() {
+    let table = LiveTable::new();
+    let (mut s, _control) = tracked(Some("amy"), "");
+    s.msearch = true;
+    let _guard = table.begin(10, || s);
+    assert_eq!(
+        table.running(Some("amy"))[0].action,
+        "indices:data/read/msearch"
+    );
+}
+
+// docs/specs/search-tasks AC-5
+#[test]
+fn only_the_owner_sees_and_cancels_a_search() {
+    let table = LiveTable::new();
+    let (s, control) = tracked(Some("amy"), "");
+    let _guard = table.begin(10, || s);
+    let number = table.running(Some("amy"))[0].number;
+    assert!(table.running(Some("bob")).is_empty());
+    assert!(
+        table.running(None).is_empty(),
+        "a peer naming no viewer sees none"
+    );
+    assert!(table.find(number, Some("bob")).is_none());
+    table.cancel(&[number], Some("bob"), 5);
+    table.cancel(&[number], None, 5);
+    assert!(!control.is_cancelled());
+    table.cancel(&[number], Some("amy"), 7);
+    assert!(control.is_cancelled());
+    table.cancel(&[number], Some("amy"), 9);
+    assert_eq!(
+        table.find(number, Some("amy")).unwrap().cancelled_at,
+        Some(7),
+        "the first time stays"
+    );
+    assert!(table.any_running(&[number]));
+    drop(_guard);
+    assert!(!table.any_running(&[number]));
+}
+
+#[test]
+fn a_search_without_a_control_is_not_a_task() {
+    let table = LiveTable::new();
+    let _guard = table.begin(10, || start("logs", "", ""));
+    assert!(table.running(None).is_empty());
+}
+
+fn pair() -> (std::net::TcpStream, std::net::TcpStream) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binds");
+    let client =
+        std::net::TcpStream::connect(listener.local_addr().expect("addr")).expect("connects");
+    let (server, _) = listener.accept().expect("accepts");
+    (server, client)
+}
+
+fn watched(table: &Arc<LiveTable>, server: &std::net::TcpStream) -> (Running, Arc<Control>) {
+    let _scope = oss_rest::peer::enter(server);
+    let (mut s, control) = tracked(Some("amy"), "");
+    s.peer = oss_rest::peer::current();
+    (table.begin(10, || s), control)
+}
+
+// docs/specs/search-tasks AC-7
+#[test]
+fn the_sweep_cancels_a_search_whose_client_closed_and_no_other() {
+    let table = LiveTable::new();
+    let (server_a, client_a) = pair();
+    let (server_b, _client_b) = pair();
+    let (_a, control_a) = watched(&table, &server_a);
+    let (_b, control_b) = watched(&table, &server_b);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(
+        table.sweep(std::time::Duration::from_millis(10)),
+        0,
+        "nobody went"
+    );
+    drop(client_a);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    // Too young to be looked at.
+    assert_eq!(table.sweep(std::time::Duration::from_secs(60)), 0);
+    assert!(!control_a.is_cancelled());
+    assert_eq!(table.sweep(std::time::Duration::from_millis(10)), 1);
+    assert!(control_a.is_cancelled());
+    assert!(!control_b.is_cancelled(), "its client is still there");
+    assert_eq!(table.disconnected(), 1);
+    // Counted once: a search already cancelled is not looked at again.
+    assert_eq!(table.sweep(std::time::Duration::from_millis(10)), 0);
+    assert_eq!(table.disconnected(), 1);
+    let body: serde_json::Value =
+        serde_json::from_slice(&table.body("n1", &Filter::default(), 10)).unwrap();
+    assert_eq!(body["x_serverless_disconnected"], 1);
 }

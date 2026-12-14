@@ -44,6 +44,7 @@ pub(super) fn wire(
         &assembled.tasks,
     ))))
     .ok();
+    assembled.tasks.set_searches(assembled.search.live_tasks());
     assembled
         .tasks
         .set_forward(Arc::new(crate::by_query::TaskForwarder::new(

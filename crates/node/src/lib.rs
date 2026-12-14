@@ -3,7 +3,6 @@
 //! Each role is compiled in only when its build switch (a Cargo feature) is
 //! on, so a reader-only build carries no writer code. [`enabled_roles`] reports
 //! what this binary was built with.
-
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ad_route;
 pub mod ad_setting;
@@ -312,6 +311,7 @@ pub mod search_shard_action;
 pub mod search_shards_route;
 #[cfg(feature = "reader")]
 pub mod search_slots;
+pub mod search_task;
 #[cfg(feature = "writer")]
 pub mod security_audit;
 #[cfg(feature = "writer")]

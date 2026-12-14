@@ -128,7 +128,9 @@ pub(crate) async fn serve(
     tokio::select! {
         _ = &mut down => {}
         sent = &mut up => {
-            if sent.is_ok() {
+            // The write half stays open until the answer is in: closing it
+            // would tell the node the client went while the request waits.
+            if let Ok(_open) = sent {
                 let _ = down.await;
             }
         }
@@ -142,7 +144,7 @@ async fn upload(
     mut recv: Recv,
     mut wr: OwnedWriteHalf,
     length: Option<u64>,
-) -> Result<(), ()> {
+) -> Result<OwnedWriteHalf, ()> {
     let mut sent: u64 = 0;
     let mut next = first;
     loop {
@@ -175,7 +177,7 @@ async fn upload(
     if length.is_none() {
         wr.write_all(b"0\r\n\r\n").await.map_err(|_| ())?;
     }
-    Ok(())
+    Ok(wr)
 }
 
 /// Reads the answer and sends it a bounded piece at a time; each `send_data` waits for the

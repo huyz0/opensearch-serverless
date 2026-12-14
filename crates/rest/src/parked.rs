@@ -128,6 +128,30 @@ pub(crate) fn peer_closed(stream: &TcpStream) -> bool {
     }
 }
 
+/// Whether the peer has closed, asked while another thread may be reading or
+/// writing the stream: one `recv(MSG_PEEK | MSG_DONTWAIT)`, which does not
+/// touch the socket's blocking mode. Where that is not available it is
+/// [`peer_closed`].
+#[cfg(unix)]
+pub(crate) fn peer_gone(stream: &TcpStream) -> bool {
+    use rustix::net::{RecvFlags, recv};
+    let mut one = [0u8; 1];
+    match recv(stream, &mut one[..], RecvFlags::PEEK | RecvFlags::DONTWAIT) {
+        Ok((_, 0)) => true,
+        Ok(_) => false,
+        Err(e) => {
+            let kind = std::io::Error::from(e).kind();
+            !matches!(kind, ErrorKind::WouldBlock | ErrorKind::Interrupted)
+        }
+    }
+}
+
+/// As the Unix form, by flipping the socket's blocking mode.
+#[cfg(not(unix))]
+pub(crate) fn peer_gone(stream: &TcpStream) -> bool {
+    peer_closed(stream)
+}
+
 /// Whether a sweep is due: a full idle poll has passed since the last.
 fn sweep_due(since_last: Duration, poll: Duration) -> bool {
     since_last >= poll
