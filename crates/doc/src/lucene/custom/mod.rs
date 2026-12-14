@@ -273,6 +273,12 @@ impl Registry {
                         kind.label()
                     ))
                 })?;
+                // A synonym filter is read through the chain it sits in, so
+                // it is built with its analyzer.
+                if kind == Kind::Filter && matches!(ty, "synonym" | "synonym_graph") {
+                    special::synonym_settings(params, name)?;
+                    continue;
+                }
                 table::translate(kind, ty, params, name, &mut scratch)?;
             }
         }
@@ -361,10 +367,23 @@ fn build(name: &str, params: &Params, defs: &Definitions) -> Result<Analyzer, An
         chars.push((cf.as_str(), built));
     }
     let mut filters = Vec::new();
+    let mut prior: Vec<String> = Vec::new();
     for f in params.get("filter").into_iter().flatten() {
         let (kind, fparams) = resolve(Kind::Filter, f, defs, &empty);
-        let built = table::translate(Kind::Filter, &kind, fparams, f, &mut resources)?;
+        let built = if matches!(kind.as_str(), "synonym" | "synonym_graph") {
+            let chain = special::Chain {
+                tokenizer: tok.0,
+                plain_tokenizer: tparams.keys().all(|k| k == "type"),
+                char_filters: params.get("char_filter").is_some_and(|c| !c.is_empty()),
+                prior: &prior,
+            };
+            special::synonym(kind == "synonym_graph", fparams, f, &mut resources, &chain)?
+        } else {
+            table::translate(Kind::Filter, &kind, fparams, f, &mut resources)?
+        };
         filters.push((f.as_str(), built));
+        // ALLOC: one name a filter of the analyzer, at most the settings bound.
+        prior.push(kind);
     }
     let mut builder = CustomAnalyzer::builder_with_loader(Box::new(resources.loader()));
     builder = builder
@@ -404,3 +423,5 @@ fn factory(at: &str, component: &str, e: &lucene_analysis::factory::FactoryError
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_components;

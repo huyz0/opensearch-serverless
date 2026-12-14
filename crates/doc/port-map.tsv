@@ -107,4 +107,5 @@ src/lucene/custom/inline.rs	new		the analyzer an _analyze request describes inli
 src/lucene/custom/mod.rs	new		the analyzers an index defines in index.analysis (docs/specs/custom-analyzers)
 src/lucene/custom/special.rs	new		list-valued and language-named components translated to the Lucene analysis factories
 src/lucene/custom/table.rs	new		OpenSearch component names and parameters translated to the Lucene analysis factories
+src/lucene/custom/tests_components.rs	new		tests of the word delimiter, stemmer, list and synonym filters
 src/lucene/custom/tests.rs	new		tests of the custom analyzer resolver
