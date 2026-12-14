@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use ebs_rig::{Fleet, drop_segment_blobs, ebs_fleet, pending, recorded, until};
+use ebs_rig::{Fleet, ebs_fleet, pending, recorded, until};
 
 /// What a writer thread saw: the ids acknowledged, each with its instant,
 /// and the last refusal with how many writes were refused.
@@ -205,7 +205,11 @@ fn lose_zone(writer_zone: bool) {
     let ids: Vec<u32> = outage.acked.iter().map(|(id, _)| *id).collect();
     // Reads of every acknowledged document, from holders alone.
     let _ = support::request(addr, "POST", "/kept/_refresh", None);
-    let blobs_during = drop_segment_blobs(&f.root, "kept");
+    let objects_during = support::segment_objects(&f.root, "kept");
+    assert!(
+        objects_during.is_empty(),
+        "segment objects after writes through a zone loss: {objects_during:?}"
+    );
     let mut seen = serves_all(addr, &ids);
     if seen.is_err() {
         until(60, || {
@@ -221,7 +225,7 @@ fn lose_zone(writer_zone: bool) {
 
     // The zone returns with its disks: writes go on, nothing waits, and
     // every acknowledged document is served with the object store holding
-    // no segment blob.
+    // no segment object (an ebs publish uploads none).
     for &i in &lost {
         f.restart(i);
     }
@@ -255,7 +259,11 @@ fn lose_zone(writer_zone: bool) {
     );
     let settled = returned.elapsed();
     let _ = support::request(addr, "POST", "/kept/_refresh", None);
-    let blobs_after = drop_segment_blobs(&f.root, "kept");
+    let objects_after = support::segment_objects(&f.root, "kept");
+    assert!(
+        objects_after.is_empty(),
+        "segment objects after the zone returned: {objects_after:?}"
+    );
     for (name, at) in [("survivor", addr), ("returned", back)] {
         let mut seen = serves_all(at, &ids);
         if seen.is_err() {
@@ -274,8 +282,8 @@ fn lose_zone(writer_zone: bool) {
     println!(
         "EA-viii zone loss ({}): {} documents acknowledged, {after_loss} after the loss, {} refused; \
          kill returned {:.1}s, lost zone's lines copied up {:.1}s after the kill, first write \
-         {:.1}s and settled {:.1}s after the zone returned; segment blobs dropped before the \
-         reads: {blobs_during} then {blobs_after}",
+         {:.1}s and settled {:.1}s after the zone returned; segment objects in the bucket: \
+         {} then {}",
         if writer_zone {
             "writer's zone"
         } else {
@@ -287,6 +295,8 @@ fn lose_zone(writer_zone: bool) {
         repaired.as_secs_f64(),
         resumed.as_secs_f64(),
         settled.as_secs_f64(),
+        objects_during.len(),
+        objects_after.len(),
     );
 }
 

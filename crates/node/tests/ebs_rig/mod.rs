@@ -137,28 +137,8 @@ pub fn pending(root: &Path) -> Vec<String> {
     entries.into_iter().map(|e| e.node_id).collect()
 }
 
-/// Removes every segment blob of index `index` from the store at `root`;
-/// how many were removed.
-pub fn drop_segment_blobs(root: &Path, index: &str) -> usize {
-    let mut dropped = 0;
-    for shard in std::fs::read_dir(root.join("segments")).unwrap().flatten() {
-        let name = shard.file_name().to_string_lossy().into_owned();
-        if !name.starts_with(&format!("{index}#")) {
-            continue;
-        }
-        for entry in std::fs::read_dir(shard.path()).unwrap().flatten() {
-            // Term directories hold the blobs; the commit register is a file.
-            if entry.file_type().unwrap().is_dir() {
-                dropped += std::fs::read_dir(entry.path()).unwrap().count();
-                std::fs::remove_dir_all(entry.path()).unwrap();
-            }
-        }
-    }
-    dropped
-}
-
-/// A fleet holding the `ebs` index `kept` whose published segment blobs
-/// are gone from the object store.
+/// A fleet holding the `ebs` index `kept` that holds no segment object
+/// in the object store.
 pub struct Fleet {
     pub dir: TempDir,
     pub root: PathBuf,
@@ -205,7 +185,7 @@ impl Fleet {
 
 /// `fleet` nodes over three zones, the switch on, one document written to
 /// a one-shard `ebs` index and published to a holder besides its writer,
-/// then every segment blob of it deleted from the object store.
+/// its published commit holding no segment object in the object store.
 pub fn ebs_fleet(fleet: usize) -> Fleet {
     let dir = TempDir::new("ebs-zone");
     let root = dir.path().join("store");
@@ -269,9 +249,10 @@ pub fn ebs_fleet(fleet: usize) -> Fleet {
         nodes.iter().flatten().map(stats).collect::<Vec<_>>()
     );
     let (writer, holder) = (writer.expect("a writer"), holder.expect("a holder"));
-    assert!(
-        drop_segment_blobs(&root, "kept") > 0,
-        "segment blobs in the bucket"
+    assert_eq!(
+        support::segment_objects(&root, "kept"),
+        Vec::<String>::new(),
+        "an ebs publish uploads no segment object"
     );
     Fleet {
         dir,
