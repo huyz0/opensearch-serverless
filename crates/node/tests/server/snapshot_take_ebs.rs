@@ -62,6 +62,12 @@ impl PeerRanges for Holders {
 
 /// A take service whose `ebs` takes read `holders` when given.
 fn rig(on: bool, holders: Option<Holders>) -> Rig {
+    rig_rechecking(on, holders, 0)
+}
+
+/// As [`rig`], a take that found blobs present looking for them again
+/// `recheck` ms after its marker.
+fn rig_rechecking(on: bool, holders: Option<Holders>, recheck: u64) -> Rig {
     let store = Arc::new(oss_blob::Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let clock: oss_meta::PitClock = Arc::new(|| 1_700_000_000_000);
@@ -74,6 +80,7 @@ fn rig(on: bool, holders: Option<Holders>) -> Rig {
     let on_disks = OnDisksTake::default();
     on_disks.enabled.store(on, Ordering::Relaxed);
     on_disks.max_upload_bytes.store(u64::MAX, Ordering::Relaxed);
+    on_disks.recheck_millis.store(recheck, Ordering::Relaxed);
     if let Some(holders) = holders {
         assert!(on_disks.peers.set(Arc::new(holders)));
     }
@@ -221,6 +228,31 @@ fn an_ebs_take_puts_each_blob_once_and_costs_what_the_spec_budgets() {
     budget::check(
         "snapshot.take_ebs_again.requests",
         requests(&r).saturating_sub(before),
-        "the same take again: a HEAD a blob, no segment PUT",
+        "the same take again: two HEADs a blob, no segment PUT",
+    );
+}
+
+#[test]
+fn a_take_that_found_its_blobs_present_looks_again_after_the_fence() {
+    let mut holders = Holders::default();
+    let probe = rig(true, None);
+    ebs_logs(&probe, &mut holders);
+    let r = rig_rechecking(true, Some(holders), 400);
+    repository(&r, true);
+    ebs_logs(&r, &mut Holders::default());
+    let first = send(&r, "PUT", "/_snapshot/backups/daily", Some(TAKE));
+    assert_eq!(first.status, 200, "{}", first.text());
+    let heads = r.store.meter().count(S3Op::Head);
+    let started = std::time::Instant::now();
+    let again = send(&r, "PUT", "/_snapshot/backups/again", Some(TAKE));
+    assert_eq!(again.status, 200, "{}", again.text());
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(400),
+        "waited out the fence"
+    );
+    assert_eq!(
+        r.store.meter().count(S3Op::Head).saturating_sub(heads),
+        5,
+        "two HEADs a blob, the second on the recheck, and the take's own"
     );
 }

@@ -10,7 +10,7 @@ use oss_blob::S3Op::{Head, Put};
 use oss_blob::copy::lucene_file;
 use oss_format::FileLocation;
 use oss_format::ShardRef;
-use oss_meta::{CopyBuffers, ExportError, ExportTarget, OnDisksError};
+use oss_meta::{CopyBuffers, ExportError, ExportTarget, OnDisksError, OnDisksUpload};
 
 use crate::counted;
 use crate::point_in_time::buf;
@@ -202,4 +202,29 @@ fn an_export_from_holders_names_the_commit_s_holders_and_refuses_none_reached() 
         );
     }
     assert_eq!(target.meter().count(Put), 0);
+}
+
+#[test]
+fn a_blob_found_present_and_deleted_meanwhile_is_put_again_on_the_recheck() {
+    let r = rig(Holders::default());
+    take(&r, u64::MAX).unwrap();
+    let described = r
+        .taker
+        .describe_with(&r.d, "logs", &mut buf(), true)
+        .unwrap();
+    let (mut a, mut b) = (vec![0_u8; 4096], vec![0_u8; 1024]);
+    let mut upload = OnDisksUpload::new(&r.holders, u64::MAX, (&mut a, &mut b));
+    let shard = r
+        .taker
+        .capture_shard_on_disks(&described, 0, &mut buf(), &mut upload)
+        .unwrap();
+    assert!(upload.reused_any(), "the second take found every blob");
+    // A janitor that read its pins before this take's marker deletes one.
+    let keys = compact_keys(&r);
+    r.store.delete(&keys[0]).unwrap();
+    let (_, n) = counted(r.store.meter(), || upload.recheck(&*r.store).unwrap());
+    assert_eq!((count(&n, Head), count(&n, Put)), (3, 1), "{n:?}");
+    assert_eq!(upload.uploaded().rechecked, 3);
+    assert!(!upload.reused_any());
+    assert_restorable(&r, &shard);
 }

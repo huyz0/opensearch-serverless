@@ -92,8 +92,9 @@ fn an_ebs_index_is_snapshotted_from_holders_and_restored_as_hybrid() {
     // take captures it.
     let (mut later, mut name, mut tries) = (String::new(), String::new(), 0);
     let mut after = blobs.clone();
+    // A take that finds blobs present waits out the janitor's fence (20 s).
     assert!(
-        until(30, || {
+        until(120, || {
             tries += 1;
             name = format!("s{}", tries + 2);
             let put = call(

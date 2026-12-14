@@ -27,6 +27,15 @@ pub use layout::{OnDisksBlob, blobs_of, bucketed_capture};
 
 /// The largest blob one PUT sends: the store's single-object limit.
 pub const MAX_SNAPSHOT_BLOB_BYTES: u64 = 5 << 30;
+/// How long after its pins were read a janitor may delete a compact blob
+/// (docs/specs/ebs-snapshots AC-11). A take that found a compact blob
+/// present looks for it again [`COMPACT_RECHECK_MILLIS`] after its marker,
+/// past any delete a sweep under pins read before the marker could make.
+pub const COMPACT_FENCE_MILLIS: u64 = 10_000;
+/// How long after its marker a take that found compact blobs present looks
+/// for them again: twice [`COMPACT_FENCE_MILLIS`], so a delete sent inside
+/// the fence has landed.
+pub const COMPACT_RECHECK_MILLIS: u64 = COMPACT_FENCE_MILLIS.saturating_mul(2);
 /// How many commits of one shard a take tries before it gives up, when the
 /// nodes holding each lost it while the take read it.
 pub const CAPTURE_TRIES: u32 = 3;
@@ -98,6 +107,8 @@ pub struct Uploaded {
     pub put: u64,
     /// Bytes put.
     pub bytes: u64,
+    /// Blobs found present that were looked for again.
+    pub rechecked: u64,
 }
 
 /// The nodes a commit names as holding its files: its confirmed holders,
@@ -124,6 +135,9 @@ pub struct OnDisksUpload<'a> {
     /// streams through.
     bufs: (&'a mut [u8], &'a mut [u8]),
     sent: Uploaded,
+    /// Blobs found present, with the nodes holding their files: a janitor
+    /// that read its pins before the take's marker may still delete one.
+    reused: Vec<(OnDisksBlob, Vec<String>)>,
 }
 
 impl<'a> OnDisksUpload<'a> {
@@ -140,6 +154,8 @@ impl<'a> OnDisksUpload<'a> {
             left: max_bytes,
             bufs,
             sent: Uploaded::default(),
+            // ALLOC: empty; grows by one entry a blob found present.
+            reused: Vec::new(),
         }
     }
 
@@ -175,6 +191,8 @@ impl<'a> OnDisksUpload<'a> {
             if let Some(held) = store.head(blob.key()).map_err(blob_error)? {
                 present(blob, held.len)?;
                 self.sent.present = self.sent.present.saturating_add(1);
+                // ALLOC: one entry a blob found present, at most the take's blobs.
+                self.reused.push((blob.clone(), nodes.to_vec()));
                 continue;
             }
             if len > MAX_SNAPSHOT_BLOB_BYTES {
@@ -225,12 +243,40 @@ impl<'a> OnDisksUpload<'a> {
                 // Another take put it meanwhile: the same key holds the same
                 // bytes.
                 self.sent.present = self.sent.present.saturating_add(1);
+                // ALLOC: one entry a blob found present, at most the take's blobs.
+                self.reused.push((blob.clone(), nodes.to_vec()));
                 continue;
             }
             self.left = self.left.saturating_sub(len);
             self.sent.put = self.sent.put.saturating_add(1);
             self.sent.bytes = self.sent.bytes.saturating_add(len);
         }
+        Ok(())
+    }
+}
+
+impl OnDisksUpload<'_> {
+    /// Whether any blob was found present rather than put.
+    #[must_use]
+    pub fn reused_any(&self) -> bool {
+        !self.reused.is_empty()
+    }
+
+    /// Looks again for each blob found present, and puts one a janitor
+    /// deleted meanwhile, as [`OnDisksUpload::ensure`] does. Called at
+    /// least [`COMPACT_RECHECK_MILLIS`] after the take's marker. Cost: a
+    /// HEAD a blob found present, and a PUT a missing one.
+    ///
+    /// # Errors
+    ///
+    /// As [`OnDisksUpload::ensure`].
+    pub fn recheck(&mut self, store: &dyn BlobStore) -> Result<(), OnDisksError> {
+        let reused = std::mem::take(&mut self.reused);
+        for (blob, nodes) in &reused {
+            self.sent.rechecked = self.sent.rechecked.saturating_add(1);
+            self.ensure(store, std::slice::from_ref(blob), nodes)?;
+        }
+        self.reused.clear();
         Ok(())
     }
 }

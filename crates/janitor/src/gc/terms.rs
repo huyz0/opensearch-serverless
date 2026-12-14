@@ -23,9 +23,60 @@ pub(super) fn is_older_term_blob(key: &str, shard_path: &str, live: u64) -> bool
     term.parse::<u64>().is_ok_and(|term| term < live)
 }
 
+/// Hex digits of the digest a snapshot's compact blob name carries.
+const COMPACT_DIGEST: usize = 32;
+
+/// Whether `key`, under the shard's path `shard_path`, is a compact blob a
+/// snapshot take of a shard on node disks put (docs/specs/ebs-snapshots):
+/// `t=<digits>/<stem>~<32 lowercase hex>.seg`, one key part, in any term.
+/// No manifest names one and no writer makes a `~` name.
+pub(super) fn is_compact_blob(key: &str, shard_path: &str) -> bool {
+    let Some(rest) = key
+        .strip_prefix(shard_path)
+        .and_then(|r| r.strip_prefix("t="))
+    else {
+        return false;
+    };
+    let Some((term, name)) = rest.split_once('/') else {
+        return false;
+    };
+    if term.is_empty() || !term.bytes().all(|b| b.is_ascii_digit()) || name.contains('/') {
+        return false;
+    }
+    let Some((stem, digest)) = name.strip_suffix(".seg").and_then(|n| n.rsplit_once('~')) else {
+        return false;
+    };
+    !stem.is_empty()
+        && digest.len() == COMPACT_DIGEST
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_older_term_blob;
+    use super::{is_compact_blob, is_older_term_blob};
+
+    #[test]
+    fn a_compact_blob_is_told_by_its_name_in_any_term() {
+        let digest = "0123456789abcdef0123456789abcdef";
+        assert!(is_compact_blob(&format!("{P}t=2/_0-a~{digest}.seg"), P));
+        assert!(is_compact_blob(&format!("{P}t=1/_0~{digest}.seg"), P));
+        for not in [
+            format!("{P}t=2/_0-a.seg"),
+            format!("{P}t=2/_0-Ab_9.seg"),
+            format!("{P}t=2/_0~{}.seg", "0123456789ABCDEF0123456789abcdef"),
+            format!("{P}t=2/_0~{}.seg", &digest[1..]),
+            format!("{P}t=2/~{digest}.seg"),
+            format!("{P}t=2/_0~{digest}"),
+            format!("{P}t=2/x/_0~{digest}.seg"),
+            format!("{P}t=x/_0~{digest}.seg"),
+            format!("{P}manifest"),
+            format!("other/t=2/_0~{digest}.seg"),
+        ] {
+            assert!(!is_compact_blob(&not, P), "{not}");
+        }
+    }
 
     const P: &str = "d/segments/i#u#0/";
 

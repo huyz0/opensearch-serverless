@@ -251,6 +251,7 @@ impl SnapshotTakeService {
             self.taker
                 .publish_marker(&reservation, &draft(protective, start), &mut value)
                 .map_err(|e| taken(e, &repo, &name))?;
+            let marked = std::time::Instant::now();
             for index in &described {
                 self.taker
                     .verify(&self.descriptors, index, &mut value)
@@ -270,6 +271,7 @@ impl SnapshotTakeService {
                     on_disks_bufs
                         .as_mut()
                         .map(|(a, b)| (a.as_mut_slice(), b.as_mut_slice())),
+                    marked,
                 )?,
                 end,
             );
@@ -433,6 +435,7 @@ impl SnapshotTakeService {
         partial: bool,
         buf: &mut [u8],
         on_disks_bufs: Option<(&mut [u8], &mut [u8])>,
+        marked: std::time::Instant,
     ) -> Result<Vec<IndexCapture>, RestError> {
         let peers = self.on_disks.peers.get().map(|p| &**p);
         let mut upload = on_disks_bufs
@@ -474,6 +477,9 @@ impl SnapshotTakeService {
         if out.iter().all(|i| i.shards.is_empty()) {
             let first = described.first().map_or("", |d| d.name.as_str());
             return Err(refused(nothing_published(first, 0)));
+        }
+        if let Some(upload) = upload.as_mut() {
+            crate::snapshot_ebs::recheck(&self.on_disks, upload, &*self.store, marked)?;
         }
         Ok(out)
     }
