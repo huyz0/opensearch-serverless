@@ -320,3 +320,41 @@ fn a_search_analyzer_reads_a_query_apart_from_the_index_analyzer() {
         r#"{"query":{"more_like_this":{"fields":["t"],"like":"searching","min_term_freq":1,"min_doc_freq":1}}}"#,
     );
 }
+
+// AC-11
+#[test]
+fn a_synonym_analyzer_matches_through_its_rules() {
+    let dir = TempDir::new("boot-custom-synonyms");
+    let node = boot(dir.path());
+    let create = r#"{
+      "settings": {"analysis": {
+        "filter": {"syn": {"type": "synonym", "synonyms": ["quick, fast", "tv => television"]}},
+        "analyzer": {"syns": {"type": "custom", "tokenizer": "standard", "filter": ["lowercase", "syn"]}}
+      }},
+      "mappings": {"properties": {"t": {"type": "text", "analyzer": "syns"}}}
+    }"#;
+    assert_eq!(call(&node, "PUT", "/y", Some(create)).status, 200);
+    let r = call(
+        &node,
+        "PUT",
+        "/y/_doc/1?refresh=true",
+        Some(r#"{"t":"A fast TV"}"#),
+    );
+    assert!(r.status == 200 || r.status == 201, "{}", r.text());
+    let hits = |text: &str| {
+        let q = format!(r#"{{"query":{{"match":{{"t":"{text}"}}}}}}"#);
+        let r = call(&node, "POST", "/y/_search", Some(&q));
+        assert_eq!(r.status, 200, "{}", r.text());
+        r.text().contains(r#""value":1"#)
+    };
+    assert!(hits("quick"));
+    assert!(hits("television"));
+    assert!(hits("tv"));
+    assert!(!hits("slow"));
+    let bad = r#"{"settings":{"analysis":{
+        "filter":{"syn":{"type":"synonym","synonyms":["a, b"],"lenient":"true"}},
+        "analyzer":{"s":{"tokenizer":"standard","filter":["syn"]}}}}}"#;
+    let r = call(&node, "PUT", "/z", Some(bad));
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(r.text().contains("lenient"), "{}", r.text());
+}
