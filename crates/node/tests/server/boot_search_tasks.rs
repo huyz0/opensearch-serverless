@@ -75,16 +75,13 @@ fn wait_listed(node: &Node, opaque: &str) -> String {
         let v: serde_json::Value = serde_json::from_slice(&listing.body).expect("json");
         if let Some(tasks) = v["nodes"]["n1"]["tasks"].as_object() {
             for (id, task) in tasks {
-                if task["headers"]["X-Opaque-Id"] == opaque {
+                // Listed from the head; its body is noted once read.
+                let read = task["description"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("script_score"));
+                if task["headers"]["X-Opaque-Id"] == opaque && read {
                     assert_eq!(task["action"], ACTION, "{v}");
                     assert_eq!(task["cancellable"], true, "{v}");
-                    assert!(
-                        task["description"]
-                            .as_str()
-                            .unwrap()
-                            .contains("script_score"),
-                        "{v}"
-                    );
                     return id.clone();
                 }
             }
