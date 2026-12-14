@@ -81,6 +81,21 @@ fn a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values() {
             || fields.contains(r#""fields":{"l":["bär"],"k":["bar"]}"#),
         "{fields}"
     );
+    // Collapse groups by the normalised value: Foo and FOO are one group, and
+    // its inner hits are both documents.
+    let collapsed = ok(
+        r#"{"collapse":{"field":"k","inner_hits":{"name":"same","size":5}},"sort":[{"n":"asc"}]}"#,
+    );
+    assert_eq!(collapsed.matches(r#""_id":"#).count(), 2 + 3, "{collapsed}");
+    assert!(
+        collapsed.contains(r#""fields":{"k":["foo"]}"#)
+            && collapsed.contains(r#""fields":{"k":["bar"]}"#),
+        "{collapsed}"
+    );
+    assert!(
+        collapsed.contains(r#""total":{"value":2,"relation":"eq"}"#),
+        "{collapsed}"
+    );
     // A format is refused as on any keyword.
     let r = call(
         &node,
@@ -95,7 +110,6 @@ fn a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values() {
         r#"{"size":0,"aggs":{"a":{"rare_terms":{"field":"k"}}}}"#,
         r#"{"size":0,"aggs":{"a":{"significant_terms":{"field":"k"}}}}"#,
         r#"{"size":0,"aggs":{"a":{"min":{"field":"k"}}}}"#,
-        r#"{"collapse":{"field":"k"}}"#,
         r#"{"highlight":{"fields":{"k":{}}},"query":{"match_phrase":{"k":"foo"}}}"#,
     ] {
         let r = call(&node, "POST", "/r/_search", Some(body));

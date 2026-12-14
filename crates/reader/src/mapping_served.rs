@@ -20,6 +20,8 @@ pub enum Served {
     CardinalityAgg,
     /// A `value_count` aggregation.
     ValueCountAgg,
+    /// `collapse`.
+    Collapse,
 }
 
 impl Field {
