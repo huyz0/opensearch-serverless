@@ -81,6 +81,17 @@ pub const CLIENT_QUEUE: LongSetting = LongSetting::new(
     Scope::Node,
     "Client calls a state driver holds before answering busy.",
 );
+/// `serverless.state.queue_bytes`: bytes waiting for the driver, per queue.
+pub const QUEUE_BYTES: LongSetting = LongSetting::new(
+    "serverless.state.queue_bytes",
+    64 << 20,
+    1 << 20,
+    4 << 30,
+    Scope::Node,
+    "Bytes of replica messages, and of client calls, a state driver holds per group before it \
+     drops the newest message or answers busy. One larger than this is taken alone, from an \
+     empty queue.",
+);
 
 /// `serverless.state.split.enabled`: split a range that fills.
 pub const SPLIT_ENABLED: BoolSetting = BoolSetting::new(
@@ -213,6 +224,7 @@ pub static SETTINGS: &[&Setting] = &[
     SNAPSHOT_CHUNK_BYTES.setting(),
     PEER_QUEUE.setting(),
     CLIENT_QUEUE.setting(),
+    QUEUE_BYTES.setting(),
     DIR.setting(),
     VOTERS.setting(),
     JOIN.setting(),
@@ -320,6 +332,7 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
             tick: Duration::from_millis(u64::try_from(TICK_MILLIS.get(source)?).unwrap_or(100)),
             peer_queue: count(PEER_QUEUE.get(source)?),
             client_queue: count(CLIENT_QUEUE.get(source)?),
+            queue_bytes: count(QUEUE_BYTES.get(source)?),
         },
         split: super::splitter::SplitSettings {
             enabled: SPLIT_ENABLED.get(source)?,

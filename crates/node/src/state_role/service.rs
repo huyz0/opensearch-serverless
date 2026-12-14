@@ -42,6 +42,9 @@ pub struct ServiceSettings {
     pub peer_queue: usize,
     /// Client calls waiting for the driver, at most.
     pub client_queue: usize,
+    /// Bytes the peer queue, and the call queue, hold at most (one larger
+    /// message is taken alone, from an empty queue).
+    pub queue_bytes: usize,
 }
 
 impl Default for ServiceSettings {
@@ -50,6 +53,7 @@ impl Default for ServiceSettings {
             tick: Duration::from_millis(100),
             peer_queue: 4_096,
             client_queue: 1_024,
+            queue_bytes: 64 << 20,
         }
     }
 }
@@ -77,6 +81,26 @@ struct Call {
 struct Queues {
     peers: VecDeque<(NodeId, Msg)>,
     calls: VecDeque<Call>,
+    // Bytes in each queue.
+    peer_bytes: usize,
+    call_bytes: usize,
+    // The driver is gone: nothing queued now would ever be answered.
+    closed: bool,
+}
+
+// Whether a queue holding `held` bytes in `count` items takes `add` more:
+// within `cap`, or alone when it is empty (a message above the cap is not
+// refused for ever).
+fn admits(count: usize, held: usize, add: usize, cap: usize) -> bool {
+    count == 0 || held.saturating_add(add) <= cap
+}
+
+// Bytes a call holds while it waits.
+fn call_bytes(request: &Request) -> usize {
+    match request {
+        Request::Op(op) => op.bytes(),
+        Request::Query(_) => 256,
+    }
 }
 
 /// What a replica reports about itself, for health and metrics.
@@ -151,9 +175,15 @@ impl Service {
             .queues
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if q.peers.len() >= self.shared.settings.peer_queue {
+        let bytes = msg.bytes();
+        let cap = self.shared.settings.queue_bytes;
+        if q.closed
+            || q.peers.len() >= self.shared.settings.peer_queue
+            || !admits(q.peers.len(), q.peer_bytes, bytes, cap)
+        {
             return false;
         }
+        q.peer_bytes = q.peer_bytes.saturating_add(bytes);
         q.peers.push_back((from, msg));
         drop(q);
         self.shared.wake.notify_one();
@@ -182,9 +212,22 @@ impl Service {
                 .queues
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if q.calls.len() >= self.shared.settings.client_queue {
+            if q.closed {
+                // The driver left: nothing was proposed.
+                return Reply::NotLeader(None);
+            }
+            let bytes = call_bytes(&request);
+            if q.calls.len() >= self.shared.settings.client_queue
+                || !admits(
+                    q.calls.len(),
+                    q.call_bytes,
+                    bytes,
+                    self.shared.settings.queue_bytes,
+                )
+            {
                 return Reply::Busy;
             }
+            q.call_bytes = q.call_bytes.saturating_add(bytes);
             q.calls.push_back(Call {
                 request,
                 deadline,
@@ -299,6 +342,8 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                         .0;
                 }
             }
+            q.peer_bytes = 0;
+            q.call_bytes = 0;
             (std::mem::take(&mut q.peers), std::mem::take(&mut q.calls))
         };
         let now = Instant::now();
@@ -393,13 +438,15 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
         });
     }
     // Finished: everything waiting is told so.
-    let rest = std::mem::take(
-        &mut shared
-            .queues
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .calls,
-    );
+    let rest = {
+        let mut q = shared.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        // Under the lock a caller takes: after this none queues a call.
+        q.closed = true;
+        q.peers.clear();
+        q.peer_bytes = 0;
+        q.call_bytes = 0;
+        std::mem::take(&mut q.calls)
+    };
     for call in rest {
         call.slot.put(Reply::NotLeader(None));
     }
@@ -407,3 +454,6 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
         slot.put(if write { Reply::Ambiguous } else { Reply::Busy });
     }
 }
+
+#[cfg(test)]
+mod queue_tests;

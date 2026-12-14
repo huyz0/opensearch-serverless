@@ -223,6 +223,19 @@ pub enum Msg {
 }
 
 impl Msg {
+    /// Bytes this message holds, for a bound on what a receiver queues.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        let body = match self {
+            Self::Append { entries, .. } => entries.iter().fold(0_usize, |n, e| {
+                n.saturating_add(e.op.bytes()).saturating_add(16)
+            }),
+            Self::SnapChunk { data, .. } => data.len(),
+            _ => 0,
+        };
+        body.saturating_add(64)
+    }
+
     pub(super) fn term(&self) -> u64 {
         match self {
             Self::PreVote { term, .. }

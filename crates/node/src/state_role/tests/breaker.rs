@@ -48,3 +48,24 @@ fn after_a_call_runs_out_its_deadline_the_next_fails_at_once() {
         second.elapsed()
     );
 }
+
+#[test]
+fn a_service_that_stopped_answers_calls_and_messages_at_once() {
+    let cluster = Cluster::new("stopped", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let service = cluster.members[1].slot.get().expect("service");
+    service.stop();
+    let started = Instant::now();
+    let reply = service.call(Request::Query(Query::Range), Duration::from_secs(10));
+    assert!(matches!(reply, Reply::NotLeader(None)), "{reply:?}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    let reply = service.call(Request::Op(oss_state::Op::Noop), Duration::from_secs(10));
+    assert!(matches!(reply, Reply::NotLeader(None)), "{reply:?}");
+    assert!(!service.recv(
+        0,
+        oss_state::Msg::PreVoteReply {
+            term: 1,
+            granted: false
+        }
+    ));
+}
