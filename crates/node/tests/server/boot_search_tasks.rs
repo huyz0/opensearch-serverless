@@ -37,30 +37,49 @@ fn slow_body() -> &'static str {
 }
 
 fn seed(node: &Node) {
-    // Two shards: a cancel that lands while they run fails the search when
-    // the last answers (a one-shard search is only stopped before it opens).
+    seed_index(node, "logs", 2);
+}
+
+fn seed_index(node: &Node, name: &str, shards: u32) {
     let made = call(
         node,
         "PUT",
-        "/logs",
-        Some(r#"{"settings":{"index":{"number_of_shards":2}}}"#),
+        &format!("/{name}"),
+        Some(&format!(
+            r#"{{"settings":{{"index":{{"number_of_shards":{shards}}}}}}}"#
+        )),
     );
     assert_eq!(made.status, 200, "{}", made.text());
     let bulk: String = (0..20)
         .map(|n| format!("{{\"index\":{{\"_id\":\"{n}\"}}}}\n{{\"msg\":\"hello\"}}\n"))
         .collect();
-    let put = call(node, "POST", "/logs/_bulk?refresh=true", Some(&bulk));
+    let put = call(
+        node,
+        "POST",
+        &format!("/{name}/_bulk?refresh=true"),
+        Some(&bulk),
+    );
     assert_eq!(put.status, 200, "{}", put.text());
 }
 
 /// Starts the slow search in the background, tagged with `opaque`.
 fn spawn_slow(addr: SocketAddr, opaque: &'static str) -> std::thread::JoinHandle<support::Reply> {
+    spawn_to(addr, "/logs/_search", slow_body().to_owned(), opaque)
+}
+
+/// Posts `body` to `path` in the background, tagged with `opaque`.
+fn spawn_to(
+    addr: SocketAddr,
+    path: &'static str,
+    body: String,
+    opaque: &'static str,
+) -> std::thread::JoinHandle<support::Reply> {
     std::thread::spawn(move || {
         support::request_with(
             addr,
             "POST",
-            "/logs/_search",
-            Some(slow_body().as_bytes()),
+            path,
+            Some(body.as_bytes()),
             None,
             &[("X-Opaque-Id", opaque)],
         )
@@ -69,18 +88,23 @@ fn spawn_slow(addr: SocketAddr, opaque: &'static str) -> std::thread::JoinHandle
 
 /// The id of the task of the search tagged `opaque`, once it is listed.
 fn wait_listed(node: &Node, opaque: &str) -> String {
+    wait_task(node, opaque, ACTION, "script_score")
+}
+
+/// The id of the task of `action` tagged `opaque` whose description holds `needle`.
+fn wait_task(node: &Node, opaque: &str, action: &str, needle: &str) -> String {
     let started = Instant::now();
     loop {
-        let listing = call(node, "GET", &format!("/_tasks?actions={ACTION}*"), None);
+        let listing = call(node, "GET", &format!("/_tasks?actions={action}"), None);
         let v: serde_json::Value = serde_json::from_slice(&listing.body).expect("json");
         if let Some(tasks) = v["nodes"]["n1"]["tasks"].as_object() {
             for (id, task) in tasks {
                 // Listed from the head; its body is noted once read.
                 let read = task["description"]
                     .as_str()
-                    .is_some_and(|d| d.contains("script_score"));
+                    .is_some_and(|d| d.contains(needle));
                 if task["headers"]["X-Opaque-Id"] == opaque && read {
-                    assert_eq!(task["action"], ACTION, "{v}");
+                    assert_eq!(task["action"], action, "{v}");
                     assert_eq!(task["cancellable"], true, "{v}");
                     return id.clone();
                 }
@@ -248,4 +272,47 @@ fn with_the_switch_off_a_client_that_goes_leaves_its_search_running() {
     drop(held);
     std::thread::sleep(Duration::from_millis(800));
     assert_eq!(disconnected(&node), 0);
+}
+
+// AC-4: with the shard check in place a one-shard search stops mid-shard.
+#[test]
+fn a_one_shard_search_cancelled_while_its_shard_runs_fails() {
+    let _painless = Painless::on();
+    let dir = TempDir::new("boot-search-tasks-one");
+    let node = boot(dir.path());
+    seed_index(&node, "one", 1);
+    let search = spawn_to(node.addr(), "/one/_search", slow_body().to_owned(), "one-1");
+    let id = wait_task(&node, "one-1", ACTION, "script_score");
+    let cancel = call(&node, "POST", &format!("/_tasks/{id}/_cancel"), None);
+    assert_eq!(cancel.status, 200, "{}", cancel.text());
+    let answer = search.join().expect("the search ends");
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert!(
+        answer.text().contains("task_cancelled_exception"),
+        "{}",
+        answer.text()
+    );
+}
+
+// AC-12
+#[test]
+fn an_msearch_is_one_task_and_a_cancel_fails_its_items() {
+    let _painless = Painless::on();
+    let dir = TempDir::new("boot-search-tasks-msearch");
+    let node = boot(dir.path());
+    seed(&node);
+    let body: String = (0..3)
+        .map(|_| format!("{{\"index\":\"logs\"}}\n{}\n", slow_body()))
+        .collect();
+    let search = spawn_to(node.addr(), "/_msearch", body, "multi-1");
+    let id = wait_task(&node, "multi-1", "indices:data/read/msearch", "");
+    let cancel = call(&node, "POST", &format!("/_tasks/{id}/_cancel"), None);
+    assert_eq!(cancel.status, 200, "{}", cancel.text());
+    let answer = search.join().expect("the msearch ends");
+    let v: serde_json::Value = serde_json::from_slice(&answer.body).expect("json");
+    let items = v["responses"].as_array().expect("responses");
+    assert_eq!(items.len(), 3, "{v}");
+    for item in items {
+        assert!(item.to_string().contains("task_cancelled_exception"), "{v}");
+    }
 }
