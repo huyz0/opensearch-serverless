@@ -216,3 +216,113 @@ fn a_driver_that_panics_counts_as_failed_and_turns_calls_away() {
     assert!(started.elapsed() < Duration::from_secs(2));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// A disk whose syncs fail once told to, as a full or broken one does.
+struct Flaky {
+    inner: Arc<dyn oss_state::disk::Disk>,
+    broken: Arc<std::sync::atomic::AtomicBool>,
+}
+
+struct FlakyFile {
+    inner: Arc<dyn oss_state::disk::DiskFile>,
+    broken: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl oss_state::disk::DiskFile for FlakyFile {
+    fn len(&self) -> std::io::Result<u64> {
+        self.inner.len()
+    }
+    fn append(&self, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.append(bytes)
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.inner.read_at(offset, buf)
+    }
+    fn sync(&self) -> std::io::Result<()> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("no space left on device"));
+        }
+        self.inner.sync()
+    }
+    fn truncate(&self, len: u64) -> std::io::Result<()> {
+        self.inner.truncate(len)
+    }
+}
+
+impl oss_state::disk::Disk for Flaky {
+    fn names(&self) -> std::io::Result<Vec<String>> {
+        self.inner.names()
+    }
+    fn open(
+        &self,
+        name: &str,
+        create: bool,
+    ) -> std::io::Result<Arc<dyn oss_state::disk::DiskFile>> {
+        Ok(Arc::new(FlakyFile {
+            inner: self.inner.open(name, create)?,
+            broken: Arc::clone(&self.broken),
+        }))
+    }
+    fn remove(&self, name: &str) -> std::io::Result<()> {
+        self.inner.remove(name)
+    }
+    fn sync_dir(&self) -> std::io::Result<()> {
+        self.inner.sync_dir()
+    }
+}
+
+struct Quiet;
+
+impl Outbound for Quiet {
+    fn send(&self, _to: NodeId, _body: Vec<u8>) {}
+}
+
+#[test]
+fn a_disk_that_fails_to_sync_fails_the_driver_and_turns_calls_away() {
+    let dir = std::env::temp_dir().join(format!("oss-queue-disk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let disk = Arc::new(Flaky {
+        inner: oss_state::fsdisk::FsDisk::open(&dir).unwrap(),
+        broken: Arc::clone(&broken),
+    });
+    let host = Host::open(
+        0,
+        vec![0],
+        oss_state::Config::default(),
+        oss_state::host::Settings::default(),
+        disk,
+    )
+    .unwrap();
+    let service = Service::start(host, Arc::new(Quiet), ServiceSettings::default()).unwrap();
+    // A single voter elects itself; a write is applied while the disk works.
+    let write = |key: &str| {
+        service.call(
+            Request::Op(Op::Create {
+                key: key.into(),
+                value: vec![1; 8],
+                rand: 1,
+            }),
+            Duration::from_secs(5),
+        )
+    };
+    let until = Instant::now() + Duration::from_secs(10);
+    while !matches!(write("a"), Reply::Swap(_)) {
+        assert!(Instant::now() < until, "no leader");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!service.failed());
+    // Then the disk stops syncing: the driver fails, and it does not go on
+    // as if the write were durable.
+    broken.store(true, Ordering::SeqCst);
+    let reply = write("b");
+    assert!(!matches!(reply, Reply::Swap(_)), "{reply:?}");
+    let until = Instant::now() + Duration::from_secs(5);
+    while !service.failed() {
+        assert!(Instant::now() < until, "the failure was not noticed");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(matches!(write("c"), Reply::NotLeader(None)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
