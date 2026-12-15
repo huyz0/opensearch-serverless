@@ -86,6 +86,40 @@ fn a_call_to_a_process_that_replaced_the_leased_one_is_known_not_to_have_been_se
 }
 
 #[test]
+fn a_call_whose_connect_timed_out_is_known_not_to_have_been_sent() {
+    use crate::state_role::link::{PeerProcess, TransportLink};
+    // An address no host answers: the connect runs out its deadline.
+    let address: std::net::SocketAddr = "10.255.255.1:9".parse().unwrap();
+    let link = TransportLink::new(
+        Arc::new(oss_transport::client::Client::new(
+            oss_transport::client::ClientConfig::default(),
+            budget(),
+        )),
+        auth(&identity("n1", "e1")),
+        Box::new(move |node: &str| {
+            Some(PeerProcess {
+                node_id: node.to_owned(),
+                ephemeral_id: "e".to_owned(),
+                address,
+                zone: None,
+            })
+        }),
+    );
+    let frame = StateFrame {
+        group: GROUP,
+        body: vec![0],
+        ..StateFrame::default()
+    };
+    let got = link.call(
+        &node_name(0),
+        oss_transport::actions::state::CALL_ACTION,
+        &frame,
+        Duration::from_millis(300),
+    );
+    assert_eq!(got, Err(LinkError::Unreachable));
+}
+
+#[test]
 fn a_write_goes_on_to_the_next_member_when_the_first_one_is_not_the_leased_process() {
     use crate::state_role::link::{PeerProcess, TransportLink};
     let mut cluster = Cluster::new("wrongpeerwrite", settings());

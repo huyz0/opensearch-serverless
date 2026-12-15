@@ -132,7 +132,11 @@ impl Peer for TransportLink {
             // request (400) or "starting". Any other remote failure may
             // come after the proposal, so a write is not retried.
             Err(CallError::Remote(e)) if e.http_status() == 400 => Err(LinkError::Unreachable),
-            Err(CallError::Refused | CallError::Unauthorized(_)) => Err(LinkError::Unreachable),
+            // Connect or handshake timed out, or the host is unreachable: no
+            // request byte went out.
+            Err(CallError::Refused | CallError::Unreached | CallError::Unauthorized(_)) => {
+                Err(LinkError::Unreachable)
+            }
             // Another process answers at the lease's address (the node
             // restarted), or the peer speaks a version this node does not:
             // both are found in the handshake, before the request went out.
