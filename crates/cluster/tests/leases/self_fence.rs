@@ -89,10 +89,15 @@ fn a_renewal_that_failed_and_landed_on_its_retry_leaves_no_gap() {
     );
     fleet.clock.advance(5_000);
     let landed = fleet.clock.now();
+    assert!(
+        node.self_valid_at(landed),
+        "the first renewal still covers the retry"
+    );
     node.renew(&lease("n1")).unwrap();
-    for t in (T0..fence_at(&node, landed)).step_by(500) {
+    for t in (landed..fence_at(&node, landed)).step_by(500) {
         assert!(node.self_valid_at(t), "held good at {}", t - T0);
     }
+    assert!(!node.self_valid_at(fence_at(&node, landed)));
 }
 
 // docs/specs/zone-loss-takeover AC-22

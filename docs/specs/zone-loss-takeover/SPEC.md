@@ -186,7 +186,9 @@ Built (`crates/cluster/src/lease/self_fence.rs`), no setting (it changes behavio
 
 - While the last renewal that landed carried the `heartbeat` role, `Membership::self_valid_at` ends at that renewal plus two thirds of its lifetime less the skew margin (38.1 s of a 60 s lease), before any peer within the margin finds it two renewals behind (41.9 s on its clock). Otherwise it ends at the expiry less the margin, as before. `self_lapsed_at`, asked before renewing, keeps the expiry.
 - A renewal that finds the lease revoked, or a dead notice naming this process (`Membership::heard_revoked`), ends it at once; a renewal that lands restores it. A failed renewal does not fence by itself.
-- The ack-based fence of AC-2 stays required before `anchor` (where peers revoke on agreement alone), with its one-way partition, pause and loss tests.
+- Holder and judge go by one rule: `Membership::revoke_missed` refuses (`NotMissed`) a stored lease that does not say it answers heartbeats, since its node holds it good to the expiry (found by the code review: after `verdict` is switched off, a peer with a stale view could otherwise revoke a lease its node still held good).
+- A dead notice that arrives after the node renewed again (up to three watchers send one) stops it until its next renewal, one tick (5 s): a liveness cost only.
+- The ack-based fence of AC-2 stays required before `anchor` (where peers revoke on agreement alone), with its one-way partition, pause and loss tests. Under `anchor` a notice landing between a renewal's swap and the clearing of the flag would be wiped by it; to fix with `anchor` by tying the flag to the renewal it belongs to.
 
 ## Acceptance criteria
 
@@ -211,4 +213,4 @@ Built (`crates/cluster/src/lease/self_fence.rs`), no setting (it changes behavio
 - AC-19 (Z14): the lease thread tries a failing renewal again at its next tick, no oftener than a quarter of the period, and a renewal that lands restarts the period.
 - AC-20 (Z15): the emulator gives its reads by key, and the process-fleet measurement prints every key read under `cluster/members/` with the heartbeat off and on.
 - AC-21 (Z16): split 60/40 and 90/10, observers revoke nobody while both sides renew; with the small side lapsed it revokes nobody and the large side at most the cluster's cap; with the large side lapsed the small side stands down; a paused observer takes no verdict; a peer told nothing finds the node off the index and drops it at its next refresh.
-- AC-22 (Z17): while its lease answers heartbeats, a node stops holding it good before any peer within the skew margin finds it two renewals behind; a failed renewal retried in time leaves no gap; a revoked renewal or a dead notice stops it at once, with no request, until a renewal lands.
+- AC-22 (Z17): while its lease answers heartbeats, a node stops holding it good before any peer within the skew margin finds it two renewals behind, and a verdict never revokes a lease that does not answer heartbeats; a failed renewal retried in time leaves no gap; a revoked renewal or a dead notice stops it at once, with no request, until a renewal lands.

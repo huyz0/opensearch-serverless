@@ -52,8 +52,9 @@ impl Membership {
 
     /// [`Membership::revoke_dead`] for every verdict outside the anchor
     /// stamp: the lease it reads is also its witness, so it refuses with
-    /// [`DeadOutcome::NotMissed`] unless the lease has missed two renewals
-    /// by now ([`Membership::missed_renewal`]). Once the first read shows that,
+    /// [`DeadOutcome::NotMissed`] unless the lease says it answers
+    /// heartbeats (its node then stops holding it good before this mark) and
+    /// has missed two renewals by now ([`Membership::missed_renewal`]). Once the first read shows that,
     /// and before any write, it asks `admit` (to take a verdict slot), and
     /// gives [`DeadOutcome::Withheld`] when that says no. No request beyond
     /// [`Membership::revoke_dead`]'s.
@@ -121,7 +122,9 @@ impl Membership {
                 return DeadOutcome::Renewed;
             }
             if let Some(admit) = admit.as_mut() {
-                if !self.missed_renewal(&lease) {
+                // Only a lease that says it answers heartbeats stops being
+                // held good by its node at this mark (`self_valid_at`).
+                if !super::heartbeat::answers_heartbeats(&lease) || !self.missed_renewal(&lease) {
                     return DeadOutcome::NotMissed;
                 }
                 if first_seen_expiry.is_none() && !admit() {
