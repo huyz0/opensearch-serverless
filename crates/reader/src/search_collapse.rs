@@ -62,7 +62,7 @@ pub(crate) fn plan(source: &SearchSource, mapping: &Mapping) -> Result<Option<Pl
             "no mapping found for `{name}` in order to collapse on"
         )));
     };
-    let kind = match field.ty {
+    let kind = match field.read_ty(crate::mapping_served::Served::Collapse) {
         FieldType::Keyword => ValueKind::Term,
         FieldType::Int { .. } | FieldType::Long => ValueKind::Long,
         _ => {
