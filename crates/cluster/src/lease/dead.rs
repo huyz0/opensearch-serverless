@@ -148,6 +148,10 @@ impl Membership {
         if !decided || self.drop_from_index(node_id).is_err() {
             return DeadOutcome::Failed;
         }
+        // This node's own view takes the revoke at once rather than at its
+        // next refresh: its forwards to that process give up, and its next
+        // write for the process's shards goes to the takeover.
+        self.note_revoked(node_id, ephemeral_id);
         if was_absent {
             DeadOutcome::Absent
         } else if revoked_here {

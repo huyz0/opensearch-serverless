@@ -101,3 +101,37 @@ fn a_failing_store_or_an_id_that_cannot_be_a_key_records_nothing() {
     fleet.store.fail_next(S3Op::Get, 0);
     assert!(!fleet.lease("n1").unwrap().revoked);
 }
+
+/// docs/specs/zone-loss-takeover Z5: the node that recorded a verdict sees
+/// the lease revoked in its own view at once rather than at its next
+/// refresh; other leases, and another process of the node, are left alone.
+#[test]
+fn the_verdict_takers_own_view_holds_the_revoke_at_once() {
+    use oss_blob::BlobStore;
+    let fleet = Fleet::new();
+    fleet.node().renew(&lease("n1")).unwrap();
+    fleet.node().renew(&lease("n2")).unwrap();
+    fleet.node().renew(&lease("n3")).unwrap();
+    let watcher = fleet.node();
+    watcher.refresh().unwrap();
+    let revoked = |id: &str| {
+        watcher
+            .current()
+            .iter()
+            .find(|l| l.node_id == id)
+            .map(|l| l.revoked)
+    };
+    assert_eq!(revoked("n1"), Some(false));
+    assert_eq!(watcher.revoke_dead("n1", "en1"), DeadOutcome::Revoked);
+    assert_eq!(revoked("n1"), Some(true));
+    assert_eq!(revoked("n2"), Some(false));
+    // A lease gone from the store (`Absent`) marks only the process asked
+    // about: the view's lease of another process of that node stays live.
+    let (generation, _) = fleet.read("cluster/members/lease-n3").unwrap();
+    let key = format!("{}cluster/members/lease-n3", crate::BASE);
+    assert!(fleet.store.delete_register(&key, generation).unwrap());
+    assert_eq!(watcher.revoke_dead("n3", "other"), DeadOutcome::Absent);
+    assert_eq!(revoked("n3"), Some(false), "another process is left alone");
+    assert_eq!(watcher.revoke_dead("n3", "en3"), DeadOutcome::Absent);
+    assert_eq!(revoked("n3"), Some(true));
+}
