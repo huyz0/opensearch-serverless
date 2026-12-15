@@ -478,3 +478,5 @@ mod tests;
 mod tests_components;
 #[cfg(test)]
 mod tests_stages;
+#[cfg(test)]
+mod tests_stemmers;

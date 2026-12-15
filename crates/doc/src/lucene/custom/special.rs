@@ -82,8 +82,91 @@ pub(super) fn mapping(
     Ok(("mapping", args))
 }
 
-/// `stemmer`: the English stemmers by their OpenSearch `language`; the
-/// other languages are not built yet.
+/// How a `stemmer` language is built: a factory by name, or the Snowball
+/// stemmer of a language.
+enum Stem {
+    Spi(&'static str),
+    Snowball(&'static str),
+    Norwegian(&'static str, &'static str),
+}
+
+/// `StemmerTokenFilterFactory.create`: each `language` value with the
+/// underscores of its spelling removed (OpenSearch also reads `lightEnglish`
+/// for `light_english`). `plural_english` and languages the engine has no
+/// stemmer for are not built.
+const STEMS: &[(&str, Stem)] = &[
+    ("arabic", Stem::Spi("arabicStem")),
+    ("armenian", Stem::Snowball("Armenian")),
+    ("basque", Stem::Snowball("Basque")),
+    ("bengali", Stem::Spi("bengaliStem")),
+    ("brazilian", Stem::Spi("brazilianStem")),
+    ("bulgarian", Stem::Spi("bulgarianStem")),
+    ("catalan", Stem::Snowball("Catalan")),
+    ("czech", Stem::Spi("czechStem")),
+    ("danish", Stem::Snowball("Danish")),
+    ("dutch", Stem::Snowball("Dutch")),
+    ("english", Stem::Spi("porterStem")),
+    ("lightenglish", Stem::Spi("kStem")),
+    ("kstem", Stem::Spi("kStem")),
+    ("porter", Stem::Spi("porterStem")),
+    ("porter2", Stem::Snowball("English")),
+    ("minimalenglish", Stem::Spi("englishMinimalStem")),
+    ("possessiveenglish", Stem::Spi("englishPossessive")),
+    ("estonian", Stem::Snowball("Estonian")),
+    ("finnish", Stem::Snowball("Finnish")),
+    ("lightfinish", Stem::Spi("finnishLightStem")),
+    ("lightfinnish", Stem::Spi("finnishLightStem")),
+    ("french", Stem::Snowball("French")),
+    ("lightfrench", Stem::Spi("frenchLightStem")),
+    ("minimalfrench", Stem::Spi("frenchMinimalStem")),
+    ("galician", Stem::Spi("galicianStem")),
+    ("minimalgalician", Stem::Spi("galicianMinimalStem")),
+    ("german", Stem::Snowball("German")),
+    ("german2", Stem::Snowball("German")),
+    ("lightgerman", Stem::Spi("germanLightStem")),
+    ("minimalgerman", Stem::Spi("germanMinimalStem")),
+    ("greek", Stem::Spi("greekStem")),
+    ("hindi", Stem::Spi("hindiStem")),
+    ("hungarian", Stem::Snowball("Hungarian")),
+    ("lighthungarian", Stem::Spi("hungarianLightStem")),
+    ("indonesian", Stem::Spi("indonesianStem")),
+    ("irish", Stem::Snowball("Irish")),
+    ("italian", Stem::Snowball("Italian")),
+    ("lightitalian", Stem::Spi("italianLightStem")),
+    ("latvian", Stem::Spi("latvianStem")),
+    ("lithuanian", Stem::Snowball("Lithuanian")),
+    ("norwegian", Stem::Snowball("Norwegian")),
+    (
+        "lightnorwegian",
+        Stem::Norwegian("norwegianLightStem", "nb"),
+    ),
+    (
+        "minimalnorwegian",
+        Stem::Norwegian("norwegianMinimalStem", "nb"),
+    ),
+    ("lightnynorsk", Stem::Norwegian("norwegianLightStem", "nn")),
+    (
+        "minimalnynorsk",
+        Stem::Norwegian("norwegianMinimalStem", "nn"),
+    ),
+    ("persian", Stem::Spi("persianStem")),
+    ("portuguese", Stem::Snowball("Portuguese")),
+    ("lightportuguese", Stem::Spi("portugueseLightStem")),
+    ("minimalportuguese", Stem::Spi("portugueseMinimalStem")),
+    ("portugueserslp", Stem::Spi("portugueseStem")),
+    ("romanian", Stem::Snowball("Romanian")),
+    ("russian", Stem::Snowball("Russian")),
+    ("lightrussian", Stem::Spi("russianLightStem")),
+    ("spanish", Stem::Snowball("Spanish")),
+    ("lightspanish", Stem::Spi("spanishLightStem")),
+    ("sorani", Stem::Spi("soraniStem")),
+    ("swedish", Stem::Snowball("Swedish")),
+    ("lightswedish", Stem::Spi("swedishLightStem")),
+    ("turkish", Stem::Snowball("Turkish")),
+];
+
+/// `stemmer`: the language OpenSearch reads from `language` (or `name`),
+/// `porter` when neither is given.
 pub(super) fn stemmer(
     params: &Params,
     name: &str,
@@ -94,19 +177,22 @@ pub(super) fn stemmer(
         .or_else(|| params.get("name"))
         .and_then(|v| v.first())
         .map_or("porter".to_owned(), |l| l.to_ascii_lowercase());
+    let key = language.replace('_', "");
     let mut args = JavaArgs::new();
-    let spi = match language.as_str() {
-        "english" | "porter" => "porterStem",
-        "light_english" | "kstem" => "kStem",
-        "minimal_english" => "englishMinimalStem",
-        "porter2" => {
-            args.put("language", "English");
+    let Some((_, stem)) = STEMS.iter().find(|(k, _)| *k == key) else {
+        return Err(AnalysisError::new(format!(
+            "token filter [{name}]: stemmer language [{language}] is not supported by this node"
+        )));
+    };
+    let spi = match stem {
+        Stem::Spi(spi) => spi,
+        Stem::Snowball(language) => {
+            args.put("language", language);
             "snowballPorter"
         }
-        other => {
-            return Err(AnalysisError::new(format!(
-                "token filter [{name}]: stemmer language [{other}] is not supported by this node yet"
-            )));
+        Stem::Norwegian(spi, variant) => {
+            args.put("variant", variant);
+            spi
         }
     };
     Ok((spi, args))
