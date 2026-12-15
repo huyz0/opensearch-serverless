@@ -10,6 +10,8 @@ use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting, SettingError
 
 use super::ServiceSettings;
 
+mod platform_source;
+
 /// `serverless.state.enabled`: run the state role on this node.
 pub const ENABLED: BoolSetting = BoolSetting::new(
     "serverless.state.enabled",
@@ -156,7 +158,9 @@ pub const MEMBER_SOURCE: StrSetting = StrSetting::new(
     "Where the wanted members of the root state group come from: `register` (only the operator's \
      `PUT /_serverless/state/members`) or `platform` (the node membership provider's list of \
      pods named `<name_prefix><ordinal>`, voter id ordinal plus one, is added to the register: \
-     it only adds, never removes). `platform` needs a membership provider and a name prefix.",
+     it only adds, never removes). `platform` needs the Kubernetes membership provider with \
+     `OSS_MEMBERSHIP_K8S_POD_NAME_IS_NODE_ID=true` (else the listing carries no names and nothing \
+     happens), and a name prefix.",
 );
 /// `serverless.state.membership.platform.name_prefix`: the state pods' name up to the ordinal.
 pub const PLATFORM_PREFIX: StrSetting = StrSetting::new(
@@ -353,43 +357,6 @@ pub struct Resolved {
     pub member: super::members_driver::MemberSettings,
 }
 
-// The platform source, when the settings choose it.
-fn platform(source: &dyn Source) -> Result<Option<super::platform::Platform>, SettingError> {
-    let bad = |key: &str, message: String| SettingError {
-        key: key.to_owned(),
-        message,
-    };
-    match MEMBER_SOURCE.get(source) {
-        "register" => Ok(None),
-        "platform" => {
-            let prefix = PLATFORM_PREFIX.get(source);
-            if prefix.is_empty() {
-                return Err(bad(
-                    PLATFORM_PREFIX.key(),
-                    "is needed with serverless.state.membership.source=platform".to_owned(),
-                ));
-            }
-            let shared = crate::platform_view::shared();
-            Ok(Some(super::platform::Platform {
-                voters: usize::try_from(PLATFORM_VOTERS.get(source)?).unwrap_or(3),
-                prefix: prefix.to_owned(),
-                first_id: u64::try_from(PLATFORM_FIRST_ID.get(source)?).unwrap_or(1),
-                stable: Duration::from_millis(
-                    u64::try_from(PLATFORM_STABLE_MILLIS.get(source)?).unwrap_or(60_000),
-                ),
-                view: std::sync::Arc::new(move || shared.names(VIEW_MAX_AGE)),
-            }))
-        }
-        other => Err(bad(
-            MEMBER_SOURCE.key(),
-            format!("[{other}] is not register or platform"),
-        )),
-    }
-}
-
-/// How old a listing may be and still count.
-const VIEW_MAX_AGE: Duration = Duration::from_secs(120);
-
 /// Reads the settings from `source`.
 ///
 /// # Errors
@@ -440,7 +407,7 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
             every: Duration::from_millis(
                 u64::try_from(MEMBER_INTERVAL_MILLIS.get(source)?).unwrap_or(5_000),
             ),
-            platform: platform(source)?,
+            platform: platform_source::platform(source)?,
         },
     })
 }

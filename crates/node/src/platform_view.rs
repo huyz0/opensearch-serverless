@@ -17,6 +17,18 @@ impl View {
         *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), names));
     }
 
+    /// The listing still holds: the provider answered again, unchanged.
+    pub fn touch(&self) {
+        if let Some((at, _)) = self
+            .seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            *at = Instant::now();
+        }
+    }
+
     /// The names, when they were listed within `max_age`.
     #[must_use]
     pub fn names(&self, max_age: Duration) -> Option<Vec<String>> {
@@ -27,8 +39,9 @@ impl View {
     }
 }
 
-/// The view of this process: one node runs in a process, and its provider
-/// loop writes it.
+/// The view of this process (a singleton: one node runs in a process, and its
+/// provider loop writes it; tests that run several nodes in one process
+/// inject their own view into the platform source instead).
 #[must_use]
 pub fn shared() -> Arc<View> {
     static VIEW: OnceLock<Arc<View>> = OnceLock::new();
@@ -50,5 +63,20 @@ mod tests {
         );
         std::thread::sleep(Duration::from_millis(5));
         assert_eq!(v.names(Duration::from_millis(1)), None);
+    }
+
+    #[test]
+    fn an_unchanged_answer_keeps_the_listing_fresh() {
+        let v = View::default();
+        v.touch();
+        assert_eq!(v.names(Duration::from_secs(60)), None, "nothing listed yet");
+        v.set(vec!["state-0".to_owned()]);
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(v.names(Duration::from_millis(10)), None);
+        v.touch();
+        assert_eq!(
+            v.names(Duration::from_millis(10)),
+            Some(vec!["state-0".to_owned()])
+        );
     }
 }

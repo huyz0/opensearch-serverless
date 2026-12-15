@@ -86,10 +86,15 @@ impl ProviderLoop {
             }
         } else if now >= self.next_poll {
             self.next_poll = now.saturating_add(self.period);
-            if let Ok(Some(changed)) = self.provider.poll(self.token) {
-                self.token = changed.token;
-                crate::platform_view::shared().set(names_of(&changed));
-                self.trigger.changed(now, &changed);
+            match self.provider.poll(self.token) {
+                Ok(Some(changed)) => {
+                    self.token = changed.token;
+                    crate::platform_view::shared().set(names_of(&changed));
+                    self.trigger.changed(now, &changed);
+                }
+                // Unchanged: the listing still holds, as of now.
+                Ok(None) => crate::platform_view::shared().touch(),
+                Err(_) => {}
             }
         }
         let stamps = self.clock.stamps();

@@ -175,6 +175,10 @@ fn root_step(
         return;
     };
     if !service.status().leader {
+        // The window is the leader's to watch: start it again on a return.
+        if let Some((_, stable)) = grow {
+            stable.reset();
+        }
         return;
     }
     let ask = Request::Query(Query::Get {
@@ -228,27 +232,17 @@ fn grow_register(
 ) {
     let names = (platform.view)().unwrap_or_default();
     let mut adds = super::platform::additions(platform, &names, group);
-    let converged = stored
-        .and_then(|(_, bytes)| super::desired::parse(bytes))
-        .is_none_or(|w| {
-            w.iter()
-                .map(|(id, _)| *id)
-                .collect::<std::collections::BTreeSet<_>>()
-                == group.voters
-        });
-    if !converged {
+    let wish = stored.and_then(|(_, bytes)| super::desired::parse(bytes));
+    if !super::platform::converged(wish.as_deref(), group) {
         adds.clear();
     }
     let adds = stable.settled(adds, platform.stable);
     if adds.is_empty() {
         return;
     }
-    let list: Vec<(NodeId, String)> = group
-        .voters
-        .iter()
-        .chain(adds.iter())
-        .filter_map(|id| Some((*id, super::platform::name_of(platform, *id)?)))
-        .collect();
+    let Some(list) = super::platform::register_list(platform, group, &adds) else {
+        return;
+    };
     let value = super::desired::encode(&list);
     let Ok(rand) = oss_blob::register::initial_generation() else {
         return;

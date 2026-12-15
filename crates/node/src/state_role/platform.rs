@@ -79,6 +79,40 @@ pub fn additions(p: &Platform, names: &[String], group: &Members) -> Vec<NodeId>
         .collect()
 }
 
+/// The register's list: the group's voters with the names the group knows
+/// (else the pod name their id maps to) and `adds` with pod names. `None`
+/// when any voter cannot be named (an id below `first_id` with no name): the
+/// register would drop it and the planner would then remove it.
+#[must_use]
+pub fn register_list(
+    p: &Platform,
+    group: &Members,
+    adds: &[NodeId],
+) -> Option<Vec<(NodeId, String)>> {
+    group
+        .voters
+        .iter()
+        .map(|id| {
+            let name = group.names.get(id).cloned().or_else(|| name_of(p, *id))?;
+            Some((*id, name))
+        })
+        .chain(adds.iter().map(|id| Some((*id, name_of(p, *id)?))))
+        .collect()
+}
+
+/// Whether the register holds nothing the group has not reached: unset, or
+/// naming exactly the group's voters, and no learner is on its way.
+#[must_use]
+pub fn converged(stored: Option<&[(NodeId, String)]>, group: &Members) -> bool {
+    group.learners.is_empty()
+        && stored.is_none_or(|w| {
+            w.iter()
+                .map(|(id, _)| *id)
+                .collect::<std::collections::BTreeSet<_>>()
+                == group.voters
+        })
+}
+
 /// Remembers which additions are listed and since when.
 #[derive(Default)]
 pub struct Stable {
@@ -86,6 +120,11 @@ pub struct Stable {
 }
 
 impl Stable {
+    /// Forgets what was seen: this node was not the leader meanwhile.
+    pub fn reset(&mut self) {
+        self.seen = None;
+    }
+
     /// The additions once `adds` have been the same for `window`; empty
     /// until then (and resets on any change).
     pub fn settled(&mut self, adds: Vec<NodeId>, window: Duration) -> Vec<NodeId> {
@@ -174,5 +213,55 @@ mod tests {
         assert!(s.settled(vec![4, 5], Duration::from_millis(20)).is_empty());
         assert!(s.settled(Vec::new(), Duration::from_millis(20)).is_empty());
         assert!(s.settled(vec![4], Duration::from_millis(20)).is_empty());
+    }
+
+    #[test]
+    fn the_register_keeps_every_voter_or_is_not_written() {
+        let p = p(5);
+        // Voters 1..3 map to pods; the adds are named after theirs.
+        let group = Members::bootstrap(&[1, 2, 3]);
+        let list = register_list(&p, &group, &[4]).expect("named");
+        assert_eq!(
+            list.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4]
+        );
+        // A bootstrap voter below first_id has no pod name: nothing is written.
+        let group = Members::bootstrap(&[0, 1, 2]);
+        assert_eq!(register_list(&p, &group, &[3]), None);
+    }
+
+    #[test]
+    fn an_operators_wish_or_a_learner_on_its_way_stops_the_platform() {
+        let group = Members::bootstrap(&[1, 2, 3]);
+        let same = vec![
+            (1, "a".to_owned()),
+            (2, "b".to_owned()),
+            (3, "c".to_owned()),
+        ];
+        let wish = vec![
+            (1, "a".to_owned()),
+            (2, "b".to_owned()),
+            (9, "z".to_owned()),
+        ];
+        assert!(converged(None, &group));
+        assert!(converged(Some(&same), &group));
+        assert!(!converged(Some(&wish), &group));
+        let mut with_learner = group.clone();
+        with_learner
+            .apply(&oss_state::members::MemberOp::AddLearner {
+                id: 4,
+                node: "d".into(),
+            })
+            .expect("add");
+        assert!(!converged(None, &with_learner));
+    }
+
+    #[test]
+    fn a_reset_forgets_the_window() {
+        let mut s = Stable::default();
+        assert!(s.settled(vec![4], Duration::from_millis(10)).is_empty());
+        std::thread::sleep(Duration::from_millis(20));
+        s.reset();
+        assert!(s.settled(vec![4], Duration::from_millis(10)).is_empty());
     }
 }
