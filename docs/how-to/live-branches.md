@@ -640,18 +640,23 @@ above.
 
 A gateway tracks at most `serverless.branch.gateway_max_operations`
 (default 256) requests, and separately as many TLS connections, for
-cancellation. Past either bound a new one gets 503. A TLS connection
-waiting on its registration costs no wake-ups: the edge sleeps until the
-gateway cancels it or its token deadline passes.
+cancellation. Past either bound a new request gets 503 and a new TLS
+connection is refused. A TLS connection waiting on its registration
+costs no wake-ups: the edge sleeps until the gateway cancels it or its
+token deadline passes.
 
-Requests that overlap share one registration, and while it stands no
-source policy change can complete, so they reuse the security
-configuration read when it was made. A request that starts a new
-registration reads the configuration again. The check that the child
-index is the branch of the current source index is reused for one second
-under the same registration, so a source index deleted and recreated
-under the same name stays reachable through the child for up to that
-long.
+The poll period is capped at 5,000 ms. A source policy change waits at
+most 10 s for gateways to release their registrations, and a gateway
+releases one only after a poll cancels its work, so a longer period
+would make every source security or cluster settings change fail.
+
+The security configuration is read on every admission: deleting an API
+token takes no policy fence. Only the check that the child index is the
+branch of the current source index is reused, by requests that join the
+same registration, for `serverless.branch.index_check_reuse_millis`
+(default 1000; 0 checks every request). While it is reused, a source
+index deleted and recreated under the same name stays reachable through
+the child for up to that long.
 
 ### Reduce post-refresh reads
 

@@ -152,6 +152,9 @@ impl NodeConfig {
                 crate::boot::gateway::setting::GATEWAY_MAX_OPERATIONS.default(),
             )
             .unwrap_or(usize::MAX),
+            branch_index_reuse_millis: crate::boot::gateway::setting::INDEX_CHECK_REUSE_MILLIS
+                .default()
+                .unsigned_abs(),
             branch_catalog: get("OSS_BRANCH_CATALOG").filter(|s| !s.is_empty()),
             store,
             http,

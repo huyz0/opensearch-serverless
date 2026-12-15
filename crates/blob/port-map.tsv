@@ -79,6 +79,7 @@ src/branch/live/access/policy.rs	new		grant changes and exclusive policy fences
 src/branch/live/access/supervision.rs	new		confirmed child exit and conditional policy recovery
 src/branch/live/access/hosts.rs	new		durable boot and platform termination recovery
 src/branch/live/access/recovery_tests.rs	new		failure and restart tests for supervised processes
+src/branch/live/access/policy_tests.rs	new		policy keys, cleanup arming and redo entry validation tests
 src/branch/live/access/takeover.rs	new		generation-fenced source policy completion
 src/branch/live/sweep.rs	new		exact historical version reclamation under live checkpoint reservations
 src/branch/live/versioned.rs	new		conditional journal head addressing for live branches

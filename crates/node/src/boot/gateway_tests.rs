@@ -57,8 +57,9 @@ fn idle_connections_leave_capacity_for_requests() {
     assert_eq!(store.meter().total(), before);
 }
 
-/// What a request reads from the source before it is admitted: everything
-/// when it makes a new registration, nothing when it joins a standing one.
+/// What a request reads before it is admitted: the configuration and both
+/// index descriptors when it makes a new registration, the configuration
+/// alone when it joins a standing one within the reuse period.
 #[test]
 fn a_request_joining_a_standing_registration_skips_the_index_check() {
     use oss_mem::{BudgetConfig, Pool};
@@ -85,6 +86,7 @@ fn a_request_joining_a_standing_registration_skips_the_index_check() {
     let limits = Limits {
         poll: Duration::from_millis(50),
         max: 256,
+        reuse: REUSE,
     };
     let gate = Child::new(&origin, &child, "dev", 64 << 10, &budget, None, limits).unwrap();
     let reads = || source.meter().total() + local.meter().total();
@@ -97,16 +99,19 @@ fn a_request_joining_a_standing_registration_skips_the_index_check() {
     let before = reads();
     admit(&first);
     let cold = reads() - before;
-    assert!(cold >= 3, "a new registration reads the source: {cold}");
+    // The security configuration (refreshed on every admission) and the
+    // source and child index descriptors.
+    assert_eq!(cold, 9, "a new registration reads the source");
     println!("source and child requests to admit under a new registration: {cold}");
     let before = reads();
     for _ in 0..10 {
         admit(&first);
     }
     let joined = (reads() - before) / 10;
-    assert!(
-        joined < cold,
-        "joining requests read the configuration only: {joined} of {cold}"
+    assert_eq!(
+        reads() - before,
+        60,
+        "a joining request reads the configuration only"
     );
     println!("source and child requests to admit a joining request: {joined}");
     std::thread::sleep(fresh_ttl());
@@ -124,6 +129,35 @@ fn a_request_joining_a_standing_registration_skips_the_index_check() {
     );
 }
 
+const REUSE: Duration = Duration::from_secs(1);
+
 fn fresh_ttl() -> Duration {
-    super::fresh::INDEX_TTL.saturating_add(Duration::from_millis(20))
+    REUSE.saturating_add(Duration::from_millis(20))
+}
+
+#[test]
+fn cancelling_or_shortening_an_output_wakes_its_waiter() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let store = Arc::new(oss_blob::emulator::Emulator::new(8 << 20, 41));
+    LiveStore::initialize(&*store, "main/").unwrap();
+    let access = LiveStore::open(store, "main/").unwrap().access();
+    let watch = Arc::new(Watch::new(None, access, Duration::from_millis(50), 256));
+    let addr = "127.0.0.1:1003".parse().unwrap();
+    let output = watch.track(None, Some(addr), None).ok().unwrap();
+    let woken = Arc::new(AtomicUsize::new(0));
+    let count = woken.clone();
+    assert!(
+        output
+            .wake
+            .set(Arc::new(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+            }))
+            .is_ok()
+    );
+    output.shorten(u64::MAX - 1);
+    assert_eq!(woken.load(Ordering::SeqCst), 1, "an earlier deadline wakes");
+    assert!(output.active());
+    output.cancel();
+    assert_eq!(woken.load(Ordering::SeqCst), 2, "cancellation wakes");
+    assert!(!output.active());
 }

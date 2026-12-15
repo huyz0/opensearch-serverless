@@ -57,7 +57,10 @@ pub trait OutputPermit: Send + Sync {
     /// Whether output may still be released.
     fn active(&self) -> bool;
     /// When the permit lapses by itself, in wall-clock milliseconds since
-    /// the Unix epoch; `None` for never.
+    /// the Unix epoch; `None` for never. Once that time has passed,
+    /// [`active`](Self::active) must return false: the edge sleeps until the
+    /// deadline and then checks again, so a permit that stayed active past
+    /// it would be checked in a busy loop.
     fn deadline_millis(&self) -> Option<u64>;
 }
 

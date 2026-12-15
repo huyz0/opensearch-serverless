@@ -54,6 +54,7 @@ impl RequestGate for Source {
 pub(super) struct Limits {
     poll: Duration,
     max: usize,
+    reuse: Duration,
 }
 
 impl Limits {
@@ -61,6 +62,7 @@ impl Limits {
         Self {
             poll: Duration::from_millis(config.branch_poll_millis),
             max: config.branch_max_operations,
+            reuse: Duration::from_millis(config.branch_index_reuse_millis),
         }
     }
 }
@@ -122,7 +124,7 @@ impl Child {
                 .map_err(|e| e.to_string())?,
             budget: budget.clone(),
             bytes,
-            fresh: fresh::Fresh::default(),
+            fresh: fresh::Fresh::new(limits.reuse),
         })
     }
     /// Reads the security configuration again, and forgets verified

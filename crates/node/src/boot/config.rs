@@ -58,6 +58,8 @@ pub struct NodeConfig {
     pub branch_poll_millis: u64,
     /// `serverless.branch.gateway_max_operations`: requests, and TLS connections, a gateway tracks.
     pub branch_max_operations: usize,
+    /// `serverless.branch.index_check_reuse_millis`: reuse of a gateway's source index check.
+    pub branch_index_reuse_millis: u64,
     /// Where blobs live.
     pub store: StoreChoice,
     /// Where the HTTP server listens.

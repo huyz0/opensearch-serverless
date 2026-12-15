@@ -261,3 +261,29 @@ impl LiveStore {
         Ok(Access::new(store, &marker, state.id.into()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_usage_counts_bytes_and_retired_names() {
+        let e = Arc::new(crate::Emulator::new(32 << 20, 83));
+        LiveStore::initialize_logical(&*e, "main/").unwrap();
+        let source = LiveStore::open(e.clone(), "main/").unwrap();
+        let empty = LiveStore::registry_usage_at(&*e, "main/").unwrap();
+        assert_eq!((empty.limit, empty.retired), (CONTROL_LIMIT, 0));
+        source.fork("dev", None, |_| panic!()).unwrap();
+        let live = LiveStore::registry_usage_at(&*e, "main/").unwrap();
+        assert!(live.used > empty.used, "a branch takes registry bytes");
+        assert_eq!(live.retired, 0);
+        source.retire("dev").unwrap();
+        let retired = LiveStore::registry_usage_at(&*e, "main/").unwrap();
+        assert_eq!(retired.retired, 1);
+        assert!(
+            retired.used >= empty.used.saturating_add(3),
+            "the name stays reserved"
+        );
+        assert!(LiveStore::registry_usage_at(&*e, "bad").is_err());
+    }
+}
