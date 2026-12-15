@@ -54,7 +54,7 @@ impl Membership {
     /// agreement than the peers' (a whole zone silent at once): the lease it
     /// reads is also its witness, so it refuses with
     /// [`DeadOutcome::NotMissed`] unless the lease has missed a renewal by
-    /// now ([`Membership::missed_renewal`]). Once the first read shows that,
+    /// now ([`Membership::missed_renewal`], two renewals). Once the first read shows that,
     /// and before any write, it asks `admit` (to take a verdict slot), and
     /// gives [`DeadOutcome::Withheld`] when that says no. No request beyond
     /// [`Membership::revoke_dead`]'s.
@@ -67,15 +67,21 @@ impl Membership {
         self.revoke_with(node_id, ephemeral_id, Some(admit))
     }
 
-    /// Whether `lease` has missed a renewal by now on this node's clock: now
-    /// is past its last renewal plus a third of the lifetime it was stamped
-    /// for (the period it renews by) plus the skew margin. A lease that does
-    /// not say its lifetime is read with this node's lease time.
+    /// Whether `lease` has missed two renewals by now on this node's clock:
+    /// now is past its last renewal plus two thirds of the lifetime it was
+    /// stamped for (it renews every third) plus the skew margin. One missed
+    /// renewal is not enough: a healthy node renews on a tick that runs late
+    /// by the work of the ticks before it, and a failed renewal waits a
+    /// whole period. A lease that does not say its lifetime (an older build)
+    /// is never judged missed: its writer's lease time is unknown here.
     pub fn missed_renewal(&self, lease: &oss_format::NodeLease) -> bool {
-        let ttl = self.config.ttl_millis;
+        let Some(lifetime) = lease.lifetime_millis else {
+            return false;
+        };
         let due = lease
-            .renewed_at_millis(ttl)
-            .saturating_add(lease.lifetime_millis.unwrap_or(ttl) / 3)
+            .expires_at_millis
+            .saturating_sub(lifetime)
+            .saturating_add(lifetime.saturating_mul(2) / 3)
             .saturating_add(self.skew_margin_millis());
         self.clock.now_millis() > due
     }

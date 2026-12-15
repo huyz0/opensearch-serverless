@@ -16,6 +16,10 @@ use oss_format::NodeLease;
 
 use super::ping::Ping;
 
+/// Sampled peers in the suspect's zone that must not answer for the zone to
+/// be judged lost.
+const MIN_SILENT_IN_ZONE: usize = 2;
+
 /// What an observer's sample says of itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing {
@@ -77,7 +81,9 @@ pub fn standing(
 }
 
 /// The suspect's zone when it alone explains the unanswered peers: every
-/// one of them is in it, it is not `my_zone`, some sampled peer outside it
+/// one of them is in it, at least two and most of the sampled peers in it
+/// did not answer (one or two dead nodes are not a lost zone, and keep the
+/// per-node cap), it is not `my_zone`, some sampled peer outside it
 /// answered, and the live fleet spans three zones or more.
 pub fn lost_zone<'a>(
     live: &[NodeLease],
@@ -90,15 +96,20 @@ pub fn lost_zone<'a>(
     if my_zone? == zone || zones_in(live) < 3 {
         return None;
     }
-    let mut answered_outside = false;
+    let (mut answered_outside, mut inside, mut silent_inside) = (false, 0_usize, 0_usize);
     for (peer, failed) in sample.iter().zip(failed) {
-        let inside = peer.zone() == Some(zone);
-        if *failed && !inside {
-            return None;
+        if peer.zone() != Some(zone) {
+            if *failed {
+                return None;
+            }
+            answered_outside = true;
+        } else {
+            inside = inside.saturating_add(1);
+            silent_inside = silent_inside.saturating_add(usize::from(*failed));
         }
-        answered_outside |= !*failed && !inside;
     }
-    answered_outside.then_some(zone)
+    let most = silent_inside >= MIN_SILENT_IN_ZONE && silent_inside.saturating_mul(2) > inside;
+    (answered_outside && most).then_some(zone)
 }
 
 /// How many distinct zones the live leases name, counting up to 3.

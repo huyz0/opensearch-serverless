@@ -9,10 +9,10 @@ use oss_cluster::lease::DeadOutcome;
 
 use crate::{Fleet, TTL, lease};
 
-/// When a lease renewed at the fleet's start has missed its renewal on a
-/// watcher of the fleet: a third of its stamp plus the skew margin.
+/// When a lease renewed at the fleet's start has missed two renewals on a
+/// watcher of the fleet: two thirds of its stamp plus the skew margin.
 fn due(fleet: &Fleet, stamp: i64) -> i64 {
-    stamp / 3 + fleet.node().skew_margin_millis()
+    stamp * 2 / 3 + fleet.node().skew_margin_millis()
 }
 
 // docs/specs/zone-loss-takeover AC-2
@@ -78,6 +78,49 @@ fn the_renewal_due_is_read_from_the_leases_own_stamp() {
         watcher.revoke_missed("n1", "en1", &mut || true),
         DeadOutcome::Revoked
     );
+}
+
+// docs/specs/zone-loss-takeover AC-2: a healthy node renewing a few seconds
+// late, past one renewal period, is never judged missed.
+#[test]
+fn a_renewal_a_few_seconds_late_is_not_missed() {
+    let fleet = Fleet::new();
+    let peer = fleet.node();
+    peer.renew(&lease("n1")).unwrap();
+    let watcher = fleet.node();
+    // A third of the stamp, the skew margin and a 2 s late tick.
+    fleet
+        .clock
+        .advance(TTL / 3 + watcher.skew_margin_millis() + 2_000);
+    assert_eq!(
+        watcher.revoke_missed("n1", "en1", &mut || true),
+        DeadOutcome::NotMissed
+    );
+    peer.renew(&lease("n1")).unwrap();
+    fleet
+        .clock
+        .advance(TTL / 3 + watcher.skew_margin_millis() + 2_000);
+    assert_eq!(
+        watcher.revoke_missed("n1", "en1", &mut || true),
+        DeadOutcome::NotMissed
+    );
+}
+
+// docs/specs/zone-loss-takeover AC-2: a lease that does not say its
+// lifetime has no witness, so it waits out its expiry.
+#[test]
+fn a_lease_without_its_lifetime_is_never_missed() {
+    let fleet = Fleet::new();
+    fleet.node().renew(&lease("n1")).unwrap();
+    let watcher = fleet.node();
+    let mut old = fleet.lease("n1").unwrap();
+    old.lifetime_millis = None;
+    assert!(!watcher.missed_renewal(&old));
+    fleet.clock.advance(TTL - 1);
+    assert!(!watcher.missed_renewal(&old), "up to its expiry");
+    let mut stamped = old.clone();
+    stamped.lifetime_millis = Some(TTL);
+    assert!(watcher.missed_renewal(&stamped));
 }
 
 // docs/specs/zone-loss-takeover AC-2

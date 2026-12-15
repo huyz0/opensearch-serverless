@@ -139,11 +139,22 @@ impl World {
         }
     }
 
-    /// Moves the clock past every lease's missed renewal: a third of the
-    /// lease time and the skew margin.
+    /// Moves the clock past every lease's second missed renewal: two
+    /// thirds of the lease time and the skew margin.
     fn past_renewal(&self) {
         let skew = self.observer.skew_margin_millis();
-        self.clock.0.fetch_add(TTL / 3 + skew + 1, Ordering::SeqCst);
+        self.clock
+            .0
+            .fetch_add(TTL * 2 / 3 + skew + 1, Ordering::SeqCst);
+    }
+
+    /// Moves the clock a renewal period and a late tick on: a node that
+    /// renews late, but renews.
+    fn one_late_period(&self) {
+        let skew = self.observer.skew_margin_millis();
+        self.clock
+            .0
+            .fetch_add(TTL / 3 + skew + 2_000, Ordering::SeqCst);
     }
 
     /// Whether `id`'s lease is revoked or gone, as a node starting now
@@ -214,6 +225,14 @@ fn only_the_suspects_zone_alone_with_three_zones_and_an_answer_outside_is_a_lost
     );
     assert_eq!(lost_zone(&live, None, Some("a"), &sample, &a_down), None);
     assert_eq!(lost_zone(&live, Some("b"), None, &sample, &a_down), None);
+    // One silent node in the zone, or one of two: not a lost zone.
+    let one = [true, false, false, false];
+    assert_eq!(lost_zone(&live, Some("b"), Some("a"), &sample, &one), None);
+    let lone = sample_of(&live, &["n0", "n2", "n5"]);
+    assert_eq!(
+        lost_zone(&live, Some("b"), Some("a"), &lone, &[true, false, false]),
+        None
+    );
     // Two zones in the fleet: no relaxation.
     let two = fleet(6, &["a", "b"]);
     let sample = sample_of(&two, &["n0", "n2", "n1", "n3"]);
@@ -238,6 +257,10 @@ fn a_lost_zone_is_revoked_in_one_round_once_its_leases_missed_a_renewal() {
     suspects.sort();
     let me = world.watcher_in(&suspects[0], "b");
     // On, before a renewal was missed: the leases are the witness.
+    assert!(judge.act(&heard, &me, &suspects, true).is_empty());
+    // A zone cut off from every peer but still renewing in S3, a period
+    // late: still nothing, though every probe is silent.
+    world.one_late_period();
     assert!(judge.act(&heard, &me, &suspects, true).is_empty());
     assert!(suspects.iter().all(|s| !world.revoked(s)));
     // That spent no slot: a plain verdict can still take the whole cap.
@@ -341,4 +364,32 @@ fn a_second_observer_of_the_same_lost_zone_shares_its_slot() {
         !world.observer.take_verdict_slot("y", cap).unwrap(),
         "the cap is spent"
     );
+}
+
+// docs/specs/zone-loss-takeover AC-2: with the cap spent by other verdicts,
+// the zone slot is refused and the round ends with nothing revoked.
+#[test]
+fn a_refused_zone_slot_revokes_nothing() {
+    let world = World::new(fleet(30, &ZONES));
+    let down = in_zone(&world.live, "a");
+    let heard = Heard {
+        dead: down.clone(),
+        ..Heard::default()
+    };
+    let mut suspects: Vec<String> = down.into_iter().collect();
+    suspects.sort();
+    world.past_renewal();
+    let cap = cap_per_minute(world.live.len());
+    for i in 0..cap {
+        assert!(
+            world
+                .observer
+                .take_verdict_slot(&format!("x{i}"), cap)
+                .unwrap()
+        );
+    }
+    let judge = Judge::new(Arc::clone(&world.observer));
+    let me = world.watcher_in(&suspects[0], "b");
+    assert!(judge.act(&heard, &me, &suspects, true).is_empty());
+    assert!(suspects.iter().all(|s| !world.revoked(s)));
 }
