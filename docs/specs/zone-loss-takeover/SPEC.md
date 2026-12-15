@@ -166,6 +166,10 @@ Found by the Z13 review: the lease thread started a new period at every attempt,
 
 Item (2) of the Z13 decision, measured: the emulator gives its read counts by key (`Emulator::read_counts`; PUT, Copy, List and Delete are counted by kind only, so Z12 and Z13 counted reads) and the process-fleet test prints every `cluster/members/` key and the other keys by shape (RESULTS.md Z15, one run of six fleets). With the heartbeat on, the fleet read about 5 more a minute under `cluster/members/`, all of it two leases (the digest writer's and the next) read as often as every other lease instead of less, and about 43 fewer over all keys (48 fewer pack-epoch HEADs). Both follow the mode in every fleet; neither is traced to a code path (likely cause of the first, inferred: turning the heartbeat on asks for a renewal at once, which moves the renewal against the digest write). About 0.4 reads a node a minute, under the metadata budget; recorded as a measured cost of the setting, cause open. Blockers left for a fourth review: (3), (4) and (5) of the Z13 decision.
 
+## Z16. Partition and propagation tests of the lease heartbeat (2026-12-15)
+
+Blocker (5) of the Z13 decision, its AC-4 and AC-5 part: `crates/node/src/boot/heartbeat/partition_tests.rs` runs the judge of every observer of a hundred-node fleet, each with its own membership over one emulated store and a fake that hears only its own side of a cut. Cuts of 60/40 and 90/10: with the store reachable from both sides (the small side still renews), no verdict and no stored lease read on either side; with the small side's leases lapsed, the small side revokes nobody and the large side revokes only small-side nodes, at most `cap_per_minute(100)` in all, and some at 90/10 (at 60/40 most of its observers stand down, as the spec's 30% threshold intends). A paused observer that suspects every node it watches takes no verdict, and a peer the dead notice never reached sees the node gone after one refresh. Left of blocker (5): AC-2 self-fencing, which is not built.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -188,3 +192,4 @@ Item (2) of the Z13 decision, measured: the emulator gives its read counts by ke
 - AC-18 (Z14): a renewal that did not land for a cause a retry can clear is noted failing until one lands; a duplicate id or a lease that landed before its enrolment failed is not.
 - AC-19 (Z14): the lease thread tries a failing renewal again at its next tick, no oftener than a quarter of the period, and a renewal that lands restarts the period.
 - AC-20 (Z15): the emulator gives its reads by key, and the process-fleet measurement prints every key read under `cluster/members/` with the heartbeat off and on.
+- AC-21 (Z16): split 60/40 and 90/10, a hundred observers revoke nobody while both sides renew; with the small side lapsed the small side revokes nobody and the large side at most the cluster's cap; a paused observer takes no verdict; a peer told nothing learns a verdict at its next refresh.

@@ -361,3 +361,6 @@ fn two_judgements_of_one_suspect_ask_different_samples() {
     assert!(first.len() > 20, "the sample and the suspect: {first:?}");
     assert_ne!(first, asked(&judge));
 }
+
+#[path = "partition_tests.rs"]
+mod partition;
