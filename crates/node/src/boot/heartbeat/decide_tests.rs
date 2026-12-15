@@ -239,7 +239,10 @@ fn a_silent_node_with_a_fresh_lease_is_not_revoked_and_spends_no_slot() {
         cap_per_minute(30),
         "the refused verdicts took none of the minute's slots"
     );
-    assert_eq!(counts.count(Step::Verdict), 2);
+    assert_eq!(
+        counts.count(Step::Verdict),
+        u64::try_from(cap_per_minute(30)).expect("fits")
+    );
     assert_eq!(
         counts.count(Step::StoreCheck),
         counts

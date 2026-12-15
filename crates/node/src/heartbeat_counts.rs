@@ -1,7 +1,9 @@
 //! What this node's lease heartbeat judged and what judging cost it, for
 //! the `heartbeat` member of the `serverless_cost` node stats section
 //! ([spec](../../../docs/specs/zone-loss-takeover/SPEC.md)). Totals since
-//! the node started; a rate is two samples apart.
+//! the node started; a rate is two samples apart. A verdict attempt that
+//! ends otherwise (the node renewed, was superseded or gone, or the store
+//! failed) is counted as a store check and nothing more.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -20,8 +22,10 @@ pub struct HeartbeatCounts {
     /// Suspects passed over because the lease this node holds is within
     /// its due time: judged with no request.
     held_fresh: AtomicU64,
-    /// Suspects whose stored lease was read to see whether it missed a
-    /// renewal.
+    /// Suspects whose stored lease was asked about outside the anchor
+    /// stamp (`Membership::revoke_missed`): at least one lease read; a
+    /// verdict also swaps the lease and the members index, and takes a
+    /// verdict slot. Verdicts under the anchor stamp are not counted here.
     store_checks: AtomicU64,
     /// Store checks that found the lease still renewing.
     not_missed: AtomicU64,
@@ -46,7 +50,7 @@ pub enum Step {
     HeldFresh,
     /// The stored lease was read.
     StoreCheck,
-    /// The stored lease had not missed a renewal.
+    /// The stored lease had not missed two renewals.
     NotMissed,
     /// The cap held the verdict back.
     Withheld,
@@ -96,5 +100,35 @@ impl HeartbeatCounts {
             self.count(Step::Withheld),
             self.count(Step::Verdict),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HeartbeatCounts, Step};
+
+    #[test]
+    fn each_step_is_shown_under_its_own_name() {
+        let counts = HeartbeatCounts::default();
+        let steps = [
+            Step::Suspect,
+            Step::DeadByEvidence,
+            Step::StoodDown,
+            Step::AnsweredNow,
+            Step::HeldFresh,
+            Step::StoreCheck,
+            Step::NotMissed,
+            Step::Withheld,
+            Step::Verdict,
+        ];
+        for (times, step) in (1_u64..).zip(steps) {
+            for _ in 0..times {
+                counts.note(step);
+            }
+        }
+        assert_eq!(
+            counts.json(),
+            "{\"suspects\":1,\"dead_by_evidence\":2,\"stood_down\":3,\"answered_now\":4,\"held_fresh\":5,\"store_checks\":6,\"not_missed\":7,\"withheld\":8,\"verdicts\":9}"
+        );
     }
 }

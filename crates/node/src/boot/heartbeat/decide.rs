@@ -127,7 +127,7 @@ impl Judge {
     /// Takes a verdict for each of `suspects` that the evidence says is dead
     /// and records it; gives the ids it recorded. The suspect's lease is the
     /// witness: a verdict is recorded only once the lease read shows it
-    /// missed a renewal (`Membership::revoke_missed`), and the verdict slot
+    /// missed two renewals (`Membership::revoke_missed`), and the verdict slot
     /// is taken only then, so a node cut off from its peers that still
     /// renews is never revoked. While `anchored` (the 300 s anchor stamp,
     /// whose renewals are 100 s apart) the peers' agreement alone records

@@ -149,7 +149,7 @@ fn one_fleet(fleet: usize, on: bool) {
     }
     println!("  fleet {fleet} heartbeat over the turn: {STEPS:?} {total:?}");
     t.assert_answered();
-    assert_eq!(total[4], 0, "no node takes a verdict in a healthy fleet");
+    assert_eq!(total, [0; 5], "no node has a suspect in a healthy fleet");
     assert!(
         cluster
             .register_text("cluster/members/members-verdicts")

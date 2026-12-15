@@ -33,8 +33,8 @@ pub enum DeadOutcome {
     /// The store failed or kept losing the swap: whatever was written
     /// stays, and the verdict can be finished by anyone who reads it.
     Failed,
-    /// [`Membership::revoke_missed`] only: the lease has not missed a
-    /// renewal yet, so nothing changed.
+    /// [`Membership::revoke_missed`] only: the lease has not missed two
+    /// renewals yet, so nothing changed.
     NotMissed,
     /// [`Membership::revoke_missed`] only: its `admit` said no, so nothing
     /// changed.

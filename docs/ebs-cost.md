@@ -58,7 +58,7 @@ Assumed:
 `GET /_nodes/_local/stats/serverless_cost` gives totals since the node started ([compatibility](compatibility.md)). Take two samples an interval apart and divide the differences by the interval:
 
 - `transport.cross_zone.actions`: cross-zone bytes a second by action; the quorum log's are `internal:serverless/log/append`, `/recover`, `/read`, `/seal` and `/incarnation`. `transport.cross_zone.sent` plus `.received` counts every action, copy confirmations too, so for the quorum log alone it is an upper bound. A node counts only the calls it starts, so sum every node's for a fleet.
-- `heartbeat.store_checks`: lease reads a second that the lease heartbeat's judgements made (zero while `serverless.lease.heartbeat` is off); `heartbeat.held_fresh` counts the judgements that needed none.
+- `heartbeat.store_checks`: judgements a second that went to the stored lease outside the anchor stamp (zero while `serverless.lease.heartbeat` is off): each is at least one lease read, and a verdict also swaps the lease and the members index and takes a verdict slot (`verdicts`); `heartbeat.held_fresh` counts the judgements that needed no request.
 - `disk.quorum_log.iops_pessimistic` and `disk.local_copies.iops_pessimistic`: IOPS (the optimistic figures assume a sync costs no I/O; the truth is between). Reads count page cache hits, so they are an upper bound.
 - `disk.quorum_log.write_bytes` plus `disk.local_copies.write_bytes`: throughput written.
 - `state_ops`: register calls by kind, each also an object-store request on this backend (a `list` can be more than one LIST).
