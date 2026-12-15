@@ -10,7 +10,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use oss_blob::state::BlobState;
@@ -30,10 +31,29 @@ pub const EBS: &str =
 /// while it alone starts a fleet).
 pub static ZONES: AtomicUsize = AtomicUsize::new(3);
 
+/// The lease time, in milliseconds, nodes start with (3 s unless a test
+/// sets it, while it alone starts a fleet).
+pub static LEASE_TTL_MILLIS: AtomicU64 = AtomicU64::new(3_000);
+
+/// Cluster settings a test adds to the fleet's, written before each node
+/// starts.
+pub static EXTRA: Mutex<Vec<(&'static str, &'static str)>> = Mutex::new(Vec::new());
+
 /// Node `id` in `zone` of a fleet whose holders confirm copies; started
 /// again over the same `root` it takes its local copies back.
 pub fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> Node {
     let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    let ttl = LEASE_TTL_MILLIS.load(Ordering::Relaxed).to_string();
+    let extra = EXTRA
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let mut set: Vec<(&str, Option<&str>)> = extra.iter().map(|(k, v)| (*k, Some(*v))).collect();
+    set.push(("serverless.lease.ttl_millis", Some(ttl.as_str())));
+    oss_meta::ClusterConfig::new(Arc::clone(store), "")
+        .unwrap()
+        .update(&set, &mut buf)
+        .unwrap();
     oss_meta::ClusterConfig::new(Arc::clone(store), "")
         .unwrap()
         .update(
@@ -50,7 +70,6 @@ pub fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> N
                     "cluster.routing.allocation.unassigned.node_left.delayed_timeout",
                     Some("1s"),
                 ),
-                ("serverless.lease.ttl_millis", Some("3000")),
                 ("serverless.copies.holder.enabled", Some("true")),
                 ("serverless.copies.confirm_timeout_millis", Some("2000")),
                 ("serverless.wal.node_log.quorum.replica.workers", Some("2")),
