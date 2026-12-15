@@ -51,18 +51,18 @@ command. Use the same fork commands below for either scope.
 oss-node branch init-live production/ --logical
 ```
 
-This layout has 4,096 journals. Each publication stores a timestamp
-in its existing PUT. The fork selects a target once and searches only
-between fixed lower and upper journal revisions. Writes during capture
-cannot force repeated sweeps. An upload stamped before the target can
-join the cut if it lands by the upper sample for its journal. Uploads
-that land later stay on the source. The durable branch vector fixes
-these decisions across restarts.
+This layout has 4,096 journals. A publication stores a timestamp in
+its existing PUT. A plain fork uses timestamps only when all other
+journals are proven empty. A cross-journal fork needs a common boundary
+proved by the peer evidence or by stable journal positions. If a sweep
+finds an ambiguous change, the coordinator checks another bounded sweep
+and returns a retryable conflict if it still cannot certify the cut.
 
-Use synchronized hosts. The implementation keeps each journal's stamps
-nondecreasing. It cannot enforce cross-host causal order under clock
-skew. Use `--wide` if you require a single provable S3 publication
-instant. The logical layout does not offer arbitrary historical reads.
+Use `--global --via SEED` under continuous multi-journal writes. This
+also applies to versioned journals. A plain fork can need extra LISTs
+and head reads, including during an automatic retry. No publication
+waits for a fork. The logical layout does not offer arbitrary historical
+reads.
 
 One logical fork at a time reserves the catalog for up to 30 minutes.
 GC can continue up to the reserved positions. A competing fork returns
@@ -266,7 +266,7 @@ Repeat the same creation command after a lost response. An existing pin
 preserves the original cut. Changing the scope or switching between
 global and timestamp capture fails. A fresh attempt after an abandoned
 reservation can include later published commits. WAL-only writes remain
-outside the cut. Without --global the clock-skew limits above apply.
+outside the cut. Without --global an unproven cross-journal boundary returns a conflict.
 
 The source janitor retries abandoned captures after their reservation
 expires. It discovers them on startup or during collection. Enable the

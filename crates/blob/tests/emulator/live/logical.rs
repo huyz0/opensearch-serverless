@@ -322,3 +322,89 @@ fn durable_failed_capture_is_recovered_without_changing_scope() {
 
 #[path = "logical_lifetime.rs"]
 mod lifetime;
+
+#[test]
+fn plain_cut_cannot_split_a_pack_from_its_dependent_manifest() {
+    use oss_blob::branch::live::Partitions;
+    use sha2::{Digest, Sha256};
+    let (e, c, p) = setup();
+    let pack = "main/packs/orders/e=00000000000000000001/00000000000000000001";
+    let manifest = "main/segments/logs#u#0/manifest";
+    let lane = Partitions::Wide.partition("orders", 0);
+    assert_ne!(lane, Partitions::Wide.partition("logs", 0));
+    c.fork_with_peers(
+        "safe",
+        None,
+        |_| panic!(),
+        |msg, _| {
+            if msg[0] != 1 {
+                return;
+            }
+            put(&p, pack, b"payload");
+            // The pack writer is ahead of the coordinator, despite publishing first.
+            let slot = format!(
+                "main/live-journal-v2/w{:02}/18446744073709551614-{:03}",
+                lane / 128,
+                lane % 128
+            );
+            let mut raw = get_all(&*e, &slot, ByteRange::Full).unwrap();
+            let stamp = u64::MAX.to_be_bytes();
+            let digest = Sha256::new()
+                .chain_update(1u64.to_be_bytes())
+                .chain_update(&raw[8..24])
+                .chain_update(stamp)
+                .finalize();
+            raw[52..60].copy_from_slice(&stamp);
+            raw[60..68].copy_from_slice(&digest[..8]);
+            put(&*e, &slot, &raw);
+            create(&p, manifest, b"reference");
+        },
+    )
+    .unwrap();
+    let child = LiveStore::open(e, "main/").unwrap().mount("safe").unwrap();
+    assert_eq!(read(&child, &manifest[5..]), b"reference");
+    assert_eq!(
+        get_all(&child, &pack[5..], ByteRange::Full).unwrap(),
+        b"payload"
+    );
+}
+
+#[test]
+fn versioned_capture_retries_unproven_cross_journal_movement() {
+    let e = Arc::new(emulator());
+    LiveStore::initialize_versioned(&*e, "main/").unwrap();
+    let c = LiveStore::open(e.clone(), "main/").unwrap().recoverable();
+    let p = LiveStore::open(e.clone(), "main/").unwrap();
+    let k = "main/indices/logs";
+    let g = create(&p, k, b"initial");
+    create(&p, "main/indices/orders", b"other");
+    let held = e.hold_next(S3Op::List, 3);
+    std::thread::scope(|scope| {
+        let fork = scope.spawn(|| c.fork("retry", Some("logs"), |_| panic!()));
+        let mut generation = g;
+        for (i, h) in held.iter().enumerate() {
+            assert!(h.wait_arrived(std::time::Duration::from_secs(5)));
+            if i != 0 {
+                let SwapOutcome::Applied(next) = p.swap_register(k, generation, b"next").unwrap()
+                else {
+                    panic!()
+                };
+                generation = next;
+            }
+            h.release(Release::Land);
+        }
+        assert_eq!(fork.join().unwrap(), Err(BlobError::Conflict));
+    });
+    assert!(c.mount("retry").is_err());
+    let reopened = LiveStore::open(e, "main/").unwrap().recoverable();
+    reopened
+        .fork("retry", Some("logs"), |d| {
+            assert_eq!(d, b"next");
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        read(&reopened.mount("retry").unwrap(), "indices/logs"),
+        b"next"
+    );
+}

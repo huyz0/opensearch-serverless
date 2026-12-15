@@ -693,3 +693,15 @@ The trade is larger path headers, recovery scans and potentially long
 historical lookups. A 128 KiB header cap rejects oversized publications.
 Never suspend versioning, expire journal versions or rewrite the heads
 outside this protocol. This is an opt-in format with no in-place upgrade.
+
+### Cross-journal capture under skew
+
+An independently stamped pack can be omitted even when a dependent
+manifest is included. For all logical layouts, including native
+versioning, use timestamp selection only after confirming the absence
+of other occupied lanes through the upper sample. A common pivot
+proved by equal bounds or first-successor witnesses still works.
+Otherwise require a stable upper vector on a further sweep across
+journals. Return conflict on continuing ambiguity, including automatic
+creation retries. This supersedes the earlier plain timestamp progress
+assumption. Use the authenticated global decision for busy deployments.

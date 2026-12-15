@@ -100,6 +100,20 @@ impl Catalog {
     }
 }
 
+// A short single-journal history fits in one authoritative page. Use
+// the full discovery path whenever the page cannot prove exclusivity.
+pub(super) fn sole(store: &dyn BlobStore, base: &str, lane: usize) -> BlobResult<bool> {
+    // ALLOC: bounded layout and group prefixes.
+    let all = format!("{base}live-journal-v2/w");
+    let group = prefix(base, lane);
+    let mut only = true;
+    // LIST: certify absence of every other physical journal after sampling.
+    let page = store.list_prefix(&all, None, 1000, &mut |key, _| {
+        only &= parse(&group, key).is_ok_and(|(i, _)| i == lane % GROUP);
+    })?;
+    Ok(only && page.keys != 0 && !page.truncated)
+}
+
 pub(super) fn discover(store: &dyn BlobStore, base: &str) -> BlobResult<Vec<u64>> {
     scan(store, base, None, false)
 }

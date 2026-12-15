@@ -259,11 +259,39 @@ impl LiveStore {
         } else {
             wide::scan(backing, self.base(), Some((&lower, &first)), true)?
         };
-        for (i, lo) in lower.iter_mut().enumerate() {
-            let mut hi = upper[i];
-            if hi < *lo {
+        if upper == lower {
+            // Every lower bound was sampled before the pivot. An unchanged
+            // tip or a witnessed first successor proves the common boundary.
+            return Ok(lower);
+        }
+        // A timestamp cannot order a pack and its dependent manifest on
+        // different hosts. Confirm the entire upper sweep after it finishes.
+        // Equal monotone vectors prove a cut between the two observations.
+        if upper.iter().zip(&lower).any(|(hi, lo)| hi < lo) {
+            return Err(BAD);
+        }
+        let mut occupied = upper.iter().enumerate().filter(|(_, n)| **n != 0);
+        let first_lane = occupied.next().ok_or(BAD)?.0;
+        let single = occupied.next().is_none()
+            && self.catalog.versions.is_none()
+            && wide::sole(backing, self.base(), first_lane)?;
+        if !single {
+            let confirmed = self.discover_tips()?;
+            if upper.iter().zip(&confirmed).any(|(hi, now)| now < hi) {
                 return Err(BAD);
             }
+            if confirmed.iter().filter(|&&n| n != 0).take(2).count() > 1 {
+                return if confirmed == upper {
+                    Ok(upper)
+                } else {
+                    Err(BlobError::Conflict)
+                };
+            }
+        }
+        // All other journals remained empty through the upper sweep. Any
+        // prefix of this sole journal has its dependencies in the same lane.
+        for (i, lo) in lower.iter_mut().enumerate() {
+            let mut hi = upper[i];
             // The lower prefix predates the sample. Anything beyond the
             // upper sample stays on the source, including delayed uploads.
             while *lo < hi {
