@@ -70,3 +70,17 @@ Findings:
 - The runs repeat within about 0.2 s, so the single runs of Z4/Z5 stand.
 - **`verdict` alone in a lost zone is not slower.** Its 1.7 s lag behind off is the owner's lease phase: in the `verdict` runs the owner last renewed about 1 s later before the stop (its expiry, less the margin, is 45.6 s against 44.6 s), because the heartbeat role is added at a renewal. Measured from the lease's run-out, the reaper revokes in 3.4 s with the heartbeat off and 4.2 s with it on. Its watchers stand down, as before.
 - **One stopped host.** The lease witness holds the verdict until the lease missed two renewals: revoked at about 34 s, 11.5 s before the lease would run out, about 42 s after the owner's last renewal, as designed. Writes come back about 10 s after the revoke, at 44 s against 48.3 s with the heartbeat off: the survivor that takes writes is not one of the watchers, so it learns of the revoke at its next lease refresh. No zone slot is taken.
+
+## Z11: write and search latency under load, heartbeat off and on (2026-12-15, provisional)
+
+`crates/node/tests/heartbeat_load_boot.rs`, `measure_write_and_search_latency_with_the_heartbeat_off_and_on` (ignored; run with `--ignored --nocapture`). Twelve nodes in three zones in one process, 60 s leases, a six-shard hybrid index. Four writers send 10-document bulks without a pause, and two searchers send a match query every 20 ms. The heartbeat is switched through `_cluster/settings` in eight 40 s turns, off-on-on-off-on-off-off-on, so a drift that grows with the index falls on both modes alike. Each turn is counted once every lease shows the switch, plus 25 s. One run.
+
+| heartbeat | bulk writes | write p50 | write p99 | searches | search p50 | search p99 |
+|---|---|---|---|---|---|---|
+| off | 5,716 | 109.1 ms | 214.0 ms | 9,527 | 2.73 ms | 159.8 ms |
+| verdict + zone verdict | 5,695 | 109.1 ms | 216.5 ms | 9,129 | 2.71 ms | 187.0 ms |
+
+- Writes: p99 +1.2%, within the 5% rule; p50 the same.
+- Searches: p50 the same. p99 is not settled by this run: it swings from 52 to 497 ms between turns of the same mode (off turns 71, 497, 52 and 59 ms; on turns 298, 252, 52 and 76 ms), far more than the gap between the modes.
+- An earlier run alternated off and on, so every on turn came after an off turn while the index grew. It read search p50 49 ms off against 62 ms on, but it was not balanced against that growth, and its absolute numbers differ from this run's by an order of magnitude. That is why the turn order was changed. It is not counted here.
+- Every write and search was answered in both modes.

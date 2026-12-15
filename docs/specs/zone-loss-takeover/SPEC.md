@@ -127,6 +127,10 @@ Known open items for that decision, from the lease-heartbeat spec: the stand-dow
 
 Prerequisite 4 of Z9 in part. The Z4 rig gains a run that stops only the owner (`run(.., whole_zone: false)`), and the measurement repeats each mode three times. Results in RESULTS.md: the runs repeat within about 0.2 s; `verdict` alone in a lost zone lagged only by its lease's renewal phase, not by detection; one stopped host is revoked at about 34 s (its last renewal + 42 s) and writes come back at 44 s against 48.3 s with the heartbeat off. The remaining 10 s is the survivor's lease refresh. Write p99 and search under load with the heartbeat on are still not measured.
 
+## Z11. Latency under load with the heartbeat on (2026-12-15)
+
+Prerequisite 4 of Z9, the last measurement. A loaded fleet of twelve nodes switches the heartbeat off and on in turns ordered against drift (RESULTS.md). Write p99 214.0 ms off against 216.5 ms on (+1.2%); search p50 the same; search p99 160 ms against 187 ms, inside its own swing between turns of one mode (52 to 497 ms), so not settled by one run.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -142,3 +146,4 @@ Prerequisite 4 of Z9 in part. The Z4 rig gains a run that stops only the owner (
 - AC-11 (Z9): outside `anchor`, a verdict on one node is recorded only once its lease missed two renewals, and a refused verdict spends no slot of the minute; under `anchor` the peers' agreement alone records it.
 - AC-12 (Z9): each judgement samples its stand-down peers under a new salt: over salts, every eligible peer is sampled and the samples differ; never the observer, an excluded node or one without the heartbeat.
 - AC-13 (Z10): booted, provisional: three runs of each heartbeat mode with a stopped zone, and three with one stopped host; with `verdict`, the one host's lease is revoked before it would run out and takes no zone slot.
+- AC-14 (Z11): booted, provisional: write and search latency of a loaded twelve-node fleet with the heartbeat off and on, in turns ordered against drift; every request answered in both modes.
