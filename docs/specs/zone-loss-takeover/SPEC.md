@@ -168,7 +168,15 @@ Item (2) of the Z13 decision, measured: the emulator gives its read counts by ke
 
 ## Z16. Partition and propagation tests of the lease heartbeat (2026-12-15)
 
-Blocker (5) of the Z13 decision, its AC-4 and AC-5 part: `crates/node/src/boot/heartbeat/partition_tests.rs` runs the judge of every observer of a hundred-node fleet, each with its own membership over one emulated store and a fake that hears only its own side of a cut. Cuts of 60/40 and 90/10: with the store reachable from both sides (the small side still renews), no verdict and no stored lease read on either side; with the small side's leases lapsed, the small side revokes nobody and the large side revokes only small-side nodes, at most `cap_per_minute(100)` in all, and some at 90/10 (at 60/40 most of its observers stand down, as the spec's 30% threshold intends). A paused observer that suspects every node it watches takes no verdict, and a peer the dead notice never reached sees the node gone after one refresh. Left of blocker (5): AC-2 self-fencing, which is not built.
+Blocker (5) of the Z13 decision, its AC-4 and AC-5 part: `crates/node/src/boot/heartbeat/partition_tests.rs` runs the judge of every observer of a fleet of 100 to 160 nodes, each with its own membership over one emulated store, a fixed sample salt (so a run repeats), and a fake that hears only its own side of a cut. Cuts of 60/40 and 90/10:
+
+- Both sides renewing (the store reaches both): no verdict and no stored lease read on either side; the large side's evidence reaches the held-lease witness, which holds.
+- Small side lapsed: the small side revokes nobody, and the large side only small-side nodes, at most `cap_per_minute` for the whole cluster (three at 160 nodes) and the full cap at 90/10.
+- Large side lapsed (cut from the small side and the store): only the stand-down keeps the small side from revoking it, and every small-side observer the evidence convinced stands down.
+- A paused observer back suspects every node it watches; its peers clear them, and when they too say silent, its held copies look lapsed and the one store read finds them renewed (`NotMissed`): no verdict.
+- A peer the dead notice never reached: the verdict takes the node off the members index, and the peer drops it at its next refresh.
+
+Found: the cap is worked out from the observer's view after the verdicts it already took, so at exactly 150 nodes it falls from 3 to 2 after the first verdicts (the test uses 160). Tested elsewhere: a lost revoke swap re-reads and decides on what is there (`crates/cluster/tests/leases/revoke.rs`), and a revoked live node renews at its next tick (`crates/cluster/tests/leases/nudge.rs`, with the 5 s tick in `crates/node/src/boot/renew.rs`). Left of blocker (5): AC-2 self-fencing, not built; the cap of three tries per verdict is not tested on its own.
 
 ## Acceptance criteria
 
@@ -192,4 +200,4 @@ Blocker (5) of the Z13 decision, its AC-4 and AC-5 part: `crates/node/src/boot/h
 - AC-18 (Z14): a renewal that did not land for a cause a retry can clear is noted failing until one lands; a duplicate id or a lease that landed before its enrolment failed is not.
 - AC-19 (Z14): the lease thread tries a failing renewal again at its next tick, no oftener than a quarter of the period, and a renewal that lands restarts the period.
 - AC-20 (Z15): the emulator gives its reads by key, and the process-fleet measurement prints every key read under `cluster/members/` with the heartbeat off and on.
-- AC-21 (Z16): split 60/40 and 90/10, a hundred observers revoke nobody while both sides renew; with the small side lapsed the small side revokes nobody and the large side at most the cluster's cap; a paused observer takes no verdict; a peer told nothing learns a verdict at its next refresh.
+- AC-21 (Z16): split 60/40 and 90/10, observers revoke nobody while both sides renew; with the small side lapsed it revokes nobody and the large side at most the cluster's cap; with the large side lapsed the small side stands down; a paused observer takes no verdict; a peer told nothing finds the node off the index and drops it at its next refresh.
