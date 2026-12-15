@@ -82,3 +82,41 @@ fn an_inline_chain_names_its_definitions_anonymous() {
     assert_eq!(staged.filters[1].ty, "stop");
     assert!(staged_inline(None, &[], &[]).is_err());
 }
+
+#[test]
+fn a_normalizer_is_cut_into_a_keyword_tokenizer_and_the_parts_it_lists() {
+    let r = Registry::from_settings(&settings(&[
+        ("index.analysis.normalizer.fold.char_filter", &["amp"]),
+        (
+            "index.analysis.normalizer.fold.filter",
+            &["lowercase", "asciifolding"],
+        ),
+        ("index.analysis.char_filter.amp.type", &["mapping"]),
+        ("index.analysis.char_filter.amp.mappings", &["& => and"]),
+        ("index.analysis.analyzer.my.tokenizer", &["whitespace"]),
+    ]))
+    .expect("built");
+    let staged = r.staged_normalizer("fold").expect("defined");
+    assert_eq!(staged.char_filters[0].name, "amp");
+    assert_eq!(staged.tokenizer.name, "keyword");
+    let names: Vec<_> = staged.filters.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["lowercase", "asciifolding"]);
+    let after = |a: Analyzer| -> Vec<String> {
+        a.analyze("Café & Bar")
+            .into_iter()
+            .map(|t| t.term)
+            .collect()
+    };
+    assert_eq!(
+        after(staged.tokens_after(1).expect("stage")),
+        ["café and bar"]
+    );
+    assert_eq!(
+        after(staged.tokens_after(2).expect("stage")),
+        ["cafe and bar"]
+    );
+    // An analyzer is not a normalizer, nor the reverse.
+    assert!(r.staged_normalizer("my").is_none());
+    assert!(r.staged("fold").is_none());
+    assert!(r.staged_normalizer("missing").is_none());
+}

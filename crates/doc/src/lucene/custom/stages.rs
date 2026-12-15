@@ -55,6 +55,36 @@ impl Registry {
     }
 }
 
+impl Registry {
+    /// The parts of the keyword normalizer named `name`, when the index
+    /// defines it: OpenSearch builds one as a custom analyzer whose tokenizer
+    /// is `keyword`, so its stages read as an analyzer's do.
+    #[must_use]
+    pub fn staged_normalizer(&self, name: &str) -> Option<Staged> {
+        self.normalizers.contains_key(name).then_some(())?;
+        let own = format!("{PREFIX}normalizer.{name}.");
+        let head = format!("{PREFIX}analyzer.{NORMALIZER_STAGE}.");
+        let mut settings: Vec<(String, Vec<String>)> = self
+            .settings
+            .iter()
+            .filter(|(k, _)| {
+                !k.starts_with(&format!("{PREFIX}analyzer."))
+                    && !k.starts_with(&format!("{PREFIX}normalizer."))
+            })
+            .cloned()
+            .collect();
+        settings.extend(self.settings.iter().filter_map(|(k, v)| {
+            let key = k.strip_prefix(&own)?;
+            matches!(key, "char_filter" | "filter").then(|| (format!("{head}{key}"), v.clone()))
+        }));
+        settings.push((format!("{head}tokenizer"), vec!["keyword".to_owned()]));
+        Staged::of(&settings, NORMALIZER_STAGE)
+    }
+}
+
+/// The analyzer name a normalizer's stages are built under.
+const NORMALIZER_STAGE: &str = "_explain_normalizer";
+
 /// The parts of the analyzer an `_analyze` request describes inline.
 ///
 /// # Errors

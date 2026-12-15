@@ -215,9 +215,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if !asked.attributes.is_empty() && !asked.explain {
             return Err(validation("explain must be true when attributes are given"));
         }
-        if asked.explain && (asked.normalizer.is_some() || asked.field.is_some()) {
-            return Err(not_supported("explain with a [normalizer] or a [field]"));
-        }
         let index = req.path_param("index");
         if asked.texts.is_empty() {
             return Err(validation("text is missing"));
@@ -261,6 +258,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
             };
         let normalizer = asked.normalizer.or(field_normalizer.as_deref());
         let named = asked.analyzer.or(field_analyzer.as_deref());
+        if asked.explain && normalizer == Some("lowercase") {
+            return Err(not_supported(
+                "explain of the built-in [lowercase] normalizer",
+            ));
+        }
         let analyzer = match (named, index.is_some()) {
             (Some(_), _) if inline => {
                 return Err(RestError::illegal_argument(
@@ -387,8 +389,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 held.as_ref()
                     .filter(|_| custom)
                     .and_then(|h| h.shard.meta.analysis.registry())
-                    .zip(named)
-                    .and_then(|(r, name)| r.staged(name))
+                    .zip(normalizer.or(named))
+                    .and_then(|(r, name)| {
+                        if normalizer.is_some() {
+                            r.staged_normalizer(name)
+                        } else {
+                            r.staged(name)
+                        }
+                    })
             };
             if let Some(staged) = staged {
                 let detail =

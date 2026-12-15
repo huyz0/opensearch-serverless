@@ -176,6 +176,32 @@ fn analyze_reads_a_field_and_a_normalizer_of_the_index() {
     // The built-in lowercase normalizer needs no definition.
     let l = tokens(r#"{"normalizer":"lowercase","text":"Café BAR"}"#);
     assert!(l.contains(r#""token":"café bar""#), "{l}");
+    // `explain` shows a normalizer's stages as an analyzer's, over a keyword tokenizer.
+    let e = tokens(r#"{"normalizer":"fold","explain":true,"text":"Café Bar"}"#);
+    assert!(
+        e.starts_with(r#"{"detail":{"custom_analyzer":true,"charfilters":[],"tokenizer":{"name":"keyword","tokens":[{"token":"Café Bar""#),
+        "{e}"
+    );
+    assert!(
+        e.contains(r#"{"name":"asciifolding","tokens":[{"token":"cafe bar""#),
+        "{e}"
+    );
+    // A field reads through its own analyzer or normalizer.
+    let e = tokens(r#"{"field":"n","explain":true,"text":"Café Bar"}"#);
+    assert!(
+        e.contains(r#"{"name":"lowercase","tokens":[{"token":"café bar""#),
+        "{e}"
+    );
+    let e = tokens(r#"{"field":"t","explain":true,"text":"Cafe & Bar"}"#);
+    assert!(
+        e.contains(r#""charfilters":[{"name":"amp","filtered_text":["Cafe and Bar"]}]"#),
+        "{e}"
+    );
+    // The built-in lowercase normalizer has no stages to show.
+    assert_eq!(
+        analyze(r#"{"normalizer":"lowercase","explain":true,"text":"A"}"#).status,
+        400
+    );
     // A field the mapping does not hold reads as the standard analyzer.
     let u = tokens(r#"{"field":"nope","text":"Cafe Bar"}"#);
     assert!(u.contains(r#""token":"cafe""#), "{u}");
