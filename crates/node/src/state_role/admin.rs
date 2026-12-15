@@ -19,8 +19,11 @@ pub enum AdminError {
     Invalid,
     /// Group 1 did not answer: no leader, or no member reached.
     Unavailable,
-    /// Another write of the register won; read and try again.
+    /// Another write of the register won, or this one applied before a lost
+    /// answer: read and try again.
     Conflict,
+    /// The group refused the write.
+    Refused(&'static str),
 }
 
 /// The wanted members with the generation of the register they were read at.
@@ -57,7 +60,11 @@ impl StateAdmin {
         match self.client.exchange(ROOT, &ask) {
             Some(Reply::Value(None)) => Ok(None),
             Some(Reply::Value(Some((generation, bytes)))) => {
-                Ok(parse(&bytes).map(|list| (generation, list)))
+                // A register that does not parse is not "unset": writing
+                // over it blind would conflict for ever.
+                parse(&bytes)
+                    .map(|list| Some((generation, list)))
+                    .ok_or(AdminError::Unavailable)
             }
             _ => Err(AdminError::Unavailable),
         }
@@ -125,6 +132,7 @@ impl StateAdmin {
         match self.client.exchange(ROOT, &Request::Op(op)) {
             Some(Reply::Swap(oss_blob::register::SwapOutcome::Applied(_))) => Ok(()),
             Some(Reply::Swap(_)) => Err(AdminError::Conflict),
+            Some(Reply::Refused(why)) => Err(AdminError::Refused(why)),
             _ => Err(AdminError::Unavailable),
         }
     }
@@ -138,4 +146,16 @@ fn escape(s: &str) -> String {
             c => vec![c],
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape;
+
+    #[test]
+    fn a_name_with_quotes_slashes_and_newlines_stays_valid_json() {
+        let json = format!("\"{}\"", escape("a\"b\\c\nd"));
+        let parsed: String = serde_json::from_str(&json).expect("valid JSON");
+        assert_eq!(parsed, "a\"b\\c d");
+    }
 }

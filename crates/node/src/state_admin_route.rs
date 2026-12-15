@@ -44,8 +44,9 @@ fn failed(e: &AdminError) -> RestError {
         AdminError::Conflict => refuse(
             409,
             "version_conflict_engine_exception",
-            "another change of the wanted members won; read and retry",
+            "another change of the wanted members won, or this one already applied; read and retry",
         ),
+        AdminError::Refused(why) => refuse(400, "illegal_argument_exception", why),
         AdminError::Unavailable => refuse(
             503,
             "state_role_unavailable_exception",
@@ -104,6 +105,7 @@ mod tests {
         assert_eq!(admin(&slot).err().map(|e| e.status()), Some(503));
         assert_eq!(failed(&AdminError::Invalid).status(), 400);
         assert_eq!(failed(&AdminError::Conflict).status(), 409);
+        assert_eq!(failed(&AdminError::Refused("no")).status(), 400);
         assert_eq!(failed(&AdminError::Unavailable).status(), 503);
     }
 }
