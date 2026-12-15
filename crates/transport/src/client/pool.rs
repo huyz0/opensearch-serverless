@@ -7,7 +7,7 @@ use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::socket::before_send;
+use super::socket::{GIVE_UP_EVERY, before_send};
 use super::{CallError, Client, Connection, PeerId};
 
 impl Client {
@@ -20,8 +20,11 @@ impl Client {
     pub(super) fn connection(
         &self,
         peer: &PeerId,
-        deadline: Instant,
+        (deadline, give_up): (Instant, &dyn Fn() -> bool),
     ) -> Result<Arc<Connection>, CallError> {
+        // A wait for room asks `give_up` once a slice, not once a spin:
+        // nothing has been sent while it waits.
+        let mut asked = Slices(Instant::now());
         loop {
             let open_one = {
                 let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
@@ -56,10 +59,13 @@ impl Client {
                 if Instant::now() >= deadline {
                     return Err(CallError::Busy);
                 }
+                if asked.due() && give_up() {
+                    return Err(CallError::Unreached);
+                }
                 thread::sleep(Duration::from_millis(1));
                 continue;
             }
-            let opened = self.open_counted(peer, deadline);
+            let opened = self.open_counted(peer, (deadline, give_up));
             let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
             let slot = peers.entry(peer.address).or_default();
             slot.opening = slot.opening.saturating_sub(1);
@@ -74,6 +80,9 @@ impl Client {
                     if Instant::now() >= deadline {
                         return Err(CallError::Busy);
                     }
+                    if asked.due() && give_up() {
+                        return Err(CallError::Unreached);
+                    }
                     thread::sleep(Duration::from_millis(5));
                 }
                 Err(e) => return Err(e),
@@ -85,17 +94,32 @@ impl Client {
     fn open_counted(
         &self,
         peer: &PeerId,
-        deadline: Instant,
+        until: (Instant, &dyn Fn() -> bool),
     ) -> Result<Option<Arc<Connection>>, CallError> {
         if self.sockets.fetch_add(1, Ordering::AcqRel) >= self.config.max_outbound_sockets {
             self.sockets.fetch_sub(1, Ordering::AcqRel);
             return Ok(None);
         }
-        self.open(peer, deadline)
+        self.open(peer, until)
             .map_err(before_send)
             .map(Some)
             .inspect_err(|_| {
                 self.sockets.fetch_sub(1, Ordering::AcqRel);
             })
+    }
+}
+
+/// When a wait last asked whether to give up.
+struct Slices(Instant);
+
+impl Slices {
+    /// Whether a [`GIVE_UP_EVERY`] passed since the last time this said so.
+    fn due(&mut self) -> bool {
+        let now = Instant::now();
+        if now.saturating_duration_since(self.0) < GIVE_UP_EVERY {
+            return false;
+        }
+        self.0 = now;
+        true
     }
 }

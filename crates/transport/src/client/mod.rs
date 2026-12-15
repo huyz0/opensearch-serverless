@@ -39,7 +39,9 @@ mod tap;
 
 pub use peer::{Call, PeerId};
 pub use socket::GIVE_UP_EVERY;
-use socket::{classify, connect_error, dropped, io_error, remaining, route, send_and_wait};
+use socket::{
+    classify, connect_error, dropped, io_error, remaining, route, send_and_wait, wait_readable,
+};
 pub use tap::ExchangeTap;
 use tap::wire_bytes;
 
@@ -221,10 +223,11 @@ impl Client {
         self.call_until(peer, call, &|| false, write_message)
     }
 
-    /// As [`Client::call`], but the wait for the answer also ends, with
-    /// [`CallError::Timeout`] as at the deadline, once `give_up` says so;
-    /// it is asked about every [`GIVE_UP_EVERY`] while the answer is
-    /// awaited. An answer that comes after is dropped.
+    /// As [`Client::call`], but each wait also ends once `give_up` says
+    /// so, asked about every [`GIVE_UP_EVERY`]: for the answer, with
+    /// [`CallError::Timeout`] as at the deadline (an answer that comes after
+    /// is dropped); for a socket's handshake answer or room for a socket,
+    /// with [`CallError::Unreached`], since nothing was sent.
     ///
     /// # Errors
     ///
@@ -239,7 +242,7 @@ impl Client {
     where
         F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
     {
-        let connection = self.connection(peer, call.deadline)?;
+        let connection = self.connection(peer, (call.deadline, give_up))?;
         let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let variable = VariableHeader {
             // ALLOC: the call's headers, a handful.
@@ -305,7 +308,11 @@ impl Client {
     }
 
     /// Opens a socket and makes both handshakes before its reader starts.
-    fn open(&self, peer: &PeerId, deadline: Instant) -> Result<Arc<Connection>, CallError> {
+    fn open(
+        &self,
+        peer: &PeerId,
+        (deadline, give_up): (Instant, &dyn Fn() -> bool),
+    ) -> Result<Arc<Connection>, CallError> {
         let left = remaining(deadline)?;
         let mut stream =
             TcpStream::connect_timeout(&peer.address, left.min(self.config.connect_timeout))
@@ -332,7 +339,9 @@ impl Client {
             action: TCP_HANDSHAKE_ACTION.to_owned(),
             ..VariableHeader::default()
         };
-        let answer = self.exchange(&mut stream, meta, &variable, |o| request.write(o))?;
+        let answer = self.exchange(&mut stream, (meta, (deadline, give_up)), &variable, |o| {
+            request.write(o)
+        })?;
         let theirs = TcpHandshakeResponse::read(&mut Input::new(&answer.message))
             .map_err(|_| CallError::Io(io::ErrorKind::InvalidData))?;
         let version = theirs
@@ -350,7 +359,7 @@ impl Client {
             action: TRANSPORT_HANDSHAKE_ACTION.to_owned(),
             ..VariableHeader::default()
         };
-        let answer = self.exchange(&mut stream, meta, &variable, |o| {
+        let answer = self.exchange(&mut stream, (meta, (deadline, give_up)), &variable, |o| {
             TransportHandshakeRequest::default().write(o)
         })?;
         let described = TransportHandshakeResponse::read(&mut Input::new(&answer.message))
@@ -398,7 +407,7 @@ impl Client {
     fn exchange<F>(
         &self,
         stream: &mut TcpStream,
-        meta: FrameMeta,
+        (meta, until): (FrameMeta, (Instant, &dyn Fn() -> bool)),
         variable: &VariableHeader,
         write: F,
     ) -> Result<HeldFrame, CallError>
@@ -410,7 +419,11 @@ impl Client {
         frame::encode(&mut buf, self.config.max_frame_bytes, meta, variable, write)
             .map_err(|_| CallError::Io(io::ErrorKind::InvalidData))?;
         stream.write_all(&buf).map_err(io_error)?;
+        // A peer that accepts and never answers holds the handshake: each
+        // frame's first byte is waited for in slices, so the caller can
+        // give up.
         loop {
+            wait_readable(stream, until)?;
             match self.reader.read(stream, |_, _| Ok(())) {
                 Ok(Some(Inbound::Frame(frame))) if frame.header.request_id == meta.request_id => {
                     if frame.header.status.is_error() {

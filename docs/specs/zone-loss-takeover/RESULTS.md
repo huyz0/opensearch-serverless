@@ -31,3 +31,12 @@ Findings:
 - **Heartbeat off.** The forward waiting at the stop gave up once the survivor's view showed the lease revoked. The reaper revoked it at about 48.1 s, a little after its raw expiry at about 46.5 s and before the expiry plus the margin at about 48.3 s, past which the survivor gives up on its own clock. The next write was not sent to the owner, and the hold's head read took the shard over.
 - **Zone verdict on.** The revoke at 37 s reaches the survivor's view at its next refresh. The forward waiting then gives up and the next write takes over, before the lease would have run out. What remains is the view's refresh lag. Since then, a node that records a verdict holds the revoke in its own view at once (no request), so its own forwards to that owner give up and its next write goes to the takeover. In this rig the survivor taking writes was not a judge, so these numbers do not show it.
 - **`verdict` alone.** Its watchers stand down, as before, so the lease is taken once it runs out.
+
+## Z5 in the black-holed rig (2026-12-15, provisional)
+
+`crates/node/tests/ebs_zone_verdict_boot.rs`: 12 nodes in one process, 60 s leases. The lost zone's transport ports stay bound and never answer, so a new socket's handshake hangs. Its first re-run on 64408cd8 still waited 30 s with the zone verdict on: the forward was hung in a new socket's handshake, which the give-up did not yet cover. With the handshake wait cut the same way, one run each:
+
+| zone verdict | lease revoked | first write acknowledged (before Z5) |
+|---|---|---|
+| on | 32.5 s | 45.7 s (62.0 s) |
+| off | 55.4 s (by the successor) | 55.3 s (61.4 s after the first fix, 92 s before it) |

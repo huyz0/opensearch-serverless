@@ -48,6 +48,45 @@ pub(super) fn send_and_wait(
     }
 }
 
+/// Waits until `stream` has a byte to read, in slices of [`GIVE_UP_EVERY`],
+/// and leaves its read timeout at what is left of `deadline`. Ends with
+/// [`CallError::Timeout`] at the deadline, or [`CallError::Unreached`] once
+/// `give_up` says so: no answer has begun, and a handshake sends no request.
+pub(super) fn wait_readable(
+    stream: &TcpStream,
+    (deadline, give_up): (Instant, &dyn Fn() -> bool),
+) -> Result<(), CallError> {
+    let mut first = [0u8; 1];
+    loop {
+        let left = remaining(deadline)?;
+        stream
+            .set_read_timeout(Some(left.min(GIVE_UP_EVERY)))
+            .map_err(io_error)?;
+        match stream.peek(&mut first) {
+            Ok(_) => {
+                stream
+                    .set_read_timeout(Some(remaining(deadline)?))
+                    .map_err(io_error)?;
+                return Ok(());
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                if left <= GIVE_UP_EVERY {
+                    return Err(CallError::Timeout);
+                }
+                if give_up() {
+                    return Err(CallError::Unreached);
+                }
+            }
+            Err(e) => return Err(io_error(e)),
+        }
+    }
+}
+
 /// How often a call waiting for its answer asks whether to give up.
 pub const GIVE_UP_EVERY: Duration = Duration::from_millis(250);
 
