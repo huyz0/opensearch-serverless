@@ -113,3 +113,5 @@ src/lucene/custom/tests_components.rs	new		tests of the word delimiter, stemmer,
 src/lucene/custom/tests_stages.rs	new		tests of the stages of an analyzer
 src/lucene/custom/tests.rs	new		tests of the custom analyzer resolver
 src/lucene/custom/tests_stemmers.rs	new		tests of the stemmer filter's languages
+src/lucene/custom/tests_synonym_chain.rs	new		tests of synonym rules read through the analyzer's chain
+src/lucene/custom/synonyms.rs	new		the synonym filters, rules read through the analyzer chain

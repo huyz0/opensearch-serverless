@@ -244,19 +244,8 @@ fn a_synonym_filter_that_this_node_cannot_read_as_opensearch_does_is_refused() {
         all.extend(settings(&pairs));
         Registry::from_settings(&all).err().map(|e| e.to_string())
     };
-    assert!(
-        base(&[], &["asciifolding", "syn"])
-            .expect("refused")
-            .contains("chain")
-    );
-    assert!(
-        base(
-            &[("index.analysis.analyzer.a.char_filter", &["html_strip"])],
-            &["syn"]
-        )
-        .expect("refused")
-        .contains("chain")
-    );
+    let e = base(&[], &["word_delimiter", "syn"]).expect("refused");
+    assert!(e.contains("cannot be used to parse synonyms"), "{e}");
     for (k, v) in [
         ("lenient", "true"),
         ("updateable", "true"),
@@ -413,20 +402,6 @@ fn synonym_rules_are_bounded_by_what_they_expand_to() {
             .expect("refused")
             .contains("rules")
     );
-}
-
-// AC-11
-#[test]
-fn a_synonym_after_a_parameterised_tokenizer_is_refused() {
-    let e = error(&[
-        ("index.analysis.analyzer.a.tokenizer", &["t"]),
-        ("index.analysis.analyzer.a.filter", &["syn"]),
-        ("index.analysis.tokenizer.t.type", &["standard"]),
-        ("index.analysis.tokenizer.t.max_token_length", &["5"]),
-        ("index.analysis.filter.syn.type", &["synonym"]),
-        ("index.analysis.filter.syn.synonyms", &["a, b"]),
-    ]);
-    assert!(e.contains("tokenizer without parameters"), "{e}");
 }
 
 // AC-12

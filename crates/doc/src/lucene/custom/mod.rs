@@ -12,6 +12,7 @@ mod inline;
 mod normalizer;
 mod special;
 mod stages;
+mod synonyms;
 mod table;
 
 pub use inline::{Component, MAX_INLINE, analyzer as inline_analyzer};
@@ -422,13 +423,14 @@ fn build(name: &str, params: &Params, defs: &Definitions) -> Result<Analyzer, An
     for f in params.get("filter").into_iter().flatten() {
         let (kind, fparams) = resolve(Kind::Filter, f, defs, &empty);
         let built = if matches!(kind.as_str(), "synonym" | "synonym_graph") {
-            let chain = special::Chain {
-                tokenizer: tok.0,
-                plain_tokenizer: tparams.keys().all(|k| k == "type"),
-                char_filters: params.get("char_filter").is_some_and(|c| !c.is_empty()),
-                prior: &prior,
+            let parts = synonyms::Parts {
+                tokenizer: (tok.0, &tok.1),
+                gap: one(params, "position_increment_gap"),
+                char_filters: &chars,
+                filters: &filters,
+                kinds: &prior,
             };
-            special::synonym(kind == "synonym_graph", fparams, f, &mut resources, &chain)?
+            synonyms::synonym(kind == "synonym_graph", fparams, f, &mut resources, &parts)?
         } else {
             table::translate(Kind::Filter, &kind, fparams, f, &mut resources)?
         };
@@ -480,3 +482,5 @@ mod tests_components;
 mod tests_stages;
 #[cfg(test)]
 mod tests_stemmers;
+#[cfg(test)]
+mod tests_synonym_chain;

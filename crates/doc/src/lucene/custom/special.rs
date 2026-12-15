@@ -198,20 +198,6 @@ pub(super) fn stemmer(
     Ok((spi, args))
 }
 
-/// What precedes a synonym filter in its analyzer: OpenSearch reads the
-/// rules through that chain, which this node reproduces only for a plain
-/// tokenizer and `lowercase`.
-pub(super) struct Chain<'a> {
-    /// The tokenizer's factory name.
-    pub tokenizer: &'static str,
-    /// Whether the tokenizer takes no parameter beyond its type.
-    pub plain_tokenizer: bool,
-    /// Whether the analyzer has char filters.
-    pub char_filters: bool,
-    /// The types of the filters before the synonym filter.
-    pub prior: &'a [String],
-}
-
 /// The most rules, terms in one rule, and expanded mappings (the sum over
 /// rules of terms squared, what `expand` builds) a synonym filter may hold.
 const MAX_RULES: usize = 5_000;
@@ -272,41 +258,4 @@ pub(super) fn synonym_settings<'p>(
         }
     }
     Ok(rules)
-}
-
-/// `synonym` and `synonym_graph`: `synonyms` (inline rules), `expand` and
-/// `format`, built with the chain they sit in.
-pub(super) fn synonym(
-    graph: bool,
-    params: &Params,
-    name: &str,
-    resources: &mut Resources,
-    chain: &Chain<'_>,
-) -> Result<(&'static str, JavaArgs), AnalysisError> {
-    let rules = synonym_settings(params, name)?;
-    let refuse = |what: &str| AnalysisError::new(format!("token filter [{name}]: {what}"));
-    // The prior filters are matched by type alone: `lowercase` takes no
-    // parameter this node reads, so a type match is the whole filter.
-    if chain.char_filters || !chain.plain_tokenizer || chain.prior.iter().any(|p| p != "lowercase")
-    {
-        return Err(refuse(
-            "this node reads synonym rules only after a tokenizer without parameters and at most the lowercase filter, which is not the analyzer's chain",
-        ));
-    }
-    let mut args = JavaArgs::new();
-    args.put("synonyms", &resources.add(rules.join("\n")));
-    let class = lucene_analysis::factory::spi::lookup_tokenizer(chain.tokenizer)
-        .map_err(|e| refuse(&e.message))?
-        .class_name;
-    args.put("tokenizerFactory", class);
-    if chain.prior.iter().any(|p| p == "lowercase") {
-        args.put("ignoreCase", "true");
-    }
-    if let Some(expand) = params.get("expand").and_then(|v| v.first()) {
-        args.put("expand", expand);
-    }
-    if let Some(format) = params.get("format").and_then(|v| v.first()) {
-        args.put("format", &format.to_ascii_lowercase());
-    }
-    Ok((if graph { "synonymGraph" } else { "synonym" }, args))
 }
