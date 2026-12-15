@@ -1,6 +1,6 @@
 //! The members the operator wants group 1 to have ([ADR 0905] addendum): a
 //! register of group 1 holding `id=node` pairs. Group 1's leader brings the
-//! group to it one single-server step at a time with the same [`plan`] the
+//! group to it one single-server step at a time with the same `plan` the
 //! data groups use, so a change never skips a step (learner, caught up,
 //! promoted; removals last, the leader itself the very last) and nothing
 //! changes without the register naming it: absence or a slow node removes
