@@ -97,11 +97,24 @@ impl Judge {
     }
 
     /// Takes a verdict for each of `suspects` that the evidence says is dead
-    /// and records it with `revoke_dead`; gives the ids it recorded. With
+    /// and records it; gives the ids it recorded. The suspect's lease is the
+    /// witness: a verdict is recorded only once the lease read shows it
+    /// missed a renewal (`Membership::revoke_missed`), and the verdict slot
+    /// is taken only then, so a node cut off from its peers that still
+    /// renews is never revoked. While `anchored` (the 300 s anchor stamp,
+    /// whose renewals are 100 s apart) the peers' agreement alone records
+    /// it (`Membership::revoke_dead`), which is the anchor's point. With
     /// `zones`, a suspect whose zone alone explains the peers this node
-    /// cannot hear is judged too, recorded only once its lease missed a
-    /// renewal, against one `zone#<zone>` slot for all of that zone.
-    pub fn act(&self, ping: &dyn Ping, me: &str, suspects: &[String], zones: bool) -> Vec<String> {
+    /// cannot hear is judged too, against one `zone#<zone>` slot for all of
+    /// that zone.
+    pub fn act(
+        &self,
+        ping: &dyn Ping,
+        me: &str,
+        suspects: &[String],
+        zones: bool,
+        anchored: bool,
+    ) -> Vec<String> {
         let mut recorded = Vec::new(); // ALLOC: the verdicts of one round, at most the cap.
         if suspects.is_empty() {
             return recorded;
@@ -126,21 +139,41 @@ impl Judge {
                 continue;
             }
             let now = u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX);
-            let outcome = if let Standing::ZoneDown(zone) = judged {
-                // ALLOC: the zone's slot name, one a verdict.
-                let who = format!("zone#{zone}");
+            let zone = match judged {
+                Standing::ZoneDown(zone) => Some(zone),
+                _ => None,
+            };
+            // ALLOC: the slot's name, one a verdict.
+            let who = zone.as_ref().map_or_else(
+                || format!("{id}#{}", suspect.ephemeral_id),
+                |zone| format!("zone#{zone}"),
+            );
+            // This node's own count first, with no request; then the
+            // cluster's register, so the cap holds across observers. A zone's
+            // suspects share its one slot.
+            let mut admit = || {
+                let mut spent = self.spent.lock().unwrap_or_else(PoisonError::into_inner);
+                let local = if zone.is_some() {
+                    spent.take_as(now, cap, &who)
+                } else {
+                    spent.take(now, cap)
+                };
+                drop(spent);
+                local
+                    && self
+                        .membership
+                        .take_verdict_slot(&who, cap)
+                        .unwrap_or(false)
+            };
+            let outcome = if anchored && zone.is_none() {
+                if !admit() {
+                    break;
+                }
+                self.membership
+                    .revoke_dead(&suspect.node_id, &suspect.ephemeral_id)
+            } else {
                 // Asked only once the lease read shows a missed renewal, so
                 // a cut that the suspect's renewals cross spends no slot.
-                let mut admit = || {
-                    self.spent
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take_as(now, cap, &who)
-                        && self
-                            .membership
-                            .take_verdict_slot(&who, cap)
-                            .unwrap_or(false)
-                };
                 let outcome = self.membership.revoke_missed(
                     &suspect.node_id,
                     &suspect.ephemeral_id,
@@ -150,23 +183,6 @@ impl Judge {
                     break;
                 }
                 outcome
-            } else {
-                // This node's own count first, with no request; then the
-                // cluster's register, so the cap holds across observers.
-                if !self
-                    .spent
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take(now, cap)
-                    || !self
-                        .membership
-                        .take_verdict_slot(&format!("{id}#{}", suspect.ephemeral_id), cap)
-                        .unwrap_or(false)
-                {
-                    break;
-                }
-                self.membership
-                    .revoke_dead(&suspect.node_id, &suspect.ephemeral_id)
             };
             if matches!(outcome, DeadOutcome::Revoked | DeadOutcome::Finished) {
                 recorded.push(id.clone()); // ALLOC: one id a verdict.
@@ -183,9 +199,10 @@ mod tests {
     use super::*;
     use oss_blob::{BlobStore, Emulator};
     use oss_cluster::lease::heartbeat::HEARTBEAT_ROLE;
-    use oss_cluster::lease::{LeaseConfig, SystemClock};
+    use oss_cluster::lease::{LeaseClock, LeaseConfig};
     use oss_transport::actions::lease::HeartbeatAck;
     use std::collections::HashSet;
+    use std::sync::atomic::{AtomicI64, Ordering};
 
     /// A fleet where `dead` nodes answer nobody, and `blind` is an observer
     /// that hears nobody.
@@ -295,7 +312,27 @@ mod tests {
         assert!(is_cut_off(&blind, &live, &me, suspect));
     }
 
-    fn membership(n: usize) -> Arc<Membership> {
+    /// A clock the test moves.
+    struct Clock(AtomicI64);
+
+    impl LeaseClock for Clock {
+        fn now_millis(&self) -> i64 {
+            self.0.load(Ordering::SeqCst)
+        }
+        fn pause(&self, pause: std::time::Duration) {
+            let millis = i64::try_from(pause.as_millis()).unwrap_or(i64::MAX);
+            self.0.fetch_add(millis, Ordering::SeqCst);
+        }
+    }
+
+    /// Past two missed renewals of a 60 s lease and its skew margin, still
+    /// before it expires.
+    const LAPSED: std::time::Duration = std::time::Duration::from_secs(45);
+
+    /// `n` nodes' memberships renewed at the clock's start, the first one's
+    /// returned with the clock they share.
+    fn fleet(n: usize) -> (Arc<Membership>, Arc<Clock>) {
+        let clock = Arc::new(Clock(AtomicI64::new(1_700_000_000_000)));
         let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
         let mut first = None;
         for i in 0..n {
@@ -303,7 +340,7 @@ mod tests {
                 Membership::new(
                     Arc::clone(&store),
                     "d/",
-                    Arc::new(SystemClock),
+                    Arc::clone(&clock) as Arc<dyn LeaseClock>,
                     LeaseConfig {
                         ttl_millis: 60_000,
                         max_members: 64,
@@ -317,6 +354,13 @@ mod tests {
         }
         let m = first.expect("one node");
         m.refresh().expect("refresh");
+        (m, clock)
+    }
+
+    /// `n` nodes whose leases have all missed their renewals.
+    fn membership(n: usize) -> Arc<Membership> {
+        let (m, clock) = fleet(n);
+        clock.pause(LAPSED);
         m
     }
 
@@ -339,12 +383,16 @@ mod tests {
             dead: ["n3".to_owned()].into(),
             ..Fake::default()
         };
-        assert!(judge.act(&blind, &me, &["n3".to_owned()], false).is_empty());
+        assert!(
+            judge
+                .act(&blind, &me, &["n3".to_owned()], false, false)
+                .is_empty()
+        );
         assert!(!revoked(&m, "n3"), "a cut-off observer revokes nobody");
         assert!(blind.told.lock().unwrap().is_empty(), "and tells nobody");
         let fleet = dead(&["n3"]);
         assert_eq!(
-            judge.act(&fleet, &me, &["n3".to_owned()], false),
+            judge.act(&fleet, &me, &["n3".to_owned()], false, false),
             vec!["n3"]
         );
         assert!(revoked(&m, "n3"));
@@ -356,11 +404,44 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_node_with_a_fresh_lease_is_not_revoked_and_spends_no_slot() {
+        let (m, clock) = fleet(30);
+        let judge = Judge::new(Arc::clone(&m));
+        let ids: Vec<String> = ["n3", "n4", "n5"].map(str::to_owned).to_vec();
+        let down = dead(&["n3", "n4", "n5"]);
+        assert!(
+            judge.act(&down, "n0", &ids, false, false).is_empty(),
+            "peers agree, but every lease is still renewed"
+        );
+        assert!(ids.iter().all(|id| !revoked(&m, id)));
+        assert!(down.told.lock().unwrap().is_empty());
+        clock.pause(LAPSED);
+        assert_eq!(
+            judge.act(&down, "n0", &ids, false, false).len(),
+            cap_per_minute(30),
+            "the refused verdicts took none of the minute's slots"
+        );
+    }
+
+    #[test]
+    fn an_anchored_verdict_needs_no_missed_renewal() {
+        let (m, _clock) = fleet(30);
+        let judge = Judge::new(Arc::clone(&m));
+        let live = live(30);
+        let me = asker(&live, &live[3]);
+        assert_eq!(
+            judge.act(&dead(&["n3"]), &me, &["n3".to_owned()], false, true),
+            vec!["n3"]
+        );
+        assert!(revoked(&m, "n3"));
+    }
+
+    #[test]
     fn a_node_takes_no_more_verdicts_a_minute_than_the_cap() {
         let m = membership(30);
         let judge = Judge::new(Arc::clone(&m));
         let ids: Vec<String> = ["n3", "n4", "n5"].map(str::to_owned).to_vec();
-        let recorded = judge.act(&dead(&["n3", "n4", "n5"]), "n0", &ids, false);
+        let recorded = judge.act(&dead(&["n3", "n4", "n5"]), "n0", &ids, false, false);
         assert_eq!(recorded.len(), cap_per_minute(30), "two of three");
     }
 
@@ -382,7 +463,11 @@ mod tests {
         let live = live(30);
         let me = asker(&live, &live[3]);
         let woke = Woke(dead(&["n3"]));
-        assert!(judge.act(&woke, &me, &["n3".to_owned()], false).is_empty());
+        assert!(
+            judge
+                .act(&woke, &me, &["n3".to_owned()], false, false)
+                .is_empty()
+        );
         assert!(!revoked(&m, "n3"));
     }
 
@@ -392,11 +477,11 @@ mod tests {
         let (first, second) = (Judge::new(Arc::clone(&m)), Judge::new(Arc::clone(&m)));
         let down = dead(&["n3", "n4", "n5"]);
         let all: Vec<String> = ["n3", "n4", "n5"].map(str::to_owned).to_vec();
-        let recorded = first.act(&down, "n0", &all, false);
+        let recorded = first.act(&down, "n0", &all, false, false);
         assert_eq!(recorded.len(), cap_per_minute(30));
         let left: Vec<String> = all.into_iter().filter(|i| !recorded.contains(i)).collect();
         assert!(
-            second.act(&down, "n0", &left, false).is_empty(),
+            second.act(&down, "n0", &left, false, false).is_empty(),
             "the minute's slots are spent cluster-wide, though this observer spent none"
         );
         assert!(!revoked(&m, &left[0]));

@@ -315,6 +315,74 @@ fn a_call_given_up_ends_as_a_timeout_before_its_deadline() {
     }
 }
 
+/// docs/specs/zone-loss-takeover Z5: a peer that accepts and never answers
+/// its handshake is given up on at the next check, as unreached: nothing
+/// was sent.
+#[test]
+fn a_handshake_given_up_ends_unreached_before_its_deadline() {
+    let peer = fake(|mut s| {
+        let _ = request_id(&mut s);
+        hold_until_closed(&mut s);
+    });
+    let started = Instant::now();
+    let call = Call {
+        action: "test:echo",
+        headers: &[],
+        compress: false,
+        deadline: started + Duration::from_secs(3),
+    };
+    let client = client();
+    assert!(matches!(
+        client.call_until(&peer, call, &|| true, |_| Ok(())),
+        Err(CallError::Unreached)
+    ));
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(1), "gave up after {took:?}");
+    assert_eq!(client.sockets(), 0);
+}
+
+/// docs/specs/zone-loss-takeover Z5: a call waiting for room while another
+/// call's open to the same peer hangs gives up too, as unreached.
+#[test]
+fn a_call_waiting_for_room_gives_up_unreached() {
+    let peer = fake(|mut s| {
+        let _ = request_id(&mut s);
+        hold_until_closed(&mut s);
+    });
+    let client = Client::new(
+        ClientConfig {
+            connections_per_peer: 1,
+            ..ClientConfig::default()
+        },
+        budget(),
+    );
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let call = Call {
+                action: "test:echo",
+                headers: &[],
+                compress: false,
+                deadline: Instant::now() + Duration::from_secs(2),
+            };
+            let _ = client.call(&peer, call, |_| Ok(()));
+        });
+        thread::sleep(Duration::from_millis(200));
+        let started = Instant::now();
+        let call = Call {
+            action: "test:echo",
+            headers: &[],
+            compress: false,
+            deadline: started + Duration::from_secs(3),
+        };
+        assert!(matches!(
+            client.call_until(&peer, call, &|| true, |_| Ok(())),
+            Err(CallError::Unreached)
+        ));
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(1), "gave up after {took:?}");
+    });
+}
+
 #[test]
 fn the_clients_socket_cap_makes_a_call_to_another_peer_busy() {
     let budget = budget();

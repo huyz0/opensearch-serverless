@@ -29,5 +29,28 @@ Findings:
 | verdict | on | 45,639 | 37,423 | 44,263 (60,772) | 2 | yes |
 
 - **Heartbeat off.** The forward waiting at the stop gave up once the survivor's view showed the lease revoked. The reaper revoked it at about 48.1 s, a little after its raw expiry at about 46.5 s and before the expiry plus the margin at about 48.3 s, past which the survivor gives up on its own clock. The next write was not sent to the owner, and the hold's head read took the shard over.
-- **Zone verdict on.** The revoke at 37 s reaches the survivor's view at its next refresh. The forward waiting then gives up and the next write takes over, before the lease would have run out. What remains is the view's refresh lag. A survivor that took the verdict itself does not see its own revoke sooner either, since writing it into its own view was not built.
+- **Zone verdict on.** The revoke at 37 s reaches the survivor's view at its next refresh. The forward waiting then gives up and the next write takes over, before the lease would have run out. What remains is the view's refresh lag. Since then, a node that records a verdict holds the revoke in its own view at once (no request), so its own forwards to that owner give up and its next write goes to the takeover. In this rig the survivor taking writes was not a judge, so these numbers do not show it.
 - **`verdict` alone.** Its watchers stand down, as before, so the lease is taken once it runs out.
+
+## Z5 in the black-holed rig (2026-12-15, provisional)
+
+`crates/node/tests/ebs_zone_verdict_boot.rs`: 12 nodes in one process, 60 s leases. The lost zone's transport ports stay bound and never answer, so a new socket's handshake hangs. Its first re-run on 64408cd8 still waited 30 s with the zone verdict on: the forward was hung in a new socket's handshake, which the give-up did not yet cover. With the handshake wait cut the same way, one run each:
+
+| zone verdict | lease revoked | first write acknowledged (before Z5) |
+|---|---|---|
+| on | 32.5 s | 45.7 s (62.0 s) |
+| off | 55.4 s (by the successor) | 55.3 s (61.4 s after the first fix, 92 s before it) |
+
+## Z8: what the heartbeat costs an idle fleet (2026-12-15, provisional)
+
+`crates/node/tests/heartbeat_cost_boot.rs`, `measure_what_the_heartbeat_costs_an_idle_fleet` (ignored; run with `--ignored --nocapture`). Twelve idle nodes in three zones in one process, 60 s leases. Each mode is counted over the same 60 s window: first the heartbeat off, then `verdict` with the zone verdict on, set through `_cluster/settings` and counted once every lease carried the heartbeat role and a refresh had passed. Bytes are the cost meter's wire frame bytes for the heartbeat, probe and dead actions, sent plus received, and do not count connection handshakes. One run.
+
+| heartbeat | same-zone bytes a node an hour | cross-zone bytes a node an hour | ping and verdict threads, CPU a node a minute | process CPU, all 12 nodes |
+|---|---|---|---|---|
+| off | 0 | 0 | 0.9 ms | 6.68 s in 60 s |
+| verdict + zone verdict | 128,460 | 531,299 | 11.2 ms | 6.54 s in 60 s |
+
+- About 0.66 MB a node an hour, of which 0.53 MB crosses zones, against the lease-heartbeat spec's limit of 10 MB. The earlier estimate was 0.54 MB an hour each way, with a third of it crossing zones. Since Z1, two of a node's three watchers are in other zones, so about four fifths of the bytes cross.
+- 0.53 MB a node an hour is about 0.39 GB a node a month. At an assumed $0.01 per GB in each direction between zones, that is under one cent a node a month.
+- The ping and verdict threads use about 0.02% of a core a node. The answering side runs on the shared transport threads. The process difference between the two windows is within noise: the idle fleet's other loops use about 0.9% of a core a node either way.
+- No suspect appeared in either window, so no probe or dead message was sent. A ping round makes no S3 request (`crates/node/tests/heartbeat_ping.rs`).

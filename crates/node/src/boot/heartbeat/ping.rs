@@ -164,6 +164,12 @@ impl ModeCell {
         }
     }
 
+    /// Whether the anchor is in force, so a verdict on one node needs no
+    /// missed renewal.
+    pub(in crate::boot) fn anchored(&self) -> bool {
+        self.get() == Mode::Anchor
+    }
+
     /// Whether a verdict may judge a lost zone.
     pub(in crate::boot) fn zones(&self) -> bool {
         self.1.load(Ordering::Relaxed)
@@ -225,7 +231,7 @@ pub(in crate::boot) fn start(
     .map_err(thread)?;
     let verdicts = Renewal::spawn_named("lease-verdict", PING_EVERY, move || {
         let taken = std::mem::take(&mut *suspects.lock().unwrap_or_else(PoisonError::into_inner));
-        judge.act(&judging, &node_id, &taken, zones.zones());
+        judge.act(&judging, &node_id, &taken, zones.zones(), zones.anchored());
     })
     .map_err(thread)?;
     Ok(vec![pinging, verdicts])
@@ -376,10 +382,13 @@ mod tests {
         let named = |v: &str| BTreeMap::from([(key.to_owned(), v.to_owned())]);
         let cell = ModeCell::default();
         assert_eq!(cell.get(), Mode::Off, "unread is off");
+        assert!(!cell.anchored());
         cell.apply(&named("verdict"));
         assert_eq!(cell.get(), Mode::Verdict);
+        assert!(!cell.anchored(), "a verdict needs the lease's witness");
         cell.apply(&named("anchor"));
         assert_eq!(cell.get(), Mode::Anchor);
+        assert!(cell.anchored());
         cell.apply(&named("maybe"));
         assert_eq!(cell.get(), Mode::Anchor, "a bad word keeps the mode");
         cell.apply(&BTreeMap::new());

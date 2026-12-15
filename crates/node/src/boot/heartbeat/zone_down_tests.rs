@@ -257,11 +257,11 @@ fn a_lost_zone_is_revoked_in_one_round_once_its_leases_missed_a_renewal() {
     suspects.sort();
     let me = world.watcher_in(&suspects[0], "b");
     // On, before a renewal was missed: the leases are the witness.
-    assert!(judge.act(&heard, &me, &suspects, true).is_empty());
+    assert!(judge.act(&heard, &me, &suspects, true, false).is_empty());
     // A zone cut off from every peer but still renewing in S3, a period
     // late: still nothing, though every probe is silent.
     world.one_late_period();
-    assert!(judge.act(&heard, &me, &suspects, true).is_empty());
+    assert!(judge.act(&heard, &me, &suspects, true, false).is_empty());
     assert!(suspects.iter().all(|s| !world.revoked(s)));
     // That spent no slot: a plain verdict can still take the whole cap.
     let cap = cap_per_minute(world.live.len());
@@ -277,11 +277,11 @@ fn a_lost_zone_is_revoked_in_one_round_once_its_leases_missed_a_renewal() {
     let world = World::new(fleet(30, &ZONES));
     world.past_renewal();
     let judge = Judge::new(Arc::clone(&world.observer));
-    assert!(judge.act(&heard, &me, &suspects, false).len() <= cap);
+    assert!(judge.act(&heard, &me, &suspects, false, false).len() <= cap);
     let world = World::new(fleet(30, &ZONES));
     let judge = Judge::new(Arc::clone(&world.observer));
     world.past_renewal();
-    let recorded = judge.act(&heard, &me, &suspects, true);
+    let recorded = judge.act(&heard, &me, &suspects, true, false);
     assert_eq!(recorded.len(), suspects.len(), "{recorded:?}");
     assert!(recorded.len() > cap, "one zone slot, not one a node");
     assert!(suspects.iter().all(|s| world.revoked(s)));
@@ -304,7 +304,7 @@ fn a_one_sided_cut_between_two_zones_revokes_nothing() {
     suspects.sort();
     let me = world.watcher_in(&suspects[0], "b");
     world.past_renewal();
-    assert!(judge.act(&heard, &me, &suspects, true).is_empty());
+    assert!(judge.act(&heard, &me, &suspects, true, false).is_empty());
     assert!(suspects.iter().all(|s| !world.revoked(s)));
 }
 
@@ -356,10 +356,13 @@ fn a_second_observer_of_the_same_lost_zone_shares_its_slot() {
     let (half, rest) = suspects.split_at(suspects.len() / 2);
     let first = Judge::new(Arc::clone(&world.observer));
     let me = world.watcher_in(&half[0], "b");
-    assert_eq!(first.act(&heard, &me, half, true).len(), half.len());
+    assert_eq!(first.act(&heard, &me, half, true, false).len(), half.len());
     let second = Judge::new(Arc::clone(&world.observer));
     let other = world.watcher_in(&rest[0], "c");
-    assert_eq!(second.act(&heard, &other, rest, true).len(), rest.len());
+    assert_eq!(
+        second.act(&heard, &other, rest, true, false).len(),
+        rest.len()
+    );
     assert!(
         !world.observer.take_verdict_slot("y", cap).unwrap(),
         "the cap is spent"
@@ -390,6 +393,6 @@ fn a_refused_zone_slot_revokes_nothing() {
     }
     let judge = Judge::new(Arc::clone(&world.observer));
     let me = world.watcher_in(&suspects[0], "b");
-    assert!(judge.act(&heard, &me, &suspects, true).is_empty());
+    assert!(judge.act(&heard, &me, &suspects, true, false).is_empty());
     assert!(suspects.iter().all(|s| !world.revoked(s)));
 }
