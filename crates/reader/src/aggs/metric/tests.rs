@@ -387,3 +387,21 @@ fn shard_results_reduce_as_opensearch_reduces_them() {
     );
     assert_eq!(reduce(&[Value::Min(1.0), Value::Max(2.0)]), None);
 }
+
+#[test]
+fn the_aggregations_that_read_a_normalised_keyword_name_their_read() {
+    use super::resolve::served_read;
+    use crate::mapping_served::Served;
+    assert_eq!(served_read(Metric::Terms), Some(Served::TermsAgg));
+    assert_eq!(
+        served_read(Metric::Cardinality),
+        Some(Served::CardinalityAgg)
+    );
+    assert_eq!(served_read(Metric::ValueCount), Some(Served::ValueCountAgg));
+    assert_eq!(served_read(Metric::RareTerms), Some(Served::RareTerms));
+    assert_eq!(
+        served_read(Metric::SignificantTerms),
+        Some(Served::SignificantTerms)
+    );
+    assert_eq!(served_read(Metric::Sum), None);
+}
