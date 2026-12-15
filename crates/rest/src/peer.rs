@@ -28,6 +28,7 @@ pub struct Peer(Arc<Held>);
 
 #[derive(Debug)]
 struct Held {
+    cancelled: std::sync::atomic::AtomicBool,
     stream: TcpStream,
     /// Where a peek flips the socket to non-blocking and back, two at once
     /// would leave it blocking under the other's peek.
@@ -35,6 +36,18 @@ struct Held {
 }
 
 impl Peer {
+    /// Interrupt pending socket reads and writes when an operation is cancelled.
+    pub fn cancel(&self) {
+        self.0
+            .cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+        let _ = self.0.stream.shutdown(std::net::Shutdown::Both);
+    }
+
+    pub(crate) fn cancelled(&self) -> bool {
+        self.0.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Whether the client closed its end. Bytes it sent ahead (a pipelined
     /// request) are not a close.
     #[must_use]
@@ -70,6 +83,7 @@ impl Drop for Scope {
 pub fn enter(stream: &TcpStream) -> Scope {
     let held = stream.try_clone().ok().map(|stream| {
         Peer(Arc::new(Held {
+            cancelled: Default::default(),
             stream,
             peeking: Mutex::new(()),
         }))

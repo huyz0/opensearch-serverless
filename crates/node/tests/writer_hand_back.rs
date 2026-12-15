@@ -19,6 +19,101 @@ use oss_writer::bulk::ItemResult;
 
 const SETTLE: i64 = 1_000;
 
+#[cfg(feature = "reader")]
+#[test]
+fn branch_join_moves_a_busy_shard_by_its_partition_and_preserves_documents() {
+    use oss_cluster::placement::publication_key;
+    use oss_node::cluster_owner::{BulkSend, ClusterRoutes};
+    use oss_node::forward::ForwardError;
+    use oss_node::push_link::Leases;
+    use oss_transport::actions::write::{BulkRequest, BulkResponse};
+    struct Local;
+    impl Leases for Local {
+        fn current(&self) -> Arc<[oss_format::NodeLease]> {
+            fleet(&[]).into()
+        }
+    }
+    impl BulkSend for Local {
+        fn prepare(
+            &self,
+            node: &str,
+            _: &oss_transport::actions::placement::PrepareRequest,
+        ) -> Result<oss_transport::actions::placement::PrepareResponse, ForwardError> {
+            assert_eq!(node, "node-2");
+            // Exercise cold takeover when the joiner lacks warm prepare.
+            Err(ForwardError::Failed(
+                oss_transport::client::CallError::Remote(
+                    oss_transport::exception::RemoteException::action_not_found(
+                        "internal:serverless/placement/prepare",
+                    ),
+                ),
+            ))
+        }
+
+        fn bulk(&self, _: &str, _: &BulkRequest<'_>) -> Result<BulkResponse, ForwardError> {
+            panic!("the only member owns all shards before the join")
+        }
+    }
+    // Deliberately choose a shard that unpartitioned placement would keep.
+    let ids = ["node-1", "node-2"];
+    let name = (0..1000)
+        .map(|n| format!("moving-{n}"))
+        .find(|n| {
+            owner(ShardKey::new(n, 0), ids) == Some("node-1")
+                && owner(publication_key(n, 0), ids) == Some("node-2")
+        })
+        .unwrap();
+    let c = cluster();
+    create(&c, &name, &format!("u{name}"));
+    let one = node_routed(
+        &c,
+        "node-1",
+        1,
+        false,
+        Some(Takeover::from_leases(
+            c.store.clone(),
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
+        |routes| {
+            Arc::new(
+                ClusterRoutes::new(routes, Local, Local, "node-1")
+                    .with_publication_partitions(true),
+            )
+        },
+    );
+    assert!(matches!(
+        write_in(&one.role, &name, "1"),
+        ItemResult::Written { .. }
+    ));
+    let joined = fleet(&[member("node-2", 0, 0)]);
+    one.role.set_hand_back(false);
+    assert_eq!(one.role.hand_back(&joined, 0, 0, "node-1"), 0);
+    one.role.set_hand_back(true);
+    assert_eq!(one.role.hand_back(&joined, 1, 0, "node-1"), 1);
+    assert_eq!(head_owner(&c, &name), None);
+    let two = node(
+        &c,
+        "node-2",
+        1,
+        false,
+        Some(Takeover::from_leases(
+            c.store.clone(),
+            "",
+            "node-2",
+            1,
+            1 << 20,
+        )),
+    );
+    let ItemResult::Written { written, .. } = write_in(&two.role, &name, "1") else {
+        panic!("missing takeover")
+    };
+    assert_eq!(written.outcome, oss_writer::index::Outcome::Updated);
+    assert_eq!(head_owner(&c, &name).as_deref(), Some("node-2"));
+}
+
 #[test]
 fn a_shard_placement_gives_a_settled_member_is_handed_back_with_its_head() {
     let names = placed_on("node-2", 1);

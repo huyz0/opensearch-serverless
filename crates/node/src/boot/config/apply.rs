@@ -4,6 +4,31 @@ use std::time::Duration;
 
 use super::NodeConfig;
 
+pub(in crate::boot) fn assembly(config: &NodeConfig, partitioned: bool) -> crate::assemble::Config {
+    use crate::boot::support::{address_bytes, apply_janitor_and_hibernation};
+    let mut node = crate::assemble::Config::new(
+        &config.base,
+        &config.node_id,
+        address_bytes(&config.node_id),
+    );
+    apply(config, &mut node);
+    apply_janitor_and_hibernation(&mut node, config);
+    if partitioned && !config.hand_back_explicit {
+        node.hand_back = true;
+    }
+    node
+}
+
+#[test]
+fn branch_hand_back_defaults_only_for_partitioned_sources() {
+    use super::tests::{FS, lookup, with};
+    let config = NodeConfig::from_lookup(lookup(FS)).unwrap();
+    assert!(assembly(&config, true).hand_back);
+    assert!(!assembly(&config, false).hand_back);
+    let off = NodeConfig::from_lookup(lookup(&with(&[("OSS_HAND_BACK", "false")]))).unwrap();
+    assert!(!assembly(&off, true).hand_back);
+}
+
 /// Gives the assembled node what this node's variables set that it builds
 /// from: the write limit and the page cache's disk tier.
 pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config) {

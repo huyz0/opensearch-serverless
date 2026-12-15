@@ -19,6 +19,7 @@ use oss_writer::log::{Refusal, ShardAdmission};
 /// its shard by uuid, and a head is keyed by name.
 #[derive(Default)]
 pub struct ShardNames {
+    pub(crate) live_cache: std::sync::OnceLock<Option<Arc<crate::index_cache::IndexCache>>>,
     names: Mutex<HashMap<String, String>>,
 }
 

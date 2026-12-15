@@ -189,3 +189,69 @@ async fn the_edge_lists_its_certificates_only_when_a_listener_serves_tls() {
     edge.shutdown();
     server.shutdown();
 }
+
+#[derive(Debug, Default)]
+struct Output {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    registered: Arc<()>,
+}
+
+impl oss_edge::OutputGate for Output {
+    fn register(&self, _: std::net::SocketAddr) -> Option<oss_edge::OutputPermit> {
+        let active = self.registered.clone();
+        let stop = self.stop.clone();
+        Some(Box::new(move || {
+            let _ = &active;
+            !stop.load(std::sync::atomic::Ordering::Acquire)
+        }))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_output_cancels_both_tls_drivers_and_releases_their_guards() {
+    use std::time::Duration;
+    let state = Arc::new(State::default());
+    let (_server, budget, upstream) = start(&state);
+    let p = pair("branch-output");
+    let mut cfg = config(upstream, &p);
+    let gate = Arc::new(Output::default());
+    cfg.output_gate = Some(gate.clone());
+    let edge = Edge::start(cfg, &budget).unwrap();
+    let addr = edge.tls_addr().unwrap();
+    let name = ServerName::try_from("localhost").unwrap();
+    let connect = |alpn| {
+        let client = connector(&p, &[alpn]);
+        let host = name.clone();
+        async move {
+            client
+                .connect(host, tokio::net::TcpStream::connect(addr).await.unwrap())
+                .await
+                .unwrap()
+        }
+    };
+    let mut http = connect(b"http/1.1").await;
+    http.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+    let tls = connect(b"h2").await;
+    let (mut send, conn) = h2::client::handshake(tls).await.unwrap();
+    let driver = tokio::spawn(conn);
+    assert_eq!(
+        h2_request(&mut send, "GET", "https://localhost/", None)
+            .await
+            .unwrap()
+            .status,
+        200
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while Arc::strong_count(&gate.registered) != 3 {
+            tokio::task::yield_now().await;
+        }
+        gate.stop.store(true, std::sync::atomic::Ordering::Release);
+        assert!(matches!(http.read(&mut [0; 1]).await, Ok(0) | Err(_)));
+        let _ = driver.await.unwrap();
+        while Arc::strong_count(&gate.registered) != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}

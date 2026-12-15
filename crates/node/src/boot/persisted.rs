@@ -17,7 +17,6 @@ use oss_types::settings::{Kind, Source};
 use oss_writer::publish::staging;
 
 use super::config::NodeConfig;
-use super::support::store_of;
 
 mod moved;
 pub use moved::moved;
@@ -30,6 +29,12 @@ pub fn over<'a>(
 ) -> impl Fn(&str) -> Option<String> + 'a {
     let moved = moved();
     move |name| match moved.iter().find(|(var, _)| *var == name) {
+        // Partitioned sources default to hand-back only when the register
+        // has no explicit choice. Preserve absence through the lookup.
+        Some(("OSS_HAND_BACK", setting)) => held
+            .value(setting.key)
+            .filter(|v| setting.check(v).is_ok())
+            .map(str::to_owned),
         Some((var, setting)) => Some(moved::membership::vetted(
             var,
             held.value(setting.key)
@@ -117,7 +122,7 @@ fn derived_off(held: &dyn Source) -> Vec<String> {
 }
 
 /// The cluster register of the store the bootstrap variables in `env`
-/// name, opened without a request.
+/// name. A named deployment checks its seal or branch root at mount.
 ///
 /// # Errors
 ///
@@ -125,7 +130,9 @@ fn derived_off(held: &dyn Source) -> Vec<String> {
 pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, String> {
     let none = oss_format::ClusterSettings::default();
     let bootstrap = NodeConfig::from_lookup(over(&env, &none))?;
-    let store: Arc<dyn BlobStore> = store_of(&bootstrap.store).map_err(|e| e.to_string())?;
+    let store: Arc<dyn BlobStore> = super::branch::mounted(&bootstrap)
+        .map_err(|e| e.to_string())?
+        .store;
     ClusterConfig::new(store, &bootstrap.base).map_err(|e| e.to_string())
 }
 
@@ -151,8 +158,15 @@ pub fn node_config(
         return Err(refusal);
     }
     let warned = warnings(&env, &held);
-    let config = NodeConfig::from_lookup(over(&env, &held))
+    let mut config = NodeConfig::from_lookup(over(&env, &held))
         .map_err(|e| crate::security_setting::knobs::name_settings(&e))?;
+    config.branch_drain_seconds = oss_janitor::settings::BRANCH_DRAIN_SECONDS
+        .get(&held)
+        .map_err(|e| e.message)?
+        .unsigned_abs();
+    config.janitor_checkpoints = oss_janitor::settings::CHECKPOINTS
+        .get(&held)
+        .map_err(|e| e.message)?;
     Ok((config, warned))
 }
 

@@ -104,11 +104,28 @@ async fn connection(
         })
         .map(Arc::from);
     let client = Client { peer, subject, dn };
-    if secured.get_ref().1.alpn_protocol() == Some(b"h2".as_slice()) {
-        h2_connection(secured, kind, alt_svc, shared, Arc::new(client)).await;
-    } else if kind == Kind::Http {
-        passthrough(secured, shared, &client).await;
+    let gate = shared.config.output_gate.clone();
+    let serve = async move {
+        if secured.get_ref().1.alpn_protocol() == Some(b"h2".as_slice()) {
+            h2_connection(secured, kind, alt_svc, shared, Arc::new(client)).await;
+        } else if kind == Kind::Http {
+            passthrough(secured, shared, &client).await;
+        }
+    };
+    let Some(gate) = gate else { return serve.await };
+    let Ok(Some(permit)) = tokio::task::spawn_blocking(move || gate.register(peer)).await else {
+        return;
+    };
+    if !permit() {
+        return;
     }
+    // Drop the TLS driver and all unsent output before the permit can release.
+    tokio::select! {
+        biased;
+        ()=async {while permit(){tokio::time::sleep(Duration::from_millis(10)).await;}}=>{},
+        ()=serve=>{},
+    }
+    tokio::task::spawn_blocking(move || drop(permit));
 }
 
 /// A TLS client that did not offer `h2`: after the preface, its HTTP/1.1 bytes go to the server

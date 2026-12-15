@@ -172,6 +172,7 @@ pub struct HeldAnnouncer<L, O, K> {
     link: K,
     self_id: String,
     gone: Arc<Departed>,
+    partitions: Option<oss_blob::branch::live::Partitions>,
     state: Mutex<State>,
 }
 
@@ -186,8 +187,23 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
             // ALLOC: one id a node.
             self_id: self_id.to_owned(),
             gone: Arc::default(),
+            partitions: None,
             state: Mutex::default(),
         }
+    }
+
+    /// Route unknown holders using the same journal key as the bulk router.
+    #[must_use]
+    pub fn with_publication_partitions(mut self, enabled: bool) -> Self {
+        self.partitions = enabled.then_some(oss_blob::branch::live::Partitions::Standard);
+        self
+    }
+
+    /// Use the placement scheme read from the source control register.
+    #[must_use]
+    pub fn with_journals(mut self, layout: Option<oss_blob::branch::live::Partitions>) -> Self {
+        self.partitions = layout;
+        self
     }
 
     /// Takes no node whose process announced it is leaving as a writer, as
@@ -342,7 +358,16 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
     /// The writer write routing sends `shard` to among `writers`.
     fn writer_of(&self, shard: &ShardRef, writers: &[&NodeLease]) -> Option<Told> {
         let ids = writers.iter().map(|l| l.node_id.as_str());
-        let id = owner(ShardKey::new(&shard.index_name, shard.shard), ids)?;
+        let key = if let Some(layout) = self.partitions {
+            oss_cluster::placement::journal_key(
+                layout,
+                &shard.index_name,
+                u32::try_from(shard.shard).ok()?,
+            )
+        } else {
+            ShardKey::new(&shard.index_name, shard.shard)
+        };
+        let id = owner(key, ids)?;
         let lease = writers.iter().find(|l| l.node_id == id)?;
         Some(Told {
             node: lease.node_id.clone(),

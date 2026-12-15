@@ -1,5 +1,6 @@
 rust_path	kind	java_source	note
 src/lib.rs	new		crate root
+src/gc/checkpoint.rs	new		conditional retirement of a disposable standalone shard checkpoint
 src/gc/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/GarbageCollector.java@3920dc36	sweepShard: the older-term and referenced rules, the two-sweep grace, the minimum age; dry run is new
 src/gc/terms.rs	new		the term container test (SweepScope.listOlderTerms keeps the same set)
 src/gc/pins.rs	new		the pin source as a trait; the Java reads PointInTime and SnapshotRecord directly

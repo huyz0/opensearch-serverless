@@ -5,6 +5,22 @@ use oss_transport::actions::write::{BulkOperation, BulkOutcome};
 use oss_writer::bulk::{IndexInfo, ItemResult, Kind, Planned};
 use oss_writer::index::{Outcome, Written};
 
+pub(super) fn failed_all(
+    group: &[Planned<'_>],
+    status: u16,
+    kind: &'static str,
+    reason: &str,
+) -> Vec<ItemResult> {
+    group
+        .iter()
+        .map(|_| ItemResult::Failed {
+            status,
+            error: Exception::new(kind, reason),
+        })
+        // ALLOC: one result an item of the group.
+        .collect()
+}
+
 /// The wire form of one item, or why it cannot be sent.
 pub(super) fn operation<'i>(item: &'i Planned<'_>) -> Result<BulkOperation<'i>, &'static str> {
     let a = &item.op.action;

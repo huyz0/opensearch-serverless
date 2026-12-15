@@ -138,6 +138,8 @@ pub struct Router {
     trie: Vec<Node>,
     /// Prefix routes, tried only when no ordinary route has the path and method.
     prefixes: Vec<Route>,
+    pub(crate) request_gate: Option<Arc<dyn crate::RequestGate>>,
+    pub(crate) serving: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     guard: Option<Arc<dyn Guard>>,
     authorizer: Option<Arc<dyn Authorizer>>,
     pub(crate) hook: crate::namespace::Hooks,
@@ -195,32 +197,6 @@ impl Router {
         let mut mounted = mount(self)?;
         mounted.owner = previous;
         Ok(mounted)
-    }
-
-    /// Puts `guard` in front of every request this router serves.
-    #[must_use]
-    pub fn with_guard(mut self, guard: Arc<dyn Guard>) -> Self {
-        self.guard = Some(guard);
-        self
-    }
-
-    /// Accepts a client-certificate subject from a front that holds `secret`.
-    #[must_use]
-    pub fn with_trusted_subject(mut self, secret: crate::trusted::TrustedSecret) -> Self {
-        self.trusted = Some(secret);
-        self
-    }
-
-    /// The secret a front must present, if one is set.
-    pub(crate) fn trusted(&self) -> Option<&crate::trusted::TrustedSecret> {
-        self.trusted.as_ref()
-    }
-
-    /// Puts `authorizer` between finding a route and running it.
-    #[must_use]
-    pub fn with_authorizer(mut self, authorizer: Arc<dyn Authorizer>) -> Self {
-        self.authorizer = Some(authorizer);
-        self
     }
 
     /// Lets `admission` park a request until its tenant's turn, when the
@@ -485,6 +461,8 @@ impl Router {
     }
 }
 
+#[path = "router_access.rs"]
+mod access;
 #[path = "router_legacy.rs"]
 mod router_legacy;
 #[path = "router_list.rs"]

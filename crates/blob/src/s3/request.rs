@@ -19,7 +19,7 @@ use super::sigv4::{self, Scope, UNSIGNED_PAYLOAD};
 use super::xml::{ListParser, error_code};
 use crate::chunk::{ChunkSink, ChunkSource};
 use crate::error::{BlobError, BlobResult};
-use crate::http_date;
+
 use crate::op::S3Op;
 use crate::register::tagged::Precondition;
 use crate::store::{ByteRange, GetOutcome, ListPage, ObjectMeta};
@@ -37,7 +37,7 @@ const LIST_CHUNK: usize = 4096;
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum PutAnswer {
     /// Stored, with the new object's ETag if the response carried one.
-    Stored(Option<String>),
+    Stored(Option<String>, Option<String>),
     /// A conditional PUT whose precondition did not hold.
     Refused,
 }
@@ -109,7 +109,7 @@ pub(super) fn failure(response: &mut Response<ureq::Body>) -> BlobError {
     }
 }
 
-fn header<'a>(response: &'a Response<ureq::Body>, name: &str) -> Option<&'a str> {
+pub(super) fn header<'a>(response: &'a Response<ureq::Body>, name: &str) -> Option<&'a str> {
     response.headers().get(name)?.to_str().ok()
 }
 
@@ -212,6 +212,18 @@ impl S3Store {
         buf: &mut [u8],
         sink: &mut dyn ChunkSink,
     ) -> (BlobResult<(GetOutcome, Option<String>)>, bool) {
+        let (result, retry) = self.get_version_once(key, None, range, buf, sink);
+        (result.map(|(got, tag, _)| (got, tag)), retry)
+    }
+    pub(super) fn get_version_once(
+        &self,
+        key: &str,
+        id: Option<&str>,
+        range: ByteRange,
+        buf: &mut [u8],
+        sink: &mut dyn ChunkSink,
+    ) -> (BlobResult<super::versions::Answer>, bool) {
+        let query = [("versionId", id.unwrap_or_default())];
         let header = match range {
             ByteRange::Full => None,
             ByteRange::From { start, len } => {
@@ -225,11 +237,17 @@ impl S3Store {
         };
         // ALLOC: at most one header.
         let extra: Vec<(&str, &str)> = header.iter().map(|h| ("range", h.as_str())).collect();
-        let mut response =
-            match self.send(range.op(), http::Method::GET, Some(key), &[], &extra, None) {
-                Ok(r) => r,
-                Err(err) => return (Err(err), true),
-            };
+        let mut response = match self.send(
+            range.op(),
+            http::Method::GET,
+            Some(key),
+            &query[..usize::from(id.is_some())],
+            &extra,
+            None,
+        ) {
+            Ok(r) => r,
+            Err(err) => return (Err(err), true),
+        };
         let status = response.status().as_u16();
         let object_len = match (status, range) {
             (200, ByteRange::Full) => content_length(&response),
@@ -244,6 +262,11 @@ impl S3Store {
             (Err(err), _) | (_, Err(err)) => return (Err(err), true),
         };
         let tag = etag(&response);
+        // ALLOC: at most one bounded response header.
+        let version = self::header(&response, "x-amz-version-id").map(str::to_owned);
+        if id.is_some() && id != version.as_deref() {
+            return (Err(crate::versions::UNSUPPORTED), false);
+        }
         let mut reader = response.body_mut().as_reader();
         let mut bytes = 0u64;
         loop {
@@ -267,7 +290,7 @@ impl S3Store {
         if bytes != expected {
             return (Err(BlobError::Unavailable), false);
         }
-        (Ok((GetOutcome { object_len, bytes }, tag)), true)
+        (Ok((GetOutcome { object_len, bytes }, tag, version)), true)
     }
 
     pub(super) fn put_once(
@@ -324,7 +347,14 @@ impl S3Store {
         match response.status().as_u16() {
             200 | 201 | 204 => {
                 self.meter.add_bytes_written(len);
-                (Ok(PutAnswer::Stored(etag(&response))), true)
+                (
+                    Ok(PutAnswer::Stored(
+                        etag(&response),
+                        // ALLOC: bounded by the response header limit.
+                        header(&response, "x-amz-version-id").map(str::to_owned),
+                    )),
+                    true,
+                )
             }
             // `If-Match` on a key with no object: the version it names is
             // gone, which is the precondition failing (`isConditionFailure`).
@@ -355,26 +385,6 @@ impl S3Store {
                 header(&response, WRITER) == Some(writer),
                 etag(&response),
             ))),
-            404 => Ok(None),
-            _ => Err(failure(&mut response)),
-        }
-    }
-
-    /// One HEAD for the object's age in milliseconds: the response's `Date`
-    /// less its `Last-Modified`, both stamped by the store.
-    pub(super) fn age_once(&self, key: &str) -> BlobResult<Option<u64>> {
-        let mut response = self.send(S3Op::Head, http::Method::HEAD, Some(key), &[], &[], None)?;
-        match response.status().as_u16() {
-            200 => {
-                let date = header(&response, "date").and_then(http_date::parse);
-                let modified = header(&response, "last-modified").and_then(http_date::parse);
-                match (date, modified) {
-                    (Some(date), Some(modified)) => {
-                        Ok(Some(date.saturating_sub(modified).saturating_mul(1_000)))
-                    }
-                    _ => Err(BlobError::Protocol("no Date or Last-Modified")),
-                }
-            }
             404 => Ok(None),
             _ => Err(failure(&mut response)),
         }

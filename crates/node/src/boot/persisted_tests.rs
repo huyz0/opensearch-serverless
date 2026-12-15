@@ -83,6 +83,17 @@ fn what_did_not_move_is_still_read_from_the_environment() {
 }
 
 #[test]
+fn partitioned_hand_back_distinguishes_an_explicit_opt_out_from_absence() {
+    let pairs = [("OSS_HAND_BACK", "true")];
+    let absent = NodeConfig::from_lookup(over(env(&pairs), &held(&[]))).expect("valid");
+    assert!(!absent.hand_back_explicit);
+    let off = held(&[("serverless.placement.hand_back.enabled", "false")]);
+    let config = NodeConfig::from_lookup(over(env(&pairs), &off)).expect("valid");
+    assert!(config.hand_back_explicit);
+    assert!(!config.hand_back);
+}
+
+#[test]
 fn each_moved_knob_is_registered_and_its_default_is_the_environments() {
     let registry = crate::settings::registry().expect("registry");
     for (var, setting) in moved() {
@@ -229,11 +240,20 @@ fn a_node_reads_the_register_once_at_start() {
     let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
     ClusterConfig::new(store, "")
         .expect("config")
-        .update(&[("serverless.reports.enabled", Some("false"))], &mut buf)
+        .update(
+            &[
+                ("serverless.reports.enabled", Some("false")),
+                ("serverless.janitor.checkpoints", Some("true")),
+                ("serverless.janitor.branch_drain_seconds", Some("120")),
+            ],
+            &mut buf,
+        )
         .expect("update");
     let path = dir.to_string_lossy().into_owned();
     let pairs = [("OSS_FS_ROOT", path.as_str()), ("OSS_REPORTS", "true")];
     let (c, warned) = node_config(env(&pairs)).expect("config");
+    assert!(c.janitor_checkpoints);
+    assert_eq!(c.branch_drain_seconds, 120);
     assert!(!c.plugins.reports);
     assert_eq!(warned.len(), 1, "{warned:?}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -245,6 +265,7 @@ fn a_node_with_no_register_takes_the_defaults() {
     let path = dir.to_string_lossy().into_owned();
     let (c, warned) = node_config(env(&[("OSS_FS_ROOT", path.as_str())])).expect("config");
     assert!(c.plugins.reports);
+    assert!(!c.janitor_checkpoints);
     assert!(warned.is_empty(), "{warned:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

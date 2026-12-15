@@ -57,6 +57,16 @@ struct Settings {
     _reserved: Reservation,
 }
 
+/// Shared read authority for a managed child. Formatting must not expose users.
+#[derive(Clone)]
+pub struct BranchReads(pub(crate) Arc<SecurityState>);
+
+impl std::fmt::Debug for BranchReads {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BranchReads")
+    }
+}
+
 /// The snapshot and what it takes to refresh it.
 pub struct SecurityState {
     sets: [(Kind, DocSet, DocSetCache); 3],

@@ -29,7 +29,8 @@ pub use ramp::{
     ramp_permille, searches_total,
 };
 pub use rendezvous::{
-    owner, owner_weighted, owner_with_added, readers_for, readers_for_at, reapers_for,
+    journal_key, owner, owner_weighted, owner_with_added, publication_key, readers_for,
+    readers_for_at, reapers_for,
 };
 pub use spread::{
     DEFAULT_MAX_READERS, DEFAULT_TARGET_PER_SECOND, HotShardSpread, MAX_TRACKED, Nanos, Running,

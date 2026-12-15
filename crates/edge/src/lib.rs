@@ -32,7 +32,7 @@ use tokio::sync::{Semaphore, watch};
 
 pub use config::{
     DEFAULT_GRPC_MESSAGE, DEFAULT_H3_OVERHEAD, EdgeConfig, H3_ENDPOINT_BYTES, MIN_STREAM_BUFFER,
-    STREAMS_PER_CONNECTION, Secret,
+    OutputGate, OutputPermit, STREAMS_PER_CONNECTION, Secret,
 };
 /// The query types the gRPC front maps, for the node's own tests.
 #[doc(hidden)]

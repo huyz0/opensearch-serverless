@@ -238,9 +238,13 @@ pub(super) fn start(
         address: advertise.to_owned(),
     };
     let target: Arc<dyn Target> = Arc::clone(membership) as Arc<dyn Target>;
-    let Some(looping) =
-        ProviderLoop::new(provider, target, me, super::MAX_MEMBERS, Arc::clone(clock))
-    else {
+    let Some(looping) = ProviderLoop::new(
+        provider,
+        target,
+        me,
+        membership.max_members(),
+        Arc::clone(clock),
+    ) else {
         return Ok(None);
     };
     let looping = Arc::new(Mutex::new(looping));

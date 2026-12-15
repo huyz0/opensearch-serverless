@@ -12,6 +12,13 @@ pub struct MetaTiming {
     pub probe_millis: u64,
 }
 
+/// How often a cached index descriptor needs confirmation.
+pub(super) fn confirm(or: &impl Fn(&str, &str) -> String) -> Result<u64, String> {
+    or("OSS_INDEX_CONFIRM_MS", "5000")
+        .parse()
+        .map_err(|e| format!("OSS_INDEX_CONFIRM_MS: {e}"))
+}
+
 /// Reads both, each 1 ms to an hour.
 pub(super) fn parse(
     bounded: &impl Fn(&str, &str, u64, u64) -> Result<u64, String>,
