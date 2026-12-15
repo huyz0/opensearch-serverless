@@ -211,6 +211,67 @@ fn a_fourth_node_the_root_adds_joins_the_data_group_with_nobody_asking() {
 }
 
 #[test]
+fn a_wanted_members_register_brings_the_root_group_to_a_fourth_voter_by_itself() {
+    use super::split::{member_drivers, retry};
+    use oss_state::ranges::Groups;
+    let mut cluster = Cluster::with_spares("wanted", settings(), 1);
+    cluster.wait("a leader", |c| c.leader().is_some());
+    for i in 0..3 {
+        let replicas: Vec<NodeId> = cluster.names.iter().map(|(id, _)| *id).collect();
+        cluster.members[i]
+            .starter
+            .as_ref()
+            .expect("starter")
+            .start(
+                1,
+                &replicas,
+                Some(&oss_state::Kv::new(Config::default().max_bytes)),
+            )
+            .expect("root");
+    }
+    let groups = oss_state::ranges::RangeStore::new(super::super::NodeGroups::new(
+        cluster.names.clone(),
+        link(&cluster.addresses, &identity(&node_name(0), "e0")),
+        ClientSettings {
+            deadline: Duration::from_secs(20),
+            attempt: Duration::from_secs(10),
+            ..ClientSettings::default()
+        },
+    ));
+    retry("bootstrap", || groups.bootstrap(GROUP).ok());
+    cluster.start_joiner(3);
+    cluster.members[3]
+        .starter
+        .as_ref()
+        .expect("starter")
+        .start_as(1, &[], None, true)
+        .expect("root joiner");
+    // The operator writes the wanted members: the three and the new one.
+    let mut wanted = cluster.names.clone();
+    wanted.push((3, node_name(3)));
+    let root = groups.groups();
+    let rand = root.draw().expect("a draw");
+    let write = oss_state::wire::Request::Op(oss_state::Op::Create {
+        key: super::super::DESIRED_KEY.to_owned(),
+        value: super::super::encode_desired(&wanted),
+        rand,
+    });
+    retry("the wanted members", || match root.exchange(1, &write) {
+        Some(oss_state::Reply::Swap(_)) => Some(()),
+        _ => None,
+    });
+    let drivers = member_drivers(&cluster, 3);
+    retry("the root group to hold the fourth voter", || {
+        super::split::members_of(&cluster, 1)
+            .filter(|m| m.voters.contains(&3))
+            .map(|_| ())
+    });
+    for d in &drivers {
+        d.stop();
+    }
+}
+
+#[test]
 fn a_group_whose_driver_failed_is_torn_down_and_opened_again_from_its_disk() {
     use super::split::{retry, started};
     let cluster = Cluster::new("restart", settings());

@@ -1,7 +1,8 @@
 //! Every group follows the root's configuration ([ADR 0905] addendum): the
 //! leader of a data group makes each voter of group 1 a replica of it
 //! (learner first, promoted once caught up) and removes the ids group 1
-//! removed. Group 1 stays the operator's word; this thread only copies it.
+//! removed. Group 1 follows the operator's register of wanted members
+//! (`desired`); this thread only copies it.
 //!
 //! [ADR 0905]: ../../../../docs/adr/0905-the-state-group-changes-its-members-one-server-at-a-time.md
 
@@ -155,6 +156,42 @@ fn members_of(reply: Reply) -> Option<Members> {
     }
 }
 
+// Group 1's own step toward the members the operator wants, when this node
+// leads it and the register names some. The register is read from the
+// leader itself (a confirmed read) and only a settled configuration is
+// acted on.
+fn root_step(groups: &GroupSet, own: NodeId, wait: Duration) {
+    let Some(service) = groups.get(ROOT).and_then(|e| e.slot.get()) else {
+        return;
+    };
+    if !service.status().leader {
+        return;
+    }
+    let ask = Request::Query(Query::Get {
+        key: super::desired::DESIRED_KEY.to_owned(),
+    });
+    let Reply::Value(Some((_, bytes))) = service.call(ask, wait) else {
+        return;
+    };
+    let Some(wanted) = super::desired::parse(&bytes) else {
+        return;
+    };
+    let Some(group) = members_of(service.call(Request::Query(Query::Members), wait)) else {
+        return;
+    };
+    let root = super::desired::target(&wanted, &group);
+    let facts = Facts {
+        root: &root,
+        group: &group,
+        split_pending: false,
+        in_map: true,
+        own,
+    };
+    if let Some(op) = plan(&facts) {
+        let _ = service.call(Request::Op(Op::Member(op)), wait);
+    }
+}
+
 // One look at every group this node leads. A failed read of group 1 leaves
 // every group as it is.
 fn pass(
@@ -162,6 +199,7 @@ fn pass(
     stop: &AtomicBool,
 ) {
     let wait = Duration::from_secs(2);
+    root_step(groups, own, wait);
     let mut leading = Vec::new();
     for id in groups.ids().into_iter().filter(|g| *g != ROOT) {
         if let Some(service) = groups.get(id).and_then(|e| e.slot.get())

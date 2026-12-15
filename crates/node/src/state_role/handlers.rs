@@ -103,6 +103,10 @@ fn map_write_ok(call: &oss_state::wire::Request, first: u64) -> bool {
             Op::Create { key, value, .. } | Op::Swap { key, value, .. },
         ) => {
             let id = <[u8; 8]>::try_from(&value[..]).map(u64::from_le_bytes);
+            // The members the operator wants: a list, not a group id.
+            if key == super::desired::DESIRED_KEY {
+                return super::desired::parse(value).is_some();
+            }
             key.starts_with("ranges/")
                 && id.is_ok_and(|id| id != oss_state::ranges::ROOT)
                 && (key != "ranges/" || id.is_ok_and(|v| v == first))

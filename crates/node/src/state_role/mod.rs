@@ -8,6 +8,7 @@
 mod backend;
 mod children;
 mod client;
+mod desired;
 mod groups;
 mod handlers;
 mod health;
@@ -24,6 +25,7 @@ mod supervise;
 pub use backend::{BOOT_GROUP, FIRST_RANGE, group_backend, group_store, transport_link};
 pub use children::{ChildSettings, ChildStarter, SplitSink, marker_of, write_marker};
 pub use client::{ClientSettings, Group, GroupClient};
+pub use desired::{DESIRED_KEY, encode as encode_desired, parse as parse_desired};
 pub use groups::{GroupEntry, GroupSet};
 pub use handlers::{CallHandler, Members, ReplicaHandler, ServiceSlot};
 pub use health::{Health, Reading};
