@@ -49,6 +49,8 @@ pub struct Settings {
     pub port_name: String,
     /// Whether a pod's name is its node id.
     pub pod_is_node_id: bool,
+    /// More labels the slices must carry, `key=value` pairs comma separated.
+    pub label_selector: Option<String>,
 }
 
 /// The clock of the thread.

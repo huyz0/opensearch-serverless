@@ -283,6 +283,7 @@ pub mod pin_policy;
 pub mod pipeline_route;
 #[cfg(feature = "writer")]
 pub mod pit_route;
+pub mod platform_view;
 pub mod plugin_gates;
 #[cfg(feature = "writer")]
 pub mod plugin_proxy;

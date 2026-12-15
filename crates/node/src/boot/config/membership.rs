@@ -48,6 +48,8 @@ pub struct Kubernetes {
     pub port_name: String,
     /// `_POD_NAME_IS_NODE_ID`: the deployer sets `node.name` from the pod name.
     pub pod_is_node_id: bool,
+    /// More labels the endpoint slices must carry (`app=state`), comma separated.
+    pub label_selector: Option<String>,
 }
 
 /// Reads the provider's name and its period.
@@ -86,6 +88,8 @@ pub(super) fn read(
             ca_file: or("OSS_MEMBERSHIP_K8S_CA_FILE", &format!("{mount}/ca.crt")),
             port_name: or("OSS_MEMBERSHIP_K8S_PORT_NAME", "transport"),
             pod_is_node_id: flag("OSS_MEMBERSHIP_K8S_POD_NAME_IS_NODE_ID", "false")?,
+            label_selector: Some(or("OSS_MEMBERSHIP_K8S_LABEL_SELECTOR", ""))
+                .filter(|s| !s.is_empty()),
         })
     } else {
         None

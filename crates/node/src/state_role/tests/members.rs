@@ -357,3 +357,65 @@ fn a_group_that_cannot_be_opened_again_stays_down_and_keeps_its_directory() {
     let r = starter.health().read();
     assert_eq!((r.down, r.restarts), (0, 0));
 }
+
+#[test]
+fn a_platform_listing_grows_the_root_group_after_it_held_still_and_never_removes() {
+    use super::split::{member_drivers_from, members_of, retry};
+    let mut cluster = Cluster::with_spares("platform", settings(), 1);
+    cluster.wait("a leader", |c| c.leader().is_some());
+    for i in 0..3 {
+        let replicas: Vec<NodeId> = cluster.names.iter().map(|(id, _)| *id).collect();
+        cluster.members[i]
+            .starter
+            .as_ref()
+            .expect("starter")
+            .start(
+                1,
+                &replicas,
+                Some(&oss_state::Kv::new(Config::default().max_bytes)),
+            )
+            .expect("root");
+    }
+    let groups = oss_state::ranges::RangeStore::new(super::super::NodeGroups::new(
+        cluster.names.clone(),
+        link(&cluster.addresses, &identity(&node_name(0), "e0")),
+        ClientSettings {
+            deadline: Duration::from_secs(20),
+            attempt: Duration::from_secs(10),
+            ..ClientSettings::default()
+        },
+    ));
+    retry("bootstrap", || groups.bootstrap(GROUP).ok());
+    cluster.start_joiner(3);
+    cluster.members[3]
+        .starter
+        .as_ref()
+        .expect("starter")
+        .start_as(1, &[], None, true)
+        .expect("root joiner");
+    // The platform lists the three voters and a fourth pod; the node ids
+    // are the ordinals (first id 0) and the target is four voters.
+    let platform = super::super::Platform {
+        voters: 4,
+        prefix: "n".to_owned(),
+        first_id: 0,
+        stable: Duration::from_millis(300),
+        view: Arc::new(|| Some(["n0", "n1", "n2", "n3"].map(str::to_owned).to_vec())),
+    };
+    let drivers = member_drivers_from(&cluster, 3, Some(platform));
+    retry("the root group to hold the fourth voter", || {
+        members_of(&cluster, 1)
+            .filter(|m| m.voters.contains(&3) && m.voters.len() == 4)
+            .map(|_| ())
+    });
+    // The listing losing a pod later removes nobody: only adds.
+    let held = members_of(&cluster, 1).expect("members");
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(
+        members_of(&cluster, 1).expect("members").voters,
+        held.voters
+    );
+    for d in &drivers {
+        d.stop();
+    }
+}

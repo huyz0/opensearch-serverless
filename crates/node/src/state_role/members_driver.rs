@@ -28,6 +28,9 @@ pub struct MemberSettings {
     pub auto: bool,
     /// The pause between passes.
     pub every: Duration,
+    /// The platform as the source of the wanted members of group 1; none
+    /// leaves them to the operator's register.
+    pub platform: Option<super::platform::Platform>,
 }
 
 /// Learners a group catches up at once.
@@ -108,8 +111,10 @@ impl MemberDriver {
         let join = thread::Builder::new()
             .name("state-members".to_owned())
             .spawn(move || {
+                let mut stable = super::platform::Stable::default();
                 while !flag.load(Ordering::SeqCst) {
-                    pass((&groups, &client, roots.as_ref(), own), &flag);
+                    let grow = settings.platform.as_ref().map(|p| (p, &mut stable));
+                    pass((&groups, &client, roots.as_ref(), own), grow, &flag);
                     let until = Instant::now()
                         .checked_add(settings.every)
                         .unwrap_or_else(Instant::now);
@@ -160,7 +165,12 @@ fn members_of(reply: Reply) -> Option<Members> {
 // leads it and the register names some. The register is read from the
 // leader itself (a confirmed read) and only a settled configuration is
 // acted on.
-fn root_step(groups: &GroupSet, own: NodeId, wait: Duration) {
+fn root_step(
+    groups: &GroupSet,
+    own: NodeId,
+    wait: Duration,
+    grow: Option<(&super::platform::Platform, &mut super::platform::Stable)>,
+) {
     let Some(service) = groups.get(ROOT).and_then(|e| e.slot.get()) else {
         return;
     };
@@ -170,13 +180,28 @@ fn root_step(groups: &GroupSet, own: NodeId, wait: Duration) {
     let ask = Request::Query(Query::Get {
         key: super::desired::DESIRED_KEY.to_owned(),
     });
-    let Reply::Value(Some((_, bytes))) = service.call(ask, wait) else {
-        return;
-    };
-    let Some(wanted) = super::desired::parse(&bytes) else {
+    let Reply::Value(stored) = service.call(ask, wait) else {
         return;
     };
     let Some(group) = members_of(service.call(Request::Query(Query::Members), wait)) else {
+        return;
+    };
+    let wanted = stored
+        .as_ref()
+        .and_then(|(_, bytes)| super::desired::parse(bytes));
+    // A register that is there and does not parse is left alone.
+    if stored.is_some() && wanted.is_none() {
+        return;
+    }
+    if let Some((platform, stable)) = grow {
+        grow_register(
+            &service,
+            wait,
+            (platform, stable),
+            (&group, stored.as_ref()),
+        );
+    }
+    let Some(wanted) = wanted else {
         return;
     };
     let root = super::desired::target(&wanted, &group);
@@ -192,14 +217,65 @@ fn root_step(groups: &GroupSet, own: NodeId, wait: Duration) {
     }
 }
 
+// Writes the wanted members the platform adds to, when the same additions
+// have been listed for the platform's window and the register holds nothing
+// the group has not yet reached (an operator's wish is never overwritten).
+fn grow_register(
+    service: &super::service::Service,
+    wait: Duration,
+    (platform, stable): (&super::platform::Platform, &mut super::platform::Stable),
+    (group, stored): (&Members, Option<&(u64, Vec<u8>)>),
+) {
+    let names = (platform.view)().unwrap_or_default();
+    let mut adds = super::platform::additions(platform, &names, group);
+    let converged = stored
+        .and_then(|(_, bytes)| super::desired::parse(bytes))
+        .is_none_or(|w| {
+            w.iter()
+                .map(|(id, _)| *id)
+                .collect::<std::collections::BTreeSet<_>>()
+                == group.voters
+        });
+    if !converged {
+        adds.clear();
+    }
+    let adds = stable.settled(adds, platform.stable);
+    if adds.is_empty() {
+        return;
+    }
+    let list: Vec<(NodeId, String)> = group
+        .voters
+        .iter()
+        .chain(adds.iter())
+        .filter_map(|id| Some((*id, super::platform::name_of(platform, *id)?)))
+        .collect();
+    let value = super::desired::encode(&list);
+    let Ok(rand) = oss_blob::register::initial_generation() else {
+        return;
+    };
+    let key = super::desired::DESIRED_KEY.to_owned();
+    let op = match stored {
+        None => Op::Create { key, value, rand },
+        Some((expected, _)) => Op::Swap {
+            key,
+            expected: *expected,
+            value,
+            rand,
+        },
+    };
+    // A lost race is a conflict: the next pass reads again.
+    let _ = service.call(Request::Op(op), wait);
+}
+
 // One look at every group this node leads. A failed read of group 1 leaves
 // every group as it is.
 fn pass(
     (groups, client, roots, own): (&GroupSet, &NodeGroups, &dyn Roots, NodeId),
+    grow: Option<(&super::platform::Platform, &mut super::platform::Stable)>,
     stop: &AtomicBool,
 ) {
     let wait = Duration::from_secs(2);
-    root_step(groups, own, wait);
+    root_step(groups, own, wait, grow);
     let mut leading = Vec::new();
     for id in groups.ids().into_iter().filter(|g| *g != ROOT) {
         if let Some(service) = groups.get(id).and_then(|e| e.slot.get())

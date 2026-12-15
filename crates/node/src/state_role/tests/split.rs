@@ -385,6 +385,14 @@ fn only_the_roots_own_members_change_its_map() {
 }
 
 pub(super) fn member_drivers(cluster: &Cluster, n: usize) -> Vec<super::super::MemberDriver> {
+    member_drivers_from(cluster, n, None)
+}
+
+pub(super) fn member_drivers_from(
+    cluster: &Cluster,
+    n: usize,
+    platform: Option<super::super::Platform>,
+) -> Vec<super::super::MemberDriver> {
     (0..n)
         .map(|i| {
             let names = cluster.names.clone();
@@ -411,6 +419,7 @@ pub(super) fn member_drivers(cluster: &Cluster, n: usize) -> Vec<super::super::M
                 super::super::MemberSettings {
                     auto: true,
                     every: Duration::from_millis(200),
+                    platform: platform.clone(),
                 },
             )
             .expect("driver")

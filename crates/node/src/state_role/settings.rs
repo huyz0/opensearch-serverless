@@ -148,6 +148,54 @@ pub const MEMBER_INTERVAL_MILLIS: LongSetting = LongSetting::new(
     Scope::Node,
     "How often a data group leader compares its members with the root group's.",
 );
+/// `serverless.state.membership.source`: where group 1's wanted members come from.
+pub const MEMBER_SOURCE: StrSetting = StrSetting::new(
+    "serverless.state.membership.source",
+    "register",
+    Scope::Node,
+    "Where the wanted members of the root state group come from: `register` (only the operator's \
+     `PUT /_serverless/state/members`) or `platform` (the node membership provider's list of \
+     pods named `<name_prefix><ordinal>`, voter id ordinal plus one, is added to the register: \
+     it only adds, never removes). `platform` needs a membership provider and a name prefix.",
+);
+/// `serverless.state.membership.platform.name_prefix`: the state pods' name up to the ordinal.
+pub const PLATFORM_PREFIX: StrSetting = StrSetting::new(
+    "serverless.state.membership.platform.name_prefix",
+    "",
+    Scope::Node,
+    "The name of the state StatefulSet's pods up to the ordinal, `state-` for `state-0`, \
+     `state-1`. Only candidates with such a name count; the provider's namespace and service \
+     already bound which pods are listed.",
+);
+/// `serverless.state.membership.platform.first_id`: the voter id of the pod with ordinal 0.
+pub const PLATFORM_FIRST_ID: LongSetting = LongSetting::new(
+    "serverless.state.membership.platform.first_id",
+    1,
+    0,
+    1_000_000,
+    Scope::Node,
+    "The voter id of the state pod with ordinal 0: a pod's voter id (`serverless.state.id`) is its \
+     ordinal plus this. Ids are never reused by the group.",
+);
+/// `serverless.state.membership.platform.voters`: the voters the platform source grows to.
+pub const PLATFORM_VOTERS: LongSetting = LongSetting::new(
+    "serverless.state.membership.platform.voters",
+    3,
+    1,
+    7,
+    Scope::Node,
+    "The most voters the platform source brings the root state group to.",
+);
+/// `serverless.state.membership.platform.stable_millis`: how long a listing must hold.
+pub const PLATFORM_STABLE_MILLIS: LongSetting = LongSetting::new(
+    "serverless.state.membership.platform.stable_millis",
+    60_000,
+    0,
+    3_600_000,
+    Scope::Node,
+    "How long the same additions must be listed by the platform before they are written to the \
+     wanted members.",
+);
 /// `serverless.state.max_groups`: the most groups a node holds.
 pub const MAX_GROUPS: LongSetting = LongSetting::new(
     "serverless.state.max_groups",
@@ -215,6 +263,11 @@ pub static SETTINGS: &[&Setting] = &[
     MAX_GROUPS.setting(),
     MEMBER_AUTO.setting(),
     MEMBER_INTERVAL_MILLIS.setting(),
+    MEMBER_SOURCE.setting(),
+    PLATFORM_PREFIX.setting(),
+    PLATFORM_FIRST_ID.setting(),
+    PLATFORM_VOTERS.setting(),
+    PLATFORM_STABLE_MILLIS.setting(),
     BACKEND.setting(),
     ENABLED.setting(),
     TICK_MILLIS.setting(),
@@ -300,6 +353,43 @@ pub struct Resolved {
     pub member: super::members_driver::MemberSettings,
 }
 
+// The platform source, when the settings choose it.
+fn platform(source: &dyn Source) -> Result<Option<super::platform::Platform>, SettingError> {
+    let bad = |key: &str, message: String| SettingError {
+        key: key.to_owned(),
+        message,
+    };
+    match MEMBER_SOURCE.get(source) {
+        "register" => Ok(None),
+        "platform" => {
+            let prefix = PLATFORM_PREFIX.get(source);
+            if prefix.is_empty() {
+                return Err(bad(
+                    PLATFORM_PREFIX.key(),
+                    "is needed with serverless.state.membership.source=platform".to_owned(),
+                ));
+            }
+            let shared = crate::platform_view::shared();
+            Ok(Some(super::platform::Platform {
+                voters: usize::try_from(PLATFORM_VOTERS.get(source)?).unwrap_or(3),
+                prefix: prefix.to_owned(),
+                first_id: u64::try_from(PLATFORM_FIRST_ID.get(source)?).unwrap_or(1),
+                stable: Duration::from_millis(
+                    u64::try_from(PLATFORM_STABLE_MILLIS.get(source)?).unwrap_or(60_000),
+                ),
+                view: std::sync::Arc::new(move || shared.names(VIEW_MAX_AGE)),
+            }))
+        }
+        other => Err(bad(
+            MEMBER_SOURCE.key(),
+            format!("[{other}] is not register or platform"),
+        )),
+    }
+}
+
+/// How old a listing may be and still count.
+const VIEW_MAX_AGE: Duration = Duration::from_secs(120);
+
 /// Reads the settings from `source`.
 ///
 /// # Errors
@@ -350,6 +440,7 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
             every: Duration::from_millis(
                 u64::try_from(MEMBER_INTERVAL_MILLIS.get(source)?).unwrap_or(5_000),
             ),
+            platform: platform(source)?,
         },
     })
 }

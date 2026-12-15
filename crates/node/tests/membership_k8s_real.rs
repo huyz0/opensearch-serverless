@@ -94,6 +94,7 @@ fn the_provider_sees_slice_changes_on_a_real_api_server() {
         ca_file: Some(ca.into()),
         port_name: "transport".to_owned(),
         pod_is_node_id: true,
+        label_selector: None,
     };
     let provider = KubernetesProvider::spawn(settings, Timing::production(Duration::from_secs(2)))
         .expect("spawn");

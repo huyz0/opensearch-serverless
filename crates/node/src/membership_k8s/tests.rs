@@ -193,6 +193,7 @@ fn settings(url: &str, dir: &std::path::Path) -> Settings {
         ca_file: None,
         port_name: "transport".to_owned(),
         pod_is_node_id: true,
+        label_selector: None,
     }
 }
 
