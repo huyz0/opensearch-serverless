@@ -15,6 +15,7 @@ mod link;
 mod members_driver;
 mod node_groups;
 mod reconcile;
+mod roster;
 mod service;
 pub mod settings;
 mod splitter;
@@ -30,6 +31,7 @@ pub use link::{LeaseOf, LinkError, Peer, PeerProcess, ReplicaOutbound, Transport
 pub use members_driver::{MemberDriver, MemberSettings, plan};
 pub use node_groups::NodeGroups;
 pub use reconcile::{Roots, RootsOver};
+pub use roster::Roster;
 pub use service::{Outbound, Service, ServiceSettings, Status};
 pub use splitter::{SplitSettings, Splitter, should_split};
 

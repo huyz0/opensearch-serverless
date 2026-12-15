@@ -1102,3 +1102,4 @@ src/local_copy/snapshot_peers.rs	new		docs/specs/ebs-snapshots: a snapshot take 
 src/snapshot_ebs.rs	new		docs/specs/ebs-snapshots: the switch, bound and holders source a take of an ebs index reads
 src/snapshot_ebs_setting.rs	new		docs/specs/ebs-snapshots: serverless.snapshots.take.ebs settings
 src/state_role/health.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/roster.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

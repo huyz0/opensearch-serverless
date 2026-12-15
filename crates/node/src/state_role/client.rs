@@ -15,6 +15,7 @@ use oss_state::{NodeId, Reply};
 use oss_transport::actions::state::{CALL_ACTION, StateFrame};
 
 use super::link::{LinkError, Peer, body_of};
+use super::roster::Roster;
 
 /// How a client waits and retries.
 #[derive(Clone, Debug)]
@@ -61,6 +62,7 @@ impl GroupClient {
         GroupStore::new(Group {
             group,
             members,
+            roster: None,
             peer,
             settings,
             leader: AtomicUsize::new(0),
@@ -73,6 +75,8 @@ impl GroupClient {
 pub struct Group {
     group: u64,
     members: Vec<(NodeId, String)>,
+    // The members the group itself names, when this client learns them.
+    roster: Option<Arc<Roster>>,
     peer: Arc<dyn Peer>,
     settings: ClientSettings,
     // The member that answered last, so a steady state is one hop.
@@ -93,11 +97,39 @@ impl Group {
         Self {
             group,
             members,
+            roster: None,
             peer,
             settings,
             leader: AtomicUsize::new(0),
             down_until: Mutex::new(None),
         }
+    }
+
+    /// A client of `group` asking the members `roster` holds now.
+    #[must_use]
+    pub fn learning(
+        group: u64,
+        roster: Arc<Roster>,
+        peer: Arc<dyn Peer>,
+        settings: ClientSettings,
+    ) -> Self {
+        Self {
+            roster: Some(roster),
+            ..Self::new(group, Vec::new(), peer, settings)
+        }
+    }
+
+    fn members_now(&self) -> Vec<(NodeId, String)> {
+        self.roster
+            .as_ref()
+            .map_or_else(|| self.members.clone(), |r| r.members())
+    }
+
+    // Reads the group's configuration again; true when the list changed hands.
+    fn learn(&self) -> bool {
+        self.roster
+            .as_ref()
+            .is_some_and(|r| r.refresh(self.peer.as_ref(), self.settings.attempt))
     }
 
     fn pause(&self, hop: usize, deadline: Instant) {
@@ -131,7 +163,8 @@ impl Group {
             body,
             ..StateFrame::default()
         };
-        let count = self.members.len();
+        let mut members = self.members_now();
+        let mut count = members.len();
         let mut at = self
             .leader
             .load(Ordering::Relaxed)
@@ -140,18 +173,26 @@ impl Group {
         for hop in 0..self.settings.max_hops {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() || count == 0 {
-                return None;
+                break;
             }
-            let (_, node) = self.members.get(at)?;
+            let (_, node) = members.get(at)?;
             let attempt = left.min(self.settings.attempt);
             let next = at.saturating_add(1).checked_rem(count).unwrap_or(0);
             match self.peer.call(node, CALL_ACTION, &frame, attempt) {
                 Ok(answer) => match body_of(&answer).and_then(|b| decode_reply(&b)) {
                     Some(Reply::NotLeader(hint)) => {
+                        // A leader this client does not know: the group has
+                        // members it has not heard of.
+                        if hint.is_some_and(|h| !members.iter().any(|(id, _)| *id == h))
+                            && self.learn()
+                        {
+                            members = self.members_now();
+                            count = members.len();
+                        }
                         at = hint
-                            .and_then(|h| self.members.iter().position(|(id, _)| *id == h))
+                            .and_then(|h| members.iter().position(|(id, _)| *id == h))
                             .filter(|p| *p != at)
-                            .unwrap_or(next);
+                            .unwrap_or_else(|| next.checked_rem(count).unwrap_or(0));
                         self.pause(hop, deadline);
                     }
                     Some(Reply::Busy) => {
@@ -185,6 +226,8 @@ impl Group {
                 }
             }
         }
+        // Every member tried: the list may be the problem.
+        self.learn();
         None
     }
 }

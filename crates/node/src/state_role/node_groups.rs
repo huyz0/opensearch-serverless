@@ -17,13 +17,14 @@ use oss_state::wire::Request;
 
 use super::client::{ClientSettings, Group};
 use super::link::Peer;
+use super::roster::Roster;
 
 /// Clients kept, one a group; the groups a node holds are far fewer.
 const MAX_CLIENTS: usize = 256;
 
 /// Groups reached over the transport.
 pub struct NodeGroups {
-    names: Vec<(NodeId, String)>,
+    roster: Arc<Roster>,
     peer: Arc<dyn Peer>,
     settings: ClientSettings,
     clients: Mutex<HashMap<u64, Arc<Group>>>,
@@ -39,7 +40,7 @@ impl NodeGroups {
         settings: ClientSettings,
     ) -> Self {
         Self {
-            names,
+            roster: Roster::new(names),
             peer,
             settings,
             clients: Mutex::new(HashMap::new()),
@@ -55,9 +56,9 @@ impl NodeGroups {
             }
         }
         Arc::clone(map.entry(group).or_insert_with(|| {
-            Arc::new(Group::new(
+            Arc::new(Group::learning(
                 group,
-                self.names.clone(),
+                Arc::clone(&self.roster),
                 Arc::clone(&self.peer),
                 self.settings.clone(),
             ))
@@ -67,10 +68,10 @@ impl NodeGroups {
     // From now on `group` is asked only on `replicas`.
     fn narrow(&self, group: u64, replicas: &[NodeId]) {
         let members: Vec<(NodeId, String)> = self
-            .names
-            .iter()
+            .roster
+            .members()
+            .into_iter()
             .filter(|(id, _)| replicas.contains(id))
-            .cloned()
             .collect();
         if members.is_empty() {
             return;
