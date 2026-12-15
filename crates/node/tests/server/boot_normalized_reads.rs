@@ -96,6 +96,14 @@ fn a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values() {
         collapsed.contains(r#""total":{"value":2,"relation":"eq"}"#),
         "{collapsed}"
     );
+    // A composite `terms` source reads the normalised values.
+    let composite =
+        ok(r#"{"size":0,"aggs":{"a":{"composite":{"sources":[{"s":{"terms":{"field":"k"}}}]}}}}"#);
+    assert!(
+        composite
+            .contains(r#"{"key":{"s":"bar"},"doc_count":1},{"key":{"s":"foo"},"doc_count":2}"#),
+        "{composite}"
+    );
     // A format is refused as on any keyword.
     let r = call(
         &node,
@@ -106,7 +114,6 @@ fn a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values() {
     assert_eq!(r.status, 400, "{}", r.text());
     // Every other read stays refused.
     for body in [
-        r#"{"size":0,"aggs":{"a":{"composite":{"sources":[{"s":{"terms":{"field":"k"}}}]}}}}"#,
         r#"{"size":0,"aggs":{"a":{"rare_terms":{"field":"k"}}}}"#,
         r#"{"size":0,"aggs":{"a":{"significant_terms":{"field":"k"}}}}"#,
         r#"{"size":0,"aggs":{"a":{"min":{"field":"k"}}}}"#,

@@ -22,6 +22,8 @@ pub enum Served {
     ValueCountAgg,
     /// `collapse`.
     Collapse,
+    /// A `terms` source of a `composite` aggregation.
+    Composite,
 }
 
 impl Field {
