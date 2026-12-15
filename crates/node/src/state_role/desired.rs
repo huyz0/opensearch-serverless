@@ -24,7 +24,11 @@ pub fn parse(bytes: &[u8]) -> Option<Vec<(NodeId, String)>> {
         let (id, name) = part.split_once('=')?;
         let id: NodeId = id.trim().parse().ok()?;
         let name = name.trim();
-        if name.is_empty() || name.len() > 255 || list.iter().any(|(i, _)| *i == id) {
+        if name.is_empty()
+            || name.len() > 255
+            || list.len() >= MAX_VOTERS
+            || list.iter().any(|(i, _)| *i == id)
+        {
             return None;
         }
         list.push((id, name.to_owned()));
@@ -52,7 +56,10 @@ pub fn target(wanted: &[(NodeId, String)], group: &Members) -> Members {
         root.voters.insert(*id);
         root.names.insert(*id, name.clone());
     }
-    if root.voters.iter().all(|i| group.voters.contains(i)) {
+    // A full group (seven voters) cannot promote the missing one until a
+    // member it does not want leaves, so it may remove then.
+    let full = group.voters.len() >= MAX_VOTERS;
+    if full || root.voters.iter().all(|i| group.voters.contains(i)) {
         root.removed = group
             .voters
             .iter()
@@ -132,6 +139,22 @@ mod tests {
         assert!(root.removed.is_empty());
         // A group that already is the wanted set plans nothing.
         assert_eq!(step(&mut group, &w(&[1, 2, 3]), 1), None);
+    }
+
+    #[test]
+    fn a_full_group_swaps_one_voter_to_the_end() {
+        let mut group = Members::bootstrap(&[1, 2, 3, 4, 5, 6, 7]);
+        let wanted = w(&[1, 2, 3, 4, 5, 6, 8]);
+        let mut ops = Vec::new();
+        while let Some(op) = step(&mut group, &wanted, 1) {
+            ops.push(op);
+            assert!(ops.len() < 10, "{ops:?}");
+        }
+        assert_eq!(
+            group.voters.iter().copied().collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 5, 6, 8]
+        );
+        assert!(group.learners.is_empty());
     }
 
     #[test]

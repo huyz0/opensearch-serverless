@@ -263,3 +263,29 @@ impl Handler for CallHandler {
         .map_err(|_| RemoteException::status("answer too large", "INTERNAL_SERVER_ERROR"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oss_state::Op;
+    use oss_state::wire::Request;
+
+    #[test]
+    fn the_wanted_members_register_takes_a_valid_list_and_is_never_deleted() {
+        let write = |value: &[u8]| {
+            Request::Op(Op::Create {
+                key: super::super::DESIRED_KEY.to_owned(),
+                value: value.to_vec(),
+                rand: 1,
+            })
+        };
+        assert!(map_write_ok(&write(b"1=a,2=b"), 2));
+        assert!(!map_write_ok(&write(b"junk"), 2));
+        assert!(!map_write_ok(&write(&2_u64.to_le_bytes()), 2));
+        let delete = Request::Op(Op::Delete {
+            key: super::super::DESIRED_KEY.to_owned(),
+            expected: 1,
+        });
+        assert!(!map_write_ok(&delete, 2));
+    }
+}
