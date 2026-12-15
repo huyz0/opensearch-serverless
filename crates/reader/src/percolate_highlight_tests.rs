@@ -81,6 +81,7 @@ fn plan_of(tag: &str) -> Plan {
                 query: None,
             },
             query: None,
+            custom: None,
         }],
         percolate: None,
     }

@@ -355,7 +355,7 @@ pub(crate) fn fill<S: BlobStore + 'static>(
         if fetches || !result.before.is_empty() {
             let fields = hit_fields(spec, (&shard.meta.mapping, &shard.meta.analysis));
             let plan = match &spec.highlight {
-                Some(h) => highlight::plan(h, &shard.meta.mapping, query),
+                Some(h) => highlight::plan(h, (&shard.meta.mapping, &shard.meta.analysis), query),
                 None => Ok(None),
             };
             match (fields, plan) {

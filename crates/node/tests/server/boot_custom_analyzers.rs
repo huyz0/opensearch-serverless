@@ -67,6 +67,15 @@ fn a_defined_analyzer_indexes_and_matches_with_the_same_terms() {
     assert!(hits(r#"{"match_phrase":{"t":"cafe and bar"}}"#));
     assert!(hits(r#"{"match":{"std":"café"}}"#));
     assert!(!hits(r#"{"match":{"std":"cafe"}}"#));
+    // Highlight re-analyses the stored value with the same analyzer.
+    let h = call(
+        &node,
+        "POST",
+        "/a/_search",
+        Some(r#"{"query":{"match":{"t":"CAFE"}},"highlight":{"fields":{"t":{}}}}"#),
+    );
+    assert_eq!(h.status, 200, "{}", h.text());
+    assert!(h.text().contains("<em>"), "{}", h.text());
     // The stored descriptor keeps the stock keys, so the settings read back.
     let s = call(&node, "GET", "/a/_settings", None);
     assert!(s.text().contains("folding"), "{}", s.text());
@@ -331,12 +340,18 @@ fn every_read_of_a_normalised_keyword_is_served_or_refused() {
     ] {
         assert_eq!(total(&format!(r#"{{"query":{q}}}"#)), 1, "{q}");
     }
-    for body in [
-        r#"{"query":{"match_all":{}},"highlight":{"fields":{"k":{}}}}"#,
-        r#"{"query":{"match_phrase":{"k":"ABC"}}}"#,
-    ] {
-        assert_eq!(search(body).status, 400, "{body}");
-    }
+    assert_eq!(
+        search(r#"{"query":{"match_phrase":{"k":"ABC"}}}"#).status,
+        400
+    );
+    // Highlight shows the stored value where the normalised term matched.
+    let r = search(r#"{"query":{"term":{"k":"ABC"}},"highlight":{"fields":{"k":{}}}}"#);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(
+        r.text().contains(r#""highlight":{"k":["<em>Abc</em>"]}"#),
+        "{}",
+        r.text()
+    );
     // A normalizer that empties a value still makes its one (empty) term, as
     // in OpenSearch; a normalizer cannot be set on an existing field.
     assert_eq!(put("9", r#"{"w":"x"}"#), 201);

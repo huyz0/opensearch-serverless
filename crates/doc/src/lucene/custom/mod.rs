@@ -19,6 +19,7 @@ pub use normalizer::normalize;
 pub use stages::{Part, Staged, staged_inline};
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use lucene_analysis::Analyzer;
 use lucene_analysis::factory::CustomAnalyzer;
@@ -254,8 +255,8 @@ pub fn from_descriptor(settings: &[u8]) -> Result<Option<Registry>, AnalysisErro
 /// The analyzers an index's settings define, by name.
 #[derive(Default)]
 pub struct Registry {
-    analyzers: BTreeMap<String, Analyzer>,
-    normalizers: BTreeMap<String, Analyzer>,
+    analyzers: BTreeMap<String, Arc<Analyzer>>,
+    normalizers: BTreeMap<String, Arc<Analyzer>>,
     /// The settings these were built from, which `explain` builds the stages of one from.
     settings: Vec<(String, Vec<String>)>,
 }
@@ -294,12 +295,15 @@ impl Registry {
         let mut analyzers = BTreeMap::new();
         for (name, params) in &defs.analyzers {
             // ALLOC: one analyzer a definition, at most MAX_ANALYZERS.
-            analyzers.insert(name.clone(), build(name, params, &defs)?);
+            analyzers.insert(name.clone(), Arc::new(build(name, params, &defs)?));
         }
         let mut normalizers = BTreeMap::new();
         for (name, params) in &defs.normalizers {
             // ALLOC: one normalizer a definition, at most MAX_ANALYZERS.
-            normalizers.insert(name.clone(), normalizer::build(name, params, &defs)?);
+            normalizers.insert(
+                name.clone(),
+                Arc::new(normalizer::build(name, params, &defs)?),
+            );
         }
         // ALLOC: the settings again, inside the 64 KiB bound.
         let settings = settings
@@ -316,18 +320,30 @@ impl Registry {
 
     /// The analyzer named `name`, when the index defines it.
     pub fn get(&self, name: &str) -> Option<&Analyzer> {
-        self.analyzers.get(name)
+        self.analyzers.get(name).map(|a| &**a)
     }
 
     /// Removes and returns the analyzer named `name`.
     pub fn take(mut self, name: &str) -> Option<Analyzer> {
-        self.analyzers.remove(name)
+        self.analyzers
+            .remove(name)
+            .and_then(|a| Arc::try_unwrap(a).ok())
     }
 
     /// The normalizer named `name`: a keyword tokenizer with the char filters
     /// and filters it lists, which turns a keyword value into its one term.
     pub fn normalizer(&self, name: &str) -> Option<&Analyzer> {
-        self.normalizers.get(name)
+        self.normalizers.get(name).map(|a| &**a)
+    }
+
+    /// A shared handle to the analyzer named `name`.
+    pub fn analyzer_arc(&self, name: &str) -> Option<Arc<Analyzer>> {
+        self.analyzers.get(name).cloned()
+    }
+
+    /// A shared handle to the normalizer named `name`.
+    pub fn normalizer_arc(&self, name: &str) -> Option<Arc<Analyzer>> {
+        self.normalizers.get(name).cloned()
     }
 
     /// The defined normalizer names, sorted.

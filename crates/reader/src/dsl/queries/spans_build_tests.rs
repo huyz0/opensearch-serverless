@@ -238,7 +238,7 @@ fn a_span_query_s_terms_are_highlighted() {
     let mapping = Mapping::from_json(MAPPING).expect("mapping");
     let mut query = BooleanQuery::default();
     query.must.push(built(&q).expect("builds"));
-    let p = plan(&spec, &mapping, &query)
+    let p = plan(&spec, (&mapping, &Default::default()), &query)
         .expect("plans")
         .expect("a field");
     let mut h = Highlighters::new(&p).expect("highlighters");
