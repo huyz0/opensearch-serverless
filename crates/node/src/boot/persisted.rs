@@ -19,6 +19,7 @@ use oss_writer::publish::staging;
 use super::config::NodeConfig;
 
 mod moved;
+pub mod node_settings;
 pub use moved::moved;
 
 /// The environment, with each moved variable answered from `held` or, when

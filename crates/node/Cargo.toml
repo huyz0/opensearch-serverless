@@ -98,6 +98,10 @@ serde = { version = "=1.0.229", features = ["derive"], optional = true }
 # A forwarded search's query as the JSON the reader parses.
 serde_json = { version = "=1.0.145", optional = true }
 jiff = { workspace = true, optional = true }
+# `opensearch.yml`, read once at start (docs/specs/node-settings-file): pure safe Rust, YAML 1.2, MIT OR Apache-2.0; no default features (no encoding detection).
+saphyr = { version = "=0.4.1", default-features = false }
+# The parser `saphyr` loads through, named to set its loader (raw scalar text, no aliases); same repository and licence.
+saphyr-parser = { version = "=0.4.1" }
 # SAML responses: the strict XML parser and signature check (docs/adr/0146).
 oss-xmldsig = { workspace = true, optional = true }
 # SAML: the response, the AuthnRequest and the exchanged token's parts; Kerberos: the Negotiate token.
