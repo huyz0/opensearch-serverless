@@ -91,6 +91,20 @@ Z4 found writes gaining nothing from an early revoke. A survivor forwards each w
 
 The default stays on: no request is added, and the only change is an earlier 503 for a write whose owner is gone, which is the answer it would get later anyway.
 
+## Z8. What the heartbeat costs a booted fleet (2026-12-15)
+
+`serverless.lease.heartbeat` and `serverless.lease.heartbeat.zone_verdict` stay off by default. The lease-heartbeat spec keeps `verdict` off until its cost is counted on a fleet: transport bytes, cross-zone bytes and CPU of the ping path (its AC-11 has only a payload size, a framing estimate and the ring's CPU). Z5 and the hung-handshake fix took away the reason the zone verdict gained nothing.
+
+Z8 counts the cost, and decides nothing. Twelve nodes in three zones run idle in one process, 60 s leases, first with the heartbeat off and then with `verdict` and the zone verdict on (set through `_cluster/settings`, as an operator would). The fleet waits for every lease to carry the heartbeat role, then counts over the same window in each mode:
+- each node's bytes for the heartbeat, probe and dead actions from its `serverless_cost` transport counts, split same-zone and cross-zone, as an hour a node;
+- the CPU of the ping and verdict threads (`lease-heartbeat`, `lease-verdict`) from `/proc/self/task`, and the whole process's CPU in each window; the handler's side runs on shared transport threads, so only the process difference holds it.
+
+A ping round's S3 requests are not counted again here: `crates/node/tests/heartbeat_ping.rs` already holds that a round makes none.
+
+The numbers go to RESULTS.md and to a later decision on the defaults (two reviews). **Counted** (RESULTS.md, one run): about 0.66 MB a node an hour, 0.53 MB of it across zones (limit 10 MB); the ping and verdict threads about 11 ms of CPU a node a minute; the process difference within noise.
+
+Known open items for that decision, from the lease-heartbeat spec: the stand-down sample is the deterministic top 20 by rank, not random; a verdict whose index step fails leaves the index entry until a later read.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -102,3 +116,4 @@ The default stays on: no request is added, and the only change is an earlier 503
 - AC-6: a lease says the lifetime it was stamped for, the Java decoder reads such a lease (recorded fixture) and keeps its expiry, a lease without it reads its renewal from the reader's lease time, and early revoke judges an anchored lease by its own stamp.
 - AC-8 (Z4): booted, heartbeat `verdict` with `zone_verdict` on: when a whole zone of three node processes is stopped, the shard owner's lease reads revoked before its expiry less the skew margin; writes through a survivor are acknowledged again; after the zone resumes no acknowledged write is lost and none is counted twice. The runs with the heartbeat off and with `verdict` alone are measured, not asserted (RESULTS.md).
 - AC-9 (Z5): a forward waiting for a stopped owner ends, as a timeout and with no S3 request, within a check of this node's view saying the owner's process is revoked, replaced or past its expiry plus the skew margin. A bulk is not sent to a lapsed owner, and that owner is not marked departed. A live owner, or the setting off, waits the timeout out. Booted, with the zone verdict on, writes resume within 5 s and two margins of the owner's expiry less the margin.
+- AC-10 (Z8): booted, provisional: heartbeat transport bytes and cross-zone bytes a node an hour, and ping-thread and process CPU, counted over the same idle window with the heartbeat off and with `verdict` and the zone verdict on; cross-zone heartbeat bytes stay under the lease-heartbeat limit (10 MB a node an hour).

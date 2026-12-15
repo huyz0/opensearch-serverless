@@ -40,3 +40,17 @@ Findings:
 |---|---|---|
 | on | 32.5 s | 45.7 s (62.0 s) |
 | off | 55.4 s (by the successor) | 55.3 s (61.4 s after the first fix, 92 s before it) |
+
+## Z8: what the heartbeat costs an idle fleet (2026-12-15, provisional)
+
+`crates/node/tests/heartbeat_cost_boot.rs`, `measure_what_the_heartbeat_costs_an_idle_fleet` (ignored; run with `--ignored --nocapture`). Twelve idle nodes in three zones in one process, 60 s leases. Each mode is counted over the same 60 s window: first the heartbeat off, then `verdict` with the zone verdict on, set through `_cluster/settings` and counted once every lease carried the heartbeat role and a refresh had passed. Bytes are the cost meter's wire frame bytes for the heartbeat, probe and dead actions, sent plus received, and do not count connection handshakes. One run.
+
+| heartbeat | same-zone bytes a node an hour | cross-zone bytes a node an hour | ping and verdict threads, CPU a node a minute | process CPU, all 12 nodes |
+|---|---|---|---|---|
+| off | 0 | 0 | 0.9 ms | 6.68 s in 60 s |
+| verdict + zone verdict | 128,460 | 531,299 | 11.2 ms | 6.54 s in 60 s |
+
+- About 0.66 MB a node an hour, of which 0.53 MB crosses zones, against the lease-heartbeat spec's limit of 10 MB. The earlier estimate was 0.54 MB an hour each way, with a third of it crossing zones. Since Z1, two of a node's three watchers are in other zones, so about four fifths of the bytes cross.
+- 0.53 MB a node an hour is about 0.39 GB a node a month. At an assumed $0.01 per GB in each direction between zones, that is under one cent a node a month.
+- The ping and verdict threads use about 0.02% of a core a node. The answering side runs on the shared transport threads. The process difference between the two windows is within noise: the idle fleet's other loops use about 0.9% of a core a node either way.
+- No suspect appeared in either window, so no probe or dead message was sent. A ping round makes no S3 request (`crates/node/tests/heartbeat_ping.rs`).
