@@ -20,12 +20,16 @@ pub(crate) const CANCELLATION_PEER: StrSetting = StrSetting::new(
 
 /// `serverless.branch.cancellation_poll_millis`: how often a gateway with
 /// requests in flight reads the access register to learn of a revocation.
-/// Each poll is one GET while any request is running and none while the
-/// gateway is idle; a revocation interrupts running requests within one
-/// period.
+/// Each poll is one GET (two for a paged registration) while any request
+/// or authorized TLS connection is tracked, including an idle keepalive
+/// connection, and none once nothing is tracked. A revocation interrupts
+/// running requests within one period; a finished response is checked
+/// against the register directly whatever the period. The default, 1000 ms,
+/// was chosen by two independent reviews: 3,600 GETs an hour for a busy
+/// gateway instead of 72,000 at 50 ms.
 pub(crate) const CANCELLATION_POLL_MILLIS: LongSetting = LongSetting::new(
     "serverless.branch.cancellation_poll_millis",
-    50,
+    1000,
     10,
     60_000,
     Scope::Node,

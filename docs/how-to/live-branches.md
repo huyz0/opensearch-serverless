@@ -373,8 +373,8 @@ an operation or policy fence. Never clear a register on a timeout alone.
 
 A TLS handshake reserves local capacity. Until the first authorized
 request, it causes no gateway registration or storage polling. Once
-authorized, keepalive holds a ticket and can keep the watcher reading
-every 50 ms. Close unused clients. The separate limits are 256 TLS
+authorized, keepalive holds a ticket and keeps the watcher reading once
+per poll period (1 s by default). Close unused clients. The separate limits are 256 TLS
 connections and 256 active HTTP operations per gateway, also subject
 to listener and worker limits.
 
@@ -626,9 +626,13 @@ is needed. Paged registrations and final output checks use S3 directly.
 ### Gateway poll period and capacity
 
 A gateway with requests or TLS connections in flight reads the access
-register every `serverless.branch.cancellation_poll_millis` (default 50)
-to learn of a revocation, so a busy gateway host issues up to 20 GETs a
-second at the default. An idle gateway issues none. A longer period cuts
+register every `serverless.branch.cancellation_poll_millis` (default
+1000) to learn of a revocation, so a busy gateway host issues one GET a
+second at the default, 3,600 an hour, or two for a paged registration.
+An idle keepalive TLS connection counts as busy; a gateway with nothing
+tracked issues none. A finished response is always checked against the
+register directly, so the period only bounds how fast running work and
+TLS output are interrupted. A longer period cuts
 that cost in proportion and lengthens, by the same amount, the time a
 revocation takes to interrupt running requests and to let a source
 policy fence finish. Set it on the source before creating the child, as

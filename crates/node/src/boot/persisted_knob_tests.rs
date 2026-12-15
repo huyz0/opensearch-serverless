@@ -309,7 +309,7 @@ fn the_branch_gateway_knobs_come_from_the_register_and_the_peer_variable_is_igno
     let mut none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
     crate::boot::gateway::setting::read(&mut none, &held_none()).expect("valid");
     assert_eq!(none.branch_check_peer, None);
-    assert_eq!(none.branch_poll_millis, 50);
+    assert_eq!(none.branch_poll_millis, 1000);
     assert_eq!(none.branch_max_operations, 256);
     let warned = warnings(&env(&pairs), &held);
     assert_eq!(warned.len(), 1, "{warned:?}");
