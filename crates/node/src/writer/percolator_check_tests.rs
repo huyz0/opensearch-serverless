@@ -240,3 +240,37 @@ fn a_stored_query_is_extracted_as_java_extracts_it() {
         Ok(narrowed(&[("k", "x")], false, false, 1))
     );
 }
+
+#[test]
+fn a_query_on_a_field_the_index_analyzes_is_extracted_with_that_analyzer() {
+    use std::sync::Arc;
+    let registry = oss_doc::lucene::custom::Registry::from_settings(&[
+        (
+            "index.analysis.analyzer.folding.tokenizer".to_owned(),
+            vec!["whitespace".to_owned()],
+        ),
+        (
+            "index.analysis.analyzer.folding.filter".to_owned(),
+            vec!["lowercase".to_owned()],
+        ),
+    ])
+    .expect("registry");
+    let mapping = r#"{"properties":{"query":{"type":"percolator"},"t":{"type":"text","analyzer":"folding"}}}"#;
+    let m = Mapping::from_descriptor(Some(mapping)).expect("mapping");
+    let query = r#"{"match":{"t":"CAFE Bar"}}"#;
+    // Without the index's analyzers the field cannot be read.
+    assert!(QueryCheck::default().analyze(&m, "query", query).is_err());
+    let check = QueryCheck::default().with_analysis(Some(Arc::new(registry)));
+    let Extracted::Narrowed { mut terms, .. } = check.analyze(&m, "query", query).expect("checked")
+    else {
+        panic!("narrowed");
+    };
+    terms.sort();
+    assert_eq!(
+        terms,
+        [
+            ("t".to_owned(), b"bar".to_vec()),
+            ("t".to_owned(), b"cafe".to_vec())
+        ]
+    );
+}

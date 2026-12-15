@@ -540,6 +540,7 @@ src/percolate_highlight.rs	port	modules/percolator/src/main/java/org/opensearch/
 src/percolate_highlight_tests.rs	new		the names of a percolated document's highlighted fields
 src/percolate_candidates.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorFieldMapper.java@3.10.0	createCandidateQuery's matches as per-stored-query term counts against the minimum doc value, ORed with failed; every live document under a Java range field; the candidates holding complete split off for the verification shortcut
 src/percolate_candidates_tests.rs	new		the candidates over in-memory stored segments
+src/percolate_custom_tests.rs	new		the documents given to a percolate query indexed with the analyzers an index defines
 src/percolate_duel_tests.rs	new		CandidateQueryTests.testDuel: random stored queries and documents against verifying every one
 src/percolate_shortcut_tests.rs	new		the candidates holding complete split off for the verification shortcut
 src/aggs/metric/weighted.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/WeightedAvgAggregationBuilder.java@3.10.0	the body (MultiValuesSourceParseHelper, MultiValuesSourceFieldConfig), the fields' resolution, the node, and InternalWeightedAvg's value; the reduce is in partial.rs

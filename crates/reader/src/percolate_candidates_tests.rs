@@ -419,6 +419,9 @@ fn a_java_range_field_or_no_extracted_terms_falls_back() {
     assert_eq!(candidates_of(bare, &failed_only, &doc), [1]);
 }
 
+#[path = "percolate_custom_tests.rs"]
+mod custom;
+
 #[path = "percolate_duel_tests.rs"]
 mod duel;
 

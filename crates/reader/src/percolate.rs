@@ -11,6 +11,7 @@
 //! there, as `PercolateQuery` scores with scores needed.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use lucene_search::extended_query::{DocAndScoreQuery, ExtendedQuery};
 use lucene_search::field_norms::FieldNorms;
@@ -192,20 +193,29 @@ fn records(documents: &[String]) -> Vec<WalRecord<'_>> {
 pub(crate) fn index_documents(
     mapping: &DocMapping,
     documents: &[String],
-    cx: &QueryContext<'_>,
+    (cx, analysis): (
+        &QueryContext<'_>,
+        Option<Arc<oss_doc::lucene::custom::Registry>>,
+    ),
 ) -> Result<Overlay, Failure> {
     let records = records(documents);
     let modules = cx.pinned.map(|p| p.modules()).unwrap_or_default();
     let bytes = estimate_bytes(&records);
-    Overlay::build_over_with(mapping, &records, -1, bytes, &Default::default(), &modules).map_err(
-        |e| match e {
-            crate::overlay::BuildError::Record { reason, .. } => {
-                Failure::plain("mapper_parsing_exception", reason)
-            }
-            // ALLOC: error path; one message.
-            other => engine(format!("{other:?}")),
-        },
+    Overlay::build_over_analyzed(
+        mapping,
+        &records,
+        (-1, bytes),
+        &Default::default(),
+        &modules,
+        analysis,
     )
+    .map_err(|e| match e {
+        crate::overlay::BuildError::Record { reason, .. } => {
+            Failure::plain("mapper_parsing_exception", reason)
+        }
+        // ALLOC: error path; one message.
+        other => engine(format!("{other:?}")),
+    })
 }
 
 /// The bytes a search's percolate queries hold on a shard of `docs`
@@ -377,7 +387,7 @@ pub(crate) fn stored_context<'a, S: BlobStore + 'static>(
         max_doc: overlay.doc_count(),
         knn: None,
         pinned: cx.pinned,
-        custom: None,
+        custom: cx.custom,
         now_millis: cx.now_millis,
         shard: None,
         volatile: None,
@@ -410,7 +420,11 @@ pub(crate) fn run<S: BlobStore + 'static>(
             ));
         }
         check_field(&mapping, &node.field)?;
-        let overlay = index_documents(&mapping, &node.documents, cx)?;
+        let overlay = index_documents(
+            &mapping,
+            &node.documents,
+            (cx, shard.meta.analysis.0.clone()),
+        )?;
         let stored_cx = stored_context(shard, &overlay, cx);
         let Some(own) = overlay.reader() else {
             return Err(engine("the given documents built no segment"));

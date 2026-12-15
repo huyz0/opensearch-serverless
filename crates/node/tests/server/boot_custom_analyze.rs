@@ -303,7 +303,7 @@ fn term_vectors_use_the_analyzers_and_normalizers_the_index_defines() {
 
 // AC-20
 #[test]
-fn percolate_refuses_a_field_with_an_index_defined_analyzer() {
+fn percolate_matches_through_the_analyzers_an_index_defines() {
     let dir = TempDir::new("boot-custom-percolate");
     let node = boot(dir.path());
     let create = r#"{
@@ -319,29 +319,39 @@ fn percolate_refuses_a_field_with_an_index_defined_analyzer() {
       }}
     }"#;
     assert_eq!(call(&node, "PUT", "/p", Some(create)).status, 200);
-    // A stored query on such a field is refused, never indexed with the
-    // standard analyzer's terms.
-    let r = call(
-        &node,
-        "PUT",
-        "/p/_doc/1?refresh=true",
-        Some(r#"{"q":{"match":{"t":"AND"}}}"#),
-    );
-    assert_eq!(r.status, 400, "{}", r.text());
-    // A query on a standard field is stored, and a document with a field
-    // the index analyses itself is refused when percolated.
-    let r = call(
-        &node,
-        "PUT",
-        "/p/_doc/2?refresh=true",
-        Some(r#"{"q":{"match":{"s":"plain"}}}"#),
-    );
-    assert!(r.status == 200 || r.status == 201, "{}", r.text());
-    let r = call(
-        &node,
-        "POST",
-        "/p/_search",
-        Some(r#"{"query":{"percolate":{"field":"q","document":{"t":"Cafe & Bar"}}}}"#),
-    );
-    assert_eq!(r.status, 400, "{}", r.text());
+    for (id, query) in [
+        ("1", r#"{"match":{"t":"AND"}}"#),
+        ("2", r#"{"match":{"s":"plain"}}"#),
+        ("3", r#"{"match":{"t":"nothing"}}"#),
+    ] {
+        let r = call(
+            &node,
+            "PUT",
+            &format!("/p/_doc/{id}?refresh=true"),
+            Some(&format!(r#"{{"q":{query}}}"#)),
+        );
+        assert!(r.status == 200 || r.status == 201, "{}", r.text());
+    }
+    let ids = |document: &str| -> Vec<String> {
+        let body = format!(r#"{{"query":{{"percolate":{{"field":"q","document":{document}}}}}}}"#);
+        let r = call(&node, "POST", "/p/_search", Some(&body));
+        assert_eq!(r.status, 200, "{}", r.text());
+        let text = r.text();
+        let mut found: Vec<String> = text
+            .match_indices(r#""_id":""#)
+            .map(|(at, m)| {
+                text[at + m.len()..]
+                    .split('"')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    // The `&` becomes `and` in the document as it did in the stored query.
+    assert_eq!(ids(r#"{"t":"Cafe & Bar"}"#), ["1"]);
+    assert_eq!(ids(r#"{"t":"Cafe nothing","s":"plain"}"#), ["2", "3"]);
+    assert!(ids(r#"{"t":"Cafe"}"#).is_empty());
 }
