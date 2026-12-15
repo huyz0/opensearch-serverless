@@ -27,6 +27,7 @@ mod quorum_log;
 mod refresh;
 mod renew;
 mod revoke;
+mod sample;
 mod secret;
 mod stamp;
 mod takeover;

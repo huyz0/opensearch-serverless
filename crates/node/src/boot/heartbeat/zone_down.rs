@@ -10,7 +10,7 @@
 //! zones silent to it), a two-zone fleet and nodes with no zone still stand
 //! down.
 
-use oss_cluster::lease::heartbeat::{probe_peers, watchers};
+use oss_cluster::lease::heartbeat::{sample_peers, watchers};
 use oss_cluster::lease::verdict::{SAMPLE, stands_down};
 use oss_format::NodeLease;
 
@@ -31,19 +31,21 @@ pub enum Standing {
     CutOff,
 }
 
-/// Pings a sample of peers outside the suspect's ring and says whether this
-/// node may judge `suspect`; `zones` allows [`Standing::ZoneDown`].
+/// Pings a sample of peers outside the suspect's ring, ranked under `salt`
+/// (a fresh one each judgement samples afresh), and says whether this node
+/// may judge `suspect`; `zones` allows [`Standing::ZoneDown`].
 pub fn standing(
     ping: &dyn Ping,
     live: &[NodeLease],
     me: &str,
     suspect: &NodeLease,
     zones: bool,
+    salt: u64,
 ) -> Standing {
     let mut exclude = watchers(suspect, live);
     exclude.push(suspect.node_id.clone()); // ALLOC: one id.
     // ALLOC: the sample, at most SAMPLE leases.
-    let sample: Vec<&NodeLease> = probe_peers(me, live, &exclude, SAMPLE)
+    let sample: Vec<&NodeLease> = sample_peers(me, live, &exclude, SAMPLE, salt)
         .iter()
         .filter_map(|id| live.iter().find(|l| &l.node_id == id))
         .collect();

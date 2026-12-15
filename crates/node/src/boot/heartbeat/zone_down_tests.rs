@@ -322,7 +322,7 @@ fn a_minority_observer_still_stands_down() {
     let me = live.iter().find(|l| l.zone() == Some("c")).unwrap();
     for suspect in live.iter().filter(|l| l.zone() == Some("a")) {
         assert_eq!(
-            standing(&heard, &live, &me.node_id, suspect, true),
+            standing(&heard, &live, &me.node_id, suspect, true, 0),
             Standing::CutOff,
             "{}",
             suspect.node_id

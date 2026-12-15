@@ -121,12 +121,38 @@ pub fn watchers(node: &NodeLease, live: &[NodeLease]) -> Vec<String> {
 /// the same ids pick the same peers, and they are not the watchers.
 pub fn probe_peers(target: &str, live: &[NodeLease], exclude: &[String], n: usize) -> Vec<String> {
     // ALLOC: the salted watched id, one a verdict.
-    let salted = format!("probe\0{target}");
+    ranked_peers(target, &format!("probe\0{target}"), live, exclude, n)
+}
+
+/// The ids of up to `n` live nodes that answer heartbeats for observer `me`
+/// to sample before it judges: never `me` or a node in `exclude`, ranked by
+/// the rendezvous hash under `salt`. A fresh salt each judgement samples
+/// afresh, so no peer stays out of one observer's sample for good.
+pub fn sample_peers(
+    me: &str,
+    live: &[NodeLease],
+    exclude: &[String],
+    n: usize,
+    salt: u64,
+) -> Vec<String> {
+    // ALLOC: the salted observer id, one a judgement.
+    ranked_peers(me, &format!("sample\0{me}\0{salt}"), live, exclude, n)
+}
+
+/// Up to `n` live nodes that answer heartbeats, never `target` or a node in
+/// `exclude`, ranked by their score under `salted`.
+fn ranked_peers(
+    target: &str,
+    salted: &str,
+    live: &[NodeLease],
+    exclude: &[String],
+    n: usize,
+) -> Vec<String> {
     // ALLOC: one entry a live node, at most max_members.
     let mut ranked: Vec<(u64, &str)> = live
         .iter()
         .filter(|l| l.node_id != target && answers_heartbeats(l) && !exclude.contains(&l.node_id))
-        .map(|l| (score(&l.node_id, &salted), l.node_id.as_str()))
+        .map(|l| (score(&l.node_id, salted), l.node_id.as_str()))
         .collect(); // ALLOC: one entry a live node, at most max_members.
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
     ranked
