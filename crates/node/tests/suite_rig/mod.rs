@@ -12,6 +12,8 @@ mod support;
 
 #[path = "freeze.rs"]
 mod freeze;
+#[path = "sent.rs"]
+mod sent;
 
 pub use freeze::Freezer;
 
@@ -307,36 +309,6 @@ impl Cluster {
     /// The node in `slot`.
     pub fn node(&self, slot: usize) -> &Node {
         self.nodes[slot].as_ref().expect("the node is running")
-    }
-
-    /// How many `op` requests the emulator has counted.
-    pub fn sent(&self, op: S3Op) -> u64 {
-        use oss_blob::BlobStore;
-        match &self._backing {
-            Backing::Emulated(server) => server.store().meter().count(op),
-            Backing::RustFs(..) => panic!("RustFS has no meter"),
-        }
-    }
-
-    /// How many `op` requests the emulator has counted for keys starting
-    /// with `prefix`.
-    pub fn sent_under(&self, op: S3Op, prefix: &str) -> u64 {
-        match &self._backing {
-            Backing::Emulated(server) => server.store().requests_under(op, prefix),
-            Backing::RustFs(..) => panic!("RustFS has no per-key count"),
-        }
-    }
-
-    /// Every request the emulator has counted, and the bytes it has served.
-    pub fn sent_total(&self) -> (u64, u64) {
-        use oss_blob::BlobStore;
-        match &self._backing {
-            Backing::Emulated(server) => {
-                let meter = server.store().meter();
-                (meter.total(), meter.bytes_read())
-            }
-            Backing::RustFs(..) => panic!("RustFS has no meter"),
-        }
     }
 
     /// The slot of the node the head of `index` shard `shard` names as its

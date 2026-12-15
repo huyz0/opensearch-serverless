@@ -4,7 +4,7 @@
 //! without a pause; the heartbeat is switched off and on (`verdict` with the
 //! zone verdict) through the cluster settings in turns ordered against
 //! drift, and each turn is counted once the switch has reached every lease.
-//! Each mode's write and search latency and the object-store requests of
+//! Each mode's write and search latency and the object-store reads of
 //! the turn (all of them, and those under `cluster/members/`, where leases,
 //! the members index and verdict slots live) are printed (provisional: one
 //! sandbox, every node in one process). Every write and search is answered
@@ -117,8 +117,8 @@ fn one_round(round: usize, steady: Option<bool>) -> [Taken; 2] {
             std::thread::sleep(Duration::from_millis(TTL_MS / 3) + Duration::from_secs(5));
             let (all, members) = (under(cluster, ""), under(cluster, "cluster/members/"));
             let mut t = load.count(TURN);
-            t.requests = under(cluster, "") - all;
-            t.members_requests = under(cluster, "cluster/members/") - members;
+            t.reads = under(cluster, "") - all;
+            t.members_reads = under(cluster, "cluster/members/") - members;
             report(&format!("round {round} turn {turn} on={on}"), &mut t);
             by_mode[usize::from(on)].add(t);
         }

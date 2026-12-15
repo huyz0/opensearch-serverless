@@ -87,13 +87,13 @@ Measured on an earlier version of the test (commit 0dae1bc0: an fs store with no
 - An earlier run alternated off and on, so every on turn came after an off turn while the index grew. It read search p50 49 ms off against 62 ms on, but it was not balanced against that growth, and its absolute numbers differ from this run's by an order of magnitude. That is why the turn order was changed. It is not counted here.
 - Every write and search was answered in both modes.
 
-## Z12: loaded runs on the emulator with latency, with request counts (2026-12-15, provisional)
+## Z12: loaded runs on the emulator with latency, with read counts (2026-12-15, provisional)
 
-`crates/node/tests/heartbeat_load_boot.rs`, now on the multi-node suite rig: the S3 emulator over HTTP with injected latency (divisor 4), twelve nodes in three zones in one process, 60 s leases, a six-shard index, four bulk writers and two searchers. Requests are the emulator's counts, all keys and those under `cluster/members/` (leases, the members index and digest, verdict slots). No verdict was taken in any run.
+`crates/node/tests/heartbeat_load_boot.rs`, now on the multi-node suite rig: the S3 emulator over HTTP with injected latency (divisor 4), twelve nodes in three zones in one process, 60 s leases, a six-shard index, four bulk writers and two searchers. Requests are the emulator's read counts (GET, ranged GET, HEAD: it does not count PUTs by key), all keys and those under `cluster/members/` (leases, the members index and digest, verdict slots). No verdict was taken in any run.
 
 **Switching every turn** (`measure_write_and_search_latency_with_the_heartbeat_off_and_on`: three fresh fleets, eight 40 s turns each, off-on-on-off-on-off-off-on):
 
-| fleet | heartbeat | writes | write p99 | searches | search p50 | search p99 | requests a minute | under cluster/members/ |
+| fleet | heartbeat | writes | write p99 | searches | search p50 | search p99 | reads a minute | under cluster/members/ |
 |---|---|---|---|---|---|---|---|---|
 | 1 | off | 5,159 | 146.6 ms | 5,177 | 34.5 ms | 240.9 ms | 1,035 | 159.0 |
 | 1 | on | 5,092 | 151.8 ms | 2,825 | 35.2 ms | 781.8 ms | 873 | 107.6 |
@@ -104,7 +104,7 @@ Measured on an earlier version of the test (commit 0dae1bc0: an fs store with no
 
 **Fleets started in one mode and kept in it** (`measure_steady_fleets_with_the_heartbeat_off_and_on`: four fresh fleets, off-on-on-off, two 40 s turns each):
 
-| fleet | heartbeat | writes | write p99 | searches | search p50 | search p99 | requests a minute | under cluster/members/ |
+| fleet | heartbeat | writes | write p99 | searches | search p50 | search p99 | reads a minute | under cluster/members/ |
 |---|---|---|---|---|---|---|---|---|
 | 1 | off | 2,541 | 149.2 ms | 1,269 | 60.3 ms | 585.9 ms | 1,107 | 181.5 |
 | 2 | on | 2,581 | 233.1 ms | 2,446 | 6.5 ms | 416.8 ms | 1,140 | 198.0 |
@@ -114,14 +114,14 @@ Measured on an earlier version of the test (commit 0dae1bc0: an fs store with no
 - Writes: the same count in both modes. Write p99 sits on one of two levels, about 145 ms or 235 ms, in either mode.
 - Searches, when switching: every fleet answered about 40% fewer searches with the heartbeat on, at a 3 to 6 times higher p99. Within a fleet the on turns were not all slow: the last on turn of fleet 3 had p99 129 ms.
 - Searches, steady: fleets in the same mode differ more than the modes do. The off fleets ran at p99 586 ms and 193 ms, with 1,269 and 4,565 searches. So this rig cannot say whether the switching runs show a cost of the heartbeat, a cost of switching it, or fleet-to-fleet noise.
-- Requests: switching, fewer with the heartbeat on (all keys about 15% fewer, `cluster/members/` about 30% fewer); steady, slightly more (`cluster/members/` 198 against 176 to 182 a minute for the fleet, about 1.5 a node a minute). Neither direction is explained.
+- Reads: switching, fewer with the heartbeat on (all keys about 15% fewer, `cluster/members/` about 30% fewer); steady, slightly more (`cluster/members/` 198 against 176 to 182 a minute for the fleet, about 1.5 a node a minute). Neither direction is explained.
 - Not settled here. It needs a quieter rig: nodes in separate processes, more fleets, and per-node counts of suspects and store reads.
 
 ## Z13: fleets of node processes, heartbeat off and on (2026-12-15, provisional)
 
 `crates/node/tests/heartbeat_load_procs.rs`, `measure_process_fleets_with_the_heartbeat_off_and_on` (ignored; run with `--ignored --nocapture`). Twelve `oss-node` processes in three zones over the S3 emulator with latency, 60 s leases, the Z12 load (four writers of 10-document bulks without a pause, two searchers every 20 ms, a six-shard hybrid index). Six fleets, each started in its mode and kept in it, counted for 60 s from a refresh period after every lease showed the mode. One run, one sandbox.
 
-| fleet | heartbeat | bulk writes | write p50 | write p99 | searches | search p50 | search p99 | requests/min | under members/ /min |
+| fleet | heartbeat | bulk writes | write p50 | write p99 | searches | search p50 | search p99 | reads/min | under members/ /min |
 |---|---|---|---|---|---|---|---|---|---|
 | 0 | off | 1,927 | 121.9 ms | 234.6 ms | 1,887 | 33.2 ms | 266.9 ms | 676 | 149 |
 | 1 | on | 1,949 | 121.0 ms | 236.6 ms | 2,955 | 3.1 ms | 95.1 ms | 647 | 168 |
@@ -130,4 +130,23 @@ Measured on an earlier version of the test (commit 0dae1bc0: an fs store with no
 | 4 | off | 1,951 | 121.0 ms | 228.8 ms | 2,963 | 3.3 ms | 92.6 ms | 678 | 151 |
 | 5 | on | 1,943 | 120.8 ms | 235.5 ms | 2,994 | 3.1 ms | 95.1 ms | 643 | 156 |
 
-Heartbeat counts over each turn, summed over the twelve nodes: every step zero in every fleet (no suspect, so no held-lease judgement, store check or verdict). Searches answered vary with the fleet (2,955 to 4,128 in both modes); fleet 0 was the slowest. Write p50 is the same everywhere; write p99 is at the high level (about 235 ms) in all three on-fleets and two of three off-fleets, each p99 from about 1,950 writes. With the heartbeat on, store requests were about 5% fewer a minute and those under `cluster/members/` about 7% more. Unlike Z11 and Z12, where twelve nodes shared one process, no mode shows a search cost here.
+Heartbeat counts over each turn, summed over the twelve nodes: every step zero in every fleet (no suspect, so no held-lease judgement, store check or verdict). Searches answered vary with the fleet (2,955 to 4,128 in both modes); fleet 0 was the slowest. Write p50 is the same everywhere; write p99 is at the high level (about 235 ms) in all three on-fleets and two of three off-fleets, each p99 from about 1,950 writes. With the heartbeat on, store reads were about 5% fewer a minute and those under `cluster/members/` about 7% more (see Z15). Unlike Z11 and Z12, where twelve nodes shared one process, no mode shows a search cost here.
+
+## Z15: reads under `cluster/members/` by key (2026-12-15, provisional)
+
+`measure_process_fleets_with_the_heartbeat_off_and_on` again (Z13 setup, six fleets off-on-on-off-off-on), printing for each fleet's counted minute every key read under `cluster/members/` and the other keys by shape (digits as `#`), from the emulator's read counts by key (`Emulator::read_counts`, through the suite rig's `reads_by_key`). The emulator counts reads (GET, ranged GET, HEAD) by key and PUT, Copy, List and Delete by kind only, so the Z12 and Z13 counts above were reads. One run; every fleet of a mode gave the same counts.
+
+| reads a minute, fleet of twelve | off (fleets 0, 3, 4) | on (fleets 1, 2, 5) |
+|---|---|---|
+| all keys | 678 | 635 |
+| under `cluster/members/` | 151 | 156 |
+| each lease, p2 to p11 | 7 | 7 |
+| lease of p1 | 6 | 7 |
+| lease of p0 (lowest id, the digest writer) | 3 | 7 |
+| members index | 36 | 36 |
+| members digest | 36 | 36 |
+| pack-epoch HEADs (`packs/p#/e=#/#`) | 240 | 192 |
+
+- The `cluster/members/` difference is all in two leases: with the heartbeat on, the digest writer's lease and the next one are read as often as every other lease; off, less often. It follows the mode in all six fleets, so the setting causes it, about 5 reads a minute for the fleet. Not traced to a code path. A likely cause: a node turning on its heartbeat asks for a renewal at once (`set_heartbeat_advertised`), which moves its renewal against the refresh that writes the digest, so the digest's copy of those leases runs down before the next one and other nodes read them from the store (inferred).
+- Pack-epoch HEADs were 48 a minute fewer with it on (an earlier run of the same test, printing these shapes, gave 240 off and 208 on). Not explained: no node judged anything (every heartbeat count was zero).
+- All keys: 43 reads a minute fewer with it on. The other key shapes printed (index-change stripes, cluster settings, pack ledgers and index, transport secret) were equal.

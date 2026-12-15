@@ -19,14 +19,15 @@ use crate::suite_rig::Reply;
 pub const INDEX: &str = r#"{"settings":{"index":{"number_of_shards":6}},"mappings":{"properties":{"n":{"type":"integer"},"t":{"type":"text"}}}}"#;
 
 /// What a turn took: latencies, requests not answered with a success, and
-/// the object-store requests the test adds.
+/// the object-store reads the test adds (the emulator counts reads by key,
+/// not PUTs).
 #[derive(Default)]
 pub struct Taken {
     pub writes: Vec<Duration>,
     pub searches: Vec<Duration>,
     pub failed: Vec<String>,
-    pub requests: u64,
-    pub members_requests: u64,
+    pub reads: u64,
+    pub members_reads: u64,
     pub counted: Duration,
 }
 
@@ -36,8 +37,8 @@ impl Taken {
         self.writes.extend(other.writes);
         self.searches.extend(other.searches);
         self.failed.extend(other.failed);
-        self.requests += other.requests;
-        self.members_requests += other.members_requests;
+        self.reads += other.reads;
+        self.members_reads += other.members_reads;
         self.counted += other.counted;
     }
 
@@ -64,15 +65,15 @@ pub fn report(name: &str, t: &mut Taken) {
     let minutes = t.counted.as_secs_f64() / 60.0;
     println!(
         "{name}: {} bulk writes p50 {:?} p99 {:?}; {} searches p50 {:?} p99 {:?}; \
-         {:.0} requests a minute, {:.1} under cluster/members/",
+         {:.0} reads a minute, {:.1} under cluster/members/",
         t.writes.len(),
         percentile(&t.writes, 50),
         percentile(&t.writes, 99),
         t.searches.len(),
         percentile(&t.searches, 50),
         percentile(&t.searches, 99),
-        t.requests as f64 / minutes,
-        t.members_requests as f64 / minutes,
+        t.reads as f64 / minutes,
+        t.members_reads as f64 / minutes,
     );
 }
 

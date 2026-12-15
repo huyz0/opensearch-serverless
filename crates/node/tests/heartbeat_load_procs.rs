@@ -2,8 +2,9 @@
 //! heartbeat off and on, each node a process of its own. Twelve node
 //! processes in three zones over the S3 emulator with latency, 60 s leases;
 //! fleets started in one mode keep it, off and on in turn. Each fleet's write
-//! and search latency, its object-store requests (all, and those under
-//! `cluster/members/`) and each node's heartbeat counts (suspects, the
+//! and search latency, its object-store reads (all, and those under
+//! `cluster/members/`, by key, and every key by shape) and each node's
+//! heartbeat counts (suspects, the
 //! judgements made from the held lease, stored leases read, verdicts) are
 //! printed (provisional: one sandbox). Every write and search is answered,
 //! no verdict is taken and no node counts one.
@@ -60,6 +61,58 @@ const OPS: [S3Op; 7] = [
 
 fn under(cluster: &Cluster, prefix: &str) -> u64 {
     OPS.iter().map(|op| cluster.sent_under(*op, prefix)).sum()
+}
+
+/// A key as the breakdown counts it: keys under `cluster/members/` (each
+/// lease, the members index, digest and verdict register) as they are,
+/// any other key by its shape, digits standing for ids, numbers and
+/// generations.
+fn shape(key: &str) -> String {
+    if key.starts_with("cluster/members/") {
+        return key.to_owned();
+    }
+    let mut out = String::new();
+    for c in key.chars() {
+        if c.is_ascii_digit() {
+            if !out.ends_with('#') {
+                out.push('#');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Reads by kind and [`shape`] (the emulator counts only reads by key).
+fn by_shape(cluster: &Cluster) -> std::collections::BTreeMap<(String, String), u64> {
+    let mut shapes = std::collections::BTreeMap::new();
+    for (op, key, n) in cluster.reads_by_key() {
+        *shapes.entry((format!("{op:?}"), shape(&key))).or_insert(0) += n;
+    }
+    shapes
+}
+
+/// Prints every key under `cluster/members/` and the other key shapes that
+/// took the most reads between `before` and `after`, a minute's worth over
+/// `minutes`.
+fn print_shapes(
+    before: &std::collections::BTreeMap<(String, String), u64>,
+    after: &std::collections::BTreeMap<(String, String), u64>,
+    minutes: f64,
+) {
+    let mut spent: Vec<(u64, &(String, String))> = after
+        .iter()
+        .map(|(k, n)| (n - before.get(k).copied().unwrap_or(0), k))
+        .filter(|(n, _)| *n > 0)
+        .collect();
+    spent.sort_by_key(|s| std::cmp::Reverse(s.0));
+    let (members, others): (Vec<_>, Vec<_>) = spent
+        .iter()
+        .partition(|(_, (_, key))| key.starts_with("cluster/members/"));
+    for (n, (op, key)) in members.iter().chain(others.iter().take(25)) {
+        println!("    {op} {key}: {:.1}", *n as f64 / minutes);
+    }
 }
 
 fn number(text: &str, field: &str) -> Option<u64> {
@@ -130,9 +183,12 @@ fn one_fleet(fleet: usize, on: bool) {
         std::thread::sleep(Duration::from_millis(TTL_MS / 3) + Duration::from_secs(5));
         let before: Vec<[u64; 5]> = nodes.iter().map(heartbeat_counts).collect();
         let (all, members) = (under(&cluster, ""), under(&cluster, "cluster/members/"));
+        let shapes = by_shape(&cluster);
         let mut t = load.count(TURN);
-        t.requests = under(&cluster, "") - all;
-        t.members_requests = under(&cluster, "cluster/members/") - members;
+        let minutes = t.counted.as_secs_f64() / 60.0;
+        print_shapes(&shapes, &by_shape(&cluster), minutes);
+        t.reads = under(&cluster, "") - all;
+        t.members_reads = under(&cluster, "cluster/members/") - members;
         let after: Vec<[u64; 5]> = nodes.iter().map(heartbeat_counts).collect();
         (t, before, after)
     });

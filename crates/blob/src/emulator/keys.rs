@@ -33,8 +33,23 @@ impl KeyCounts {
 }
 
 impl Emulator {
+    /// Every key the reads (GETs, ranged GETs, HEADs) named since the store
+    /// was made, with the kind and how many: for a test that wants to see
+    /// where reads went. PUT, Copy, List and Delete are counted by kind only.
+    #[must_use]
+    pub fn read_counts(&self) -> Vec<(S3Op, String, u64)> {
+        lock(&self.keys.counts)
+            .iter()
+            .filter_map(|((index, key), n)| {
+                // ALLOC: one entry a key counted, at most the store's keys.
+                S3Op::ALL.get(*index).map(|op| (*op, key.clone(), *n))
+            })
+            .collect() // ALLOC: as above.
+    }
+
     /// How many requests of kind `op` named a key starting with `prefix`,
-    /// since the store was made.
+    /// since the store was made: reads only (GET, ranged GET, HEAD); any
+    /// other kind is 0, counted by kind only.
     pub fn requests_under(&self, op: S3Op, prefix: &str) -> u64 {
         self.keys.under(op, prefix)
     }
@@ -68,5 +83,9 @@ mod tests {
         assert_eq!(store.requests_under(S3Op::Head, "a/"), 1);
         assert_eq!(store.requests_under(S3Op::Head, "b/"), 0);
         assert_eq!(store.requests_under(S3Op::Get, ""), 4);
+        let counts = store.read_counts();
+        assert!(counts.contains(&(S3Op::Get, "a/1".to_owned(), 2)));
+        assert!(counts.contains(&(S3Op::Head, "a/2".to_owned(), 1)));
+        assert_eq!(counts.len(), 4, "reads only: {counts:?}");
     }
 }
