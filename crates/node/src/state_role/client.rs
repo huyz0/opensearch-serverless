@@ -125,11 +125,12 @@ impl Group {
             .map_or_else(|| self.members.clone(), |r| r.members())
     }
 
-    // Reads the group's configuration again; true when the list changed hands.
-    fn learn(&self) -> bool {
+    // Reads the group's configuration again, within the call's deadline;
+    // true when the list changed hands.
+    fn learn(&self, deadline: Instant) -> bool {
         self.roster
             .as_ref()
-            .is_some_and(|r| r.refresh(self.peer.as_ref(), self.settings.attempt))
+            .is_some_and(|r| r.refresh(self.peer.as_ref(), self.settings.attempt, deadline))
     }
 
     fn pause(&self, hop: usize, deadline: Instant) {
@@ -165,6 +166,8 @@ impl Group {
         };
         let mut members = self.members_now();
         let mut count = members.len();
+        // Members that could not be reached or answered since the list last changed.
+        let mut failed = 0_usize;
         let mut at = self
             .leader
             .load(Ordering::Relaxed)
@@ -184,11 +187,18 @@ impl Group {
                         // A leader this client does not know: the group has
                         // members it has not heard of.
                         if hint.is_some_and(|h| !members.iter().any(|(id, _)| *id == h))
-                            && self.learn()
+                            && self.learn(deadline)
                         {
+                            let here = members.get(at).map(|(id, _)| *id);
                             members = self.members_now();
                             count = members.len();
+                            // The order changed: `at` names this member again.
+                            at = here
+                                .and_then(|h| members.iter().position(|(id, _)| *id == h))
+                                .unwrap_or(0);
+                            failed = 0;
                         }
+                        let next = at.saturating_add(1).checked_rem(count).unwrap_or(0);
                         at = hint
                             .and_then(|h| members.iter().position(|(id, _)| *id == h))
                             .filter(|p| *p != at)
@@ -213,7 +223,15 @@ impl Group {
                 },
                 // Nothing was sent: the next member.
                 Err(LinkError::Busy | LinkError::Unreachable) => {
-                    at = next;
+                    failed = failed.saturating_add(1);
+                    at = self.after_failures(
+                        &mut members,
+                        &mut count,
+                        &mut failed,
+                        at,
+                        next,
+                        deadline,
+                    );
                     self.pause(hop, deadline);
                 }
                 // Sent and not answered: a write may have applied, so it is
@@ -222,13 +240,42 @@ impl Group {
                     if write {
                         return Some(Reply::Ambiguous);
                     }
-                    at = next;
+                    failed = failed.saturating_add(1);
+                    at = self.after_failures(
+                        &mut members,
+                        &mut count,
+                        &mut failed,
+                        at,
+                        next,
+                        deadline,
+                    );
                 }
             }
         }
-        // Every member tried: the list may be the problem.
-        self.learn();
         None
+    }
+
+    // After a failure: once every member of the list failed, the list may be
+    // the problem, so read it again; returns the position to ask next.
+    fn after_failures(
+        &self,
+        members: &mut Vec<(NodeId, String)>,
+        count: &mut usize,
+        failed: &mut usize,
+        at: usize,
+        next: usize,
+        deadline: Instant,
+    ) -> usize {
+        if *failed < *count || !self.learn(deadline) {
+            return next;
+        }
+        *failed = 0;
+        let was = members.get(at).map(|(id, _)| *id);
+        *members = self.members_now();
+        *count = members.len();
+        // The first member after the one that failed, in the new order.
+        was.and_then(|w| members.iter().position(|(id, _)| *id == w))
+            .map_or(0, |p| p.saturating_add(1).checked_rem(*count).unwrap_or(0))
     }
 }
 

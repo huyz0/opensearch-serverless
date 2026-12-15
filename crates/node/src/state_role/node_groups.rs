@@ -67,6 +67,16 @@ impl NodeGroups {
 
     // From now on `group` is asked only on `replicas`.
     fn narrow(&self, group: u64, replicas: &[NodeId]) {
+        // A replica this node has not heard of yet: read the roster first.
+        if replicas.iter().any(|r| !self.roster.knows(*r)) {
+            self.roster.refresh(
+                self.peer.as_ref(),
+                self.settings.attempt,
+                Instant::now()
+                    .checked_add(self.settings.attempt)
+                    .unwrap_or_else(Instant::now),
+            );
+        }
         let members: Vec<(NodeId, String)> = self
             .roster
             .members()

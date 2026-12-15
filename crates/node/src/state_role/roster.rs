@@ -75,6 +75,7 @@ impl Roster {
         if members.voters.is_empty() {
             return false;
         }
+        // Voters first: a learner never leads, so it is asked last.
         let list: Vec<(NodeId, String)> = members
             .voters
             .iter()
@@ -102,7 +103,7 @@ impl Roster {
     /// Reads the root group's configuration from the first member that
     /// answers it as a settled one (a read the leader confirms), at most
     /// once in a few seconds. Returns whether a configuration was taken.
-    pub fn refresh(&self, peer: &dyn Peer, attempt: Duration) -> bool {
+    pub fn refresh(&self, peer: &dyn Peer, attempt: Duration, deadline: Instant) -> bool {
         {
             let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
             if last.is_some_and(|t| t.elapsed() < EVERY) {
@@ -118,7 +119,12 @@ impl Roster {
             ..StateFrame::default()
         };
         for (_, node) in self.members() {
-            let Ok(answer) = peer.call(&node, CALL_ACTION, &frame, attempt) else {
+            // No longer than the call that asked has left.
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            let Ok(answer) = peer.call(&node, CALL_ACTION, &frame, attempt.min(left)) else {
                 continue;
             };
             let reply = body_of(&answer).and_then(|b| decode_reply(&b));
@@ -137,6 +143,10 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn far() -> Instant {
+        Instant::now().checked_add(Duration::from_secs(5)).unwrap()
+    }
 
     fn seed() -> Vec<(NodeId, String)> {
         vec![(1, "a".into()), (2, "b".into()), (3, "c".into())]
@@ -222,11 +232,140 @@ mod tests {
             asked: Mutex::new(Vec::new()),
         };
         let r = Roster::new(seed());
-        assert!(r.refresh(&fake, Duration::from_millis(50)));
+        assert!(r.refresh(&fake, Duration::from_millis(50), far()));
         assert_eq!(*fake.asked.lock().unwrap(), vec!["a", "b"]);
         assert!(r.knows(4));
         // Too soon for another read.
-        assert!(!r.refresh(&fake, Duration::from_millis(50)));
+        assert!(!r.refresh(&fake, Duration::from_millis(50), far()));
         assert_eq!(fake.asked.lock().unwrap().len(), 2);
+    }
+
+    // A cluster of nodes a..d: group 1 answers `Members` from whoever is
+    // `lead`; any other group answers NotLeader(4) from a..c and a plain
+    // reply from d. Records every node called.
+    struct Scripted {
+        members: Vec<u8>,
+        alive: Vec<&'static str>,
+        asked: Mutex<Vec<(String, u64)>>,
+    }
+
+    impl Peer for Scripted {
+        fn call(
+            &self,
+            node: &str,
+            _action: &'static str,
+            frame: &StateFrame,
+            _timeout: Duration,
+        ) -> Result<Vec<u8>, super::super::link::LinkError> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((node.to_owned(), frame.group));
+            if !self.alive.contains(&node) {
+                return Err(super::super::link::LinkError::Unreachable);
+            }
+            let reply = if frame.group == 1 {
+                Reply::Members(self.members.clone())
+            } else if node == "d" {
+                Reply::Members(Vec::new())
+            } else {
+                Reply::NotLeader(Some(4))
+            };
+            let mut body = Vec::new();
+            oss_state::wire::encode_reply(&reply, &mut body);
+            let mut out = Vec::new();
+            StateFrame {
+                body,
+                ..StateFrame::default()
+            }
+            .write(&mut oss_transport::stream::Output::new(&mut out, 1 << 20))
+            .expect("frame");
+            Ok(out)
+        }
+    }
+
+    fn scripted(alive: Vec<&'static str>, m: &Members) -> Arc<Scripted> {
+        let mut members = vec![0];
+        members.extend(m.encode());
+        Arc::new(Scripted {
+            members,
+            alive,
+            asked: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn client(peer: &Arc<Scripted>, roster: Arc<Roster>) -> super::super::client::Group {
+        let settings = super::super::client::ClientSettings {
+            backoff: Duration::from_millis(1),
+            ..super::super::client::ClientSettings::default()
+        };
+        super::super::client::Group::learning(
+            7,
+            roster,
+            Arc::clone(peer) as Arc<dyn Peer>,
+            settings,
+        )
+    }
+
+    fn ask(c: &super::super::client::Group) -> Option<Reply> {
+        use oss_state::store::Exchange;
+        c.exchange(&Request::Query(Query::Range))
+    }
+
+    #[test]
+    fn a_hint_naming_a_member_added_since_boot_reaches_it() {
+        let mut m = Members::bootstrap(&[1, 2, 3]);
+        m.apply(&oss_state::members::MemberOp::AddLearner {
+            id: 4,
+            node: "d".into(),
+        })
+        .expect("add");
+        let peer = scripted(vec!["a", "b", "c", "d"], &m);
+        let c = client(&peer, Roster::new(seed()));
+        assert_eq!(ask(&c), Some(Reply::Members(Vec::new())));
+        let asked = peer.asked.lock().unwrap().clone();
+        // The hint named 4, unknown: group 1 was read, then 4 asked.
+        assert!(asked.contains(&("a".into(), 1)), "{asked:?}");
+        assert_eq!(asked.last(), Some(&("d".into(), 7)));
+    }
+
+    #[test]
+    fn when_every_listed_member_failed_the_list_is_read_again() {
+        let mut m = Members::bootstrap(&[1, 2, 3]);
+        m.apply(&oss_state::members::MemberOp::AddLearner {
+            id: 4,
+            node: "d".into(),
+        })
+        .expect("add");
+        m.apply(&oss_state::members::MemberOp::Remove { id: 1 })
+            .expect("remove");
+        m.apply(&oss_state::members::MemberOp::Remove { id: 2 })
+            .expect("remove");
+        // Only the member a roster seeded with `b` can reach is `c`.
+        let peer = scripted(vec!["c", "d"], &m);
+        let roster = Roster::new(vec![(1, "a".into()), (2, "b".into()), (3, "c".into())]);
+        let c = client(&peer, roster);
+        assert_eq!(ask(&c), Some(Reply::Members(Vec::new())));
+        let asked = peer.asked.lock().unwrap().clone();
+        // The removed members are not asked again after the list was read.
+        let after = asked
+            .iter()
+            .position(|(n, g)| n == "c" && *g == 1)
+            .expect("read");
+        assert!(
+            asked[after..].iter().all(|(n, _)| n != "a" && n != "b"),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn a_read_of_the_list_never_runs_past_its_deadline() {
+        let m = Members::bootstrap(&[1, 2, 3]);
+        let peer = scripted(vec!["a", "b", "c"], &m);
+        let r = Roster::new(seed());
+        let past = Instant::now();
+        std::thread::sleep(Duration::from_millis(2));
+        assert!(!r.refresh(peer.as_ref(), Duration::from_secs(1), past));
+        assert!(peer.asked.lock().unwrap().is_empty());
     }
 }
