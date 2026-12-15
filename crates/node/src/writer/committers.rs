@@ -16,6 +16,7 @@ use super::WriterRole;
 
 mod bound;
 mod released;
+mod roll_publish;
 use super::slot::ShardSlot;
 pub use released::{Fate, MAX_LOOKS, MAX_RELEASED, ReleasedLook, ReleasedStats};
 
@@ -46,6 +47,8 @@ pub(super) struct Committers {
     released: released::Released,
     /// How long a shard on node disks may hold log records unpublished.
     bound: bound::Bound,
+    /// Shards published at once after a roll past a failing peer.
+    rolled: roll_publish::RollPublish,
 }
 
 impl Committers {
@@ -59,6 +62,7 @@ impl Committers {
             ungated_on_disks: AtomicBool::new(false),
             released: released::Released::default(),
             bound: bound::Bound::default(),
+            rolled: roll_publish::RollPublish::default(),
         }
     }
 
@@ -123,6 +127,12 @@ impl WriterRole {
         self.committer.bound.set_bytes(bytes);
     }
 
+    /// Sets whether a roll past a failing peer has every shard with
+    /// unpublished writes published at once (docs/specs/ebs-quorum-roll R-d).
+    pub fn set_publish_on_roll(&self, on: bool) {
+        self.committer.rolled.set_on(on);
+    }
+
     /// Groups refused for a shard past the unpublished bound.
     #[must_use]
     pub fn unpublished_refused(&self) -> u64 {
@@ -141,6 +151,7 @@ impl WriterRole {
             held_bytes: quorum.held_bytes(),
             refused_shard: self.committer.bound.refused(),
             refused_node: self.committer.bound.refused_node(),
+            after_roll: self.committer.rolled.stats(),
         };
         Some((stats, unpublished))
     }

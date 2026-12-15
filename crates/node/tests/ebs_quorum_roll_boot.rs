@@ -75,6 +75,13 @@ fn seed(root: &Path) {
             "serverless.wal.node_log.quorum.roll_after_seconds",
             Some("1"),
         ),
+        // Off so that both epochs' writes stay in the quorum log only and
+        // the successor must replay them; publishing after a roll is held
+        // by tests/roles/writer_ebs_roll.rs.
+        (
+            "serverless.wal.node_log.quorum.publish_on_roll",
+            Some("false"),
+        ),
     ];
     oss_meta::ClusterConfig::new(store, "")
         .unwrap()

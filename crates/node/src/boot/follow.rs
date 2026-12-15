@@ -136,6 +136,7 @@ pub(super) fn start(
             role.set_quorum_log_config(crate::quorum_log_setting::writer_config(&*now));
             role.set_unpublished_bound(crate::quorum_log_setting::unpublished_bound(&*now));
             role.set_unpublished_bytes(crate::quorum_log_setting::unpublished_bytes(&*now));
+            role.set_publish_on_roll(crate::quorum_log_setting::publish_on_roll(&*now));
             role.set_owner_lost_wait(crate::writer::owner_lost::wait_of(&*now));
             // The lease says so while the open epoch's peers share a zone
             // (docs/specs/ebs-health D3).

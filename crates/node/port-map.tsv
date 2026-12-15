@@ -981,6 +981,7 @@ src/boot/copy_confirm/released_tests.rs	new		tests of which looks end a released
 src/writer/committers/bound.rs	new		the bound on how long a quorum-log shard may hold records unpublished before its writes are refused 429
 src/writer/committers/released.rs	new		the released shards whose log runs wait, looked at with backoff and marked published once done
 src/writer/committers/released_tests.rs	new		tests of the released-shard list: marks, waits, reopens, bound
+src/writer/committers/roll_publish.rs	new		the publish of every shard with unpublished writes after a quorum-log roll past a failing peer
 src/local_copy/shed.rs	new		shedding one idle held shard: the one freeing the most, never one being answered, pin log removed before deletes
 src/local_copy/scrub_peers.rs	new		where the scrub copies a bad pinned file again from: holders for a shard on node disks, else the object store
 src/local_copy/held_runs.rs	new		a held shard's files joined into runs read with one GET each
