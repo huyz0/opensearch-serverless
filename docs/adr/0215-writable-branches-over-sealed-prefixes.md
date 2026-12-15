@@ -38,3 +38,14 @@ metadata mutation, including merge-only publications, plus a GC barrier.
 A best-effort event stream would leave an unrecoverable gap.
 
 See [operations and request costs](../how-to/branch.md).
+
+## Independent review, 2026-12-15
+
+Two independent reviews agreed this ADR stays Proposed. The request
+cost holds (a fork is one HEAD and one conditional PUT; publication adds
+nothing). Fencing does not: the seal is checked only at boot, so a
+writer or collector already running can overwrite or delete objects a
+child depends on. Before acceptance, either make the seal fence running
+nodes (a collector HEAD of the seal before a deleting sweep, and bumping
+the source shard registers at seal so stale writers lose their CAS), or
+the owner accepts an operator-enforced freeze.

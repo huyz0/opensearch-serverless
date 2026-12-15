@@ -167,6 +167,7 @@ pub fn node_config(
     config.janitor_checkpoints = oss_janitor::settings::CHECKPOINTS
         .get(&held)
         .map_err(|e| e.message)?;
+    super::gateway::setting::read(&mut config, &held)?;
     Ok((config, warned))
 }
 

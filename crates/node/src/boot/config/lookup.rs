@@ -145,6 +145,16 @@ impl NodeConfig {
             base,
             branch,
             branch_check_peer: get("OSS_BRANCH_CHECK_PEER").filter(|s| !s.is_empty()),
+            branch_poll_millis: crate::boot::gateway::setting::CANCELLATION_POLL_MILLIS
+                .default()
+                .unsigned_abs(),
+            branch_max_operations: usize::try_from(
+                crate::boot::gateway::setting::GATEWAY_MAX_OPERATIONS.default(),
+            )
+            .unwrap_or(usize::MAX),
+            branch_index_reuse_millis: crate::boot::gateway::setting::INDEX_CHECK_REUSE_MILLIS
+                .default()
+                .unsigned_abs(),
             branch_catalog: get("OSS_BRANCH_CATALOG").filter(|s| !s.is_empty()),
             store,
             http,

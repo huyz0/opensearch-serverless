@@ -53,3 +53,14 @@ on a rested shard. A lost owner must recover its operation ID or the hold
 can leak. A future cluster catalog needs its own consistent cut and
 protection across all deletion paths. Creating one slot per index would
 defeat the cost goal.
+
+## Independent review, 2026-12-15
+
+Two independent reviews agreed this ADR stays Proposed. The request
+cost holds: the slot is read only for a shard that already has a
+deletion candidate. Durability does not: holds are honoured only on
+nodes with the node-scoped `serverless.janitor.checkpoints` on, so one
+collector configured otherwise deletes held files. Before acceptance,
+either always read the slot (the same one GET) or refuse capture unless
+a persisted cluster setting every collector reads is on, and specify how
+a hold leaked by a lost owner is recovered.

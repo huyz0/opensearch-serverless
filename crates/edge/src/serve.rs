@@ -113,19 +113,50 @@ async fn connection(
         }
     };
     let Some(gate) = gate else { return serve.await };
-    let Ok(Some(permit)) = tokio::task::spawn_blocking(move || gate.register(peer)).await else {
+    // ALLOC: one wake-up handle per gated TLS connection.
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let wake: crate::OutputWaker = {
+        let notify = notify.clone();
+        Arc::new(move || notify.notify_one())
+    };
+    let Ok(Some(permit)) = tokio::task::spawn_blocking(move || gate.register(peer, wake)).await
+    else {
         return;
     };
-    if !permit() {
-        return;
-    }
-    // Drop the TLS driver and all unsent output before the permit can release.
+    // Wait to be woken rather than polling the permit, so a connection costs
+    // no wake-ups while its registration stands. Drop the TLS driver and all
+    // unsent output before the permit can release.
     tokio::select! {
         biased;
-        ()=async {while permit(){tokio::time::sleep(Duration::from_millis(10)).await;}}=>{},
-        ()=serve=>{},
+        () = revoked(&*permit, &notify) => {},
+        () = serve => {},
     }
     tokio::task::spawn_blocking(move || drop(permit));
+}
+
+/// Completes once `permit` is no longer active: woken by `notify`, or by
+/// its own deadline.
+async fn revoked(permit: &dyn crate::OutputPermit, notify: &tokio::sync::Notify) {
+    loop {
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if !permit.active() {
+            return;
+        }
+        match permit.deadline_millis() {
+            None => notified.await,
+            Some(end) => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                tokio::select! {
+                    () = notified => {},
+                    () = tokio::time::sleep(Duration::from_millis(end.saturating_sub(now))) => {},
+                }
+            }
+        }
+    }
 }
 
 /// A TLS client that did not offer `h2`: after the preface, its HTTP/1.1 bytes go to the server

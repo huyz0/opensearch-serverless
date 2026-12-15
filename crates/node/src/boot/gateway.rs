@@ -6,14 +6,13 @@ use oss_blob::{
 };
 use oss_mem::{MemoryBudget, Pool};
 use oss_meta::{DeleteMode, DescriptorStore};
-use oss_rest::{Authorization, Denial, Method, RequestGate, RequestPermit, peer::Peer};
-use std::{
-    sync::{
-        Arc, Mutex, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use oss_rest::{Authorization, Denial, Method, RequestGate, RequestPermit};
+use std::{sync::Arc, time::Duration};
+
+mod fresh;
+pub(crate) mod setting;
+mod watch;
+use watch::Watch;
 
 fn denial(status: u16) -> Denial {
     Denial {
@@ -50,146 +49,20 @@ impl RequestGate for Source {
     }
 }
 
-struct Running {
-    endpoint: Option<std::net::SocketAddr>,
-    buffered: std::sync::OnceLock<Arc<oss_blob::branch::live::Ticket>>,
-    peer: Option<Peer>,
-    expires: AtomicU64,
-    cancelled: AtomicBool,
-}
-impl Running {
-    fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Release);
-        if let Some(peer) = &self.peer {
-            peer.cancel();
-        }
-    }
-    fn expired(&self) -> bool {
-        let end = self.expires.load(Ordering::Acquire);
-        end != u64::MAX && crate::security_audit::wall_millis() >= end
-    }
+/// How often a busy gateway polls for revocation, and how much it tracks.
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    poll: Duration,
+    max: usize,
+    reuse: Duration,
 }
 
-struct Watch {
-    relay: Option<super::checkpoint::Relay>,
-    access: Access,
-    running: Mutex<Vec<Weak<Running>>>,
-}
-impl Watch {
-    fn track(
-        self: &Arc<Self>,
-        peer: Option<Peer>,
-        endpoint: Option<std::net::SocketAddr>,
-        expires: Option<u64>,
-    ) -> Result<Arc<Running>, Denial> {
-        let mut list = self.running.lock().map_err(|_| denial(503))?;
-        let start = list.is_empty();
-        if list.len() >= 256 {
-            list.retain(|entry| entry.strong_count() != 0);
-            let same = list
-                .iter()
-                .filter_map(Weak::upgrade)
-                .filter(|r| r.endpoint.is_some() == endpoint.is_some())
-                .count();
-            if same >= 256 {
-                return Err(denial(503));
-            }
-        }
-        if let Some(addr) = endpoint
-            && list
-                .iter()
-                .filter_map(Weak::upgrade)
-                .any(|r| r.endpoint == Some(addr))
-        {
-            return Err(denial(503));
-        }
-        if start {
-            let watch = self.clone();
-            std::thread::Builder::new()
-                .name("branch-cancellation".into())
-                .spawn(move || watch.poll())
-                .map_err(|_| denial(503))?;
-        }
-        // ALLOC: one connection reference per admitted worker, capped at 256 per kind.
-        let active = Arc::new(Running {
-            peer,
-            endpoint,
-            buffered: std::sync::OnceLock::new(),
-            expires: AtomicU64::new(expires.unwrap_or(u64::MAX)),
-            cancelled: AtomicBool::new(false),
-        });
-        list.push(Arc::downgrade(&active));
-        Ok(active)
-    }
-    // Only the authenticated preface can bind output to a TLS socket.
-    fn bind(
-        &self,
-        addr: std::net::SocketAddr,
-        expires: Option<u64>,
-        ticket: &Arc<oss_blob::branch::live::Ticket>,
-    ) -> Result<(), Denial> {
-        let list = self.running.lock().map_err(|_| denial(503))?;
-        let output = list
-            .iter()
-            .filter_map(Weak::upgrade)
-            .find(|r| r.endpoint == Some(addr))
-            .ok_or_else(|| denial(503))?;
-        drop(list);
-        if let Some(end) = expires {
-            output.expires.fetch_min(end, Ordering::AcqRel);
-        }
-        let registered = output.buffered.get_or_init(|| ticket.clone());
-        if !Arc::ptr_eq(registered, ticket)
-            || output.cancelled.load(Ordering::Acquire)
-            || output.expired()
-        {
-            return Err(denial(503));
-        }
-        Ok(())
-    }
-    fn poll(&self) {
-        let period = Duration::from_millis(50);
-        // Leave room for a first peer timeout within the usual poll period.
-        let mut delay = if self.relay.is_some() {
-            Duration::from_millis(25)
-        } else {
-            period
-        };
-        loop {
-            std::thread::sleep(delay);
-            delay = period;
-            let Ok(mut list) = self.running.lock() else {
-                return;
-            };
-            list.retain(|entry| entry.strong_count() != 0);
-            if list.is_empty() {
-                return;
-            }
-            // ALLOC: capture at most 512 weak references before the remote read.
-            let mut snapshot = list.clone();
-            drop(list);
-            snapshot.retain(|entry| {
-                entry
-                    .upgrade()
-                    .is_some_and(|r| r.peer.is_some() || r.buffered.get().is_some())
-            });
-            if snapshot.is_empty() {
-                continue;
-            }
-            let started = std::time::Instant::now();
-            let open = match &self.relay {
-                Some(peer) => self.access.poll_via(|msg| peer.poll(msg)),
-                None => self.access.accepting(),
-            }
-            .unwrap_or(false);
-            if self.relay.is_some() {
-                delay = period.saturating_sub(started.elapsed().min(Duration::from_millis(25)));
-            }
-            for request in snapshot.iter().filter_map(Weak::upgrade) {
-                if !open || request.expired() {
-                    request.cancel();
-                }
-            }
+impl Limits {
+    fn of(config: &super::NodeConfig) -> Self {
+        Self {
+            poll: Duration::from_millis(config.branch_poll_millis),
+            max: config.branch_max_operations,
+            reuse: Duration::from_millis(config.branch_index_reuse_millis),
         }
     }
 }
@@ -203,6 +76,8 @@ pub(super) struct Child {
     child: DescriptorStore,
     budget: MemoryBudget,
     bytes: usize,
+    /// Reads reused while one registration stands.
+    fresh: fresh::Fresh,
 }
 impl Child {
     pub(super) fn new(
@@ -212,6 +87,7 @@ impl Child {
         bytes: usize,
         budget: &MemoryBudget,
         relay: Option<super::checkpoint::Relay>,
+        limits: Limits,
     ) -> Result<Self, String> {
         let base = origin.base();
         // ALLOC: shared source view and security snapshot per mounted gateway.
@@ -233,11 +109,12 @@ impl Child {
         let auth = Authenticator::new(state.clone(), clock);
         Ok(Self {
             // ALLOC: bounded list shared by all active gateway workers.
-            watch: Arc::new(Watch {
+            watch: Arc::new(Watch::new(
                 relay,
-                access: origin.access().budgeted(budget),
-                running: Mutex::new(Vec::with_capacity(512)),
-            }),
+                origin.access().budgeted(budget),
+                limits.poll,
+                limits.max,
+            )),
             name: name.into(),
             state,
             auth,
@@ -247,7 +124,30 @@ impl Child {
                 .map_err(|e| e.to_string())?,
             budget: budget.clone(),
             bytes,
+            fresh: fresh::Fresh::new(limits.reuse),
         })
+    }
+    /// Reads the security configuration again, and forgets verified
+    /// indices unless `held` is the registration they were verified under.
+    /// Token deletion takes no policy fence, so the configuration is never
+    /// reused between admissions.
+    fn renew(&self, held: &Arc<oss_blob::branch::live::Ticket>) {
+        self.fresh.enter(held);
+        self.state.invalidate();
+    }
+    /// Checks that `index` is the child's branch of the current source
+    /// index, reusing a recent check made under `held`.
+    fn checked(
+        &self,
+        held: &Arc<oss_blob::branch::live::Ticket>,
+        index: &str,
+    ) -> Result<(), Denial> {
+        let now = std::time::Instant::now();
+        if !self.fresh.verified(held, index, now) {
+            self.concrete(index)?;
+            self.fresh.remember(held, index, now);
+        }
+        Ok(())
     }
     fn concrete(&self, index: &str) -> Result<(), Denial> {
         let _reservation = self
@@ -329,7 +229,7 @@ impl RequestGate for Child {
                 },
             )
         })?;
-        self.state.invalidate();
+        self.renew(&held);
         let source = self.auth.admit_identity(header).map_err(|_| forbidden())?;
         if source.name() != user || source.token_roles() != identity.token_roles() {
             return Err(forbidden());
@@ -356,7 +256,7 @@ impl RequestGate for Child {
         if filtered && !matches!(req.pattern(), "/{index}/_search" | "/{index}/_count") {
             return Err(forbidden());
         }
-        self.concrete(&index)?;
+        self.checked(&held, &index)?;
         let running = self.watch.track(
             Some(oss_rest::peer::current().ok_or_else(|| denial(503))?),
             None,
@@ -368,10 +268,7 @@ impl RequestGate for Child {
         // ALLOC: one operation guard per admitted request.
         Ok(Some(Box::new(move || {
             let _ = &held;
-            if running.cancelled.load(Ordering::Acquire)
-                || running.expired()
-                || !board.accepting().unwrap_or(false)
-            {
+            if !running.active() || !board.accepting().unwrap_or(false) {
                 running.cancel();
                 return false;
             }
@@ -413,6 +310,7 @@ pub(super) fn prepare(
                 assembly.pit_buffer_bytes,
                 budget,
                 super::checkpoint::Relay::open(origin, config, budget),
+                Limits::of(config),
             )
             .map_err(BootError::Config)?;
             // ALLOC: one policy shared by the branch HTTP workers.
@@ -452,15 +350,33 @@ pub(super) fn install(
 
 #[cfg(feature = "edge")]
 impl oss_edge::OutputGate for Child {
-    fn register(&self, peer: std::net::SocketAddr) -> Option<oss_edge::OutputPermit> {
+    fn register(
+        &self,
+        peer: std::net::SocketAddr,
+        wake: oss_edge::OutputWaker,
+    ) -> Option<Box<dyn oss_edge::OutputPermit>> {
         let addr = std::net::SocketAddr::new(peer.ip().to_canonical(), peer.port());
         let running = self.watch.track(None, Some(addr), None).ok()?;
+        let _ = running.wake.set(wake);
         // ALLOC: one guard per accepted TLS connection, bounded by the edge.
-        Some(Box::new(move || {
-            !running.cancelled.load(Ordering::Acquire) && !running.expired()
-        }))
+        Some(Box::new(Output(running)))
     }
 }
+
+/// A TLS connection's registration: active until cancelled or expired.
+#[cfg(feature = "edge")]
+struct Output(Arc<watch::Running>);
+
+#[cfg(feature = "edge")]
+impl oss_edge::OutputPermit for Output {
+    fn active(&self) -> bool {
+        self.0.active()
+    }
+    fn deadline_millis(&self) -> Option<u64> {
+        self.0.deadline()
+    }
+}
+
 #[cfg(feature = "edge")]
 impl std::fmt::Debug for Child {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

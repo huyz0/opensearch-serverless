@@ -185,6 +185,31 @@ A failed pass resumes from the durable cursor. Retiring a branch can
 require revisiting revisions published since its cut. Purge deletes
 the stopped child's private keys in batches of 128.
 
+### Branch registry capacity
+
+The branch registry is one register of at most 64 KiB, or 256 KiB in the
+wide layout. Every branch name ever created stays in it after drop and
+purge, so that a delayed write can never resurrect a retired child. A
+retired branch costs about 30 bytes plus twice its name, so a source
+can create on the order of 1,000 branches with 16-character names in
+its lifetime. Creating one past the limit fails with "branch registry
+full".
+
+`oss-node branch status` ends with a `branch registry` line giving the
+bytes used, the limit and the number of retired names. Watch it on any
+source that creates branches automatically, such as one per test run.
+Reuse a small set of long-lived branch names per pipeline rather than a
+new name per run, and provision a new source before the registry fills.
+
+### Lost mounts keep their pins
+
+A mount whose process is lost keeps its pin, and with it every source
+revision the branch can read, until its host is recovered or proven
+terminated (see the recovery sections below). Nothing expires it on a
+timer, because a paused process could still write. A forgotten branch
+therefore grows source storage without bound. List branches with
+`oss-node branch status` and drop the ones no longer needed.
+
 ## Request costs
 
 A logical fork uses three control requests on the uncontended path. It
@@ -348,8 +373,8 @@ an operation or policy fence. Never clear a register on a timeout alone.
 
 A TLS handshake reserves local capacity. Until the first authorized
 request, it causes no gateway registration or storage polling. Once
-authorized, keepalive holds a ticket and can keep the watcher reading
-every 50 ms. Close unused clients. The separate limits are 256 TLS
+authorized, keepalive holds a ticket and keeps the watcher reading once
+per poll period (1 s by default). Close unused clients. The separate limits are 256 TLS
 connections and 256 active HTTP operations per gateway, also subject
 to listener and worker limits.
 
@@ -357,11 +382,17 @@ The trusted edge address and port bind each request to its TLS output.
 The earliest token expiry on a connection closes that connection,
 including multiplexed streams. Other TLS connections stay open.
 A source policy change still interrupts all registered output.
-The gateway checks output cancellation every 10 ms plus scheduling delay.
+The gateway closes such a connection as soon as cancellation or the
+token's expiry is signalled; it does not poll.
 
 Overlapping requests share registration. An inline grant check adds one
 GET per overlap, and overflow grants add one more GET. Identity, index,
-policy and output checks cost additional reads. The first inline registration
+policy and output checks cost additional reads: an admission under a new
+registration measured 9 store requests on the emulator. The identity and
+policy configuration is read again on every admission, because deleting
+an API token takes no policy fence. The check that the source index still
+exists is reused for one second by requests joining the same registration,
+which brings a joining admission to 6. The first inline registration
 and final inline release each cost one GET and one conditional PUT without retries.
 Transient release errors retry locally with backoff up to five seconds.
 A crash loses this queue. Do not rely on retries after a process restart.
@@ -572,8 +603,12 @@ the same version. These are local emulator measurements.
 
 ### Share cancellation reads across busy gateways
 
-On a managed gateway set `OSS_BRANCH_CHECK_PEER` to a trusted wide
-source node ID. Leave it unset for direct checks. Use matching builds
+Set the cluster setting `serverless.branch.cancellation_peer` to a
+trusted wide source node ID. A managed child serves only document routes,
+so set it on the source with `PUT /_cluster/settings` before creating the
+child; a child reads the register it inherits from its source when it
+starts. Leave it empty, the default, for direct checks. The old
+`OSS_BRANCH_CHECK_PEER` variable is ignored with a warning. Use matching builds
 and the existing signed source transport. Use a small group of gateways
 per peer and measure overlap before expanding. Avoid this option if
 cross-host calls plus a fresh S3 GET regularly take 25 ms or longer.
@@ -588,6 +623,41 @@ On peer failure the worker exits and the gateway continues with direct
 checks. Restart the gateway to select a replacement. No idle polling
 is needed. Paged registrations and final output checks use S3 directly.
 
+### Gateway poll period and capacity
+
+A gateway with requests or TLS connections in flight reads the access
+register every `serverless.branch.cancellation_poll_millis` (default
+1000) to learn of a revocation, so a busy gateway host issues one GET a
+second at the default, 3,600 an hour, or two for a paged registration.
+An idle keepalive TLS connection counts as busy; a gateway with nothing
+tracked issues none. A finished response is always checked against the
+register directly, so the period only bounds how fast running work and
+TLS output are interrupted. A longer period cuts
+that cost in proportion and lengthens, by the same amount, the time a
+revocation takes to interrupt running requests and to let a source
+policy fence finish. Set it on the source before creating the child, as
+above.
+
+A gateway tracks at most `serverless.branch.gateway_max_operations`
+(default 256) requests, and separately as many TLS connections, for
+cancellation. Past either bound a new request gets 503 and a new TLS
+connection is refused. A TLS connection waiting on its registration
+costs no wake-ups: the edge sleeps until the gateway cancels it or its
+token deadline passes.
+
+The poll period is capped at 5,000 ms. A source policy change waits at
+most 10 s for gateways to release their registrations, and a gateway
+releases one only after a poll cancels its work, so a longer period
+would make every source security or cluster settings change fail.
+
+The security configuration is read on every admission: deleting an API
+token takes no policy fence. Only the check that the child index is the
+branch of the current source index is reused, by requests that join the
+same registration, for `serverless.branch.index_check_reuse_millis`
+(default 1000; 0 checks every request). While it is reused, a source
+index deleted and recreated under the same name stays reachable through
+the child for up to that long.
+
 ### Reduce post-refresh reads
 
 Live sources reuse pack bytes already streamed into a successful
@@ -601,6 +671,21 @@ The node charges up to another 1/64 of its page cache for at most
 64 pack slots of 32 KiB. Each journal may also retain one hot descriptor
 record up to 1 KiB, charged on demand. These limits are per node and
 journal, independent of the number of indices.
+
+### Storage class and object count
+
+Publication slots are never reused, so the object count of a live source
+grows by one for every publication for as long as the source exists. A
+superseded record shrinks to a 32-byte receipt but is not deleted. Ten
+million publications leave ten million objects of about 320 MB in total.
+
+Keep the source prefix in S3 Standard. Storage classes with a minimum
+billable object size, such as Standard-IA, One Zone-IA and Glacier
+Instant Retrieval (128 KiB each), would bill those ten million receipts
+as about 1.3 TB. Intelligent-Tiering does not move objects under
+128 KiB, but charges its per-object monitoring fee only above that size;
+it gains nothing here. Exclude the source prefix from lifecycle
+transitions as well as from expiry.
 
 ### Choose how the source stores receipts
 

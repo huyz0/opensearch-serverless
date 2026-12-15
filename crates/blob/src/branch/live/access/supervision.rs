@@ -371,5 +371,8 @@ impl Access {
 }
 
 #[cfg(all(test, feature = "emulator"))]
+#[path = "policy_tests.rs"]
+mod policy_tests;
+#[cfg(all(test, feature = "emulator"))]
 #[path = "recovery_tests.rs"]
 mod tests;

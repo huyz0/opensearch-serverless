@@ -379,7 +379,8 @@ precedes the fresh source policy read. The successful conditional update
 orders it against permission changes even during gateway joins. A gateway
 holds the ticket until the handler and HTTP response have finished.
 Every buffered write or flush checks the register. While requests are
-active one watcher per gateway checks for closure every 50 ms plus read
+active one watcher per gateway checks for closure once per
+`serverless.branch.cancellation_poll_millis` (default 1000 ms) plus read
 time and interrupts sockets. Capture the active requests before reading
 so a delayed response cannot cancel new admissions. Blocked branch socket
 calls check cancellation at intervals of at most 100 ms under the original
@@ -705,3 +706,28 @@ Otherwise require a stable upper vector on a further sweep across
 journals. Return conflict on continuing ambiguity, including automatic
 creation retries. This supersedes the earlier plain timestamp progress
 assumption. Use the authenticated global decision for busy deployments.
+
+## Independent review, 2026-12-15
+
+Two independent reviews agreed this ADR stays Proposed. Reasons:
+
+- It reads as a revision log: later sections supersede earlier ones and
+  some sections are options marked not implemented. It should be split
+  into a short record of what is built and a design note for the options.
+- It calls itself unqualified for production until latency, retention,
+  memory and multi-host contention are measured (AC-19).
+- Admission and finalization retry CAS conflicts with no attempt budget.
+- `serverless.janitor.branch_drain_seconds` releases pins after a time
+  bound, which is close to a lease. It is off by default.
+- Armed writers pay a synchronous call per attempt; write p99 is not
+  measured against the 5% budget.
+- It does not state its relation to ADR 0215.
+
+Applied with the review: the cancellation relay peer, poll period and
+gateway operation cap are node settings
+(`serverless.branch.cancellation_peer`, `..._poll_millis` default 1000,
+`serverless.branch.gateway_max_operations`); both reviews chose 1000 ms
+over 50 ms (3,600 GETs an hour for a busy gateway instead of 72,000).
+TLS output is woken on cancellation instead of polled every 10 ms. A
+request joining a registration reuses the source index check for one
+second; the security configuration is still read on every admission.

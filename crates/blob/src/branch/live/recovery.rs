@@ -50,7 +50,36 @@ pub struct BranchStatus<'a> {
     /// Whether the automatic purge has finished its final page.
     pub purged: bool,
 }
+/// How full the branch registry is. Every branch name ever created stays in
+/// it, retired or not, so a source can create only so many branches in its
+/// lifetime; see the runbook's capacity section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegistryUsage {
+    /// Bytes the registry holds, with the room kept for its cursors to grow.
+    pub used: usize,
+    /// The most it may hold; a create past it fails with "branch registry full".
+    pub limit: usize,
+    /// Names held by retired branches, which are never removed.
+    pub retired: usize,
+}
 impl LiveStore {
+    /// How full the branch registry of the source at `base` is.
+    ///
+    /// # Errors
+    /// Invalid base, unreadable or malformed registry.
+    pub fn registry_usage_at(store: &dyn BlobStore, base: &str) -> BlobResult<RegistryUsage> {
+        validate(base, None)?;
+        // ALLOC: one validated prefix and fixed catalog suffix.
+        let marker = [base, "branch-live-v1"].concat();
+        let state = Control::load(store, &marker)?;
+        let (used, limit) = state.usage()?;
+        let retired = state.pins.values().filter(|(cut, _)| cut.is_none()).count();
+        Ok(RegistryUsage {
+            used,
+            limit,
+            retired,
+        })
+    }
     /// Whether opening the source discovered unfinished work due for retry.
     #[must_use]
     pub fn recovery_due(&self) -> bool {
@@ -230,5 +259,31 @@ impl LiveStore {
         let state = Control::load(store.as_ref(), &marker)?;
         // ALLOC: one 32-byte deployment identifier per administrative handle.
         Ok(Access::new(store, &marker, state.id.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_usage_counts_bytes_and_retired_names() {
+        let e = Arc::new(crate::Emulator::new(32 << 20, 83));
+        LiveStore::initialize_logical(&*e, "main/").unwrap();
+        let source = LiveStore::open(e.clone(), "main/").unwrap();
+        let empty = LiveStore::registry_usage_at(&*e, "main/").unwrap();
+        assert_eq!((empty.limit, empty.retired), (CONTROL_LIMIT, 0));
+        source.fork("dev", None, |_| panic!()).unwrap();
+        let live = LiveStore::registry_usage_at(&*e, "main/").unwrap();
+        assert!(live.used > empty.used, "a branch takes registry bytes");
+        assert_eq!(live.retired, 0);
+        source.retire("dev").unwrap();
+        let retired = LiveStore::registry_usage_at(&*e, "main/").unwrap();
+        assert_eq!(retired.retired, 1);
+        assert!(
+            retired.used >= empty.used.saturating_add(3),
+            "the name stays reserved"
+        );
+        assert!(LiveStore::registry_usage_at(&*e, "bad").is_err());
     }
 }

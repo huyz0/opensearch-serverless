@@ -294,7 +294,7 @@ fn dispatch(
                     "more branches available using --after with the last displayed name"
                 );
             }
-            return Ok(());
+            return supervisor::registry(store.as_ref(), &path);
         }
         if action == "finish-drain" {
             let generation = args.next().ok_or(usage)?.parse().map_err(|_| usage)?;

@@ -1,6 +1,6 @@
 //! Process and boot recovery under failures.
 use super::*;
-fn setup() -> (Arc<crate::Emulator>, LiveStore, String) {
+pub(super) fn setup() -> (Arc<crate::Emulator>, LiveStore, String) {
     let e = Arc::new(crate::Emulator::new(16 << 20, 17));
     LiveStore::initialize(&*e, "main/").unwrap();
     let mut live = LiveStore::open(e.clone(), "main/").unwrap();
@@ -19,6 +19,10 @@ fn recovery_orders_a_delayed_policy_cas_before_reopening() {
     let key = "main/cluster/config/settings";
     assert!(live.is_supervised());
     assert!(live.create_register(key, b"unauthorized").is_err());
+    // A policy key outside the journal still takes the supervised path.
+    let roles = "main/security/roles/_version";
+    assert!(live.create_register(roles, b"unauthorized").is_err());
+    assert!(e.head(roles).unwrap().is_none());
     let owner = a.fence(Duration::ZERO).unwrap();
     assert!(
         a.policy_swap(key, &live, 0, b"pending", || Err(BlobError::Unavailable))
@@ -472,6 +476,17 @@ fn supervised_policy_proposals_respect_size_and_owner_boundaries() {
     let bytes = vec![0; REDO.saturating_sub(key.len()).saturating_sub(127)];
     assert!(a.policy_swap(key, &live, 0, &bytes, || panic!()).is_err());
     assert!(e.head(&a.redo_key()).unwrap().is_none());
+    // ALLOC: one fixture exactly at the proposal bound.
+    let bytes = vec![0; REDO.saturating_sub(key.len()).saturating_sub(128)];
+    assert!(
+        a.policy_swap(key, &live, 0, &bytes, || Ok(SwapOutcome::Applied(1)))
+            .is_ok()
+    );
+    assert!(
+        e.head("main/branch-live-v1-access-policy")
+            .unwrap()
+            .is_some()
+    );
     assert!(live.create_register(key, b"ok").is_ok());
     drop(owner);
     assert!(a.accepting().unwrap());
