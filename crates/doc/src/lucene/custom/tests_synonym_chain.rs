@@ -103,3 +103,20 @@ fn a_filter_opensearch_cannot_read_synonyms_through_is_refused() {
         );
     }
 }
+
+// AC-11
+#[test]
+fn the_filter_type_decides_between_the_stacked_and_the_graph_form() {
+    let of = |ty: &str| {
+        let r = registry(
+            &["syn"],
+            &["a, b c"],
+            &[("index.analysis.filter.syn.type", &[ty])],
+        );
+        terms(&r, "a", "a x")
+    };
+    // The plain filter stacks the outputs on the input; the graph filter
+    // spreads a multi-word output over the positions it spans.
+    assert_eq!(of("synonym"), ["a", "b", "x", "c"]);
+    assert_eq!(of("synonym_graph"), ["b", "a", "c", "x"]);
+}
