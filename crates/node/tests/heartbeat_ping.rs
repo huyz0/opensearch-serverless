@@ -5,9 +5,11 @@
 use std::sync::Arc;
 
 use oss_blob::{BlobStore, Emulator, S3Op};
-use oss_cluster::lease::heartbeat::{HEARTBEAT_ROLE, Mode};
+use oss_cluster::lease::heartbeat::{HEARTBEAT_ROLE, Mode, watchers};
+use oss_cluster::lease::verdict::Probe;
 use oss_cluster::lease::{LeaseConfig, Membership, SystemClock};
 use oss_format::NodeLease;
+use oss_node::boot::heartbeat::decide::Judge;
 use oss_node::boot::heartbeat::ping::{Ping, Pinger};
 use oss_transport::actions::lease::HeartbeatAck;
 
@@ -34,12 +36,12 @@ fn requests(emulator: &Emulator) -> u64 {
         .sum()
 }
 
-#[test]
-fn a_round_of_pings_makes_no_s3_request() {
-    let emulator = Arc::new(Emulator::new(1 << 20, 1));
-    let store: Arc<dyn BlobStore> = Arc::clone(&emulator) as Arc<dyn BlobStore>;
+/// `n` nodes' leases renewed now; the first node's membership, its view
+/// refreshed.
+fn fleet(emulator: &Arc<Emulator>, n: usize) -> Arc<Membership> {
+    let store: Arc<dyn BlobStore> = Arc::clone(emulator) as Arc<dyn BlobStore>;
     let mut first = None;
-    for i in 0..8 {
+    for i in 0..n {
         let membership = Arc::new(
             Membership::new(
                 Arc::clone(&store),
@@ -61,6 +63,13 @@ fn a_round_of_pings_makes_no_s3_request() {
     }
     let membership = first.expect("a node");
     membership.refresh().expect("refresh");
+    membership
+}
+
+#[test]
+fn a_round_of_pings_makes_no_s3_request() {
+    let emulator = Arc::new(Emulator::new(1 << 20, 1));
+    let membership = fleet(&emulator, 8);
     let pinger = Pinger::new(Answers, membership, "n0", 16);
     let before = requests(&emulator);
     assert!(pinger.round(Mode::Verdict).is_empty());
@@ -68,5 +77,50 @@ fn a_round_of_pings_makes_no_s3_request() {
         "lease.heartbeat.ping.requests",
         requests(&emulator).saturating_sub(before),
         "S3 requests in one round of pings",
+    );
+}
+
+/// Every node answers but `n3`, which every probe finds silent.
+struct SilentN3;
+
+impl Ping for SilentN3 {
+    fn ping(&self, lease: &NodeLease) -> Option<HeartbeatAck> {
+        (lease.node_id != "n3")
+            .then(|| Answers.ping(lease))
+            .flatten()
+    }
+    fn probe(&self, _via: &NodeLease, target: &NodeLease) -> Probe {
+        if target.node_id == "n3" {
+            Probe::Silent
+        } else {
+            Probe::Answered
+        }
+    }
+}
+
+/// docs/specs/zone-loss-takeover Z12: peers agree a node is dead, but the
+/// lease this node holds says it renewed within the witness's bound, so the
+/// judgement reads nothing from the store, each round, for as long as the
+/// node keeps renewing.
+#[test]
+fn judging_a_silent_node_whose_held_lease_is_fresh_makes_no_s3_request() {
+    let emulator = Arc::new(Emulator::new(1 << 20, 1));
+    let membership = fleet(&emulator, 12);
+    let live = membership.current();
+    let suspect = live.iter().find(|l| l.node_id == "n3").expect("n3");
+    let me = watchers(suspect, &live).remove(0);
+    let judge = Judge::new(Arc::clone(&membership));
+    let before = requests(&emulator);
+    for _ in 0..3 {
+        assert!(
+            judge
+                .act(&SilentN3, &me, &["n3".to_owned()], true, false)
+                .is_empty()
+        );
+    }
+    oss_testkit::budget::check(
+        "lease.heartbeat.renewing_suspect.requests",
+        requests(&emulator).saturating_sub(before),
+        "S3 requests in three judgements of a silent node whose held lease is fresh",
     );
 }

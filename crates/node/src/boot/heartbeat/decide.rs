@@ -189,6 +189,12 @@ impl Judge {
                 self.membership
                     .revoke_dead(&suspect.node_id, &suspect.ephemeral_id)
             } else {
+                // The lease this node holds is never newer than the stored
+                // one, so while even it has not missed a renewal the stored
+                // one has not either: judged with no request.
+                if !self.membership.missed_renewal(suspect) {
+                    continue;
+                }
                 // Asked only once the lease read shows a missed renewal, so
                 // a cut that the suspect's renewals cross spends no slot.
                 let outcome = self.membership.revoke_missed(

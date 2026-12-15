@@ -131,6 +131,18 @@ Prerequisite 4 of Z9 in part. The Z4 rig gains a run that stops only the owner (
 
 Prerequisite 4 of Z9, the last measurement. A loaded fleet of twelve nodes switches the heartbeat off and on in turns ordered against drift (RESULTS.md). Write p99 214.0 ms off against 216.5 ms on (+1.2%); search p50 the same; search p99 160 ms against 187 ms, inside its own swing between turns of one mode (52 to 497 ms), so not settled by one run.
 
+## Z12. The defaults again (decided 2026-12-15)
+
+**Decision:** two independent reviews, briefed as in Z9 with Z9 to Z11 done. Both: still keep both settings off, and turn them on together (never `verdict` alone) once two items land:
+1. **No store read for a suspect that keeps renewing.** With the witness on every verdict, each watcher read a renewing suspect's lease once a round (5 s) for as long as a cut lasted: up to about 36 GETs a minute a suspect, with no bound and no budget row. That is the case the witness was built for.
+2. **Repeated loaded runs** that count the object-store requests and verdicts in each mode and settle search p99 (one run's p99 swung 52 to 497 ms between turns of one mode).
+
+Both agreed the false-revoke and ack-path items of Z9 (2, 3) no longer block: a node that keeps renewing cannot be revoked, so a starved ack costs pings, not handovers. The index-step retry stays unbuilt (the lease is revoked first). Small fleets that never reach a verdict pay only the pings.
+
+**As built (item 1):** before reading the store, a judgement checks the lease this node already holds (`Judge::act`): it is never newer than the stored lease, so while it has not missed two renewals the stored one has not either, and the suspect is passed over with no request. The view is refreshed every third of the lease time, so the held copy of a node that keeps renewing is at most about 40 s old, and its due time stays ahead of now: a renewing suspect costs no request. A store read happens only once the held copy is past due, which a stale view or a node that really stopped can cause. Budget row `lease.heartbeat.renewing_suspect.requests`: 0.
+
+**Item 2, measured (RESULTS.md Z12), not settled:** on the emulator with latency, three fleets switched every turn answered about 40% fewer searches at a 3 to 6 times higher search p99 with the heartbeat on. Four fleets started in one mode and kept in it varied more between fleets of the same mode than between modes. Writes were the same, and no verdict was taken. The store requests moved in opposite directions between the two kinds of run. **The defaults stay off.** What is left before they can change: find out what the switching runs show (a quieter rig with nodes in separate processes, more fleets, and per-node counts of suspects and store reads), then a third review.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -146,4 +158,5 @@ Prerequisite 4 of Z9, the last measurement. A loaded fleet of twelve nodes switc
 - AC-11 (Z9): outside `anchor`, a verdict on one node is recorded only once its lease missed two renewals, and a refused verdict spends no slot of the minute; under `anchor` the peers' agreement alone records it.
 - AC-12 (Z9): each judgement samples its stand-down peers under a new salt: over salts, every eligible peer is sampled and the samples differ; never the observer, an excluded node or one without the heartbeat.
 - AC-13 (Z10): booted, provisional: three runs of each heartbeat mode with a stopped zone, and three with one stopped host; with `verdict`, the one host's lease is revoked before it would run out and takes no zone slot.
-- AC-14 (Z11): booted, provisional: write and search latency of a loaded twelve-node fleet with the heartbeat off and on, in turns ordered against drift; every request answered in both modes.
+- AC-14 (Z11, Z12): booted, provisional: write and search latency and object-store requests of a loaded twelve-node fleet with the heartbeat off and on, switched in turns ordered against drift and in fleets kept in one mode; every request answered and no verdict taken.
+- AC-15 (Z12): judging a node its peers find silent whose held lease has not missed two renewals makes no object-store request, round after round.

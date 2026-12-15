@@ -84,3 +84,34 @@ Findings:
 - Searches: p50 the same. p99 is not settled by this run: it swings from 52 to 497 ms between turns of the same mode (off turns 71, 497, 52 and 59 ms; on turns 298, 252, 52 and 76 ms), far more than the gap between the modes.
 - An earlier run alternated off and on, so every on turn came after an off turn while the index grew. It read search p50 49 ms off against 62 ms on, but it was not balanced against that growth, and its absolute numbers differ from this run's by an order of magnitude. That is why the turn order was changed. It is not counted here.
 - Every write and search was answered in both modes.
+
+## Z12: loaded runs on the emulator with latency, with request counts (2026-12-15, provisional)
+
+`crates/node/tests/heartbeat_load_boot.rs`, now on the multi-node suite rig: the S3 emulator over HTTP with injected latency (divisor 4), twelve nodes in three zones in one process, 60 s leases, a six-shard index, four bulk writers and two searchers. Requests are the emulator's counts, all keys and those under `cluster/members/` (leases, the members index and digest, verdict slots). No verdict was taken in any run.
+
+**Switching every turn** (`measure_write_and_search_latency_with_the_heartbeat_off_and_on`: three fresh fleets, eight 40 s turns each, off-on-on-off-on-off-off-on):
+
+| fleet | heartbeat | writes | write p99 | searches | search p50 | search p99 | requests a minute | under cluster/members/ |
+|---|---|---|---|---|---|---|---|---|
+| 1 | off | 5,159 | 146.6 ms | 5,177 | 34.5 ms | 240.9 ms | 1,035 | 159.0 |
+| 1 | on | 5,092 | 151.8 ms | 2,825 | 35.2 ms | 781.8 ms | 873 | 107.6 |
+| 2 | off | 5,175 | 235.1 ms | 6,605 | 25.6 ms | 103.1 ms | 1,027 | 133.9 |
+| 2 | on | 5,164 | 146.0 ms | 3,738 | 28.9 ms | 564.6 ms | 859 | 106.1 |
+| 3 | off | 5,159 | 156.0 ms | 5,508 | 36.3 ms | 126.1 ms | 1,156 | 264.0 |
+| 3 | on | 5,128 | 141.8 ms | 3,213 | 39.4 ms | 640.9 ms | 900 | 142.9 |
+
+**Fleets started in one mode and kept in it** (`measure_steady_fleets_with_the_heartbeat_off_and_on`: four fresh fleets, off-on-on-off, two 40 s turns each):
+
+| fleet | heartbeat | writes | write p99 | searches | search p50 | search p99 | requests a minute | under cluster/members/ |
+|---|---|---|---|---|---|---|---|---|
+| 1 | off | 2,541 | 149.2 ms | 1,269 | 60.3 ms | 585.9 ms | 1,107 | 181.5 |
+| 2 | on | 2,581 | 233.1 ms | 2,446 | 6.5 ms | 416.8 ms | 1,140 | 198.0 |
+| 3 | on | 2,531 | 232.1 ms | 1,694 | 41.3 ms | 620.9 ms | 1,133 | 198.0 |
+| 4 | off | 2,599 | 151.9 ms | 4,565 | 3.3 ms | 193.1 ms | 1,108 | 175.5 |
+
+- Writes: the same count in both modes. Write p99 sits on one of two levels, about 145 ms or 235 ms, in either mode.
+- Searches, when switching: every fleet answered about 40% fewer searches with the heartbeat on, at a 3 to 6 times higher p99. Within a fleet the on turns were not all slow: the last on turn of fleet 3 had p99 129 ms.
+- Searches, steady: fleets in the same mode differ more than the modes do. The off fleets ran at p99 586 ms and 193 ms, with 1,269 and 4,565 searches. So this rig cannot say whether the switching runs show a cost of the heartbeat, a cost of switching it, or fleet-to-fleet noise.
+- Requests: switching, fewer with the heartbeat on (all keys about 15% fewer, `cluster/members/` about 30% fewer); steady, slightly more (`cluster/members/` 198 against 176 to 182 a minute for the fleet, about 1.5 a node a minute). Neither direction is explained.
+- Not settled here. It needs a quieter rig: nodes in separate processes, more fleets, and per-node counts of suspects and store reads.
+
