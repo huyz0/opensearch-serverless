@@ -30,6 +30,7 @@ pub struct CostParts {
     state: Arc<StateCounts>,
     group: Arc<StateCounts>,
     replica: Arc<oss_quorum_log::DiskCounts>,
+    groups: OnceLock<Arc<crate::state_role::Health>>,
 }
 
 impl CostParts {
@@ -41,7 +42,13 @@ impl CostParts {
             state: Arc::new(StateCounts::new(STATE_BACKEND)),
             group: Arc::new(StateCounts::new(GROUP_BACKEND)),
             replica: Arc::default(),
+            groups: OnceLock::new(),
         }
+    }
+
+    /// Reports the state groups' health in the section from now on.
+    pub fn set_state_groups(&self, health: Arc<crate::state_role::Health>) {
+        self.groups.set(health).ok();
     }
 
     /// A state store over `store`'s registers, its calls counted.
@@ -77,6 +84,7 @@ impl CostParts {
             &self.tap.json(),
             &replica_json(&self.replica.get()),
             &copies_json(copies.unwrap_or_default()),
+            self.groups.get().map(|h| h.json()),
         )
     }
 }
@@ -139,13 +147,22 @@ pub fn zeros() -> String {
         &CostTap::new(None).json(),
         &replica_json(&oss_quorum_log::DiskCount::default()),
         &copies_json(Default::default()),
+        None,
     )
 }
 
-fn draw(state: &[String; 2], transport: &str, replica: &str, copies: &str) -> String {
+fn draw(
+    state: &[String; 2],
+    transport: &str,
+    replica: &str,
+    copies: &str,
+    groups: Option<String>,
+) -> String {
+    // A node without the state role has no such member.
+    let groups = groups.map_or_else(String::new, |g| format!(",\"state_groups\":{g}"));
     // ALLOC: one stats line a read.
     format!(
-        "{{\"state_ops\":{},\"state_group_ops\":{},\"transport\":{transport},\"disk\":{{\"quorum_log\":{replica},\"local_copies\":{copies}}}}}",
+        "{{\"state_ops\":{},\"state_group_ops\":{}{groups},\"transport\":{transport},\"disk\":{{\"quorum_log\":{replica},\"local_copies\":{copies}}}}}",
         state[0], state[1]
     )
 }

@@ -75,6 +75,7 @@ pub struct ChildStarter {
     // Groups whose driver failed and that are not running: when to try
     // again, and the pause after that.
     pub(super) down: Mutex<std::collections::HashMap<u64, (PathBuf, std::time::Instant, Duration)>>,
+    pub(super) health: Arc<super::Health>,
     pub(super) supervisor: Mutex<Option<thread::JoinHandle<()>>>,
     // Children dropped after a taken-back split: never joined again.
     pub(super) dropped: Mutex<HashSet<u64>>,
@@ -88,6 +89,12 @@ pub struct ChildStarter {
 }
 
 impl ChildStarter {
+    /// The health of the groups this starter supervises.
+    #[must_use]
+    pub fn health(&self) -> Arc<super::Health> {
+        Arc::clone(&self.health)
+    }
+
     /// A starter for `groups`, sending through `link`.
     #[must_use]
     pub fn new(groups: Arc<GroupSet>, link: Arc<dyn Peer>, settings: ChildSettings) -> Arc<Self> {
@@ -99,6 +106,7 @@ impl ChildStarter {
             running: Mutex::new(Vec::new()),
             starting: Mutex::new(HashSet::new()),
             down: Mutex::new(std::collections::HashMap::new()),
+            health: Arc::default(),
             supervisor: Mutex::new(None),
             dropped: Mutex::new(HashSet::new()),
             known: Mutex::new(std::collections::HashMap::new()),

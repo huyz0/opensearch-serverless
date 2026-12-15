@@ -107,6 +107,7 @@ impl ChildStarter {
                 r.slot.clear();
                 r.service.stop();
                 r.out.stop();
+                self.health.went_down(r.group);
                 self.down
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -138,6 +139,7 @@ impl ChildStarter {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .remove(&id);
+                self.health.forget(id);
                 continue;
             }
             // One start of a group at a time, whoever asks.
@@ -163,6 +165,7 @@ impl ChildStarter {
             let mut down = self.down.lock().unwrap_or_else(PoisonError::into_inner);
             if done.is_ok() {
                 down.remove(&id);
+                self.health.restarted(id);
                 started = started.saturating_add(1);
             } else {
                 let next = pause.saturating_mul(2).clamp(FIRST_PAUSE, MAX_PAUSE);

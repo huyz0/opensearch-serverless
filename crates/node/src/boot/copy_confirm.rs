@@ -193,6 +193,7 @@ pub(super) fn wire(
             config,
             (membership, clock),
             (client, auth),
+            assembled.cost.get().map(AsRef::as_ref),
         )?);
     }
     peer_reads::install(

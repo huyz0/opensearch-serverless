@@ -94,3 +94,19 @@ fn registers_kept_on_the_group_count_under_their_own_backend() {
     assert_eq!(j["state_ops"]["create"], 0, "{j}");
     assert_eq!(j["state_group_ops"]["create"], 1, "{j}");
 }
+
+// docs/specs/ebs-state-role AC-44
+#[test]
+fn state_groups_show_only_with_the_state_role_and_count_groups_down() {
+    let parts = CostParts::new(Arc::new(CostTap::new(Some("a"))));
+    assert!(parse(&parts.json(None)).get("state_groups").is_none());
+    let health = Arc::new(crate::state_role::Health::default());
+    parts.set_state_groups(Arc::clone(&health));
+    health.went_down(2);
+    let j = parse(&parts.json(None));
+    assert_eq!(j["state_groups"]["down"], 1, "{j}");
+    health.restarted(2);
+    let j = parse(&parts.json(None));
+    assert_eq!(j["state_groups"]["down"], 0);
+    assert_eq!(j["state_groups"]["restarts"], 1);
+}

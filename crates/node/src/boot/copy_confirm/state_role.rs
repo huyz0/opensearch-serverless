@@ -116,6 +116,7 @@ pub(super) fn wire(
     config: &NodeConfig,
     (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
     (client, auth): (&Arc<Client>, &Arc<Authenticator>),
+    cost: Option<&crate::cost_stats::CostParts>,
 ) -> Result<Renewal, BootError> {
     let state = config
         .state_role
@@ -212,6 +213,9 @@ pub(super) fn wire(
         }
     }
     // Every boot group is up: children on disk are checked against the root.
+    if let Some(cost) = cost {
+        cost.set_state_groups(starter.health());
+    }
     starter.reconcile(reopened);
     // Written last: a crash before it leaves a first boot to repeat.
     if let Err(e) = mark(state) {

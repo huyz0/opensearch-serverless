@@ -223,6 +223,10 @@ fn a_group_whose_driver_failed_is_torn_down_and_opened_again_from_its_disk() {
     assert_eq!(starter.restart_failed(), 0, "nothing failed yet");
     before.poison();
     assert!(before.failed());
+    assert_eq!(
+        starter.health().read(),
+        crate::state_role::Reading::default()
+    );
     // The first pass tears the failed driver down and opens the directory
     // again at once.
     assert_eq!(starter.restart_failed(), 1);
@@ -234,6 +238,9 @@ fn a_group_whose_driver_failed_is_torn_down_and_opened_again_from_its_disk() {
         .get()
         .expect("service");
     assert!(!now.failed() && !Arc::ptr_eq(&now, &before));
+    // Down for no time at all, one restart counted.
+    let r = starter.health().read();
+    assert_eq!((r.down, r.restarts), (0, 1));
     // It holds what it held: the map still names the range.
     retry("the map read", || {
         let ids = store.map_ids().ok()?;
@@ -265,6 +272,11 @@ fn a_group_that_cannot_be_opened_again_stays_down_and_keeps_its_directory() {
     std::fs::remove_file(dir.join("identity")).expect("identity");
     service.poison();
     assert_eq!(starter.restart_failed(), 0, "refused, not started");
+    // A group that stays down is reported, and keeps counting up.
+    let r = starter.health().read();
+    assert_eq!((r.down, r.restarts), (1, 0));
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(starter.health().read().longest_down_ms >= 20);
     assert!(cluster.members[2].groups.get(1).is_none(), "out of the set");
     // The pause after a failed try has not passed.
     assert_eq!(starter.restart_failed(), 0);

@@ -10,6 +10,7 @@ mod children;
 mod client;
 mod groups;
 mod handlers;
+mod health;
 mod link;
 mod members_driver;
 mod node_groups;
@@ -24,6 +25,7 @@ pub use children::{ChildSettings, ChildStarter, SplitSink, marker_of, write_mark
 pub use client::{ClientSettings, Group, GroupClient};
 pub use groups::{GroupEntry, GroupSet};
 pub use handlers::{CallHandler, Members, ReplicaHandler, ServiceSlot};
+pub use health::{Health, Reading};
 pub use link::{LeaseOf, LinkError, Peer, PeerProcess, ReplicaOutbound, TransportLink};
 pub use members_driver::{MemberDriver, MemberSettings, plan};
 pub use node_groups::NodeGroups;
