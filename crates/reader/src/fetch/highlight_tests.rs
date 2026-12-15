@@ -3,6 +3,7 @@
 //! the compat fixtures of `match.json` replay end to end.
 
 use super::*;
+use crate::custom_analysis::Defined;
 use crate::fetch::highlight_parse::parse_highlight;
 use lucene_search::{Clause, TermQuery};
 use lucene_store::page_cache::{PageCache, PageCacheConfig};
@@ -49,7 +50,7 @@ fn planned(highlight: &str) -> Result<Option<Plan>, String> {
     query
         .should
         .push(Clause::Term(TermQuery::new("title", "fox")));
-    plan(&spec, &mapping, &query).map_err(|e| e.failure.reason)
+    plan(&spec, (&mapping, &Defined::default()), &query).map_err(|e| e.failure.reason)
 }
 
 fn names(p: &Plan) -> Vec<(&str, bool)> {
@@ -106,7 +107,8 @@ fn written(highlight: &str, query: &[(&str, &str)], source: &str) -> Result<Stri
     for (field, term) in query {
         q.should.push(Clause::Term(TermQuery::new(*field, *term)));
     }
-    let Some(p) = plan(&spec, &mapping, &q).map_err(|e| e.failure.reason)? else {
+    let Some(p) = plan(&spec, (&mapping, &Defined::default()), &q).map_err(|e| e.failure.reason)?
+    else {
         return Ok(String::new());
     };
     let mut h = Highlighters::new(&p).map_err(|e| e.to_string())?;
@@ -333,6 +335,7 @@ fn the_scratch_bound_grows_with_the_source_and_the_tags() {
                 query: None,
             },
             query: None,
+            custom: None,
         }],
         percolate: None,
     };
@@ -410,7 +413,7 @@ fn a_field_that_pins_an_analyzer_is_not_highlighted_with_the_built_in_one() {
     let mut query = BooleanQuery::default();
     query.should.push(Clause::Term(TermQuery::new("t", "fox")));
     let named = parse(r#"{"fields":{"t":{}}}"#).expect("parses");
-    let e = plan(&named, &mapping, &query).expect_err("refused");
+    let e = plan(&named, (&mapping, &Defined::default()), &query).expect_err("refused");
     assert_eq!(e.status, 400);
     assert!(
         e.failure.reason.contains("pins an analyzer"),
@@ -419,6 +422,11 @@ fn a_field_that_pins_an_analyzer_is_not_highlighted_with_the_built_in_one() {
     );
     // A pattern passes the pinned field over.
     let all = parse(r#"{"fields":{"*":{}}}"#).expect("parses");
-    let p = plan(&all, &mapping, &query).expect("plans").expect("some");
+    let p = plan(&all, (&mapping, &Defined::default()), &query)
+        .expect("plans")
+        .expect("some");
     assert_eq!(names(&p), [("title", false)]);
 }
+
+#[path = "highlight_custom_tests.rs"]
+mod custom;

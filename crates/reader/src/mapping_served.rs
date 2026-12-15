@@ -28,6 +28,8 @@ pub enum Served {
     RareTerms,
     /// A `significant_terms` aggregation.
     SignificantTerms,
+    /// `highlight`.
+    Highlight,
 }
 
 impl Field {

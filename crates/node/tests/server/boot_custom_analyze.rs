@@ -354,4 +354,15 @@ fn percolate_matches_through_the_analyzers_an_index_defines() {
     assert_eq!(ids(r#"{"t":"Cafe & Bar"}"#), ["1"]);
     assert_eq!(ids(r#"{"t":"Cafe nothing","s":"plain"}"#), ["2", "3"]);
     assert!(ids(r#"{"t":"Cafe"}"#).is_empty());
+    // The stored query highlights the given document through the same analyzer.
+    let h = call(
+        &node,
+        "POST",
+        "/p/_search",
+        Some(
+            r#"{"query":{"percolate":{"field":"q","document":{"t":"Cafe nothing"}}},"highlight":{"fields":{"t":{}}}}"#,
+        ),
+    );
+    assert_eq!(h.status, 200, "{}", h.text());
+    assert!(h.text().contains("<em>nothing</em>"), "{}", h.text());
 }
