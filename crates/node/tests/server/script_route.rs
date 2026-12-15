@@ -196,9 +196,23 @@ fn script_discovery_reports_the_enabled_languages_and_context_methods() {
     let _switch = support::PAINLESS
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+    use oss_reader::painless_switch::{native_compile, set_native_compile};
     let r = rig();
     let before = S3Op::ALL.map(|op| total(&r, op));
-    let languages = call(&r, "GET", "/_script_language?human=true", None);
+    // Native compile off. The switch is global, and a node booting in another
+    // test sets it from its config (on by default) without this lock, so the
+    // two answers count only when it stayed off while they were taken.
+    let mut fetched = None;
+    for _ in 0..50 {
+        set_native_compile(false);
+        let languages = call(&r, "GET", "/_script_language?human=true", None);
+        let contexts = call(&r, "GET", "/_script_context", None);
+        if !native_compile() {
+            fetched = Some((languages, contexts));
+            break;
+        }
+    }
+    let (languages, contexts) = fetched.expect("the switch stayed off for one try");
     assert_eq!(languages.status, 200, "{}", languages.text());
     let languages: serde_json::Value =
         serde_json::from_slice(&languages.body).expect("language description");
@@ -219,7 +233,6 @@ fn script_discovery_reports_the_enabled_languages_and_context_methods() {
         serde_json::json!({"language":"mustache","contexts":["template"]})
     );
 
-    let contexts = call(&r, "GET", "/_script_context", None);
     assert_eq!(contexts.status, 200, "{}", contexts.text());
     let contexts: serde_json::Value =
         serde_json::from_slice(&contexts.body).expect("context descriptions");
