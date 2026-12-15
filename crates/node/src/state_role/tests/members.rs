@@ -283,4 +283,8 @@ fn a_group_that_cannot_be_opened_again_stays_down_and_keeps_its_directory() {
     assert!(cluster.members[2].groups.get(1).is_none());
     // A refused restart deletes nothing.
     assert!(dir.exists() && super::super::marker_of(&dir).exists());
+    // Dropped while down: no longer reported, not counted as a restart.
+    starter.drop_child(1);
+    let r = starter.health().read();
+    assert_eq!((r.down, r.restarts), (0, 0));
 }

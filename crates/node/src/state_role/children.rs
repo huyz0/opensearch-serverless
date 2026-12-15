@@ -383,6 +383,12 @@ impl ChildStarter {
             r.service.stop();
             r.out.stop();
         }
+        // A dropped group is not down: nothing will open it again.
+        self.down
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&child);
+        self.health.forget(child);
         let dir = Self::dir_of(&self.settings.dir, child);
         let _ = std::fs::remove_dir_all(&dir);
         if !keep_marker {

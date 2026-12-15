@@ -89,12 +89,13 @@ mod tests {
         let h = Health::default();
         assert_eq!(h.read(), Reading::default());
         h.went_down(2);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        // A repeat keeps the first time.
         h.went_down(2);
         h.went_down(3);
-        std::thread::sleep(std::time::Duration::from_millis(5));
         let r = h.read();
         assert_eq!((r.down, r.restarts), (2, 0));
-        assert!(r.longest_down_ms >= 5);
+        assert!(r.longest_down_ms >= 20);
         h.restarted(2);
         h.forget(3);
         h.restarted(9);
