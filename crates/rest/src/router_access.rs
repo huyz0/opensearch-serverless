@@ -8,6 +8,9 @@ impl Router {
 
     /// Use the deployment policy in place of the inherited route policy.
     /// Authenticate against the same deployment that issued the permit.
+    ///
+    /// This drops the route authorizer, so only a managed branch child may
+    /// call it: `scripts/check-deployment-policy.py` refuses any other caller.
     pub fn set_deployment_policy<T: Guard + crate::RequestGate + 'static>(&mut self, gate: Arc<T>) {
         self.guard = Some(gate.clone());
         self.authorizer = None;

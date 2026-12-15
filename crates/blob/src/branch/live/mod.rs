@@ -43,7 +43,7 @@ pub fn publication_weight(node_id: &str, journal: i32) -> i32 {
 mod lifetime;
 pub(super) use lifetime::Session;
 mod recovery;
-pub use recovery::BranchStatus;
+pub use recovery::{BranchStatus, RegistryUsage};
 mod packs;
 mod store;
 mod tree;

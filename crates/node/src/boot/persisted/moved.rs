@@ -15,6 +15,10 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
     #[cfg_attr(not(feature = "coordinator"), allow(unused_mut))]
     let mut all = vec![
         ("OSS_AD", crate::ad_setting::AD_ENABLED.setting()),
+        (
+            "OSS_BRANCH_CHECK_PEER",
+            crate::boot::gateway::setting::CANCELLATION_PEER.setting(),
+        ),
         ("OSS_ISM", crate::ism_setting::ISM_ENABLED.setting()),
         ("OSS_ISM_HISTORY", crate::ism_setting::ISM_HISTORY.setting()),
         ("OSS_ML", crate::ml_setting::ML_ENABLED.setting()),

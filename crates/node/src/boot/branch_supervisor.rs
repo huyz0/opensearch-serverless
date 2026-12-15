@@ -39,3 +39,16 @@ pub(super) fn run(
     }
     Ok(())
 }
+
+/// Logs how full the source's branch registry is: every name ever created
+/// stays in it, so the runbook tells operators to watch this number.
+pub(super) fn registry(store: &dyn BlobStore, base: &str) -> Result<(), String> {
+    let usage = LiveStore::registry_usage_at(store, base).map_err(|e| e.to_string())?;
+    oss_obs::info!(
+        "branch registry",
+        used_bytes = usage.used,
+        limit_bytes = usage.limit,
+        retired = usage.retired
+    );
+    Ok(())
+}

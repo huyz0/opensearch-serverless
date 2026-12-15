@@ -1073,6 +1073,9 @@ src/boot/checkpoint.rs	new		signed peer checkpoint coordination for live branche
 src/boot/checkpoint/global.rs	new		signed per-fork seed decision and observer lifecycle
 src/boot/checkpoint/relay.rs	new		bounded signed branch cancellation polls
 src/boot/gateway.rs	new		source policy and branch HTTP cancellation
+src/boot/gateway/fresh.rs	new		branch gateway reuse of a recent index check within one registration
+src/boot/gateway/setting.rs	new		branch gateway node settings: cancellation relay, poll period, operation cap
+src/boot/gateway/watch.rs	new		branch gateway operation tracking, wake-up and source polling
 src/boot/gateway_tests.rs	new		branch output lifetime and registration bounds
 src/boot/config/lookup.rs	new		build node settings from an injected environment lookup
 src/boot/branch_supervisor.rs	new		launch and reap supervised live deployments

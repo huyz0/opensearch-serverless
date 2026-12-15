@@ -13,7 +13,7 @@ mod config;
 mod edge;
 mod error;
 mod follow;
-mod gateway;
+pub(crate) mod gateway;
 pub mod heartbeat;
 mod hints;
 mod ip2geo_loop;

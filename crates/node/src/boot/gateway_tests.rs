@@ -5,11 +5,7 @@ fn buffered_outputs_keep_the_earliest_token_deadline() {
     let store = Arc::new(oss_blob::emulator::Emulator::new(8 << 20, 37));
     LiveStore::initialize(&*store, "main/").unwrap();
     let access = LiveStore::open(store.clone(), "main/").unwrap().access();
-    let watch = Arc::new(Watch {
-        relay: None,
-        access,
-        running: Mutex::new(Vec::new()),
-    });
+    let watch = Arc::new(Watch::new(None, access, Duration::from_millis(50), 256));
     let a = "127.0.0.1:1001".parse().unwrap();
     let b = "127.0.0.1:1002".parse().unwrap();
     let track = |addr| watch.track(None, Some(addr), None).ok().unwrap();
@@ -44,11 +40,8 @@ fn buffered_outputs_keep_the_earliest_token_deadline() {
 fn idle_connections_leave_capacity_for_requests() {
     let store = Arc::new(oss_blob::Emulator::new(8 << 20, 99));
     LiveStore::initialize(&*store, "main/").unwrap();
-    let watch = Arc::new(Watch {
-        relay: None,
-        access: LiveStore::open(store.clone(), "main/").unwrap().access(),
-        running: Mutex::default(),
-    });
+    let access = LiveStore::open(store.clone(), "main/").unwrap().access();
+    let watch = Arc::new(Watch::new(None, access, Duration::from_millis(50), 256));
     let before = store.meter().total();
     let connect = |port| watch.track(None, Some(([127, 0, 0, 1], port).into()), None);
     let sockets: Vec<_> = (1..=256).map(|port| connect(port).ok().unwrap()).collect();
@@ -62,4 +55,75 @@ fn idle_connections_leave_capacity_for_requests() {
     drop(sockets);
     assert!(connect(257).is_ok());
     assert_eq!(store.meter().total(), before);
+}
+
+/// What a request reads from the source before it is admitted: everything
+/// when it makes a new registration, nothing when it joins a standing one.
+#[test]
+fn a_request_joining_a_standing_registration_skips_the_index_check() {
+    use oss_mem::{BudgetConfig, Pool};
+    let source = Arc::new(oss_blob::Emulator::new(8 << 20, 5));
+    LiveStore::initialize(&*source, "main/").unwrap();
+    let origin = LiveStore::open(source.clone(), "main/").unwrap();
+    let local = Arc::new(oss_blob::Emulator::new(8 << 20, 6));
+    let child: Arc<dyn oss_blob::BlobStore> = local.clone();
+    let mut buf = vec![0; 4096];
+    let record = oss_format::IndexRecord::new("logs", "u1", 1);
+    let origin_store: Arc<dyn oss_blob::BlobStore> = Arc::new(origin.clone());
+    DescriptorStore::new(origin_store, "main/", DeleteMode::Tombstone)
+        .unwrap()
+        .create(&record, 0, &mut buf)
+        .unwrap();
+    DescriptorStore::new(child.clone(), "", DeleteMode::Tombstone)
+        .unwrap()
+        .create(&record, 0, &mut buf)
+        .unwrap();
+    let limits = BudgetConfig::new(64 << 20)
+        .with_pool(Pool::RequestBodies, 64 << 20)
+        .unwrap();
+    let budget = MemoryBudget::new(&limits);
+    let limits = Limits {
+        poll: Duration::from_millis(50),
+        max: 256,
+    };
+    let gate = Child::new(&origin, &child, "dev", 64 << 10, &budget, None, limits).unwrap();
+    let reads = || source.meter().total() + local.meter().total();
+    let admit = |held: &Arc<oss_blob::branch::live::Ticket>| {
+        gate.renew(held);
+        gate.state.config().unwrap();
+        gate.checked(held, "logs").unwrap();
+    };
+    let first = gate.watch.access.output().unwrap();
+    let before = reads();
+    admit(&first);
+    let cold = reads() - before;
+    assert!(cold >= 3, "a new registration reads the source: {cold}");
+    println!("source and child requests to admit under a new registration: {cold}");
+    let before = reads();
+    for _ in 0..10 {
+        admit(&first);
+    }
+    let joined = (reads() - before) / 10;
+    assert!(
+        joined < cold,
+        "joining requests read the configuration only: {joined} of {cold}"
+    );
+    println!("source and child requests to admit a joining request: {joined}");
+    std::thread::sleep(fresh_ttl());
+    let before = reads();
+    admit(&first);
+    assert_eq!(reads() - before, cold, "an aged check reads it all again");
+    drop(first);
+    let second = gate.watch.access.output().unwrap();
+    let before = reads();
+    admit(&second);
+    assert_eq!(
+        reads() - before,
+        cold,
+        "a new registration reads it all again"
+    );
+}
+
+fn fresh_ttl() -> Duration {
+    super::fresh::INDEX_TTL.saturating_add(Duration::from_millis(20))
 }

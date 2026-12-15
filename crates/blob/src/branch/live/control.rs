@@ -119,6 +119,45 @@ impl Control {
         self.persist(c.backing.as_ref(), &c.marker)
     }
     pub(super) fn persist(&mut self, backing: &dyn BlobStore, marker: &str) -> BlobResult<()> {
+        let body = self.encode()?;
+        if body.len().saturating_add(self.reserve()) > self.limit() {
+            return Err(BlobError::InvalidArgument("branch registry full"));
+        }
+        match backing.swap_register(marker, self.generation, body.as_bytes())? {
+            SwapOutcome::Applied(g) => {
+                self.generation = g;
+                Ok(())
+            }
+            _ => Err(BlobError::Conflict),
+        }
+    }
+    /// The bytes the registry holds and the most it may hold, counting the
+    /// room kept for its cursors to grow.
+    pub(super) fn usage(&self) -> BlobResult<(usize, usize)> {
+        Ok((
+            self.encode()?.len().saturating_add(self.reserve()),
+            self.limit(),
+        ))
+    }
+    fn limit(&self) -> usize {
+        if self.cursor.len() == WIDE {
+            CONTROL_LIMIT
+        } else {
+            64 * 1024
+        }
+    }
+    // Reserve the full decimal width of each cursor when admitting a
+    // pin. Otherwise subsequent cursor advances could fill the register.
+    fn reserve(&self) -> usize {
+        if self.generation == 0 {
+            return 0;
+        }
+        self.cursor
+            .iter()
+            .map(|n| 19usize.saturating_sub(n.checked_ilog10().unwrap_or(0) as usize))
+            .sum::<usize>()
+    }
+    fn encode(&self) -> BlobResult<String> {
         use std::fmt::Write;
         // ALLOC: bounded control register plus one new branch.
         let mut body = format!("{}\n", self.id);
@@ -162,31 +201,7 @@ impl Control {
             }
             writeln!(body, ":{scope}").map_err(|_| BAD)?;
         }
-        // Reserve the full decimal width of each cursor when admitting a
-        // pin. Otherwise subsequent cursor advances could fill the register.
-        let reserve = self
-            .cursor
-            .iter()
-            .map(|n| 19usize.saturating_sub(n.checked_ilog10().unwrap_or(0) as usize))
-            .sum::<usize>();
-        if body
-            .len()
-            .saturating_add(if self.generation == 0 { 0 } else { reserve })
-            > if self.cursor.len() == WIDE {
-                CONTROL_LIMIT
-            } else {
-                64 * 1024
-            }
-        {
-            return Err(BlobError::InvalidArgument("branch registry full"));
-        }
-        match backing.swap_register(marker, self.generation, body.as_bytes())? {
-            SwapOutcome::Applied(g) => {
-                self.generation = g;
-                Ok(())
-            }
-            _ => Err(BlobError::Conflict),
-        }
+        Ok(body)
     }
     pub(super) fn local(&self, name: &str) -> String {
         // ALLOC: one bounded child prefix.

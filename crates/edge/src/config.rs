@@ -47,13 +47,29 @@ impl std::fmt::Debug for Secret {
     }
 }
 
+/// Wakes a connection waiting on its [`OutputPermit`]: the gate calls it
+/// whenever the permit may have stopped being active or its deadline moved.
+pub type OutputWaker = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// Keep a transport registered until all its buffered output has been discarded.
-pub type OutputPermit = Box<dyn Fn() -> bool + Send + Sync>;
+/// Dropping the permit releases the registration.
+pub trait OutputPermit: Send + Sync {
+    /// Whether output may still be released.
+    fn active(&self) -> bool;
+    /// When the permit lapses by itself, in wall-clock milliseconds since
+    /// the Unix epoch; `None` for never.
+    fn deadline_millis(&self) -> Option<u64>;
+}
 
 /// Admission for an entire TLS connection, including multiplexed responses.
 pub trait OutputGate: std::fmt::Debug + Send + Sync {
     /// Register before forwarding any request. None refuses the connection.
-    fn register(&self, peer: std::net::SocketAddr) -> Option<OutputPermit>;
+    /// The gate calls `wake` when the permit may have changed.
+    fn register(
+        &self,
+        peer: std::net::SocketAddr,
+        wake: OutputWaker,
+    ) -> Option<Box<dyn OutputPermit>>;
 }
 
 /// What the front serves and how much of it.
