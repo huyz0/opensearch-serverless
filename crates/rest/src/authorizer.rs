@@ -37,6 +37,12 @@ impl<'a> Authorization<'a> {
         }
     }
 
+    /// Original TCP endpoint from the authenticated edge preface, before identity forwarding.
+    #[must_use]
+    pub fn edge_peer(&self) -> Option<std::net::SocketAddr> {
+        self.remote
+    }
+
     /// Who the request acts as, with the roles a token carried.
     pub fn identity(&self) -> Option<&'a Identity> {
         self.identity
@@ -77,6 +83,23 @@ impl<'a> Authorization<'a> {
             .find(|(n, _)| *n == name)
             .map(|(_, r)| decode_component(&self.path[r.clone()], false).ok())
     }
+}
+
+/// A resource held through the last response write. False stops the stream.
+pub type RequestPermit = Box<dyn Fn() -> bool>;
+
+/// Additional deployment policy after authentication and route resolution.
+pub trait RequestGate: Send + Sync {
+    /// Register this operation or refuse before dispatch. The permit must
+    /// remain alive through the final response write.
+    ///
+    /// # Errors
+    /// Authorization denied or coordination unavailable.
+    fn enter(
+        &self,
+        request: &Authorization<'_>,
+        authorization: Option<&str>,
+    ) -> Result<Option<RequestPermit>, Denial>;
 }
 
 /// Decides, for each request that found a route, whether it may run.

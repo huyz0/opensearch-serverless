@@ -61,6 +61,11 @@ pub(super) fn store_of(choice: &StoreChoice) -> Result<Arc<dyn BlobStore>, BootE
         .map_err(|e| BootError::Config(format!("store: {e}")))
 }
 
+pub(super) fn next_epoch(epochs: &[NodeLogEpoch]) -> u64 {
+    let highest = epochs.iter().map(|e| e.epoch).max().unwrap_or(0);
+    u64::try_from(highest).unwrap_or(0).saturating_add(1)
+}
+
 /// The write-log epochs the lease register of `node_id` names; none when
 /// there is no register.
 pub(super) fn earlier_epochs(
@@ -220,6 +225,7 @@ pub(super) fn apply_janitor_and_hibernation(
     node.pinned_indexes.clone_from(&config.pinned_indexes);
     node.janitor_every = Duration::from_millis(config.janitor_every_millis);
     node.sweep.dry_run = config.janitor_dry_run;
+    node.janitor_checkpoints = config.janitor_checkpoints;
     super::config::snapshots::apply(config, node);
     super::config::replication::apply(config, node);
     super::config::authoring::apply(config, node);

@@ -86,6 +86,7 @@ pub(super) fn start(
     budget: &MemoryBudget,
     secret: Option<&str>,
     certs: &crate::security_certs::Certificates,
+    gate: Option<std::sync::Arc<super::gateway::Child>>,
 ) -> Result<Front, BootError> {
     use std::time::Duration;
     proxy_secret_needs_tls(config)?;
@@ -95,6 +96,7 @@ pub(super) fn start(
     }
     let mut edge =
         oss_edge::EdgeConfig::new(upstream_of(running.addr()), config.rest_config().workers);
+    edge.output_gate = gate.map(|g| g as std::sync::Arc<dyn oss_edge::OutputGate>);
     edge.h2c = s.h2c;
     edge.tls = s.tls;
     edge.h3 = s.h3;
@@ -169,6 +171,7 @@ pub(super) fn start(
     _budget: &MemoryBudget,
     _secret: Option<&str>,
     _certs: &crate::security_certs::Certificates,
+    _gate: Option<std::sync::Arc<super::gateway::Child>>,
 ) -> Result<Front, BootError> {
     let _ = upstream_of;
     proxy_secret_needs_tls(config)?;

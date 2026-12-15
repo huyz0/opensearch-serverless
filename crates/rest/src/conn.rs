@@ -51,36 +51,12 @@ const DRAIN_LIMIT: u64 = 64 << 10;
 /// The content type of an empty `OPTIONS` answer.
 const TEXT: &str = "text/plain; charset=UTF-8";
 
-/// One worker's buffers and scratch, allocated once when it starts.
-pub(crate) struct Worker {
-    pub(crate) head_buf: PooledBuffer,
-    pub(crate) read_buf: PooledBuffer,
-    pub(crate) write_buf: PooledBuffer,
-    pub(crate) head: Head,
-    pub(crate) query: QueryParams,
-    pub(crate) bound: Vec<PathParam>,
-}
-
-impl Worker {
-    pub(crate) fn new(
-        config: &ServerConfig,
-        head_buf: PooledBuffer,
-        read_buf: PooledBuffer,
-        write_buf: PooledBuffer,
-    ) -> Self {
-        Self {
-            head_buf,
-            read_buf,
-            write_buf,
-            head: Head::new(config.max_headers),
-            // ALLOC: once per worker; `max_query_params` pairs.
-            query: QueryParams::with_capacity(config.max_query_params),
-            // ALLOC: once per worker; a route binds at most MAX_SEGMENTS.
-            bound: Vec::with_capacity(MAX_SEGMENTS),
-        }
-    }
-}
-
+#[path = "conn_worker.rs"]
+mod worker;
+pub(crate) use worker::Worker;
+#[path = "conn_serving.rs"]
+mod serving;
+use serving::ServingWriter;
 /// Serves `stream` until it closes, times out or must yield, then closes it
 /// gracefully: our side shuts for writing, and input already in flight is
 /// read and discarded (at most `LINGER_LIMIT` bytes, for at most
@@ -143,7 +119,8 @@ fn serve_requests(
         }
     };
     loop {
-        let (end, filled) = match read_head(&mut inbound, head_buf, stream, shared, served) {
+        let (end, filled) = match worker::read_head(&mut inbound, head_buf, stream, shared, served)
+        {
             Ok(Some(found)) => found,
             Ok(None) => return None,
             Err(e) => {
@@ -194,64 +171,6 @@ fn serve_requests(
             return None;
         }
         served = true;
-    }
-}
-
-/// Reads a complete head into `buf`, returning where it ends and how much
-/// was read; `None` when the connection should close quietly, which it does
-/// when a started head takes longer than `request_timeout` to complete.
-fn read_head(
-    inbound: &mut Inbound<&Timed<'_>, &mut [u8]>,
-    buf: &mut [u8],
-    stream: &TcpStream,
-    shared: &Shared,
-    keep_alive: bool,
-) -> Result<Option<(usize, usize)>, RestError> {
-    let c = &shared.config;
-    let limits = HeadLimits {
-        max_initial_line: c.max_initial_line,
-        max_header_bytes: c.max_header_bytes,
-    };
-    let mut filled = inbound.take_buffered(buf);
-    let started = Instant::now();
-    let mut first_byte = (filled > 0).then_some(started);
-    let mut src = stream;
-    loop {
-        if let Scan::Complete(end) = head::scan(&buf[..filled], &limits)? {
-            return Ok(Some((end, filled)));
-        }
-        if filled == buf.len() {
-            return Err(RestError::illegal_argument("HTTP head larger than its buffer").closing());
-        }
-        let timeout = match first_byte {
-            None => c.idle_poll,
-            Some(t) => match c.request_timeout.checked_sub(t.elapsed()) {
-                Some(left) if !left.is_zero() => left,
-                _ => return Ok(None),
-            },
-        };
-        let _ = stream.set_read_timeout(Some(timeout));
-        match src.read(&mut buf[filled..]) {
-            Ok(0) => return Ok(None),
-            Ok(n) => {
-                filled = filled.saturating_add(n);
-                first_byte.get_or_insert_with(Instant::now);
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) if is_timeout(&e) && filled == 0 => {
-                let idle = started.elapsed();
-                let limit = if keep_alive {
-                    c.idle_timeout
-                } else {
-                    c.request_timeout
-                };
-                let yield_to_waiting = keep_alive && shared.has_waiting();
-                if shared.shutdown.load(Ordering::Acquire) || yield_to_waiting || idle >= limit {
-                    return Ok(None);
-                }
-            }
-            Err(_) => return Ok(None),
-        }
     }
 }
 
@@ -314,9 +233,34 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     let head_only = method == Some(Method::Head);
     let opaque = head.header(buf, "x-opaque-id");
     let request_id = head.header(buf, "x-request-id");
-    let mut resp = Response::new(
-        &mut out, write_buf, head_only, connection, opaque, request_id,
-    );
+    let lifetime = std::cell::OnceCell::<crate::RequestPermit>::new();
+    let check = || {
+        shared.router.serving.as_ref().is_none_or(|f| f())
+            && lifetime.get().is_none_or(|live| live())
+    };
+    if shared.router.serving.is_some() && shared.router.request_gate.is_some() {
+        stream.interruptible();
+    }
+    let mut checked;
+    let output: &mut dyn io::Write = if shared.router.serving.is_some() {
+        if !check() {
+            let mut resp = Response::new(
+                &mut out,
+                write_buf,
+                head_only,
+                Some("close"),
+                opaque,
+                request_id,
+            );
+            let _ = resp.send(503, TEXT, b"Deployment unavailable");
+            return false;
+        }
+        checked = ServingWriter { out, check: &check };
+        &mut checked
+    } else {
+        &mut out
+    };
+    let mut resp = Response::new(output, write_buf, head_only, connection, opaque, request_id);
     let (_edge, tp) = crate::trace_edge::enter(head, buf);
     resp.set_traceparent(std::str::from_utf8(&tp).ok());
     resp.set_http10(head.version == Version::Http10);
@@ -381,7 +325,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     if let Some(warning) = shared.router.deprecation(path) {
         resp.set_warning(warning);
     }
-    if let Some(authorizer) = shared.router.authorizer() {
+    if shared.router.authorizer().is_some() || shared.router.request_gate.is_some() {
         let authorization = Authorization {
             identity: principal.as_deref(),
             method,
@@ -392,8 +336,21 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             tenant,
             remote: facts.map(|f| f.addr),
         };
-        if let Some(denial) = authorizer.authorize(&authorization) {
+        if let Some(denial) = shared
+            .router
+            .authorizer()
+            .and_then(|a| a.authorize(&authorization))
+        {
             return deny(&mut resp, &denial, wants_open, has_body);
+        }
+        if let Some(gate) = &shared.router.request_gate {
+            match gate.enter(&authorization, head.header(buf, "authorization")) {
+                Ok(Some(live)) => {
+                    let _ = lifetime.set(live);
+                }
+                Ok(None) => {}
+                Err(denial) => return deny(&mut resp, &denial, false, has_body),
+            }
         }
     }
     if let Some(scope) = shared.router.cost_scope()
@@ -437,6 +394,9 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         if plan.expect_continue && stream_write(stream, b"HTTP/1.1 100 Continue\r\n\r\n").is_err() {
             return false;
         }
+    }
+    if lifetime.get().is_some_and(|live| !live()) {
+        return false;
     }
     let body = plan.body(inbound, buffer, &shared.config, &shared.budget);
     let mut req = Request {

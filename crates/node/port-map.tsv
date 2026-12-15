@@ -1068,3 +1068,12 @@ src/insights_live_tasks.rs	new		what the task registry asks of the live table an
 src/search_disconnect.rs	new		the node-wide sweep and settings that cancel a search whose client closed its connection
 src/search_task.rs	new		what the task registry asks of the table of running searches, so a search is a task
 src/search_analyze_explain.rs	port	server/src/main/java/org/opensearch/action/admin/indices/analyze/TransportAnalyzeAction.java	_analyze explain: detailAnalyze stage by stage and the extended attributes of each token
+src/boot/branch.rs	new		branch administration and boot-time store selection
+src/boot/checkpoint.rs	new		signed peer checkpoint coordination for live branches
+src/boot/checkpoint/global.rs	new		signed per-fork seed decision and observer lifecycle
+src/boot/checkpoint/relay.rs	new		bounded signed branch cancellation polls
+src/boot/gateway.rs	new		source policy and branch HTTP cancellation
+src/boot/gateway_tests.rs	new		branch output lifetime and registration bounds
+src/boot/config/lookup.rs	new		build node settings from an injected environment lookup
+src/boot/branch_supervisor.rs	new		launch and reap supervised live deployments
+src/boot/branch_checks.rs	new		live checkpoint recovery checks

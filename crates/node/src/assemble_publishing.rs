@@ -39,18 +39,21 @@ impl Config {
         pits: PointInTimeStore,
         budget: &MemoryBudget,
     ) -> JanitorTimer {
-        let pass = Arc::new(JanitorPass::new(
-            store,
-            &self.base,
-            role,
-            pits,
-            budget,
-            PassLimits {
-                buffer_bytes: self.pit_buffer_bytes,
-                max_views: self.janitor_max_views,
-            },
-            Box::new(|| i64::try_from(now_millis()).unwrap_or(i64::MAX)),
-        ));
+        let pass = Arc::new(
+            JanitorPass::new(
+                store,
+                &self.base,
+                role,
+                pits,
+                budget,
+                PassLimits {
+                    buffer_bytes: self.pit_buffer_bytes,
+                    max_views: self.janitor_max_views,
+                },
+                Box::new(|| i64::try_from(now_millis()).unwrap_or(i64::MAX)),
+            )
+            .with_checkpoints(self.janitor_checkpoints),
+        );
         pass.set_pin_reuse_millis(self.janitor_pin_reuse_millis);
         let sweep = self.sweep;
         JanitorTimer::spawn(pass, self.janitor_every, Box::new(move || sweep))

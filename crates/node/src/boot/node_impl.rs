@@ -2,6 +2,30 @@
 
 use super::*;
 
+/// A node running: dropping it stops its servers and renewal and releases its lease.
+pub struct Node {
+    pub(super) branch_mount: Option<Arc<oss_blob::branch::BranchStore>>,
+    pub(super) edge: edge::Front,
+    pub(super) running: Option<Running>,
+    pub(super) transport: Option<TransportServer>,
+    pub(super) renewal: Option<Renewal>,
+    pub(super) dead_logs: Option<Renewal>,
+    pub(super) orphan_sweep: Option<OrphanTimer>,
+    pub(super) pack_collect: Option<Renewal>,
+    /// The loops that run due scheduled work, dropped in order.
+    pub(super) loops: Vec<Renewal>,
+    pub(super) provider_loop: Option<Renewal>,
+    pub(super) following: Option<follow::Following>,
+    pub(super) change_hook: Option<oss_meta::ChangeHookGuard>,
+    pub(super) membership: Arc<Membership>,
+    pub(super) farewell: join::Farewell,
+    pub(super) node_id: String,
+    /// This process's ephemeral id, which a signed call to it names.
+    pub(super) ephemeral: String,
+    /// Whether dropping the node leaves its lease to lapse, as a kill does.
+    pub(super) crashed: bool,
+}
+
 impl Node {
     /// Stops the node as a killed process stops: its servers and its
     /// renewal end, and its lease is not released, so it lapses in one
@@ -76,6 +100,9 @@ impl Drop for Node {
         // Best effort: an unreleased lease lapses in one lifetime.
         if !self.crashed {
             let _ = self.membership.release(&self.node_id);
+        }
+        if let Some(child) = self.branch_mount.take() {
+            child.drain_session();
         }
     }
 }

@@ -13,6 +13,7 @@
 //! empty. [`Rounds`], behind the `emulator` feature, wraps a store to measure
 //! a path's round-trip depth for the request-budget gates.
 
+pub mod branch;
 mod children;
 pub mod chunk;
 pub mod cost;
@@ -27,6 +28,8 @@ pub mod hedge_get;
 mod hedge_workers;
 mod http_date;
 pub mod meter;
+mod murmur3;
+pub use murmur3::murmur3;
 pub mod op;
 pub mod pooled;
 pub mod read_only;
@@ -40,6 +43,7 @@ pub mod source_roots;
 pub mod store;
 pub mod usage;
 mod usage_store;
+pub mod versions;
 
 pub use chunk::{ChunkSink, ChunkSource, SliceSource};
 #[cfg(feature = "emulator")]

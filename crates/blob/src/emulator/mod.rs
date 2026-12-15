@@ -19,6 +19,7 @@ pub mod hold;
 pub mod http;
 mod keys;
 mod register;
+mod versions;
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -61,6 +62,7 @@ pub(crate) fn etag(tag: u64) -> String {
 /// The stored objects and the bytes they, and PUTs in flight, hold.
 #[derive(Debug, Default)]
 struct Objects {
+    history: versions::History,
     map: BTreeMap<String, Arc<Vec<u8>>>,
     /// The writer token stored with an object, as S3 keeps the
     /// `x-amz-meta-writer` header a PUT carried; only the HTTP front end
@@ -344,6 +346,7 @@ impl Emulator {
         }
         // ALLOC: one key, at most MAX_KEY_BYTES, checked by the caller.
         let old = objects.map.insert(key.to_owned(), Arc::new(data));
+        let old = objects.archive(key, writer, old);
         let old_len = old.map_or(0, |o| u64::try_from(o.len()).unwrap_or(u64::MAX));
         objects.stored = objects.stored.saturating_sub(old_len).saturating_add(len);
         objects.next_tag = objects.next_tag.saturating_add(1);
@@ -398,6 +401,9 @@ fn holds(objects: &Objects, key: &str, pre: Precondition<'_>) -> bool {
 
 /// Removes the object at `key` and what is stored with it.
 impl BlobStore for Emulator {
+    fn versions(&self) -> Option<&dyn crate::versions::Versions> {
+        Some(self)
+    }
     fn meter(&self) -> &Meter {
         &self.meter
     }

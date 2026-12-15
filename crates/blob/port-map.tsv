@@ -1,4 +1,19 @@
 rust_path	kind	java_source	note
+src/branch/mod.rs	new		isolated deployment namespace over immutable published data
+src/branch/live/mod.rs	new		S3 live branch catalog
+src/branch/live/packs.rs	new		bounded reuse of recent pack uploads after live lookup
+src/branch/live/store.rs	new		immutable object publication at a catalog revision
+src/branch/live/gc.rs	new		fenced revision collection
+src/murmur3.rs	port	server/src/main/java/org/opensearch/cluster/routing/Murmur3HashFunction.java@3.3.0	shared UTF-16 hash for journal and cluster placement
+src/branch/live/lanes.rs	new		independent writer journals and consistent vector cuts
+src/branch/live/tree.rs	new		persistent publication paths
+src/branch/live/wide.rs	new		batched discovery of interleaved publication journals
+src/branch/live/control.rs	new		conditional branch control register and layout encoding
+src/branch/live/logical.rs	new		logical-time cuts and temporary collection ceilings
+src/branch/live/global.rs	new		clock-independent peer decision and journal receipts
+src/branch/live/checkpoint.rs	new		peer-assisted journal cut validation
+src/branch/registers.rs	new		first-write shadowing and conditional register retirement
+src/branch/listing.rs	new		bounded merge of local and inherited index names
 src/lib.rs	new		crate root
 src/op.rs	new		S3 request kinds and price classes; the shell's MeteredBlobStore counts requests but has no price model
 src/meter.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/MeteredBlobStore.java@bf347adb	request counting split by S3 request kind, with the Java's byte and error counters (bytes written counted on commit, not per attempt); its per-thread attribution (ObjectStores.ATTRIBUTION) is not ported yet
@@ -53,3 +68,20 @@ src/hedge_delay.rs	port	serverless/shell/src/main/java/org/opensearch/serverless
 src/hedge_get.rs	new		a ranged GET sent a second time when the first is slow; the Java hedges only node-log PUTs
 src/hedge_workers.rs	new		the worker threads a hedged GET's legs run on
 src/emulator/keys.rs	new		requests counted by key prefix, so a test can tell one object's reads from the node's other traffic
+src/branch/live/lifetime.rs	new		managed session admission and retirement
+src/branch/live/recovery.rs	new		durable logical requests and branch status
+src/branch/session.rs	new		managed mount admission and draining
+src/branch/live/access.rs	new		conditional admission and policy change barrier for managed branches
+src/branch/live/access/release.rs	new		bounded gateway release retries
+src/branch/live/access/pages.rs	new		paged gateway membership and drain checks
+src/branch/live/access/checks.rs	new		gateway admission concurrency tests
+src/branch/live/access/policy.rs	new		grant changes and exclusive policy fences
+src/branch/live/access/supervision.rs	new		confirmed child exit and conditional policy recovery
+src/branch/live/access/hosts.rs	new		durable boot and platform termination recovery
+src/branch/live/access/recovery_tests.rs	new		failure and restart tests for supervised processes
+src/branch/live/access/takeover.rs	new		generation-fenced source policy completion
+src/branch/live/sweep.rs	new		exact historical version reclamation under live checkpoint reservations
+src/branch/live/versioned.rs	new		conditional journal head addressing for live branches
+src/emulator/versions.rs	new		in-memory version history with fault injection
+src/s3/versions.rs	new		signed bucket versioning and exact object version operations
+src/versions.rs	new		optional versioned journal storage interface

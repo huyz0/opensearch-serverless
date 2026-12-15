@@ -171,3 +171,6 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0206](0206-a-node-keeps-its-slowest-recent-searches-in-bounded-windows.md) | A node keeps its slowest recent searches in bounded windows | Accepted |
 | [0207](0207-cluster-wide-top-queries-ask-each-node-once-on-demand.md) | Cluster-wide top queries ask each node once, on demand | Accepted |
 | [0212](0212-the-engine-looks-at-a-searchs-limits-inside-a-shard.md) | The engine looks at a search's limits inside a shard | Accepted |
+| [0213](0213-live-branch-catalog.md) | Live branches from a persistent object index | Proposed |
+| [0214](0214-disposable-shard-checkpoints.md) | Retire disposable shard checkpoints before term sweeps reclaim their files | Proposed |
+| [0215](0215-writable-branches-over-sealed-prefixes.md) | Writable branches over sealed prefixes | Proposed |

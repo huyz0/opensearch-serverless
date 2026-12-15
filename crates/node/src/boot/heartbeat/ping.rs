@@ -186,7 +186,7 @@ pub(in crate::boot) fn start(
     config: &crate::boot::NodeConfig,
     following: &crate::boot::follow::Following,
 ) -> Result<Vec<Renewal>, crate::boot::BootError> {
-    let capacity = oss_cluster::lease::heartbeat::WATCHERS.saturating_mul(crate::boot::MAX_MEMBERS);
+    let capacity = oss_cluster::lease::heartbeat::WATCHERS.saturating_mul(membership.max_members());
     let pinger = Pinger::new(
         Wire::new(client, auth, &config.node_id),
         Arc::clone(membership),

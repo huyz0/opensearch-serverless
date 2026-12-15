@@ -175,6 +175,14 @@ fn a_writer_that_died_before_the_root_is_caught_by_the_max_age() {
         read(&node, "user-4", 1000).as_deref(),
         Some("{\"n\":\"new\"}")
     );
+    // A branch gateway invalidates on admission. A recovered deletion
+    // must be visible even at the same instant and root version.
+    let version = node.refresh(&mut marker()).unwrap();
+    assert!(shard.delete("user-4", &mut marker()).unwrap());
+    assert!(read(&node, "user-4", 1000).is_some());
+    node.invalidate();
+    assert_eq!(node.refresh(&mut marker()).unwrap(), version);
+    assert_eq!(read(&node, "user-4", 1000), None);
     drop(writer);
 }
 

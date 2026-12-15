@@ -36,7 +36,7 @@ impl S3Store {
         let mut last = 0;
         match self.write(key, body, buf, Some(cond), &mut last)? {
             // ALLOC: an empty string allocates nothing.
-            PutAnswer::Stored(tag) => return Ok(Some(tag.unwrap_or_default())),
+            PutAnswer::Stored(tag, _) => return Ok(Some(tag.unwrap_or_default())),
             PutAnswer::Refused => self.meter.record_error(),
         }
         if last == 0 {

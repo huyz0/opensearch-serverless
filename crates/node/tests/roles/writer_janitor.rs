@@ -96,9 +96,38 @@ struct Rig {
 }
 
 fn rig_in(pool_bytes: usize, buffer_bytes: usize) -> Rig {
+    rig_store(pool_bytes, buffer_bytes, false, None)
+}
+
+type Initialize = fn(&dyn BlobStore, &str) -> oss_blob::BlobResult<()>;
+
+fn rig_store(
+    pool_bytes: usize,
+    buffer_bytes: usize,
+    branch: bool,
+    catalog: Option<Initialize>,
+) -> Rig {
     let store = Arc::new(Emulator::new(1 << 30, 7));
-    let dynamic = Arc::clone(&store) as Arc<dyn BlobStore>;
-    let log = NodeLogStore::new(Arc::clone(&dynamic), "", "node-1").expect("names");
+    let mut dynamic = Arc::clone(&store) as Arc<dyn BlobStore>;
+    let mut base = "";
+    if let Some(init) = catalog {
+        use oss_blob::branch::live::LiveStore;
+        init(dynamic.as_ref(), "main/").unwrap();
+        let source = LiveStore::open(dynamic, "main/").unwrap();
+        source.fork("dev", None, |_| Ok(())).unwrap();
+        if branch {
+            dynamic = Arc::new(source.mount("dev").unwrap());
+        } else {
+            base = "main/";
+            dynamic = Arc::new(source);
+        }
+    } else if branch {
+        use oss_blob::branch::BranchStore;
+        BranchStore::seal(dynamic.as_ref(), "sealed/").unwrap();
+        BranchStore::fork(dynamic.as_ref(), "dev", "sealed/", None).unwrap();
+        dynamic = Arc::new(BranchStore::open(dynamic, "dev").unwrap());
+    }
+    let log = NodeLogStore::new(Arc::clone(&dynamic), base, "node-1").expect("names");
     let committer = Arc::new(NodeLogCommitter::new(
         log,
         7,
@@ -111,7 +140,7 @@ fn rig_in(pool_bytes: usize, buffer_bytes: usize) -> Rig {
     ));
     let publishing = Publishing::new(
         Arc::clone(&dynamic),
-        "",
+        base,
         "node-1",
         Policy::new(0, 0, 250),
         Box::new(|| 0),
@@ -128,7 +157,7 @@ fn rig_in(pool_bytes: usize, buffer_bytes: usize) -> Rig {
     let read = Arc::clone(&clock);
     let pits = PointInTimeStore::new(
         Arc::clone(&dynamic),
-        "",
+        base,
         Arc::new(move || read.load(Ordering::SeqCst)),
     )
     .expect("pits");
@@ -139,15 +168,11 @@ fn rig_in(pool_bytes: usize, buffer_bytes: usize) -> Rig {
     );
     let read = Arc::clone(&clock);
     let pass = JanitorPass::new(
-        dynamic,
-        "",
+        Arc::clone(&dynamic),
+        base,
         Arc::clone(&role),
-        PointInTimeStore::new(
-            Arc::clone(&store) as Arc<dyn BlobStore>,
-            "",
-            Arc::new(move || read.load(Ordering::SeqCst)),
-        )
-        .expect("pits"),
+        PointInTimeStore::new(dynamic, base, Arc::new(move || read.load(Ordering::SeqCst)))
+            .expect("pits"),
         &budget,
         PassLimits {
             buffer_bytes,
@@ -211,6 +236,52 @@ fn a_held_shard_that_published_nothing_makes_no_request() {
     let before = requests(&r);
     assert_eq!(r.pass.run(LIVE), JanitorReport::default());
     assert_eq!(requests(&r), before);
+}
+
+#[test]
+fn branch_writer_bulk_and_publication_match_direct_request_counts() {
+    let run = |branch, live| {
+        let r = rig_store(1 << 20, BUFFER, branch, live);
+        write(&r.role);
+        assert_eq!(r.role.publish_due().published, 1);
+        let counts = || S3Op::ALL.map(|op| r.store.meter().count(op));
+        let before = counts();
+        for _ in 0..4 {
+            write(&r.role);
+            assert_eq!(r.role.publish_due().published, 1);
+        }
+        let after = counts();
+        let mut delta = [0; 7];
+        for (i, value) in delta.iter_mut().enumerate() {
+            *value = after[i].saturating_sub(before[i]);
+        }
+        delta
+    };
+    let normal = run(false, None);
+    assert!(normal[3] >= 8);
+    assert_eq!(run(true, None), normal);
+    use oss_blob::branch::live::LiveStore;
+    for init in [
+        LiveStore::initialize as Initialize,
+        LiveStore::initialize_serverless,
+        LiveStore::initialize_wide,
+    ] {
+        assert_eq!(run(false, Some(init)), normal);
+        assert_eq!(run(true, Some(init)), normal);
+    }
+}
+
+#[test]
+fn checkpoint_guard_blocks_deletion_on_corrupt_slot() {
+    let mut r = rig();
+    r.pass = r.pass.with_checkpoints(true);
+    let key = published_with_an_orphan(&r);
+    r.store
+        .create_register("checkpoints-v1/segments/logs#logs-uuid#0/slot", b"bad")
+        .unwrap();
+    assert_eq!(r.pass.run(LIVE).deleted, 0);
+    assert_eq!(r.pass.run(LIVE).failed.len(), 1);
+    assert!(exists(&r, &key));
 }
 
 #[test]
@@ -329,63 +400,8 @@ fn a_shard_pinned_whole_is_swept_again_once_the_pin_is_gone() {
     assert!(!exists(&r, &key));
 }
 
-#[test]
-fn the_timer_runs_a_pass_on_its_interval_reading_the_config_each_time_until_dropped() {
-    let r = rig();
-    let reads = Arc::new(AtomicU64::new(0));
-    let counted = Arc::clone(&reads);
-    let timer = JanitorTimer::spawn(
-        Arc::new(r.pass),
-        Duration::from_millis(5),
-        Box::new(move || {
-            counted.fetch_add(1, Ordering::SeqCst);
-            LIVE
-        }),
-    );
-    let started = Instant::now();
-    while reads.load(Ordering::SeqCst) < 3 {
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "too few passes"
-        );
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    drop(timer);
-    let stopped = reads.load(Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(60));
-    assert_eq!(
-        reads.load(Ordering::SeqCst),
-        stopped,
-        "a dropped timer runs no pass"
-    );
-}
-
-#[test]
-fn the_timer_waits_its_interval_before_the_first_pass_and_stops_promptly() {
-    let r = rig();
-    let reads = Arc::new(AtomicU64::new(0));
-    let counted = Arc::clone(&reads);
-    let timer = JanitorTimer::spawn(
-        Arc::new(r.pass),
-        Duration::from_secs(30),
-        Box::new(move || {
-            counted.fetch_add(1, Ordering::SeqCst);
-            LIVE
-        }),
-    );
-    std::thread::sleep(Duration::from_millis(50));
-    assert_eq!(
-        reads.load(Ordering::SeqCst),
-        0,
-        "no pass before the interval"
-    );
-    let started = Instant::now();
-    drop(timer);
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "a sleeping timer is woken to stop"
-    );
-}
+#[path = "writer_janitor_timer.rs"]
+mod timer;
 
 #[test]
 fn a_shard_the_role_no_longer_holds_is_forgotten() {

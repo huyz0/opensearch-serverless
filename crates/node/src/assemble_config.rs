@@ -64,6 +64,8 @@ pub struct Config {
     pub script_cache_ttl_secs: u64,
     /// `serverless.security.enabled`: serve the security configuration API.
     pub security: bool,
+    /// Live source policy used by search and get on secured child deployments.
+    pub branch_reads: Option<crate::security_state::BranchReads>,
     /// The static administrator's name and bcrypt hash, needed with security on.
     pub security_admin: Option<(String, String)>,
     /// The JSON Web Token domain, when a key is set.
@@ -183,6 +185,8 @@ pub struct Config {
     /// How long a janitor pass reuses its pin snapshot; 0 reads a fresh one
     /// each pass.
     pub janitor_pin_reuse_millis: u64,
+    /// Protect disposable shard checkpoints during term sweeps.
+    pub janitor_checkpoints: bool,
     /// A disk tier for the page cache: its directory and the most bytes of
     /// slots it holds; none keeps nothing past a read.
     pub page_cache_disk: Option<(std::path::PathBuf, u64)>,
@@ -238,6 +242,7 @@ impl Config {
             ltr_cache_bytes: 64 << 20,
             script_cache_ttl_secs: 10,
             security: false,
+            branch_reads: None,
             security_admin: None,
             security_jwt: None,
             security_ldap: None,
@@ -302,6 +307,7 @@ impl Config {
             plugin_hint_gap: std::time::Duration::from_secs(10),
             janitor_max_views: 10_000,
             janitor_pin_reuse_millis: 0,
+            janitor_checkpoints: false,
             page_cache_disk: None,
             disk_hnsw_spill_bytes: 0,
             resident_page_bytes: 0,

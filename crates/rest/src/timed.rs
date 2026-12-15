@@ -24,6 +24,7 @@ pub(crate) struct Timed<'s> {
     stream: &'s TcpStream,
     grace: Duration,
     min_rate: u64,
+    interruptible: Cell<bool>,
     blocked: Cell<Duration>,
     moved: Cell<u64>,
 }
@@ -34,9 +35,15 @@ impl<'s> Timed<'s> {
             stream,
             grace,
             min_rate: min_rate.max(1),
+            interruptible: Cell::new(false),
             blocked: Cell::new(Duration::ZERO),
             moved: Cell::new(0),
         }
+    }
+
+    /// Bound the time a blocked socket can hide a cancelled operation.
+    pub(crate) fn interruptible(&self) {
+        self.interruptible.set(true);
     }
 
     /// Starts a new request's budget.
@@ -66,14 +73,32 @@ impl<'s> Timed<'s> {
     /// Runs one blocking call under the budget and charges what it took.
     fn charge(
         &self,
-        set: impl FnOnce(&TcpStream, Duration) -> io::Result<()>,
-        op: impl FnOnce(&TcpStream) -> io::Result<usize>,
+        set: impl Fn(&TcpStream, Duration) -> io::Result<()>,
+        mut op: impl FnMut(&TcpStream) -> io::Result<usize>,
     ) -> io::Result<usize> {
-        set(self.stream, self.remaining()?)?;
-        let started = Instant::now();
-        let result = op(self.stream);
-        self.blocked
-            .set(self.blocked.get().saturating_add(started.elapsed()));
+        let result = loop {
+            let left = self.remaining()?;
+            let interruptible = self.interruptible.get();
+            if interruptible && crate::peer::current().is_none_or(|p| p.cancelled()) {
+                return Err(io::ErrorKind::ConnectionAborted.into());
+            }
+            let timeout = if interruptible {
+                left.min(Duration::from_millis(100))
+            } else {
+                left
+            };
+            set(self.stream, timeout)?;
+            let started = Instant::now();
+            let result = op(self.stream);
+            self.blocked
+                .set(self.blocked.get().saturating_add(started.elapsed()));
+            if timeout < left
+                && matches!(&result,Err(e) if matches!(e.kind(),io::ErrorKind::WouldBlock|io::ErrorKind::TimedOut))
+            {
+                continue;
+            }
+            break result;
+        };
         if let Ok(n) = result {
             let n = u64::try_from(n).unwrap_or(u64::MAX);
             self.moved.set(self.moved.get().saturating_add(n));

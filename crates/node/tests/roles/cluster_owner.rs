@@ -2,6 +2,7 @@
 
 #![cfg(feature = "writer")]
 
+mod partitions;
 mod refresh;
 
 use std::sync::{Arc, Mutex};

@@ -189,3 +189,109 @@ fn a_list_cut_before_its_first_key_is_retried() {
     assert_eq!(s3.meter().count(S3Op::List), 2);
     t.join().unwrap();
 }
+
+#[test]
+fn versioned_journal_http_contract() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let c = config(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        credentials(),
+    );
+    let s = S3Store::new(c).unwrap();
+    let server = std::thread::spawn(move || {
+        for (request, condition, status, body) in [
+            (
+                "GET /test-bucket?versioning=",
+                "",
+                "200 OK",
+                "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>",
+            ),
+            (
+                "GET /test-bucket?versioning=",
+                "",
+                "200 OK",
+                "<VersioningConfiguration><Status>Suspended</Status></VersioningConfiguration>",
+            ),
+            ("PUT /test-bucket/head", "if-none-match: *", "200 OK", ""),
+            (
+                "PUT /test-bucket/head",
+                "if-match: \"tag\"",
+                "412 Precondition Failed",
+                "",
+            ),
+            (
+                "GET /test-bucket/head?versionId=x%2B%2F%3D",
+                "",
+                "200 OK",
+                "abc",
+            ),
+            (
+                "GET /test-bucket?key-marker=head&max-keys=128&prefix=head&version-id-marker=x%2B%2F%3D&versions=",
+                "",
+                "200 OK",
+                "<ListVersionsResult><IsTruncated>false</IsTruncated><Version><Key>head</Key><VersionId>old</VersionId></Version></ListVersionsResult>",
+            ),
+            (
+                "HEAD /test-bucket/head?versionId=x%2B%2F%3D",
+                "",
+                "200 OK",
+                "",
+            ),
+            (
+                "DELETE /test-bucket/head?versionId=old",
+                "",
+                "204 No Content",
+                "",
+            ),
+        ] {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut b = [0; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                conn.read_exact(&mut b).unwrap();
+                head.push(b[0]);
+            }
+            let text = String::from_utf8(head).unwrap();
+            assert!(text.starts_with(request), "{text}");
+            assert!(text.to_lowercase().contains(condition), "{text}");
+            assert!(text.to_lowercase().contains("authorization: aws4"));
+            write!(conn,"HTTP/1.1 {status}\r\nConnection: close\r\nDate: Wed, 21 Oct 2015 07:29:00 GMT\r\nLast-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\nETag: \"tag\"\r\nx-amz-version-id: x+/=\r\ncontent-length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let io = s.versions().unwrap();
+    io.enabled().unwrap();
+    assert!(io.enabled().is_err());
+    let mut buf = [0; 8];
+    let v = io
+        .append("head", None, &mut SliceSource::new(b""), &mut buf)
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.id, "x+/=");
+    assert!(
+        io.append("head", Some(&v.tag), &mut SliceSource::new(b""), &mut buf)
+            .unwrap()
+            .is_none()
+    );
+    let mut bytes = Vec::new();
+    let (_, got) = io
+        .read(
+            "head",
+            Some(&v.id),
+            ByteRange::Full,
+            &mut buf,
+            &mut |c: &[u8]| {
+                bytes.extend_from_slice(c);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(bytes, b"abc");
+    assert_eq!(v.id, got.id);
+    // LIST: verify both markers on a continuation page.
+    assert_eq!(io.history("head", Some(&v.id)).unwrap(), ["old"]);
+    assert_eq!(io.age("head", &v.id).unwrap(), Some(60000));
+    io.remove("head", "old").unwrap();
+    assert!(io.remove("head", "null").is_err());
+    assert_eq!(s.meter().total(), 8);
+    server.join().unwrap();
+}

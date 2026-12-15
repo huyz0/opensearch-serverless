@@ -2,6 +2,12 @@
 
 A stateless search service on object storage. Nodes hold caches, never durable state: the object store (S3, RustFS in tests, or a directory for a single-host node) is the only durable tier, for data and metadata. The blob formats are shared with the Java serverless shell so both can run against the same bucket during the migration.
 
+An opt-in [live branch deployment](how-to/live-branches.md) uses a dedicated
+object prefix and a different physical layout for published state. Nodes
+share the publication index in object storage. A child reads a fixed
+revision and writes into its own prefix. The Java shell and direct-layout
+tools must stay outside these prefixes.
+
 ## Crate map
 
 Dependencies point downward only (`scripts/check-layering.py`): `oss-types`, `oss-mem`, `oss-testkit` (layer 0) ← `oss-blob`, `oss-format`, `oss-rest`, `oss-transport` (1, siblings) ← `oss-meta`, `oss-cluster`, `oss-doc` (2, siblings) ← `oss-reader`, `oss-writer`, `oss-janitor` (3, siblings that never depend on each other) ← `oss-coordinator` (4) ← `oss-node` (5) ← `oss-compat` (6). The graph below is generated from `cargo metadata` by `scripts/gen-crate-map.py`; dashed edges are optional (a role behind its Cargo feature). CI fails when it is stale.

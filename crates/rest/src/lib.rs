@@ -49,7 +49,7 @@ mod trace_edge;
 mod trusted;
 
 pub use admission::{Decision, Permit, QueueEvent, SearchAdmission};
-pub use authorizer::{Authorization, Authorizer};
+pub use authorizer::{Authorization, Authorizer, RequestGate, RequestPermit};
 pub use body::Body;
 pub use config::{ConfigError, ServerConfig};
 pub use error::{Exception, Meta, RestError};

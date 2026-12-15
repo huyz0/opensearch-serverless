@@ -276,6 +276,20 @@ fn sent_by_owner(sent: &[Sent]) -> BTreeMap<String, Vec<i32>> {
 }
 
 #[test]
+fn partitioned_announcement_tracks_the_publication_owner() {
+    let mut r = rig(&[writer("w1", "a"), writer("w2", "b")], 16);
+    r.announcer = r.announcer.with_publication_partitions(true);
+    let mut want: BTreeMap<String, Vec<i32>> = BTreeMap::new();
+    for n in 0..16 {
+        let key = oss_cluster::placement::publication_key("logs", n);
+        let id = owner(key, ["w1", "w2"]).unwrap();
+        want.entry(id.to_owned()).or_default().push(n as i32);
+    }
+    assert_eq!(r.pass(0), want.len());
+    assert_eq!(sent_by_owner(&r.link.drain()), want);
+}
+
+#[test]
 fn each_open_shard_is_told_to_its_writer_in_one_request_a_writer_and_only_once() {
     let rig = rig(&[writer("w1", "a"), writer("w2", "b")], 8);
     let want = by_owner(0..8, &["w1", "w2"]);

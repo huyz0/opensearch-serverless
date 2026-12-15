@@ -62,6 +62,7 @@ pub(super) fn wire_commit_push(
     membership: &Arc<Membership>,
     config: &NodeConfig,
     departed: &Arc<crate::departed::Departed>,
+    partitions: Option<oss_blob::branch::live::Partitions>,
 ) -> Result<Option<Renewal>, BootError> {
     count_wiring::wire(
         assembled,
@@ -103,6 +104,7 @@ pub(super) fn wire_commit_push(
         crate::held_announce::TransportHeldLink::new(Arc::clone(client), Arc::clone(auth)),
         &config.node_id,
     )
+    .with_journals(partitions)
     .with_departed(Arc::clone(departed));
     if !config.commit_push {
         // With nothing pushed to other nodes, telling a writer is moot.

@@ -109,6 +109,10 @@ pub struct ListPage {
 /// retried only before its first chunk reaches the sink, so a sink never
 /// sees a byte twice. A failure after that is returned to the caller.
 pub trait BlobStore: Send + Sync {
+    /// Exact-version IO for stores that support versioned journal heads.
+    fn versions(&self) -> Option<&dyn crate::versions::Versions> {
+        None
+    }
     /// The meter this store records its attempts in.
     fn meter(&self) -> &Meter;
 

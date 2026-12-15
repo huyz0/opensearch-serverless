@@ -77,6 +77,7 @@ impl CachedIndex {
 /// is a change the read may have missed.
 #[derive(Debug, Clone, Copy)]
 pub struct Stamp {
+    local: u64,
     epoch: i64,
     generation: i64,
     at: Instant,
@@ -94,6 +95,7 @@ struct View {
 
 #[derive(Default)]
 struct Stripe {
+    local: u64,
     view: Option<View>,
     entries: HashMap<String, Entry>,
 }
@@ -125,6 +127,15 @@ impl IndexCache {
             // ALLOC: one lock a stripe, once a node.
             #[cfg(feature = "reader")]
             effort_fills: (0..STRIPES).map(|_| Mutex::default()).collect(),
+        }
+    }
+
+    pub(crate) fn invalidate(&self, name: &str) {
+        if let Some(slot) = self.state.get(ChangeStripes::stripe_of(name)) {
+            let mut stripe = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            // Reject fills that raced this local deletion. Other names remain warm.
+            stripe.local = stripe.local.wrapping_add(1);
+            stripe.entries.remove(name);
         }
     }
 
@@ -177,10 +188,15 @@ impl IndexCache {
         {
             return project(&entry.index).map_or(Lookup::Miss(entry.stamp), Lookup::Hit);
         }
-        let Stripe { view, entries } = &mut *stripe;
-        let Some(stamp) = self.refresh(view, name, now) else {
+        let Stripe {
+            view,
+            entries,
+            local,
+        } = &mut *stripe;
+        let Some(mut stamp) = self.refresh(view, name, now) else {
             return Lookup::Uncached;
         };
+        stamp.local = *local;
         if let Some(entry) = entries.get_mut(name) {
             let unchanged = view.as_ref().is_some_and(|v| {
                 v.snapshot
@@ -205,6 +221,9 @@ impl IndexCache {
             return;
         };
         let mut stripe = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if stamp.local != stripe.local {
+            return;
+        }
         if stripe.entries.len() >= MAX_PER_STRIPE && !stripe.entries.contains_key(name) {
             return;
         }
@@ -241,9 +260,47 @@ impl IndexCache {
             *held = Some(View { snapshot, at: now });
         }
         held.as_ref().map(|v| Stamp {
+            local: 0,
             epoch: v.snapshot.epoch,
             generation: v.snapshot.generation,
             at: v.at,
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn delayed_fill_cannot_restore_a_locally_deleted_descriptor() {
+    use oss_blob::BlobStore;
+    let store = std::sync::Arc::new(oss_blob::Emulator::new(1 << 20, 13));
+    let cache = IndexCache::new(
+        ChangeStripes::new(store.clone(), "").unwrap(),
+        Duration::from_secs(60),
+        Box::new(Instant::now),
+    );
+    let miss = || match cache.lookup_knn_effort("logs", "old") {
+        Lookup::Miss(stamp) => stamp,
+        _ => panic!("unexpected hit after deletion"),
+    };
+    let stale = miss();
+    let before = store.meter().total();
+    let fill = |uuid: &str, stamp| {
+        cache.keep(
+            "logs",
+            &CachedIndex::Effort {
+                uuid: uuid.into(),
+                effort: Some(13),
+            },
+            stamp,
+        )
+    };
+    cache.invalidate("logs");
+    fill("old", stale);
+    fill("new", miss());
+    fill("old", stale);
+    assert!(matches!(
+        cache.lookup_knn_effort("logs", "new"),
+        Lookup::Hit(Some(Some(13)))
+    ));
+    assert_eq!(store.meter().total(), before);
 }

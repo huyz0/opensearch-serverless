@@ -20,6 +20,9 @@ OSS_REQUEST_BUDGETS_RECORD=1 cargo test -p oss-node --test it budgets -- --nocap
 
 | Objective | Case | Budget | Bound | Status | Gate |
 |---|---|---|---|---|---|
+| `branch.lifecycle.requests` | Eight warm logical publications, one source read, background GC, inline grant, admission, output check and release | 27 | exact | enforced | `crates/blob/tests/emulator/live.rs::logical_source_full_cycle_cost` |
+| `branch.policy.takeover.requests` | Recover an observed supervised source fence on an open access handle with no outstanding work or registration pages | 6 | exact | enforced | `crates/blob/tests/emulator/live.rs::peer_takeover_without_pending_writes_is_bounded` |
+| `branch.termination.missing.requests` | Check a host without termination evidence on an open access handle, one register GET and one receipt HEAD | 2 | exact | enforced | `crates/blob/tests/emulator/live.rs::termination_without_receipt_is_read_only_and_bounded` |
 | `security.revoke.bulk_reload.requests` | Lazy reload after two cached users are deleted by one bulk PATCH: five markers, no content and no reload per document | 5 | exact | enforced | `crates/node/tests/server/security_revocation.rs::a_bulk_patch_invalidates_once_at_its_outcome_without_per_document_reloads` |
 | `security.revoke.uncertain_reload.requests` | Lazy reload after a delete whose marker landed but response was lost; five markers, no content | 5 | exact | enforced | `crates/node/tests/server/security_revocation.rs::a_lost_delete_response_still_invalidates_the_local_snapshot` |
 | `security.revoke.partial_reload.requests` | Lazy reload after the first of two cached users was deleted and the second swap failed; five markers, unchanged content reused | 5 | exact | enforced | `crates/node/tests/server/security_revocation.rs::a_partial_bulk_patch_invalidates_each_committed_revocation` |

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting, StrSetting};
 
-use oss_cluster::placement::{FleetView, HAND_OFF_DOWN_TO_MEAN, Holding, ShardKey};
+use oss_cluster::placement::{FleetView, HAND_OFF_DOWN_TO_MEAN, Holding};
 use oss_format::NodeLease;
 
 use super::{Key, OpenRefused, ShardSlot, WriterRole, lock, now_millis};
@@ -309,7 +309,7 @@ impl WriterRole {
         if !view.nearly_full() {
             return None;
         }
-        let key = ShardKey::new(&index.name, i32::try_from(shard).unwrap_or(i32::MAX));
+        let key = self.routes.placement_key(&index.name, shard);
         let target = view.member_with_room().and_then(|_| view.writer_for(key))?;
         self.counters.steered.fetch_add(1, Ordering::Relaxed);
         // ALLOC: one id, on a steered write.

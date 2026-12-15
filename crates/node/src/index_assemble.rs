@@ -134,6 +134,7 @@ pub(crate) fn pin_policy(
 }
 
 pub(crate) fn delete_service(
+    role: &Arc<crate::writer::WriterRole>,
     config: &crate::assemble::Config,
     store: &Arc<dyn BlobStore>,
     clock: &PitClock,
@@ -168,7 +169,10 @@ pub(crate) fn delete_service(
         }
         None => service,
     })
-    .map(|service| service.with_events(events.clone()))
+    .map(|mut service| {
+        service.writer = Arc::downgrade(role);
+        service.with_events(events.clone())
+    })
     .map(Arc::new)
     .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))
 }

@@ -47,6 +47,15 @@ impl std::fmt::Debug for Secret {
     }
 }
 
+/// Keep a transport registered until all its buffered output has been discarded.
+pub type OutputPermit = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// Admission for an entire TLS connection, including multiplexed responses.
+pub trait OutputGate: std::fmt::Debug + Send + Sync {
+    /// Register before forwarding any request. None refuses the connection.
+    fn register(&self, peer: std::net::SocketAddr) -> Option<OutputPermit>;
+}
+
 /// What the front serves and how much of it.
 #[derive(Debug, Clone)]
 pub struct EdgeConfig {
@@ -70,6 +79,8 @@ pub struct EdgeConfig {
     pub subject_attribute: String,
     /// The per-process secret the server needs to accept the name; required with `client_ca`.
     pub trusted_secret: Option<Secret>,
+    /// Optional lifetime barrier for TLS output.
+    pub output_gate: Option<std::sync::Arc<dyn OutputGate>>,
     /// The node's own HTTP/1.1 listener every stream is bridged to.
     pub upstream: SocketAddr,
     /// The HTTP/1.1 server's worker count; `max_streams` is held under a quarter of it.
@@ -112,6 +123,7 @@ impl EdgeConfig {
             // ALLOC: a default attribute name, once at start.
             subject_attribute: "CN".to_owned(),
             trusted_secret: None,
+            output_gate: None,
             upstream,
             workers,
             max_streams: (workers / 4).max(1),

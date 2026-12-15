@@ -3,6 +3,11 @@
 use super::{Arc, Membership, NodeLease, lock};
 
 impl Membership {
+    /// Capacity shared by the lease index and peer discovery.
+    pub fn max_members(&self) -> usize {
+        self.config.max_members
+    }
+
     /// The members as last refreshed, and this node itself while its own
     /// lease is unexpired, even before a refresh has seen it.
     pub fn current(&self) -> Arc<[NodeLease]> {

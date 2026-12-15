@@ -3,6 +3,17 @@
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 fn main() -> std::process::ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("branch") {
+        return match oss_node::boot::branch::command(std::env::args().skip(2), |key| {
+            std::env::var(key).ok()
+        }) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("branch: {error}");
+                std::process::ExitCode::from(2)
+            }
+        };
+    }
     let config = match oss_node::boot::persisted::node_config(|key| std::env::var(key).ok()) {
         Ok((config, warnings)) => {
             for warning in warnings {
