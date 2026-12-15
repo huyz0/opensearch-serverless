@@ -136,11 +136,11 @@ struct Seen {
 }
 
 /// Boots the zone `c` processes and six survivors under heartbeat `mode`
-/// (`zone` sets the zone verdict), stops zone `c`, writes through a
-/// survivor until the owner is replaced and its lease revoked or run out,
-/// resumes the zone and checks that every acknowledged write is counted
-/// once.
-fn run(mode: &str, zone: bool) -> Seen {
+/// (`zone` sets the zone verdict), stops zone `c` (or, unless
+/// `whole_zone`, only the owner), writes through a survivor until the owner
+/// is replaced and its lease revoked or run out, resumes what it stopped and
+/// checks that every acknowledged write is counted once.
+fn run(mode: &str, zone: bool, whole_zone: bool) -> Seen {
     let mut cluster = Cluster::new(TTL_MS, 4, false).expect("emulated");
     cluster.put_setting("serverless.lease.ttl_millis", &TTL_MS.to_string());
     cluster.put_setting("serverless.lease.heartbeat", mode);
@@ -203,8 +203,13 @@ fn run(mode: &str, zone: bool) -> Seen {
     std::thread::sleep(Duration::from_millis(TTL_MS / 3).saturating_add(Duration::from_secs(11)));
 
     let lease_key = "cluster/members/lease-p1";
+    let stopping = if whole_zone {
+        &others[..]
+    } else {
+        &others[..0]
+    };
     owner.signal("STOP");
-    for other in &others {
+    for other in stopping {
         other.signal("STOP");
     }
     let stopped = now_millis();
@@ -246,9 +251,10 @@ fn run(mode: &str, zone: bool) -> Seen {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-        // A verdict is waited for; with none, a lease that ran out is
+        // A verdict is waited for where one is expected (the zone verdict,
+        // or `verdict` on one host); with none, a lease that ran out is
         // marked only when it is reaped, which is not waited for.
-        if !zone {
+        if mode == "off" || (whole_zone && !zone) {
             done.store(true, Ordering::Release);
         }
         let seen = watcher.join().expect("the watcher");
@@ -260,7 +266,7 @@ fn run(mode: &str, zone: bool) -> Seen {
         .unwrap_or_default();
 
     owner.signal("CONT");
-    for other in &others {
+    for other in stopping {
         other.signal("CONT");
     }
     // Each write sent is one id: the count is at least what was
@@ -307,7 +313,7 @@ fn run(mode: &str, zone: bool) -> Seen {
 
 #[test]
 fn a_stopped_zone_is_revoked_by_its_verdict_before_its_lease_runs_out() {
-    let seen = run("verdict", true);
+    let seen = run("verdict", true, true);
     eprintln!("verdict + zone_verdict: {seen:?}");
     let revoked = seen.revoked.expect("the owner's lease is revoked");
     assert!(
@@ -330,10 +336,32 @@ fn a_stopped_zone_is_revoked_by_its_verdict_before_its_lease_runs_out() {
 }
 
 #[test]
-#[ignore = "measurement: three booted runs of about two minutes each"]
+#[ignore = "measurement: nine booted runs of about two minutes each"]
 fn measure_a_stopped_zone_by_heartbeat_mode() {
-    for (mode, zone) in [("off", false), ("verdict", false), ("verdict", true)] {
-        let seen = run(mode, zone);
-        eprintln!("MEASURE mode={mode} zone_verdict={zone}: {seen:?}");
+    for round in 1..=3 {
+        for (mode, zone) in [("off", false), ("verdict", false), ("verdict", true)] {
+            let seen = run(mode, zone, true);
+            eprintln!("MEASURE round={round} mode={mode} zone_verdict={zone}: {seen:?}");
+        }
+    }
+}
+
+/// docs/specs/zone-loss-takeover Z10: one host stopped, the rest of its
+/// zone running. With `verdict` the owner's lease is revoked once it missed
+/// two renewals (the lease witness), before it would run out; with the
+/// heartbeat off it only runs out.
+#[test]
+#[ignore = "measurement: six booted runs of about two minutes each"]
+fn measure_one_stopped_host_by_heartbeat_mode() {
+    for round in 1..=3 {
+        for mode in ["off", "verdict"] {
+            let seen = run(mode, false, false);
+            eprintln!("MEASURE one host round={round} mode={mode}: {seen:?}");
+            if mode == "verdict" {
+                let revoked = seen.revoked.expect("the owner's lease is revoked");
+                assert!(revoked < seen.runs_out, "{seen:?}");
+                assert!(!seen.zone_slot, "one host takes no zone slot");
+            }
+        }
     }
 }

@@ -54,3 +54,19 @@ Findings:
 - 0.53 MB a node an hour is about 0.39 GB a node a month. At an assumed $0.01 per GB in each direction between zones, that is under one cent a node a month.
 - The ping and verdict threads use about 0.02% of a core a node. The answering side runs on the shared transport threads. The process difference between the two windows is within noise: the idle fleet's other loops use about 0.9% of a core a node either way.
 - No suspect appeared in either window, so no probe or dead message was sent. A ping round makes no S3 request (`crates/node/tests/heartbeat_ping.rs`).
+
+## Z10: repeated runs and one stopped host, with the lease witness (2026-12-15, provisional)
+
+`crates/node/tests/zone_loss_frozen.rs`, `measure_a_stopped_zone_by_heartbeat_mode` (three rounds of the three modes) and `measure_one_stopped_host_by_heartbeat_mode` (three rounds, only the owner stopped, its two zone-mates running). Same rig as Z4: nine nodes, 60 s leases. Since Z9 every verdict outside `anchor` waits for the lease to miss two renewals, and the stand-down sample is salted. Milliseconds after the stop, each cell the three runs.
+
+| stopped | heartbeat | zone verdict | owner would have stopped | lease read revoked | first write acknowledged |
+|---|---|---|---|---|---|
+| zone | off | off | 44,610 / 44,591 / 44,608 | 48,011 / 48,013 / 48,084 (reaped) | 48,272 / 48,277 / 48,268 |
+| zone | verdict | off | 45,616 / 45,606 / 45,632 | 49,822 / 49,837 / 49,822 (reaped) | 50,027 / 50,023 / 50,020 |
+| zone | verdict | on | 45,605 / 45,557 / 45,628 | 37,360 / 37,264 / 37,359 | 44,273 / 44,267 / 44,273 |
+| one host | off | off | 44,566 / 44,601 / 44,622 | 48,038 / 48,054 / 48,026 (reaped) | 48,298 / 48,327 / 48,286 |
+| one host | verdict | off | 45,524 / 45,495 / 45,642 | 33,939 / 33,957 / 34,142 | 44,068 / 44,022 / 44,272 |
+
+- The runs repeat within about 0.2 s, so the single runs of Z4/Z5 stand.
+- **`verdict` alone in a lost zone is not slower.** Its 1.7 s lag behind off is the owner's lease phase: in the `verdict` runs the owner last renewed about 1 s later before the stop (its expiry, less the margin, is 45.6 s against 44.6 s), because the heartbeat role is added at a renewal. Measured from the lease's run-out, the reaper revokes in 3.4 s with the heartbeat off and 4.2 s with it on. Its watchers stand down, as before.
+- **One stopped host.** The lease witness holds the verdict until the lease missed two renewals: revoked at about 34 s, 11.5 s before the lease would run out, about 42 s after the owner's last renewal, as designed. Writes come back about 10 s after the revoke, at 44 s against 48.3 s with the heartbeat off: the survivor that takes writes is not one of the watchers, so it learns of the revoke at its next lease refresh. No zone slot is taken.

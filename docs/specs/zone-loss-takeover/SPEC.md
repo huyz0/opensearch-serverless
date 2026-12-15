@@ -123,6 +123,10 @@ Known open items for that decision, from the lease-heartbeat spec: the stand-dow
 
 **As built (prerequisite 5, the sample):** the stand-down sample is ranked under a salt (`oss_cluster::lease::heartbeat::sample_peers`), and the judge takes a new salt each judgement from a random start (`Judge::next_salt`), so the 20 peers an observer asks differ each round and no peer stays out of one observer's sample for good. The probes (`probe_peers`) keep their fixed rank: watchers and probers must agree on who is asked. No request, no setting: the same number of pings. The retry of a verdict whose index step failed is not built: the lease is revoked first and peers read the revoked lease, so one review called it low priority under `verdict` and needed before `anchor`.
 
+## Z10. Repeated runs and one stopped host (2026-12-15)
+
+Prerequisite 4 of Z9 in part. The Z4 rig gains a run that stops only the owner (`run(.., whole_zone: false)`), and the measurement repeats each mode three times. Results in RESULTS.md: the runs repeat within about 0.2 s; `verdict` alone in a lost zone lagged only by its lease's renewal phase, not by detection; one stopped host is revoked at about 34 s (its last renewal + 42 s) and writes come back at 44 s against 48.3 s with the heartbeat off. The remaining 10 s is the survivor's lease refresh. Write p99 and search under load with the heartbeat on are still not measured.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -137,3 +141,4 @@ Known open items for that decision, from the lease-heartbeat spec: the stand-dow
 - AC-10 (Z8): booted, provisional: heartbeat transport bytes and cross-zone bytes a node an hour, and ping-thread and process CPU, counted over the same idle window with the heartbeat off and with `verdict` and the zone verdict on; cross-zone heartbeat bytes stay under the lease-heartbeat limit (10 MB a node an hour).
 - AC-11 (Z9): outside `anchor`, a verdict on one node is recorded only once its lease missed two renewals, and a refused verdict spends no slot of the minute; under `anchor` the peers' agreement alone records it.
 - AC-12 (Z9): each judgement samples its stand-down peers under a new salt: over salts, every eligible peer is sampled and the samples differ; never the observer, an excluded node or one without the heartbeat.
+- AC-13 (Z10): booted, provisional: three runs of each heartbeat mode with a stopped zone, and three with one stopped host; with `verdict`, the one host's lease is revoked before it would run out and takes no zone slot.
