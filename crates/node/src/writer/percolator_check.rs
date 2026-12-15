@@ -43,6 +43,8 @@ pub(crate) struct QueryCheck {
     /// The index's `index.percolator.map_unmapped_fields_as_text`, which is
     /// not dynamic, so a shard reads it once.
     as_text: bool,
+    /// The analyzers the index defines, which a stored query's text is analysed with.
+    analysis: Option<Arc<oss_doc::lucene::custom::Registry>>,
 }
 
 /// A reader refusal as the writer reports it, its causes kept.
@@ -61,7 +63,17 @@ impl QueryCheck {
         Self {
             last: Mutex::default(),
             as_text,
+            analysis: None,
         }
+    }
+
+    /// The check with the analyzers the index defines.
+    pub(crate) fn with_analysis(
+        mut self,
+        analysis: Option<Arc<oss_doc::lucene::custom::Registry>>,
+    ) -> Self {
+        self.analysis = analysis;
+        self
     }
 
     /// The reader's form of `mapping`.
@@ -74,7 +86,11 @@ impl QueryCheck {
             return Ok(Arc::clone(parsed));
         }
         // The writer took the mapping only with pins the index holds.
-        let pins = mapping.ext_analyzer_names();
+        let mut pins = mapping.ext_analyzer_names();
+        if self.analysis.is_some() {
+            // A name the index defines is read as a pin, as the reader reads it.
+            pins.extend(mapping.custom_analyzer_names());
+        }
         let parsed = Arc::new(ReaderMapping::from_json_pinned(&json, &pins).map_err(|e| {
             // ALLOC: error path; one message.
             MappingError::unsupported(&format!("a percolator query over this mapping: {e}"))
@@ -229,7 +245,7 @@ impl PercolatorAnalyzer for QueryCheck {
             max_doc: 0,
             knn: None,
             pinned: Some(&NoTokens),
-            custom: None,
+            custom: self.analysis.as_deref(),
             now_millis: Some(super::now_millis().try_into().unwrap_or(i64::MAX)),
             shard: None,
             volatile: Some(&volatile),

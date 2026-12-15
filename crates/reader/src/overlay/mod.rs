@@ -177,6 +177,9 @@ impl std::fmt::Debug for Overlay {
     }
 }
 
+/// The analyzers an index defines in `index.analysis`, when it defines any.
+pub type DefinedAnalysis = Option<Arc<oss_doc::lucene::custom::Registry>>;
+
 impl Overlay {
     /// Builds the overlay of `records`, given in ordinal order, above
     /// `local_checkpoint`, read against `mapping`, taking no more than
@@ -244,6 +247,30 @@ impl Overlay {
             copies,
             modules,
             (true, None),
+        )
+    }
+
+    /// As [`Self::build_over_with`], with the analyzers the index defines.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::build`].
+    pub fn build_over_analyzed(
+        mapping: &Mapping,
+        records: &[WalRecord<'_>],
+        (local_checkpoint, max_bytes): (i64, usize),
+        copies: &Copies,
+        modules: &[(String, Arc<dyn Analyze>)],
+        analysis: DefinedAnalysis,
+    ) -> Result<Self, BuildError> {
+        Self::build_over_for_index(
+            mapping,
+            records,
+            local_checkpoint,
+            max_bytes,
+            copies,
+            modules,
+            (true, analysis),
         )
     }
 

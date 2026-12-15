@@ -118,7 +118,8 @@ impl ShardSlot {
                     s = s.with_percolator(Arc::new(
                         super::percolator_check::QueryCheck::mapping_unmapped_as_text(
                             unmapped_as_text,
-                        ),
+                        )
+                        .with_analysis(analysis.clone()),
                     ));
                 }
                 if let Some((settings, gate)) = merging {
