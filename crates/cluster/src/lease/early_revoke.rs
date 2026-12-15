@@ -92,12 +92,29 @@ pub const HEARTBEAT: ChoiceSetting = ChoiceSetting::new(
      or anchor (also stamp the lease long and renew it rarely).",
 );
 
+/// `serverless.lease.heartbeat.zone_verdict`: under `verdict` or `anchor`,
+/// an observer whose unanswered sampled peers are all in the suspect's zone,
+/// in a fleet of three zones or more, judges instead of standing down, and
+/// revokes only a lease that missed a renewal, a lost zone counting as one
+/// verdict against the cap (docs/specs/zone-loss-takeover). Default `false`
+/// until measured on a fleet (the switch rule).
+pub const ZONE_VERDICT: BoolSetting = BoolSetting::new(
+    "serverless.lease.heartbeat.zone_verdict",
+    false,
+    Scope::Node,
+    "With heartbeat verdicts on, take a verdict when the peers that do not answer are all in the \
+     suspect's zone (three zones or more), revoking only a lease that missed a renewal, and count \
+     a lost zone as one verdict against the cap.",
+)
+.dynamic();
+
 /// Every setting this crate defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     EARLY_REVOKE.setting(),
     LEASE_TTL.setting(),
     PEER_VIEW.setting(),
     HEARTBEAT.setting(),
+    ZONE_VERDICT.setting(),
 ];
 
 /// Whether the process a lease names is gone: its transport port, bound

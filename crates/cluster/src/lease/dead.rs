@@ -33,6 +33,12 @@ pub enum DeadOutcome {
     /// The store failed or kept losing the swap: whatever was written
     /// stays, and the verdict can be finished by anyone who reads it.
     Failed,
+    /// [`Membership::revoke_missed`] only: the lease has not missed a
+    /// renewal yet, so nothing changed.
+    NotMissed,
+    /// [`Membership::revoke_missed`] only: its `admit` said no, so nothing
+    /// changed.
+    Withheld,
 }
 
 impl Membership {
@@ -41,6 +47,45 @@ impl Membership {
     /// too), then the node removed from the members index. Two reads and
     /// two swaps; each repeats a lost swap at most `REVOKE_ATTEMPTS` times.
     pub fn revoke_dead(&self, node_id: &str, ephemeral_id: &str) -> DeadOutcome {
+        self.revoke_with(node_id, ephemeral_id, None)
+    }
+
+    /// [`Membership::revoke_dead`] for a verdict the caller took with less
+    /// agreement than the peers' (a whole zone silent at once): the lease it
+    /// reads is also its witness, so it refuses with
+    /// [`DeadOutcome::NotMissed`] unless the lease has missed a renewal by
+    /// now ([`Membership::missed_renewal`]). Once the first read shows that,
+    /// and before any write, it asks `admit` (to take a verdict slot), and
+    /// gives [`DeadOutcome::Withheld`] when that says no. No request beyond
+    /// [`Membership::revoke_dead`]'s.
+    pub fn revoke_missed(
+        &self,
+        node_id: &str,
+        ephemeral_id: &str,
+        admit: &mut dyn FnMut() -> bool,
+    ) -> DeadOutcome {
+        self.revoke_with(node_id, ephemeral_id, Some(admit))
+    }
+
+    /// Whether `lease` has missed a renewal by now on this node's clock: now
+    /// is past its last renewal plus a third of the lifetime it was stamped
+    /// for (the period it renews by) plus the skew margin. A lease that does
+    /// not say its lifetime is read with this node's lease time.
+    pub fn missed_renewal(&self, lease: &oss_format::NodeLease) -> bool {
+        let ttl = self.config.ttl_millis;
+        let due = lease
+            .renewed_at_millis(ttl)
+            .saturating_add(lease.lifetime_millis.unwrap_or(ttl) / 3)
+            .saturating_add(self.skew_margin_millis());
+        self.clock.now_millis() > due
+    }
+
+    fn revoke_with(
+        &self,
+        node_id: &str,
+        ephemeral_id: &str,
+        mut admit: Option<&mut dyn FnMut() -> bool>,
+    ) -> DeadOutcome {
         let Ok(key) = self.lease_key(node_id) else {
             return DeadOutcome::Failed;
         };
@@ -68,6 +113,14 @@ impl Membership {
             }
             if first_seen_expiry.is_some_and(|seen| seen != lease.expires_at_millis) {
                 return DeadOutcome::Renewed;
+            }
+            if let Some(admit) = admit.as_mut() {
+                if !self.missed_renewal(&lease) {
+                    return DeadOutcome::NotMissed;
+                }
+                if first_seen_expiry.is_none() && !admit() {
+                    return DeadOutcome::Withheld;
+                }
             }
             first_seen_expiry = Some(lease.expires_at_millis);
             let mut revoked = lease;
