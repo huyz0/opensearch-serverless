@@ -13,7 +13,7 @@
 - AC-8: `analyze_inline_bounds_are_exact` in crates/node/tests/server/boot_custom_analyze.rs
 - AC-9: `a_search_analyzer_reads_a_query_apart_from_the_index_analyzer` in crates/node/tests/server/boot_custom_analyzers.rs
 - AC-9: `analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard` in crates/reader/src/mapping_tests.rs
-- AC-10: `word_delimiter_splits_and_protects`, `list_filters_read_their_inline_lists`, `stemmers_and_snowball_stem_by_language` in crates/doc/src/lucene/custom/tests_components.rs
+- AC-10: `word_delimiter_splits_and_protects`, `list_filters_read_their_inline_lists`, `stemmers_and_snowball_stem_by_language` in crates/doc/src/lucene/custom/tests_components.rs, `stemmers_of_other_languages_stem_as_opensearch_names_them` in crates/doc/src/lucene/custom/tests_stemmers.rs; the rest in crates/doc/src/lucene/custom/tests_components.rs
 - AC-10: `a_list_filter_without_its_list_and_unreadable_parameters_are_refused` in crates/doc/src/lucene/custom/tests_components.rs
 - AC-11: `synonyms_expand_after_a_plain_chain`, `a_synonym_filter_that_this_node_cannot_read_as_opensearch_does_is_refused` in crates/doc/src/lucene/custom/tests_components.rs
 - AC-11: `a_synonym_analyzer_matches_through_its_rules` in crates/node/tests/server/boot_custom_analyzers.rs

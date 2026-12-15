@@ -4,7 +4,7 @@
 use super::tests::{error, settings, terms};
 use super::*;
 
-fn chain(filter: &[&str], defs: &[(&str, &[&str])]) -> Registry {
+pub(super) fn chain(filter: &[&str], defs: &[(&str, &[&str])]) -> Registry {
     let mut pairs: Vec<(String, Vec<String>)> = vec![
         (
             "index.analysis.analyzer.a.tokenizer".to_owned(),
