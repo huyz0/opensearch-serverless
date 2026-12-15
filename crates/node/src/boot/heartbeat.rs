@@ -3,7 +3,8 @@
 //! renews (spec `docs/specs/lease-heartbeat`).
 //!
 //! The answer is advisory like the fleet view: it decides who is silent, and
-//! a verdict is written down by `Membership::revoke_dead`, never by this.
+//! a verdict is written down by `Membership::revoke_missed` (or
+//! `Membership::revoke_dead` under the anchor), never by this.
 
 pub mod anchor;
 pub mod decide;

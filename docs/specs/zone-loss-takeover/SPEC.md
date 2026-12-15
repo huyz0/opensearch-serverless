@@ -105,6 +105,22 @@ The numbers go to RESULTS.md and to a later decision on the defaults (two review
 
 Known open items for that decision, from the lease-heartbeat spec: the stand-down sample is the deterministic top 20 by rank, not random; a verdict whose index step fails leaves the index entry until a later read.
 
+## Z9. The heartbeat defaults (decided 2026-12-15)
+
+**Decision:** two independent reviews, each briefed with the specs, RESULTS.md and the code, not a conclusion. Both chose to keep `serverless.lease.heartbeat` off and the zone verdict off for now, and to turn them on together once prerequisites land. `verdict` alone is never a default: in a lost zone every observer stands down, so it only waits for the lease, and in both booted runs it was no faster than off (50.0 s against 48.3 s, and 90.8 s against 60.6 s before Z5, unexplained). Their reasons:
+- A per-node verdict revoked an unexpired lease with no witness: it fires about 17 to 20 s after the last ack, before a live node misses even one renewal. A node cut off from its peers on one side, or one whose ack handler is starved on the shared transport threads, could be revoked while it renews, re-enrol about 10 s later, and be suspected again: a flap of up to the cap a minute. Fencing keeps it safe, but each one costs 503s and handovers.
+- The gains are a few seconds from single runs, and write p99 and search under load were never measured with the heartbeat on.
+
+**Prerequisites, as the reviews named them** (both: 1, 3, 4, 5; one each: 2, 6):
+1. The lease as witness on the per-node path too (`revoke_missed` for every verdict outside `anchor`). Built here.
+2. A booted false-revoke test under write load, counting 503s and handovers; the lease-heartbeat AC-2 and AC-4 partition, loss and flap tests seen failing first.
+3. The ack path under load: a reserved handler path, or a booted test that saturates bulk and search and sees no spurious suspect.
+4. Measurements: write p99 within 5% and no search regression under load with the heartbeat on, Z4/Z5 repeated (3 to 5 runs a mode), a booted run losing one host.
+5. A random stand-down sample, and a retry of a verdict whose index step failed (or the reason not).
+6. A bound on the lease reads during a cut that still reaches S3: with the witness on every verdict, each watcher reads a renewing suspect's lease once a round (5 s) while the cut lasts.
+
+**As built (prerequisite 1):** `Judge::act` takes `anchored`. Outside `anchor` every verdict goes through `Membership::revoke_missed`: it is recorded only once the lease read shows two missed renewals (last renewal + two thirds of the stamp + the skew margin), and the verdict slot, this node's count and then the cluster register, is taken only then, so a refused verdict spends none. Under `anchor` the per-node path is as before (`revoke_dead` after the slot), since the anchor's 100 s renewals would hold a verdict about 200 s. Bound at the 60 s lease: a lost node's lease is revoked no earlier than its last renewal + 40 s + the skew margin (about 42 s), and at most one verdict round (5 s) plus the probe and ping waits later, about 50 s, against expiry at + 60 s (it was about 17 to 20 s after the last ack). Cost: no request while no node is suspect; for a suspect that keeps renewing, one lease GET a round for each watcher that judges it, and no slot read or write; while the minute's cap is spent, one lease GET a round before the cap refuses (it needed none before). A zone verdict keeps the witness under `anchor` too (unchanged from Z1), so there it waits for the anchored lease's missed renewals, about 200 s; `anchor` stays unbuilt and off.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -117,3 +133,4 @@ Known open items for that decision, from the lease-heartbeat spec: the stand-dow
 - AC-8 (Z4): booted, heartbeat `verdict` with `zone_verdict` on: when a whole zone of three node processes is stopped, the shard owner's lease reads revoked before its expiry less the skew margin; writes through a survivor are acknowledged again; after the zone resumes no acknowledged write is lost and none is counted twice. The runs with the heartbeat off and with `verdict` alone are measured, not asserted (RESULTS.md).
 - AC-9 (Z5): a forward waiting for a stopped owner ends, as a timeout and with no S3 request, within a check of this node's view saying the owner's process is revoked, replaced or past its expiry plus the skew margin. A bulk is not sent to a lapsed owner, and that owner is not marked departed. A live owner, or the setting off, waits the timeout out. Booted, with the zone verdict on, writes resume within 5 s and two margins of the owner's expiry less the margin.
 - AC-10 (Z8): booted, provisional: heartbeat transport bytes and cross-zone bytes a node an hour, and ping-thread and process CPU, counted over the same idle window with the heartbeat off and with `verdict` and the zone verdict on; cross-zone heartbeat bytes stay under the lease-heartbeat limit (10 MB a node an hour).
+- AC-11 (Z9): outside `anchor`, a verdict on one node is recorded only once its lease missed two renewals, and a refused verdict spends no slot of the minute; under `anchor` the peers' agreement alone records it.
