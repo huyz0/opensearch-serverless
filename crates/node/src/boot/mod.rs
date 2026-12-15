@@ -35,8 +35,7 @@ mod tail;
 mod tasks;
 pub(crate) mod transport;
 
-use std::time::{Duration, Instant};
-use std::{net::TcpListener, sync::Arc};
+use std::{net::TcpListener, sync::Arc, time::Duration, time::Instant};
 
 use oss_cluster::heads::ShardHeadStore;
 use oss_cluster::transport_secret::{CachedTransportSecrets, TransportSecretStore};
@@ -398,7 +397,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     shard_action.age.mark();
     let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
     let view = renew::view_source(config, &client, &auth, &membership);
-    let pinging = heartbeat::ping::start(&membership, &client, &auth, config, &following)?;
+    let beat = (config, &following, &assembled);
+    let pinging = heartbeat::start(&membership, &client, &auth, beat)?;
     let farewell = join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
     let listener = TcpListener::bind(config.http)
         .map_err(|e| BootError::Bind(format!("{}: {e}", config.http)))?;

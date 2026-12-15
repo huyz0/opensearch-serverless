@@ -50,11 +50,10 @@ impl Membership {
         self.revoke_with(node_id, ephemeral_id, None)
     }
 
-    /// [`Membership::revoke_dead`] for a verdict the caller took with less
-    /// agreement than the peers' (a whole zone silent at once): the lease it
-    /// reads is also its witness, so it refuses with
-    /// [`DeadOutcome::NotMissed`] unless the lease has missed a renewal by
-    /// now ([`Membership::missed_renewal`], two renewals). Once the first read shows that,
+    /// [`Membership::revoke_dead`] for every verdict outside the anchor
+    /// stamp: the lease it reads is also its witness, so it refuses with
+    /// [`DeadOutcome::NotMissed`] unless the lease has missed two renewals
+    /// by now ([`Membership::missed_renewal`]). Once the first read shows that,
     /// and before any write, it asks `admit` (to take a verdict slot), and
     /// gives [`DeadOutcome::Withheld`] when that says no. No request beyond
     /// [`Membership::revoke_dead`]'s.

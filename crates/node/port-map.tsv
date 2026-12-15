@@ -1112,3 +1112,4 @@ src/state_admin_route.rs	new		GET and PUT /_serverless/state/members: the state 
 src/platform_view.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/platform.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/settings/platform_source.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/heartbeat_counts.rs	new		what the lease heartbeat judged and the store reads judging made, for the serverless_cost node stats section; the Java has no heartbeat

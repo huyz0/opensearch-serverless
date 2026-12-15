@@ -179,7 +179,8 @@ fn revoked(m: &Membership, id: &str) -> bool {
 #[test]
 fn a_dead_node_is_revoked_once_unless_the_observer_is_cut_off() {
     let m = membership(30);
-    let judge = Judge::new(Arc::clone(&m));
+    let counts = Arc::new(HeartbeatCounts::default());
+    let judge = Judge::new(Arc::clone(&m)).with_counts(Arc::clone(&counts));
     let live = live(30);
     let me = asker(&live, &live[3]);
     let blind = Fake {
@@ -194,6 +195,8 @@ fn a_dead_node_is_revoked_once_unless_the_observer_is_cut_off() {
     );
     assert!(!revoked(&m, "n3"), "a cut-off observer revokes nobody");
     assert!(blind.told.lock().unwrap().is_empty(), "and tells nobody");
+    assert_eq!(counts.count(Step::StoodDown), 1);
+    assert_eq!(counts.count(Step::Verdict), 0);
     let fleet = dead(&["n3"]);
     assert_eq!(
         judge.act(&fleet, &me, &["n3".to_owned()], false, false),
@@ -205,12 +208,15 @@ fn a_dead_node_is_revoked_once_unless_the_observer_is_cut_off() {
         vec!["n3"],
         "the dead is told once"
     );
+    assert_eq!(counts.count(Step::Verdict), 1);
+    assert_eq!(counts.count(Step::StoodDown), 1);
 }
 
 #[test]
 fn a_silent_node_with_a_fresh_lease_is_not_revoked_and_spends_no_slot() {
     let (m, clock) = fleet(30);
-    let judge = Judge::new(Arc::clone(&m));
+    let counts = Arc::new(HeartbeatCounts::default());
+    let judge = Judge::new(Arc::clone(&m)).with_counts(Arc::clone(&counts));
     let ids: Vec<String> = ["n3", "n4", "n5"].map(str::to_owned).to_vec();
     let down = dead(&["n3", "n4", "n5"]);
     assert!(
@@ -219,11 +225,27 @@ fn a_silent_node_with_a_fresh_lease_is_not_revoked_and_spends_no_slot() {
     );
     assert!(ids.iter().all(|id| !revoked(&m, id)));
     assert!(down.told.lock().unwrap().is_empty());
+    assert_eq!(counts.count(Step::Suspect), 3);
+    assert!(counts.count(Step::DeadByEvidence) > 0);
+    assert_eq!(
+        counts.count(Step::HeldFresh),
+        counts.count(Step::DeadByEvidence),
+        "every suspect the evidence calls dead is judged from its held lease"
+    );
+    assert_eq!(counts.count(Step::StoreCheck), 0);
     clock.pause(LAPSED);
     assert_eq!(
         judge.act(&down, "n0", &ids, false, false).len(),
         cap_per_minute(30),
         "the refused verdicts took none of the minute's slots"
+    );
+    assert_eq!(counts.count(Step::Verdict), 2);
+    assert_eq!(
+        counts.count(Step::StoreCheck),
+        counts
+            .count(Step::Verdict)
+            .saturating_add(counts.count(Step::Withheld)),
+        "each lapsed lease is read before its verdict or its wait for a slot"
     );
 }
 

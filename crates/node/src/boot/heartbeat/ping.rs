@@ -202,8 +202,11 @@ pub(in crate::boot) fn start(
     membership: &Arc<Membership>,
     client: &Arc<Client>,
     auth: &Arc<Authenticator>,
-    config: &crate::boot::NodeConfig,
-    following: &crate::boot::follow::Following,
+    (config, following, assembled): (
+        &crate::boot::NodeConfig,
+        &crate::boot::follow::Following,
+        &crate::assemble::Assembled,
+    ),
 ) -> Result<Vec<Renewal>, crate::boot::BootError> {
     let capacity = oss_cluster::lease::heartbeat::WATCHERS.saturating_mul(crate::boot::MAX_MEMBERS);
     let pinger = Pinger::new(
@@ -214,7 +217,13 @@ pub(in crate::boot) fn start(
     );
     let mode = following.heartbeat();
     let zones = Arc::clone(&mode);
-    let judge = super::decide::Judge::new(Arc::clone(membership));
+    // Counted into the node's cost section, which boot sets before this.
+    let counts = assembled
+        .cost
+        .get()
+        .map(|c| c.heartbeat())
+        .unwrap_or_default();
+    let judge = super::decide::Judge::new(Arc::clone(membership)).with_counts(counts);
     let judging = Wire::new(client, auth, &config.node_id);
     let node_id = config.node_id.clone(); // ALLOC: this node's id, once.
     // The suspects of the latest round, at most the watched nodes.

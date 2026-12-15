@@ -15,6 +15,7 @@ use oss_format::NodeLease;
 
 use super::ping::Ping;
 use super::zone_down::{Standing, standing};
+use crate::heartbeat_counts::{HeartbeatCounts, Step};
 
 /// What a node found when it asked the others about `suspect`: whether it is
 /// dead by the verdict rule. Probes run at once, so a verdict waits one
@@ -95,6 +96,8 @@ pub struct Judge {
     origin: Instant,
     /// The next stand-down sample's salt, from a random start.
     salt: AtomicU64,
+    /// Where each judgement's steps are counted.
+    counts: Arc<HeartbeatCounts>,
 }
 
 impl Judge {
@@ -105,7 +108,15 @@ impl Judge {
             spent: Mutex::new(Spent::default()),
             origin: Instant::now(),
             salt: AtomicU64::new(RandomState::new().hash_one(0_u8)),
+            counts: Arc::default(),
         }
+    }
+
+    /// The judge, counting its judgements' steps into `counts`.
+    #[must_use]
+    pub fn with_counts(mut self, counts: Arc<HeartbeatCounts>) -> Self {
+        self.counts = counts;
+        self
     }
 
     /// The salt of the next stand-down sample: a new one each judgement.
@@ -148,11 +159,18 @@ impl Judge {
             let Some(suspect) = live.iter().find(|l| &l.node_id == id) else {
                 continue;
             };
+            self.counts.note(Step::Suspect);
             if !is_dead_by_evidence(ping, &live, me, suspect, zones) {
                 continue;
             }
+            self.counts.note(Step::DeadByEvidence);
             let judged = standing(ping, &live, me, suspect, zones, self.next_salt());
-            if judged == Standing::CutOff || answers_now(ping, suspect) {
+            if judged == Standing::CutOff {
+                self.counts.note(Step::StoodDown);
+                continue;
+            }
+            if answers_now(ping, suspect) {
+                self.counts.note(Step::AnsweredNow);
                 continue;
             }
             let now = u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -184,6 +202,7 @@ impl Judge {
             };
             let outcome = if anchored && zone.is_none() {
                 if !admit() {
+                    self.counts.note(Step::Withheld);
                     break;
                 }
                 self.membership
@@ -195,8 +214,10 @@ impl Judge {
                 // stored since: the verdict then waits for the next
                 // refresh): judged with no request.
                 if !self.membership.missed_renewal(suspect) {
+                    self.counts.note(Step::HeldFresh);
                     continue;
                 }
+                self.counts.note(Step::StoreCheck);
                 // Asked only once the lease read shows a missed renewal, so
                 // a cut that the suspect's renewals cross spends no slot.
                 let outcome = self.membership.revoke_missed(
@@ -204,12 +225,17 @@ impl Judge {
                     &suspect.ephemeral_id,
                     &mut admit,
                 );
+                if outcome == DeadOutcome::NotMissed {
+                    self.counts.note(Step::NotMissed);
+                }
                 if outcome == DeadOutcome::Withheld {
+                    self.counts.note(Step::Withheld);
                     break;
                 }
                 outcome
             };
             if matches!(outcome, DeadOutcome::Revoked | DeadOutcome::Finished) {
+                self.counts.note(Step::Verdict);
                 recorded.push(id.clone()); // ALLOC: one id a verdict.
                 // A node that is alive after all renews at once on this.
                 ping.notify_dead(suspect);

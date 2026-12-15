@@ -12,6 +12,8 @@ pub mod ping;
 pub(in crate::boot) mod wire;
 pub mod zone_down;
 
+pub(in crate::boot) use ping::start;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

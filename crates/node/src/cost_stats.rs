@@ -2,7 +2,8 @@
 //! ([spec](../../../docs/specs/ebs-cost-meter/SPEC.md)): what this node
 //! spent of the costs EBS mode bills apart from S3 requests: state
 //! operations, transport bytes by zone path, and disk operations of the
-//! quorum log replica and the local copies.
+//! quorum log replica and the local copies; and what the lease
+//! heartbeat's judgements did, with the store reads they made.
 //!
 //! Each seam counts in its own crate; this module holds the node's
 //! counters and draws them together. The section is always shown, zeros
@@ -15,6 +16,7 @@ use oss_blob::state::{BlobState, MeteredState, StateCounts};
 use oss_blob::{BlobStore, Shared, StateStore};
 
 use crate::cost_tap::CostTap;
+use crate::heartbeat_counts::HeartbeatCounts;
 use crate::search::SearchService;
 
 /// The backend label of the node's state operations: the object store's
@@ -31,6 +33,7 @@ pub struct CostParts {
     group: Arc<StateCounts>,
     replica: Arc<oss_quorum_log::DiskCounts>,
     groups: OnceLock<Arc<crate::state_role::Health>>,
+    heartbeat: Arc<HeartbeatCounts>,
 }
 
 impl CostParts {
@@ -43,6 +46,7 @@ impl CostParts {
             group: Arc::new(StateCounts::new(GROUP_BACKEND)),
             replica: Arc::default(),
             groups: OnceLock::new(),
+            heartbeat: Arc::default(),
         }
     }
 
@@ -69,6 +73,12 @@ impl CostParts {
         Arc::new(MeteredState::new(store, Arc::clone(&self.group)))
     }
 
+    /// The counts the lease heartbeat's judgements are counted into.
+    #[must_use]
+    pub fn heartbeat(&self) -> Arc<HeartbeatCounts> {
+        Arc::clone(&self.heartbeat)
+    }
+
     /// The counts the quorum log replica's disk is counted into.
     #[must_use]
     pub fn replica_disk(&self) -> Arc<oss_quorum_log::DiskCounts> {
@@ -85,6 +95,7 @@ impl CostParts {
             &replica_json(&self.replica.get()),
             &copies_json(copies.unwrap_or_default()),
             self.groups.get().map(|h| h.json()),
+            &self.heartbeat.json(),
         )
     }
 }
@@ -148,6 +159,7 @@ pub fn zeros() -> String {
         &replica_json(&oss_quorum_log::DiskCount::default()),
         &copies_json(Default::default()),
         None,
+        &HeartbeatCounts::default().json(),
     )
 }
 
@@ -157,12 +169,13 @@ fn draw(
     replica: &str,
     copies: &str,
     groups: Option<String>,
+    heartbeat: &str,
 ) -> String {
     // A node without the state role has no such member.
     let groups = groups.map_or_else(String::new, |g| format!(",\"state_groups\":{g}"));
     // ALLOC: one stats line a read.
     format!(
-        "{{\"state_ops\":{},\"state_group_ops\":{}{groups},\"transport\":{transport},\"disk\":{{\"quorum_log\":{replica},\"local_copies\":{copies}}}}}",
+        "{{\"state_ops\":{},\"state_group_ops\":{}{groups},\"transport\":{transport},\"disk\":{{\"quorum_log\":{replica},\"local_copies\":{copies}}},\"heartbeat\":{heartbeat}}}",
         state[0], state[1]
     )
 }

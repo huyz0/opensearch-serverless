@@ -9,14 +9,14 @@
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator", unix))]
 
+mod proc_rig;
 mod suite_rig;
 
 use std::collections::BTreeSet;
-use std::net::SocketAddr;
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use proc_rig::spawn;
 use suite_rig::{Cluster, Reply, wait_for};
 
 /// The default lease lifetime: the zone verdict's gain is a share of it.
@@ -24,74 +24,6 @@ const TTL_MS: u64 = 60_000;
 /// The skew margin (a 32nd of the lifetime): a lease holder stops that long
 /// before its expiry, and a forward judges an owner gone that long after it.
 const SKEW_MS: u64 = TTL_MS / 32;
-
-/// A node that is its own process; resumed and killed when dropped, so a
-/// stopped child is not left behind.
-struct Proc {
-    child: Child,
-    http: SocketAddr,
-}
-
-impl Proc {
-    fn signal(&self, name: &str) {
-        let status = Command::new("kill")
-            .arg(format!("-{name}"))
-            .arg(self.child.id().to_string())
-            .status()
-            .expect("kill runs");
-        assert!(status.success(), "kill -{name} failed");
-    }
-
-    fn call(&self, method: &str, target: &str, body: Option<&str>) -> Reply {
-        suite_rig::request(self.http, method, target, body.map(str::as_bytes))
-    }
-}
-
-impl Drop for Proc {
-    fn drop(&mut self) {
-        let _ = Command::new("kill")
-            .arg("-CONT")
-            .arg(self.child.id().to_string())
-            .status();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("an address")
-        .port()
-}
-
-fn spawn(cluster: &Cluster, id: &str, zone: &str) -> Proc {
-    let (endpoint, bucket, region, access, secret) = cluster.store();
-    let http: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().expect("addr");
-    let child = Command::new(env!("CARGO_BIN_EXE_oss-node"))
-        .env("OSS_NODE_ID", id)
-        .env("OSS_STORE", "s3")
-        .env("OSS_S3_ENDPOINT", endpoint)
-        .env("OSS_S3_BUCKET", bucket)
-        .env("OSS_S3_REGION", region)
-        .env("OSS_S3_ACCESS_KEY", access)
-        .env("OSS_S3_SECRET_KEY", secret)
-        .env("OSS_HTTP_ADDR", http.to_string())
-        .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{}", free_port()))
-        .env("OSS_MEMORY_BYTES", "8589934592")
-        .env("OSS_NODE_ATTR_ZONE", zone)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the node binary starts");
-    let proc = Proc { child, http };
-    wait_for("the process answers", 30, || {
-        std::net::TcpStream::connect(http).is_ok()
-            && proc.call("GET", "/_cluster/health", None).status == 200
-    });
-    proc
-}
 
 fn now_millis() -> u64 {
     let since = SystemTime::now()
@@ -130,6 +62,8 @@ struct Seen {
     resumed: u64,
     /// Whether the verdict register named the stopped zone.
     zone_slot: bool,
+    /// Verdicts the survivors' node stats count (`serverless_cost.heartbeat`).
+    counted_verdicts: u64,
     /// Writes refused while the zone was stopped.
     #[allow(dead_code)] // Printed by the measurement.
     refused: u32,
@@ -264,6 +198,16 @@ fn run(mode: &str, zone: bool, whole_zone: bool) -> Seen {
     let verdicts = cluster
         .register_text("cluster/members/members-verdicts")
         .unwrap_or_default();
+    let counted_verdicts = survivors
+        .iter()
+        .map(|&s| {
+            let text = cluster
+                .call(s, "GET", "/_nodes/_local/stats/serverless_cost", None)
+                .text();
+            let (_, heartbeat) = text.split_once("\"heartbeat\":").expect("heartbeat counts");
+            number(heartbeat, "verdicts").expect("a verdict count")
+        })
+        .sum();
 
     owner.signal("CONT");
     for other in stopping {
@@ -307,6 +251,7 @@ fn run(mode: &str, zone: bool, whole_zone: bool) -> Seen {
         revoked,
         resumed: resumed.expect("resumed"),
         zone_slot: verdicts.contains("zone#c"),
+        counted_verdicts,
         refused,
     }
 }
@@ -324,6 +269,10 @@ fn a_stopped_zone_is_revoked_by_its_verdict_before_its_lease_runs_out() {
     // The ring over these fixed ids puts two of the owner's zone-mates in
     // the sample outside its watchers, so its zone is judged as lost.
     assert!(seen.zone_slot, "the verdict took the zone's slot");
+    assert!(
+        seen.counted_verdicts >= 1,
+        "the survivor that took it counts it in its node stats"
+    );
     // A forward to the stopped owner gives up once this node's view says
     // its process is gone (docs/specs/zone-loss-takeover Z5), instead of
     // waiting out the 30 s forward timeout.

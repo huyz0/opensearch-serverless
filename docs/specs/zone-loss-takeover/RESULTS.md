@@ -69,7 +69,7 @@ Findings:
 
 - The runs repeat within about 0.2 s, so the single runs of Z4/Z5 stand.
 - **`verdict` alone in a lost zone is not slower.** Its 1.7 s lag behind off is the owner's lease phase: in the `verdict` runs the owner last renewed about 1 s later before the stop (its expiry, less the margin, is 45.6 s against 44.6 s), because the heartbeat role is added at a renewal. Measured from the lease's run-out, the reaper revokes in 3.4 s with the heartbeat off and 4.2 s with it on. Its watchers stand down, as before.
-- **One stopped host.** The lease witness holds the verdict until the lease missed two renewals: revoked at about 34 s, 11.5 s before the lease would run out, about 42 s after the owner's last renewal, as designed. Writes come back about 10 s after the revoke, at 44 s against 48.3 s with the heartbeat off: the survivor that takes writes is not one of the watchers, so it learns of the revoke at its next lease refresh. No zone slot is taken.
+- **One stopped host.** The lease witness holds the verdict until the lease missed two renewals: revoked at about 34 s, 11.5 s before the lease would run out, about 46.5 s after the owner's last renewal (the run-out at about 45.5 s puts that renewal about 12.6 s before the stop): the 41.9 s threshold plus up to one 5 s verdict round. Writes come back about 10 s after the revoke, at 44 s against 48.3 s with the heartbeat off: the survivor that takes writes is not one of the watchers, so it learns of the revoke at its next lease refresh. No zone slot is taken.
 
 ## Z11: write and search latency under load, heartbeat off and on (2026-12-15, provisional)
 
@@ -117,3 +117,17 @@ Measured on an earlier version of the test (commit 0dae1bc0: an fs store with no
 - Requests: switching, fewer with the heartbeat on (all keys about 15% fewer, `cluster/members/` about 30% fewer); steady, slightly more (`cluster/members/` 198 against 176 to 182 a minute for the fleet, about 1.5 a node a minute). Neither direction is explained.
 - Not settled here. It needs a quieter rig: nodes in separate processes, more fleets, and per-node counts of suspects and store reads.
 
+## Z13: fleets of node processes, heartbeat off and on (2026-12-15, provisional)
+
+`crates/node/tests/heartbeat_load_procs.rs`, `measure_process_fleets_with_the_heartbeat_off_and_on` (ignored; run with `--ignored --nocapture`). Twelve `oss-node` processes in three zones over the S3 emulator with latency, 60 s leases, the Z12 load (four writers of 10-document bulks without a pause, two searchers every 20 ms, a six-shard hybrid index). Six fleets, each started in its mode and kept in it, counted for 60 s from a refresh period after every lease showed the mode. One run, one sandbox.
+
+| fleet | heartbeat | bulk writes | write p50 | write p99 | searches | search p50 | search p99 | requests/min | under members/ /min |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | off | 1,927 | 121.9 ms | 234.6 ms | 1,887 | 33.2 ms | 266.9 ms | 676 | 149 |
+| 1 | on | 1,949 | 121.0 ms | 236.6 ms | 2,955 | 3.1 ms | 95.1 ms | 647 | 168 |
+| 2 | on | 1,952 | 120.9 ms | 233.6 ms | 4,126 | 2.4 ms | 85.5 ms | 635 | 156 |
+| 3 | off | 1,957 | 120.8 ms | 161.4 ms | 4,128 | 2.4 ms | 82.1 ms | 678 | 151 |
+| 4 | off | 1,951 | 121.0 ms | 228.8 ms | 2,963 | 3.3 ms | 92.6 ms | 678 | 151 |
+| 5 | on | 1,943 | 120.8 ms | 235.5 ms | 2,994 | 3.1 ms | 95.1 ms | 643 | 156 |
+
+Heartbeat counts over each turn, summed over the twelve nodes: every step zero in every fleet (no suspect, so no held-lease judgement, store check or verdict). Searches answered vary with the fleet (2,955 to 4,128 in both modes); fleet 0 was the slowest. Write p50 is the same everywhere; write p99 is at the high level (about 235 ms) in all three on-fleets and two of three off-fleets, each p99 from about 1,950 writes. With the heartbeat on, store requests were about 5% fewer a minute and those under `cluster/members/` about 7% more. Unlike Z11 and Z12, where twelve nodes shared one process, no mode shows a search cost here.

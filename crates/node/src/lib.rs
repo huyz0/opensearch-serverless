@@ -136,6 +136,7 @@ pub mod get_route;
 pub mod handlers;
 #[cfg(feature = "writer")]
 pub mod health_route;
+pub mod heartbeat_counts;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod held_announce;
 #[cfg(all(feature = "reader", feature = "writer"))]
