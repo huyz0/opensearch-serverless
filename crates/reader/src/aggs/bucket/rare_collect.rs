@@ -50,7 +50,7 @@ fn is_numeric<S: BlobStore + 'static>(agg: &MetricAgg, shard: &OpenShard<S>) -> 
         .meta
         .mapping
         .get(&agg.field)
-        .is_some_and(|f| f.ty != FieldType::Keyword)
+        .is_some_and(|f| *f.read_ty(crate::mapping_served::Served::RareTerms) != FieldType::Keyword)
 }
 
 /// The engine's node for `agg`, building the field's ordinals into `ords`.

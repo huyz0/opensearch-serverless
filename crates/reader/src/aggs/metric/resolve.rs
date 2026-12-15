@@ -135,6 +135,19 @@ pub(crate) fn value_kind<S: BlobStore + 'static>(
     }
 }
 
+/// The read of a field a keyword with a normalizer is served to, for the
+/// aggregations that read its normalised doc values.
+pub(super) fn served_read(metric: Metric) -> Option<Served> {
+    match metric {
+        Metric::Terms => Some(Served::TermsAgg),
+        Metric::Cardinality => Some(Served::CardinalityAgg),
+        Metric::ValueCount => Some(Served::ValueCountAgg),
+        Metric::RareTerms => Some(Served::RareTerms),
+        Metric::SignificantTerms => Some(Served::SignificantTerms),
+        _ => None,
+    }
+}
+
 /// Resolves `agg`'s field in `shard`'s mapping.
 pub(crate) fn resolve<S: BlobStore + 'static>(
     agg: &MetricAgg,
@@ -207,12 +220,7 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
             Resolved::Geo
         });
     }
-    let served = match agg.metric {
-        Metric::Terms => Some(Served::TermsAgg),
-        Metric::Cardinality => Some(Served::CardinalityAgg),
-        Metric::ValueCount => Some(Served::ValueCountAgg),
-        _ => None,
-    };
+    let served = served_read(agg.metric);
     let ty = served.map_or(&field.ty, |read| field.read_ty(read));
     let format = match ty {
         FieldType::Int { .. } | FieldType::Long | FieldType::Date
