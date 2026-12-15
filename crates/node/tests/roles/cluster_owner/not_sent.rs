@@ -71,3 +71,36 @@ fn an_owners_503_comes_back_as_503_not_500() {
         .collect();
     assert_eq!(statuses, [503, 500]);
 }
+
+/// docs/specs/zone-loss-takeover Z5: an owner whose lease ran out by this
+/// node's clock is answered as gone, so the group goes to the takeover, but
+/// its process is not marked departed (a renewal under the same id brings
+/// it back); a lease no longer held is marked, as before.
+#[test]
+fn a_lapsed_owner_is_answered_as_gone_and_not_marked_departed() {
+    for (fail, marked) in [
+        ((|| ForwardError::Lapsed) as fn() -> ForwardError, false),
+        (|| ForwardError::NoPeer, true),
+    ] {
+        let ops = [op(Kind::Index, false, b"{}")];
+        let ids = ["1"];
+        let group = planned(&ops, &ids);
+        let f = fake(Answer::Fail(fail));
+        let departed = std::sync::Arc::new(oss_node::departed::Departed::default());
+        let routes = super::ClusterRoutes::new(
+            super::Indexes,
+            super::Fixed(fleet().into()),
+            super::Sender(std::sync::Arc::clone(&f)),
+            "n1",
+        )
+        .with_departed(std::sync::Arc::clone(&departed));
+        let r = routes.forward("n2", &info(), 0, &group);
+        assert!(
+            matches!(&r[0], ItemResult::Failed { status: 503, error, .. }
+                if error.kind() == oss_node::cluster_owner::OWNER_GONE),
+            "{:?}",
+            r[0]
+        );
+        assert_eq!(departed.is("n2", "eph"), marked);
+    }
+}

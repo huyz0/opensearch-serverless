@@ -64,6 +64,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::copies_setting::SETTINGS,
         crate::snapshot_ebs_setting::SETTINGS,
         crate::quorum_log_setting::SETTINGS,
+        #[cfg(feature = "writer")]
+        crate::forward_lapse::SETTINGS,
         crate::ltr_setting::SETTINGS,
         crate::sql_setting::SETTINGS,
         crate::observability_setting::SETTINGS,

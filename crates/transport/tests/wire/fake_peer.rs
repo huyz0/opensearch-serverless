@@ -277,6 +277,44 @@ fn a_request_sent_and_never_answered_is_a_timeout_not_unreached() {
     ));
 }
 
+/// docs/specs/zone-loss-takeover Z5: a wait the caller gives up ends with
+/// the timeout's answer at the next check, long before the deadline, and
+/// one that never gives up waits the deadline out.
+#[test]
+fn a_call_given_up_ends_as_a_timeout_before_its_deadline() {
+    for give in [true, false] {
+        let peer = fake(|mut s| {
+            handshakes(&mut s);
+            let _ = expect(&mut s, "test:echo");
+            hold_until_closed(&mut s);
+        });
+        let started = Instant::now();
+        let call = Call {
+            action: "test:echo",
+            headers: &[],
+            compress: false,
+            deadline: started + Duration::from_secs(3),
+        };
+        let asked = std::sync::atomic::AtomicU32::new(0);
+        let give_up = || {
+            asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            give
+        };
+        assert!(matches!(
+            client().call_until(&peer, call, &give_up, |o| o.bytes(b"x")),
+            Err(CallError::Timeout)
+        ));
+        let took = started.elapsed();
+        if give {
+            assert!(took < Duration::from_secs(1), "gave up after {took:?}");
+            assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 1);
+        } else {
+            assert!(took >= Duration::from_secs(3), "ended after {took:?}");
+            assert!(asked.load(std::sync::atomic::Ordering::Relaxed) >= 10);
+        }
+    }
+}
+
 #[test]
 fn the_clients_socket_cap_makes_a_call_to_another_peer_busy() {
     let budget = budget();

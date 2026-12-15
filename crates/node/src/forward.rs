@@ -18,7 +18,7 @@ use oss_transport::auth::Authenticator;
 use oss_transport::client::{CallError, Client};
 use oss_transport::stream::Input;
 
-use crate::forward_call::{owner_of, signed_call};
+use crate::forward_call::{owner_of, signed_call, signed_call_until};
 use crate::push_link::Leases;
 
 /// How long a forwarded bulk waits for its owner.
@@ -42,6 +42,10 @@ pub enum ForwardError {
     /// The owner refused the connection and its lease is now revoked or
     /// gone: look the owner up again; the normal takeover applies.
     Gone,
+    /// The owner's lease ran out by this node's clock, past the skew
+    /// margin, and the view has not dropped it yet: nothing was sent, and
+    /// the normal takeover applies.
+    Lapsed,
     /// The call failed.
     Failed(CallError),
 }
@@ -53,6 +57,7 @@ impl std::fmt::Display for ForwardError {
             Self::TooLarge => f.write_str("the forwarded bulk is too large to send"),
             Self::BadAnswer => f.write_str("the owner's answer did not decode"),
             Self::Gone => f.write_str("the owner refused the connection and its lease is gone"),
+            Self::Lapsed => f.write_str("the owner's lease ran out"),
             Self::Failed(e) => write!(f, "the forward failed: {e:?}"),
         }
     }
@@ -105,6 +110,8 @@ pub struct BulkForwarder<L> {
     early: Arc<EarlyRevoke>,
     clock: Arc<dyn LeaseClock>,
     timeout: Duration,
+    /// Whether to give up on a lost owner; `None` follows the setting.
+    give_up: Option<bool>,
 }
 
 impl<L: Leases> BulkForwarder<L> {
@@ -125,7 +132,15 @@ impl<L: Leases> BulkForwarder<L> {
             early,
             clock,
             timeout: FORWARD_TIMEOUT,
+            give_up: None,
         }
+    }
+
+    /// The same, giving up on a lost owner or never, whatever the setting.
+    #[must_use]
+    pub fn with_give_up(mut self, on: bool) -> Self {
+        self.give_up = Some(on);
+        self
     }
 
     /// The same, waiting `timeout` for an owner.
@@ -146,10 +161,18 @@ impl<L: Leases> BulkForwarder<L> {
         request: &BulkRequest<'_>,
     ) -> Result<BulkResponse, ForwardError> {
         let (lease, address) = owner_of(&self.leases, node_id)?;
-        match signed_call(
+        let on = self.give_up.unwrap_or_else(crate::forward_lapse::on);
+        if on && crate::forward_lapse::lapsed(&lease, self.clock.now_millis()) {
+            return Err(ForwardError::Lapsed);
+        }
+        // The owner's process gone from this node's view: the answer would
+        // not come, and the client's next try goes to its successor.
+        let give_up =
+            || on && crate::forward_lapse::gone_from(&self.leases, &lease, self.clock.now_millis());
+        match signed_call_until(
             &self.client,
             &self.auth,
-            BULK_ACTION,
+            (BULK_ACTION, &give_up),
             (&lease, address),
             self.timeout,
             request.encoded_size_hint(),
