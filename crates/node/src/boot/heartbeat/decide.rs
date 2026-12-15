@@ -5,23 +5,24 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use oss_cluster::lease::heartbeat::{answers_heartbeats, probe_peers, watchers};
-use oss_cluster::lease::verdict::{
-    PROBES, Probe, SAMPLE, Spent, cap_per_minute, is_dead, stands_down,
-};
+use oss_cluster::lease::heartbeat::{answers_heartbeats, probe_peers, watchers, zoned_probe_peers};
+use oss_cluster::lease::verdict::{PROBES, Probe, Spent, cap_per_minute, is_dead};
 use oss_cluster::lease::{DeadOutcome, Membership};
 use oss_format::NodeLease;
 
 use super::ping::Ping;
+use super::zone_down::{Standing, standing};
 
 /// What a node found when it asked the others about `suspect`: whether it is
 /// dead by the verdict rule. Probes run at once, so a verdict waits one
-/// timeout, not one a peer.
+/// timeout, not one a peer. With `zones`, the probes are taken outside the
+/// suspect's zone first, from a third zone before this node's.
 pub fn is_dead_by_evidence(
     ping: &dyn Ping,
     live: &[NodeLease],
     me: &str,
     suspect: &NodeLease,
+    zones: bool,
 ) -> bool {
     let ring = watchers(suspect, live);
     let mut exclude = ring.clone(); // ALLOC: the ring and this node, a few ids.
@@ -31,10 +32,17 @@ pub fn is_dead_by_evidence(
     let other_watchers: Vec<&NodeLease> =
         ring.iter().filter(|w| *w != me).filter_map(find).collect();
     // ALLOC: at most PROBES leases.
-    let peers: Vec<&NodeLease> = probe_peers(&suspect.node_id, live, &exclude, PROBES)
+    let my_zone = live
         .iter()
-        .filter_map(find)
-        .collect();
+        .find(|l| l.node_id == me)
+        .and_then(NodeLease::zone);
+    let chosen = if zones {
+        zoned_probe_peers(suspect, my_zone, live, &exclude, PROBES)
+    } else {
+        probe_peers(&suspect.node_id, live, &exclude, PROBES)
+    };
+    // ALLOC: at most PROBES leases.
+    let peers: Vec<&NodeLease> = chosen.iter().filter_map(find).collect();
     let asked = |vias: &[&NodeLease]| -> Vec<Probe> {
         std::thread::scope(|scope| {
             // ALLOC: one thread and one answer a peer asked, at most WATCHERS + PROBES.
@@ -60,26 +68,7 @@ pub fn is_dead_by_evidence(
 /// Whether this node is probably the one cut off: too many of a sample of
 /// peers outside the suspect's ring do not answer it.
 pub fn is_cut_off(ping: &dyn Ping, live: &[NodeLease], me: &str, suspect: &NodeLease) -> bool {
-    let mut exclude = watchers(suspect, live);
-    exclude.push(suspect.node_id.clone()); // ALLOC: one id.
-    // ALLOC: the sample, at most SAMPLE leases.
-    let sample: Vec<&NodeLease> = probe_peers(me, live, &exclude, SAMPLE)
-        .iter()
-        .filter_map(|id| live.iter().find(|l| &l.node_id == id))
-        .collect();
-    let failed = std::thread::scope(|scope| {
-        // ALLOC: one thread and one answer a sampled peer, at most SAMPLE.
-        let handles: Vec<_> = sample
-            .iter()
-            .map(|peer| scope.spawn(|| ping.ping(peer).is_none()))
-            .collect(); // ALLOC: one handle a sampled peer.
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap_or(true))
-            .filter(|failed| *failed)
-            .count()
-    });
-    stands_down(sample.len(), failed)
+    standing(ping, live, me, suspect, false) == Standing::CutOff
 }
 
 /// Whether the suspect answers a ping as the process the lease names. The
@@ -108,8 +97,11 @@ impl Judge {
     }
 
     /// Takes a verdict for each of `suspects` that the evidence says is dead
-    /// and records it with `revoke_dead`; gives the ids it recorded.
-    pub fn act(&self, ping: &dyn Ping, me: &str, suspects: &[String]) -> Vec<String> {
+    /// and records it with `revoke_dead`; gives the ids it recorded. With
+    /// `zones`, a suspect whose zone alone explains the peers this node
+    /// cannot hear is judged too, recorded only once its lease missed a
+    /// renewal, against one `zone#<zone>` slot for all of that zone.
+    pub fn act(&self, ping: &dyn Ping, me: &str, suspects: &[String], zones: bool) -> Vec<String> {
         let mut recorded = Vec::new(); // ALLOC: the verdicts of one round, at most the cap.
         if suspects.is_empty() {
             return recorded;
@@ -126,30 +118,56 @@ impl Judge {
             let Some(suspect) = live.iter().find(|l| &l.node_id == id) else {
                 continue;
             };
-            if !is_dead_by_evidence(ping, &live, me, suspect)
-                || is_cut_off(ping, &live, me, suspect)
-                || answers_now(ping, suspect)
-            {
+            if !is_dead_by_evidence(ping, &live, me, suspect, zones) {
+                continue;
+            }
+            let judged = standing(ping, &live, me, suspect, zones);
+            if judged == Standing::CutOff || answers_now(ping, suspect) {
                 continue;
             }
             let now = u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX);
-            // This node's own count first, with no request; then the
-            // cluster's register, so the cap holds across observers.
-            if !self
-                .spent
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take(now, cap)
-                || !self
-                    .membership
-                    .take_verdict_slot(&format!("{id}#{}", suspect.ephemeral_id), cap)
-                    .unwrap_or(false)
-            {
-                break;
-            }
-            let outcome = self
-                .membership
-                .revoke_dead(&suspect.node_id, &suspect.ephemeral_id);
+            let outcome = if let Standing::ZoneDown(zone) = judged {
+                // ALLOC: the zone's slot name, one a verdict.
+                let who = format!("zone#{zone}");
+                // Asked only once the lease read shows a missed renewal, so
+                // a cut that the suspect's renewals cross spends no slot.
+                let mut admit = || {
+                    self.spent
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take_as(now, cap, &who)
+                        && self
+                            .membership
+                            .take_verdict_slot(&who, cap)
+                            .unwrap_or(false)
+                };
+                let outcome = self.membership.revoke_missed(
+                    &suspect.node_id,
+                    &suspect.ephemeral_id,
+                    &mut admit,
+                );
+                if outcome == DeadOutcome::Withheld {
+                    break;
+                }
+                outcome
+            } else {
+                // This node's own count first, with no request; then the
+                // cluster's register, so the cap holds across observers.
+                if !self
+                    .spent
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take(now, cap)
+                    || !self
+                        .membership
+                        .take_verdict_slot(&format!("{id}#{}", suspect.ephemeral_id), cap)
+                        .unwrap_or(false)
+                {
+                    break;
+                }
+                self.membership
+                    .revoke_dead(&suspect.node_id, &suspect.ephemeral_id)
+            };
             if matches!(outcome, DeadOutcome::Revoked | DeadOutcome::Finished) {
                 recorded.push(id.clone()); // ALLOC: one id a verdict.
                 // A node that is alive after all renews at once on this.
@@ -239,9 +257,15 @@ mod tests {
         let live = live(12);
         let suspect = &live[3];
         let me = asker(&live, suspect);
-        assert!(is_dead_by_evidence(&dead(&["n3"]), &live, &me, suspect));
+        assert!(is_dead_by_evidence(
+            &dead(&["n3"]),
+            &live,
+            &me,
+            suspect,
+            false
+        ));
         // Only this node cannot reach it: the others' probes answer.
-        assert!(!is_dead_by_evidence(&dead(&[]), &live, &me, suspect));
+        assert!(!is_dead_by_evidence(&dead(&[]), &live, &me, suspect, false));
     }
 
     #[test]
@@ -253,7 +277,7 @@ mod tests {
         let mut gone = vec!["n3"];
         gone.extend(ring.iter().filter(|w| **w != me).map(String::as_str));
         assert!(
-            !is_dead_by_evidence(&dead(&gone), &live, &me, suspect),
+            !is_dead_by_evidence(&dead(&gone), &live, &me, suspect, false),
             "the other watchers are down too: one vote"
         );
     }
@@ -315,11 +339,14 @@ mod tests {
             dead: ["n3".to_owned()].into(),
             ..Fake::default()
         };
-        assert!(judge.act(&blind, &me, &["n3".to_owned()]).is_empty());
+        assert!(judge.act(&blind, &me, &["n3".to_owned()], false).is_empty());
         assert!(!revoked(&m, "n3"), "a cut-off observer revokes nobody");
         assert!(blind.told.lock().unwrap().is_empty(), "and tells nobody");
         let fleet = dead(&["n3"]);
-        assert_eq!(judge.act(&fleet, &me, &["n3".to_owned()]), vec!["n3"]);
+        assert_eq!(
+            judge.act(&fleet, &me, &["n3".to_owned()], false),
+            vec!["n3"]
+        );
         assert!(revoked(&m, "n3"));
         assert_eq!(
             *fleet.told.lock().unwrap(),
@@ -333,7 +360,7 @@ mod tests {
         let m = membership(30);
         let judge = Judge::new(Arc::clone(&m));
         let ids: Vec<String> = ["n3", "n4", "n5"].map(str::to_owned).to_vec();
-        let recorded = judge.act(&dead(&["n3", "n4", "n5"]), "n0", &ids);
+        let recorded = judge.act(&dead(&["n3", "n4", "n5"]), "n0", &ids, false);
         assert_eq!(recorded.len(), cap_per_minute(30), "two of three");
     }
 
@@ -355,7 +382,7 @@ mod tests {
         let live = live(30);
         let me = asker(&live, &live[3]);
         let woke = Woke(dead(&["n3"]));
-        assert!(judge.act(&woke, &me, &["n3".to_owned()]).is_empty());
+        assert!(judge.act(&woke, &me, &["n3".to_owned()], false).is_empty());
         assert!(!revoked(&m, "n3"));
     }
 
@@ -365,11 +392,11 @@ mod tests {
         let (first, second) = (Judge::new(Arc::clone(&m)), Judge::new(Arc::clone(&m)));
         let down = dead(&["n3", "n4", "n5"]);
         let all: Vec<String> = ["n3", "n4", "n5"].map(str::to_owned).to_vec();
-        let recorded = first.act(&down, "n0", &all);
+        let recorded = first.act(&down, "n0", &all, false);
         assert_eq!(recorded.len(), cap_per_minute(30));
         let left: Vec<String> = all.into_iter().filter(|i| !recorded.contains(i)).collect();
         assert!(
-            second.act(&down, "n0", &left).is_empty(),
+            second.act(&down, "n0", &left, false).is_empty(),
             "the minute's slots are spent cluster-wide, though this observer spent none"
         );
         assert!(!revoked(&m, &left[0]));

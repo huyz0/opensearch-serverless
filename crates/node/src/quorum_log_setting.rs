@@ -154,6 +154,28 @@ pub const DEGRADED_ZONES: BoolSetting = BoolSetting::new(
 )
 .dynamic();
 
+/// `serverless.wal.node_log.quorum.publish_on_roll`: whether a writer that
+/// rolled its quorum epoch past a failing peer publishes at once every
+/// shard holding unpublished writes, whatever its refresh interval, so the
+/// rolled epoch's two copies are relied on for about one publish
+/// (docs/specs/ebs-quorum-roll R-d). On by default.
+pub const PUBLISH_ON_ROLL: BoolSetting = BoolSetting::new(
+    "serverless.wal.node_log.quorum.publish_on_roll",
+    true,
+    Scope::Node,
+    "After a quorum write log roll past a failing peer, publish every shard with unpublished writes at once, whatever its refresh interval.",
+)
+.dynamic();
+
+/// Whether `source` (the cluster register) has writers publish after a
+/// roll past a failing peer.
+#[must_use]
+pub fn publish_on_roll(source: &dyn Source) -> bool {
+    PUBLISH_ON_ROLL
+        .get(source)
+        .unwrap_or_else(|_| PUBLISH_ON_ROLL.default())
+}
+
 /// `serverless.wal.node_log.quorum.max_unpublished_millis`: how long a
 /// shard on node disks may hold log records it has not published (its
 /// publishes not confirmed by enough copies) before writes to it are
@@ -282,6 +304,7 @@ pub static SETTINGS: &[&Setting] = &[
     SEAL_TIMEOUT_MILLIS.setting(),
     ROLL_AFTER_SECONDS.setting(),
     DEGRADED_ZONES.setting(),
+    PUBLISH_ON_ROLL.setting(),
     MAX_UNPUBLISHED_MILLIS.setting(),
     MAX_UNPUBLISHED_BYTES.setting(),
 ];
@@ -360,6 +383,14 @@ mod tests {
         assert_eq!(config.roll_after, Duration::from_secs(30));
         assert!(config.degraded_zones, "on by default");
         assert!(super::DEGRADED_ZONES.setting().dynamic);
+        assert!(super::publish_on_roll(&none), "on by default");
+        assert!(super::PUBLISH_ON_ROLL.setting().dynamic);
+        let off: BTreeMap<String, String> = [(
+            "serverless.wal.node_log.quorum.publish_on_roll".to_owned(),
+            "false".to_owned(),
+        )]
+        .into();
+        assert!(!super::publish_on_roll(&off));
         let set: BTreeMap<String, String> = [
             ("serverless.wal.node_log.quorum.ack_timeout_millis", "750"),
             ("serverless.wal.node_log.quorum.max_unknown", "3"),

@@ -14,8 +14,10 @@ type Done = Option<Result<(), String>>;
 impl WriterRole {
     /// Publishes each held shard the lazy policy finds due, remembering the
     /// manifest as its newest commit, then writes the registers of staged
-    /// commits at their checkpoint age and of shards the tail reports
-    /// pressed. A shard that fails stays due and the pass goes on.
+    /// commits at their checkpoint age, of shards the tail reports pressed
+    /// and, after a roll past a failing peer, of every shard holding writes
+    /// the rolled epoch keeps on two copies. A shard that fails stays due
+    /// and the pass goes on.
     pub fn publish_due(&self) -> PublishPass {
         let Some(publishing) = &self.publishing else {
             return PublishPass::default();
@@ -23,6 +25,7 @@ impl WriterRole {
         let mut pass = self.publish_held(publishing);
         pass.failed.extend(self.checkpoint_staged(publishing));
         pass.failed.extend(self.relieve_pressed(publishing));
+        pass.failed.extend(self.publish_after_roll(publishing));
         self.log_tick();
         pass
     }

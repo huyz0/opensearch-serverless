@@ -19,6 +19,7 @@ mod head_registers;
 mod heads;
 mod java;
 mod ledger;
+mod missed;
 mod nudge;
 mod peer_view;
 mod provider;

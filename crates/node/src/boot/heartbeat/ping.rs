@@ -2,7 +2,7 @@
 //! the nodes this node watches, note who answered, and name who has been
 //! silent too long. It writes nothing; a verdict is another step.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -147,11 +147,12 @@ fn millis(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// The heartbeat mode in force, put there from the cluster settings each
-/// poll and read by the ping loop each round. A node that has not read the
-/// setting is `Off`.
+/// The heartbeat mode in force, and whether a lost zone may be judged
+/// (`serverless.lease.heartbeat.zone_verdict`), put there from the cluster
+/// settings each poll and read by the ping loop each round. A node that has
+/// not read the settings is `Off`.
 #[derive(Debug, Default)]
-pub(in crate::boot) struct ModeCell(AtomicU8);
+pub(in crate::boot) struct ModeCell(AtomicU8, AtomicBool);
 
 impl ModeCell {
     /// The mode in force.
@@ -163,6 +164,11 @@ impl ModeCell {
         }
     }
 
+    /// Whether a verdict may judge a lost zone.
+    pub(in crate::boot) fn zones(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+
     /// Puts the mode `source` names in force (`Off` when it names none). A
     /// value the setting refuses keeps the mode in force.
     pub(in crate::boot) fn apply(&self, source: &dyn Source) {
@@ -170,6 +176,13 @@ impl ModeCell {
             Ok(mode) => self.0.store(mode as u8, Ordering::Relaxed),
             Err(why) => eprintln!(
                 "cluster settings: {}; the heartbeat mode in force is kept",
+                why.message
+            ),
+        }
+        match oss_cluster::lease::early_revoke::ZONE_VERDICT.get(source) {
+            Ok(on) => self.1.store(on, Ordering::Relaxed),
+            Err(why) => eprintln!(
+                "cluster settings: {}; the zone verdict in force is kept",
                 why.message
             ),
         }
@@ -194,6 +207,7 @@ pub(in crate::boot) fn start(
         capacity,
     );
     let mode = following.heartbeat();
+    let zones = Arc::clone(&mode);
     let judge = super::decide::Judge::new(Arc::clone(membership));
     let judging = Wire::new(client, auth, &config.node_id);
     let node_id = config.node_id.clone(); // ALLOC: this node's id, once.
@@ -211,7 +225,7 @@ pub(in crate::boot) fn start(
     .map_err(thread)?;
     let verdicts = Renewal::spawn_named("lease-verdict", PING_EVERY, move || {
         let taken = std::mem::take(&mut *suspects.lock().unwrap_or_else(PoisonError::into_inner));
-        judge.act(&judging, &node_id, &taken);
+        judge.act(&judging, &node_id, &taken, zones.zones());
     })
     .map_err(thread)?;
     Ok(vec![pinging, verdicts])

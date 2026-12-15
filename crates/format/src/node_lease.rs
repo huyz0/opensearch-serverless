@@ -29,6 +29,7 @@ mod drain;
 mod ebs;
 mod epochs;
 mod fields;
+mod lifetime;
 mod read;
 
 pub use caps::Caps;
@@ -114,6 +115,9 @@ pub struct NodeLease {
     pub caps: Caps,
     /// What the node knows of indices on node disks; empty is not written.
     pub ebs: EbsHealth,
+    /// The lifetime the writer stamped on this renewal, milliseconds; `None`
+    /// (not written) when the lease does not say, as from an older build.
+    pub lifetime_millis: Option<i64>,
 }
 
 impl NodeLease {
@@ -148,6 +152,7 @@ impl NodeLease {
             quorum_log: false,
             caps: Caps::default(),
             ebs: EbsHealth::default(),
+            lifetime_millis: None,
         }
     }
 
@@ -199,6 +204,15 @@ impl NodeLease {
             Some(name) if !name.trim().is_empty() => name,
             _ => &self.node_id,
         }
+    }
+
+    /// When the lease was last renewed: its expiry less the lifetime it was
+    /// stamped for, or less `fallback_ttl_millis` (the reader's own lease
+    /// time) when it does not say.
+    #[must_use]
+    pub fn renewed_at_millis(&self, fallback_ttl_millis: i64) -> i64 {
+        self.expires_at_millis
+            .saturating_sub(self.lifetime_millis.unwrap_or(fallback_ttl_millis))
     }
 
     /// Whether the lease has run out by `now_millis`, the observer's clock:
@@ -321,6 +335,7 @@ impl NodeLease {
         disk::write(&mut out, self.disk);
         drain::write(&mut out, self.drain);
         caps::write(&mut out, self.caps);
+        lifetime::write(&mut out, self.lifetime_millis);
         // Never cut: a dead node's quorum log is found by it alone.
         if self.quorum_log {
             out.bool_field("quorum_log", true);

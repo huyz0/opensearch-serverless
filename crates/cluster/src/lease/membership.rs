@@ -247,7 +247,8 @@ impl Membership {
         let own = &mut *own;
         let now = self.clock.now_millis();
         let stamp = self.stamp_lifetime_millis();
-        let renewed = self.with_handler_role(renewed_until(lease, now.saturating_add(stamp)));
+        let renewed =
+            self.with_handler_role(renewed_until(lease, now.saturating_add(stamp), Some(stamp)));
         let key = self.lease_key(&lease.node_id)?;
         let len = renewed.write(&mut own.write)?;
         let value = own.write.get(..len).unwrap_or_default();
@@ -408,7 +409,7 @@ impl Membership {
             if !mine {
                 return Ok(());
             }
-            let released = renewed_until(&stored, 0);
+            let released = renewed_until(&stored, 0, None);
             let len = released.write(&mut own.write)?;
             let value = own.write.get(..len).unwrap_or_default();
             let SwapOutcome::Applied(released_at) =

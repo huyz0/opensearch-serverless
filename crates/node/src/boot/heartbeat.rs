@@ -9,6 +9,7 @@ pub mod anchor;
 pub mod decide;
 pub mod ping;
 pub(in crate::boot) mod wire;
+pub mod zone_down;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

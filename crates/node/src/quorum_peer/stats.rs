@@ -16,6 +16,23 @@ pub struct Unpublished {
     pub refused_shard: u64,
     /// Groups refused by the node's byte backstop.
     pub refused_node: u64,
+    /// The publishes after rolls past a failing peer.
+    pub after_roll: AfterRoll,
+}
+
+/// The publishes a writer made after rolling its quorum epoch past a
+/// failing peer (docs/specs/ebs-quorum-roll R-d).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AfterRoll {
+    /// Shards noted for a publish, one count a shard a roll.
+    pub forced: u64,
+    /// Of those, done: published by this step, found published by another
+    /// pass, or gone or released.
+    pub published: u64,
+    /// Publish attempts that failed; each is tried again at the next pass.
+    pub failed: u64,
+    /// Shards still waiting for their publish.
+    pub waiting: u64,
 }
 
 /// The section from the replica's object, when the node runs one, and the
@@ -32,7 +49,7 @@ pub fn section(
     let mut out = String::with_capacity(512);
     let _ = write!(
         out,
-        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"forgotten\":{},\"rolled\":{},\"roll_skipped\":{{\"no_set\":{},\"bound\":{}}},\"rolled_held\":{},\"rolled_idle\":{},\"degraded\":{{\"opens\":{},\"rolls\":{},\"returns\":{},\"last_open\":{}}},\"unpublished\":{{\"held_bytes\":{},\"refused_shard\":{},\"refused_node\":{}}},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
+        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"forgotten\":{},\"rolled\":{},\"roll_skipped\":{{\"no_set\":{},\"bound\":{}}},\"rolled_held\":{},\"rolled_idle\":{},\"degraded\":{{\"opens\":{},\"rolls\":{},\"returns\":{},\"last_open\":{}}},\"unpublished\":{{\"held_bytes\":{},\"refused_shard\":{},\"refused_node\":{},\"after_roll\":{{\"forced\":{},\"published\":{},\"failed\":{},\"waiting\":{}}}}},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
         w.epochs_opened,
         w.refused_not_ready,
         w.refused_previous,
@@ -57,6 +74,10 @@ pub fn section(
         u.held_bytes,
         u.refused_shard,
         u.refused_node,
+        u.after_roll.forced,
+        u.after_roll.published,
+        u.after_roll.failed,
+        u.after_roll.waiting,
         w.resent,
         w.peers_lost,
         w.peers_skipped,
@@ -99,6 +120,12 @@ mod tests {
             held_bytes: 7,
             refused_shard: 8,
             refused_node: 9,
+            after_roll: AfterRoll {
+                forced: 1,
+                published: 2,
+                failed: 3,
+                waiting: 4,
+            },
         };
         let joined = section(
             Some("{\"state\":\"open\"}".into()),
@@ -107,7 +134,7 @@ mod tests {
         .expect("a section");
         assert!(
             joined.contains(
-                "\"unpublished\":{\"held_bytes\":7,\"refused_shard\":8,\"refused_node\":9}"
+                "\"unpublished\":{\"held_bytes\":7,\"refused_shard\":8,\"refused_node\":9,\"after_roll\":{\"forced\":1,\"published\":2,\"failed\":3,\"waiting\":4}}"
             ),
             "{joined}"
         );
