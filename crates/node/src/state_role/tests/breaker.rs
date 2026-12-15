@@ -50,6 +50,93 @@ fn after_a_call_runs_out_its_deadline_the_next_fails_at_once() {
 }
 
 #[test]
+fn a_call_to_a_process_that_replaced_the_leased_one_is_known_not_to_have_been_sent() {
+    use crate::state_role::link::{PeerProcess, TransportLink};
+    let cluster = Cluster::new("wrongpeer", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let address = cluster.addresses.lock().unwrap()[0].expect("address");
+    // The lease names another process id than the one listening.
+    let link = TransportLink::new(
+        Arc::new(oss_transport::client::Client::new(
+            oss_transport::client::ClientConfig::default(),
+            budget(),
+        )),
+        auth(&identity("n1", "e1")),
+        Box::new(move |node: &str| {
+            Some(PeerProcess {
+                node_id: node.to_owned(),
+                ephemeral_id: "a-process-that-is-gone".to_owned(),
+                address,
+                zone: None,
+            })
+        }),
+    );
+    let frame = StateFrame {
+        group: GROUP,
+        body: vec![0],
+        ..StateFrame::default()
+    };
+    let got = link.call(
+        &node_name(0),
+        oss_transport::actions::state::CALL_ACTION,
+        &frame,
+        Duration::from_secs(5),
+    );
+    assert_eq!(got, Err(LinkError::Unreachable));
+}
+
+#[test]
+fn a_write_goes_on_to_the_next_member_when_the_first_one_is_not_the_leased_process() {
+    use crate::state_role::link::{PeerProcess, TransportLink};
+    let mut cluster = Cluster::new("wrongpeerwrite", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    // Member 0, the first the client asks, goes; the others elect.
+    cluster.stop(0);
+    cluster.wait("another leader", |c| c.leader().is_some_and(|l| l != 0));
+    let addresses = Arc::clone(&cluster.addresses);
+    let link = Arc::new(TransportLink::new(
+        Arc::new(oss_transport::client::Client::new(
+            oss_transport::client::ClientConfig::default(),
+            budget(),
+        )),
+        auth(&identity("client", "ec")),
+        Box::new(move |node: &str| {
+            let i: usize = node.strip_prefix('n')?.parse().ok()?;
+            let address = (*addresses.lock().ok()?.get(i)?)?;
+            Some(PeerProcess {
+                node_id: node.to_owned(),
+                // Member 0 is leased as a process that is gone.
+                ephemeral_id: if i == 0 {
+                    "gone".to_owned()
+                } else {
+                    format!("e{i}")
+                },
+                address,
+                zone: None,
+            })
+        }),
+    ));
+    let store = GroupClient::open(
+        GROUP,
+        cluster.names.clone(),
+        link,
+        ClientSettings {
+            deadline: Duration::from_secs(20),
+            attempt: Duration::from_secs(5),
+            ..ClientSettings::default()
+        },
+    );
+    // A definite refusal from the first member lets the write go on to
+    // the next: it is applied once, never reported ambiguous.
+    assert!(matches!(
+        store.create("k", b"v"),
+        Ok(oss_blob::register::SwapOutcome::Applied(_))
+    ));
+    let mut buf = [0u8; 8];
+    assert!(store.read("k", &mut buf).unwrap().is_some());
+}
+
+#[test]
 fn a_service_that_stopped_answers_calls_and_messages_at_once() {
     let cluster = Cluster::new("stopped", settings());
     cluster.wait("a leader", |c| c.leader().is_some());

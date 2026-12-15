@@ -38,8 +38,8 @@ pub type LeaseOf = dyn Fn(&str) -> Option<PeerProcess> + Send + Sync;
 pub enum LinkError {
     /// The peer's lane is full or no socket was free: nothing was sent.
     Busy,
-    /// No live lease, no secret to sign with, or the peer refused the
-    /// action: nothing was sent.
+    /// No live lease, no secret to sign with, the peer refused the action,
+    /// or another process answers at the leased address: nothing was sent.
     Unreachable,
     /// Sent, and not answered in time or the connection was lost: the peer
     /// may have acted.
@@ -133,6 +133,10 @@ impl Peer for TransportLink {
             // come after the proposal, so a write is not retried.
             Err(CallError::Remote(e)) if e.http_status() == 400 => Err(LinkError::Unreachable),
             Err(CallError::Refused | CallError::Unauthorized(_)) => Err(LinkError::Unreachable),
+            // Another process answers at the lease's address (the node
+            // restarted), or the peer speaks a version this node does not:
+            // both are found in the handshake, before the request went out.
+            Err(CallError::WrongPeer(_)) => Err(LinkError::Unreachable),
             Err(_) => Err(LinkError::Lost),
         }
     }
