@@ -1,4 +1,4 @@
-//! docs/specs/zone-loss-takeover AC-14 (Z11, Z12): a loaded fleet with the
+//! docs/specs/zone-loss-takeover/SPEC.md: a loaded fleet with the
 //! lease heartbeat off and on. Twelve nodes in three zones in one process
 //! over the S3 emulator with latency, 60 s leases. Writers and searchers run
 //! without a pause; the heartbeat is switched off and on (`verdict` with the
@@ -42,6 +42,15 @@ const ROUNDS: usize = 3;
 
 const WRITERS: usize = 4;
 const SEARCHERS: usize = 2;
+
+/// Sets its flag when dropped, on a panic too.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
 
 const OPS: [S3Op; 7] = [
     S3Op::Get,
@@ -135,6 +144,9 @@ fn one_round(round: usize, steady: Option<bool>) -> [Taken; 2] {
     let mut by_mode = [Taken::default(), Taken::default()];
     let cluster = &cluster;
     std::thread::scope(|scope| {
+        // Stops the writers and searchers when the turns end or a wait
+        // panics, so the scope's join never waits on them forever.
+        let _stop = StopOnDrop(&stop);
         for w in 0..WRITERS {
             let (taken, counting, stop, next) = (&taken, &counting, &stop, &next);
             let slot = slots[(w * 3 + 1) % FLEET];
@@ -221,7 +233,6 @@ fn one_round(round: usize, steady: Option<bool>) -> [Taken; 2] {
             into.members_requests += t.members_requests;
             into.counted += t.counted;
         }
-        stop.store(true, Ordering::Relaxed);
     });
     assert!(
         cluster

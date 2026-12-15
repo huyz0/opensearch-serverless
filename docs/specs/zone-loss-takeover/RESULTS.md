@@ -73,6 +73,8 @@ Findings:
 
 ## Z11: write and search latency under load, heartbeat off and on (2026-12-15, provisional)
 
+Measured on an earlier version of the test (commit 0dae1bc0: an fs store with no latency); the test now runs on the suite rig, so rerunning it does not give these numbers. Superseded by Z12.
+
 `crates/node/tests/heartbeat_load_boot.rs`, `measure_write_and_search_latency_with_the_heartbeat_off_and_on` (ignored; run with `--ignored --nocapture`). Twelve nodes in three zones in one process, 60 s leases, a six-shard hybrid index. Four writers send 10-document bulks without a pause, and two searchers send a match query every 20 ms. The heartbeat is switched through `_cluster/settings` in eight 40 s turns, off-on-on-off-on-off-off-on, so a drift that grows with the index falls on both modes alike. Each turn is counted once every lease shows the switch, plus 25 s. One run.
 
 | heartbeat | bulk writes | write p50 | write p99 | searches | search p50 | search p99 |
