@@ -19,6 +19,10 @@ fn recovery_orders_a_delayed_policy_cas_before_reopening() {
     let key = "main/cluster/config/settings";
     assert!(live.is_supervised());
     assert!(live.create_register(key, b"unauthorized").is_err());
+    // A policy key outside the journal still takes the supervised path.
+    let roles = "main/security/roles/_version";
+    assert!(live.create_register(roles, b"unauthorized").is_err());
+    assert!(e.head(roles).unwrap().is_none());
     let owner = a.fence(Duration::ZERO).unwrap();
     assert!(
         a.policy_swap(key, &live, 0, b"pending", || Err(BlobError::Unavailable))

@@ -22,7 +22,13 @@ fn kernel_boot() -> BlobResult<String> {
     std::fs::File::open("/proc/sys/kernel/random/boot_id")
         .and_then(|mut file| file.read_exact(&mut bytes))
         .map_err(|_| BlobError::Unavailable)?;
-    let uuid = std::str::from_utf8(&bytes).map_err(|_| BAD)?;
+    boot_id(&bytes)
+}
+
+/// The boot UUID the kernel reports, without separators.
+#[cfg(any(target_os = "linux", test))]
+fn boot_id(bytes: &[u8; 37]) -> BlobResult<String> {
+    let uuid = std::str::from_utf8(bytes).map_err(|_| BAD)?;
     if !uuid.ends_with('\n') || ![8, 13, 18, 23].into_iter().all(|i| bytes[i] == b'-') {
         return Err(BAD);
     }
@@ -126,5 +132,26 @@ impl Access {
             }
         }
         Err(BlobError::Conflict)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(text: &str) -> BlobResult<String> {
+        boot_id(text.as_bytes().try_into().unwrap())
+    }
+
+    #[test]
+    fn boot_ids_must_be_well_formed_uuids() {
+        let good = "0b5e3c1a-7d2f-4e8a-9c61-2f4a8d9e7b10\n";
+        assert_eq!(id(good).unwrap(), "0b5e3c1a7d2f4e8a9c612f4a8d9e7b10");
+        let no_newline = "0b5e3c1a-7d2f-4e8a-9c61-2f4a8d9e7b10 ";
+        let moved = "0b5e3c1a7-d2f-4e8a-9c61-2f4a8d9e7b10\n";
+        let zero = "00000000-0000-0000-0000-000000000000\n";
+        for bad in [no_newline, moved, zero] {
+            assert_eq!(id(bad), Err(BAD), "{bad:?}");
+        }
     }
 }

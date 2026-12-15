@@ -161,3 +161,33 @@ fn independent_s3_clients_reopen_and_branch_over_http() {
         b"one"
     );
 }
+
+#[test]
+fn host_names_are_checked_before_any_read() {
+    let (e, s) = catalog();
+    let a = s.access();
+    let before = e.meter().total();
+    for bad in ["", "Upper", "under_score", &"a".repeat(97)] {
+        assert!(
+            matches!(a.recover_host(bad), Err(BlobError::InvalidArgument(_))),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(e.meter().total(), before, "refused without a request");
+    for good in ["a-1", "0", &"a".repeat(96)] {
+        assert_eq!(a.recover_host(good), Err(BlobError::Denied), "{good:?}");
+    }
+}
+
+#[test]
+fn deleting_many_published_keys_records_each_deletion() {
+    let (_, s) = catalog();
+    let keys = ["main/segments/a#id#0/f", "main/segments/a#id#0/g"];
+    for k in keys {
+        put(&s, k, b"published");
+    }
+    s.delete_many(&keys).unwrap();
+    for k in keys {
+        assert!(s.head(k).unwrap().is_none(), "{k} is gone");
+    }
+}
