@@ -29,12 +29,12 @@ use oss_transport::server::{Handler, Handlers, Request, Server, ServerConfig};
 use oss_transport::stream::{Input, Output};
 use oss_transport::version::WireVersion;
 
-const T0: i64 = 1_000_000;
-const TTL: i64 = 30_000;
+pub(super) const T0: i64 = 1_000_000;
+pub(super) const TTL: i64 = 30_000;
 const SECRET: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
 /// A clock the test moves; a pause moves it.
-struct Manual(AtomicI64);
+pub(super) struct Manual(pub(super) AtomicI64);
 
 impl LeaseClock for Manual {
     fn now_millis(&self) -> i64 {
@@ -62,7 +62,7 @@ impl SecretSource for Secret {
     fn refresh(&self) {}
 }
 
-fn auth(who: &str) -> Arc<Authenticator> {
+pub(super) fn auth(who: &str) -> Arc<Authenticator> {
     Arc::new(Authenticator::new(
         AuthConfig {
             identity: who.to_owned(),
@@ -83,7 +83,7 @@ impl Leases for Fixed {
 }
 
 #[derive(Default)]
-struct Probe {
+pub(super) struct Probe {
     refused: AtomicBool,
     calls: AtomicU32,
 }
@@ -95,7 +95,7 @@ impl ConnectProbe for Probe {
     }
 }
 
-fn budget() -> MemoryBudget {
+pub(super) fn budget() -> MemoryBudget {
     MemoryBudget::new(
         &BudgetConfig::new(64 << 20)
             .with_pool(Pool::Transport, 64 << 20)
@@ -103,7 +103,7 @@ fn budget() -> MemoryBudget {
     )
 }
 
-fn request() -> BulkRequest<'static> {
+pub(super) fn request() -> BulkRequest<'static> {
     BulkRequest {
         index: "logs".into(),
         shard: 1,
@@ -169,7 +169,7 @@ impl Handler for Silent {
     }
 }
 
-fn serve(handler: impl Handler + 'static) -> Server {
+pub(super) fn serve(handler: impl Handler + 'static) -> Server {
     let mut handlers: Handlers = HashMap::new();
     handlers.insert(
         BULK_ACTION.into(),

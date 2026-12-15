@@ -16,7 +16,7 @@ pub(super) fn send_and_wait(
     connection: &Connection,
     frame: &[u8],
     answer: &Receiver<Result<HeldFrame, CallError>>,
-    deadline: Instant,
+    (deadline, give_up): (Instant, &dyn Fn() -> bool),
     written: impl FnOnce(),
 ) -> Result<HeldFrame, CallError> {
     {
@@ -33,12 +33,23 @@ pub(super) fn send_and_wait(
         }
     }
     written();
-    match answer.recv_timeout(remaining(deadline)?) {
-        Ok(result) => result,
-        Err(RecvTimeoutError::Timeout) => Err(CallError::Timeout),
-        Err(RecvTimeoutError::Disconnected) => Err(CallError::Io(io::ErrorKind::ConnectionAborted)),
+    loop {
+        let left = remaining(deadline)?;
+        match answer.recv_timeout(left.min(GIVE_UP_EVERY)) {
+            Ok(result) => return result,
+            Err(RecvTimeoutError::Timeout) if left <= GIVE_UP_EVERY || give_up() => {
+                return Err(CallError::Timeout);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(CallError::Io(io::ErrorKind::ConnectionAborted));
+            }
+        }
     }
 }
+
+/// How often a call waiting for its answer asks whether to give up.
+pub const GIVE_UP_EVERY: Duration = Duration::from_millis(250);
 
 /// Routes a socket's answers to their waiters until it closes.
 pub(super) fn route(mut stream: TcpStream, reader: &FrameReader, connection: &Connection) {

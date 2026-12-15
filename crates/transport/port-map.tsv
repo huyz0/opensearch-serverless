@@ -65,3 +65,4 @@ src/actions/state.rs	new		the state role's replica and client-call frames betwee
 src/actions/state_tests.rs	new		the state frame tests
 src/client/tap.rs	new		the client's exchange tap: request and answer frame bytes by peer zone and action, for the EBS cost meter
 src/client/peer.rs	new		PeerId and Call, split from client/mod.rs for its size
+src/client/pool.rs	new		choosing the socket a call goes on, split from client/mod.rs for its size

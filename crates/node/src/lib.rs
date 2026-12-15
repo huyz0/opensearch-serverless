@@ -125,6 +125,8 @@ pub mod extension_store;
 pub mod forward;
 #[cfg(feature = "writer")]
 mod forward_call;
+#[cfg(feature = "writer")]
+pub mod forward_lapse;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod geojson_upload;
 pub mod geospatial_setting;

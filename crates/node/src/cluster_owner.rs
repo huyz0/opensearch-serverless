@@ -429,6 +429,11 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                     // The node said it was leaving and its port is closed now.
                     return failed_all(group, 503, OWNER_GONE, "the owner left");
                 }
+                Err(e @ ForwardError::Lapsed) => {
+                    // Nothing was sent; the process is not marked departed:
+                    // a renewal it makes under the same id brings it back.
+                    return failed_all(group, 503, OWNER_GONE, &e.to_string());
+                }
                 Err(e @ (ForwardError::Gone | ForwardError::NoPeer)) => {
                     // The owner's lease is revoked or released: nothing was sent.
                     self.mark_gone(node);

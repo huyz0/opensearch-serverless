@@ -14,6 +14,18 @@ impl Cluster {
         server.store().set_stream_rate(bytes_per_second);
     }
 
+    /// The register at `key` read from the emulated store as text (one
+    /// metered GET), or `None` while it is absent.
+    pub fn register_text(&self, key: &str) -> Option<String> {
+        use oss_blob::BlobStore;
+        let Backing::Emulated(server) = &self._backing else {
+            panic!("the register is read from the emulator");
+        };
+        let mut buf = vec![0u8; 1 << 16];
+        let read = server.store().read_register(key, &mut buf).ok()??;
+        Some(String::from_utf8_lossy(&buf[..read.len]).into_owned())
+    }
+
     /// The node ids the pending repairs register names, read from the
     /// emulated store (one metered GET).
     pub fn pending_repairs(&self) -> Vec<String> {

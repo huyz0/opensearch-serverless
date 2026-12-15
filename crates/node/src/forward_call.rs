@@ -50,6 +50,32 @@ pub(crate) fn signed_call(
     client: &Client,
     auth: &Authenticator,
     action: &'static str,
+    owner: (&NodeLease, SocketAddr),
+    timeout: Duration,
+    size_hint: usize,
+    write: impl FnOnce(&mut Output<'_>) -> Result<(), WireError>,
+) -> Result<Answer, ForwardError> {
+    signed_call_until(
+        client,
+        auth,
+        (action, &|| false),
+        owner,
+        timeout,
+        size_hint,
+        write,
+    )
+}
+
+/// As [`signed_call`], but the wait for the answer also ends, as a timeout,
+/// once `give_up` says so (see `Client::call_until`).
+///
+/// # Errors
+///
+/// As [`signed_call`].
+pub(crate) fn signed_call_until(
+    client: &Client,
+    auth: &Authenticator,
+    (action, give_up): (&'static str, &dyn Fn() -> bool),
     (lease, address): (&NodeLease, SocketAddr),
     timeout: Duration,
     size_hint: usize,
@@ -85,6 +111,6 @@ pub(crate) fn signed_call(
             .ok_or(ForwardError::NoPeer)?,
     };
     client
-        .call(&peer, call, |out| out.bytes(&message))
+        .call_until(&peer, call, give_up, |out| out.bytes(&message))
         .map_err(ForwardError::Failed)
 }
