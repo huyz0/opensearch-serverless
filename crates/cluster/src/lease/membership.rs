@@ -59,6 +59,9 @@ pub struct Membership {
     own_expires: AtomicI64,
     /// Set when this node should renew its lease at the next tick.
     pub(super) renew_soon: AtomicBool,
+    /// Set while this node's last renewal did not land for a cause a retry
+    /// can clear.
+    pub(super) renew_failing: AtomicBool,
     /// The lifetime stamped on this node's lease when longer than the lease time, else 0.
     pub(super) stamp_millis: AtomicI64,
     /// The lifetime the last renewal stamped, 0 before the first.
@@ -124,6 +127,7 @@ impl Membership {
             own_lease: Mutex::new(None),
             own_expires: AtomicI64::new(0),
             renew_soon: AtomicBool::new(false),
+            renew_failing: AtomicBool::new(false),
             stamp_millis: AtomicI64::new(0),
             stamped_millis: AtomicI64::new(0),
             advertise_heartbeat: AtomicBool::new(false),
@@ -243,6 +247,13 @@ impl Membership {
     /// fails, and [`ClusterError::Format`] for a lease or index that does
     /// not fit its bound.
     pub fn renew(&self, lease: &NodeLease) -> Result<NodeLease, ClusterError> {
+        let before = self.own_expires_at_millis();
+        let renewed = self.renew_once(lease);
+        self.note_renewal(&renewed, before);
+        renewed
+    }
+
+    fn renew_once(&self, lease: &NodeLease) -> Result<NodeLease, ClusterError> {
         let mut own = lock(&self.own);
         let own = &mut *own;
         let now = self.clock.now_millis();

@@ -70,8 +70,9 @@ impl Membership {
     /// now is past its last renewal plus two thirds of the lifetime it was
     /// stamped for (it renews every third) plus the skew margin. One missed
     /// renewal is not enough: a healthy node renews on a tick that runs late
-    /// by the work of the ticks before it, and a failed renewal waits a
-    /// whole period. A lease that does not say its lifetime (an older build)
+    /// by the work of the ticks before it, and a renewal that did not land
+    /// is tried again at the next tick, once a quarter of the period has
+    /// passed ([`Membership::renewal_failing`]). A lease that does not say its lifetime (an older build)
     /// is never judged missed: its writer's lease time is unknown here.
     pub fn missed_renewal(&self, lease: &oss_format::NodeLease) -> bool {
         let Some(lifetime) = lease.lifetime_millis else {
