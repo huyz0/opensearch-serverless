@@ -308,7 +308,8 @@ fn a_slow_answer_times_out_and_the_socket_serves_the_next_call() {
         Err(CallError::Timeout)
     ));
     assert_eq!(echo(&client, &peer, b"x", false).unwrap(), b"x");
-    // A deadline already passed fails before sending.
+    // A slow answer was sent: a timeout, never `Unreached`. A deadline
+    // already passed on a pooled socket fails before sending.
     assert!(matches!(
         client.call(&peer, call("test:echo", false, 0), |_| Ok(())),
         Err(CallError::Timeout)

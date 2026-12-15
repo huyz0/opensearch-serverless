@@ -219,8 +219,10 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
             after_loss, 0,
             "a write acknowledged by a shard with no writer and no third zone"
         );
-        // A write in flight when the writer died fails once as a 500 whose
-        // cause is the closed replica; every other refusal is a 503.
+        // Every refusal is a 503, also one an owner made and a forward
+        // carried back. A write in flight when the writer died, applied on
+        // the writer's own node, may fail once as a 500 whose cause is the
+        // closed replica.
         let odd: Vec<&String> = outage
             .other
             .iter()
@@ -240,11 +242,17 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
             outage.last_refusal
         );
     } else {
-        // A holder's zone leaves the writer alone; a writer's zone is
-        // refused (and retried) only while the takeover runs.
+        // A holder's zone leaves the writer alone. A writer's zone: a write
+        // the dead writer had in flight fails once (sent before the kill,
+        // its own replica closed under it); every later one waits for the
+        // takeover (the owner-lost wait, docs/specs/zone-loss-takeover Z2)
+        // instead of being refused.
         assert!(
-            writer_zone || outage.refused == 0,
-            "a write refused: {}",
+            (writer_zone || outage.refused == 0)
+                && outage.refused <= 1
+                && (outage.refused == 0 || outage.last_refusal.contains("replica was closed")),
+            "a write refused: {} refused, last {}",
+            outage.refused,
             outage.last_refusal
         );
         assert!(

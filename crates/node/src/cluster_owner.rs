@@ -217,6 +217,10 @@ fn failed_all(
 /// marker its message ends with.
 pub(crate) const NOT_OWNER_MARK: &str = "[serverless:not_owner]";
 
+/// Ends the reason of a forwarded item its owner refused with 503: the wire
+/// carries no status.
+pub(crate) const UNAVAILABLE_MARK: &str = "[serverless:unavailable]";
+
 impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
     fn index(&self, name: &str) -> Option<IndexInfo> {
         self.indexes.index(name)
@@ -431,7 +435,18 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                     return failed_all(group, 503, OWNER_GONE, &e.to_string());
                 }
                 Err(e) => {
-                    let why = e.to_string();
+                    let mut why = e.to_string();
+                    if matches!(
+                        e,
+                        ForwardError::Failed(CallError::Refused | CallError::Unreached)
+                    ) {
+                        // Nothing reached the owner: the group may be placed
+                        // again. Not `Busy`: an answer dropped for want of
+                        // memory is `Busy` too, after the owner applied it.
+                        // ALLOC: error path; one reason grows by the mark.
+                        why.push(' ');
+                        why.push_str(crate::writer::owner_lost::NOT_SENT_MARK);
+                    }
                     let kind = if why.contains(NOT_OWNER_MARK) {
                         self.owners.clear();
                         crate::writer::NOT_OWNER

@@ -14,8 +14,7 @@ use std::time::{Duration, Instant};
 
 use oss_coordinator::cat::health::answer;
 use oss_coordinator::cluster::health::{
-    Health, IndexHealth, IndexInput, NodeCondition, Params, ShardState, Short, Status,
-    compute_with_short, refuse,
+    Ebs, Health, NodeCondition, Params, Short, Status, compute_with_ebs, refuse,
 };
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
 
@@ -32,11 +31,19 @@ const DEFAULT_TIMEOUT_MILLIS: u64 = 30_000;
 /// How often a wait reads again.
 const POLL: Duration = Duration::from_millis(200);
 
+mod ebs;
+mod index_render;
+use index_render::index;
 mod short;
 mod source;
 mod store;
+pub use ebs::IndexEbs;
 pub use source::{HealthSource, LiveMembers};
 pub use store::StoreHealth;
+
+/// Each index asked about kept on node disks, and the most such indices a
+/// live node keeps copies of (docs/specs/ebs-health).
+type OnDisks = (Vec<bool>, u32);
 
 /// Serves the health routes over a [`HealthSource`].
 pub struct HealthService {
@@ -62,16 +69,25 @@ impl HealthService {
         }
     }
 
-    fn compute(&self, ask: &Ask) -> Health {
+    /// The health, and what leases say of indices on node disks: each
+    /// index's flag and the lower bound of such indices.
+    fn compute(&self, ask: &Ask) -> (Health, OnDisks) {
         // ALLOC: one entry an index asked about.
-        let (inputs, per_index): (Vec<(String, IndexInput)>, Vec<usize>) = ask
-            .indices
-            .iter()
-            .map(|name| {
-                let (input, short) = self.source.index_short(name);
-                ((name.clone(), input), short)
-            })
-            .unzip();
+        let mut inputs = Vec::with_capacity(ask.indices.len());
+        // ALLOC: as above.
+        let mut per_index = Vec::with_capacity(ask.indices.len());
+        // ALLOC: as above.
+        let mut ebs_status = Vec::with_capacity(ask.indices.len());
+        // ALLOC: as above.
+        let mut flags = Vec::with_capacity(ask.indices.len());
+        for name in &ask.indices {
+            let (input, short, each) = self.source.index_ebs(name);
+            inputs.push((name.clone(), input));
+            per_index.push(short);
+            ebs_status.push(each.status);
+            flags.push(each.on_disks);
+        }
+        let leases = ebs::leases(self.source.as_ref());
         let total = if ask.indices.is_empty() {
             self.source.short_total()
         } else {
@@ -81,15 +97,29 @@ impl HealthService {
             total,
             per_index: &per_index,
         };
-        compute_with_short(self.source.nodes().ok_or(()), &inputs, ask.per_shard, short)
+        let ebs = Ebs {
+            cluster: leases.cluster(),
+            per_index: &ebs_status,
+        };
+        let health = compute_with_ebs(
+            self.source.nodes().ok_or(()),
+            &inputs,
+            ask.per_shard,
+            short,
+            ebs,
+        );
+        (health, (flags, leases.at_least()))
     }
 
     /// Reads until the wait holds or `timeout` passes.
-    fn await_health(&self, ask: &Ask, timeout: Duration) -> Health {
+    fn await_health(&self, ask: &Ask, timeout: Duration) -> (Health, OnDisks) {
         let deadline = Instant::now().checked_add(timeout);
         let mut health = self.compute(ask);
         loop {
-            if health.satisfied(ask.wait_for_status.as_deref(), ask.wait_for_nodes.as_ref()) {
+            if health
+                .0
+                .satisfied(ask.wait_for_status.as_deref(), ask.wait_for_nodes.as_ref())
+            {
                 return health;
             }
             let left = deadline.map_or(Duration::MAX, |d| {
@@ -169,7 +199,7 @@ impl HealthService {
     ) -> Result<(), RestError> {
         let (ask, timeout, format) = Self::ask(req)?;
         let verbose = flag(req, "v", false);
-        let health = self.await_health(&ask, timeout);
+        let (health, on_disks) = self.await_health(&ask, timeout);
         if let Some(missing) = &health.missing {
             return Err(crate::get_route::index_not_found(missing));
         }
@@ -194,14 +224,14 @@ impl HealthService {
         let status = if satisfied { 200 } else { 408 };
         // ALLOC: the body, bounded by the indices and shards asked about.
         let mut out = Vec::new();
-        self.render(&mut out, &health, &ask, satisfied)?;
+        self.render(&mut out, (&health, &on_disks), &ask, satisfied)?;
         resp.send(status, JSON, &out)
     }
 
     fn render(
         &self,
         out: &mut Vec<u8>,
-        health: &Health,
+        (health, (flags, at_least)): (&Health, &OnDisks),
         ask: &Ask,
         satisfied: bool,
     ) -> Result<(), RestError> {
@@ -257,6 +287,7 @@ impl HealthService {
              \"replication\":\"object-store\",\"yellow_reachable\":{}",
             health.status == Status::Yellow,
         )?;
+        ebs::presence(out, *at_least)?;
         if scoped {
             out.write_all(b",\"indices\":{")?;
             for (i, (name, each)) in health.indices.iter().enumerate() {
@@ -265,48 +296,18 @@ impl HealthService {
                 }
                 write_json_str(&mut *out, name)?;
                 out.write_all(b":")?;
-                index(out, each, ask.per_shard)?;
+                index(
+                    out,
+                    each,
+                    flags.get(i).copied().unwrap_or(false),
+                    ask.per_shard,
+                )?;
             }
             out.write_all(b"}")?;
         }
         out.write_all(b"}")?;
         Ok(())
     }
-}
-
-fn index(out: &mut Vec<u8>, each: &IndexHealth, per_shard: bool) -> Result<(), RestError> {
-    write!(
-        out,
-        "{{\"status\":\"{}\",\"number_of_shards\":{},\"number_of_replicas\":0,\"active_primary_shards\":{a},\
-         \"active_shards\":{a},\"relocating_shards\":0,\"initializing_shards\":0,\"unassigned_shards\":{},\
-         \"dormant_shards\":{}",
-        each.status.as_str(),
-        each.counts.shards,
-        each.counts.unservable.saturating_add(each.counts.short),
-        each.counts.dormant,
-        a = each.counts.active,
-    )?;
-    if per_shard {
-        out.write_all(b",\"shards\":{")?;
-        for (i, (shard, state)) in each.per_shard.iter().enumerate() {
-            if i > 0 {
-                out.write_all(b",")?;
-            }
-            let (colour, word) = match state {
-                ShardState::Owned => (Status::Green, "owned"),
-                ShardState::Dormant => (Status::Green, "dormant"),
-                ShardState::Unservable => (Status::Red, "unservable"),
-            };
-            write!(
-                out,
-                "\"{shard}\":{{\"status\":\"{}\",\"state\":\"{word}\",\"number_of_replicas\":0}}",
-                colour.as_str()
-            )?;
-        }
-        out.write_all(b"}")?;
-    }
-    out.write_all(b"}")?;
-    Ok(())
 }
 
 /// The routes of cluster health and the cat health table.

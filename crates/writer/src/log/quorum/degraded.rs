@@ -111,7 +111,7 @@ impl QuorumLog {
 }
 
 /// Register epochs as last read, else the count the last open stored.
-fn held(log: &QuorumLog, live: &Live) -> u64 {
+pub(super) fn held(log: &QuorumLog, live: &Live) -> u64 {
     live.register.as_ref().map_or_else(
         || {
             log.counters

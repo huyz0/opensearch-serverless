@@ -20,6 +20,7 @@ use crate::push_link::Leases;
 
 mod config;
 mod cooling;
+mod found_none;
 mod holder;
 mod keep;
 mod link;
@@ -234,6 +235,8 @@ struct State {
     spares: Vec<String>,
     /// What the writer's own copy last kept in full (self_keep.rs).
     own: Option<Remembered>,
+    /// The last round found no holder with a copy (found_none.rs).
+    found_none: bool,
 }
 
 /// One shard's gate.
@@ -312,6 +315,8 @@ impl ShardGate {
         let mut excluded = self.cooling(Instant::now());
         // ALLOC: one entry a holder that confirmed, at most the rule's asked.
         let mut confirmed: Vec<(String, String)> = Vec::new();
+        let mut none = found_none::Tally::default();
+        self.state().found_none = false;
         for round in 0..2 {
             let ask: Vec<&NodeLease> = self
                 .to_ask(rule, writer, &ranked, &excluded, &leases, (g.clock)())
@@ -335,6 +340,7 @@ impl ShardGate {
             let answers = self.ask_all(&ask, key, all, window);
             let mut stale = false;
             for (node, answer) in answers {
+                none.note(&answer);
                 match answer {
                     Answer::Confirmed(ephemeral) => confirmed.push((node, ephemeral)),
                     Answer::Stale => stale = true,
@@ -367,6 +373,7 @@ impl ShardGate {
         if self.enough_now(rule, writer, &confirmed) {
             self.enough(key, &confirmed)
         } else {
+            self.state().found_none = none.found_none(confirmed.is_empty());
             GateVerdict::Short
         }
     }

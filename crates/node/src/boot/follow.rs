@@ -95,6 +95,8 @@ pub(super) fn start(
     // Installed after this starts: looked up at each read.
     let role = Arc::clone(&assembled.role);
     let copies = assembled.search.local_copies().map(Arc::clone);
+    // Filled once the repair starts, after this.
+    let repair = Arc::clone(&assembled.repair);
     let quorum = Arc::clone(&assembled.quorum_log);
     let held_warned = std::sync::atomic::AtomicBool::new(false);
     let poll = Duration::from_millis(config.meta.poll_millis);
@@ -134,6 +136,11 @@ pub(super) fn start(
             role.set_quorum_log_config(crate::quorum_log_setting::writer_config(&*now));
             role.set_unpublished_bound(crate::quorum_log_setting::unpublished_bound(&*now));
             role.set_unpublished_bytes(crate::quorum_log_setting::unpublished_bytes(&*now));
+            role.set_owner_lost_wait(crate::writer::owner_lost::wait_of(&*now));
+            // The lease says so while the open epoch's peers share a zone
+            // (docs/specs/ebs-health D3).
+            load.ebs()
+                .set_degraded(role.quorum_log_stats().is_some_and(|s| s.degraded));
             if let Some(stats) = role.quorum_log_stats()
                 && let Some(warning) =
                     crate::quorum_log_setting::epochs_held_warning(stats.epochs_held, &held_warned)
@@ -151,8 +158,13 @@ pub(super) fn start(
                 let marks = crate::disk_class::Marks::read(&*now);
                 copies.set_marks(marks);
                 load.set_disk(disk.observe(copies.disk_use(), marks, Instant::now()));
+                load.ebs().set_held(copies.on_disks_indices());
                 let idle = crate::disk_class::shed::idle_after(&*now);
                 shedder.tick(&**copies, marks, idle, Instant::now());
+            }
+            if let Some(repair) = repair.get() {
+                let (lost, waiting) = repair.ebs_lines();
+                load.ebs().set_walk(lost, waiting);
             }
             // Each plugin is told its settings once, and again when they change.
             plugin_settings.deliver(&*feed.live().current(), &events, crate::clock::now_millis());

@@ -8,6 +8,7 @@ use oss_cluster::{LeaseClock, LivenessOracle, Membership};
 use oss_coordinator::cluster::health::{HeadRead, IndexInput};
 use oss_meta::DescriptorStore;
 
+use super::ebs::{self, IndexEbs};
 use super::{HealthSource, LiveMembers, short};
 
 /// The most bytes a descriptor read holds.
@@ -83,20 +84,28 @@ impl HealthSource for StoreHealth {
     }
 
     fn index_short(&self, name: &str) -> (IndexInput, usize) {
+        let (input, short, _) = self.index_ebs(name);
+        (input, short)
+    }
+
+    fn index_ebs(&self, name: &str) -> (IndexInput, usize, IndexEbs) {
         // ALLOC: one descriptor buffer an index asked about.
         let mut buf = vec![0u8; DESCRIPTOR_BUFFER];
-        let (shards, uuid) = match self.descriptors.get(name, &mut buf) {
+        let (shards, uuid, on_disks) = match self.descriptors.get(name, &mut buf) {
             Ok(Some(record)) => (
                 oss_cluster::routing::IndexRouting::live_of(
                     record.number_of_shards,
                     record.unit_layout,
                 ),
                 // ALLOC: the index's uuid, once an index asked about.
-                record.uuid.into_owned(),
+                record.uuid.to_string(),
+                oss_format::on_node_disks(&record),
             ),
-            Ok(None) => return (IndexInput::Missing, 0),
-            Err(_) => return (IndexInput::Unreadable, 0),
+            Ok(None) => return (IndexInput::Missing, 0, IndexEbs::default()),
+            Err(_) => return (IndexInput::Unreadable, 0, IndexEbs::default()),
         };
+        let ebs = ebs::leases(self);
+        let mut owner_degraded = false;
         let writers = self.short_writers();
         // ALLOC: one count a short writer, a few at most.
         let mut owned = vec![0usize; writers.len()];
@@ -117,6 +126,7 @@ impl HealthSource for StoreHealth {
                     && let Some(node) = h.owner_node_id.as_deref()
                 {
                     short::note_owner(&writers, &mut owned, node, h.owner_ephemeral_id.as_deref());
+                    owner_degraded |= ebs.degraded_owner(node, h.owner_ephemeral_id.as_deref());
                 }
                 let read = match head {
                     Err(_) => HeadRead::Unreadable,
@@ -141,7 +151,12 @@ impl HealthSource for StoreHealth {
             })
             .collect();
         let short = short::of_index(&writers, &uuid, &owned, live);
-        (IndexInput::Shards(reads), short)
+        let status = ebs.index(&uuid, on_disks, owner_degraded);
+        (
+            IndexInput::Shards(reads),
+            short,
+            IndexEbs { on_disks, status },
+        )
     }
 }
 

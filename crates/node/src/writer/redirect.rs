@@ -100,17 +100,10 @@ impl WriterRole {
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
         let mut results = self.routes.forward(node, index, shard, group);
-        if results.first().is_some_and(refused_as_gone) {
-            // Nothing reached the owner and its lease is revoked: place the
-            // group again, once, on whoever owns the shard now.
-            results = match self.routes.owner(index, shard) {
-                Owner::Node(next) if next != node => {
-                    self.routes.forward(&next, index, shard, group)
-                }
-                // Applied here or sent where the head names, never forwarded
-                // through this method again.
-                _ => self.take_after_refusal(node, index, shard, group, results),
-            };
+        if super::owner_lost::not_sent(&results) {
+            // Nothing reached the owner: place the group again on whoever
+            // owns the shard now, waiting a bounded time for a takeover.
+            results = self.place_again(node, index, shard, group, results);
         }
         if results
             .iter()
@@ -131,7 +124,7 @@ impl WriterRole {
     /// applies the group where it names, once; if the head names no one else,
     /// this node takes the shard, as the peer's own convention for a refused
     /// steered write says the sender does.
-    fn take_after_refusal(
+    pub(super) fn take_after_refusal(
         &self,
         node: &str,
         index: &IndexInfo,
@@ -265,11 +258,6 @@ fn leaving_pause(read: u32) -> std::time::Duration {
         .min(LEAVING_PAUSE_MAX)
 }
 
-/// Whether a forward found its owner gone before sending anything.
-fn refused_as_gone(result: &ItemResult) -> bool {
-    matches!(result, ItemResult::Failed { error, .. } if error.kind() == crate::cluster_owner::OWNER_GONE)
-}
-
 /// Whether a forward was refused because the peer does not own the shard.
 fn refused_as_not_owner(result: &ItemResult) -> bool {
     matches!(result, ItemResult::Failed { error, .. } if error.kind() == NOT_OWNER)
@@ -337,13 +325,14 @@ mod leaving_tests {
 
     #[test]
     fn a_group_waiting_for_a_leaver_reads_the_head_a_handful_of_times() {
+        let wait = LEAVING_WAIT;
         let mut waited = std::time::Duration::ZERO;
         let mut reads = 1u32;
-        while waited < LEAVING_WAIT {
+        while waited < wait {
             waited = waited.saturating_add(leaving_pause(reads - 1));
             reads += 1;
         }
-        assert!(reads <= 12, "{reads} reads of the head in {LEAVING_WAIT:?}");
+        assert!(reads <= 12, "{reads} reads of the head in {wait:?}");
         assert_eq!(leaving_pause(0), LEAVING_PAUSE);
         assert_eq!(leaving_pause(40), LEAVING_PAUSE_MAX);
     }

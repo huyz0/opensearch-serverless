@@ -279,3 +279,32 @@ fn a_shard_first_kept_from_the_bucket_keeps_its_on_disks_mode_once_kept_so() {
     assert_eq!(copies.stats().held_on_disks, 1, "the log keeps the mode");
     assert!(keeps(&copies, "e/0", key(6)));
 }
+
+// docs/specs/ebs-health AC-8
+#[test]
+fn the_indices_kept_on_node_disks_are_counted_once_each_and_named() {
+    let bucket = s3();
+    let dir = TempDir::new("layout-on-disks-indices");
+    let copies = start(&dir, &bucket, 1 << 20, 100);
+    assert_eq!(copies.on_disks_indices(), None, "none kept");
+    copies
+        .copy(("h/0", Some("hot")), key(5), Files::Whole, &files()[..1])
+        .unwrap();
+    assert_eq!(copies.on_disks_indices(), None, "a hybrid set is not");
+    for shard in ["f/0", "e/0", "e/1"] {
+        keep_on_disks(&copies, shard);
+    }
+    assert_eq!(
+        copies.on_disks_indices(),
+        Some(oss_format::EbsNamed {
+            count: 2,
+            uuids: vec!["e".to_owned(), "f".to_owned()],
+        })
+    );
+    // More indices than a lease names: counted, none named.
+    for i in 0..oss_format::MAX_EBS_UUIDS {
+        keep_on_disks(&copies, &format!("g{i}/0"));
+    }
+    let many = copies.on_disks_indices().expect("kept");
+    assert_eq!((many.count, many.uuids.len()), (10, 0));
+}

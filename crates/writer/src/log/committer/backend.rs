@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use oss_format::NodeLogEpoch;
 
-use super::{CommitterConfig, EpochLease, NodeLogCommitter, Refusal, ShardAdmission};
+use super::{CommitterConfig, EpochLease, Inner, NodeLogCommitter, Refusal, ShardAdmission};
 use crate::log::NodeLogStore;
 use crate::log::quorum::{QuorumLog, QuorumStats};
 
@@ -163,7 +163,9 @@ impl NodeLogCommitter {
         };
         log.note_complete(&self.take_complete_quorum());
         self.span_upkeep();
-        self.degraded_upkeep(log);
+        if !self.degraded_upkeep(log) {
+            self.idle_roll_upkeep(log);
+        }
         log.forget_due()
     }
 
@@ -174,9 +176,10 @@ impl NodeLogCommitter {
     /// landed append. Asked again each upkeep until it ends. Ending takes
     /// the log's lock under this one, which an open or a forget may hold
     /// across a register request: only on the upkeep a return is due.
-    fn degraded_upkeep(&self, log: &QuorumLog) {
+    /// Whether a return was due, so no idle roll is tried on this upkeep.
+    fn degraded_upkeep(&self, log: &QuorumLog) -> bool {
         let Some(epoch) = log.degraded_return_due() else {
-            return;
+            return false;
         };
         let mut inner = self.lock();
         if !inner.flushing && inner.windows.is_empty() && inner.current == Some(epoch) {
@@ -188,10 +191,46 @@ impl NodeLogCommitter {
                 drop(inner);
                 log.close_ended();
             }
-            return;
+            return true;
         }
         drop(inner);
         log.request_return(epoch);
+        true
+    }
+
+    /// Rolls an idle epoch past a failing peer (docs/specs/ebs-quorum-roll
+    /// R-c). Only while no window is queued or being written: the
+    /// replacement's incarnation calls run under the log's lock, not this
+    /// one: new windows queue meanwhile, and an append already sent waits
+    /// at most as long as behind an append-path roll (`ack_timeout` plus
+    /// one transport timeout). Ended under this lock
+    /// once the same epoch is still idle, and closed once it is let go. A
+    /// window that came in meanwhile leaves the epoch to the append path,
+    /// which uses the prepared set.
+    fn idle_roll_upkeep(&self, log: &QuorumLog) {
+        let idle = |inner: &Inner| !inner.flushing && inner.windows.is_empty();
+        let current = {
+            let inner = self.lock();
+            if !idle(&inner) {
+                return;
+            }
+            inner.current
+        };
+        if current.is_none() {
+            return;
+        }
+        let Some(epoch) = log.idle_roll_ready() else {
+            return;
+        };
+        let mut inner = self.lock();
+        if idle(&inner) && inner.current == Some(epoch) && log.end_idle(epoch) {
+            if let Some(state) = inner.epochs.get_mut(&epoch) {
+                state.writing = false;
+            }
+            inner.current = None;
+            drop(inner);
+            log.close_ended();
+        }
     }
 }
 

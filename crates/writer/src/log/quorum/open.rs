@@ -152,6 +152,7 @@ impl QuorumLog {
             unknown: 0,
             opened_at: Instant::now(),
             behind: [None; workers::SLOTS],
+            missing: [None; workers::SLOTS],
         });
         bump(&self.counters.epochs_opened);
         let degraded = self.same_zone_peers(&replicas_of(live));

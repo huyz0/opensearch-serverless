@@ -1,7 +1,8 @@
 //! A lease's `node_log`: the write-log epochs a successor must fence and
 //! replay, each checked as `store/NodeLogEpoch.java` checks it.
 
-use super::{NodeLogEpoch, int};
+use super::NodeLogEpoch;
+use super::read::int;
 use crate::error::FormatError;
 use crate::json::{Reader, Token};
 

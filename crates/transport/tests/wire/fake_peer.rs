@@ -237,7 +237,7 @@ fn a_socket_with_garbage_after_the_handshakes_fails_what_is_in_flight() {
 }
 
 #[test]
-fn a_peer_that_never_answers_its_handshake_times_out() {
+fn a_peer_that_never_answers_its_handshake_is_unreached() {
     let peer = fake(|mut s| {
         let _ = request_id(&mut s);
         hold_until_closed(&mut s);
@@ -251,9 +251,30 @@ fn a_peer_that_never_answers_its_handshake_times_out() {
     };
     assert!(matches!(
         client.call(&peer, call, |_| Ok(())),
-        Err(CallError::Timeout)
+        Err(CallError::Unreached)
     ));
     assert_eq!(client.sockets(), 0);
+}
+
+/// docs/specs/zone-loss-takeover Z2: a timeout after the request was sent
+/// may have reached the handler, so it is `Timeout`, never `Unreached`.
+#[test]
+fn a_request_sent_and_never_answered_is_a_timeout_not_unreached() {
+    let peer = fake(|mut s| {
+        handshakes(&mut s);
+        let _ = expect(&mut s, "test:echo");
+        hold_until_closed(&mut s);
+    });
+    let call = Call {
+        action: "test:echo",
+        headers: &[],
+        compress: false,
+        deadline: Instant::now() + Duration::from_millis(300),
+    };
+    assert!(matches!(
+        client().call(&peer, call, |o| o.bytes(b"x")),
+        Err(CallError::Timeout)
+    ));
 }
 
 #[test]

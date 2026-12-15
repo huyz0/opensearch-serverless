@@ -117,6 +117,7 @@ src/boot/renew.rs	new		the lease renewal thread; the Java renews on a scheduled 
 src/writer/takeover.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/ShardReconciler.java	the writer open of a shard with a history: restore, replay the head's writers, publish, then hold
 src/writer/predecessors.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/ShardReconciler.java	the predecessors of a take: each head writer's log epochs from its lease, fenced and rechecked against the lease
 src/writer/redirect.rs	new		forwards a write to the live node whose shard head holds the shard; the shell fails the write
+src/writer/owner_lost.rs	new		a write whose owner could not be reached, nothing sent, waits and is placed again on the next owner; the shell fails the write
 src/bulk_handler.rs	new		the owner side of a forwarded bulk over WriterRole::apply_group; the Java splits it between ForwardedBulkAction and NodeWritePath
 src/boot/transport.rs	new		the transport server's late-bound handler and the node's discovery description; the Java builds them in the transport module
 src/read_forward.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/forwarding/ForwardedGetRequest.java@429b4cbc	the owner-side handler and the sender of a forwarded get
@@ -772,6 +773,8 @@ src/search_shards_route.rs	port	server/src/main/java/org/opensearch/rest/action/
 src/nodes_stats.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesStatsAction.java@3.10.0	_nodes/stats for the asking node alone and _cluster/stats from the leases, in the shape of NodesStatsResponse and ClusterStatsResponse, with what is not measured as zeros of stock's types
 src/nodes_stats/projection.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesStatsAction.java@3.10.0	metric and index metric validation and projection over the local scrape
 src/health_route/source.rs	new		health source definitions and a borrowed live membership view
+src/health_route/ebs.rs	new		health of indices on node disks from what live leases say (docs/specs/ebs-health), with no request
+src/health_route/index_render.rs	new		the index-scoped health object, with storage_mode, split from health_route.rs for size
 src/health_route/short.rs	new		the shards writers' leases hold short of copies, per index and in all (docs/specs/ebs-settings)
 src/health_route/store.rs	new		the health source over the stores: node count, descriptor and one head read a shard, short shards from held leases
 src/nodes_route/late_metric_tests.rs	new		configured plugin collision test for core stats routes
@@ -912,6 +915,8 @@ src/ebs_drain/writes.rs	new		which shards of an index on node disks this node st
 src/ebs_repair.rs	new		repair of a lost holder in hybrid mode: rendezvous coordinator, owner probe, pending register, record cleared after the grace (docs/specs/ebs-repair)
 src/ebs_repair/find.rs	new		how the repair finds lost processes: dead leases in the view and nodes that left it, with retries
 src/ebs_repair/end.rs	new		how the repair adds entries and ends those it coordinates: grace, backoff, lease read, clear, removal
+src/ebs_repair/lines.rs	new		what the repair walks found of lines on node disks, waiting and lost, for the node's lease (docs/specs/ebs-health)
+src/ebs_repair/lines_tests.rs	new		unit tests for the lost and waiting lines a lease names
 src/ebs_repair/seams.rs	new		what the repair reads and writes: the fleet's leases, holdings records and pending register, over membership and the state store
 src/ebs_repair/tests.rs	new		scripted tests of the repair coordinator over an in-memory fleet and records
 src/ebs_repair/tests/retries.rs	new		the repair's tests of retries, room in the register and departures
@@ -926,10 +931,12 @@ src/ebs_repair/relost_file_tests.rs	new		tests of the relost lines' file: reopen
 src/ebs_repair/tests/walk.rs	new		the repair walk's tests over an in-memory record, copies and settings
 src/ebs_repair/tests/walk/again.rs	new		the repair walk's tests of retries, the give-up time and a new winner
 src/ebs_repair/tests/walk/ebs.rs	new		the repair walk's tests of lines of indices on node disks: walked with the repair off, never given up, unnamed lines kept
+src/ebs_repair/tests/walk/lost.rs	new		the repair walk's tests of the lost and waiting lines a lease names
 src/ebs_drain/tests/start.rs	new		the drain tests of starting on its own thread and the status JSON
 src/ebs_drain/tests/walks.rs	new		the drain's tests of the barrier, waiting shards, backoff, stop and the final reconcile
 src/ebs_drain/tests/wiring.rs	new		the drain's real seams over the S3 emulator: index looks and the holdings record
 src/copy_gate/link.rs	new		the signed transport call that asks one holder to confirm
+src/copy_gate/found_none.rs	new		whether a gate's round found no holder with a copy (docs/specs/ebs-health)
 src/copy_gate/config.rs	new		the copy gate settings (mode, rule, deadline) and its counters
 src/copy_gate/rule.rs	new		the rule a shard's copy round takes: index count, cluster cap, forced awareness zones, a drain's floor
 src/copy_gate/short.rs	new		the shards a writer's copy gates find short now, and the node stats section

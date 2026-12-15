@@ -13,6 +13,7 @@ mod degraded;
 mod faults;
 mod forget;
 mod held;
+mod idle_roll;
 mod index;
 mod measure;
 mod opens;

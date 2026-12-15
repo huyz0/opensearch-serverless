@@ -100,7 +100,24 @@ fn outcome(id: &str, result: ItemResult) -> BulkOutcome {
         },
         ItemResult::Failed { status, error } => BulkOutcome {
             id: id.to_owned(),
-            failure: Some(error.reason().to_owned()),
+            // The wire has no status: an owner that could not take the
+            // write now (503) says so in the reason, so the sender answers
+            // 503 too and a client retries, not 500.
+            // This node's own "not sent" (its forward onward sent nothing)
+            // is not the sender's: the group reached this node.
+            failure: Some({
+                // ALLOC: one reason an item that failed.
+                let reason = error
+                    .reason()
+                    .replace(crate::writer::owner_lost::NOT_SENT_MARK, "");
+                let reason = reason.trim_end();
+                if status == 503 {
+                    // ALLOC: one reason an item that failed.
+                    format!("{reason} {}", crate::cluster_owner::UNAVAILABLE_MARK)
+                } else {
+                    reason.to_owned()
+                }
+            }),
             conflict: status == 409,
             retryable: status == 429,
             ..BulkOutcome::default()
@@ -226,5 +243,41 @@ impl Handler for BulkHandler {
                 "INTERNAL_SERVER_ERROR",
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(status: u16) -> ItemResult {
+        ItemResult::Failed {
+            status,
+            error: Exception::new("node_log_exception", "no epoch"),
+        }
+    }
+
+    #[test]
+    fn only_a_503_is_marked_unavailable_on_the_wire() {
+        let marked = outcome("1", failed(503)).failure.unwrap();
+        assert!(
+            marked.ends_with(crate::cluster_owner::UNAVAILABLE_MARK),
+            "{marked}"
+        );
+        assert_eq!(outcome("1", failed(500)).failure.unwrap(), "no epoch");
+        let onward = ItemResult::Failed {
+            status: 500,
+            error: Exception::new(
+                "unavailable_shards_exception",
+                "the forward failed: Refused [serverless:not_sent]",
+            ),
+        };
+        assert_eq!(
+            outcome("1", onward).failure.unwrap(),
+            "the forward failed: Refused",
+            "a mark of this node's own forward is not passed back"
+        );
+        let conflict = outcome("1", failed(409));
+        assert!(conflict.conflict && conflict.failure.as_deref() == Some("no epoch"));
     }
 }

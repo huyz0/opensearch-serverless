@@ -42,6 +42,7 @@ mod newest_commit;
 mod open_logged;
 mod opener;
 mod orphan_timer;
+pub(crate) mod owner_lost;
 mod packs;
 mod pipeline;
 mod pipelined;
@@ -197,6 +198,8 @@ pub struct WriterRole {
     opening: opener::OpenLocks,
     /// The live node whose head holds a shard this node was asked to write.
     redirects: Mutex<Redirects>,
+    /// How long a group whose owner could not be reached waits, and the held ones.
+    owner_lost: owner_lost::OwnerLost,
     hibernation: hibernate::Hibernation,
     /// Shards handed back to the node placement names.
     hand_back: hand_back::HandBack,
@@ -253,6 +256,7 @@ impl WriterRole {
             opening: opener::OpenLocks::default(),
             // ALLOC: one entry a shard another node holds that this node was asked to write.
             redirects: Mutex::new(HashMap::new()),
+            owner_lost: owner_lost::OwnerLost::default(),
             hibernation: hibernate::Hibernation::default(),
             hand_back: hand_back::HandBack::default(),
             drain_moves: hand_back::DrainMoves::default(),

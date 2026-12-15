@@ -2,6 +2,7 @@
 
 #![cfg(feature = "writer")]
 
+mod not_sent;
 mod refresh;
 
 use std::sync::{Arc, Mutex};
