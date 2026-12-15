@@ -55,8 +55,9 @@ impl Handler for HeartbeatHandler {
     }
 }
 
-/// Hears that a verdict declared this node dead and asks for a renewal at
-/// the next tick (`internal:serverless/lease/dead`). It checks the process
+/// Hears that a verdict declared this node dead: it stops holding its lease
+/// good and asks for a renewal at the next tick
+/// (`internal:serverless/lease/dead`). It checks the process
 /// named, so a notice meant for an earlier process of the node does nothing.
 pub struct DeadHandler(pub Arc<Membership>);
 
@@ -74,7 +75,7 @@ impl Handler for DeadHandler {
             .own()
             .is_some_and(|own| own.ephemeral_id == notice.ephemeral_id);
         if mine {
-            self.0.request_renewal();
+            self.0.heard_revoked();
         }
         ProbeAnswer { answered: mine }
             .write(out)

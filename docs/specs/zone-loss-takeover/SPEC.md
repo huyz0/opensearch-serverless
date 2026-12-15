@@ -178,6 +178,16 @@ Blocker (5) of the Z13 decision, its AC-4 and AC-5 part: `crates/node/src/boot/h
 
 Found: the cap is worked out from the observer's view after the verdicts it already took, so at exactly 150 nodes it falls from 3 to 2 after the first verdicts (the test uses 160). Tested elsewhere: a lost revoke swap re-reads and decides on what is there (`crates/cluster/tests/leases/revoke.rs`), and a revoked live node renews at its next tick (`crates/cluster/tests/leases/nudge.rs`, with the 5 s tick in `crates/node/src/boot/renew.rs`). Left of blocker (5): AC-2 self-fencing, not built; the cap of three tries per verdict is not tested on its own.
 
+## Z17. A node stops holding its lease before a verdict can take it (decided 2026-12-15)
+
+AC-2 of the lease-heartbeat spec (an ack-based self-fence, 15 s after the last ping ack) was not built. Two independent reviews, briefed with the code and three options (build AC-2 as written; a lease-based fence under `verdict`; none, relying on conditional-write fencing), both chose the lease-based fence. Their reasons: under `verdict` a node whose renewals land is never revoked, so an ack-based fence would only stop a live, renewing node that no peer can replace (the unmeasured saturated-node risk) for no safety gain; the writer never reads its own lease validity, since its writes are fenced by conditional creates and swaps, so the one thing a node does as a holder on its own lease is confirming copies (`crates/node/src/copy_confirm.rs`), and between a verdict (last renewal + about 41.9 s) and the old end of its own validity (expiry less the margin, about 58.1 s) a paused node could still confirm a copy that the writer counts. One review also found that a node that learnt its lease was revoked kept holding it good until its next renewal landed.
+
+Built (`crates/cluster/src/lease/self_fence.rs`), no setting (it changes behaviour only while the node answers heartbeats, which is behind `serverless.lease.heartbeat`), no store request:
+
+- While the last renewal that landed carried the `heartbeat` role, `Membership::self_valid_at` ends at that renewal plus two thirds of its lifetime less the skew margin (38.1 s of a 60 s lease), before any peer within the margin finds it two renewals behind (41.9 s on its clock). Otherwise it ends at the expiry less the margin, as before. `self_lapsed_at`, asked before renewing, keeps the expiry.
+- A renewal that finds the lease revoked, or a dead notice naming this process (`Membership::heard_revoked`), ends it at once; a renewal that lands restores it. A failed renewal does not fence by itself.
+- The ack-based fence of AC-2 stays required before `anchor` (where peers revoke on agreement alone), with its one-way partition, pause and loss tests.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -201,3 +211,4 @@ Found: the cap is worked out from the observer's view after the verdicts it alre
 - AC-19 (Z14): the lease thread tries a failing renewal again at its next tick, no oftener than a quarter of the period, and a renewal that lands restarts the period.
 - AC-20 (Z15): the emulator gives its reads by key, and the process-fleet measurement prints every key read under `cluster/members/` with the heartbeat off and on.
 - AC-21 (Z16): split 60/40 and 90/10, observers revoke nobody while both sides renew; with the small side lapsed it revokes nobody and the large side at most the cluster's cap; with the large side lapsed the small side stands down; a paused observer takes no verdict; a peer told nothing finds the node off the index and drops it at its next refresh.
+- AC-22 (Z17): while its lease answers heartbeats, a node stops holding it good before any peer within the skew margin finds it two renewals behind; a failed renewal retried in time leaves no gap; a revoked renewal or a dead notice stops it at once, with no request, until a renewal lands.

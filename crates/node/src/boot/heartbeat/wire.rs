@@ -344,12 +344,16 @@ mod tests {
         let server = serve(("n0", "e0"), DEAD_ACTION, DeadHandler(Arc::clone(&own)));
         let address = server.address().to_string();
         wire().notify_dead(&NodeLease::new("n0", "an-earlier-process", &address, 0));
+        // A moment its lease is good by its expiry, whatever its stamp.
+        let held = own.own_expires_at_millis().saturating_sub(30_000);
         assert!(!own.take_renewal_request(), "another process is not told");
+        assert!(own.self_valid_at(held), "nor stops holding its lease");
         wire().notify_dead(&NodeLease::new("n0", "e0", &address, 0));
         assert!(
             own.take_renewal_request(),
             "the process named renews at once"
         );
+        assert!(!own.self_valid_at(held), "and stops holding its lease good");
         // Nobody listening is not an error: the notice is best effort.
         wire().notify_dead(&NodeLease::new("n0", "e0", "127.0.0.1:1", 0));
     }

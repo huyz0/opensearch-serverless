@@ -29,6 +29,7 @@ mod renew;
 mod revoke;
 mod sample;
 mod secret;
+mod self_fence;
 mod stamp;
 mod takeover;
 mod unnamed_heads;

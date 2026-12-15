@@ -9,7 +9,9 @@
 //! stamped, compared against the reader's clock. A taker treats a lease as
 //! live until that stamp, exactly as written; the holder treats its own as
 //! gone a skew margin (`ttl / 32`, about a second at the default 30 s)
-//! before it ([`Membership::self_valid_at`]). The margin is for liveness
+//! before it ([`Membership::self_valid_at`]; while it answers heartbeats, a
+//! margin before the two-renewals mark a verdict waits for, and not at all
+//! once it learnt it was revoked). The margin is for liveness
 //! only: it makes a holder stop before a taker starts, so the two rarely
 //! overlap. Correctness never rests on clocks: a taker swaps the lease to a
 //! revoked copy before it takes a shard, the holder's next renewal fails on
@@ -33,6 +35,7 @@ mod oracle;
 mod peer_view;
 mod peers;
 mod refresh;
+mod self_fence;
 mod stamp;
 pub mod verdict;
 

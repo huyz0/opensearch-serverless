@@ -19,6 +19,7 @@ use oss_format::{
 
 mod view;
 
+use super::heartbeat::answers_heartbeats;
 use super::refresh::View;
 use super::{
     ENROL_ATTEMPTS, GENERATION_PROBE_INTERVAL, LeaseClock, LeaseConfig, SKEW_MARGIN_DIVISOR, lock,
@@ -56,7 +57,12 @@ pub struct Membership {
     /// The lease this node last renewed, in its own view while unexpired.
     pub(super) own_lease: Mutex<Option<NodeLease>>,
     /// The expiry this node last stamped, 0 before its first renewal.
-    own_expires: AtomicI64,
+    pub(super) own_expires: AtomicI64,
+    /// Whether the last renewal that landed said this node answers
+    /// heartbeats, so a verdict may revoke it two renewals behind.
+    pub(super) fence_early: AtomicBool,
+    /// Set when this process learnt its lease was revoked, until a renewal lands.
+    pub(super) revoked_seen: AtomicBool,
     /// Set when this node should renew its lease at the next tick.
     pub(super) renew_soon: AtomicBool,
     /// Set while this node's last renewal did not land for a cause a retry
@@ -126,6 +132,8 @@ impl Membership {
             }),
             own_lease: Mutex::new(None),
             own_expires: AtomicI64::new(0),
+            fence_early: AtomicBool::new(false),
+            revoked_seen: AtomicBool::new(false),
             renew_soon: AtomicBool::new(false),
             renew_failing: AtomicBool::new(false),
             stamp_millis: AtomicI64::new(0),
@@ -277,6 +285,7 @@ impl Membership {
                 own.generation = ABSENT_GENERATION;
                 own.enrolled = false;
                 self.renew_soon.store(true, Ordering::Release);
+                self.revoked_seen.store(true, Ordering::Release);
                 return Err(ClusterError::Revoked {
                     // ALLOC: the id, once a revocation.
                     node_id: lease.node_id.clone(),
@@ -323,8 +332,11 @@ impl Membership {
         if self.stamp_lifetime_millis() == stamp {
             self.renew_soon.store(false, Ordering::Release);
         }
+        self.fence_early
+            .store(answers_heartbeats(&renewed), Ordering::Release);
         self.own_expires
             .store(renewed.expires_at_millis, Ordering::Release);
+        self.revoked_seen.store(false, Ordering::Release);
         // ALLOC: one lease copy a renewal, bounded by MAX_LEASE_BYTES.
         *lock(&self.own_lease) = Some(renewed.clone());
         if !own.enrolled && self.enrol(&lease.node_id, own)? {
@@ -375,21 +387,6 @@ impl Membership {
     /// once an enrolment succeeded since the register last moved under it.
     pub fn is_enrolled(&self) -> bool {
         lock(&self.own).enrolled
-    }
-
-    /// Whether this node's own lease is still valid by its own clock, with
-    /// no I/O: true before the first renewal, then until its expiry less
-    /// the skew margin.
-    pub fn self_valid_at(&self, now_millis: i64) -> bool {
-        let expiry = self.own_expires.load(Ordering::Acquire);
-        expiry == 0 || now_millis < expiry.saturating_sub(self.skew_margin_millis())
-    }
-
-    /// Whether this node once held a lease and no longer does, by its own
-    /// clock and margin: the question to ask before renewing.
-    pub fn self_lapsed_at(&self, now_millis: i64) -> bool {
-        let expiry = self.own_expires.load(Ordering::Acquire);
-        expiry != 0 && now_millis >= expiry.saturating_sub(self.skew_margin_millis())
     }
 
     /// The expiry this node last stamped on its own lease, 0 before the
