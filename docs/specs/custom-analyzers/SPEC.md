@@ -26,6 +26,7 @@ Stock clients create indices with `index.analysis.analyzer`, `tokenizer`, `filte
 - AC-22: the `fields` API on a keyword with a normalizer (built-in `lowercase` or defined) writes each source value normalised, a value past `ignore_above` skipped before it is normalised, and refuses a `format` as on any keyword; `top_hits` and hybrid searches read it alike.
 - AC-23: `collapse` on a keyword with a normalizer groups by the normalised value, with `inner_hits` expanding each group.
 - AC-24: a `composite` aggregation's `terms` source on a keyword with a normalizer buckets by the normalised value.
+- AC-25: `rare_terms` and `significant_terms` on a keyword with a normalizer count and rank the normalised terms.
 - AC-7: `_analyze` with an index in the path and an `analyzer` the index defines returns that analyzer's tokens; an undefined name is a 400.
 - AC-8: `_analyze` with `tokenizer`, `filter` and `char_filter` (names or objects) builds the chain through the same resolver; an unknown component or parameter, a missing tokenizer, or an `analyzer` beside inline parts is a 400.
 
@@ -39,4 +40,4 @@ No request is added: the settings arrive with the descriptor a writer and a read
 
 ## Not covered
 
-highlight, `rare_terms` and `significant_terms` on a normalised keyword, explain of a `field` or a `normalizer`, synonym chains with other filters, stemmer languages other than English (the `snowball` filter takes its language), term-expanding queries on a text field whose search analyzer differs from its index analyzer (refused, with highlighting, `more_like_this`, `intervals` and suggesters), percolate with these analyzers (an indexer that was not given the index's analyzers refuses the field, never indexes it with `standard`), highlight, `analyzer.default`, and updates on a closed index. Later slices of the ADR.
+highlight on a normalised keyword, explain of a `field` or a `normalizer`, synonym chains with other filters, stemmer languages other than English (the `snowball` filter takes its language), term-expanding queries on a text field whose search analyzer differs from its index analyzer (refused, with highlighting, `more_like_this`, `intervals` and suggesters), percolate with these analyzers (an indexer that was not given the index's analyzers refuses the field, never indexes it with `standard`), highlight, `analyzer.default`, and updates on a closed index. Later slices of the ADR.

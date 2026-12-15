@@ -35,3 +35,4 @@
 - AC-22: `a_keyword_with_a_normalizer_writes_its_normalised_value` in crates/reader/src/fetch/source_fields_tests.rs; the fields-API step of `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs. Stock's `normalizeValue` behaviour is from its source, not compared with its output.
 - AC-23: `a_keyword_with_a_normalizer_collapses_as_a_keyword` in crates/reader/src/search_collapse_tests.rs; the collapse step of `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs.
 - AC-24: the composite step of `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs.
+- AC-25: the rare-terms and significant-terms steps of `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs.

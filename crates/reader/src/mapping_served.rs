@@ -24,6 +24,10 @@ pub enum Served {
     Collapse,
     /// A `terms` source of a `composite` aggregation.
     Composite,
+    /// A `rare_terms` aggregation.
+    RareTerms,
+    /// A `significant_terms` aggregation.
+    SignificantTerms,
 }
 
 impl Field {

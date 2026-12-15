@@ -211,6 +211,8 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
         Metric::Terms => Some(Served::TermsAgg),
         Metric::Cardinality => Some(Served::CardinalityAgg),
         Metric::ValueCount => Some(Served::ValueCountAgg),
+        Metric::RareTerms => Some(Served::RareTerms),
+        Metric::SignificantTerms => Some(Served::SignificantTerms),
         _ => None,
     };
     let ty = served.map_or(&field.ty, |read| field.read_ty(read));

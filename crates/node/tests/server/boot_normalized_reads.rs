@@ -104,6 +104,17 @@ fn a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values() {
             .contains(r#"{"key":{"s":"bar"},"doc_count":1},{"key":{"s":"foo"},"doc_count":2}"#),
         "{composite}"
     );
+    // `rare_terms` counts the normalised terms held by few documents, and
+    // `significant_terms` ranks them.
+    let rare = ok(r#"{"size":0,"aggs":{"a":{"rare_terms":{"field":"k","max_doc_count":1}}}}"#);
+    assert!(
+        rare.contains(r#""buckets":[{"key":"bar","doc_count":1}]"#),
+        "{rare}"
+    );
+    let significant = ok(
+        r#"{"size":0,"query":{"term":{"n":3}},"aggs":{"a":{"significant_terms":{"field":"k","min_doc_count":1}}}}"#,
+    );
+    assert!(significant.contains(r#""key":"bar""#), "{significant}");
     // A format is refused as on any keyword.
     let r = call(
         &node,
@@ -114,8 +125,6 @@ fn a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values() {
     assert_eq!(r.status, 400, "{}", r.text());
     // Every other read stays refused.
     for body in [
-        r#"{"size":0,"aggs":{"a":{"rare_terms":{"field":"k"}}}}"#,
-        r#"{"size":0,"aggs":{"a":{"significant_terms":{"field":"k"}}}}"#,
         r#"{"size":0,"aggs":{"a":{"min":{"field":"k"}}}}"#,
         r#"{"highlight":{"fields":{"k":{}}},"query":{"match_phrase":{"k":"foo"}}}"#,
     ] {
