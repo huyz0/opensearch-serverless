@@ -103,6 +103,16 @@ fn read_role(
     if !resolved.enabled {
         return Ok(None);
     }
+    if resolved.member.platform.is_some()
+        && (or("OSS_MEMBERSHIP_PROVIDER", "") != "kubernetes"
+            || or("OSS_MEMBERSHIP_K8S_POD_NAME_IS_NODE_ID", "false") != "true")
+    {
+        return Err(
+            "serverless.state.membership.source=platform needs OSS_MEMBERSHIP_PROVIDER=kubernetes \
+             and OSS_MEMBERSHIP_K8S_POD_NAME_IS_NODE_ID=true"
+                .to_owned(),
+        );
+    }
     let (join, voters_text) = (
         or(settings::JOIN.setting().key, ""),
         or(settings::VOTERS.setting().key, ""),
@@ -179,6 +189,19 @@ mod tests {
         let c = read_with(&ON, "b").unwrap().unwrap();
         assert_eq!((c.me, c.voters.len()), (2, 3));
         assert_eq!(c.dir, PathBuf::from("/tmp/s"));
+    }
+
+    #[test]
+    fn the_platform_source_needs_the_kubernetes_provider_with_pod_names() {
+        let mut v: Vec<(&str, &str)> = ON.to_vec();
+        v.push(("serverless.state.membership.source", "platform"));
+        v.push(("serverless.state.membership.platform.name_prefix", "state-"));
+        let err = read_with(&v, "a").unwrap_err();
+        assert!(err.contains("POD_NAME_IS_NODE_ID"), "{err}");
+        v.push(("OSS_MEMBERSHIP_PROVIDER", "kubernetes"));
+        assert!(read_with(&v, "a").is_err());
+        v.push(("OSS_MEMBERSHIP_K8S_POD_NAME_IS_NODE_ID", "true"));
+        assert!(read_with(&v, "a").unwrap().is_some());
     }
 
     #[test]
