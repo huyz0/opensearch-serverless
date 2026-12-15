@@ -174,3 +174,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0213](0213-live-branch-catalog.md) | Live branches from a persistent object index | Proposed |
 | [0214](0214-disposable-shard-checkpoints.md) | Retire disposable shard checkpoints before term sweeps reclaim their files | Proposed |
 | [0215](0215-writable-branches-over-sealed-prefixes.md) | Writable branches over sealed prefixes | Proposed |
+| [0216](0216-detached-branch-security.md) | Detached branch security | Accepted |
