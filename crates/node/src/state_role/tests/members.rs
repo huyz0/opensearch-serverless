@@ -213,7 +213,6 @@ fn a_fourth_node_the_root_adds_joins_the_data_group_with_nobody_asking() {
 #[test]
 fn a_wanted_members_register_brings_the_root_group_to_a_fourth_voter_by_itself() {
     use super::split::{member_drivers, retry};
-    use oss_state::ranges::Groups;
     let mut cluster = Cluster::with_spares("wanted", settings(), 1);
     cluster.wait("a leader", |c| c.leader().is_some());
     for i in 0..3 {
@@ -246,19 +245,28 @@ fn a_wanted_members_register_brings_the_root_group_to_a_fourth_voter_by_itself()
         .expect("starter")
         .start_as(1, &[], None, true)
         .expect("root joiner");
-    // The operator writes the wanted members: the three and the new one.
+    // The operator sets the wanted members through the admin: the three and
+    // the new one.
     let mut wanted = cluster.names.clone();
     wanted.push((3, node_name(3)));
-    let root = groups.groups();
-    let rand = root.draw().expect("a draw");
-    let write = oss_state::wire::Request::Op(oss_state::Op::Create {
-        key: super::super::DESIRED_KEY.to_owned(),
-        value: super::super::encode_desired(&wanted),
-        rand,
+    let admin = super::super::StateAdmin::new(super::super::NodeGroups::new(
+        cluster.names.clone(),
+        link(&cluster.addresses, &identity(&node_name(0), "e0")),
+        ClientSettings {
+            deadline: Duration::from_secs(20),
+            attempt: Duration::from_secs(10),
+            ..ClientSettings::default()
+        },
+    ));
+    assert_eq!(admin.set(b"junk"), Err(super::super::AdminError::Invalid));
+    retry("the wanted members", || {
+        admin.set(&super::super::encode_desired(&wanted)).ok()
     });
-    retry("the wanted members", || match root.exchange(1, &write) {
-        Some(oss_state::Reply::Swap(_)) => Some(()),
-        _ => None,
+    let shown = admin.describe().expect("describe");
+    assert!(shown.contains("\"wanted\":[{\"id\":0"), "{shown}");
+    // A second write replaces the first (a swap over the generation read).
+    retry("a second write", || {
+        admin.set(&super::super::encode_desired(&wanted)).ok()
     });
     let drivers = member_drivers(&cluster, 3);
     retry("the root group to hold the fourth voter", || {

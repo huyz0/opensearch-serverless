@@ -82,6 +82,9 @@ pub struct Assembled {
     pub(crate) quorum_log: Arc<std::sync::OnceLock<Arc<crate::quorum_replica::ReplicaSlot>>>,
     /// The node's cost counters, once boot makes them: for node stats.
     pub(crate) cost: Arc<std::sync::OnceLock<Arc<crate::cost_stats::CostParts>>>,
+    /// The state role's admin, once boot starts the role: for its routes.
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    pub(crate) state_admin: crate::state_admin_route::AdminSlot,
     /// The source a snapshot take of an `ebs` index reads, once boot sets it.
     pub(crate) snapshot_peers: crate::snapshot_ebs::SnapshotPeers,
 }
@@ -290,6 +293,9 @@ pub fn assemble(
     let router = pit_route::routes(router, pit).map_err(AssembleError::Route)?;
     let router = crate::resolve_route::mount(router, &store, config)?;
     let router = crate::split_route::mount(router, config, &store, &role)?;
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    let (router, state_admin_slot) =
+        crate::state_admin_route::mount(router).map_err(AssembleError::Route)?;
     let knn_models = crate::knn_model_cache::wire(config, &store, budget, &role);
     let plugin_settings = Arc::new(crate::plugin_gates::settings::PluginSettings::default());
     let (router, security) = crate::admin_assemble::register(
@@ -487,6 +493,8 @@ pub fn assemble(
         holder: Arc::default(),
         quorum_log: Arc::default(),
         cost: Arc::default(),
+        #[cfg(all(feature = "reader", feature = "writer"))]
+        state_admin: state_admin_slot,
         snapshot_peers: config.live.snapshot_ebs.peers.clone(),
     })
 }

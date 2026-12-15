@@ -193,7 +193,12 @@ pub(super) fn wire(
             config,
             (membership, clock),
             (client, auth),
-            assembled.cost.get().map(AsRef::as_ref),
+            (assembled.cost.get().map(AsRef::as_ref), &|admin| {
+                #[cfg(all(feature = "reader", feature = "writer"))]
+                assembled.state_admin.set(admin).ok();
+                #[cfg(not(all(feature = "reader", feature = "writer")))]
+                drop(admin);
+            }),
         )?);
     }
     peer_reads::install(

@@ -102,6 +102,7 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_search/scroll/{scroll_id}",
     "/_pit/{id}",
     "/_serverless/usage",
+    "/_serverless/state/members",
     "/_serverless/split/{index}/{unit}",
     "/_prometheus/metrics",
     "/_plugins/_geospatial/geojson/_upload",

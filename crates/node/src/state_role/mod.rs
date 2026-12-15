@@ -5,6 +5,7 @@
 //! [ADR 0904]: ../../../../docs/adr/0904-the-state-role-speaks-over-the-transport.md
 //! [`StateStore`]: oss_blob::state::StateStore
 
+mod admin;
 mod backend;
 mod children;
 mod client;
@@ -22,6 +23,7 @@ pub mod settings;
 mod splitter;
 mod supervise;
 
+pub use admin::{AdminError, StateAdmin};
 pub use backend::{BOOT_GROUP, FIRST_RANGE, group_backend, group_store, transport_link};
 pub use children::{ChildSettings, ChildStarter, SplitSink, marker_of, write_marker};
 pub use client::{ClientSettings, Group, GroupClient};

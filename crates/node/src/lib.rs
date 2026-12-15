@@ -405,6 +405,8 @@ pub mod split_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod sql_route;
 pub mod sql_setting;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod state_admin_route;
 #[cfg(feature = "reader")]
 pub mod state_role;
 #[cfg(feature = "writer")]
