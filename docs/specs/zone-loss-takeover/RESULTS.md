@@ -250,3 +250,7 @@ Every write and search answered in all twelve turns; no node counted a suspect, 
 
 A node starved this hard is never suspected: its pings are answered within the suspect window, its renewals land, and its slow writes (p99 the stop length) are the same in both modes. The lost node's lease is revoked about 14 s sooner with the heartbeat on; in both modes the 8 failed bulks carry one 503 item each, forwards to the stopped owner that waited out the 30 s forward timeout before its lease was revoked or ran out.
 
+## Z25: renewals moved off the refresh tick (2026-12-16, simulated clock, provisional)
+
+A guess for Z24's extra reads: turning the heartbeat on asks each node for one renewal at once (`set_heartbeat_advertised`), which moves its renewals off the tick of its refreshes for good. `crates/cluster/tests/leases/phase.rs` (`measure_lease_reads_with_renewals_moved_off_the_refresh`, ignored) moves node i's renewals (i x 7 mod 4) ticks after its refreshes: 12 nodes 8,287 to 8,801 reads an hour (+6%), 20 nodes 17,331 to 19,948 (+15%); with the digest's fast pace 7,206 to 7,540 and 11,570 to 11,859. With phases 0.2 s or 1 s apart, as a fleet booted together has them: 6,447 to 6,447 and 6,459 to 6,809. The process fleets read about 50% more with the heartbeat on, uniformly across leases (19.6 a lease a minute against 3 to 18 graded by node id): moved renewals do not explain it. Next: count each node's lease reads by path.
+

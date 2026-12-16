@@ -53,6 +53,14 @@ fn reads_by_key(f: &Fleet) -> BTreeMap<String, u64> {
 /// refreshing at a tick between when its digest is due. The digest goes
 /// twice a period from `fast_min` live members (0 never).
 fn hour(n: usize, fast_min: usize) -> Hour {
+    hour_shifted(n, fast_min, &|_| 0)
+}
+
+/// [`hour`] with node `i` renewing `shift(i)` ticks after its refresh in
+/// each period (0 to 3), as a node does once a renewal it asked for
+/// between periods (a change of heartbeat mode) has moved its renewals off
+/// the tick of its refreshes.
+fn hour_shifted(n: usize, fast_min: usize, shift: &dyn Fn(usize) -> i64) -> Hour {
     let f = Fleet::new();
     let cfg = LeaseConfig {
         ttl_millis: 60_000,
@@ -85,9 +93,9 @@ fn hour(n: usize, fast_min: usize) -> Hour {
     ticks.sort_unstable();
     for (t, i) in ticks {
         f.clock.advance(start + t - f.clock.now());
-        let periodic =
-            (t - i64::try_from(i).unwrap() * PERIOD / i64::try_from(n).unwrap()) % PERIOD == 0;
-        if periodic {
+        let since = t - i64::try_from(i).unwrap() * PERIOD / i64::try_from(n).unwrap();
+        let periodic = since % PERIOD == 0;
+        if (since / TICK) % (PERIOD / TICK) == shift(i) {
             nodes[i].renew(&lease(&names[i])).unwrap();
         }
         if periodic || nodes[i].digest_due() {
@@ -165,5 +173,21 @@ fn measure_lease_reads_with_spread_phases() {
             fast.reads(),
             fast.puts
         );
+    }
+}
+
+#[test]
+#[ignore = "a measurement: prints reads an hour with renewals moved off the refresh tick"]
+fn measure_lease_reads_with_renewals_moved_off_the_refresh() {
+    for n in [12, 20] {
+        let moved = |i: usize| i64::try_from(i * 7 % 4).unwrap();
+        for fast_min in [0, n] {
+            let (same, off) = (hour(n, fast_min), hour_shifted(n, fast_min, &moved));
+            println!(
+                "n={n} fast_min={fast_min}: renewals on the refresh tick {} reads, moved {} reads",
+                same.reads(),
+                off.reads()
+            );
+        }
     }
 }
