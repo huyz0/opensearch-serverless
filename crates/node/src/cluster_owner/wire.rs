@@ -113,6 +113,7 @@ mod tests {
             split_max_bytes: None,
             default_pipeline: None,
             final_pipeline: None,
+            merge: Default::default(),
         };
         let outcome = BulkOutcome {
             failure: Some(failure.to_owned()),

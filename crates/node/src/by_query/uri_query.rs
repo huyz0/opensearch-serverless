@@ -153,6 +153,7 @@ mod tests {
             write_block: Default::default(),
             read_block: false,
             split_max_bytes: None,
+            merge: Default::default(),
         }
     }
 

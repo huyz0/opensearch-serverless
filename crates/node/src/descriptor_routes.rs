@@ -46,6 +46,21 @@ impl DescriptorRoutes {
     }
 }
 
+/// The value of `key` in settings JSON, flat or nested, as text, whether
+/// stored as a string or a number.
+fn scalar(settings: &[(String, Json)], key: &str) -> Option<String> {
+    let value = settings
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+        .or_else(|| nested(settings, key))?;
+    match value {
+        // ALLOC: one short value, only for an index that sets the key.
+        Json::Num(text) | Json::Str(text) => Some(text.trim().to_owned()),
+        _ => None,
+    }
+}
+
 /// The value of `key` in settings JSON, flat (`"index.a.b"`) or nested
 /// (`{"index":{"a":{"b":..}}}`), as a number.
 fn number(settings: &[(String, Json)], key: &str) -> Option<u32> {
@@ -269,6 +284,7 @@ fn descriptor_info(
         write_block: write_block(&settings),
         read_block: is_on(&settings, "index.blocks.read"),
         split_max_bytes: split_max_bytes(&settings),
+        merge: crate::writer::merging::policy::policy(|key| scalar(&settings, key)),
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
     };
@@ -353,45 +369,5 @@ impl crate::search::LayoutSource for DescriptorRoutes {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use oss_blob::{BlobStore, Emulator};
-    use oss_format::{IndexRecord, mark_restoring};
-    use oss_meta::DeleteMode;
-
-    #[test]
-    fn an_index_a_restore_has_not_finished_takes_no_write() {
-        let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
-        let descriptors = DescriptorStore::new(store, "", DeleteMode::Conditional).unwrap();
-        let whole = IndexRecord::new("whole", "u1", 1);
-        descriptors.create(&whole, 1, &mut vec![0u8; 4096]).unwrap();
-        let marked = mark_restoring(None).unwrap();
-        let mut half = IndexRecord::new("half", "u2", 1);
-        half.settings = &marked;
-        descriptors.create(&half, 1, &mut vec![0u8; 4096]).unwrap();
-        let routes = DescriptorRoutes::new(descriptors, 4096);
-        assert!(routes.index("whole").is_some());
-        assert!(routes.index("half").is_none());
-    }
-
-    #[test]
-    fn refresh_visibility_and_search_effort_read_the_same_descriptor() {
-        let mut record = IndexRecord::new("hidden", "u1", 2);
-        record.mapping = Some(r#"{"_routing":{"required":true}}"#.into());
-        record.settings = br#"{"index.hidden":true,"index.knn.algo_param.ef_search":"128"}"#;
-
-        let (routing, effort) = info(&record).expect("document routing");
-        assert!(routing.routing_required);
-        assert_eq!(effort, Some(128));
-        let (refresh, hidden) = refresh_info(&record).expect("refresh routing");
-        assert!(hidden);
-        assert!(!refresh.routing_required);
-        assert_eq!(routing.uuid, refresh.uuid);
-        assert_eq!(routing.shards, refresh.shards);
-
-        record.settings =
-            br#"{"index.hidden":false,"index.knn.algo_param.ef_search":"2147483648"}"#;
-        assert_eq!(info(&record).expect("document routing").1, None);
-        assert!(!refresh_info(&record).expect("refresh routing").1);
-    }
-}
+#[path = "descriptor_routes_tests.rs"]
+mod tests;

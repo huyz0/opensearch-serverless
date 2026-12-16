@@ -1,12 +1,15 @@
 //! A shard's segment merging on this node: the setting that turns it on and
 //! the gate each shard asks before it merges.
 
+pub(crate) mod policy;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use oss_mem::{MemoryBudget, Pool, Reservation};
-use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting};
-use oss_writer::index::{MergeGate, MergeGuard, MergeSettings};
+use oss_types::settings::{BoolSetting, Kind, LongSetting, Scope, Setting};
+use oss_writer::bulk::IndexMergePolicy;
+use oss_writer::index::{MergeGate, MergeGuard, MergeSettings, MergeSource};
 
 use super::WriterRole;
 
@@ -221,12 +224,82 @@ impl WriterRole {
     }
 }
 
+/// The settings a shard merges under: the node's, with each value the
+/// index's policy sets in its place, held to the node settings' bounds; a
+/// `max_merged_segment` is also held to the node's configured cap (a stock
+/// 5gb merges at the node's cap; a merge reserves twice its cap).
+pub(crate) fn resolved(node: &MergeSettings, index: IndexMergePolicy) -> MergeSettings {
+    let bound = |value: Option<u64>, setting: &LongSetting, node: usize| {
+        value.map_or(node, |v| {
+            let (low, high) = bounds(setting);
+            usize::try_from(v.clamp(low, high)).unwrap_or(node)
+        })
+    };
+    let (low_mb, high_mb) = bounds(&MAX_MERGED_SEGMENT_MB);
+    MergeSettings {
+        segments_per_tier: bound(
+            index.segments_per_tier,
+            &SEGMENTS_PER_TIER,
+            node.segments_per_tier,
+        ),
+        max_merge_at_once: bound(
+            index.max_merge_at_once,
+            &MAX_MERGE_AT_ONCE,
+            node.max_merge_at_once,
+        ),
+        // At most the node's own cap, never above it: a merge reserves twice
+        // its cap from the node's pool, which the operator sized for the node
+        // setting; an index may only lower it.
+        max_merged_segment_bytes: index.max_merged_segment_bytes.map_or(
+            node.max_merged_segment_bytes,
+            |b| {
+                b.clamp(
+                    low_mb.saturating_mul(1 << 20),
+                    high_mb.saturating_mul(1 << 20),
+                )
+                .min(node.max_merged_segment_bytes)
+            },
+        ),
+    }
+}
+
+/// A whole-number setting's bounds, as unsigned values.
+fn bounds(setting: &LongSetting) -> (u64, u64) {
+    match setting.setting().kind {
+        Kind::Long { min, max, .. } => (
+            u64::try_from(min).unwrap_or(0),
+            u64::try_from(max).unwrap_or(u64::MAX),
+        ),
+        _ => (0, u64::MAX),
+    }
+}
+
 impl WriterRole {
-    /// What a shard opened now merges with, when merging is on.
-    pub(super) fn merging_for_open(&self) -> Option<(MergeSettings, Arc<dyn MergeGate>)> {
+    /// What a shard of the index `name` (uuid `uuid`) opened now merges
+    /// with, when merging is on: the node's settings, overridden by the
+    /// index's merge policy as the role's index cache holds it at each
+    /// refresh, so an update reaches the shard at its next merge.
+    pub(super) fn merging_for_open(
+        &self,
+        name: &str,
+        uuid: &str,
+    ) -> Option<(MergeSource, Arc<dyn MergeGate>)> {
         let (settings, gate) = self.merging.get()?;
         let gate: Arc<dyn MergeGate> = Arc::clone(gate) as Arc<dyn MergeGate>;
-        Some((settings.clone(), gate))
+        let node = settings.clone();
+        let routes = Arc::clone(&self.routes);
+        // ALLOC: the index's name and uuid, once a shard opened.
+        let (name, uuid) = (name.to_owned(), uuid.to_owned());
+        let source: MergeSource = Arc::new(move || {
+            // ALLOC: one cached index entry cloned a refresh.
+            let policy = routes
+                .cached(&name)
+                .filter(|index| index.uuid == uuid)
+                .map(|index| index.merge)
+                .unwrap_or_default();
+            resolved(&node, policy)
+        });
+        Some((source, gate))
     }
 
     /// How many merges this node's shards started.
@@ -334,5 +407,69 @@ mod tests {
         ] {
             assert!(MergeConfig::read(&get(&[(key, value)])).is_err(), "{key}");
         }
+    }
+
+    // docs/specs/index-merge-policy AC-1
+    #[test]
+    fn an_indexs_policy_takes_the_nodes_place_within_the_node_settings_bounds() {
+        let node = MergeSettings {
+            segments_per_tier: 8,
+            max_merge_at_once: 10,
+            max_merged_segment_bytes: 64 << 20,
+        };
+        let same = resolved(&node, IndexMergePolicy::default());
+        assert_eq!(
+            (
+                same.segments_per_tier,
+                same.max_merge_at_once,
+                same.max_merged_segment_bytes
+            ),
+            (8, 10, 64 << 20)
+        );
+        let own = resolved(
+            &node,
+            IndexMergePolicy {
+                segments_per_tier: Some(16),
+                max_merge_at_once: Some(12),
+                max_merged_segment_bytes: Some(16 << 20),
+            },
+        );
+        assert_eq!(
+            (
+                own.segments_per_tier,
+                own.max_merge_at_once,
+                own.max_merged_segment_bytes
+            ),
+            (16, 12, 16 << 20)
+        );
+        // An index lowers the node's merged-segment cap, never raises it.
+        let above = IndexMergePolicy {
+            max_merged_segment_bytes: Some(256 << 20),
+            ..IndexMergePolicy::default()
+        };
+        assert_eq!(resolved(&node, above).max_merged_segment_bytes, 64 << 20);
+        // Stock takes a 5gb cap and 100 tiers; the node merges at its
+        // settings' bounds and its own merged-segment cap.
+        let past = resolved(
+            &node,
+            IndexMergePolicy {
+                segments_per_tier: Some(100),
+                max_merge_at_once: Some(1000),
+                max_merged_segment_bytes: Some(5 << 30),
+            },
+        );
+        assert_eq!(
+            (
+                past.segments_per_tier,
+                past.max_merge_at_once,
+                past.max_merged_segment_bytes
+            ),
+            (64, 64, 64 << 20)
+        );
+        let zero = IndexMergePolicy {
+            max_merged_segment_bytes: Some(0),
+            ..IndexMergePolicy::default()
+        };
+        assert_eq!(resolved(&node, zero).max_merged_segment_bytes, 1 << 20);
     }
 }

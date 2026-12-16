@@ -81,7 +81,7 @@ impl ShardSlot {
         (modules, models, analysis): Analyzers<'_>,
         clock: fn() -> u64,
         merging: Option<(
-            oss_writer::index::MergeSettings,
+            oss_writer::index::MergeSource,
             Arc<dyn oss_writer::index::MergeGate>,
         )>,
         fill: impl FnOnce(&ByteBuffersDirectory) -> Result<(), String>,
@@ -122,8 +122,8 @@ impl ShardSlot {
                         .with_analysis(analysis.clone()),
                     ));
                 }
-                if let Some((settings, gate)) = merging {
-                    s = s.with_merging(settings, gate);
+                if let Some((source, gate)) = merging {
+                    s = s.with_merging_from(source, gate);
                 }
                 if let Some(analysis) = analysis {
                     s = s.with_analysis(analysis);
