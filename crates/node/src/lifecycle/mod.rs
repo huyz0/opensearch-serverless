@@ -8,14 +8,20 @@
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod routes;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod stop;
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
+use std::time::Instant;
 
 use oss_cluster::placement::ROLE_SEARCH;
 use oss_format::NodeLease;
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use routes::routes;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use stop::{StopDrain, stop_drain};
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 use std::sync::Arc;
@@ -29,6 +35,8 @@ use crate::assemble::{AssembleError, Assembled};
 #[derive(Debug)]
 pub struct Readiness {
     draining: AtomicBool,
+    /// When the drain started; unset until it does.
+    drain_started: OnceLock<Instant>,
     warming: AtomicBool,
     /// When the lease first said `search`, epoch milliseconds; 0 until then.
     search_since: AtomicI64,
@@ -42,6 +50,7 @@ impl Default for Readiness {
     fn default() -> Self {
         Self {
             draining: AtomicBool::new(false),
+            drain_started: OnceLock::new(),
             warming: AtomicBool::new(false),
             search_since: AtomicI64::new(0),
             ramp: AtomicI32::new(-1),
@@ -92,7 +101,22 @@ impl Readiness {
 
     /// Starts draining; whether this call did (false when already draining).
     pub fn start_draining(&self) -> bool {
+        // The start is set before the flag, so a caller that sees the drain
+        // also sees when it started.
+        let _ = self.drain_started.get_or_init(Instant::now);
         !self.draining.swap(true, Ordering::AcqRel)
+    }
+
+    /// Whether the node is still warming, so never yet ready, drained or not.
+    #[must_use]
+    pub fn is_warming(&self) -> bool {
+        self.warming.load(Ordering::Acquire)
+    }
+
+    /// How long the node has drained; `None` while it does not.
+    #[must_use]
+    pub fn draining_for(&self) -> Option<std::time::Duration> {
+        self.drain_started.get().map(Instant::elapsed)
     }
 
     /// A node whose lease says `search_since` and its ramp, for the slow start.
