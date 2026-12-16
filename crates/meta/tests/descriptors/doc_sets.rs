@@ -227,7 +227,8 @@ fn a_put_that_loses_every_attempt_leaves_no_bytes_behind() {
     let (store, s) = seeded(u32::MAX);
     let (got, sent) = counted(store.meter(), || s.put("a", b"2", false, &mut marker()));
     assert!(matches!(got, Err(MetaError::Contended)), "{got:?}");
-    assert_eq!(sent, [(Get, 10), (Put, 1), (Delete, 1)]);
+    // A last marker read, here and below, shows the bytes unnamed.
+    assert_eq!(sent, [(Get, 11), (Put, 1), (Delete, 1)]);
     assert_eq!(read(&s, "a").as_deref(), Some("1"));
     let (got, sent) = counted(store.meter(), || s.delete("a", &mut marker()));
     assert!(matches!(got, Err(MetaError::Contended)), "{got:?}");
@@ -259,7 +260,7 @@ fn a_put_whose_marker_write_fails_drops_the_bytes_it_wrote() {
     let s = DocSet::new(Arc::clone(&store) as Arc<dyn BlobStore>, BASE, KIND).unwrap();
     let (got, sent) = counted(store.meter(), || s.put("a", b"1", false, &mut marker()));
     assert!(matches!(got, Err(MetaError::Blob(_))), "{got:?}");
-    assert_eq!(sent, [(Get, 1), (Put, 1), (Delete, 1)]);
+    assert_eq!(sent, [(Get, 2), (Put, 1), (Delete, 1)]);
 }
 
 /// A set whose marker names a blob that is not there, until a hook, run
