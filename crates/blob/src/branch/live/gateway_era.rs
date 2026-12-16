@@ -24,7 +24,7 @@ impl LiveStore {
     ///
     /// # Errors
     /// An unreadable or malformed access register.
-    pub fn gateway_era(&self) -> BlobResult<Option<(String, usize)>> {
+    pub fn gateway_era(&self) -> BlobResult<Option<(&'static str, usize)>> {
         // ALLOC: one bounded register key.
         let key = [self.catalog.marker.as_ref(), "-access"].concat();
         // ALLOC: one access page buffer, LIMIT.
@@ -33,8 +33,14 @@ impl LiveStore {
         let Some(root) = read(store, &key, &mut buf)? else {
             return Ok(None);
         };
-        // ALLOC: one phase line, at most LIMIT.
-        let phase = root.lines().next().ok_or(BAD)?.to_owned();
+        // A fixed label: the line itself can name users or owner tokens.
+        let phase = match root.lines().next().ok_or(BAD)? {
+            "open" => "open",
+            "wait" => "draining",
+            line if line.starts_with('~') => "grant",
+            line if line.starts_with("?p") => "recovering",
+            _ => "exclusive",
+        };
         let mut registrations = count(&root);
         let mut rows = root.lines().filter_map(|l| l.strip_prefix('@'));
         if let Some(row) = rows.next() {
@@ -78,7 +84,12 @@ mod tests {
         let e = Arc::new(crate::Emulator::new(32 << 20, 91));
         LiveStore::initialize_logical(&*e, "main/").unwrap();
         let s = LiveStore::open(e.clone(), "main/").unwrap();
-        assert_eq!(s.gateway_era().unwrap(), None, "no access register");
+        let reads = |s: &LiveStore| {
+            let before = e.meter().total();
+            let found = s.gateway_era();
+            (found, e.meter().total() - before)
+        };
+        assert_eq!(reads(&s), (Ok(None), 1), "no access register: one read");
         let key = "main/branch-live-v1-access";
         let set = |value: &str| {
             let g = e
@@ -90,9 +101,9 @@ mod tests {
         set("open\nr:dev:logs:sam\n");
         assert_eq!(s.gateway_era().unwrap(), None, "a grant is inert");
         set("open\n+0123\nr:dev:logs:sam\n");
-        assert_eq!(s.gateway_era().unwrap(), Some(("open".into(), 1)));
+        assert_eq!(s.gateway_era().unwrap(), Some(("open", 1)));
         set("wait\n");
-        assert_eq!(s.gateway_era().unwrap(), Some(("wait".into(), 0)));
+        assert_eq!(s.gateway_era().unwrap(), Some(("draining", 0)));
         let epoch = "0123456789abcdef0123456789abcdef";
         // Page 1 was never written; page 2 holds two paged registrations.
         set(&format!("open\n@{epoch}:2\n"));
@@ -101,7 +112,9 @@ mod tests {
             format!("open\n+x:{epoch}:2\n+y:{epoch}:2\n").as_bytes(),
         )
         .unwrap();
-        assert_eq!(s.gateway_era().unwrap(), Some(("open".into(), 2)));
+        assert_eq!(reads(&s), (Ok(Some(("open", 2))), 3), "root and two pages");
+        set("!0123456789abcdef0123456789abcdef\n");
+        assert_eq!(s.gateway_era().unwrap(), Some(("exclusive", 0)));
         for bad in [
             format!("open\n@{epoch}:99999\n"),
             "open\n@ab:1\n".to_owned(),
