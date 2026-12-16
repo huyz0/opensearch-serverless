@@ -37,11 +37,28 @@ impl Cadence {
     }
 
     /// Whether the lease is due for renewal at `now`; true once for each
-    /// period, whether or not the renewal then succeeds (the next period
-    /// tries again, and a lease only has to land once in a lifetime). A
-    /// renewal `asked` for is due now and starts the period afresh.
+    /// period, whether or not the renewal then succeeds (a renewal that
+    /// failed for a cause a retry can clear is tried again sooner, by
+    /// [`Cadence::retry_due`]). A renewal `asked` for is due now and starts
+    /// the period afresh.
     pub(super) fn renew_due(&mut self, now: Instant, asked: bool) -> bool {
         let due = asked || now.duration_since(self.renewed) >= self.renew_every;
+        if due {
+            self.renewed = now;
+        }
+        due
+    }
+
+    /// Whether a renewal that is `failing` (it did not land, for a cause a
+    /// retry can clear) is tried again at `now`: once a quarter of the
+    /// period, or a tick when that is longer, has passed since the last
+    /// attempt. Each retry starts the period afresh, so the first that lands
+    /// is the period's renewal; a node whose renewals land makes none.
+    pub(super) fn retry_due(&mut self, now: Instant, failing: bool) -> bool {
+        let every = self
+            .tick_every()
+            .max(self.renew_every.checked_div(4).unwrap_or_default());
+        let due = failing && now.duration_since(self.renewed) >= every;
         if due {
             self.renewed = now;
         }
@@ -135,7 +152,8 @@ impl Drop for Renewal {
 
 /// Whether the lease is due for renewal at `now`: a third of the lifetime
 /// the next renewal stamps after the last (the anchor's, when it is in
-/// force), or at once when a renewal was asked for.
+/// force), at once when a renewal was asked for, or sooner after one that
+/// did not land (spec `docs/specs/renewal-retry`).
 pub(super) fn due(
     cadence: &mut Cadence,
     now: Instant,
@@ -146,6 +164,7 @@ pub(super) fn due(
     let third = u64::try_from(membership.stamped_lifetime_millis() / 3).unwrap_or(1);
     cadence.set_renew_every(Duration::from_millis(third.max(1)));
     cadence.renew_due(now, membership.take_renewal_request())
+        || cadence.retry_due(now, membership.renewal_failing())
 }
 
 /// With `serverless.lease.peer_view` on, where a refresh asks a peer for its
@@ -451,8 +470,10 @@ mod tests {
         assert_eq!(hour(Some(300_000)), 36);
     }
 
+    /// A renewal that failed for good (a duplicate id, a lease that does not
+    /// fit) is not failing, and waits its period.
     #[test]
-    fn a_renewal_is_due_once_a_period_even_when_it_failed() {
+    fn a_renewal_not_failing_is_due_once_a_period_even_when_it_failed() {
         let start = Instant::now();
         let mut cadence = Cadence::new(ms(1000), ms(1000), start);
         assert!(!cadence.renew_due(start + ms(999), false));
@@ -461,6 +482,11 @@ mod tests {
             !cadence.renew_due(start + ms(1500), false),
             "not again before the period"
         );
+        assert!(!cadence.retry_due(start + ms(1500), false));
         assert!(cadence.renew_due(start + ms(2000), false));
     }
 }
+
+#[cfg(test)]
+#[path = "renew_retry_tests.rs"]
+mod retry_tests;
