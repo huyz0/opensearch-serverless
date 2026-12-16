@@ -47,8 +47,9 @@ use oss_format::NodeLease;
 
 pub use dead::DeadOutcome;
 pub use dead_hold::{DeadLease, DeadReadPolicy};
-pub use digest_pace::DIGEST_FAST_MIN_MEMBERS;
-pub use early_revoke::{ConnectProbe, EarlyRevoke, PEER_VIEW, TcpProbe, Verdict};
+pub use early_revoke::{
+    ConnectProbe, DIGEST_FAST_MIN_MEMBERS, EarlyRevoke, PEER_VIEW, TcpProbe, Verdict,
+};
 pub use membership::Membership;
 pub use oracle::LivenessOracle;
 pub use peer_view::{Origin, PULL_ATTEMPTS, PeerView, ViewSource};

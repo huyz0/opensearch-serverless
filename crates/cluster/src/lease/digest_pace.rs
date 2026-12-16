@@ -15,25 +15,11 @@
 
 use std::sync::atomic::Ordering;
 
-use oss_format::NodeLease;
-use oss_types::settings::{LongSetting, Scope};
-
+#[cfg(doc)]
+use super::early_revoke::DIGEST_FAST_MIN_MEMBERS;
 use super::lock;
 use super::membership::Membership;
-
-/// `serverless.lease.digest.fast_min_members`: from how many live members
-/// the digest is written every sixth of a lifetime instead of every third
-/// (0: never).
-pub const DIGEST_FAST_MIN_MEMBERS: LongSetting = LongSetting::new(
-    "serverless.lease.digest.fast_min_members",
-    20,
-    0,
-    100_000,
-    Scope::Node,
-    "From how many live members the lease digest is written twice a renewal period, so readers \
-     stop reading leases one by one (one digest write more a period); 0 never.",
-)
-.dynamic();
+use oss_format::NodeLease;
 
 impl Membership {
     /// Writes the digest twice a renewal period from `members` live members

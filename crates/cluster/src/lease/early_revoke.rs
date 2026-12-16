@@ -109,6 +109,20 @@ pub const ZONE_VERDICT: BoolSetting = BoolSetting::new(
 )
 .dynamic();
 
+/// `serverless.lease.digest.fast_min_members`: from how many live members
+/// the digest is written every sixth of a lifetime instead of every third
+/// (0: never).
+pub const DIGEST_FAST_MIN_MEMBERS: LongSetting = LongSetting::new(
+    "serverless.lease.digest.fast_min_members",
+    20,
+    0,
+    100_000,
+    Scope::Node,
+    "From how many live members the lease digest is written twice a renewal period, so readers \
+     stop reading leases one by one (one digest write more a period); 0 never.",
+)
+.dynamic();
+
 /// Every setting this crate defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     EARLY_REVOKE.setting(),
@@ -116,7 +130,7 @@ pub static SETTINGS: &[&Setting] = &[
     PEER_VIEW.setting(),
     HEARTBEAT.setting(),
     ZONE_VERDICT.setting(),
-    super::digest_pace::DIGEST_FAST_MIN_MEMBERS.setting(),
+    DIGEST_FAST_MIN_MEMBERS.setting(),
 ];
 
 /// Whether the process a lease names is gone: its transport port, bound
