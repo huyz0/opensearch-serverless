@@ -84,15 +84,20 @@ pub fn lease_reads(node: &Proc) -> [u64; 13] {
     REASONS.map(|why| number(reads, why).expect("a count"))
 }
 
-/// A fleet of [`FLEET`] node processes in three zones over one emulated
+/// [`boot_fleet_of`] with [`FLEET`] nodes.
+pub fn boot_fleet(on: bool, peer_view: bool) -> (Cluster, Vec<String>, Vec<Proc>) {
+    boot_fleet_of(FLEET, on, peer_view)
+}
+
+/// A fleet of `size` node processes in three zones over one emulated
 /// store, the heartbeat `on` or off and the peer view as `peer_view`, every
 /// node seeing the fleet, the index made and every lease showing the mode.
-pub fn boot_fleet(on: bool, peer_view: bool) -> (Cluster, Vec<String>, Vec<Proc>) {
+pub fn boot_fleet_of(size: usize, on: bool, peer_view: bool) -> (Cluster, Vec<String>, Vec<Proc>) {
     let cluster = Cluster::new(TTL_MS, 4, false).expect("emulated");
     cluster.put_setting("serverless.lease.ttl_millis", &TTL_MS.to_string());
     cluster.put_setting("serverless.lease.peer_view", &peer_view.to_string());
     put_mode(&cluster, on);
-    let ids: Vec<String> = (0..FLEET).map(|i| format!("p{i}")).collect();
+    let ids: Vec<String> = (0..size).map(|i| format!("p{i}")).collect();
     let nodes: Vec<Proc> = ids
         .iter()
         .enumerate()
@@ -103,7 +108,7 @@ pub fn boot_fleet(on: bool, peer_view: bool) -> (Cluster, Vec<String>, Vec<Proc>
             number(
                 &n.call("GET", "/_cluster/health", None).text(),
                 "number_of_nodes",
-            ) == Some(FLEET as u64)
+            ) == Some(size as u64)
         })
     });
     let made = nodes[0].call("PUT", "/load", Some(INDEX));

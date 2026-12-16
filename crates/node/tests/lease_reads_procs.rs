@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use load_rig::{report, with_load};
-use proc_fleet::{FLEET, REASONS, TTL_MS, boot_fleet, lease_reads};
+use proc_fleet::{FLEET, REASONS, TTL_MS, boot_fleet_of, lease_reads};
 use suite_rig::Cluster;
 
 /// How long each fleet is counted.
@@ -41,13 +41,13 @@ fn members_keys(cluster: &Cluster) -> BTreeMap<String, u64> {
     keys
 }
 
-/// One fleet started with the heartbeat `on` or off, counted for [`TURN`]
-/// under load: each node's reads by reason, and the store's by key, a
-/// minute.
-fn one_fleet(fleet: usize, on: bool) {
-    let (cluster, ids, nodes) = boot_fleet(on, false);
+/// One fleet of `size` nodes started with the heartbeat `on` or off,
+/// counted for `turn` under load: each node's reads by reason, and the
+/// store's by key, a minute; the members reads a minute returned.
+fn one_fleet(fleet: usize, (size, on): (usize, bool), turn: Duration) -> f64 {
+    let (cluster, ids, nodes) = boot_fleet_of(size, on, false);
     let caller = |i: usize| {
-        let node = &nodes[i % FLEET];
+        let node = &nodes[i % size];
         move |m: &str, t: &str, b: Option<&str>| node.call(m, t, b)
     };
     let writers: Vec<_> = (0..4).map(|w| caller(w * 3 + 1)).collect();
@@ -56,7 +56,7 @@ fn one_fleet(fleet: usize, on: bool) {
         std::thread::sleep(Duration::from_millis(TTL_MS / 3) + Duration::from_secs(5));
         let before: Vec<[u64; 13]> = nodes.iter().map(lease_reads).collect();
         let keys = members_keys(&cluster);
-        let t = load.count(TURN);
+        let t = load.count(turn);
         let after: Vec<[u64; 13]> = nodes.iter().map(lease_reads).collect();
         let now = members_keys(&cluster);
         let keys: BTreeMap<String, u64> = now
@@ -98,13 +98,42 @@ fn one_fleet(fleet: usize, on: bool) {
         println!("    {key}: {:.1}", per(*n));
     }
     t.assert_answered();
+    per(served)
 }
 
 #[test]
 #[ignore = "a measurement: about twenty minutes; run with --ignored --nocapture"]
 fn measure_lease_reads_by_reason_with_the_heartbeat_off_and_on() {
     for (fleet, on) in FLEETS.into_iter().enumerate() {
-        one_fleet(fleet, on);
+        one_fleet(fleet, (FLEET, on), TURN);
+    }
+}
+
+/// Five fleets a mode in an order neither mode always leads, then one
+/// fleet a mode of [`LARGE`] nodes, which the digest's fast pace covers.
+const KEPT: [bool; 10] = [
+    false, true, true, false, true, false, false, true, false, true,
+];
+
+/// Nodes in the large fleets: the digest's fast pace starts at 20.
+const LARGE: usize = 20;
+
+#[test]
+#[ignore = "a measurement: about two hours; run with --ignored --nocapture"]
+fn measure_kept_fleets_of_both_modes_and_a_large_fleet() {
+    let turn = Duration::from_secs(300);
+    let mut by_mode: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+    for (fleet, on) in KEPT.into_iter().enumerate() {
+        by_mode[usize::from(on)].push(one_fleet(fleet, (FLEET, on), turn));
+    }
+    for on in [false, true] {
+        let large = one_fleet(KEPT.len() + usize::from(on), (LARGE, on), turn);
+        println!("large fleet on={on}: {large:.1} members reads a minute");
+    }
+    for on in [false, true] {
+        let reads = &by_mode[usize::from(on)];
+        let mean = reads.iter().sum::<f64>() / reads.len() as f64;
+        println!("twelve-node fleets on={on}: {reads:.1?}, mean {mean:.1}");
     }
 }
 
@@ -112,7 +141,7 @@ fn measure_lease_reads_by_reason_with_the_heartbeat_off_and_on() {
 /// or off, idle: the stored expiry less the lease time, modulo the renewal
 /// period, read from the store every second for a minute.
 fn renewal_phases(on: bool) {
-    let (cluster, ids, _nodes) = boot_fleet(on, false);
+    let (cluster, ids, _nodes) = boot_fleet_of(FLEET, on, false);
     std::thread::sleep(Duration::from_secs(30));
     let period = (TTL_MS / 3) as i64;
     let mut seen: BTreeMap<String, Vec<i64>> = BTreeMap::new();

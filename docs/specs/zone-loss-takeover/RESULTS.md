@@ -268,3 +268,16 @@ A guess for Z24's extra reads: turning the heartbeat on asks each node for one r
 | kept fix | on | 179.0, 185.0 | 36 | 71.0, 77.0 | 36 | 36 | 0 |
 
 Before, with the heartbeat off the run-down reads were graded by node (p1 26.7 a minute down to none from p6) and by lease (lease-p0 3 to lease-p6..p11 11.7); on, p1 re-read all twelve leases at every refresh and every lease was read alike (12.3 to 13 a minute). Renewal phases read from the store (idle fleets): within 2.4 s of one another in both modes, each node a fixed tick offset; the heartbeat's first renewal, asked for when the node first advertises, moves renewals a tick or more off the refresh. With either fix both modes read alike, within what fleets of one mode differ by (about 7%). The first fix was dropped: its early refresh left a booting writer without the whole fleet in view, and `ebs_zone_verdict_boot` could not write (SPEC Z26). Write p99 137 to 148 ms in every fleet but one (225 ms, fleet 2 of the kept fix, heartbeat on, its search p99 the lowest of all at 8 ms: fleet noise); search p99 by fleet. Z25's simulation shifted each node by a different number of ticks; the fleet shifts every node alike, which it did not model.
+
+## Z27: kept fleets of both modes and a 20-node fleet (2026-12-16, provisional)
+
+`crates/node/tests/lease_reads_procs.rs` (`measure_kept_fleets_of_both_modes_and_a_large_fleet`, ignored): with the Z26 fix, ten twelve-node fleets started in one mode and kept in it (order off, on, on, off, on, off, off, on, off, on), then one 20-node fleet a mode; each under the Z13 load, five minutes counted. Raw output: project files zone-loss/z27-kept-fleets.txt.
+
+| Fleets | Mode | Members reads a minute | Run-down | Writer | Write p99 (ms) |
+|---|---|---|---|---|---|
+| 12 nodes, 5 fleets | off | 193.0, 193.4, 192.8, 193.0, 190.8 (mean 192.6) | 82.8 to 85.4 | 36 | 135.9 to 143.7 |
+| 12 nodes, 5 fleets | on | 193.8, 190.0, 190.4, 193.2, 190.0 (mean 191.5) | 82.0 to 85.8 | 36 | 139.6 to 144.2 |
+| 20 nodes | off | 187.6 | 0 | 62.0 | 138.5 |
+| 20 nodes | on | 189.0 | 0 | 63.0 | 141.1 |
+
+Every request answered; every read counted came from the refresh (writer, run-down, index, digest): no node read a lease to revoke, judge or take a verdict slot. At 20 nodes the digest's fast pace (Z21) is on: no reader re-reads a run-down copy, and the fleet reads fewer members registers than the twelve-node one. Search p99 varies by fleet (9 ms to 630 ms in either mode), not by mode.
