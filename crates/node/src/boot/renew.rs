@@ -14,7 +14,10 @@ const MAX_TICK: Duration = Duration::from_secs(5);
 pub(super) struct Cadence {
     renew_every: Duration,
     refresh_every: Duration,
+    /// The last renewal due by its period: the phase renewals keep.
     renewed: Instant,
+    /// The last renewal of any kind, which a retry is spaced from.
+    tried: Instant,
     refreshed: Instant,
 }
 
@@ -25,6 +28,7 @@ impl Cadence {
             renew_every,
             refresh_every,
             renewed: now,
+            tried: now,
             refreshed: now,
         }
     }
@@ -39,12 +43,19 @@ impl Cadence {
     /// Whether the lease is due for renewal at `now`; true once for each
     /// period, whether or not the renewal then succeeds (a renewal that
     /// failed for a cause a retry can clear is tried again sooner, by
-    /// [`Cadence::retry_due`]). A renewal `asked` for is due now and starts
-    /// the period afresh.
+    /// [`Cadence::retry_due`]). A renewal `asked` for is due now, one more
+    /// in its period: the period keeps its phase, so renewals stay in the
+    /// tick of the refreshes they started with (renewals moved off the
+    /// refreshes have the digest carry copies most of a period old, which
+    /// readers then re-read).
     pub(super) fn renew_due(&mut self, now: Instant, asked: bool) -> bool {
-        let due = asked || now.duration_since(self.renewed) >= self.renew_every;
-        if due {
+        let periodic = now.duration_since(self.renewed) >= self.renew_every;
+        if periodic {
             self.renewed = now;
+        }
+        let due = asked || periodic;
+        if due {
+            self.tried = now;
         }
         due
     }
@@ -52,15 +63,15 @@ impl Cadence {
     /// Whether a renewal that is `failing` (it did not land, for a cause a
     /// retry can clear) is tried again at `now`: once a quarter of the
     /// period, or a tick when that is longer, has passed since the last
-    /// attempt. Each retry starts the period afresh, so the first that lands
-    /// is the period's renewal; a node whose renewals land makes none.
+    /// attempt. A retry keeps the period's phase, like a renewal asked for;
+    /// a node whose renewals land makes none.
     pub(super) fn retry_due(&mut self, now: Instant, failing: bool) -> bool {
         let every = self
             .tick_every()
             .max(self.renew_every.checked_div(4).unwrap_or_default());
-        let due = failing && now.duration_since(self.renewed) >= every;
+        let due = failing && now.duration_since(self.tried) >= every;
         if due {
-            self.renewed = now;
+            self.tried = now;
         }
         due
     }
@@ -333,16 +344,19 @@ mod tests {
     }
 
     #[test]
-    fn an_asked_renewal_is_due_now_and_restarts_the_period() {
+    fn an_asked_renewal_is_due_now_and_keeps_the_period() {
         let start = Instant::now();
         let mut cadence = Cadence::new(ms(1000), ms(1000), start);
         assert!(!cadence.renew_due(start + ms(10), false));
         assert!(cadence.renew_due(start + ms(10), true), "asked for");
+        assert!(!cadence.renew_due(start + ms(999), false));
         assert!(
-            !cadence.renew_due(start + ms(1009), false),
-            "the period counts from the asked renewal"
+            cadence.renew_due(start + ms(1000), false),
+            "the period keeps its phase: renewals stay in the refreshes' tick"
         );
-        assert!(cadence.renew_due(start + ms(1010), false));
+        assert!(cadence.refresh_due(start + ms(1000)));
+        assert!(!cadence.renew_due(start + ms(1999), false));
+        assert!(cadence.renew_due(start + ms(2000), false));
     }
 
     #[test]

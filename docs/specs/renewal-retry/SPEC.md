@@ -9,23 +9,23 @@ The goal that a live node keeps its lease through a short store outage (see [nod
 The lease thread started a new period at every attempt, so a renewal the store failed was tried again a whole period (20 s) later. At a 60 s lease two failures in a row (at +20 s and +40 s) left the next try at +60 s, after the lease had run out, so peers took a live node's shards over.
 
 - `Membership::renew` notes `renewal_failing` when its lease did not land (the expiry it stamped did not move) and the cause can clear on a retry: `Contended`, or the store `Throttled`, `Unavailable`, `Conflict` or `Busy` (not a stream error: that is the lease's own buffer bound and fails again). Never for a duplicate id, a lease that does not fit, a revoked lease (which already asks for its renewal), or a lease that landed before its enrolment failed. A landed renewal clears it.
-- The lease thread (`boot::renew::due`) then calls `Cadence::retry_due`: due once a tick or a quarter of the period (the longer) has passed since the last attempt, each attempt starting the period afresh, so the first that lands is the period's renewal.
+- The lease thread (`boot::renew::due`) then calls `Cadence::retry_due`: due once a tick or a quarter of the period (the longer) has passed since the last attempt. A retry, like a renewal asked for (a revoked lease's, or the heartbeat role's first), is one more renewal in its period and leaves the period's phase alone (`Cadence` keeps `renewed`, the periodic phase, apart from `tried`, the last attempt). Until 2026-12-16 every attempt restarted the period; that moved a node's renewals off its refreshes for good, so the digest writer carried copies most of a period old and readers re-read about 60% more lease registers (measured on the EBS branch, 419d28e9, four loaded twelve-process fleets).
 
-Not changed: the lease lifetime, the renewal and refresh periods, a node whose renewals land.
+Not changed: the lease lifetime, the renewal and refresh periods, a node whose renewals land and are never asked for. The phase is kept to within a tick (the period counts from the tick that found it due, as the refresh period does).
 
 ## Acceptance criteria
 
 - AC-1: a renewal that did not land for a cause a retry can clear is noted failing until one lands; a duplicate id or a lease that landed before its enrolment failed is not.
-- AC-2: the lease thread tries a failing renewal again at its next tick, no oftener than a quarter of the period, and a renewal that lands restarts the period.
+- AC-2: the lease thread tries a failing renewal again at its next tick, no oftener than a quarter of the period, spaced from the last attempt of any kind; a retry or a renewal asked for keeps the period's phase: the next renewal due by the period comes when it would have without it.
 
 ## Test plan
 
 - AC-1: `crates/cluster/tests/leases/nudge.rs`.
-- AC-2: `crates/node/src/boot/renew_retry_tests.rs` and `a_renewal_not_failing_is_due_once_a_period_even_when_it_failed` in `crates/node/src/boot/renew.rs`.
+- AC-2: `crates/node/src/boot/renew_retry_tests.rs`, and `a_renewal_not_failing_is_due_once_a_period_even_when_it_failed` and `an_asked_renewal_is_due_now_and_keeps_the_period` in `crates/node/src/boot/renew.rs`.
 
 ## S3 request budget
 
-A node whose renewals land makes no extra request (budget rows `lease.renewal.requests` and `lease.idle.writer_swaps_per_hour` hold). A failing node makes at most four renewal calls a period while the store fails (at a 60 s lease every 5 s tick, about 8 attempts before the lease runs out, so a store outage up to about 35 s keeps the lease; under a 300 s stamp every 25 s), which scales with nodes only.
+A node whose renewals land and are never asked for makes no extra request (budget rows `lease.renewal.requests` and `lease.idle.writer_swaps_per_hour` hold). A renewal asked for (a revoke, the heartbeat role's first) or a retry that lands is one renewal PUT more in its period, where it used to replace the period's; both are rare and bounded per event. A failing node makes at most four renewal calls a period while the store fails (at a 60 s lease every 5 s tick, about 8 attempts before the lease runs out, so a store outage up to about 35 s keeps the lease; under a 300 s stamp every 25 s), which scales with nodes only.
 
 ## Switch
 
