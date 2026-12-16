@@ -12,6 +12,7 @@ mod cluster_prepare;
 mod descriptor_routes;
 mod exit_gate;
 mod forward;
+mod forward_give_up;
 mod index_cache;
 mod manifest_docs;
 mod orphan_timer;

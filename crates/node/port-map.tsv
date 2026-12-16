@@ -1084,3 +1084,6 @@ src/boot/persisted/node_settings/subst.rs	new		${VAR} and ${VAR:default} placeho
 src/boot/persisted/node_settings/tests.rs	new		tests of the node settings layers; the Java reads them in InternalSettingsPreparer
 src/boot/persisted/node_settings/yaml.rs	new		opensearch.yml flattened to dotted keys, with size and depth bounds; the Java reads them in InternalSettingsPreparer
 src/boot/persisted/node_settings/names.tsv	new		the name table the node settings read
+src/cluster_owner/not_sent.rs	new		docs/specs/host-loss-writes: a forward that sent nothing to an owner that did not answer
+src/forward_lapse.rs	new		docs/specs/host-loss-writes: a forward gives up on an owner whose lease this node sees gone
+src/forward_lapse_tests.rs	new		unit tests for when a forward gives up on its owner

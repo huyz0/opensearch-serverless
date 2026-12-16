@@ -2,6 +2,7 @@
 
 #![cfg(feature = "writer")]
 
+mod not_sent;
 mod partitions;
 mod refresh;
 

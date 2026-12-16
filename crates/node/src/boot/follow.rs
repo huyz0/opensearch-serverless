@@ -121,6 +121,7 @@ pub(super) fn start(
                         why = &why.to_string()
                     );
                 }
+                crate::forward::lapse::apply(&*held);
                 if let Some(handle) = &handle {
                     handle.set(visibility(&*held, node));
                 }

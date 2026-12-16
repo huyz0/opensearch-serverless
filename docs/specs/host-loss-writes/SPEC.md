@@ -1,0 +1,49 @@
+# Writes recover from a lost host, not only a crashed process
+
+## Serves
+
+The goal that a node loss costs write latency, not errors (see [write-hold-during-takeover](../write-hold-during-takeover/SPEC.md)). Ports the parts of the EBS branch's zone-loss work that apply to every index: the lease's stamped lifetime, the transport's unreached call, and the forward's give-up on a lost owner. The degraded quorum epochs, the owner-lost hold and the zone verdict stay on that branch.
+
+## Change
+
+A crashed process on a live host refuses connections, so early revoke and the write hold already recover within about 2 s. A lost host (an instance gone, a network cut, a frozen process) gives no refusal:
+
+- A connect times out after 1 s as `CallError::Timeout`, which the hold must treat as "may have applied", so the write fails at once with a 503.
+- A write already sent on an open socket waits `FORWARD_TIMEOUT` (30 s).
+- A new socket's handshake to a frozen process that still accepts TCP waits the same 30 s.
+
+This change:
+
+- **Lifetime in the lease.** A lease renewal writes `lifetime_millis`, the lifetime it stamped, as the Rust node's own lease field. The Java skips it (`fixtures/node-leases/newer.txt`). `NodeLease::renewed_at_millis` reads the renewal time as the expiry less that lifetime, falling back to the reader's lease time. Early revoke uses it.
+- **Unreached calls.** `oss_transport::client::CallError::Unreached` is a connect or handshake that timed out, or an unreachable host or network, before any request byte was sent. `Timeout` now means only a timeout after the request may have been sent.
+- **The hold covers unreached owners.** `cluster_owner::forward` answers an unreached owner with 503 `unavailable_shards_exception` ending `[serverless:unreached]`. The write hold places it again, as it does a refused one. Early revoke never acts on it, since a timeout is no refusal.
+- **Give-up on a lost owner.** `Client::call_until` waits in slices of 250 ms (`GIVE_UP_EVERY`) and asks a give-up after each. This applies to the answer (ends as `Timeout`), to a new socket's handshake and to a wait for room (both end as `Unreached`). `BulkForwarder::bulk` gives up once this node's lease view has no unrevoked lease that is unlapsed by the skew margin for the owner's node and process (`forward_lapse::gone_from`). It sends nothing (`ForwardError::Lapsed`) to an owner whose lease ran out by its clock. `Lapsed` answers 503 `owner_gone_exception` without marking the process departed, so the hold places the group again on the next owner.
+- **Setting.** `serverless.write.forward_give_up_on_lease_loss` is a cluster setting, node scope, dynamic, default `true`, put in force by the settings poll.
+
+Not changed: forwards whose request may have been sent are never re-sent. Early revoke still acts on refusals only. The lease lifetime and refresh are unchanged.
+
+## Acceptance criteria
+
+- AC-1: a timeout before the request was sent (connect or handshake) is `Unreached`, one after it was sent is `Timeout`.
+- AC-2: a forward that was refused or unreached is marked as reaching no one and is placed again by the write hold; a timeout, a reset, `Busy` or a bad answer is not.
+- AC-3: a call given up ends at the next 250 ms check, long before its deadline: the answer's wait as `Timeout`, a hung handshake and a wait for room as `Unreached`; a call never given up waits its deadline out.
+- AC-4: a lapsed owner is answered 503 `owner_gone_exception` and its process is not marked departed; a lease no longer held is marked as before.
+- AC-5: a forward waiting for its answer ends as a timeout within a second once its owner's lease is revoked, replaced or run out past the skew margin, sending once and making no store request; a live owner, and every owner with the setting off, is waited for; a bulk is not sent to an owner whose lease ran out past the margin.
+- AC-6: a renewal writes the lifetime it stamped; a lease without it is written byte for byte as before; a value that is not a positive whole number reads as not said; the Java reads every such lease and keeps its expiry; early revoke judges a lease by its own stamp.
+- AC-7: the setting is dynamic, on by default, and the register turns it off and on again.
+
+## S3 request budget
+
+None added while the fleet is healthy. The give-up reads only the lease view the node holds: one in-memory view scan every 250 ms for each forward still waiting after 250 ms. The lease field rides the renewal already written, about 26 bytes of the 2 KiB bound.
+
+A forward that gives up as `Lapsed` is answered as an owner gone, so the hold's re-placement reaches `take_after_refusal`, which reads the shard head (and takes the shard if the owner's lease is really gone). For a dead owner that is the takeover's own read. For a live owner it happens only while this node's view is stale, or its clock is ahead by more than a 32nd of the lease lifetime. In that case the cost is one head read per held group per hold attempt, at most about 10 attempts in the 10 s window (250 ms pauses doubling to 2 s), across at most `serverless.write.hold_max_groups` (32) groups at once. It ends at the next view refresh. Before this change those writes were sent to the owner with no store request.
+
+## Switch
+
+`serverless.write.forward_give_up_on_lease_loss`, default on. Its only effect is an earlier 503 for a write whose owner is gone, which the forward timeout gives anyway. Measured on the EBS branch (`docs/specs/zone-loss-takeover/RESULTS.md` there, provisional, one run each): first write acknowledged after a zone of owners was stopped went from 60.6 s to 48.3 s with the heartbeat off. The unreached split carries no switch: a call that sent nothing can be retried safely.
+
+## Risks
+
+- A forward already sent whose owner the view then shows gone (a stale view, or a revoke of a live node) ends as a timeout. The owner may still apply and acknowledge it, so the client sees a 503 for a write that landed. The forward timeout has the same outcome later. The system never re-sends it, but a client retry of an auto-id document can duplicate it, as after any timeout.
+- A node whose own view stops refreshing reads a live owner as lapsed. Its writes then go to the takeover's head read, which finds the lease renewed. The conditional writes keep this correct.
+- A host that accepts TCP and stalls the handshake past the forward's deadline still costs that deadline on the first send. The hold's own resends are capped by its window.

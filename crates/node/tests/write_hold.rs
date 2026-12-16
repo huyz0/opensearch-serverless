@@ -115,6 +115,17 @@ fn with_a_window_a_group_that_reached_no_one_waits_for_the_new_owner() {
     );
 }
 
+// docs/specs/host-loss-writes AC-2: an owner whose host did not answer
+// before anything was sent (a lost host gives no refusal) is held as a
+// refused one is.
+#[test]
+fn a_group_whose_owner_was_unreached_waits_for_the_new_owner() {
+    let unreached = "the forward failed: Unreached [serverless:unreached]";
+    let (result, routes, _) = run(Some("10000"), 2, "unavailable_shards_exception", unreached);
+    assert!(matches!(result, ItemResult::Written { .. }), "{result:?}");
+    assert_eq!(*routes.sent.lock().expect("lock"), ["peer", "peer"]);
+}
+
 // AC-12
 #[test]
 fn a_held_group_stops_waiting_once_the_client_has_gone() {

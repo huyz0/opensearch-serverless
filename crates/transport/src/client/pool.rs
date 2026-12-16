@@ -1,0 +1,126 @@
+//! Which socket a call goes out on: an idle one reused, one opened while
+//! the peer has room, or the least busy shared at the cap.
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::socket::{GIVE_UP_EVERY, before_send};
+use super::{CallError, Client, Connection, PeerId};
+
+impl Client {
+    /// A socket to `peer` with room for another request, opened if none has.
+    ///
+    /// An idle socket is reused; otherwise a socket is opened while the
+    /// peer has fewer than `connections_per_peer` open or opening; at the
+    /// cap the least busy is shared. A socket to another process at the
+    /// address (another ephemeral id) is closed, never reused.
+    pub(super) fn connection(
+        &self,
+        peer: &PeerId,
+        (deadline, give_up): (Instant, &dyn Fn() -> bool),
+    ) -> Result<Arc<Connection>, CallError> {
+        // A wait for room asks `give_up` once a slice, not once a spin:
+        // nothing has been sent while it waits.
+        let mut asked = Slices(Instant::now());
+        loop {
+            let open_one = {
+                let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
+                let slot = peers.entry(peer.address).or_default();
+                slot.connections.retain(|c| {
+                    let stale = peer
+                        .ephemeral_id
+                        .as_ref()
+                        .is_some_and(|expected| *expected != c.ephemeral_id);
+                    if stale {
+                        c.close();
+                    }
+                    !stale && !c.dead.load(Ordering::Acquire)
+                });
+                let room = slot.connections.len().saturating_add(slot.opening)
+                    < self.config.connections_per_peer;
+                let least_busy = slot
+                    .connections
+                    .iter()
+                    .min_by_key(|c| c.in_flight.load(Ordering::Acquire))
+                    .filter(|c| !room || c.in_flight.load(Ordering::Acquire) == 0);
+                if let Some(c) = least_busy {
+                    return Ok(Arc::clone(c));
+                }
+                if room {
+                    slot.opening = slot.opening.saturating_add(1);
+                }
+                room
+            };
+            if !open_one {
+                // Every slot is opening: wait for one to finish.
+                if Instant::now() >= deadline {
+                    return Err(CallError::Busy);
+                }
+                if asked.due() && give_up() {
+                    return Err(CallError::Unreached);
+                }
+                thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+            let opened = self.open_counted(peer, (deadline, give_up));
+            let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
+            let slot = peers.entry(peer.address).or_default();
+            slot.opening = slot.opening.saturating_sub(1);
+            match opened {
+                Ok(Some(connection)) => {
+                    slot.connections.push(Arc::clone(&connection));
+                    return Ok(connection);
+                }
+                Ok(None) => {
+                    drop(peers);
+                    // The client's socket cap is reached.
+                    if Instant::now() >= deadline {
+                        return Err(CallError::Busy);
+                    }
+                    if asked.due() && give_up() {
+                        return Err(CallError::Unreached);
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Opens a socket within the client's socket cap: `None` at the cap.
+    fn open_counted(
+        &self,
+        peer: &PeerId,
+        until: (Instant, &dyn Fn() -> bool),
+    ) -> Result<Option<Arc<Connection>>, CallError> {
+        if self.sockets.fetch_add(1, Ordering::AcqRel) >= self.config.max_outbound_sockets {
+            self.sockets.fetch_sub(1, Ordering::AcqRel);
+            return Ok(None);
+        }
+        self.traffic.outbound.fetch_add(1, Ordering::Relaxed);
+        self.open(peer, until)
+            .map_err(before_send)
+            .map(Some)
+            .inspect_err(|_| {
+                self.sockets.fetch_sub(1, Ordering::AcqRel);
+                self.traffic.outbound.fetch_sub(1, Ordering::Relaxed);
+            })
+    }
+}
+
+/// When a wait last asked whether to give up.
+struct Slices(Instant);
+
+impl Slices {
+    /// Whether a [`GIVE_UP_EVERY`] passed since the last time this said so.
+    fn due(&mut self) -> bool {
+        let now = Instant::now();
+        if now.saturating_duration_since(self.0) < GIVE_UP_EVERY {
+            return false;
+        }
+        self.0 = now;
+        true
+    }
+}

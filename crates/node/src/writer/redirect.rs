@@ -349,12 +349,14 @@ fn refused_as_gone(result: &ItemResult) -> bool {
     matches!(result, ItemResult::Failed { error, .. } if error.kind() == crate::cluster_owner::OWNER_GONE)
 }
 
-/// Whether a forward reached no one: the owner refused the connection, or
-/// its lease is gone. Nothing was applied, so the group may be placed again.
+/// Whether a forward reached no one: the owner refused the connection, its
+/// host could not be reached before anything was sent, or its lease is
+/// gone. Nothing was applied, so the group may be placed again.
 fn reached_no_one(result: &ItemResult) -> bool {
     refused_as_gone(result)
         || matches!(result, ItemResult::Failed { status: 503, error }
-            if error.reason().ends_with(crate::cluster_owner::REFUSED_MARK))
+            if error.reason().ends_with(crate::cluster_owner::REFUSED_MARK)
+                || error.reason().ends_with(crate::cluster_owner::UNREACHED_MARK))
 }
 
 /// Whether a forward was refused because the peer does not own the shard.
