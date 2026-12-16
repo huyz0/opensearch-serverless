@@ -67,10 +67,13 @@ fn lose_zone_silently(verdict: bool) -> Outcome {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         extra.clear();
         extra.push(("serverless.lease.early_revoke", "false"));
-        if verdict {
-            extra.push(("serverless.lease.heartbeat", "verdict"));
-            extra.push(("serverless.lease.heartbeat.zone_verdict", "true"));
-        }
+        let (mode, zones) = if verdict {
+            ("verdict", "true")
+        } else {
+            ("off", "false")
+        };
+        extra.push(("serverless.lease.heartbeat", mode));
+        extra.push(("serverless.lease.heartbeat.zone_verdict", zones));
     }
     let mut f = ebs_fleet(FLEET);
     let lost_zone = Fleet::zone(f.writer);

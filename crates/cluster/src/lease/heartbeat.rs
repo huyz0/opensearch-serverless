@@ -290,8 +290,9 @@ mod tests {
     }
 
     #[test]
-    fn the_setting_is_off_unless_set_and_refuses_an_unknown_word() {
-        assert_eq!(Mode::from_source(&Unset).unwrap(), Mode::Off);
+    fn the_setting_is_verdict_unless_set_and_refuses_an_unknown_word() {
+        assert_eq!(Mode::from_source(&Unset).unwrap(), Mode::Verdict);
+        assert_eq!(Mode::from_source(&One("off")).unwrap(), Mode::Off);
         assert_eq!(Mode::from_source(&One("verdict")).unwrap(), Mode::Verdict);
         assert_eq!(Mode::from_source(&One("anchor")).unwrap(), Mode::Anchor);
         assert!(Mode::from_source(&One("maybe")).is_err());

@@ -58,13 +58,7 @@ impl Following {
 /// Puts the settings a register snapshot names in force beside the plugin
 /// switches: the checkpoint age commits are staged for, when they are, and
 /// the Painless limits. A value out of bounds keeps the one in force.
-fn apply(
-    snapshot: &dyn Source,
-    checkpoint: Option<&CheckpointAge>,
-    get_hedge: &GetHedge,
-    heartbeat: &super::heartbeat::ping::ModeCell,
-) {
-    heartbeat.apply(snapshot);
+fn apply(snapshot: &dyn Source, checkpoint: Option<&CheckpointAge>, get_hedge: &GetHedge) {
     if let Err(why) = get_hedge.apply(snapshot) {
         eprintln!("cluster settings: {why}; the read hedging in force is kept");
     }
@@ -114,10 +108,11 @@ pub(super) fn start(
     let tick: Arc<dyn Fn() + Send + Sync> = {
         let handle = handle.clone();
         Arc::new(move || {
-            if let Ok(true) = feed.read() {
+            let read = feed.read();
+            if let Ok(true) = read {
                 let held = feed.live().current();
                 gates.apply(&*held);
-                apply(&*held, checkpoint.as_ref(), &get_hedge, &applying);
+                apply(&*held, checkpoint.as_ref(), &get_hedge);
                 if let Some(handle) = &handle {
                     handle.set(visibility(&*held, node));
                 }
@@ -125,6 +120,12 @@ pub(super) fn start(
             // Every read, newer or not, and no request: gates installed after
             // the first read still take what the register says.
             let now = feed.live().current();
+            // The heartbeat follows every read that answered, the first read of
+            // a register never written included: its default is `verdict`,
+            // and a node that has read nothing stays off.
+            if read.is_ok() {
+                applying.apply(&*now);
+            }
             // Peers pick this node only while its replica answers: open, and
             // its journal not broken by a failed write.
             load.set_quorum(
@@ -214,26 +215,11 @@ mod tests {
                 ),
             ])
         };
-        apply(
-            &snap("true", "30"),
-            None,
-            &hedge,
-            &crate::boot::heartbeat::ping::ModeCell::default(),
-        );
+        apply(&snap("true", "30"), None, &hedge);
         assert!(hedge.enabled());
-        apply(
-            &snap("false", "oops"),
-            None,
-            &hedge,
-            &crate::boot::heartbeat::ping::ModeCell::default(),
-        );
+        apply(&snap("false", "oops"), None, &hedge);
         assert!(hedge.enabled(), "a refused snapshot keeps what is in force");
-        apply(
-            &BTreeMap::new(),
-            None,
-            &hedge,
-            &crate::boot::heartbeat::ping::ModeCell::default(),
-        );
+        apply(&BTreeMap::new(), None, &hedge);
         assert!(
             !hedge.enabled(),
             "a snapshot without the key is the default: off"

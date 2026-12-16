@@ -175,7 +175,7 @@ impl ModeCell {
         self.1.load(Ordering::Relaxed)
     }
 
-    /// Puts the mode `source` names in force (`Off` when it names none). A
+    /// Puts the mode `source` names in force (the default when it names none). A
     /// value the setting refuses keeps the mode in force.
     pub(in crate::boot) fn apply(&self, source: &dyn Source) {
         match Mode::from_source(source) {
@@ -399,7 +399,10 @@ mod tests {
         cell.apply(&named("maybe"));
         assert_eq!(cell.get(), Mode::Anchor, "a bad word keeps the mode");
         cell.apply(&BTreeMap::new());
-        assert_eq!(cell.get(), Mode::Off, "removed means the default");
+        assert_eq!(cell.get(), Mode::Verdict, "removed means the default");
+        assert!(cell.zones(), "and so is the zone verdict");
+        cell.apply(&named("off"));
+        assert_eq!(cell.get(), Mode::Off, "off is still a mode");
     }
 
     fn leases(n: usize) -> Vec<NodeLease> {

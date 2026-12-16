@@ -12,7 +12,7 @@ A node pays 3 renewal PUTs a minute, 60% of the membership PUT bill (about 500 P
 
 ## Change
 
-**Setting.** One enum cluster setting `serverless.lease.heartbeat`: `off` (default), `verdict`, `anchor`. Read from persisted cluster settings each poll. A node acts on the **lowest value it believes every live node reports**: it stamps the anchor only when every live lease it holds advertises both the handler and `verdict`-or-higher; a node that has not read the setting is `off`. Nodes may disagree for one poll period; the rule above makes disagreement fall back to `off` behaviour, never forward.
+**Setting.** One enum cluster setting `serverless.lease.heartbeat`: `off`, `verdict` (default since docs/specs/zone-loss-takeover Z29; `off` before), `anchor`. Read from persisted cluster settings each poll. A node acts on the **lowest value it believes every live node reports**: it stamps the anchor only when every live lease it holds advertises both the handler and `verdict`-or-higher; a node that has not read the settings register is `off`; a read of a register never written puts the default in force. Nodes may disagree for one poll period; the rule above makes disagreement fall back to `off` behaviour, never forward.
 
 **Handler advertisement.** A lease advertises the handler as a role string `heartbeat` in its existing `roles` list (a free string list the Java reader keeps and ignores). No new field, and the lease format stays byte-identical. A fixture proves the Java decoder and the node-leases AC-1 round trip accept it.
 

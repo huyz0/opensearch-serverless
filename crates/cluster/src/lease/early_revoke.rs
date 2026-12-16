@@ -82,10 +82,11 @@ pub const PEER_VIEW: BoolSetting = BoolSetting::new(
 
 /// `serverless.lease.heartbeat`: off, `verdict` (peers may declare a silent
 /// node dead and revoke its lease early) or `anchor` (the lease is also
-/// stamped long and renewed rarely). Default `off`.
+/// stamped long and renewed rarely). Default `verdict`, measured on fleets
+/// (docs/specs/zone-loss-takeover).
 pub const HEARTBEAT: ChoiceSetting = ChoiceSetting::new(
     "serverless.lease.heartbeat",
-    "off",
+    "verdict",
     &["off", "verdict", "anchor"],
     Scope::Node,
     "Judge peers by heartbeats: off, verdict (revoke a silent peer early) \
@@ -97,11 +98,11 @@ pub const HEARTBEAT: ChoiceSetting = ChoiceSetting::new(
 /// an observer whose unanswered sampled peers are all in the suspect's zone,
 /// in a fleet of three zones or more, judges instead of standing down, and
 /// revokes only a lease that missed two renewals, a lost zone counting as one
-/// verdict against the cap (docs/specs/zone-loss-takeover). Default `false`
-/// until measured on a fleet (the switch rule).
+/// verdict against the cap (docs/specs/zone-loss-takeover). Default `true`,
+/// measured on fleets with the heartbeat.
 pub const ZONE_VERDICT: BoolSetting = BoolSetting::new(
     "serverless.lease.heartbeat.zone_verdict",
-    false,
+    true,
     Scope::Node,
     "With heartbeat verdicts on, take a verdict when the peers that do not answer are all in the \
      suspect's zone (three zones or more), revoking only a lease that missed two renewals, and count \

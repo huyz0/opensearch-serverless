@@ -192,10 +192,15 @@ fn lease(store: &Arc<dyn BlobStore>, id: &str) -> Option<NodeLease> {
 fn measure_what_the_heartbeat_costs_an_idle_fleet() {
     ebs_rig::ZONES.store(3, Ordering::Relaxed);
     ebs_rig::LEASE_TTL_MILLIS.store(60_000, Ordering::Relaxed);
-    ebs_rig::EXTRA
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clear();
+    {
+        // The fleet starts with the heartbeat off, then turns it on.
+        let mut extra = ebs_rig::EXTRA
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        extra.clear();
+        extra.push(("serverless.lease.heartbeat", "off"));
+        extra.push(("serverless.lease.heartbeat.zone_verdict", "false"));
+    }
     let dir = TempDir::new("heartbeat-cost");
     let root = dir.path().join("store");
     std::fs::create_dir_all(&root).unwrap();
