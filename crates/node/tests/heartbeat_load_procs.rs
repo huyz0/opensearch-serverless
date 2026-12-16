@@ -139,8 +139,20 @@ fn heartbeat_counts(node: &Proc) -> [u64; 5] {
 /// (with the reads by key shape when `shapes`): what it took, its latencies
 /// sorted, and each node's heartbeat counts over the turn printed.
 fn one_fleet(fleet: usize, on: bool, turn: Duration, shapes: bool) -> Taken {
+    one_fleet_with(fleet, (on, false), turn, shapes)
+}
+
+/// [`one_fleet`] with the heartbeat `on` or off and the fleet view taken
+/// from peers (`serverless.lease.peer_view`) when `peer_view`.
+fn one_fleet_with(
+    fleet: usize,
+    (on, peer_view): (bool, bool),
+    turn: Duration,
+    shapes: bool,
+) -> Taken {
     let cluster = Cluster::new(TTL_MS, 4, false).expect("emulated");
     cluster.put_setting("serverless.lease.ttl_millis", &TTL_MS.to_string());
+    cluster.put_setting("serverless.lease.peer_view", &peer_view.to_string());
     cluster.put_setting(
         "serverless.lease.heartbeat",
         if on { "verdict" } else { "off" },
@@ -195,7 +207,10 @@ fn one_fleet(fleet: usize, on: bool, turn: Duration, shapes: bool) -> Taken {
         let after: Vec<[u64; 5]> = nodes.iter().map(heartbeat_counts).collect();
         (t, before, after)
     });
-    report(&format!("fleet {fleet} on={on}"), &mut t);
+    report(
+        &format!("fleet {fleet} on={on} peer_view={peer_view}"),
+        &mut t,
+    );
     let mut total = [0_u64; 5];
     for (i, (b, a)) in before.iter().zip(&after).enumerate() {
         let spent: Vec<u64> = (0..STEPS.len()).map(|k| a[k] - b[k]).collect();
@@ -280,5 +295,16 @@ fn measure_long_process_fleets_in_a_random_order() {
             seen.iter().map(|p| p.1).collect::<Vec<_>>(),
             mean(|p| p.1),
         );
+    }
+}
+
+/// The peer-view fleets, heartbeat off: off, on, on, off, off, on.
+const PEER_VIEW_FLEETS: [bool; 6] = [false, true, true, false, false, true];
+
+#[test]
+#[ignore = "a measurement: about forty minutes; run with --ignored --nocapture"]
+fn measure_process_fleets_with_the_peer_view_off_and_on() {
+    for (fleet, peer_view) in PEER_VIEW_FLEETS.into_iter().enumerate() {
+        one_fleet_with(fleet, (false, peer_view), LONG_TURN, true);
     }
 }
