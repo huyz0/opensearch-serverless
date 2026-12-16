@@ -236,7 +236,7 @@ fn a_socket_with_garbage_after_the_handshakes_fails_what_is_in_flight() {
 }
 
 #[test]
-fn a_peer_that_never_answers_its_handshake_times_out() {
+fn a_peer_that_never_answers_its_handshake_is_unreached() {
     let peer = fake(|mut s| {
         let _ = request_id(&mut s);
         hold_until_closed(&mut s);
@@ -250,9 +250,136 @@ fn a_peer_that_never_answers_its_handshake_times_out() {
     };
     assert!(matches!(
         client.call(&peer, call, |_| Ok(())),
-        Err(CallError::Timeout)
+        Err(CallError::Unreached)
     ));
     assert_eq!(client.sockets(), 0);
+}
+
+/// docs/specs/host-loss-writes AC-1: a timeout after the request was sent
+/// may have reached the handler, so it is `Timeout`, never `Unreached`.
+#[test]
+fn a_request_sent_and_never_answered_is_a_timeout_not_unreached() {
+    let peer = fake(|mut s| {
+        handshakes(&mut s);
+        let _ = expect(&mut s, "test:echo");
+        hold_until_closed(&mut s);
+    });
+    let call = Call {
+        action: "test:echo",
+        headers: &[],
+        compress: false,
+        deadline: Instant::now() + Duration::from_millis(300),
+    };
+    assert!(matches!(
+        client().call(&peer, call, |o| o.bytes(b"x")),
+        Err(CallError::Timeout)
+    ));
+}
+
+/// docs/specs/host-loss-writes AC-3: a wait the caller gives up ends with
+/// the timeout's answer at the next check, long before the deadline, and
+/// one that never gives up waits the deadline out.
+#[test]
+fn a_call_given_up_ends_as_a_timeout_before_its_deadline() {
+    for give in [true, false] {
+        let peer = fake(|mut s| {
+            handshakes(&mut s);
+            let _ = expect(&mut s, "test:echo");
+            hold_until_closed(&mut s);
+        });
+        let started = Instant::now();
+        let call = Call {
+            action: "test:echo",
+            headers: &[],
+            compress: false,
+            deadline: started + Duration::from_secs(3),
+        };
+        let asked = std::sync::atomic::AtomicU32::new(0);
+        let give_up = || {
+            asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            give
+        };
+        assert!(matches!(
+            client().call_until(&peer, call, &give_up, |o| o.bytes(b"x")),
+            Err(CallError::Timeout)
+        ));
+        let took = started.elapsed();
+        if give {
+            assert!(took < Duration::from_secs(1), "gave up after {took:?}");
+            assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 1);
+        } else {
+            assert!(took >= Duration::from_secs(3), "ended after {took:?}");
+            assert!(asked.load(std::sync::atomic::Ordering::Relaxed) >= 10);
+        }
+    }
+}
+
+/// docs/specs/host-loss-writes AC-3: a peer that accepts and never answers
+/// its handshake is given up on at the next check, as unreached: nothing
+/// was sent.
+#[test]
+fn a_handshake_given_up_ends_unreached_before_its_deadline() {
+    let peer = fake(|mut s| {
+        let _ = request_id(&mut s);
+        hold_until_closed(&mut s);
+    });
+    let started = Instant::now();
+    let call = Call {
+        action: "test:echo",
+        headers: &[],
+        compress: false,
+        deadline: started + Duration::from_secs(3),
+    };
+    let client = client();
+    assert!(matches!(
+        client.call_until(&peer, call, &|| true, |_| Ok(())),
+        Err(CallError::Unreached)
+    ));
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(1), "gave up after {took:?}");
+    assert_eq!(client.sockets(), 0);
+}
+
+/// docs/specs/host-loss-writes AC-3: a call waiting for room while another
+/// call's open to the same peer hangs gives up too, as unreached.
+#[test]
+fn a_call_waiting_for_room_gives_up_unreached() {
+    let peer = fake(|mut s| {
+        let _ = request_id(&mut s);
+        hold_until_closed(&mut s);
+    });
+    let client = Client::new(
+        ClientConfig {
+            connections_per_peer: 1,
+            ..ClientConfig::default()
+        },
+        budget(),
+    );
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let call = Call {
+                action: "test:echo",
+                headers: &[],
+                compress: false,
+                deadline: Instant::now() + Duration::from_secs(2),
+            };
+            let _ = client.call(&peer, call, |_| Ok(()));
+        });
+        thread::sleep(Duration::from_millis(200));
+        let started = Instant::now();
+        let call = Call {
+            action: "test:echo",
+            headers: &[],
+            compress: false,
+            deadline: started + Duration::from_secs(3),
+        };
+        assert!(matches!(
+            client.call_until(&peer, call, &|| true, |_| Ok(())),
+            Err(CallError::Unreached)
+        ));
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(1), "gave up after {took:?}");
+    });
 }
 
 #[test]

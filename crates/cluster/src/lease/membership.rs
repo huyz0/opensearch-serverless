@@ -22,7 +22,7 @@ mod view;
 use super::refresh::View;
 use super::{
     ENROL_ATTEMPTS, GENERATION_PROBE_INTERVAL, LeaseClock, LeaseConfig, SKEW_MARGIN_DIVISOR, lock,
-    renewed_until,
+    renewed_until, stamped,
 };
 use crate::error::ClusterError;
 
@@ -257,7 +257,7 @@ impl Membership {
             self.revoked_seen.store(true, Ordering::Release);
         }
         let stamp = self.stamp_lifetime_millis();
-        let renewed = self.with_handler_role(renewed_until(lease, now.saturating_add(stamp)));
+        let renewed = self.with_handler_role(stamped(lease, now, stamp));
         let key = self.lease_key(&lease.node_id)?;
         let len = renewed.write(&mut own.write)?;
         let value = own.write.get(..len).unwrap_or_default();
@@ -423,7 +423,7 @@ impl Membership {
             if !mine {
                 return Ok(());
             }
-            let released = renewed_until(&stored, 0);
+            let released = renewed_until(&stored, 0, None);
             let len = released.write(&mut own.write)?;
             let value = own.write.get(..len).unwrap_or_default();
             let SwapOutcome::Applied(released_at) =

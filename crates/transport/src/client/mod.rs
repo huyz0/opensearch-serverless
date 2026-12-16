@@ -34,19 +34,27 @@ use crate::traffic::Traffic;
 use crate::version::WireVersion;
 
 mod close;
+mod pool;
 mod socket;
 mod traced;
 
-use socket::{classify, connect_error, dropped, io_error, remaining, route, send_and_wait};
+pub use socket::GIVE_UP_EVERY;
+use socket::{
+    classify, connect_error, dropped, io_error, remaining, route, send_and_wait, wait_readable,
+};
 
 /// Why a call failed.
 #[derive(Debug)]
 pub enum CallError {
     /// The peer's host refused the connection: nothing listens on its port.
     Refused,
-    /// No answer before the deadline (connect, handshake or response), or
-    /// the host or network is unreachable.
+    /// No answer before the deadline after the request may have been sent:
+    /// the peer may have acted on it.
     Timeout,
+    /// The connect or its handshakes timed out, or the host or network is
+    /// unreachable, before any byte of the request was sent: the peer cannot
+    /// have acted on it, so the call is safe to retry elsewhere.
+    Unreached,
     /// The socket was reset or closed during the call, or its bytes were not
     /// the wire.
     Io(io::ErrorKind),
@@ -218,13 +226,13 @@ impl Client {
     fn call_untraced<F>(
         &self,
         peer: &PeerId,
-        call: Call<'_>,
+        (call, give_up): (Call<'_>, &dyn Fn() -> bool),
         write_message: F,
     ) -> Result<Answer, CallError>
     where
         F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
     {
-        let connection = self.connection(peer, call.deadline)?;
+        let connection = self.connection(peer, (call.deadline, give_up))?;
         let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         // ALLOC: the call's headers and up to three more, a handful.
         let mut request_headers = call.headers.to_vec();
@@ -261,7 +269,13 @@ impl Client {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(request_id, waiter);
         connection.in_flight.fetch_add(1, Ordering::AcqRel);
-        let result = send_and_wait(&connection, &buf, &answer, call.deadline, &self.traffic);
+        let result = send_and_wait(
+            &connection,
+            &buf,
+            &answer,
+            (call.deadline, give_up),
+            &self.traffic,
+        );
         connection.in_flight.fetch_sub(1, Ordering::AcqRel);
         connection
             .waiters
@@ -279,91 +293,12 @@ impl Client {
         Ok(Answer { frame })
     }
 
-    /// A socket to `peer` with room for another request, opened if none has.
-    ///
-    /// An idle socket is reused; otherwise a socket is opened while the
-    /// peer has fewer than `connections_per_peer` open or opening; at the
-    /// cap the least busy is shared. A socket to another process at the
-    /// address (another ephemeral id) is closed, never reused.
-    fn connection(&self, peer: &PeerId, deadline: Instant) -> Result<Arc<Connection>, CallError> {
-        loop {
-            let open_one = {
-                let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
-                let slot = peers.entry(peer.address).or_default();
-                slot.connections.retain(|c| {
-                    let stale = peer
-                        .ephemeral_id
-                        .as_ref()
-                        .is_some_and(|expected| *expected != c.ephemeral_id);
-                    if stale {
-                        c.close();
-                    }
-                    !stale && !c.dead.load(Ordering::Acquire)
-                });
-                let room = slot.connections.len().saturating_add(slot.opening)
-                    < self.config.connections_per_peer;
-                let least_busy = slot
-                    .connections
-                    .iter()
-                    .min_by_key(|c| c.in_flight.load(Ordering::Acquire))
-                    .filter(|c| !room || c.in_flight.load(Ordering::Acquire) == 0);
-                if let Some(c) = least_busy {
-                    return Ok(Arc::clone(c));
-                }
-                if room {
-                    slot.opening = slot.opening.saturating_add(1);
-                }
-                room
-            };
-            if !open_one {
-                // Every slot is opening: wait for one to finish.
-                if Instant::now() >= deadline {
-                    return Err(CallError::Busy);
-                }
-                thread::sleep(Duration::from_millis(1));
-                continue;
-            }
-            let opened = self.open_counted(peer, deadline);
-            let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
-            let slot = peers.entry(peer.address).or_default();
-            slot.opening = slot.opening.saturating_sub(1);
-            match opened {
-                Ok(Some(connection)) => {
-                    slot.connections.push(Arc::clone(&connection));
-                    return Ok(connection);
-                }
-                Ok(None) => {
-                    drop(peers);
-                    // The client's socket cap is reached.
-                    if Instant::now() >= deadline {
-                        return Err(CallError::Busy);
-                    }
-                    thread::sleep(Duration::from_millis(5));
-                }
-                Err(e) => return Err(e),
-            }
-        }
-    }
-
-    /// Opens a socket within the client's socket cap: `None` at the cap.
-    fn open_counted(
+    /// Opens a socket and makes both handshakes before its reader starts.
+    fn open(
         &self,
         peer: &PeerId,
-        deadline: Instant,
-    ) -> Result<Option<Arc<Connection>>, CallError> {
-        if self.sockets.fetch_add(1, Ordering::AcqRel) >= self.config.max_outbound_sockets {
-            self.sockets.fetch_sub(1, Ordering::AcqRel);
-            return Ok(None);
-        }
-        self.traffic.outbound.fetch_add(1, Ordering::Relaxed);
-        self.open(peer, deadline).map(Some).inspect_err(|_| {
-            self.sockets.fetch_sub(1, Ordering::AcqRel);
-            self.traffic.outbound.fetch_sub(1, Ordering::Relaxed);
-        })
-    }
-
-    /// Opens a socket and makes both handshakes before its reader starts.
-    fn open(&self, peer: &PeerId, deadline: Instant) -> Result<Arc<Connection>, CallError> {
+        (deadline, give_up): (Instant, &dyn Fn() -> bool),
+    ) -> Result<Arc<Connection>, CallError> {
         let left = remaining(deadline)?;
         let mut stream =
             TcpStream::connect_timeout(&peer.address, left.min(self.config.connect_timeout))
@@ -390,7 +325,9 @@ impl Client {
             action: TCP_HANDSHAKE_ACTION.to_owned(),
             ..VariableHeader::default()
         };
-        let answer = self.exchange(&mut stream, meta, &variable, |o| request.write(o))?;
+        let answer = self.exchange(&mut stream, (meta, (deadline, give_up)), &variable, |o| {
+            request.write(o)
+        })?;
         let theirs = TcpHandshakeResponse::read(&mut Input::new(&answer.message))
             .map_err(|_| CallError::Io(io::ErrorKind::InvalidData))?;
         let version = theirs
@@ -408,7 +345,7 @@ impl Client {
             action: TRANSPORT_HANDSHAKE_ACTION.to_owned(),
             ..VariableHeader::default()
         };
-        let answer = self.exchange(&mut stream, meta, &variable, |o| {
+        let answer = self.exchange(&mut stream, (meta, (deadline, give_up)), &variable, |o| {
             TransportHandshakeRequest::default().write(o)
         })?;
         let described = TransportHandshakeResponse::read(&mut Input::new(&answer.message))
@@ -458,7 +395,7 @@ impl Client {
     fn exchange<F>(
         &self,
         stream: &mut TcpStream,
-        meta: FrameMeta,
+        (meta, until): (FrameMeta, (Instant, &dyn Fn() -> bool)),
         variable: &VariableHeader,
         write: F,
     ) -> Result<HeldFrame, CallError>
@@ -471,7 +408,11 @@ impl Client {
             .map_err(|_| CallError::Io(io::ErrorKind::InvalidData))?;
         stream.write_all(&buf).map_err(io_error)?;
         self.traffic.sent(buf.len());
+        // A peer that accepts and never answers holds the handshake: each
+        // frame's first byte is waited for in slices, so the caller can
+        // give up.
         loop {
+            wait_readable(stream, until)?;
             match self.reader.read(stream, |_, _| Ok(())) {
                 Ok(Some(Inbound::Frame(frame))) if frame.header.request_id == meta.request_id => {
                     self.traffic.received(frame.header.wire_bytes());

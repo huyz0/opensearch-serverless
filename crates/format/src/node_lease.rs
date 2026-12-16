@@ -20,6 +20,8 @@ use crate::error::FormatError;
 use crate::json::out::Out;
 use crate::json::{Reader, Token};
 
+mod lifetime;
+
 const WHAT: &str = "node lease";
 
 /// The longest lease read or written: room for the required fields, every
@@ -77,6 +79,9 @@ pub struct NodeLease {
     ramp_permille: Option<i32>,
     /// The write-log epochs a successor must fence and replay, oldest first.
     pub node_log: Vec<NodeLogEpoch>,
+    /// The lifetime the writer stamped on this renewal, milliseconds; `None`
+    /// (not written) when the lease does not say, as from an older build.
+    pub lifetime_millis: Option<i64>,
 }
 
 /// The Java's `String.compareTo`: by UTF-16 code unit, which differs from
@@ -114,6 +119,7 @@ impl NodeLease {
             ramp_permille: None,
             // ALLOC: none until epochs are set.
             node_log: Vec::new(),
+            lifetime_millis: None,
         }
     }
 
@@ -157,6 +163,15 @@ impl NodeLease {
             Some(name) if !name.trim().is_empty() => name,
             _ => &self.node_id,
         }
+    }
+
+    /// When the lease was last renewed: its expiry less the lifetime it was
+    /// stamped for, or less `fallback_ttl_millis` (the reader's own lease
+    /// time) when it does not say.
+    #[must_use]
+    pub fn renewed_at_millis(&self, fallback_ttl_millis: i64) -> i64 {
+        self.expires_at_millis
+            .saturating_sub(self.lifetime_millis.unwrap_or(fallback_ttl_millis))
     }
 
     /// Whether the lease has run out by `now_millis`, the observer's clock:
@@ -224,6 +239,7 @@ impl NodeLease {
             }
             out.end_array();
         }
+        lifetime::write(&mut out, self.lifetime_millis);
         out.end_object();
         out.finish(WHAT)
     }
@@ -258,7 +274,7 @@ impl NodeLease {
 
 /// The fields read so far, each at most once.
 struct Fields {
-    seen: u16,
+    seen: u32,
     node_id: Option<String>,
     ephemeral_id: Option<String>,
     address: Option<String>,
@@ -272,9 +288,13 @@ struct Fields {
     search_since: Option<i64>,
     ramp: Option<i64>,
     node_log: Vec<NodeLogEpoch>,
+    lifetime: Option<i64>,
 }
 
-const FIELDS: [&str; 16] = [
+// The fields seen are bits of a `u32`.
+const _: () = assert!(FIELDS.len() <= 32);
+
+const FIELDS: [&str; 17] = [
     "node_id",
     "ephemeral_id",
     "address",
@@ -291,6 +311,7 @@ const FIELDS: [&str; 16] = [
     "node_log",
     "search_since",
     "ramp_permille",
+    "lifetime_millis",
 ];
 
 impl Fields {
@@ -313,6 +334,7 @@ impl Fields {
             ramp: None,
             // ALLOC: none until epochs are read.
             node_log: Vec::new(),
+            lifetime: None,
         }
     }
 
@@ -320,7 +342,7 @@ impl Fields {
         let Some(at) = FIELDS.iter().position(|f| *f == field) else {
             return json.skip_value();
         };
-        let bit = 1u16 << at;
+        let bit = 1u32 << at;
         if self.seen & bit != 0 {
             return Err(json.error("a lease field is repeated"));
         }
@@ -349,7 +371,8 @@ impl Fields {
             12 => self.zone = Some(text(json)?),
             13 => self.node_log = epochs(json)?,
             14 => self.search_since = Some(int(json)?),
-            _ => self.ramp = Some(int(json)?),
+            15 => self.ramp = Some(int(json)?),
+            _ => self.lifetime = lifetime::read(json)?,
         }
         Ok(())
     }
@@ -379,6 +402,7 @@ impl Fields {
             search_since: self.search_since,
             ramp_permille: None,
             node_log: self.node_log,
+            lifetime_millis: self.lifetime,
         };
         lease.set_ramp_permille(
             self.ramp

@@ -17,7 +17,7 @@ pub(super) fn send_and_wait(
     connection: &Connection,
     frame: &[u8],
     answer: &Receiver<Result<HeldFrame, CallError>>,
-    deadline: Instant,
+    (deadline, give_up): (Instant, &dyn Fn() -> bool),
     traffic: &Traffic,
 ) -> Result<HeldFrame, CallError> {
     {
@@ -34,12 +34,63 @@ pub(super) fn send_and_wait(
         }
         traffic.sent(frame.len());
     }
-    match answer.recv_timeout(remaining(deadline)?) {
-        Ok(result) => result,
-        Err(RecvTimeoutError::Timeout) => Err(CallError::Timeout),
-        Err(RecvTimeoutError::Disconnected) => Err(CallError::Io(io::ErrorKind::ConnectionAborted)),
+    loop {
+        let left = remaining(deadline)?;
+        match answer.recv_timeout(left.min(GIVE_UP_EVERY)) {
+            Ok(result) => return result,
+            Err(RecvTimeoutError::Timeout) if left <= GIVE_UP_EVERY || give_up() => {
+                return Err(CallError::Timeout);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(CallError::Io(io::ErrorKind::ConnectionAborted));
+            }
+        }
     }
 }
+
+/// Waits until `stream` has a byte to read, in slices of [`GIVE_UP_EVERY`],
+/// and leaves its read timeout at what is left of `deadline`. Ends with
+/// [`CallError::Timeout`] at the deadline, or [`CallError::Unreached`] once
+/// `give_up` says so: no answer has begun, and a handshake sends no request.
+pub(super) fn wait_readable(
+    stream: &TcpStream,
+    (deadline, give_up): (Instant, &dyn Fn() -> bool),
+) -> Result<(), CallError> {
+    let mut first = [0u8; 1];
+    loop {
+        let left = remaining(deadline)?;
+        stream
+            .set_read_timeout(Some(left.min(GIVE_UP_EVERY)))
+            .map_err(io_error)?;
+        match stream.peek(&mut first) {
+            Ok(_) => {
+                stream
+                    .set_read_timeout(Some(remaining(deadline)?))
+                    .map_err(io_error)?;
+                return Ok(());
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                if left <= GIVE_UP_EVERY {
+                    return Err(CallError::Timeout);
+                }
+                if give_up() {
+                    return Err(CallError::Unreached);
+                }
+            }
+            Err(e) => return Err(io_error(e)),
+        }
+    }
+}
+
+/// How often a call waiting for its answer asks whether to give up.
+pub const GIVE_UP_EVERY: Duration = Duration::from_millis(250);
 
 /// Routes a socket's answers to their waiters until it closes.
 pub(super) fn route(
@@ -123,6 +174,15 @@ pub(super) fn connect_error(e: io::Error) -> CallError {
         | io::ErrorKind::HostUnreachable
         | io::ErrorKind::NetworkUnreachable => CallError::Timeout,
         kind => CallError::Io(kind),
+    }
+}
+
+/// A failure while opening a socket, before any request byte: a timeout
+/// there cannot have reached the peer's handler.
+pub(super) fn before_send(error: CallError) -> CallError {
+    match error {
+        CallError::Timeout => CallError::Unreached,
+        other => other,
     }
 }
 

@@ -156,11 +156,25 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `lease` renewed until `expires_at_millis`: unrevoked, everything else
-/// kept (`renewedUntil`).
-fn renewed_until(lease: &NodeLease, expires_at_millis: i64) -> NodeLease {
+/// `lease` renewed at `now_millis` for `lifetime_millis`, saying so.
+fn stamped(lease: &NodeLease, now_millis: i64, lifetime_millis: i64) -> NodeLease {
+    renewed_until(
+        lease,
+        now_millis.saturating_add(lifetime_millis),
+        Some(lifetime_millis),
+    )
+}
+
+/// `lease` renewed until `expires_at_millis`, saying it was stamped for
+/// `lifetime_millis`: unrevoked, everything else kept (`renewedUntil`).
+fn renewed_until(
+    lease: &NodeLease,
+    expires_at_millis: i64,
+    lifetime_millis: Option<i64>,
+) -> NodeLease {
     let mut renewed = lease.clone();
     renewed.expires_at_millis = expires_at_millis;
+    renewed.lifetime_millis = lifetime_millis;
     renewed.revoked = false;
     renewed
 }

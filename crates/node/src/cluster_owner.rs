@@ -23,6 +23,7 @@ use oss_writer::index::Fetched;
 
 use crate::departed::Departed;
 
+mod not_sent;
 mod owner_cache;
 mod refresh;
 mod wire;
@@ -30,6 +31,7 @@ use crate::forward::{BulkForwarder, ForwardError};
 use crate::push_link::Leases;
 use crate::read_forward::GetSend;
 use crate::writer::{PrepareOutcome, RefreshFailure, Routes};
+pub(crate) use not_sent::{REFUSED_MARK, UNREACHED_MARK};
 use wire::failed_all;
 use wire::{operation, result_of};
 
@@ -214,10 +216,6 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
 pub(crate) fn live_writer(lease: &NodeLease) -> bool {
     !lease.revoked && has_role(lease, ROLE_INGEST)
 }
-
-/// What a forward's failure ends with when the owner refused the connection:
-/// the group reached no one, so it may be sent again.
-pub(crate) const REFUSED_MARK: &str = "[serverless:refused]";
 
 /// What a peer's refusal carries when it does not own the shard: the typed
 /// marker its message ends with.
@@ -439,13 +437,11 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                         "the bulk is too large to forward",
                     );
                 }
-                Err(ForwardError::Failed(oss_transport::client::CallError::Refused))
-                    if self.is_departed(node) =>
-                {
+                Err(ForwardError::Failed(CallError::Refused)) if self.is_departed(node) => {
                     // The node said it was leaving and its port is closed now.
                     return failed_all(group, 503, OWNER_GONE, "the owner left");
                 }
-                Err(ForwardError::Failed(oss_transport::client::CallError::Refused)) => {
+                Err(ForwardError::Failed(CallError::Refused)) => {
                     // Nothing listens on the owner's port and its lease still
                     // stands: nothing was delivered, so the group may be
                     // placed again.
@@ -455,6 +451,9 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                         "unavailable_shards_exception",
                         &format!("the forward failed: Refused {REFUSED_MARK}"),
                     );
+                }
+                Err(e @ (ForwardError::Lapsed | ForwardError::Failed(CallError::Unreached))) => {
+                    return not_sent::failed(group, &e);
                 }
                 Err(e @ (ForwardError::Gone | ForwardError::NoPeer)) => {
                     // The owner's lease is revoked or released: nothing was sent.

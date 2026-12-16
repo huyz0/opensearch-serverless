@@ -122,6 +122,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         #[cfg(feature = "writer")]
         crate::writer::hold::SETTINGS,
         #[cfg(feature = "writer")]
+        crate::forward::lapse::SETTINGS,
+        #[cfg(feature = "writer")]
         crate::writer::PROACTIVE_SETTINGS,
         #[cfg(feature = "writer")]
         crate::writer::HIBERNATE_SETTINGS,
