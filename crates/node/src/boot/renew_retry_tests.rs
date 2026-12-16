@@ -23,10 +23,20 @@ fn a_failing_renewal_is_tried_again_at_each_tick_until_it_lands() {
     assert!(cadence.retry_due(start + ms(25_000), true), "the next tick");
     assert!(!cadence.retry_due(start + ms(26_000), true));
     assert!(cadence.retry_due(start + ms(30_000), true));
-    // That one landed: no retry, and the period counts from it.
+    // That one landed: no retry, and the period keeps the phase it had.
     assert!(!cadence.retry_due(start + ms(35_000), false));
-    assert!(!cadence.renew_due(start + ms(49_999), false));
-    assert!(cadence.renew_due(start + ms(50_000), false));
+    assert!(!cadence.renew_due(start + ms(39_999), false));
+    assert!(cadence.renew_due(start + ms(40_000), false));
+}
+
+#[test]
+fn a_retry_is_spaced_from_a_renewal_asked_for() {
+    let start = Instant::now();
+    let mut cadence = Cadence::new(ms(20_000), ms(20_000), start);
+    assert!(cadence.renew_due(start + ms(10_000), true), "asked for");
+    // That one failed: tried again a tick after it, not after the period's.
+    assert!(!cadence.retry_due(start + ms(14_999), true));
+    assert!(cadence.retry_due(start + ms(15_000), true));
 }
 
 #[test]
@@ -68,6 +78,9 @@ fn a_renewal_the_store_failed_is_due_again_at_the_next_tick() {
     );
     membership.renew(&lease).expect("renew");
     assert!(!due(&mut cadence, start + ms(30_000), &membership));
-    assert!(!due(&mut cadence, start + ms(44_999), &membership));
-    assert!(due(&mut cadence, start + ms(45_000), &membership));
+    assert!(!due(&mut cadence, start + ms(39_999), &membership));
+    assert!(
+        due(&mut cadence, start + ms(40_000), &membership),
+        "the period keeps its phase"
+    );
 }
