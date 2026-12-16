@@ -7,6 +7,7 @@ Recipes for the changes people make most often. Each names the files to touch, t
 - [Fork a sealed deployment or one index](branch.md)
 - [Add an S3 call](add-an-s3-call.md)
 - [Add a setting](add-a-setting.md)
+- [Configure a node: `opensearch.yml`, `-E`, legacy variables](node-settings.md)
 - [Add a REST endpoint](add-a-rest-endpoint.md)
 - [Add an extension point](add-an-extension-point.md)
 - [Port a stock plugin](port-a-stock-plugin.md)

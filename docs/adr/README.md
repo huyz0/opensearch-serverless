@@ -175,3 +175,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0214](0214-disposable-shard-checkpoints.md) | Retire disposable shard checkpoints before term sweeps reclaim their files | Proposed |
 | [0215](0215-writable-branches-over-sealed-prefixes.md) | Writable branches over sealed prefixes | Proposed |
 | [0216](0216-detached-branch-security.md) | Detached branch security | Accepted |
+| [0217](0217-node-settings-read-like-stock-opensearch.md) | Node settings are read like stock OpenSearch reads `opensearch.yml` | Accepted |

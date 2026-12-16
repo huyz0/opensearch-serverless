@@ -2,6 +2,9 @@
 //! tested.
 
 #[cfg(all(feature = "reader", feature = "writer"))]
+use oss_node::boot::persisted::node_settings::NodeSettings;
+
+#[cfg(all(feature = "reader", feature = "writer"))]
 fn main() -> std::process::ExitCode {
     if std::env::args().nth(1).as_deref() == Some("branch") {
         return match oss_node::boot::branch::command(std::env::args().skip(2), |key| {
@@ -14,10 +17,21 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
-    let config = match oss_node::boot::persisted::node_config(|key| std::env::var(key).ok()) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let settings = match NodeSettings::from_process(&args) {
+        Ok(settings) => settings,
+        Err(why) => {
+            eprintln!("opensearch-serverless node: {why}");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    let config = match oss_node::boot::persisted::node_config(|key| settings.get(key)) {
         Ok((config, warnings)) => {
-            for warning in warnings {
+            for warning in settings.warnings().iter().chain(&warnings) {
                 eprintln!("opensearch-serverless node: {warning}");
+            }
+            for key in settings.unread() {
+                eprintln!("opensearch-serverless node: [{key}] is set but nothing read it");
             }
             config
         }
