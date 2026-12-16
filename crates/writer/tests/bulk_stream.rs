@@ -80,6 +80,7 @@ impl Target for Count {
             split_max_bytes: None,
             default_pipeline: None,
             final_pipeline: None,
+            merge: Default::default(),
         })
     }
 

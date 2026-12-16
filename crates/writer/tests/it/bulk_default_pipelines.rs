@@ -31,6 +31,7 @@ impl Target for Records {
             split_max_bytes: None,
             default_pipeline: self.default.map(str::to_owned),
             final_pipeline: self.last.map(str::to_owned),
+            merge: Default::default(),
         })
     }
 

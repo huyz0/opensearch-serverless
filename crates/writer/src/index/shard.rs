@@ -32,7 +32,7 @@ mod soft;
 
 pub use flush::{FlushCredit, FlushGate};
 pub use get::Fetched;
-pub use merge::{MergeGate, MergeGuard, MergeSettings};
+pub use merge::{MergeGate, MergeGuard, MergeSettings, MergeSource};
 pub use partition::{GroupingScript, GroupingValue};
 use soft::soft_delete;
 

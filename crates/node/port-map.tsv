@@ -1092,3 +1092,9 @@ src/forward_lapse_tests.rs	new		unit tests for when a forward gives up on its ow
 src/boot/renew_retry_tests.rs	new		tests of the early retry of a lease renewal that did not land; no Java counterpart
 src/boot/renew_pace_tests.rs	new		tests of the lease digest pace on the lease thread; no Java counterpart
 src/boot/renew_view.rs	new		how the lease thread refreshes the fleet's leases (peer view or store) at the digest pace, split from renew.rs for size
+src/writer/merging/policy.rs	new		stock per-index merge policy keys: checks and the policy read from the descriptor
+src/writer/merging/policy/tests.rs	new		tests of the per-index merge policy keys
+src/descriptor_routes_tests.rs	new		tests of the descriptor routes, moved out of descriptor_routes.rs
+src/create_settings_tests.rs	new		tests of the create settings, moved out of create_settings.rs
+src/writer/merging/policy/byte_size.rs	port	libs/core/src/main/java/org/opensearch/core/common/unit/ByteSizeValue.java@3.10.0	a setting's byte size as stock parses it
+tests/roles/index_info.rs	new		the index the role tests write to, split out of writer_role.rs for size

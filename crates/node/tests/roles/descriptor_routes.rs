@@ -54,6 +54,7 @@ fn an_index_created_without_settings_has_the_routing_defaults() {
             split_max_bytes: None,
             default_pipeline: None,
             final_pipeline: None,
+            merge: Default::default(),
         }
     );
 }

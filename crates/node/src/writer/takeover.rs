@@ -171,7 +171,7 @@ impl WriterRole {
             ),
             (opening.modules, models, opening.analysis),
             now_millis,
-            self.merging_for_open(),
+            self.merging_for_open(&index.name, &index.uuid),
             fill,
         )?;
         if let Some(gate) = &self.native_flush {

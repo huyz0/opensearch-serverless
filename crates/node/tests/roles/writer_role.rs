@@ -97,22 +97,7 @@ impl Routes for Cluster {
     }
 }
 
-pub(super) fn info(name: &str, shards: u32) -> IndexInfo {
-    IndexInfo {
-        name: name.into(),
-        uuid: format!("{name}-uuid"),
-        shards,
-        layout: None,
-        partition_size: 1,
-        routing_shards: shards,
-        routing_required: false,
-        write_block: Default::default(),
-        read_block: false,
-        split_max_bytes: None,
-        default_pipeline: None,
-        final_pipeline: None,
-    }
-}
+pub(super) use super::index_info::info;
 
 pub(super) struct Rig {
     store: Arc<Emulator>,

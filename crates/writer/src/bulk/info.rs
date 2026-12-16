@@ -35,6 +35,22 @@ pub struct IndexInfo {
     /// `index.serverless.split.max_unit_bytes`, when the index sets it: the
     /// published bytes past which a unit of it splits.
     pub split_max_bytes: Option<u64>,
+    /// Its own merge policy (`index.merge.policy.*`), each value in place of
+    /// the node's when set.
+    pub merge: IndexMergePolicy,
+}
+
+/// One index's own merge policy, read from `index.merge.policy.*`: each
+/// value set takes the place of the node's `serverless.writer.merge.*`, as
+/// the node bounds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IndexMergePolicy {
+    /// `index.merge.policy.segments_per_tier`, a fraction rounded down.
+    pub segments_per_tier: Option<u64>,
+    /// `index.merge.policy.max_merge_at_once`.
+    pub max_merge_at_once: Option<u64>,
+    /// `index.merge.policy.max_merged_segment`, in bytes.
+    pub max_merged_segment_bytes: Option<u64>,
 }
 
 impl IndexInfo {
@@ -96,6 +112,7 @@ mod routing_tests {
             write_block: WriteBlock::default(),
             read_block: false,
             split_max_bytes: None,
+            merge: IndexMergePolicy::default(),
         }
     }
 

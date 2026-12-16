@@ -45,6 +45,7 @@ fn index_a() -> IndexInfo {
         split_max_bytes: None,
         default_pipeline: None,
         final_pipeline: None,
+        merge: Default::default(),
     }
 }
 

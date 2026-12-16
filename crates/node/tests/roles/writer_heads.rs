@@ -130,6 +130,7 @@ fn a_writer_reads_the_incarnation_once_a_window_and_refuses_a_replaced_index() {
             split_max_bytes: None,
             default_pipeline: None,
             final_pipeline: None,
+            merge: Default::default(),
         }
     }
     fn write(role: &WriterRole, id: &str) -> bool {
