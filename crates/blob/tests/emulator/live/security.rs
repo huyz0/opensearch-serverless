@@ -164,6 +164,37 @@ fn an_interrupted_copy_converges_and_odd_keys_are_refused() {
 }
 
 #[test]
+fn a_rerun_after_restart_sweeps_what_a_stale_node_created() {
+    let (e, _) = catalog();
+    legacy(&e);
+    let s = LiveStore::open(e.clone(), "main/").unwrap();
+    create(&s, ROLES, b"roles-1");
+    s.journal_security().unwrap();
+    // A node not yet restarted makes a new set in the backing store.
+    let tenants = "main/security/tenants/_version";
+    let doc = "main/security/tenants/blob-t1";
+    e.create_register(tenants, b"tenants-1").unwrap();
+    e.put(doc, &mut SliceSource::new(b"tenant body"), &mut [0; 64])
+        .unwrap();
+    assert!(s.head(doc).unwrap().is_none(), "not in the journal yet");
+    assert_eq!(s.journal_security().unwrap(), 2);
+    assert_eq!(read(&s, tenants), b"tenants-1");
+    assert_eq!(get_all(&s, doc, ByteRange::Full).unwrap(), b"tenant body");
+    assert_eq!(read(&*e, tenants), MOVED);
+    // The journal is the source's copy now: a later stale register is only
+    // fenced, never written over the journal's.
+    let g = e
+        .read_register(tenants, &mut [0; 64])
+        .unwrap()
+        .unwrap()
+        .generation;
+    e.swap_register(tenants, g, b"tenants-stale").unwrap();
+    assert_eq!(s.journal_security().unwrap(), 1);
+    assert_eq!(read(&s, tenants), b"tenants-1");
+    assert_eq!(read(&*e, tenants), MOVED);
+}
+
+#[test]
 fn a_branch_forked_before_security_was_journaled_is_refused() {
     let (e, s) = catalog();
     s.fork("old", None, |_| panic!()).unwrap();

@@ -147,12 +147,17 @@ section wins.
   security document parses. A node still on the backing copy then fails
   its next write (its generation is stale) and its next read (the fence
   is no set), instead of losing a change behind the journal; restart the
-  source's nodes afterwards. A rerun skips fenced keys and copies what
-  changed. The copy is refused while any branch holds a pin, and a
-  branch whose pin predates the copy is refused at mount, so no branch
-  can read a cut without security or the source's live security. Cost:
-  one LIST page per 1,000 keys and a few requests per key, once. The
-  backing content blobs are left in place.
+  source's nodes afterwards and run the command once more, which sweeps
+  any register a node not yet restarted created meanwhile. The copy runs
+  in passes, each a fresh LIST, until a pass fences no register, so a
+  content blob written before its register was fenced is always copied.
+  A rerun skips fenced keys and copies what changed. The copy is refused
+  while any branch holds a pin, checked again in the control write that
+  marks the source, and a mount is refused while the source is unmarked,
+  so no branch can read a cut without security or the source's live
+  security. Cost: a LIST page per 1,000 keys a pass (two passes when no
+  one writes) and a few requests per key, once. The backing content blobs
+  are left in place.
 - **Credentials (Decision 3).** An API token record carries the
   deployment that issued it (`deployment`, absent on a source or plain
   cluster); a node admits a token only when that matches the deployment
@@ -168,7 +173,16 @@ section wins.
 - **Upgrade and rollback.** A previous build cannot open a source whose
   control register records journaled security, so there is no rollback
   after the copy. Existing sealed-prefix branches (ADR 0215) gain their
-  base's security at the next start of a new build.
+  base's security at the next start of a new build: a sealed child that
+  never wrote its own users or mappings then admits the base's users
+  under the base's mappings.
+- **Cost on a branched source (corrects the first bullet below).** On a
+  live source, security reads and writes now go through the journal like
+  index metadata: a refresh read costs a HEAD and a GET where it cost one
+  GET, and a write is a journal publish. That scales with nodes and the
+  security refresh interval, never with indices, and plain clusters
+  without a branch catalog are unchanged. A counted test of it is not
+  written yet.
 
 ## Consequences
 

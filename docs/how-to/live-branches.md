@@ -370,13 +370,22 @@ and store configured, and restart the source's nodes:
 oss-node branch journal-security
 ```
 
-It lists the source's `security/` prefix once, copies each object, and
+It lists the source's `security/` prefix (twice when nothing writes), copies each object, and
 leaves a fence value in place of each copied register, so a node still
 using the old copy fails its next security change rather than losing it.
-It is safe to rerun after an interruption. There is no rollback to an
+Until they restart, the source's nodes read the fence and answer secured
+requests as unavailable once their last good read ages out, and an
+interrupted copy leaves fenced sets unreadable until it is rerun. After
+restarting the source's nodes, run the command once more: it copies any
+set a node created on the old layout meanwhile. It is safe to rerun after
+an interruption. There is no rollback to an
 earlier build afterwards: it cannot open the source. A new source journals
-security from the start and needs no step. Sealed-prefix branches gain
-their base's security the same way when started by this build.
+security from the start and needs no step.
+
+Sealed-prefix branches gain their base's security the same way when
+started by this build. A sealed branch that never changed its own users
+or role mappings then admits the base's users under the base's mappings:
+check each such branch's security before starting it on this build.
 
 A source whose access register still holds registrations or a policy
 fence from a build that ran branch gateways refuses to open. Retire those
