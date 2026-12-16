@@ -71,9 +71,6 @@ pub struct Membership {
     /// Set while this node's last renewal did not land for a cause a retry
     /// can clear.
     pub(super) renew_failing: AtomicBool,
-    /// Set when a renewal landed after failing ones, until the lease thread
-    /// reads the fleet: its renewals have moved.
-    pub(super) refresh_soon: AtomicBool,
     /// The lifetime stamped on this node's lease when longer than the lease time, else 0.
     pub(super) stamp_millis: AtomicI64,
     /// The lifetime the last renewal stamped, 0 before the first.
@@ -144,7 +141,6 @@ impl Membership {
             revoked_seen: AtomicBool::new(false),
             renew_soon: AtomicBool::new(false),
             renew_failing: AtomicBool::new(false),
-            refresh_soon: AtomicBool::new(false),
             stamp_millis: AtomicI64::new(0),
             stamped_millis: AtomicI64::new(0),
             advertise_heartbeat: AtomicBool::new(false),

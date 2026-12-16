@@ -50,13 +50,6 @@ impl Membership {
         self.renew_failing.load(Ordering::Acquire)
     }
 
-    /// Whether a renewal landed after failing ones since the last call, and
-    /// clears it: retries move a node's renewals off its refreshes, so the
-    /// lease thread reads the fleet in the same tick to keep them together.
-    pub fn take_refresh_request(&self) -> bool {
-        self.refresh_soon.swap(false, Ordering::AcqRel)
-    }
-
     /// Notes how a renewal ended: failing when it did not land (the expiry
     /// this node stamped is still `before`) for a retryable cause; not
     /// failing once one lands, even when what followed it failed.
@@ -65,8 +58,6 @@ impl Membership {
             Ok(_) => false,
             Err(error) => self.own_expires_at_millis() == before && retryable(error),
         };
-        if self.renew_failing.swap(failing, Ordering::AcqRel) && !failing {
-            self.refresh_soon.store(true, Ordering::Release);
-        }
+        self.renew_failing.store(failing, Ordering::Release);
     }
 }

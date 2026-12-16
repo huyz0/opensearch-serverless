@@ -14,10 +14,11 @@ const MAX_TICK: Duration = Duration::from_secs(5);
 pub(super) struct Cadence {
     renew_every: Duration,
     refresh_every: Duration,
+    /// The last renewal due by its period: the phase renewals keep.
     renewed: Instant,
+    /// The last renewal of any kind, which a retry is spaced from.
+    tried: Instant,
     refreshed: Instant,
-    /// Set by a renewal asked for, so the fleet is read in the same tick.
-    refresh_asked: bool,
 }
 
 impl Cadence {
@@ -27,8 +28,8 @@ impl Cadence {
             renew_every,
             refresh_every,
             renewed: now,
+            tried: now,
             refreshed: now,
-            refresh_asked: false,
         }
     }
 
@@ -42,16 +43,19 @@ impl Cadence {
     /// Whether the lease is due for renewal at `now`; true once for each
     /// period, whether or not the renewal then succeeds (a renewal that
     /// failed for a cause a retry can clear is tried again sooner, by
-    /// [`Cadence::retry_due`]). A renewal `asked` for is due now and starts
-    /// the period afresh, and the refresh period with it: the fleet is read
-    /// in the same tick, so renewals and refreshes keep the phase they start
-    /// with (renewals moved alone, as a node's first renewal with the
-    /// heartbeat on moves them, had its fleet re-read far more leases).
+    /// [`Cadence::retry_due`]). A renewal `asked` for is due now, one more
+    /// in its period: the period keeps its phase, so renewals stay in the
+    /// tick of the refreshes they started with (a renewal asked for that
+    /// moved them, as a node's first with the heartbeat on did, had its
+    /// fleet re-read far more leases).
     pub(super) fn renew_due(&mut self, now: Instant, asked: bool) -> bool {
-        let due = asked || now.duration_since(self.renewed) >= self.renew_every;
-        if due {
+        let periodic = now.duration_since(self.renewed) >= self.renew_every;
+        if periodic {
             self.renewed = now;
-            self.refresh_asked |= asked;
+        }
+        let due = asked || periodic;
+        if due {
+            self.tried = now;
         }
         due
     }
@@ -59,13 +63,13 @@ impl Cadence {
     /// Whether a renewal that is `failing` (it did not land, for a cause a
     /// retry can clear) is tried again at `now`: once a quarter of the
     /// period, or a tick when that is longer, has passed since the last
-    /// attempt. Each retry starts the period afresh, so the first that lands
-    /// is the period's renewal; a node whose renewals land makes none.
+    /// attempt. A retry keeps the period's phase, like a renewal asked
+    /// for; a node whose renewals land makes none.
     pub(super) fn retry_due(&mut self, now: Instant, failing: bool) -> bool {
         let every = (self.tick_every()).max(self.renew_every.checked_div(4).unwrap_or_default());
-        let due = failing && now.duration_since(self.renewed) >= every;
+        let due = failing && now.duration_since(self.tried) >= every;
         if due {
-            self.renewed = now;
+            self.tried = now;
         }
         due
     }
@@ -77,14 +81,13 @@ impl Cadence {
 
     /// Whether the fleet is due to be read again at `now`.
     pub(super) fn refresh_due(&self, now: Instant) -> bool {
-        self.refresh_asked || now.duration_since(self.refreshed) >= self.refresh_every
+        now.duration_since(self.refreshed) >= self.refresh_every
     }
 
     /// The fleet was read at `now`; a read that failed is not noted, so the
     /// next tick tries again.
     pub(super) fn refreshed(&mut self, now: Instant) {
         self.refreshed = now;
-        self.refresh_asked = false;
     }
 }
 
@@ -216,9 +219,6 @@ pub(super) fn refresh(
     due: bool,
 ) -> Option<oss_cluster::lease::Refreshed> {
     pace(membership, &*settings.current());
-    // A renewal that landed after failing ones moved the renewal period:
-    // the refresh follows it, as it follows a renewal asked for.
-    let due = membership.take_refresh_request() || due;
     if !due && !membership.digest_due() {
         return None;
     }

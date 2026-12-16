@@ -117,33 +117,23 @@ fn a_long_period_still_ticks_every_five_seconds_so_an_asked_renewal_is_prompt() 
 }
 
 #[test]
-fn an_asked_renewal_is_due_now_and_restarts_the_period() {
+fn an_asked_renewal_is_due_now_and_keeps_the_period() {
     let start = Instant::now();
     let mut cadence = Cadence::new(ms(1000), ms(1000), start);
     assert!(!cadence.renew_due(start + ms(10), false));
     assert!(cadence.renew_due(start + ms(10), true), "asked for");
     assert!(
-        !cadence.renew_due(start + ms(1009), false),
-        "the period counts from the asked renewal"
+        !cadence.refresh_due(start + ms(10)),
+        "the refresh keeps its own period"
     );
-    assert!(cadence.renew_due(start + ms(1010), false));
-}
-
-#[test]
-fn an_asked_renewal_makes_the_refresh_due_in_the_same_tick() {
-    let start = Instant::now();
-    let mut cadence = Cadence::new(ms(1000), ms(1000), start);
-    assert!(cadence.renew_due(start + ms(400), true));
+    assert!(!cadence.renew_due(start + ms(999), false));
     assert!(
-        cadence.refresh_due(start + ms(400)),
-        "read with the renewal"
+        cadence.renew_due(start + ms(1000), false),
+        "the period keeps its phase: renewals stay in the refreshes' tick"
     );
-    cadence.refreshed(start + ms(400));
-    assert!(
-        !cadence.refresh_due(start + ms(1399)),
-        "from the asked one on"
-    );
-    assert!(cadence.refresh_due(start + ms(1400)));
+    assert!(cadence.refresh_due(start + ms(1000)));
+    assert!(!cadence.renew_due(start + ms(1999), false));
+    assert!(cadence.renew_due(start + ms(2000), false));
 }
 
 #[test]
