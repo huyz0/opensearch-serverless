@@ -150,3 +150,27 @@ Heartbeat counts over each turn, summed over the twelve nodes: every step zero i
 - The `cluster/members/` difference is all in two leases: with the heartbeat on, the digest writer's lease and the next one are read as often as every other lease; off, less often. It follows the mode in all six fleets, so the setting causes it, about 5 reads a minute for the fleet. Not traced to a code path. A likely cause: a node turning on its heartbeat asks for a renewal at once (`set_heartbeat_advertised`), which moves its renewal against the refresh that writes the digest, so the digest's copy of those leases runs down before the next one and other nodes read them from the store (inferred).
 - Pack-epoch HEADs were 48 a minute fewer with it on (an earlier run of the same test, printing these shapes, gave 240 off and 208 on). Not explained: no node judged anything (every heartbeat count was zero).
 - All keys: 43 reads a minute fewer with it on. The other key shapes printed (index-change stripes, cluster settings, pack ledgers and index, transport secret) were equal.
+
+## Z18: five-minute process fleets, heartbeat off and on (2026-12-16, provisional)
+
+`measure_long_process_fleets_in_a_random_order` (ignored): the Z13 fleet and load, each fleet counted for 300 s, in an order drawn from a printed seed. The sandbox restarted after eight of its ten fleets (seed 1797380270289398336: off, off, on, off, on, off, on, off); three more five-minute fleets (on, off, on) ran from the same build through `measure_process_fleets_with_the_heartbeat_off_and_on` with its turn set to 300 s for the run, printing reads by key. Eleven fleets, six off and five on:
+
+| fleet | heartbeat | bulk writes | write p50 | write p99 | searches | search p99 | reads/min | under members/ /min |
+|---|---|---|---|---|---|---|---|---|
+| A0 | off | 9,569 | 123.6 ms | 151.1 ms | 5,516 | 665.0 ms | 614 | 193.6 |
+| A1 | off | 9,669 | 120.7 ms | 236.8 ms | 9,108 | 401.2 ms | 497 | 191.8 |
+| A2 | on | 9,670 | 120.8 ms | 236.6 ms | 11,688 | 331.4 ms | 648 | 288.0 |
+| A3 | off | 9,710 | 121.3 ms | 233.6 ms | 8,211 | 405.9 ms | 496 | 190.8 |
+| A4 | on | 9,725 | 120.9 ms | 234.2 ms | 8,798 | 403.8 ms | 578 | 283.2 |
+| A5 | off | 9,779 | 119.9 ms | 235.2 ms | 10,047 | 343.4 ms | 703 | 190.0 |
+| A6 | on | 9,847 | 119.4 ms | 232.9 ms | 11,828 | 239.9 ms | 584 | 288.0 |
+| A7 | off | 9,898 | 119.0 ms | 232.7 ms | 12,390 | 212.4 ms | 646 | 190.6 |
+| B0 | on | 9,479 | 125.1 ms | 150.0 ms | 3,906 | 744.9 ms | 727 | 307.2 |
+| B1 | off | 9,776 | 120.1 ms | 234.7 ms | 9,925 | 356.0 ms | 495 | 189.8 |
+| B2 | on | 9,722 | 120.2 ms | 236.6 ms | 10,894 | 331.9 ms | 642 | 283.2 |
+
+- Writes: the mean of the fleets' write p99 is 220.7 ms off and 218.1 ms on, within the 5% rule; p99 sits at about 150 ms or 235 ms in either mode, and the 150 ms fleets were each the first of their run (A0 off, B0 on), as was the slowest search p99 of each run.
+- Searches: p99 212 to 665 ms off, 240 to 745 ms on; fleet-to-fleet spread is larger than any difference between modes.
+- Every heartbeat count stayed zero: no suspect in any fleet.
+- Reads under `cluster/members/`: about 190 a minute off and 283 to 307 on. By key (B0 on, B1 off): the members index and digest 36 a minute each in both; with it on every lease was read 19.6 times a minute, with it off 3.0 (the digest writer, p0) rising with the node id to 18.0 (p9 to p11). Over one minute (Z15) the same fleets read each lease 3 to 7 times a minute, so the reads grow after the first minute in both modes. A fleet whose lease digest worked as designed would read each lease about 3 times a minute (the digest writer's reads) plus few others: the digest is not saving most of the reads it should, in either mode, and the heartbeat's renewals make it worse. Followed up as Z19.
+

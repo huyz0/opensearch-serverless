@@ -21,7 +21,7 @@ mod suite_rig;
 
 use std::time::Duration;
 
-use load_rig::{INDEX, report, with_load};
+use load_rig::{INDEX, Taken, percentile, report, with_load};
 use oss_blob::S3Op;
 use proc_rig::{Proc, spawn};
 use suite_rig::{Cluster, wait_for};
@@ -135,9 +135,10 @@ fn heartbeat_counts(node: &Proc) -> [u64; 5] {
     STEPS.map(|step| number(heartbeat, step).expect("a count"))
 }
 
-/// One fleet started with the heartbeat `on` or off, counted for a turn:
-/// what it took, and each node's heartbeat counts over the turn.
-fn one_fleet(fleet: usize, on: bool) {
+/// One fleet started with the heartbeat `on` or off, counted for `turn`
+/// (with the reads by key shape when `shapes`): what it took, its latencies
+/// sorted, and each node's heartbeat counts over the turn printed.
+fn one_fleet(fleet: usize, on: bool, turn: Duration, shapes: bool) -> Taken {
     let cluster = Cluster::new(TTL_MS, 4, false).expect("emulated");
     cluster.put_setting("serverless.lease.ttl_millis", &TTL_MS.to_string());
     cluster.put_setting(
@@ -183,10 +184,12 @@ fn one_fleet(fleet: usize, on: bool) {
         std::thread::sleep(Duration::from_millis(TTL_MS / 3) + Duration::from_secs(5));
         let before: Vec<[u64; 5]> = nodes.iter().map(heartbeat_counts).collect();
         let (all, members) = (under(&cluster, ""), under(&cluster, "cluster/members/"));
-        let shapes = by_shape(&cluster);
-        let mut t = load.count(TURN);
+        let seen = shapes.then(|| by_shape(&cluster));
+        let mut t = load.count(turn);
         let minutes = t.counted.as_secs_f64() / 60.0;
-        print_shapes(&shapes, &by_shape(&cluster), minutes);
+        if let Some(seen) = seen {
+            print_shapes(&seen, &by_shape(&cluster), minutes);
+        }
         t.reads = under(&cluster, "") - all;
         t.members_reads = under(&cluster, "cluster/members/") - members;
         let after: Vec<[u64; 5]> = nodes.iter().map(heartbeat_counts).collect();
@@ -212,12 +215,70 @@ fn one_fleet(fleet: usize, on: bool) {
             .is_none_or(|v| !v.contains('#')),
         "no verdict slot is taken"
     );
+    t
 }
 
 #[test]
 #[ignore = "a measurement: about twenty minutes; run with --ignored --nocapture"]
 fn measure_process_fleets_with_the_heartbeat_off_and_on() {
     for (fleet, on) in FLEETS.into_iter().enumerate() {
-        one_fleet(fleet, on);
+        one_fleet(fleet, on, TURN, true);
+    }
+}
+
+/// Fleets a mode in the long measurement.
+const LONG_FLEETS: usize = 5;
+
+/// How long each fleet of the long measurement is counted.
+const LONG_TURN: Duration = Duration::from_secs(300);
+
+/// `LONG_FLEETS` off and as many on, in an order drawn from `seed`.
+fn long_order(seed: u64) -> Vec<bool> {
+    let mut order: Vec<bool> = (0..LONG_FLEETS * 2).map(|i| i % 2 == 1).collect();
+    let mut x = seed | 1;
+    for i in (1..order.len()).rev() {
+        // xorshift: enough to shuffle a measurement's order.
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        order.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+    order
+}
+
+#[test]
+fn the_long_order_has_as_many_fleets_of_each_mode_and_depends_on_the_seed() {
+    let order = long_order(7);
+    assert_eq!(order.iter().filter(|on| **on).count(), LONG_FLEETS);
+    assert_eq!(order.len(), LONG_FLEETS * 2);
+    assert_ne!(order, long_order(8));
+}
+
+#[test]
+#[ignore = "a measurement: about seventy minutes; run with --ignored --nocapture"]
+fn measure_long_process_fleets_in_a_random_order() {
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_nanos() as u64;
+    let order = long_order(seed);
+    println!("seed {seed}: order {order:?}");
+    let mut p99s: [Vec<(Duration, Duration)>; 2] = [Vec::new(), Vec::new()];
+    for (fleet, on) in order.into_iter().enumerate() {
+        let t = one_fleet(fleet, on, LONG_TURN, false);
+        p99s[usize::from(on)].push((percentile(&t.writes, 99), percentile(&t.searches, 99)));
+    }
+    for (on, seen) in p99s.iter().enumerate() {
+        let mean = |f: fn(&(Duration, Duration)) -> Duration| {
+            seen.iter().map(f).sum::<Duration>() / seen.len() as u32
+        };
+        println!(
+            "on={}: write p99s {:?} mean {:?}; search p99s {:?} mean {:?}",
+            on == 1,
+            seen.iter().map(|p| p.0).collect::<Vec<_>>(),
+            mean(|p| p.0),
+            seen.iter().map(|p| p.1).collect::<Vec<_>>(),
+            mean(|p| p.1),
+        );
     }
 }

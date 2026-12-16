@@ -53,7 +53,8 @@ impl Taken {
     }
 }
 
-fn percentile(sorted: &[Duration], p: usize) -> Duration {
+/// The `p`th percentile of `sorted` latencies.
+pub fn percentile(sorted: &[Duration], p: usize) -> Duration {
     let at = (sorted.len() * p / 100).min(sorted.len().saturating_sub(1));
     sorted.get(at).copied().unwrap_or_default()
 }

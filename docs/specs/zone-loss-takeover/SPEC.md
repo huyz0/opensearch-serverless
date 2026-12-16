@@ -190,6 +190,10 @@ Built (`crates/cluster/src/lease/self_fence.rs`), no setting (it changes behavio
 - A dead notice that arrives after the node renewed again (up to three watchers send one) stops it until its next renewal, one tick (5 s): a liveness cost only.
 - The ack-based fence of AC-2 stays required before `anchor` (where peers revoke on agreement alone), with its one-way partition, pause and loss tests. Under `anchor` a notice landing between a renewal's swap and the clearing of the flag would be wiped by it; to fix with `anchor` by tying the flag to the renewal it belongs to.
 
+## Z18. Five-minute process fleets (2026-12-16)
+
+Blocker (3) of the Z13 decision, in part: `measure_long_process_fleets_in_a_random_order` runs five fleets a mode of twelve node processes, each counted for five minutes, in an order drawn from a printed seed (`long_order`). Eleven fleets ran (six off, five on; RESULTS.md Z18). Write p99 met the 5% rule (fleet mean 220.7 ms off, 218.1 ms on); search p99 spread more between fleets than between modes; no suspect anywhere. Not met: switched fleets were not run. Found: reads under `cluster/members/` were about 190 a minute off and about 290 on, nearly all lease GETs, and in both modes far more than the lease digest is meant to leave (Z19).
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -214,3 +218,4 @@ Built (`crates/cluster/src/lease/self_fence.rs`), no setting (it changes behavio
 - AC-20 (Z15): the emulator gives its reads by key, and the process-fleet measurement prints every key read under `cluster/members/` with the heartbeat off and on.
 - AC-21 (Z16): split 60/40 and 90/10, observers revoke nobody while both sides renew; with the small side lapsed it revokes nobody and the large side at most the cluster's cap; with the large side lapsed the small side stands down; a paused observer takes no verdict; a peer told nothing finds the node off the index and drops it at its next refresh.
 - AC-22 (Z17): while its lease answers heartbeats, a node stops holding it good before any peer within the skew margin finds it two renewals behind, and a verdict never revokes a lease that does not answer heartbeats; a failed renewal retried in time leaves no gap; a revoked renewal or a dead notice stops it at once, with no request, until a renewal lands.
+- AC-23 (Z18): booted, provisional: five fleets a mode of twelve node processes, five minutes each, in a seeded random order; every request answered and no verdict taken; write and search p99 and reads by key printed.
