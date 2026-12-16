@@ -270,12 +270,16 @@ impl Membership {
                     node_id: lease.node_id.clone(),
                 });
             }
+            // Our own renewal that landed with its answer lost: see `own_copy`.
+            let mut own_copy = false;
             let actual = match self.store.read_register(&key, &mut own.read)? {
                 Some(read) => {
                     // An unreadable lease is not a duplicate: retry against
                     // whatever generation is stored.
                     let stored = own.read.get(..read.len).unwrap_or_default();
-                    if let Ok(other) = NodeLease::parse(stored)
+                    let parsed = NodeLease::parse(stored);
+                    own_copy = super::nudge::own_copy(&parsed, lease, now);
+                    if let Ok(other) = parsed
                         && other.ephemeral_id != lease.ephemeral_id
                         && other.expires_at_millis > now
                         && other.address != lease.address
@@ -292,17 +296,18 @@ impl Membership {
                 }
                 None => ABSENT_GENERATION,
             };
+            // The register moved underneath, most often because a refresh
+            // pruned it while this node was away: a node that held a lease
+            // and finds it gone may have been replaced. Noted before the
+            // swap, so a swap whose answer is lost cannot drop it.
+            if own.generation != ABSENT_GENERATION && !own_copy {
+                self.revoked_seen.store(true, Ordering::Release);
+            }
             outcome = self.store.swap_register(&key, actual, value)?;
             if let SwapOutcome::Conflict(_) = outcome {
                 return Err(ClusterError::Contended);
             }
-            // The register moved underneath, most often because a refresh
-            // pruned it while this node was away: whatever it remembered
-            // about being enrolled is no evidence now. A node that held a
-            // lease and finds it gone may have been replaced.
-            if own.generation != ABSENT_GENERATION {
-                self.revoked_seen.store(true, Ordering::Release);
-            }
+            // Whatever it remembered about being enrolled is no evidence now.
             own.enrolled = false;
             own.force_swap = true;
         }
