@@ -169,6 +169,21 @@ impl<'a> IndexLifecycle<'a> {
         expected_uuid: Option<&str>,
         now_millis: i64,
     ) -> Result<Option<Deleted>, MetaError> {
+        self.delete_index_with(name, expected_uuid, now_millis, |_, _| {})
+    }
+
+    /// Notify local writers immediately after removing the descriptor,
+    /// including when a later head or alias cleanup fails.
+    ///
+    /// # Errors
+    /// As for [`Self::delete_index`].
+    pub fn delete_index_with(
+        &mut self,
+        name: &str,
+        expected_uuid: Option<&str>,
+        now_millis: i64,
+        removed: impl FnOnce(&str, u32),
+    ) -> Result<Option<Deleted>, MetaError> {
         let Some(read) = self.read(name)? else {
             return Ok(None);
         };
@@ -200,6 +215,7 @@ impl<'a> IndexLifecycle<'a> {
         {
             return Ok(None);
         }
+        removed(&read.uuid, read.shards);
         if conditional {
             self.heads.delete_if_unchanged(name, &owned)?;
         } else {

@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 
 use super::error::MappingError;
 use super::json::Json;
+use super::knn_extended::extended_params_ok;
 use super::params::parse_int;
 use super::types::KNN_NO_DIMENSION;
 
@@ -82,7 +83,7 @@ impl KnnMethod {
                 let order: &[&str] = if omitted || self.engine.as_deref() == Some("faiss") {
                     &["ef_search", "ef_construction", "m", "encoder"]
                 } else {
-                    &["ef_construction", "m"]
+                    &["ef_construction", "m", "quantizer"]
                 };
                 for key in order {
                     if let Some((_, v)) = params.iter().find(|(k, _)| k == key) {
@@ -123,7 +124,7 @@ pub fn parse_dimension(name: &str, node: &Json) -> Result<i32, MappingError> {
     Ok(value)
 }
 
-/// Reads `data_type`: `float` and `byte` are indexed.
+/// Reads `data_type`: `float`, `byte`, `half_float` and `binary` are indexed.
 ///
 /// # Errors
 ///
@@ -134,12 +135,8 @@ pub fn parse_data_type(node: &Json) -> Result<String, MappingError> {
     match text.to_ascii_lowercase().as_str() {
         "float" => Ok(text),
         "byte" => Ok("BYTE".to_owned()),
-        "binary" | "half_float" => {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            Err(MappingError::unsupported(&format!(
-                "knn_vector data_type [{text}]"
-            )))
-        }
+        "half_float" => Ok("HALF_FLOAT".to_owned()),
+        "binary" => Ok("BINARY".to_owned()),
         _ => Err(MappingError::illegal_argument(
             "Invalid value provided for [data_type] field. Supported values are [binary,byte,float,half_float]",
         )),
@@ -305,14 +302,14 @@ pub fn resolve(
         Some("lucene") => {}
         Some("extended") => {
             if !matches!(method.name.as_str(), "ivf" | "disk_hnsw")
-                || space != "l2"
+                || !matches!(space, "l2" | "cosinesimil" | "innerproduct")
                 || method
                     .params
                     .as_ref()
-                    .is_none_or(|params| !params.is_empty())
+                    .is_none_or(|params| !extended_params_ok(&method.name, params))
             {
                 return Err(MappingError::unsupported(
-                    "extended k-NN requires ivf or disk_hnsw, l2, and default parameters",
+                    "extended k-NN requires ivf or disk_hnsw, l2, cosinesimil or innerproduct, and default parameters",
                 ));
             }
             check_dimension(dimension, "extended")?;
@@ -444,6 +441,11 @@ impl Mapping {
         stored: bool,
         previous: Option<&Mapping>,
     ) -> Result<(), MappingError> {
+        for (name, leaf) in self.leaves() {
+            if leaf.ty() == FieldType::Knn {
+                super::knn_quantization::check_quantization_params(&name, leaf)?;
+            }
+        }
         if options.knn == Some(false) {
             return super::knn_exact::apply(&mut self.root, previous.map(|p| &p.root));
         }

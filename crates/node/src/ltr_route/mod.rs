@@ -14,6 +14,7 @@ mod objects;
 mod retrieve;
 mod routes;
 mod stats;
+mod stock_stats;
 mod stores;
 
 use std::sync::Arc;
@@ -287,6 +288,7 @@ impl LtrService {
         let (store, name) = (Self::store_of(req)?, Self::name_of(req)?);
         let body = Self::body_json(req, Object::FeatureSet)?;
         let set = FeatureSet::from_put(&name, &body).map_err(bad)?;
+        objects::validate(set.features.as_slice(), &body).map_err(bad)?;
         let mut marker = self.marker(req, 0)?;
         self.store_doc(
             Object::FeatureSet,
@@ -307,6 +309,7 @@ impl LtrService {
         let (store, name) = (Self::store_of(req)?, Self::name_of(req)?);
         let body = Self::body_json(req, Object::Feature)?;
         let doc = objects::feature_from_put(&name, &body).map_err(bad)?;
+        objects::validate(std::slice::from_ref(&doc["feature"]), &body).map_err(bad)?;
         let mut marker = self.marker(req, 0)?;
         self.require_store(&store, &mut marker)?;
         self.store_doc(Object::Feature, &store, &name, &doc, &mut marker, resp)
@@ -350,6 +353,7 @@ impl LtrService {
         if set.features.len() > oss_reader::ltr::MAX_FEATURES {
             return Err(bad("a feature set holds at most 10000 features"));
         }
+        objects::check_derived(&set.features).map_err(bad)?;
         self.store_doc(
             Object::FeatureSet,
             &store,

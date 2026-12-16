@@ -40,6 +40,27 @@ pub struct Directory {
     pub pad: AtomicUsize,
     /// Send every answer a byte at a time, this many milliseconds apart.
     pub drip_ms: std::sync::atomic::AtomicU64,
+    /// The TLS a StartTLS request raises the connection to; none refuses StartTLS.
+    pub starttls: Mutex<Option<Arc<rustls::ServerConfig>>>,
+    /// The result code a StartTLS request gets.
+    pub starttls_code: std::sync::atomic::AtomicU32,
+    /// Plain bytes sent right after a successful StartTLS answer.
+    pub starttls_inject: AtomicBool,
+    /// Every bind answers 51 (busy).
+    pub busy: AtomicBool,
+    /// Accept connections and never answer.
+    pub mute: AtomicBool,
+}
+
+/// A stream the fake serves on: plain TCP, or TLS over it after StartTLS.
+pub trait Stream: Read + Write {}
+
+impl<T: Read + Write> Stream for T {}
+
+/// What the request loop asks of the connection when it ends.
+enum Next {
+    Done,
+    StartTls(Arc<rustls::ServerConfig>),
 }
 
 pub fn start(directory: &Arc<Directory>) -> u16 {
@@ -56,7 +77,7 @@ pub fn start(directory: &Arc<Directory>) -> u16 {
     port
 }
 
-fn read_message(stream: &mut TcpStream) -> Option<Vec<u8>> {
+fn read_message(stream: &mut dyn Stream) -> Option<Vec<u8>> {
     let mut head = [0u8; 2];
     stream.read_exact(&mut head).ok()?;
     let mut all = head.to_vec();
@@ -125,7 +146,7 @@ fn whole(e: &oss_node::security_ldap::ber::Element<'_>) -> Vec<u8> {
     tlv(e.tag, e.body)
 }
 
-fn send(d: &Directory, stream: &mut TcpStream, bytes: &[u8]) {
+fn send(d: &Directory, stream: &mut dyn Stream, bytes: &[u8]) {
     let drip = d.drip_ms.load(Ordering::SeqCst);
     if drip == 0 {
         let _ = stream.write_all(bytes);
@@ -141,14 +162,28 @@ fn send(d: &Directory, stream: &mut TcpStream, bytes: &[u8]) {
 }
 
 fn serve(d: &Arc<Directory>, mut stream: TcpStream) {
-    while let Some(raw) = read_message(&mut stream) {
+    if d.mute.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_secs(10));
+        return;
+    }
+    if let Next::StartTls(config) = serve_on(d, &mut stream) {
+        let Ok(conn) = rustls::ServerConnection::new(config) else {
+            return;
+        };
+        let mut tls = rustls::StreamOwned::new(conn, stream);
+        serve_on(d, &mut tls);
+    }
+}
+
+fn serve_on(d: &Arc<Directory>, stream: &mut dyn Stream) -> Next {
+    while let Some(raw) = read_message(stream) {
         let delay = *d.delay.lock().expect("lock");
         if !delay.is_zero() {
             std::thread::sleep(delay);
         }
         if d.garbage.load(Ordering::SeqCst) {
             let _ = stream.write_all(b"\xff\xff\xff not ldap");
-            return;
+            return Next::Done;
         }
         let m = element(&raw).expect("message");
         let kids = children(m.body).expect("kids");
@@ -161,6 +196,10 @@ fn serve(d: &Arc<Directory>, mut stream: TcpStream) {
                 let dn = String::from_utf8_lossy(parts[1].body).into_owned();
                 let pw = String::from_utf8_lossy(parts[2].body).into_owned();
                 // An empty password is an anonymous bind, which succeeds, as on a real server.
+                if d.busy.load(Ordering::SeqCst) {
+                    send(d, stream, &message(id, &result(0x61, 51)));
+                    continue;
+                }
                 let ok = pw.is_empty()
                     || d.passwords
                         .lock()
@@ -169,7 +208,7 @@ fn serve(d: &Arc<Directory>, mut stream: TcpStream) {
                         .any(|(u, p)| *u == dn && *p == pw);
                 send(
                     d,
-                    &mut stream,
+                    stream,
                     &message(id, &result(0x61, if ok { 0 } else { 49 })),
                 );
             }
@@ -200,12 +239,27 @@ fn serve(d: &Arc<Directory>, mut stream: TcpStream) {
                     }
                     let mut body = octets(e.dn.as_bytes());
                     body.extend(tlv(SEQUENCE, &attrs));
-                    send(d, &mut stream, &message(id, &tlv(0x64, &body)));
+                    send(d, stream, &message(id, &tlv(0x64, &body)));
                 }
-                send(d, &mut stream, &message(id, &result(0x65, code)));
+                send(d, stream, &message(id, &result(0x65, code)));
             }
-            0x42 => return,
+            0x77 => {
+                let code = d.starttls_code.load(Ordering::SeqCst);
+                let config = d.starttls.lock().expect("lock").clone();
+                let code = if config.is_some() { code } else { 2 };
+                let mut body = result(0x78, code)[2..].to_vec();
+                body.extend(tlv(0x8a, b"1.3.6.1.4.1.1466.20037"));
+                send(d, stream, &message(id, &tlv(0x78, &body)));
+                if d.starttls_inject.load(Ordering::SeqCst) {
+                    send(d, stream, &message(99, &result(0x61, 0)));
+                }
+                if let (0, Some(config)) = (code, config) {
+                    return Next::StartTls(config);
+                }
+            }
+            0x42 => return Next::Done,
             other => panic!("operation {other:#x}"),
         }
     }
+    Next::Done
 }

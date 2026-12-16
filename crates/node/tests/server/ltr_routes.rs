@@ -210,8 +210,8 @@ fn an_invalid_feature_set_or_model_is_a_400() {
         (LINEAR.replace("model/linear", "model/other"), "unknown model type"),
         (LINEAR.replace("\"name\":\"lin\",", ""), "needs a [name]"),
         (
-            r###"{"model":{"name":"m","model":{"type":"model/ranklib","definition":"## AdaRank\n<ensemble/>"}}}"###.to_owned(),
-            "AdaRank",
+            r###"{"model":{"name":"m","model":{"type":"model/ranklib","definition":"## Mystery\n<ensemble/>"}}}"###.to_owned(),
+            "Mystery",
         ),
     ] {
         let put = call(&r, "POST", "/_ltr/_featureset/fs/_createmodel", Some(body.as_str()));

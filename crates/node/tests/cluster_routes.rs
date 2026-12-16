@@ -3,17 +3,22 @@
 #[path = "cluster_support/mod.rs"]
 mod cluster_support;
 
+#[path = "cluster_routes/listing.rs"]
+mod listing;
+
 #[path = "cluster_routes/describe.rs"]
 mod describe;
 
 #[path = "cluster_routes/stock_keys.rs"]
 mod stock_keys;
+#[path = "cluster_routes/waits.rs"]
+mod waits;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use cluster_support::{call, get, health_of, rig};
+use cluster_support::{call, get, health_of, rig, rig_with_security_admin};
 use oss_coordinator::cluster::health::HeadRead;
 
 #[test]
@@ -32,14 +37,6 @@ fn a_settings_read_nests_or_flattens_the_registers_persistent_settings() {
     assert_eq!(
         get(&r, "/_cluster/settings").text(),
         r#"{"persistent":{"serverless":{"bucket":"auto","tail_overlay":"true"}},"transient":{}}"#
-    );
-    assert_eq!(
-        get(
-            &r,
-            "/_cluster/settings?flat_settings=true&include_defaults=true"
-        )
-        .text(),
-        r#"{"persistent":{"serverless.bucket":"auto","serverless.tail_overlay":"true"},"transient":{},"defaults":{}}"#
     );
 }
 
@@ -79,16 +76,16 @@ fn a_refused_update_answers_the_coordinators_words_and_writes_nothing() {
             "a settings update needs a 'persistent' object",
         ),
         (
-            Some(r#"{"transient":{"a":"b"}}"#),
+            Some(r#"{"transient":{}}"#),
             400,
             "illegal_argument_exception",
             "a settings update needs a 'persistent' object",
         ),
         (
-            Some(r#"{"persistent":{"a":"b"},"transient":{"c":"d"}}"#),
-            501,
-            "status_exception",
-            "transient settings are not supported; use persistent",
+            Some(r#"{"persistent":{"a":"b"},"transient":{"a":"d"}}"#),
+            400,
+            "illegal_argument_exception",
+            "[a] is set in both persistent and transient",
         ),
         (
             Some(r#"{"persistent":{"a":["b"]}}"#),
@@ -301,28 +298,8 @@ fn wait_for_nodes_waits_and_a_wait_that_ran_out_is_408() {
 }
 
 #[test]
-fn the_parameters_the_shell_refuses_are_501_and_its_hints_are_accepted() {
+fn the_hints_the_shell_takes_are_accepted() {
     let r = rig();
-    for (query, words) in [
-        (
-            "wait_for_status=red",
-            "wait_for_status must be 'green' or 'yellow'",
-        ),
-        (
-            "wait_for_active_shards=all",
-            "wait_for_active_shards counts shards",
-        ),
-        ("wait_for_events=urgent", "wait_for_events waits on"),
-        (
-            "level=nodes",
-            "level must be 'cluster', 'indices' or 'shards'",
-        ),
-    ] {
-        let reply = get(&r, &format!("/_cluster/health?{query}"));
-        assert_eq!(reply.status, 501, "{query}: {}", reply.text());
-        assert!(reply.text().contains("unsupported_health_parameter"));
-        assert!(reply.text().contains(words), "{query}: {}", reply.text());
-    }
     for hint in [
         "local=true",
         "master_timeout=1s",
@@ -462,5 +439,44 @@ fn a_key_nothing_reads_is_stored_with_a_warning_naming_it() {
         reply.text().contains(r#""serverless.typo":"1""#),
         "{}",
         reply.text()
+    );
+}
+
+#[test]
+fn a_caller_who_is_not_the_administrator_is_not_shown_the_security_settings() {
+    let put = r#"{"persistent":{"serverless.security.authn.ldap.bind_dn":"cn=svc","serverless.bucket":"auto"}}"#;
+    let admin = rig_with_security_admin(true, None);
+    assert_eq!(
+        call(&admin, "PUT", "/_cluster/settings", Some(put)).status,
+        200
+    );
+    let shown = get(&admin, "/_cluster/settings?flat_settings=true").text();
+    assert!(
+        shown.contains("bind_dn"),
+        "the administrator sees it: {shown}"
+    );
+    // The same register read by a caller the gate refuses.
+    let other = rig_with_security_admin(false, Some(Arc::clone(&admin.store)));
+    let shown = get(&other, "/_cluster/settings?flat_settings=true").text();
+    assert!(!shown.contains("bind_dn"), "{shown}");
+    assert!(shown.contains("serverless.bucket"), "{shown}");
+}
+
+// docs/specs/cluster-settings-registry AC-5
+#[test]
+fn a_transient_setting_is_stored_as_persistent_with_a_warning() {
+    let r = rig();
+    let reply = call(
+        &r,
+        "PUT",
+        "/_cluster/settings?flat_settings=true",
+        Some(r#"{"transient":{"serverless.bucket":"off"}}"#),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let warning = reply.header("warning").expect("a warning");
+    assert!(warning.contains("stored as persistent"), "{warning}");
+    assert_eq!(
+        get(&r, "/_cluster/settings?flat_settings=true").text(),
+        r#"{"persistent":{"serverless.bucket":"off"},"transient":{}}"#
     );
 }

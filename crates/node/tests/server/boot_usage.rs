@@ -409,3 +409,50 @@ fn a_write_to_an_index_pinning_a_module_the_store_lacks_moves_the_refusal_metric
     );
     assert!(sample(&node) > before, "the refusal was counted");
 }
+
+// docs/specs/request-counters AC-1, AC-2, AC-4
+#[test]
+fn a_booted_node_counts_its_requests_by_kind_and_times_them() {
+    let dir = TempDir::new("boot-request-counters");
+    let node = boot(dir.path(), Some("true"));
+    assert_eq!(call(&node, "PUT", "/logs", None).status, 200);
+    for id in ["1", "2"] {
+        let doc = call(
+            &node,
+            "PUT",
+            &format!("/logs/_doc/{id}"),
+            Some(r#"{"n":1}"#),
+        );
+        assert_eq!(doc.status, 201, "{}", doc.text());
+    }
+    assert_eq!(call(&node, "GET", "/logs/_doc/1", None).status, 200);
+    assert_eq!(call(&node, "POST", "/logs/_refresh", None).status, 200);
+    for _ in 0..3 {
+        let body = Some(r#"{"query":{"match_all":{}}}"#);
+        assert_eq!(call(&node, "POST", "/logs/_search", body).status, 200);
+    }
+    let text = call(&node, "GET", "/_prometheus/metrics", None).text();
+    let line = |want: &str| text.lines().any(|l| l == want);
+    assert!(line("oss_http_requests_total{kind=\"search\"} 3"), "{text}");
+    assert!(line("oss_http_requests_total{kind=\"write\"} 2"), "{text}");
+    assert!(line("oss_http_requests_total{kind=\"get\"} 1"), "{text}");
+    assert!(line("oss_http_requests_total{kind=\"bulk\"} 0"), "{text}");
+    assert!(
+        line("oss_http_request_failures_total{kind=\"search\"} 0"),
+        "{text}"
+    );
+    assert!(
+        line("oss_http_request_duration_seconds_bucket{kind=\"search\",le=\"+Inf\"} 3"),
+        "{text}"
+    );
+    assert!(
+        line("oss_http_request_duration_seconds_count{kind=\"search\"} 3"),
+        "{text}"
+    );
+    // The scrape itself and the index creation are other requests.
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("oss_http_requests_total{kind=\"other\"} ")),
+        "{text}"
+    );
+}

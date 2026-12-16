@@ -1,10 +1,45 @@
-//! A node told to stop: it stops serving, gives its shards back, and
-//! releases its lease.
+//! A node told to stop: it drains if a wait is set, stops serving, gives
+//! its shards back, and releases its lease.
 
 use super::Node;
 use crate::writer::HibernatePass;
 
 impl Node {
+    /// Drains a node told to stop before it retires, so a load balancer that
+    /// steers by `GET /_serverless/ready` stops sending to it first: the node
+    /// answers not ready, keeps serving and renewing, and waits what is left
+    /// of `wait_millis` since its drain started. 0 waits nothing; a node
+    /// still warming or already drained that long does not wait.
+    pub fn drain_for_stop(&self, wait_millis: u64) -> crate::lifecycle::StopDrain {
+        let drain = crate::lifecycle::stop_drain(
+            &self.readiness,
+            &self.events,
+            std::time::Duration::from_millis(wait_millis),
+        );
+        match drain {
+            crate::lifecycle::StopDrain::Wait {
+                left,
+                already_draining,
+            } => {
+                oss_obs::info!(
+                    "draining before retiring",
+                    wait_millis = wait_millis,
+                    left_millis = u64::try_from(left.as_millis()).unwrap_or(u64::MAX),
+                    already_draining = already_draining
+                );
+                std::thread::sleep(left);
+            }
+            crate::lifecycle::StopDrain::NeverReady => {
+                oss_obs::info!(
+                    "retiring without the stop drain: the node never became ready",
+                    wait_millis = wait_millis
+                );
+            }
+            crate::lifecycle::StopDrain::Off => {}
+        }
+        drain
+    }
+
     /// Stops serving first, so nothing wakes a shard again, then publishes
     /// and gives back every shard the writer role holds. Dropping the node
     /// afterwards releases its member lease. The answer says what the

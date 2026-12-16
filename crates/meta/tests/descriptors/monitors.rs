@@ -6,7 +6,10 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_blob::S3Op::{Delete, Get, Put};
 use oss_format::{MAX_MONITORS, MonitorEntry, MonitorIndex, monitor_index_key};
-use oss_meta::{AlertRegistry, MetaError, MonitorPut, Monitors, PutGuard, PutOutcome, PutRefusal};
+use oss_meta::{
+    AlertRegistry, MetaError, MonitorDeleted, MonitorPut, Monitors, PutGuard, PutOutcome,
+    PutRefusal,
+};
 use oss_testkit::budget;
 
 use crate::probe::Quirky;
@@ -344,6 +347,7 @@ fn a_put_landing_before_the_removals_shard_read_keeps_the_tenant() {
                     updated_ms: 1,
                     version: 1,
                     seq_no: 1,
+                    delegates: Vec::new(),
                 },
             )
             .unwrap();
@@ -405,5 +409,84 @@ fn a_guarded_put_refuses_for_a_missing_id_or_a_stale_seq_no_and_writes_nothing()
         assert_eq!((other.version, other.seq_no), (1, 3), "{:?}", b.kind);
         let entry = m.index().unwrap().get("m1").cloned().unwrap();
         assert_eq!((entry.version, entry.seq_no), (2, 2), "{:?}", b.kind);
+    }
+}
+
+fn put_workflow(m: &Monitors, id: &str, delegates: &[&str], guard: PutGuard) -> PutOutcome {
+    let delegates: Vec<String> = delegates.iter().map(|d| (*d).to_owned()).collect();
+    m.put_entry(
+        id,
+        b"{\"w\":1}",
+        (false, "period:1:MINUTES", &delegates),
+        1_000,
+        guard,
+    )
+    .unwrap()
+}
+
+// docs/specs/alerting-workflows AC-1, AC-2: a workflow names monitors, and a
+// monitor a workflow names cannot be deleted, all inside the one index swap.
+#[test]
+fn a_workflow_needs_monitor_delegates_and_pins_them_against_deletion() {
+    for b in all() {
+        let m = monitors(&b, "acme");
+        put(&m, "m1", "{}", false);
+        put(&m, "m2", "{}", false);
+        assert_eq!(
+            put_workflow(&m, "w0", &["m1", "nope"], PutGuard::Any),
+            PutOutcome::Refused(PutRefusal::BadDelegate)
+        );
+        stored(put_workflow(&m, "w1", &["m1", "m2"], PutGuard::Absent));
+        assert_eq!(
+            put_workflow(&m, "w2", &["w1"], PutGuard::Any),
+            PutOutcome::Refused(PutRefusal::BadDelegate)
+        );
+        assert!(m.index().unwrap().get("w1").unwrap().is_workflow());
+        // Each kind is invisible to the other's put and delete.
+        assert_eq!(
+            m.put(
+                "w1",
+                b"{}",
+                false,
+                "period:1:MINUTES",
+                1,
+                PutGuard::Exists { if_seq_no: None }
+            )
+            .unwrap(),
+            PutOutcome::Refused(PutRefusal::NotFound)
+        );
+        assert_eq!(
+            m.delete_kind("w1", false, false).unwrap(),
+            MonitorDeleted::Missing
+        );
+        assert_eq!(
+            m.delete_kind("m1", true, false).unwrap(),
+            MonitorDeleted::Missing
+        );
+        assert_eq!(
+            m.delete_kind("m1", false, false).unwrap(),
+            MonitorDeleted::InUse(vec!["w1".to_owned()])
+        );
+        assert!(read(&m, "m1").is_some());
+        // A second workflow shares m1: deleting w1 with its delegates is refused whole.
+        stored(put_workflow(&m, "w3", &["m1"], PutGuard::Any));
+        assert_eq!(
+            m.delete_kind("w1", true, true).unwrap(),
+            MonitorDeleted::InUse(vec!["m1".to_owned()])
+        );
+        assert!(read(&m, "w1").is_some());
+        // Without the delegates the workflow goes and the monitors stay.
+        let MonitorDeleted::Removed(old, with) = m.delete_kind("w1", true, false).unwrap() else {
+            panic!("removed")
+        };
+        assert!(old.is_workflow() && with.is_empty());
+        assert!(read(&m, "w1").is_none() && read(&m, "m2").is_some());
+        // Alone, w3 takes m1 with it; m2 is still its own monitor.
+        let MonitorDeleted::Removed(_, with) = m.delete_kind("w3", true, true).unwrap() else {
+            panic!("removed")
+        };
+        assert_eq!(with, ["m1"]);
+        assert!(read(&m, "m1").is_none() && read(&m, "m2").is_some());
+        assert!(m.delete_kind("m2", false, false).unwrap().is_removed());
     }
 }

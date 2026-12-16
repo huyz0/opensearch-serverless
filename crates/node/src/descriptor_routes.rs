@@ -383,11 +383,12 @@ fn descriptor_info(
         routing_shards: number(&settings, "index.number_of_routing_shards").unwrap_or(shards),
         routing_required,
         write_block: write_block(&settings),
+        read_block: is_on(&settings, "index.blocks.read"),
         split_max_bytes: split_max_bytes(&settings),
         min_copies: min_copies(&settings, oss_format::on_node_disks(record)),
         spare: count(&settings, &crate::copies_setting::INDEX_SPARE),
         copy_gate: copy_gate(&settings, oss_format::on_node_disks(record)),
-        merge: crate::index_merge::policy(|key| scalar(&settings, key)),
+        merge: crate::writer::merging::policy::policy(|key| scalar(&settings, key)),
         // Unparseable settings count as quorum-logged, as the opener reads them.
         ebs: crate::write_log::storage_quorum_logged(record.settings),
         on_disks: oss_format::on_node_disks(record),

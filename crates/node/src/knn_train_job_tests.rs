@@ -114,7 +114,7 @@ fn a_pool_that_cannot_hold_the_run_refuses_it_before_reading() {
     match run(&Never, &budget(1 << 20), &request(3, None)) {
         Err(JobError::Memory { needed, message }) => {
             assert!(needed > 1 << 20);
-            assert!(message.contains("OSS_KNN_TRAINING_MB"), "{message}");
+            assert!(message.contains("serverless.knn.training_mb"), "{message}");
         }
         other => panic!("{other:?}"),
     }

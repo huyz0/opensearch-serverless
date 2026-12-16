@@ -322,6 +322,7 @@ fn policy_unavailability_is_not_a_missing_privileges_audit_event() {
         pattern: None,
         status: Some(403),
         source: None,
+        remote: None,
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
     loop {

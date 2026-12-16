@@ -42,3 +42,4 @@ tests/schedule.rs	new		the schedule operations and the job_run call, as bytes
 tests/manifest_schedules.rs	new		the manifest schedules key: bounds, names, and the point and capability it needs
 src/manifest_settings.rs	new		the manifest settings key: plugin-declared cluster settings, which the Java gets from a Java Setting list
 tests/manifest_settings.rs	new		the manifest settings key: prefix, kinds, bounds, duplicates and the event it needs
+src/caller.rs	new		the identity and log host operations; stock plugins get a thread context and a logger, this is the budgeted form (ADR 0197)

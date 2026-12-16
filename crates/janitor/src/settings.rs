@@ -79,8 +79,29 @@ pub const ORPHAN_MAX_PIN_RECORDS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// Guard standalone shard sweeps against disposable checkpoint slots.
+/// Enable across all sweeping nodes before capturing any checkpoint.
+pub const CHECKPOINTS: BoolSetting = BoolSetting::new(
+    "serverless.janitor.checkpoints",
+    false,
+    Scope::Node,
+    "Check standalone shard checkpoint slots before reclamation. Requires restart.",
+);
+
+/// Deployment-enforced maximum time after grant expiry until all I/O stops.
+pub const BRANCH_DRAIN_SECONDS: LongSetting = LongSetting::new(
+    "serverless.janitor.branch_drain_seconds",
+    0,
+    0,
+    86_400,
+    Scope::Node,
+    "Safety window after the final branch grant, including suspension and clock error. Zero requires explicit drain.",
+);
+
 /// Every setting this crate defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
+    BRANCH_DRAIN_SECONDS.setting(),
+    CHECKPOINTS.setting(),
     DRY_RUN.setting(),
     MINIMUM_UNREFERENCED_MILLIS.setting(),
     ORPHAN_SLICE_BUDGET.setting(),

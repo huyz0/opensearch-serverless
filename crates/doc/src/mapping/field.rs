@@ -17,11 +17,21 @@ use super::types::{
     DEFAULT_DATE_FORMAT, DEPRECATED_PARAMS, OTHER_TYPES, POSITION_INCREMENT_GAP_USE_ANALYZER,
 };
 
+/// The mapping name of the text type that keeps only document ids in Lucene.
+pub const MATCH_ONLY_TEXT: &str = "match_only_text";
+
+/// The mapping name of the keyword type whose value is in the mapping.
+pub const CONSTANT_KEYWORD: &str = "constant_keyword";
+
 /// A leaf field: its type, every parameter's value and its multi-fields.
 #[derive(Clone, Debug)]
 pub struct Leaf {
     pub(super) ty: FieldType,
     pub(super) stored_engine_omitted: bool,
+    /// Mapped as `match_only_text`: indexed and searched as `text`.
+    pub(super) match_only: bool,
+    /// The value of a `constant_keyword` field.
+    pub(super) constant: Option<String>,
     pub(super) values: Vec<Value>,
     /// Multi-fields by simple name, sorted.
     pub(super) fields: Vec<(String, Leaf)>,
@@ -45,6 +55,8 @@ impl Leaf {
         Self {
             ty,
             stored_engine_omitted: false,
+            match_only: false,
+            constant: None,
             values,
             // ALLOC: none until a multi-field is added.
             fields: Vec::new(),
@@ -56,6 +68,25 @@ impl Leaf {
     /// The fields a value is copied into, as full names.
     pub fn copy_to(&self) -> &[String] {
         &self.copy_to
+    }
+
+    /// Marks the leaf as the mapping type `type_name` names (`match_only_text`
+    /// is a text field here, echoed under its own name).
+    #[must_use]
+    pub fn named(mut self, type_name: &str) -> Self {
+        self.match_only = type_name == MATCH_ONLY_TEXT;
+        self
+    }
+
+    /// The type name the mapping shows for this field.
+    pub fn type_name(&self) -> &'static str {
+        if self.constant.is_some() {
+            CONSTANT_KEYWORD
+        } else if self.match_only {
+            MATCH_ONLY_TEXT
+        } else {
+            self.ty.name()
+        }
     }
 
     /// The field's type.
@@ -122,6 +153,24 @@ impl Leaf {
     ///
     /// OpenSearch's `MapperParsingException` and `IllegalArgumentException`
     /// messages, or [`MappingError::unsupported`].
+    pub fn parse_typed(
+        name: &str,
+        type_name: &str,
+        ty: FieldType,
+        node: &[(String, Json)],
+        multi: bool,
+    ) -> Result<Self, MappingError> {
+        if type_name == CONSTANT_KEYWORD {
+            return Self::parse_constant(name, node, multi);
+        }
+        Ok(Self::parse(name, ty, node, multi)?.named(type_name))
+    }
+
+    /// Reads a leaf of the type `ty`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Leaf::parse_typed`].
     pub fn parse(
         name: &str,
         ty: FieldType,
@@ -206,7 +255,11 @@ impl Leaf {
             .get("space_type")
             .and_then(Value::text)
             .unwrap_or("undefined");
-        let resolved = super::knn::resolve(name, dimension, method.as_ref(), top)?;
+        let resolved = if matches!(self.get("data_type"), Some(Value::Str(t)) if t == "BINARY") {
+            super::knn_binary::resolve(name, dimension, method.as_ref(), top)?
+        } else {
+            super::knn::resolve(name, dimension, method.as_ref(), top)?
+        };
         // A field with no method keeps the mapping as written: the default is
         // applied where the field is indexed, not written back.
         if let (Some(m), Some(i), true) = (
@@ -313,7 +366,7 @@ impl Leaf {
                 )));
             }
             let ty = resolve_type(&ty_name, sub, "no handler for type")?;
-            let leaf = Leaf::parse(sub, ty, sub_node, true)?;
+            let leaf = Leaf::parse_typed(sub, &ty_name, ty, sub_node, true)?;
             if super::knn::is_native_ann(&leaf) {
                 return Err(MappingError::illegal_argument(
                     "native ANN fields must be defined in properties, outside multi-fields",
@@ -335,15 +388,7 @@ impl Leaf {
                 "name cannot be empty string",
             ));
         }
-        for (i, def) in self.ty.defs().iter().enumerate() {
-            if def.only_default && self.configured(i) {
-                // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                return Err(MappingError::unsupported(&format!(
-                    "[{}] on field [{name}]",
-                    def.name
-                )));
-            }
-        }
+        self.check_only_default(name)?;
         if self.ty == FieldType::Number(NumType::ScaledFloat)
             && !matches!(self.get("scaling_factor"), Some(Value::Double(_)))
         {
@@ -374,9 +419,11 @@ impl Leaf {
                         .unwrap_or("default");
                     // A pin's name is admitted here by its form; `Mapping::parse_with`
                     // refuses it to a caller whose index does not pin analyzers.
-                    if !matches!(a, "default" | "standard")
-                        && !oss_ext::pin::is_pin_name(a)
-                        && !crate::lucene::builtin::is_builtin(a)
+                    // A name that is neither is an analyzer the index defines
+                    // in `index.analysis`; the caller checks it against them.
+                    if a.is_empty()
+                        || (a.starts_with(oss_ext::pin::NAME_PREFIX)
+                            && !oss_ext::pin::is_pin_name(a))
                     {
                         // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                         return Err(MappingError::unsupported(&format!(
@@ -384,7 +431,7 @@ impl Leaf {
                         )));
                     }
                 }
-                self.check_builtin_analyzers(name)?;
+                self.check_pinned_analyzers(name)?;
             }
             FieldType::Alias => self.check_alias_path(name)?,
             FieldType::Date => {
@@ -407,6 +454,12 @@ impl Leaf {
 
 /// The type a mapping names, as `parserContext.typeParser(type)` finds it.
 pub fn resolve_type(name: &str, field: &str, no_handler: &str) -> Result<FieldType, MappingError> {
+    if name == MATCH_ONLY_TEXT {
+        return Ok(FieldType::Text);
+    }
+    if name == CONSTANT_KEYWORD {
+        return Ok(FieldType::Keyword);
+    }
     match FieldType::from_name(name) {
         Some(t) => Ok(t),
         // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).

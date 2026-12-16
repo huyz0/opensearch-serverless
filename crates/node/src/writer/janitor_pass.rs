@@ -110,6 +110,7 @@ pub struct JanitorPass {
     /// How long a pin snapshot is reused, in milliseconds; 0 reads a fresh
     /// one every pass ([spec](../../../../docs/specs/janitor-pin-reuse/SPEC.md)).
     pin_reuse_millis: AtomicU64,
+    checkpoints: bool,
     state: Mutex<State>,
     compact_fence_millis: AtomicU64,
 }
@@ -140,6 +141,7 @@ impl JanitorPass {
             max_views: limits.max_views,
             clock,
             pin_reuse_millis: AtomicU64::new(0),
+            checkpoints: false,
             state: Mutex::new(State {
                 last_seq: 0,
                 cached: None,
@@ -163,6 +165,13 @@ impl JanitorPass {
             millis.min(oss_meta::COMPACT_FENCE_MILLIS),
             Ordering::Relaxed,
         );
+    }
+
+    /// Enable checkpoint retirement for standalone shards before starting the timer.
+    #[must_use]
+    pub fn with_checkpoints(mut self, enabled: bool) -> Self {
+        self.checkpoints = enabled;
+        self
     }
 
     /// Reuses a pin snapshot for up to `millis` milliseconds; 0, the default,
@@ -351,6 +360,11 @@ impl JanitorPass {
         let collector = Collector::new(&*self.store, &self.base, &pins, &*self.clock, config)
             .under_snapshot(cached.seq)
             .with_compact_fence(&fence);
+        let collector = if self.checkpoints {
+            collector.with_checkpoints()
+        } else {
+            collector
+        };
         for (shard, by_snapshot) in due.into_iter().zip(by_snapshot) {
             let at = ShardRef {
                 index: &shard.name,

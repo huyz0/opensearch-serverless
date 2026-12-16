@@ -97,7 +97,8 @@ impl CatService {
         } else {
             None
         };
-        if drawn || shards::sorts_by_size(sort.as_deref()) {
+        let counted = table.draws(shards::DOCS_COLUMN) || shards::sorts_by_docs(sort.as_deref());
+        if drawn || counted || shards::sorts_by_size(sort.as_deref()) {
             self.shard_sizes(req, &mut table, rows)?;
         }
         table
@@ -116,7 +117,7 @@ impl CatService {
     fn shard_sizes(
         &self,
         req: &mut Request<'_>,
-        table: &mut oss_coordinator::cat::table::Table<5>,
+        table: &mut oss_coordinator::cat::table::Table<6>,
         rows: &[Row],
     ) -> Result<(), RestError> {
         if rows.len() > MAX_SIZE_READS {
@@ -141,9 +142,15 @@ impl CatService {
                 shard: *shard,
             })
             .collect();
-        let read = self.read_commits(req, &commits)?;
+        // One read of each commit gives its size and its document count.
+        let read = self.read_each(req, &commits, |c, buf| {
+            self.descriptors
+                .commit_counts(c.index, c.uuid, c.bucket, c.shard, buf)
+                .ok()
+                .flatten()
+        })?;
         // ALLOC: one entry a row, as above.
-        let by_shard: HashMap<(&str, String), Option<u64>> = rows
+        let by_shard: HashMap<(&str, String), _> = rows
             .iter()
             .zip(read)
             // ALLOC: the shard number's text, a key a row.
@@ -152,29 +159,19 @@ impl CatService {
         table.fill(shards::SIZE_COLUMN, |row| {
             let key = (row.first()?.as_str(), row.get(1)?.clone());
             // ALLOC: one cell a row, in bytes until drawn.
-            by_shard.get(&key).copied().flatten().map(|b| b.to_string())
+            by_shard.get(&key)?.as_ref()?.bytes.map(|b| b.to_string())
+        });
+        // A manifest that records no count leaves the cell `null`.
+        table.fill(shards::DOCS_COLUMN, |row| {
+            let key = (row.first()?.as_str(), row.get(1)?.clone());
+            // ALLOC: one cell a row.
+            by_shard.get(&key)?.as_ref()?.docs.map(|d| d.to_string())
         });
         Ok(())
     }
 }
 
 impl CatService {
-    /// The bytes each `commits` entry's live commit records, in order, a GET
-    /// each, `SIZE_READERS` at once; `None` for one that cannot be read. The
-    /// caller bounds the reads; the buffers are reserved here.
-    pub(crate) fn read_commits(
-        &self,
-        req: &mut Request<'_>,
-        commits: &[Commit<'_>],
-    ) -> Result<Vec<Option<u64>>, RestError> {
-        self.read_each(req, commits, |c, buf| {
-            self.descriptors
-                .commit_bytes(c.index, c.uuid, c.bucket, c.shard, buf)
-                .ok()
-                .flatten()
-        })
-    }
-
     /// What `read` makes of each `commits` entry's live commit, in order,
     /// `SIZE_READERS` at once, each through its reader's buffer. The caller
     /// bounds the reads; the buffers are reserved here.

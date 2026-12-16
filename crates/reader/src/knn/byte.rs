@@ -7,18 +7,24 @@ use crate::failure::Failure;
 use crate::lucene_query::QueryContext;
 
 /// `KNNQueryBuilder`'s check of a byte field's query vector: whole numbers within the byte range.
-pub(super) fn check_query(knn: &Knn) -> Result<(), Failure> {
-    let field = "[data_type] field was set as [byte] in index mapping. But, KNN vector values";
+pub(super) fn check_query(knn: &Knn, binary: bool) -> Result<(), Failure> {
+    let ty = if binary { "binary" } else { "byte" };
+    let field = || {
+        // ALLOC: error path; one message.
+        format!("[data_type] field was set as [{ty}] in index mapping. But, KNN vector values")
+    };
     if knn.vector.iter().any(|c| c.fract() != 0.0) {
         // ALLOC: error path; one message.
         return Err(illegal(format!(
-            "{field} are floats instead of byte integers"
+            "{} are floats instead of byte integers",
+            field()
         )));
     }
     if knn.vector.iter().any(|c| !(-128.0..=127.0).contains(c)) {
         // ALLOC: error path; one message.
         return Err(illegal(format!(
-            "{field} are not within in the byte range [-128, 127]"
+            "{} are not within in the byte range [-128, 127]",
+            field()
         )));
     }
     Ok(())

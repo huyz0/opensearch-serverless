@@ -1,5 +1,5 @@
 //! Tests of the lease digest's pace on the lease thread (spec
-//! `docs/specs/zone-loss-takeover` Z21).
+//! `docs/specs/digest-pace`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

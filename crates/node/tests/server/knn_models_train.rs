@@ -136,6 +136,21 @@ fn reason(reply: &support::Reply) -> String {
         .to_owned()
 }
 
+fn loaded_blob(r: &Rig, id: &str) -> Vec<u8> {
+    let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
+    let service = KnnModelService::new(&blobs, "", BUF);
+    let budget = MemoryBudget::new(&support::budget_config());
+    let blob = oss_node::knn_model_blob::load_blob(&service, &budget, id)
+        .expect("the trained model loads")
+        .expect("the model exists");
+    assert_eq!(
+        budget.in_use(Pool::RequestBodies),
+        0,
+        "read buffers released"
+    );
+    blob
+}
+
 #[test]
 fn the_index_the_field_and_the_dimension_are_checked_with_the_recorded_messages() {
     let r = rig_with_index();
@@ -231,14 +246,34 @@ fn a_valid_request_stores_a_model_that_trains_to_created() {
     assert_eq!(gone.status, 200, "{}", gone.text());
 }
 
+// docs/specs/knn-plugin-api AC-23
+#[test]
+fn a_model_with_sixty_four_centroids_trains_to_created() {
+    let r = rig_trained_by(Rows(2600), 64 << 20);
+    let body = json!({"training_index": "train", "training_field": "v", "dimension": 3,
+        "method": {"name": "ivf", "engine": "faiss", "space_type": "l2",
+                   "parameters": {"nlist": 64, "nprobes": 2}}})
+    .to_string();
+    let sent = call(&r, "POST", "/_plugins/_knn/models/many/_train", Some(&body));
+    assert_eq!(sent.status, 200, "{}", sent.text());
+    let model = settled(&r, "many");
+    assert_eq!(model["state"], "created", "{model}");
+    let blob = loaded_blob(&r, "many");
+    let parsed = oss_format::parse_model(&blob).expect("a checksummed trained model");
+    assert_eq!(parsed.header().dimension, 3);
+    assert_eq!(parsed.header().nlist, 64);
+}
+
 // docs/specs/knn-plugin-api AC-28: a blob over 1 MiB is its own object.
 #[test]
 fn a_blob_over_a_mebibyte_is_its_own_object_and_a_delete_removes_it() {
-    let dim = 4096;
-    let r = rig_of_dimension(Wide { rows: 2600, dim }, 256 << 20, dim as u32);
+    // One MiB of centroid floats; the header and checksum put it 28 bytes over.
+    let dim = 8192;
+    let nlist = 32;
+    let r = rig_of_dimension(Wide { rows: 1300, dim }, 256 << 20, dim as u32);
     let body = json!({"training_index": "train", "training_field": "v", "dimension": dim,
         "method": {"name": "ivf", "engine": "faiss", "space_type": "l2",
-                   "parameters": {"nlist": 64, "nprobes": 2}}})
+                   "parameters": {"nlist": nlist, "nprobes": 2}}})
     .to_string();
     let sent = call(&r, "POST", "/_plugins/_knn/models/big/_train", Some(&body));
     assert_eq!(sent.status, 200, "{}", sent.text());
@@ -247,14 +282,28 @@ fn a_blob_over_a_mebibyte_is_its_own_object_and_a_delete_removes_it() {
     assert_eq!(model["model_blob"], "");
     let bytes = model["blob_bytes"].as_u64().expect("blob_bytes");
     assert!(bytes > 1 << 20, "{bytes}");
+    assert_eq!(bytes, (1 << 20) + 28, "centroids plus header and checksum");
     assert!(model["blob_crc"].is_u64(), "{model}");
     let run = model["run"].as_str().expect("run").to_owned();
     let key = format!("knn/models/blobs/big/{run}");
     let head = r.store.head(&key).expect("head").expect("object");
     assert_eq!(head.len, bytes);
+    let reads = r.store.meter().count(S3Op::Get);
+    let blob = loaded_blob(&r, "big");
+    let parsed = oss_format::parse_model(&blob).expect("a checksummed trained model");
+    assert_eq!(blob.len() as u64, bytes);
+    assert_eq!(parsed.header().dimension, dim as u32);
+    assert_eq!(parsed.header().nlist, nlist);
+    assert_eq!(model["blob_crc"].as_u64(), Some(u64::from(parsed.crc())));
+    assert_eq!(r.store.meter().count(S3Op::Get).checked_sub(reads), Some(3));
+    let reads = r.store.meter().count(S3Op::Get);
     let gone = call(&r, "DELETE", "/_plugins/_knn/models/big", None);
     assert_eq!(gone.status, 200, "{}", gone.text());
     assert!(r.store.head(&key).expect("head").is_none(), "object stays");
+    assert_eq!(r.store.meter().count(S3Op::Get).checked_sub(reads), Some(3));
+    assert_eq!(r.store.meter().count(S3Op::Put), 7);
+    assert_eq!(r.store.meter().count(S3Op::Delete), 3);
+    assert_eq!(r.store.meter().count(S3Op::List), 0);
 }
 
 // docs/specs/knn-plugin-api AC-23
@@ -304,7 +353,7 @@ fn a_training_pool_that_cannot_hold_the_run_is_429_and_stores_nothing() {
     );
     assert_eq!(sent.status, 429, "{}", sent.text());
     assert!(
-        reason(&sent).contains("OSS_KNN_TRAINING_MB"),
+        reason(&sent).contains("serverless.knn.training_mb"),
         "{}",
         sent.text()
     );

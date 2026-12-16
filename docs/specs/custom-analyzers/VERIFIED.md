@@ -1,0 +1,39 @@
+# Verified: custom analyzers from `index.analysis`
+
+- AC-1: `a_defined_analyzer_indexes_and_matches_with_the_same_terms` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-1: `a_custom_chain_of_filters_runs_in_order` in crates/doc/src/lucene/custom/tests.rs
+- AC-2: `a_defined_analyzer_indexes_and_matches_with_the_same_terms` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-3: `a_descriptor_and_a_create_read_alike` in crates/doc/src/lucene/custom/tests.rs
+- AC-4: `what_an_index_cannot_build_is_refused_at_create` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-4: `what_the_node_cannot_build_is_refused_by_name` in crates/doc/src/lucene/custom/tests.rs
+- AC-5: `analysis_settings_are_final_after_create` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-6: `pins_are_left_to_the_extension_tier_and_limits_hold` in crates/doc/src/lucene/custom/tests.rs
+- AC-7: `analyze_runs_an_index_analyzer_by_name` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-8: `analyze_builds_an_inline_chain` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-8: `analyze_inline_bounds_are_exact` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-9: `a_search_analyzer_reads_a_query_apart_from_the_index_analyzer` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-9: `analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard` in crates/reader/src/mapping_tests.rs
+- AC-10: `word_delimiter_splits_and_protects`, `list_filters_read_their_inline_lists`, `stemmers_and_snowball_stem_by_language` in crates/doc/src/lucene/custom/tests_components.rs, `stemmers_of_other_languages_stem_as_opensearch_names_them` in crates/doc/src/lucene/custom/tests_stemmers.rs; the rest in crates/doc/src/lucene/custom/tests_components.rs
+- AC-10: `a_list_filter_without_its_list_and_unreadable_parameters_are_refused` in crates/doc/src/lucene/custom/tests_components.rs
+- AC-11: `synonyms_expand_after_a_plain_chain`, `a_synonym_filter_that_this_node_cannot_read_as_opensearch_does_is_refused` in crates/doc/src/lucene/custom/tests_components.rs
+- AC-11: `a_synonym_analyzer_matches_through_its_rules` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-11: `synonym_options_and_graph_positions_are_read`, `synonym_settings_are_checked_even_when_no_analyzer_uses_the_filter`, `synonym_rules_are_bounded_by_what_they_expand_to` in crates/doc/src/lucene/custom/tests_components.rs; `the_rules_are_read_through_the_filters_before_the_synonym_filter`, `the_rules_are_read_through_the_char_filters_and_the_tokenizer_of_the_analyzer`, `a_filter_opensearch_cannot_read_synonyms_through_is_refused`, `the_filter_type_decides_between_the_stacked_and_the_graph_form` in crates/doc/src/lucene/custom/tests_synonym_chain.rs
+- AC-12: `a_normalizer_makes_one_term_of_a_keyword_value`, `a_normalizer_that_cannot_normalise_is_refused_by_name` in crates/doc/src/lucene/custom/tests_components.rs
+- AC-12: `a_keyword_normalizer_folds_values_and_term_queries` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-12: `every_read_of_a_normalised_keyword_is_served_or_refused` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-13: `analyze_reads_a_field_and_a_normalizer_of_the_index` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-13: `a_field_needs_an_index` in crates/node/tests/it/analyze.rs
+- AC-14: `the_builtin_lowercase_normalizer_needs_no_definition` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-14: `analyze_reads_a_field_and_a_normalizer_of_the_index` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-15: `multi_term_queries_on_a_normalised_keyword_normalise_the_value` in crates/node/tests/server/boot_custom_analyzers.rs
+- AC-16: `shards_of_one_descriptor_share_one_registry`, `a_descriptor_without_analysis_holds_none_and_a_bad_one_is_refused` in crates/reader/src/custom_analysis.rs
+- AC-17: `a_dynamic_template_names_an_analyzer_or_a_normalizer_the_index_defines` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-18: `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs
+- AC-19: `term_vectors_use_the_analyzers_and_normalizers_the_index_defines` in crates/node/tests/server/boot_custom_analyze.rs
+- AC-20: `percolate_matches_through_the_analyzers_an_index_defines` in crates/node/tests/server/boot_custom_analyze.rs; `a_query_on_a_field_the_index_analyzes_is_extracted_with_that_analyzer` in crates/node/src/writer/percolator_check_tests.rs; `a_given_document_is_indexed_with_the_index_s_analyzers` in crates/reader/src/percolate_custom_tests.rs.
+- AC-21: `explain_shows_each_stage_of_an_index_analyzer` and `explain_names_inline_definitions_and_marks_stemmed_tokens` in crates/node/tests/server/boot_custom_explain.rs; `explain_lists_the_tokens_of_a_built_in_analyzer_with_their_attributes` in crates/node/tests/it/analyze.rs; stages in crates/doc/src/lucene/custom/tests_stages.rs. The detail's shape and attribute set are written from the Java's source, not compared with its output; `a_normalizer_is_cut_into_a_keyword_tokenizer_and_the_parts_it_lists` in crates/doc/src/lucene/custom/tests_stages.rs; the explain steps of `analyze_reads_a_field_and_a_normalizer_of_the_index` in crates/node/tests/server/boot_custom_analyze.rs.
+- AC-22: `a_keyword_with_a_normalizer_writes_its_normalised_value` in crates/reader/src/fetch/source_fields_tests.rs; the fields-API step of `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs. Stock's `normalizeValue` behaviour is from its source, not compared with its output.
+- AC-23: `a_keyword_with_a_normalizer_collapses_as_a_keyword` in crates/reader/src/search_collapse_tests.rs; the collapse step of `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs.
+- AC-24: the composite step of `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs.
+- AC-25: the rare-terms and significant-terms steps of `a_normalised_keyword_sorts_and_aggregates_on_its_normalised_values` in crates/node/tests/server/boot_normalized_reads.rs.
+- AC-26: `a_field_with_an_index_analyzer_is_planned_with_it`, `a_normalised_keyword_is_planned_as_a_keyword_with_its_normalizer`, `an_analyzer_the_index_does_not_define_is_still_refused`, `a_field_read_by_two_analyzers_is_refused_by_name_and_skipped_by_pattern` in crates/reader/src/fetch/highlight_custom_tests.rs; the highlight steps of `a_defined_analyzer_indexes_and_matches_with_the_same_terms` and `every_read_of_a_normalised_keyword_is_served_or_refused` in crates/node/tests/server/boot_custom_analyzers.rs and of `percolate_matches_through_the_analyzers_an_index_defines` in crates/node/tests/server/boot_custom_analyze.rs.

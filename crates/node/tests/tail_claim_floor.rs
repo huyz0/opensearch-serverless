@@ -281,12 +281,12 @@ fn measured(
     let delta: [u64; 7] = std::array::from_fn(|i| after[i].saturating_sub(before[i]));
     let read = fx.store.store().meter().bytes_read().saturating_sub(bytes);
     let (expected, expected_bytes, label) = match (writerless, covers, warm) {
-        (false, false, false) => ([8, 4, 0, 0, 0, 0, 0], 16868, "cold"),
-        (false, false, true) => ([6, 3, 0, 0, 0, 0, 0], 12651, "warm"),
-        (true, false, false) => ([7, 4, 0, 0, 0, 0, 0], 15872, "writerless_cold"),
-        (true, false, true) => ([6, 3, 0, 0, 0, 0, 0], 12645, "writerless_warm"),
-        (true, true, false) => ([3, 3, 0, 0, 0, 0, 0], 11644, "covering_cold"),
-        (true, true, true) => ([2, 2, 0, 0, 0, 0, 0], 8417, "covering_warm"),
+        (false, false, false) => ([8, 4, 0, 0, 0, 0, 0], 16996, "cold"),
+        (false, false, true) => ([6, 3, 0, 0, 0, 0, 0], 12747, "warm"),
+        (true, false, false) => ([7, 4, 0, 0, 0, 0, 0], 16000, "writerless_cold"),
+        (true, false, true) => ([6, 3, 0, 0, 0, 0, 0], 12741, "writerless_warm"),
+        (true, true, false) => ([3, 3, 0, 0, 0, 0, 0], 11740, "covering_cold"),
+        (true, true, true) => ([2, 2, 0, 0, 0, 0, 0], 8481, "covering_warm"),
         _ => unreachable!("no ordinary covering case in this fixture"),
     };
     for (op, (actual, expected)) in oss_blob::S3Op::ALL

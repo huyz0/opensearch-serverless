@@ -102,7 +102,10 @@ impl NodeDrain {
 /// the next status or drain request).
 fn begin(evacuation: &Arc<Evacuation>) {
     if let Err(e) = evacuation.start() {
-        eprintln!("ebs drain: the drain thread did not start, tried again next request: {e}");
+        oss_obs::warn!(
+            "ebs drain: the drain thread did not start, tried again next request",
+            why = &e.to_string()
+        );
     }
 }
 
@@ -276,11 +279,14 @@ pub(in crate::boot) fn release_deleted(
     // A name left in the record says only that this node may hold it; the
     // next prune takes it off.
     if let Err(e) = holdings.prune(&|shard| copies.holds(shard)) {
-        eprintln!("ebs: the holdings record keeps names it could drop: {e}");
+        oss_obs::warn!(
+            "ebs: the holdings record keeps names it could drop",
+            why = &e.to_string()
+        );
     }
-    eprintln!(
-        "ebs: let go of {} held shard(s) of deleted indices",
-        released.len()
+    oss_obs::info!(
+        "ebs: let go of held shards of deleted indices",
+        shards = released.len()
     );
     released.len()
 }

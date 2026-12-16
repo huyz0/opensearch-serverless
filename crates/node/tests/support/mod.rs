@@ -46,6 +46,9 @@ pub fn store() -> Arc<PooledStore<Emulator>> {
     loaded(Emulator::new(64 << 20, 1))
 }
 
+#[cfg(feature = "writer")]
+pub mod wildcard;
+
 /// `inner` holding every compat blob at its key, behind a buffer pool.
 pub fn loaded<S: BlobStore>(inner: S) -> Arc<PooledStore<S>> {
     loaded_sized(inner, 16, std::time::Duration::ZERO)
@@ -210,6 +213,33 @@ pub fn put_shard_copy<S: BlobStore>(store: &PooledStore<S>, index: &str, uuid: &
     }
 }
 
+/// Puts shard `shard` of `index`'s commit manifest again with `extra` (a JSON
+/// member such as `"field_bounds":{...}`) added after its other members.
+pub fn put_manifest_with<S: BlobStore>(
+    store: &PooledStore<S>,
+    index: &str,
+    uuid: &str,
+    shard: u32,
+    extra: &str,
+) {
+    let path = blobs_root()
+        .join("segments")
+        .join(format!("{index}#{uuid}#0"))
+        .join("manifest");
+    let bytes = std::fs::read(path).expect("manifest");
+    let (generation, json) = bytes.split_at(8);
+    let json = std::str::from_utf8(json).expect("utf-8").trim_end();
+    let body = json.strip_suffix('}').expect("an object");
+    let mut out = generation.to_vec();
+    out.extend_from_slice(format!("{body},{extra}}}").as_bytes());
+    store
+        .put(
+            &format!("segments/{index}#{uuid}#{shard}/manifest"),
+            &mut SliceSource::new(&out),
+        )
+        .expect("put manifest");
+}
+
 /// A reply.
 #[derive(Debug)]
 pub struct Reply {
@@ -237,7 +267,7 @@ pub fn request(addr: SocketAddr, method: &str, target: &str, body: Option<&[u8]>
 }
 
 /// Standard base64 with padding.
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
@@ -274,7 +304,12 @@ pub fn request_with(
     headers: &[(&str, &str)],
 ) -> Reply {
     let mut s = TcpStream::connect(addr).expect("connects");
-    s.set_read_timeout(Some(Duration::from_secs(30)))
+    // A measurement over a large corpus can answer a refresh slowly.
+    let wait = std::env::var("TEST_READ_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    s.set_read_timeout(Some(Duration::from_secs(wait)))
         .expect("timeout");
     let mut head = format!("{method} {target} HTTP/1.1\r\nhost: test\r\nconnection: close\r\n");
     if let Some(a) = auth {

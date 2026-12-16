@@ -8,8 +8,8 @@
 //! forward. One node, the live member with the lowest id, reads every lease
 //! each third of a lifetime and writes what it read to the digest (in a
 //! large fleet every sixth, reading only leases due a renewal: see
-//! `digest_pace`); the rest
-//! take leases from the digest instead of reading each one. Nothing that
+//! `digest_pace`); the rest take leases from the digest instead of reading
+//! each one. Nothing that
 //! decides ownership consults this view: a takeover reads the lease itself
 //! ([`super::LivenessOracle`]), so being wrong here costs a retry, never a
 //! shard.

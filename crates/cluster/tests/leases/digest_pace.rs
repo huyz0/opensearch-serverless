@@ -1,7 +1,9 @@
 //! The lease digest written twice a renewal period from a fleet size
-//! (docs/specs/zone-loss-takeover Z21).
+//! (docs/specs/digest-pace).
 
+use oss_blob::BlobStore;
 use oss_cluster::{LeaseConfig, Membership};
+use oss_format::NodeLease;
 
 use crate::{Fleet, ids, lease};
 
@@ -86,8 +88,8 @@ fn the_writer_keeps_a_copy_until_its_owner_is_due_and_drops_a_dead_one_by_its_ex
             // n2 renewed 10 s ago: not due, kept without a read.
             1 => assert_eq!(reads, 0),
             // Due at 20 s: read, and every write after (it never renews).
-            2 => assert_eq!(reads, 1),
-            _ => {}
+            // Every write after reads it again until it runs out.
+            _ => assert_eq!(reads, step - 1, "step {step}"),
         }
     }
     // 70 s on, n2's lease has run out: the writer's view and digest drop
@@ -97,4 +99,37 @@ fn the_writer_keeps_a_copy_until_its_owner_is_due_and_drops_a_dead_one_by_its_ex
     fresh.renew(&lease("n3")).unwrap();
     let refreshed = fresh.refresh().unwrap();
     assert_eq!(ids(&refreshed.live), ["n0", "n1", "n3"]);
+}
+
+/// Revokes `id`'s lease in the store and leaves it listed, as an early
+/// revoke does.
+fn revoke_listed(f: &Fleet, id: &str) {
+    let key = format!("{}cluster/members/lease-{id}", crate::BASE);
+    let (generation, bytes) = f.read(&format!("cluster/members/lease-{id}")).unwrap();
+    let mut held = NodeLease::parse(&bytes).unwrap();
+    held.revoked = true;
+    let mut buf = vec![0u8; 4096];
+    let n = held.write(&mut buf).unwrap();
+    f.store.swap_register(&key, generation, &buf[..n]).unwrap();
+}
+
+#[test]
+fn a_revocation_still_listed_shows_by_the_first_write_after_the_owner_is_due() {
+    let f = Fleet::new();
+    let nodes = fleet(&f, 3, 2);
+    // n2 renewed at 0 and is due at 20 s; revoked in the store at 5 s.
+    f.clock.advance(5_000);
+    revoke_listed(&f, "n2");
+    assert_eq!(f.index().len(), 3, "still listed");
+    let mut seen_live = Vec::new();
+    for _ in 0..3 {
+        f.clock.advance(10_000);
+        nodes[0].renew(&lease("n0")).unwrap();
+        nodes[1].renew(&lease("n1")).unwrap();
+        let live = nodes[0].refresh().unwrap().live;
+        seen_live.push(live.iter().any(|l| l.node_id == "n2"));
+    }
+    // At 15 s the writer's copy is kept (not due): the revocation is not
+    // seen yet. At 25 s n2 is due, so the write reads it and drops it.
+    assert_eq!(seen_live, [true, false, false]);
 }

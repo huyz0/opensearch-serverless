@@ -421,3 +421,68 @@ fn a_stopping_server_answers_the_request_it_has_taken_before_closing() {
     drop(server);
     call.join().unwrap().expect("answered, not cut off");
 }
+
+#[test]
+fn closing_a_peer_fails_the_calls_waiting_on_it_at_once_and_only_that_process() {
+    let budget = budget();
+    let server = serve(
+        config(),
+        &budget,
+        handlers(vec![("test:slow", Arc::new(Slow(Duration::from_secs(5))))]),
+    );
+    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let peer = peer(&server);
+    let waiting = {
+        let (client, peer) = (Arc::clone(&client), peer.clone());
+        thread::spawn(move || {
+            let began = Instant::now();
+            let result = client.call(&peer, call("test:slow", false, 20_000), |_| Ok(()));
+            (result.is_err(), began.elapsed())
+        })
+    };
+    assert!(
+        eventually(|| server.in_flight() == 1),
+        "the call is waiting"
+    );
+    // Another process at the address is left alone.
+    client.close_peer(peer.address, "another-process");
+    thread::sleep(Duration::from_millis(200));
+    assert!(
+        !waiting.is_finished(),
+        "a socket to another process stays open"
+    );
+    client.close_peer(peer.address, "eph-1");
+    let (failed, took) = waiting.join().unwrap();
+    assert!(failed, "the waiting call fails");
+    assert!(
+        took < Duration::from_secs(4),
+        "at once, not at its deadline: {took:?}"
+    );
+    // The next call opens a fresh socket and is answered.
+    assert_eq!(echo(&client, &peer, b"again", false).unwrap(), b"again");
+}
+
+#[test]
+fn both_ends_count_the_frames_and_bytes_a_call_moves() {
+    use oss_transport::traffic::Traffic;
+    let budget = budget();
+    let mut server_config = config();
+    let served = Arc::new(Traffic::default());
+    server_config.traffic = Arc::clone(&served);
+    let server = serve(server_config, &budget, handlers(vec![]));
+    let client = Client::new(ClientConfig::default(), budget.clone());
+    let carried = Arc::clone(client.traffic());
+    let peer = peer(&server);
+    assert_eq!(echo(&client, &peer, b"hello", false).unwrap(), b"hello");
+    // Two handshakes and the call, each answered once.
+    assert!(eventually(|| {
+        let (s, c) = (served.counts(), carried.counts());
+        s.tx_count == 3 && c.rx_count == 3 && s.tx_bytes == c.rx_bytes
+    }));
+    let (s, c) = (served.counts(), carried.counts());
+    assert_eq!((c.tx_count, s.rx_count), (3, 3));
+    assert_eq!(c.tx_bytes, s.rx_bytes, "both ends measure the same wire");
+    assert!(c.tx_bytes > 3 * 23 && s.tx_bytes > 3 * 23);
+    assert_eq!((c.outbound, s.server_open), (1, 1));
+    assert_eq!((c.server_open, s.outbound), (0, 0));
+}

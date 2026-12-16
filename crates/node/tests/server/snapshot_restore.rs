@@ -127,7 +127,7 @@ pub(crate) fn rig_aliased(
             chunk,
         )
         .with_system_indices(Arc::new(
-            oss_coordinator::system_indices::SystemIndices::parse(system),
+            oss_coordinator::system_indices::LiveSystemIndices::fixed(system),
         ))
         .with_background(Arc::clone(&restores))
         .with_stock(stock),

@@ -71,6 +71,18 @@ pub fn authinfo_in<'a>(
     who: impl Into<Who<'a>>,
     requested: Option<&str>,
 ) -> String {
+    authinfo_from(config, who, requested, None, &[])
+}
+
+/// [`authinfo_in`] for a request from `remote`, whose identity carries the attributes
+/// `carried` (a trusted proxy's `attr.proxy.*`) beside a stored user's.
+pub fn authinfo_from<'a>(
+    config: &'a Config,
+    who: impl Into<Who<'a>>,
+    requested: Option<&str>,
+    remote: Option<std::net::SocketAddr>,
+    carried: &[&str],
+) -> String {
     let who = who.into();
     let name = who.name;
     let user = config.user(name).filter(|_| who.token.is_none());
@@ -96,10 +108,16 @@ pub fn authinfo_in<'a>(
         Some(tenant) => write_str(&mut out, tenant),
         None => out.push_str("null"),
     }
-    out.push_str(",\"remote_address\":null,\"backend_roles\":");
+    out.push_str(",\"remote_address\":");
+    match remote {
+        // ALLOC: one address a request.
+        Some(addr) => write_str(&mut out, &addr.to_string()),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"backend_roles\":");
     array(&mut out, backend.iter().map(String::as_str));
     out.push_str(",\"custom_attribute_names\":");
-    let attributes: Vec<String> = user
+    let mut attributes: Vec<String> = user
         .map(|u| {
             u.attributes
                 .iter()
@@ -109,6 +127,8 @@ pub fn authinfo_in<'a>(
                 .collect()
         })
         .unwrap_or_default();
+    // ALLOC: one answer a request, bounded by the identity's attribute limit.
+    attributes.extend(carried.iter().map(|a| (*a).to_owned()));
     array(&mut out, attributes.iter().map(String::as_str));
     out.push_str(",\"roles\":");
     let roles = config.roles_of(who);
@@ -136,22 +156,24 @@ fn array<'a>(out: &mut String, items: impl Iterator<Item = &'a str>) {
     out.push(']');
 }
 
-/// The body of the `403` a user is refused an `action` with, as the stock
-/// plugin answers it.
-pub fn forbidden<'a>(config: &'a Config, who: impl Into<Who<'a>>, action: &str) -> String {
+/// The reason text of the stock `403` for `who` and `action`.
+pub fn forbidden_reason<'a>(config: &'a Config, who: impl Into<Who<'a>>, action: &str) -> String {
     let who = who.into();
     let name = who.name;
     let backend = config.backend_roles_of(who);
     // ALLOC: one answer a request, bounded by the stored document.
+    format!(
+        "no permissions for [{action}] and User [name={name}, backend_roles=[{}], requestedTenant=null]",
+        backend.join(", ")
+    )
+}
+
+/// The body of the `403` a user is refused an `action` with, as the stock
+/// plugin answers it.
+pub fn forbidden<'a>(config: &'a Config, who: impl Into<Who<'a>>, action: &str) -> String {
+    // ALLOC: one answer a request, bounded by the stored document.
     let mut reason = String::new();
-    write_str(
-        &mut reason,
-        // ALLOC: one answer a request, bounded by the stored document.
-        &format!(
-            "no permissions for [{action}] and User [name={name}, backend_roles=[{}], requestedTenant=null]",
-            backend.join(", ")
-        ),
-    );
+    write_str(&mut reason, &forbidden_reason(config, who, action));
     // ALLOC: one message on a refused request.
     format!(
         r#"{{"error":{{"root_cause":[{{"type":"security_exception","reason":{reason}}}],"type":"security_exception","reason":{reason}}},"status":403}}"#

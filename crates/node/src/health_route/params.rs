@@ -42,3 +42,25 @@ pub(super) const CAT_PARAMS: &[&str] = &[
     "h",
     "s",
 ];
+
+/// `wait_for_nodes` read as a condition; a 400 for text that is none.
+pub(super) fn wait_for_nodes(
+    text: Option<&str>,
+) -> Result<Option<oss_coordinator::cluster::health::NodeCondition>, oss_rest::RestError> {
+    let Some(text) = text else {
+        return Ok(None);
+    };
+    oss_coordinator::cluster::health::NodeCondition::parse(text)
+        .map(Some)
+        .ok_or_else(|| {
+            // ALLOC: error path; one message.
+            crate::route_util::refuse(
+                400,
+                "invalid_parameter",
+                format!(
+                    "wait_for_nodes must be a number, or one of >=N, >N, <=N, <N, ge(N), gt(N), \
+                     le(N), lt(N); got [{text}]"
+                ),
+            )
+        })
+}

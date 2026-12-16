@@ -18,7 +18,7 @@ pub struct Switches {
     pub ad_bounds: AdBounds,
     /// `OSS_SCHEDULER_REFRESH_MS`: how long alerting and AD trust a read of their registries.
     pub scheduler_refresh_millis: u64,
-    /// `OSS_ALERTING_BACKUP_GRACE_MS`: how long a monitor's second claimer waits, then reads before it writes; 0 swaps at once.
+    /// `serverless.alerting.backup_grace_millis`: how long a monitor's second claimer waits, then reads before it writes; 0 swaps at once.
     pub alerting_backup_grace_millis: u64,
     /// `serverless.jobs.enabled` (`OSS_JOBS`): alerting runs its due monitors on the shared job pool; false keeps its own serial loop.
     pub jobs: bool,

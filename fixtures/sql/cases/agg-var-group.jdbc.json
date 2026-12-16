@@ -1,0 +1,48 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "response": {
+    "schema": [
+      {
+        "name": "city",
+        "type": "keyword"
+      },
+      {
+        "name": "stddev_samp(age)",
+        "type": "double"
+      },
+      {
+        "name": "var_pop(age)",
+        "type": "double"
+      }
+    ],
+    "datarows": [
+      [
+        null,
+        null,
+        0.0
+      ],
+      [
+        "x",
+        10.408329997330672,
+        72.22222222222233
+      ],
+      [
+        "y",
+        null,
+        0.0
+      ],
+      [
+        "z",
+        null,
+        null
+      ]
+    ],
+    "total": 4,
+    "size": 4,
+    "status": 200
+  }
+}

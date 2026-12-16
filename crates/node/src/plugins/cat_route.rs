@@ -83,6 +83,21 @@ impl CatPlugins {
     }
 }
 
+/// The built-in plugins `routes` serve now: the stock plugin's name and its
+/// description, as `GET /_nodes` lists them for the node.
+pub(crate) fn served_names(routes: &[RouteRegistration]) -> Vec<(&'static str, String)> {
+    // ALLOC: one entry a built-in plugin, a fixed set.
+    super::assemble::served(routes)
+        .into_iter()
+        .map(|(builtin, _)| {
+            (
+                builtin.component,
+                format!("{} (built in)", builtin.component),
+            )
+        })
+        .collect()
+}
+
 /// Registers `GET /_cat/plugins` over the routes `router` holds now, so it
 /// is called once every built-in plugin is mounted, answering as node
 /// `local`.

@@ -18,9 +18,9 @@ use crate::mapping_unescape::Unescape;
 /// descriptor's own limit (`MAX_REGISTER_BYTES`) twice over.
 pub const MAX_MAPPING_BYTES: usize = 8 << 20;
 
-/// The most fields a mapping may hold, `index.mapping.total_fields.limit`'s
-/// default.
-pub const MAX_FIELDS: usize = 1000;
+/// The most fields a mapping may hold: the most `index.mapping.total_fields.limit`
+/// lets an index set (its writer admitted the mapping under the index's own limit).
+pub const MAX_FIELDS: usize = oss_doc::mapping::limits::TOTAL_FIELDS_CEILING;
 
 /// One field: its type and whether it is indexed and has doc values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +31,19 @@ pub struct Field {
     /// ([ADR 0053](../../../docs/adr/0053-the-analyzer-extension-point.md));
     /// none for the standard analyzer.
     pub analyzer: Option<String>,
+    /// The analyzer that reads an unquoted query when it is not
+    /// [`Self::analyzer`] (the one that indexed the field): the field's
+    /// `search_analyzer`, `standard` for the standard one. [`Self::analyzer`]
+    /// stays the index-time analyzer, so a path that needs it, such as
+    /// highlighting, still refuses a field that names one.
+    pub search_analyzer: Option<String>,
+    /// The analyzer of a quoted (phrase) text when it is not the unquoted
+    /// one: the field's `search_quote_analyzer`, `standard` for the standard one.
+    pub quote_analyzer: Option<String>,
+    /// The normalizer a `keyword` field names, one the index defines: the
+    /// field is otherwise unsupported, and only the queries that normalise a
+    /// value read it.
+    pub normalizer: Option<String>,
     /// `index`, true by default.
     pub indexed: bool,
     /// `doc_values`, true by default.
@@ -45,6 +58,14 @@ pub struct Field {
     pub fetch: Fetch,
 }
 
+impl Field {
+    /// Whether a query is read by an analyzer other than the one that indexed
+    /// the field, which a path analysing with [`Self::analyzer`] does not do.
+    pub fn diverges(&self) -> bool {
+        self.search_analyzer.is_some() || self.quote_analyzer.is_some()
+    }
+}
+
 /// What the `fields` API needs of a field: where its values sit in `_source`
 /// and the options that change what is returned.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -54,6 +75,8 @@ pub struct Fetch {
     pub parent: Option<String>,
     /// `ignore_above`: a keyword longer than this many UTF-16 units is not returned.
     pub ignore_above: Option<i64>,
+    /// A `wildcard` field's `lowercase` normalizer: its values are stored lower-cased and a pattern is lower-cased before it is matched.
+    pub lowercase: bool,
     /// An option the `fields` API does not serve (`null_value`, `ignore_malformed`).
     pub unserved: Option<&'static str>,
     /// `store: true`: the field's value is also kept as a stored field.
@@ -200,6 +223,16 @@ impl Mapping {
     /// Whether a `copy_to` names the field `name`.
     pub fn is_copy_target(&self, name: &str) -> bool {
         self.copy_targets.contains(name)
+    }
+
+    /// Every field alias and the path it names.
+    pub fn alias_targets(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.aliases.iter().map(|(a, t)| (a.as_str(), t.as_str()))
+    }
+
+    /// Every field some `copy_to` names.
+    pub fn copy_target_names(&self) -> impl Iterator<Item = &str> {
+        self.copy_targets.iter().map(String::as_str)
     }
 
     /// Whether `path` is a `nested` object.

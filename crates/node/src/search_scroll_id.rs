@@ -117,6 +117,10 @@ impl ScrollState {
         let after = i64::from_be_bytes(at.take(8)?.try_into().ok()?);
         let total = u64::from_be_bytes(at.take(8)?.try_into().ok()?);
         let keep_alive = u64::from_be_bytes(at.take(8)?.try_into().ok()?);
+        // An id is client-held: a keep-alive past the cap is not one this node wrote.
+        if keep_alive > crate::time_value::MAX_KEEP_ALIVE_MILLIS {
+            return None;
+        }
         let size = u32::from_be_bytes(at.take(4)?.try_into().ok()?);
         let now = i64::from_be_bytes(at.take(8)?.try_into().ok()?);
         let view_len = usize::from(*at.take(1)?.first()?);
@@ -231,6 +235,20 @@ mod tests {
             body: br#"{"query":{"match_all":{}}}"#.to_vec(),
             effort: None,
         }
+    }
+
+    #[test]
+    fn an_id_with_a_keep_alive_past_the_cap_is_not_one_this_node_wrote() {
+        let over = ScrollState {
+            keep_alive: crate::time_value::MAX_KEEP_ALIVE_MILLIS + 1,
+            ..state()
+        };
+        assert_eq!(ScrollState::decode(&over.encode()), None);
+        let at = ScrollState {
+            keep_alive: crate::time_value::MAX_KEEP_ALIVE_MILLIS,
+            ..state()
+        };
+        assert_eq!(ScrollState::decode(&at.encode()), Some(at));
     }
 
     #[test]

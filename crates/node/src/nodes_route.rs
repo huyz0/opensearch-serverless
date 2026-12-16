@@ -7,8 +7,8 @@
 //! addresses, version, roles and zone attribute, and the asking node's HTTP
 //! publish address, which a sniffing client connects to. The leases are the
 //! membership's last refresh, so an answer makes no store request. The
-//! sections a node does not measure (`os`, `jvm`, `thread_pool` and the
-//! rest) are left out rather than invented.
+//! sections `_nodes` info does not measure (`os`, `jvm`, `thread_pool` and
+//! the rest) are left out rather than invented; `_nodes/stats` draws them.
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -23,13 +23,23 @@ use crate::info_route::STOCK_VERSION;
 use crate::route_util::{flag, refuse, send_table};
 
 pub(crate) mod roles;
-use roles::{abbreviations, shown_roles};
+use roles::shown_roles;
 
+#[path = "nodes_cat.rs"]
+mod cat_table;
 pub(crate) mod dangling;
+mod gate;
+#[path = "nodes_info.rs"]
+mod info_sections;
+pub mod io;
 mod path;
 #[path = "nodes_stats.rs"]
 mod stats;
-use path::split;
+
+#[cfg(feature = "reader")]
+pub(crate) use gate::gate_counts;
+pub use gate::{GateCounts, SlotsReport};
+use path::{MANAGER_ALIASES, MANAGER_COLUMNS, split};
 
 fn membership_unavailable() -> RestError {
     refuse(
@@ -77,45 +87,6 @@ const CAT_PARAMS: &[&str] = &[
     "cluster_manager_timeout",
 ];
 
-/// `_cat/nodes`'s columns, stock's default set.
-const CAT_COLUMNS: [&str; 11] = [
-    "ip",
-    "heap.percent",
-    "ram.percent",
-    "cpu",
-    "load_1m",
-    "load_5m",
-    "load_15m",
-    "node.role",
-    "node.roles",
-    "cluster_manager",
-    "name",
-];
-
-/// Stock's other names for the cat nodes columns (`RestNodesAction`).
-const CAT_ALIASES: &[(&str, &str)] = &[
-    ("i", "ip"),
-    ("hp", "heap.percent"),
-    ("heapPercent", "heap.percent"),
-    ("rp", "ram.percent"),
-    ("ramPercent", "ram.percent"),
-    ("l", "load_1m"),
-    ("r", "node.role"),
-    ("role", "node.role"),
-    ("nodeRole", "node.role"),
-    ("rs", "node.roles"),
-    ("cm", "cluster_manager"),
-    ("m", "cluster_manager"),
-    ("master", "cluster_manager"),
-    ("n", "name"),
-];
-
-/// `_cat/cluster_manager`'s columns (`RestClusterManagerAction`).
-const MANAGER_COLUMNS: [&str; 4] = ["id", "host", "ip", "node"];
-
-/// Stock's other names for the cluster manager columns.
-const MANAGER_ALIASES: &[(&str, &str)] = &[("h", "host"), ("n", "node")];
-
 /// The answer to the nodes routes, over a [`HealthSource`]'s leases.
 pub struct NodesService {
     source: Arc<dyn HealthSource>,
@@ -133,6 +104,19 @@ pub struct NodesService {
     cost: Option<StatsSection>,
     /// The `serverless_tail` section, when this node keeps a tail.
     tail: Option<StatsSection>,
+    /// The page cache the node's searches read through, whose counters
+    /// `GET /_nodes/stats` reports under `page_cache`.
+    page_cache: Option<Arc<lucene_store::page_cache::PageCache>>,
+    /// What the search gate has done, for `thread_pool.search`; none until
+    /// a gate is installed.
+    search_slots: Option<SlotsReport>,
+    /// What the HTTP server has accepted and holds open, for `http`.
+    connections: Option<Arc<oss_rest::Counters>>,
+    io: io::NodeIo,
+    /// The routes the node serves, set once they are all mounted, for the
+    /// `plugins` section of `GET /_nodes`.
+    #[cfg(feature = "reader")]
+    routes: std::sync::OnceLock<Vec<oss_rest::RouteRegistration>>,
 }
 
 /// Draws one of a node's own stats sections (`serverless_copies`,
@@ -159,7 +143,41 @@ impl NodesService {
             quorum_log: None,
             cost: None,
             tail: None,
+            page_cache: None,
+            search_slots: None,
+            connections: None,
+            io: io::NodeIo::default(),
+            #[cfg(feature = "reader")]
+            routes: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Reports `cache`'s counters in the node's stats.
+    #[must_use]
+    pub fn with_page_cache(mut self, cache: Arc<lucene_store::page_cache::PageCache>) -> Self {
+        self.page_cache = Some(cache);
+        self
+    }
+
+    /// Draws `http` from the server's connection counters.
+    #[must_use]
+    pub fn with_connections(mut self, counters: Arc<oss_rest::Counters>) -> Self {
+        self.connections = Some(counters);
+        self
+    }
+
+    /// Draws `thread_pool.search` from what `slots` reports.
+    #[must_use]
+    pub fn with_search_slots(mut self, slots: SlotsReport) -> Self {
+        self.search_slots = Some(slots);
+        self
+    }
+
+    /// Tells the node's routes, once they are all mounted, so `plugins` can
+    /// name the built-in plugins it serves; a second call changes nothing.
+    #[cfg(feature = "reader")]
+    pub(crate) fn set_routes(&self, routes: Vec<oss_rest::RouteRegistration>) {
+        let _ = self.routes.set(routes);
     }
 
     fn info(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
@@ -222,7 +240,12 @@ impl NodesService {
             if i > 0 {
                 out.push(b',');
             }
-            self.node(&mut out, lease, wants("transport"), wants("http"))?;
+            let sections = info_sections::Wanted {
+                os: wants("os"),
+                process: wants("process"),
+                plugins: wants("plugins"),
+            };
+            self.node(&mut out, lease, wants("transport"), wants("http"), sections)?;
         }
         out.write_all(b"}}")?;
         resp.send(200, JSON, &out)
@@ -234,6 +257,7 @@ impl NodesService {
         lease: &NodeLease,
         transport: bool,
         http: bool,
+        sections: info_sections::Wanted,
     ) -> Result<(), RestError> {
         let host = host_of(&lease.address);
         write_json_str(&mut *out, &lease.node_id)?;
@@ -278,33 +302,19 @@ impl NodesService {
             write_json_str(&mut *out, &publish)?;
             out.write_all(b",\"max_content_length_in_bytes\":104857600}")?;
         }
+        if lease.node_id == self.local {
+            #[cfg(feature = "reader")]
+            let plugins = self
+                .routes
+                .get()
+                .map(|routes| crate::plugins::served_names(routes))
+                .unwrap_or_default();
+            #[cfg(not(feature = "reader"))]
+            let plugins: Vec<(&'static str, String)> = Vec::new();
+            info_sections::write(&mut *out, sections, &plugins)?;
+        }
         out.push(b'}');
         Ok(())
-    }
-
-    fn cat(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let format = req.param("format");
-        let verbose = flag(req, "v", false);
-        let mut table = Table::new(CAT_COLUMNS).with_aliases(CAT_ALIASES);
-        for lease in self.members()?.iter() {
-            table.row_opt([
-                Some(host_of(&lease.address).to_owned()),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(abbreviations(&shown_roles(lease))),
-                Some(shown_roles(lease).join(",")),
-                Some("-".to_owned()),
-                Some(lease.display_name().to_owned()),
-            ]);
-        }
-        table
-            .shape(req.param("h").as_deref(), req.param("s").as_deref())
-            .map_err(RestError::illegal_argument)?;
-        send_table(resp, &table.answer(format.as_deref(), verbose, None))
     }
 
     /// `_cat/cluster_manager`: no node is elected, as `_cat/nodes` and
@@ -444,45 +454,21 @@ pub fn routes(router: Router, service: Arc<NodesService>) -> Result<Router, Rout
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn one_segment_is_metrics_only_when_every_name_is_one() {
-        let (n, m) = split("/_nodes/http", Some("http"), None).expect("ok");
-        assert_eq!((n, m), (None, Some(vec!["http".to_owned()])));
-        let (n, m) = split("/_nodes/n1", Some("n1,http"), None).expect("ok");
-        assert_eq!(n, Some(vec!["n1".to_owned(), "http".to_owned()]));
-        assert_eq!(m, None);
-        let (n, m) = split("/_nodes/_all", Some("_all"), None).expect("ok");
-        assert_eq!((n, m), (None, None));
-        assert!(split("/_nodes/n1/nope", Some("n1"), Some("nope")).is_err());
-    }
-
-    #[test]
-    fn addresses_and_roles_are_drawn_as_stock_draws_them() {
-        assert_eq!(host_of("10.0.0.1:9300"), "10.0.0.1");
-        assert_eq!(host_of("[::1]:9300"), "::1");
-        assert_eq!(host_of("nohost"), "nohost");
-        let any: SocketAddr = "0.0.0.0:9200".parse().expect("addr");
-        assert_eq!(publish_address(any, "10.0.0.1"), "10.0.0.1:9200");
-        let one: SocketAddr = "10.0.0.2:9200".parse().expect("addr");
-        assert_eq!(publish_address(one, "10.0.0.1"), "10.0.0.2:9200");
-        assert_eq!(publish_address(any, ""), "0.0.0.0:9200");
-        let roles = ["ingest", "search", "other"].map(str::to_owned);
-        assert_eq!(abbreviations(&roles), "is-");
-        assert_eq!(abbreviations(&[]), "-");
-        let all = [
-            "cluster_manager",
-            "data",
-            "remote_cluster_client",
-            "warm",
-            "ml",
-        ];
-        assert_eq!(abbreviations(&all.map(str::to_owned)), "mdrwl");
-    }
+/// Stock's `http` section: the connections the server holds open and has accepted.
+pub(crate) fn write_http(
+    out: &mut Vec<u8>,
+    counters: Option<&oss_rest::Counters>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let (open, opened) = counters.map_or((0, 0), |c| (c.open(), c.accepted()));
+    write!(
+        out,
+        ",\"http\":{{\"current_open\":{open},\"total_opened\":{opened}}}"
+    )
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(all(test, feature = "reader", feature = "writer"))]
 mod late_metric_tests;

@@ -258,12 +258,10 @@ fn string_escapes_and_booleans() {
 fn what_cannot_be_pushed_is_refused_with_a_400_and_no_body() {
     for sql in [
         "SELECT * FROM accounts GROUP BY city HAVING count(*) > 1",
-        "SELECT city, count(distinct age) FROM accounts GROUP BY city",
         "SELECT city, count(*) FROM accounts GROUP BY city ORDER BY count(*)",
         "SELECT firstname, count(*) FROM accounts GROUP BY city",
         "SELECT sum(city) FROM accounts",
         "SELECT * FROM a JOIN b ON a.id = b.id",
-        "SELECT * FROM a, b",
         "SELECT * FROM accounts WHERE age IN (SELECT age FROM b)",
         "SELECT * FROM a UNION SELECT * FROM b",
         "SELECT reverse(city) FROM accounts",
@@ -273,7 +271,7 @@ fn what_cannot_be_pushed_is_refused_with_a_400_and_no_body() {
         "INSERT INTO accounts VALUES (1)",
         "CREATE TABLE t (a int)",
         "SELECT * FROM accounts ORDER BY age + 1",
-        "SELECT row_number() OVER (ORDER BY age) FROM accounts",
+        "SELECT lag(age) OVER (ORDER BY age) FROM accounts",
     ] {
         let err = lower(sql).expect_err(sql);
         assert_eq!(err.status(), 400, "{sql}");

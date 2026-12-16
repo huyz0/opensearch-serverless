@@ -419,6 +419,9 @@ fn a_java_range_field_or_no_extracted_terms_falls_back() {
     assert_eq!(candidates_of(bare, &failed_only, &doc), [1]);
 }
 
+#[path = "percolate_custom_tests.rs"]
+mod custom;
+
 #[path = "percolate_duel_tests.rs"]
 mod duel;
 
@@ -436,6 +439,7 @@ fn verified(queries: &[String], docs: &[String]) -> BTreeSet<i32> {
         max_doc: given.doc_count(),
         knn: None,
         pinned: None,
+        custom: None,
         now_millis: Some(1_700_000_000_000),
         shard: None,
         volatile: None,

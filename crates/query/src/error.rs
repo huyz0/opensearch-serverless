@@ -33,6 +33,30 @@ impl Error {
         }
     }
 
+    /// A function the plugin's grammar has no rule for, which it names with the whole statement.
+    #[must_use]
+    pub fn illegal_expression(sql: &str) -> Self {
+        Self {
+            status: 400,
+            kind: "ParserException",
+            reason: "Invalid SQL query".into(),
+            // ALLOC: the statement again, bounded by the statement byte limit.
+            details: format!("Illegal SQL expression : {sql}"),
+        }
+    }
+
+    /// A `format` the plugin has no executor for.
+    #[must_use]
+    pub fn unknown_format(format: &str) -> Self {
+        Self {
+            status: 400,
+            kind: "IllegalArgumentException",
+            reason: "Invalid SQL query".into(),
+            // ALLOC: the format name, bounded by the request line.
+            details: format!("Failed to create executor due to unknown response format: {format}"),
+        }
+    }
+
     /// A comparison of two types the plugin has no function for.
     #[must_use]
     pub fn type_mismatch(func: &str, left: &str, right: &str) -> Self {
@@ -102,6 +126,43 @@ impl Error {
             kind: "IllegalArgumentException",
             reason: "Invalid SQL query".into(),
             details: "Query is empty".to_owned(),
+        }
+    }
+
+    /// A `parameters` entry the plugin cannot read.
+    #[must_use]
+    pub fn bad_payload() -> Self {
+        Self {
+            status: 400,
+            kind: "IllegalArgumentException",
+            reason: "Invalid SQL query".into(),
+            details: "Failed to parse request payload".to_owned(),
+        }
+    }
+
+    /// A `parameters` entry of a type the plugin has no binding for.
+    #[must_use]
+    pub fn parameter_type(name: &str) -> Self {
+        Self {
+            status: 400,
+            kind: "IllegalArgumentException",
+            reason: "Invalid SQL query".into(),
+            // ALLOC: one message, bounded by the request body.
+            details: format!("Unsupported parameter type {name}"),
+        }
+    }
+
+    /// More `?` placeholders than `parameters` entries (the plugin answers this as a 500).
+    #[must_use]
+    pub fn placeholders(given: usize) -> Self {
+        Self {
+            status: 500,
+            kind: "IllegalStateException",
+            reason: "There was internal problem at backend".into(),
+            // ALLOC: one message of fixed size.
+            details: format!(
+                "Placeholder count is greater than parameter number {given} . Cannot convert PreparedStatement to sql query"
+            ),
         }
     }
 

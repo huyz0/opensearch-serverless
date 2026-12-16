@@ -109,14 +109,16 @@ fn caps_of(mapping: &Mapping, patterns: &[&str]) -> BTreeMap<String, Cap> {
         let ty = leaf.ty();
         let aggregatable = match ty {
             FieldType::Text => flag(leaf, "fielddata"),
+            // Its doc values hold the trigram index: no sort or aggregation reads them.
+            FieldType::Wildcard => false,
             _ => flag(leaf, "doc_values"),
         };
         // ALLOC: one entry a matching field, at most the mapping's field limit.
         out.insert(
             name.clone(),
             Cap {
-                ty: ty.name(),
-                searchable: flag(leaf, "index"),
+                ty: leaf.type_name(),
+                searchable: ty == FieldType::Wildcard || flag(leaf, "index"),
                 aggregatable,
             },
         );

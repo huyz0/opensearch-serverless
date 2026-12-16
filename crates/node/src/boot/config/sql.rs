@@ -3,11 +3,11 @@
 /// What a SQL statement and its request are bounded by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bounds {
-    /// `OSS_SQL_SIZE_LIMIT`: the most rows a statement returns.
+    /// `serverless.sql.size_limit` (was `OSS_SQL_SIZE_LIMIT`): the most rows a statement returns.
     pub size_limit: usize,
-    /// `OSS_SQL_MAX_REQUEST_BYTES`: the largest request body.
+    /// `serverless.sql.max_request_bytes` (was `OSS_SQL_MAX_REQUEST_BYTES`): the largest request body.
     pub max_request_bytes: usize,
-    /// `OSS_SQL_MAX_BUCKETS`: the most groups a grouped statement reads.
+    /// `serverless.sql.max_buckets` (was `OSS_SQL_MAX_BUCKETS`): the most groups a grouped statement reads.
     pub max_buckets: usize,
 }
 

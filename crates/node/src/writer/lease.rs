@@ -172,7 +172,7 @@ impl CopiesReport {
                 .any(|w| w == tail)
         });
         if cut && !self.cut.swap(true, Ordering::Relaxed) {
-            eprintln!(
+            oss_obs::warn!(
                 "the lease has no room to say its shards short of copies: health reads green while they are"
             );
         } else if !cut {

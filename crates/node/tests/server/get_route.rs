@@ -3,8 +3,12 @@
 
 use crate::support;
 
+#[path = "get_route/read_block.rs"]
+mod read_block;
 #[path = "get_route/root_refresh.rs"]
 mod root_refresh;
+#[path = "get_route/version.rs"]
+mod version;
 
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -52,6 +56,7 @@ fn info(name: &str, shards: u32, routing_required: bool) -> IndexInfo {
         routing_shards: shards,
         routing_required,
         write_block: Default::default(),
+        read_block: false,
         split_max_bytes: None,
         min_copies: None,
         spare: None,
@@ -80,6 +85,10 @@ impl Routes for Cluster {
             "remote" => Some(info("remote", 2, false)),
             "dead" => Some(info("dead", 1, false)),
             "counted" => Some(info("counted", 1, false)),
+            "shut" => Some(IndexInfo {
+                read_block: true,
+                ..info("shut", 1, false)
+            }),
             _ => None,
         }
     }

@@ -11,7 +11,7 @@ use super::{DEFAULT, LtrService, Object, failed, index_name};
 use crate::route_util::refuse;
 
 /// The stats a request may name.
-const STATS: &[&str] = &[
+pub(super) const STATS: &[&str] = &[
     "status",
     "stores",
     "cache",
@@ -19,7 +19,7 @@ const STATS: &[&str] = &[
     "request_error_count",
 ];
 
-fn counts(c: CacheCounts) -> Value {
+pub(super) fn counts(c: CacheCounts) -> Value {
     json!({
         "eviction_count": c.evictions,
         "hit_count": c.hits,
@@ -31,7 +31,7 @@ fn counts(c: CacheCounts) -> Value {
 
 impl LtrService {
     /// The cache this node resolves through, when learning to rank is served.
-    fn cache(&self) -> Result<&StoreModels, RestError> {
+    pub(super) fn cache(&self) -> Result<&StoreModels, RestError> {
         self.cache
             .as_deref()
             .ok_or_else(|| refuse(500, "ltr_store_failure", "the model cache is not installed"))
@@ -64,23 +64,7 @@ impl LtrService {
             body.insert("status".to_owned(), json!("green"));
         }
         if want("stores") {
-            let mut marker = self.marker(req, 0)?;
-            let mut stores = Map::new();
-            for name in self.store_names(&mut marker)? {
-                let mut count = |object: Object| match self.set(&name, object)?.names(&mut marker) {
-                    Ok(n) => Ok(n.len()),
-                    Err(MetaError::NoSuchSet) => Ok(0),
-                    Err(e) => Err(failed(&e)),
-                };
-                let featuresets = count(Object::FeatureSet)?;
-                let models = count(Object::Model)?;
-                let features = count(Object::Feature)?;
-                stores.insert(
-                    index_name(&name),
-                    json!({"model_count": models, "featureset_count": featuresets,
-                        "feature_count": features, "status": "green"}),
-                );
-            }
+            let stores = self.store_sizes(req)?;
             body.insert("stores".to_owned(), Value::Object(stores));
         }
         let stats = self.cache()?.stats();
@@ -125,6 +109,31 @@ impl LtrService {
             "nodes": { self.node_id.as_str(): {"name": self.node_id} },
         });
         resp.send(200, JSON, body.to_string().as_bytes())
+    }
+
+    /// Each store's object counts, keyed by its index name.
+    pub(super) fn store_sizes(
+        &self,
+        req: &mut Request<'_>,
+    ) -> Result<Map<String, Value>, RestError> {
+        let mut marker = self.marker(req, 0)?;
+        let mut stores = Map::new();
+        for name in self.store_names(&mut marker)? {
+            let mut count = |object: Object| match self.set(&name, object)?.names(&mut marker) {
+                Ok(n) => Ok(n.len()),
+                Err(MetaError::NoSuchSet) => Ok(0),
+                Err(e) => Err(failed(&e)),
+            };
+            let featuresets = count(Object::FeatureSet)?;
+            let models = count(Object::Model)?;
+            let features = count(Object::Feature)?;
+            stores.insert(
+                index_name(&name),
+                json!({"model_count": models, "featureset_count": featuresets,
+                    "feature_count": features, "status": "green"}),
+            );
+        }
+        Ok(stores)
     }
 
     /// The stores that exist: the registry's, and the default one when its

@@ -7,7 +7,9 @@ use oss_rest::{Exception, RestError};
 use oss_format::KNN_EF_SEARCH;
 pub(crate) use oss_format::{ROUTING_SHARDS, SHARED_ROUTING_SHARDS};
 
+mod context_aware;
 use crate::time_value::time_millis;
+pub(crate) use context_aware::{CONTEXT_AWARE, MAX_PARTITIONS, context_aware_of};
 
 /// `index.refresh_interval`: how long a write may wait to be published.
 pub(crate) const REFRESH_INTERVAL: &str = "index.refresh_interval";
@@ -51,11 +53,32 @@ pub(crate) const WRITE_LOG: &str = "index.serverless.write_log";
 
 /// `index.serverless.copies.publish_gate`: the index's own gate mode.
 pub(crate) const COPIES_PUBLISH_GATE: &str = "index.serverless.copies.publish_gate";
+/// `index.max_result_window`: the most `from + size` a search may reach,
+/// read when a shard opens; dynamic.
+pub(crate) const MAX_RESULT_WINDOW: &str = "index.max_result_window";
+
+/// The most hits a search window may be set to: a search's hits are held in
+/// memory, so the node bounds the window (the reader's `MAX_RESULT_WINDOW`).
+pub(crate) const WINDOW_CEILING: u32 = 10_000;
+
+/// `index.mapping.total_fields.limit`, `index.mapping.depth.limit` and
+/// `index.mapping.nested_fields.limit`: read when a shard opens and when a
+/// mapping is created, updated or grown; final once the index exists.
+pub(crate) use oss_doc::mapping::limits::{
+    DEPTH_KEY as DEPTH_LIMIT, NESTED_FIELDS_KEY as NESTED_FIELDS_LIMIT,
+    TOTAL_FIELDS_KEY as TOTAL_FIELDS_LIMIT, WILDCARD_BLOCK_SHIFT_KEY as WILDCARD_BLOCK_SHIFT,
+};
 
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 15] = [
+const READ: [&str; 22] = [
+    CONTEXT_AWARE,
+    MAX_PARTITIONS,
+    MAX_RESULT_WINDOW,
+    TOTAL_FIELDS_LIMIT,
+    DEPTH_LIMIT,
+    NESTED_FIELDS_LIMIT,
     KNN,
     KNN_EF_SEARCH,
     PERCOLATOR_UNMAPPED_AS_TEXT,
@@ -71,6 +94,7 @@ const READ: [&str; 15] = [
     STORAGE_MODE,
     WRITE_LOG,
     COPIES_PUBLISH_GATE,
+    WILDCARD_BLOCK_SHIFT,
 ];
 
 /// Records stock's implicit routing count on an ordinary multi-shard create.
@@ -88,7 +112,9 @@ pub(crate) fn record_routing_default(settings: &mut Vec<(String, String)>, shard
 
 /// Whether `key` is a setting a create reads or stores.
 pub(crate) fn is_known(key: &str) -> bool {
-    READ.contains(&key) || crate::core_settings::accepts(key) || crate::index_merge::accepts(key)
+    READ.contains(&key)
+        || crate::core_settings::accepts(key)
+        || crate::writer::merging::policy::accepts(key)
 }
 
 /// Whether `key` is a known setting that only a create may set: it is read
@@ -101,6 +127,11 @@ pub(crate) fn is_static(key: &str) -> bool {
             | PERCOLATOR_UNMAPPED_AS_TEXT
             | STORAGE_MODE
             | WRITE_LOG
+            | TOTAL_FIELDS_LIMIT
+            | DEPTH_LIMIT
+            | NESTED_FIELDS_LIMIT
+            | WILDCARD_BLOCK_SHIFT
+            | CONTEXT_AWARE
             | "index.codec"
             | "index.queries.cache.enabled"
             | "index.shard.check_on_startup"
@@ -200,6 +231,11 @@ pub(crate) fn checked_with(
                     )));
                 }
             }
+            MAX_PARTITIONS => {
+                if whole(key, value)? < 1 {
+                    return Err(bad(format!("{key} [{value}] must be at least 1")));
+                }
+            }
             KNN => {
                 knn_flag(value)?;
             }
@@ -217,7 +253,7 @@ pub(crate) fn checked_with(
                     )));
                 }
             }
-            PERCOLATOR_UNMAPPED_AS_TEXT => {
+            PERCOLATOR_UNMAPPED_AS_TEXT | CONTEXT_AWARE => {
                 if !matches!(value, "true" | "false") {
                     return Err(bad(format!(
                         "Failed to parse value [{value}] as only [true] or [false] are allowed."
@@ -274,6 +310,10 @@ pub(crate) fn checked_with(
                     return Err(bad(e.message));
                 }
             }
+            MAX_RESULT_WINDOW => window_value(value).map_err(bad)?,
+            TOTAL_FIELDS_LIMIT | DEPTH_LIMIT | NESTED_FIELDS_LIMIT | WILDCARD_BLOCK_SHIFT => {
+                mapping_limit(key, value).map_err(bad)?;
+            }
             DEFAULT_PIPELINE | FINAL_PIPELINE => {
                 if !pipelines {
                     return Err(refuse(
@@ -302,7 +342,7 @@ pub(crate) fn checked_with(
             }
             _ => {
                 if !crate::core_settings::check(key, value)?
-                    && !crate::index_merge::check(key, value)?
+                    && !crate::writer::merging::policy::check(key, value)?
                 {
                     continue;
                 }
@@ -312,6 +352,61 @@ pub(crate) fn checked_with(
     }
     out.sort();
     Ok(out)
+}
+
+/// Whether `value` is a window the node holds: a whole number from 1 to
+/// [`WINDOW_CEILING`].
+pub(crate) fn window_value(value: &str) -> Result<(), String> {
+    let key = MAX_RESULT_WINDOW;
+    match value.trim().parse::<u32>() {
+        Ok(w) if (1..=WINDOW_CEILING).contains(&w) => Ok(()),
+        // ALLOC: error path; one message.
+        Ok(w) if w > WINDOW_CEILING => Err(format!(
+            "[{key}] of [{w}] is above the most this node holds, [{WINDOW_CEILING}]: a search's hits are kept in memory"
+        )),
+        // ALLOC: error path; one message.
+        _ => Err(format!(
+            "failed to parse value [{}] for setting [{key}], must be >= 1",
+            value.trim()
+        )),
+    }
+}
+
+/// Whether `value` is a mapping limit the node holds: a whole number from
+/// the setting's least (0, or 1 for the depth) to its ceiling, which bounds
+/// what a mapping and a document's parse may take.
+fn mapping_limit(key: &str, value: &str) -> Result<(), String> {
+    let (min, max) = oss_doc::mapping::limits::bounds(key);
+    match value.parse::<i64>() {
+        Ok(v) if usize::try_from(v).is_ok_and(|v| (min..=max).contains(&v)) => Ok(()),
+        // ALLOC: error path; one message.
+        Ok(v) if v > 0 => Err(format!(
+            "[{key}] of [{v}] is above the most this node holds, [{max}]"
+        )),
+        // ALLOC: error path; one message.
+        _ => Err(format!(
+            "failed to parse value [{value}] for setting [{key}], must be >= {min}"
+        )),
+    }
+}
+
+/// The mapping limits of a create's checked settings.
+pub(crate) fn limits_of(read: &[(String, String)]) -> oss_doc::mapping::Limits {
+    // ALLOC: one object of at most three members, a create.
+    let mut json = String::from("{");
+    for (key, value) in read {
+        if matches!(
+            key.as_str(),
+            TOTAL_FIELDS_LIMIT | DEPTH_LIMIT | NESTED_FIELDS_LIMIT | WILDCARD_BLOCK_SHIFT
+        ) {
+            if json.len() > 1 {
+                json.push(',');
+            }
+            json.push_str(&format!("\"{key}\":\"{value}\""));
+        }
+    }
+    json.push('}');
+    oss_doc::mapping::Limits::of_settings(json.as_bytes())
 }
 
 /// The value of `index.knn`: `true` or `false`.

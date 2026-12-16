@@ -1,0 +1,1 @@
+source=compat-sql | bin age span=5 | fields age

@@ -61,7 +61,7 @@ impl Leases for Fixed {
     }
 }
 
-fn transport_budget() -> MemoryBudget {
+pub(crate) fn transport_budget() -> MemoryBudget {
     MemoryBudget::new(
         &BudgetConfig::new(64 << 20)
             .with_pool(Pool::Transport, 64 << 20)
@@ -70,7 +70,7 @@ fn transport_budget() -> MemoryBudget {
 }
 
 /// The transport door of `owner`'s tasks, as node `owner`.
-fn door(owner: &Rig) -> Server {
+pub(crate) fn door(owner: &Rig) -> Server {
     let mut handlers: Handlers = HashMap::new();
     for action in [TASKS_ACTION, TASK_DELETE_RESULT_ACTION, BULK_CANCEL_ACTION] {
         handlers.insert(
@@ -106,7 +106,7 @@ fn door(owner: &Rig) -> Server {
     .expect("binds")
 }
 
-fn asker_for(door: Option<&Server>) -> Rig {
+pub(crate) fn asker_for(door: Option<&Server>) -> Rig {
     let asker = rig_as("asker");
     if let Some(door) = door {
         let lease = NodeLease::new("owner", "eph", &door.address().to_string(), 2_000_000);

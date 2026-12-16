@@ -3,6 +3,9 @@
 //! a shared global tenant held read-only refuses all index writes
 //! ([ADR 0100](../../../docs/adr/0100-the-requested-tenant-is-checked-at-the-guard-and-read-only-tenants-refuse-writes.md)).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use oss_coordinator::security::{Config, Who};
 use oss_rest::RequestedTenant;
 
@@ -17,6 +20,53 @@ pub enum Refusal {
     Forbidden(String),
     /// The selected namespace is not isolated by this node.
     Unsupported,
+}
+
+/// The tenancy switches a node follows, set from the cluster register.
+#[derive(Clone, Debug)]
+pub struct Tenancy {
+    /// Private and named tenants are isolated, not refused.
+    pub enabled: Arc<AtomicBool>,
+    /// A user may select their own private tenant.
+    pub private: Arc<AtomicBool>,
+}
+
+impl Default for Tenancy {
+    /// Both switches on, the settings' defaults.
+    fn default() -> Self {
+        Self {
+            enabled: Arc::new(AtomicBool::new(true)),
+            private: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+
+impl Tenancy {
+    /// The flags as one request reads them.
+    #[must_use]
+    pub fn view(&self) -> View {
+        View {
+            enabled: self.enabled.load(Ordering::Relaxed),
+            private: self.private.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// The tenancy switches as one request reads them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+    /// See [`Tenancy::enabled`].
+    pub enabled: bool,
+    /// See [`Tenancy::private`].
+    pub private: bool,
+}
+
+impl View {
+    /// Tenancy off: private and named tenants are refused.
+    pub const OFF: View = View {
+        enabled: false,
+        private: true,
+    };
 }
 
 /// What a request's tenant came to: no tenant, or one and whether it writes.
@@ -59,7 +109,7 @@ pub(crate) fn denial(refusal: Refusal) -> oss_rest::Denial {
 }
 
 /// The tenant `name` stands for, for a caller called `user`.
-fn resolve<'a>(name: &'a str, user: &'a str) -> &'a str {
+pub(crate) fn resolve<'a>(name: &'a str, user: &'a str) -> &'a str {
     match name {
         "" | "global" | "__global__" => "global_tenant",
         "private" | "__user__" => user,
@@ -72,6 +122,7 @@ pub fn access(
     config: &Config,
     who: Who<'_>,
     requested: RequestedTenant<'_>,
+    view: View,
 ) -> Result<Access, Refusal> {
     let raw = match requested {
         RequestedTenant::Absent => return Ok(None),
@@ -86,13 +137,21 @@ pub fn access(
             // ALLOC: one refusal, fixed global name.
             .ok_or_else(|| Refusal::Forbidden(name.to_owned()));
     }
-    config
-        .tenant_access(who)
-        .into_iter()
-        .find(|(held, _)| held == name)
+    // A lookup that failed is a refusal, never a grant.
+    let writable = config
+        .tenant_held(who, name)
+        .ok()
+        .flatten()
         // ALLOC: one refusal, bounded by the parsed tenant header.
         .ok_or_else(|| Refusal::Forbidden(name.to_owned()))?;
-    Err(Refusal::Unsupported)
+    if !view.enabled {
+        return Err(Refusal::Unsupported);
+    }
+    if name == who.name && !view.private {
+        // ALLOC: one refusal, bounded by the parsed tenant header.
+        return Err(Refusal::Forbidden(name.to_owned()));
+    }
+    Ok(Some(writable))
 }
 
 /// Whether `action` changes something.
@@ -124,6 +183,10 @@ pub fn read_only_refuses(rule: Rule, read: bool) -> bool {
         Rule::Open | Rule::Cluster(_) | Rule::Filtered(_) | Rule::Handler => false,
     }
 }
+
+#[cfg(feature = "coordinator")]
+pub mod hook;
+pub mod namespace;
 
 #[cfg(test)]
 mod tests;

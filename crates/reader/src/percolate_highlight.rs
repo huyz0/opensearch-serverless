@@ -119,7 +119,8 @@ pub(crate) fn plan<S: BlobStore + 'static>(
     query: &BooleanQuery,
     hits: &Hits,
 ) -> Result<Option<Plan>, ShardError> {
-    let Some(mut plan) = highlight::plan(spec, &shard.meta.mapping, query)? else {
+    let Some(mut plan) = highlight::plan(spec, (&shard.meta.mapping, &shard.meta.analysis), query)?
+    else {
         return Ok(None);
     };
     let fetched = source
@@ -204,6 +205,7 @@ pub(crate) fn write<S: BlobStore + 'static>(
             max_doc: i32::try_from(node.documents.len()).unwrap_or(i32::MAX),
             knn: None,
             pinned: None,
+            custom: shard.meta.analysis.0.as_deref(),
             now_millis: percolated.now_millis,
             shard: None,
             volatile: None,

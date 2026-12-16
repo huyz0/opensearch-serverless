@@ -190,6 +190,23 @@ impl Template {
         Ok(t)
     }
 
+    /// The analyzer and normalizer names the template's mapping gives its
+    /// fields, as written; a name that holds a `{placeholder}` is only known
+    /// when a field is added and is left out.
+    pub(super) fn named_analysis(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.mapping.iter().filter_map(|(key, value)| match value {
+            Json::Str(name)
+                if matches!(
+                    key.as_str(),
+                    "analyzer" | "search_analyzer" | "search_quote_analyzer" | "normalizer"
+                ) && !name.contains('{') =>
+            {
+                Some((key.as_str(), name.as_str()))
+            }
+            _ => None,
+        })
+    }
+
     /// Whether the template applies to a field `name` at `path` that a
     /// value of `ty` adds (`DynamicTemplate.match`).
     pub fn matches(&self, path: &str, name: &str, ty: DynType) -> bool {
@@ -239,7 +256,7 @@ impl Template {
             )));
         }
         let field_type: FieldType = resolve_type(type_name, name, "No handler for type")?;
-        let leaf = Leaf::parse(name, field_type, &members, false)?;
+        let leaf = Leaf::parse_typed(name, type_name, field_type, &members, false)?;
         if super::knn::is_native_ann(&leaf) {
             return Err(super::knn::native_ann_template_error());
         }

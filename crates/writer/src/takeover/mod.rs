@@ -20,7 +20,7 @@ pub use adopt::{AdoptError, Adopted, Engine, adopt, adopt_from};
 pub use checkpoint::{commit_checkpoint, commit_checkpoint_of, member_checkpoint};
 pub use engine::ShardEngine;
 pub use head::{HeadWriters, Settled};
-pub use predecessors::{LogClass, Predecessors, PredecessorsFactory};
+pub use predecessors::{EpochReader, LogClass, Predecessors, PredecessorsFactory};
 pub use restore::{
     FileAt, Reads, RestoreError, Restored, restore, restore_files, restore_files_as, restore_value,
     restore_value_as,

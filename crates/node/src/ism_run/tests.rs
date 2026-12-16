@@ -300,12 +300,12 @@ fn a_notification_action_sends_its_text_with_the_index_filled_in() {
 
 #[test]
 fn an_action_the_node_cannot_run_yet_fails_naming_itself() {
-    let p = acting(json!([{"force_merge":{}}]));
+    let p = acting(json!([{"shrink":{}}]));
     let s = ev(&started(), &p, 7000);
     assert_eq!(s.record["step"]["step_status"], "failed");
     assert_eq!(
         s.record["info"]["message"],
-        "action [force_merge] cannot run on this node yet"
+        "action [shrink] cannot run on this node yet"
     );
 }
 

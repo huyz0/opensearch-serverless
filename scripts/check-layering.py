@@ -23,6 +23,7 @@ from checklib import ROOT, report
 LAYERS = {
     "oss-types": 0,
     "oss-mem": 0,
+    "oss-obs": 0,
     "oss-anomaly": 0,
     "oss-testkit": 0,
     "oss-blob": 1,
@@ -45,6 +46,7 @@ LAYERS = {
     "oss-node": 5,
     "oss-compat": 6,
     "chunkjson": 0,
+    "oss-xmldsig": 0,
     "oss-ext": 0,
     "oss-ext-wasm": 1,
     "oss-ext-native": 1,
@@ -52,7 +54,7 @@ LAYERS = {
     "oss-plugin-sdk": 1,
 }
 DEV_ONLY = {"oss-testkit"}
-STANDALONE = ["crates/chunkjson"]
+STANDALONE = ["crates/chunkjson", "crates/xmldsig"]
 PATH_DEP = re.compile(r'path\s*=\s*"([^"]+)"')
 SECTION = re.compile(r"^\[(dependencies|dev-dependencies|build-dependencies)\]\s*$")
 DEP = re.compile(r"^(oss-[a-z0-9-]+)\s*=")

@@ -1,4 +1,4 @@
-//! When a forward gives up on its owner (docs/specs/zone-loss-takeover Z5):
+//! When a forward gives up on its owner (docs/specs/host-loss-writes):
 //! a bulk is not sent to an owner whose lease ran out by this node's clock,
 //! and a forward that is waiting for its answer ends, with the timeout's
 //! 503, once this node's lease view says the owner's process is gone. Both

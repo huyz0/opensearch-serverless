@@ -227,6 +227,10 @@ impl<S: BlobStore + 'static> CommitAccess for Held<S> {
         &self.index
     }
 
+    fn analysis(&self) -> Option<Arc<oss_doc::lucene::custom::Registry>> {
+        self.shard.meta.analysis.0.clone()
+    }
+
     fn modules(&self) -> Vec<(String, Arc<dyn oss_ext::analyzer::Analyze>)> {
         self.pinned.as_ref().map_or_else(Vec::new, |p| p.modules())
     }

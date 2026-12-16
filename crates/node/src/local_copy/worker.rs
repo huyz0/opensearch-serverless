@@ -99,8 +99,12 @@ pub(super) fn run(
                     counter.fetch_add(1, Ordering::Relaxed);
                     shared.failed(extent, Instant::now());
                     if !quiet {
-                        eprintln!(
-                            "local copy of {key} at {offset}+{len} failed: {e}; later failures are counted, not logged, until a copy succeeds"
+                        oss_obs::warn!(
+                            "local copy failed; later failures are counted, not logged, until a copy succeeds",
+                            key = key,
+                            offset = *offset,
+                            len = *len,
+                            why = &e.to_string()
                         );
                         quiet = true;
                     }

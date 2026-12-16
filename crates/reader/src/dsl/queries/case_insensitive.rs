@@ -95,6 +95,26 @@ pub fn build(
     field: &str,
     value: &str,
 ) -> Result<Clause, Failure> {
+    if super::wildcard_field::is_wildcard(cx, field)? {
+        use super::wildcard_field::{Op, build as wildcard};
+        let op = match kind {
+            Kind::Term => Op::Term,
+            Kind::Prefix => Op::Prefix,
+            Kind::Wildcard => Op::Wildcard,
+            Kind::Regexp => Op::Regexp,
+        };
+        if op == Op::Regexp {
+            // The length bound a plain regexp has.
+            crate::dsl::queries::regexp_flags::clause(
+                cx,
+                field,
+                value,
+                lucene_codecs::regexp::ALL,
+            )?;
+        }
+        let value = super::wildcard_field::normalised(cx, field, value)?;
+        return wildcard(field, op, &value, true);
+    }
     match kind {
         Kind::Term => {
             let Some(ty) = field_type(cx, field)? else {
@@ -120,7 +140,12 @@ pub fn build(
         Kind::Regexp => {
             // The length bound, a missing field and a field of another type
             // answer as a plain regexp does.
-            let plain = crate::dsl::queries::build::regexp_clause(cx, field, value)?;
+            let plain = crate::dsl::queries::regexp_flags::clause(
+                cx,
+                field,
+                value,
+                lucene_codecs::regexp::ALL,
+            )?;
             if matches!(plain, Clause::MatchNoDocs(_)) {
                 return Ok(plain);
             }

@@ -7,9 +7,9 @@ use prost_reflect::{DynamicMessage, MessageDescriptor, Value};
 
 use super::fields::Fields;
 
+use super::call::Context;
 use super::status::{INTERNAL, INVALID_ARGUMENT, OK, Status, from_rest};
 use super::{call, respond};
-use crate::stream::Shared;
 
 /// The REST request a call stands for.
 pub(crate) struct Rest {
@@ -81,8 +81,8 @@ pub(crate) fn source_param(
 /// Sends `rest` to the node and returns its JSON answer.
 ///
 /// A non-2xx answer is a gRPC error with the REST error JSON as its message.
-pub(crate) async fn fetch(shared: &Shared, rest: &Rest) -> Result<serde_json::Value, Status> {
-    let answer = call::unary(shared, rest.method, &rest.target, &rest.body).await?;
+pub(crate) async fn fetch(context: &Context<'_>, rest: &Rest) -> Result<serde_json::Value, Status> {
+    let answer = call::unary(context, rest.method, &rest.target, &rest.body).await?;
     let code = from_rest(answer.status);
     if code != OK {
         // ALLOC: the error text, at most `grpc_max_message`; `encode_message` cuts it at 4 KiB.
@@ -105,11 +105,11 @@ pub(crate) fn encode(
 
 /// Sends `rest` to the node and maps the answer onto `response`, encoded.
 pub(crate) async fn roundtrip(
-    shared: &Shared,
+    context: &Context<'_>,
     rest: &Rest,
     response: &MessageDescriptor,
 ) -> Result<Bytes, Status> {
-    encode(&fetch(shared, rest).await?, response)
+    encode(&fetch(context, rest).await?, response)
 }
 
 #[cfg(test)]

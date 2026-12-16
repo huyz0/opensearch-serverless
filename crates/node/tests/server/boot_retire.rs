@@ -152,6 +152,97 @@ fn the_binary_retires_on_sigterm_and_exits_zero() {
     );
 }
 
+// docs/specs/stop-drain AC-2
+#[test]
+fn a_stop_drain_answers_not_ready_and_keeps_serving_for_its_wait() {
+    let dir = TempDir::new("boot-retire-drain");
+    let node = boot(dir.path(), "n1");
+    assert_eq!(call(&node, "PUT", "/logs", None).status, 200);
+    assert_eq!(call(&node, "GET", "/_serverless/ready", None).status, 200);
+    let started = Instant::now();
+    std::thread::scope(|s| {
+        let draining = s.spawn(|| node.drain_for_stop(1_500));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(call(&node, "GET", "/_serverless/ready", None).status, 503);
+        let wrote = call(&node, "PUT", "/logs/_doc/1", Some(r#"{"n":1}"#));
+        assert_eq!(wrote.status, 201, "{}", wrote.text());
+        assert!(!draining.is_finished(), "returned before its wait");
+        let drain = draining.join().expect("drains");
+        assert!(
+            !matches!(drain, oss_node::lifecycle::StopDrain::Off),
+            "{drain:?}"
+        );
+    });
+    assert!(started.elapsed() >= Duration::from_millis(1_400));
+    let again = Instant::now();
+    assert_eq!(
+        node.drain_for_stop(1_500).left(),
+        Duration::ZERO,
+        "drained that long already"
+    );
+    assert!(again.elapsed() < Duration::from_millis(500));
+    let retired = node.retire(25_000);
+    assert_eq!(retired.given_back, 1);
+}
+
+// docs/specs/stop-drain AC-6
+#[cfg(unix)]
+#[test]
+fn the_binary_drains_on_sigterm_and_not_on_sigint() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    for (signal, waits) in [("-TERM", true), ("-INT", false)] {
+        let dir = TempDir::new("boot-retire-drain-signal");
+        let store: std::sync::Arc<dyn BlobStore> =
+            std::sync::Arc::new(FsStore::new(dir.path()).expect("store"));
+        let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+        oss_meta::ClusterConfig::new(store, "")
+            .expect("register")
+            .update(
+                &[("serverless.lifecycle.stop_drain_millis", Some("2000"))],
+                &mut buf,
+            )
+            .expect("update");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_oss-node"))
+            .env("OSS_NODE_ID", "n1")
+            .env("OSS_STORE", "fs")
+            .env("OSS_FS_ROOT", dir.path())
+            .env("OSS_HTTP_ADDR", "127.0.0.1:0")
+            .env("OSS_TRANSPORT_ADDR", "127.0.0.1:0")
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawns");
+        let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
+        let line = lines.next().expect("a line").expect("reads");
+        let addr: std::net::SocketAddr = line
+            .rsplit(' ')
+            .next()
+            .expect("an address")
+            .parse()
+            .expect("parses");
+        let started = Instant::now();
+        let sent = Command::new("kill")
+            .args([signal, &child.id().to_string()])
+            .status()
+            .expect("kill runs");
+        assert!(sent.success());
+        if waits {
+            std::thread::sleep(Duration::from_millis(500));
+            let ready = support::request(addr, "GET", "/_serverless/ready", None);
+            assert_eq!(ready.status, 503, "{signal}");
+        }
+        let status = child.wait().expect("exits");
+        assert!(status.success(), "{signal}: {status:?}");
+        let took = started.elapsed();
+        if waits {
+            assert!(took >= Duration::from_millis(1_900), "{signal}: {took:?}");
+        } else {
+            assert!(took < Duration::from_millis(1_900), "{signal}: {took:?}");
+        }
+    }
+}
+
 // AC-8
 #[test]
 fn the_retire_timeout_defaults_to_twenty_five_seconds_and_zero_skips_it() {

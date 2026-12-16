@@ -22,6 +22,8 @@ impl Mapping {
         let mut space = None;
         let mut byte = false;
         let mut plain_float = true;
+        let mut half_float = false;
+        let mut binary = false;
         let mut plain_storage = true;
         let mut engine = None;
         let mut ann_method = false;
@@ -31,6 +33,7 @@ impl Mapping {
         let mut relations = None;
         let mut alias_path = None;
         let mut format = None;
+        let mut normalizer = None;
         let (mut analyzer, mut search, mut quote) = (None, None, None);
         while let Some(Kind::FieldName) = p.next_token() {
             let key = p.text();
@@ -46,6 +49,8 @@ impl Mapping {
                 "space_type" => space = Some(text),
                 "data_type" => {
                     byte = text.eq_ignore_ascii_case("byte");
+                    half_float = text.eq_ignore_ascii_case("half_float");
+                    binary = text.eq_ignore_ascii_case("binary");
                     plain_float = text.eq_ignore_ascii_case("float");
                 }
                 "mode" => plain_storage &= text == "in_memory",
@@ -80,7 +85,7 @@ impl Mapping {
                 "search_analyzer" => search = Some(text),
                 "search_quote_analyzer" => quote = Some(text),
                 "format" => format = Some(text),
-                "normalizer" => options = Some(key),
+                "normalizer" => normalizer = Some(text),
                 "ignore_above" => fetch.ignore_above = text.parse().ok(),
                 // A `geo_point`'s, as the writer keeps it: `{"lat":..,"lon":..}`. The
                 // `fields` API does not read it, so it is skipped.
@@ -146,13 +151,42 @@ impl Mapping {
         };
         // A pin the index holds, named by the analyzer and by no other
         // search analyzer, is how the field is searched.
-        let pinned = analyzer
-            .filter(|a| {
-                ty == "text"
-                    && (pins.iter().any(|p| p == a) || oss_doc::lucene::builtin::is_builtin(a))
-            })
-            .filter(|a| search.is_none_or(|s| s == *a) && quote.is_none_or(|q| q == *a));
-        if pinned.is_none() {
+        let text_ty = matches!(ty, "text" | "match_only_text");
+        let known =
+            |a: &str| pins.iter().any(|p| p == a) || oss_doc::lucene::builtin::is_builtin(a);
+        let standard = |a: &str| matches!(a, "standard" | "default");
+        let named = [analyzer, search, quote];
+        // Built-in and index-defined analyzers may differ between index and
+        // search time; a pin's module reads and searches a field alike.
+        let split = text_ty
+            && named.iter().flatten().any(|a| known(a))
+            && named
+                .iter()
+                .flatten()
+                .all(|a| (known(a) || standard(a)) && !a.starts_with(oss_ext::pin::NAME_PREFIX));
+        let mut quote_analyzer = None;
+        let mut search_analyzer = None;
+        fn norm(a: Option<&str>) -> Option<&str> {
+            a.filter(|a| !matches!(*a, "standard" | "default"))
+        }
+        let pinned = if split {
+            let search_eff = search.or(analyzer);
+            let quote_eff = quote.or(search).or(analyzer);
+            if norm(quote_eff) != norm(search_eff) {
+                // ALLOC: one name a field, at most MAX_FIELDS.
+                quote_analyzer = Some(quote_eff.unwrap_or("standard").to_owned());
+            }
+            if norm(search_eff) != norm(analyzer) || quote_analyzer.is_some() {
+                // ALLOC: one name a field, at most MAX_FIELDS.
+                search_analyzer = Some(search_eff.unwrap_or("standard").to_owned());
+            }
+            norm(analyzer)
+        } else {
+            analyzer
+                .filter(|a| text_ty && known(a))
+                .filter(|a| search.is_none_or(|s| s == *a) && quote.is_none_or(|q| q == *a))
+        };
+        if pinned.is_none() && !split {
             if analyzer.is_some_and(|a| a != "standard") {
                 options = options.or(Some("analyzer"));
             }
@@ -163,6 +197,21 @@ impl Mapping {
                 options = options.or(Some("search_quote_analyzer"));
             }
         }
+        match normalizer {
+            None | Some("default") => {}
+            // A `wildcard` field's built-in `lowercase` normalizer lower-cases its patterns.
+            Some("lowercase") if ty == "wildcard" => fetch.lowercase = true,
+            Some(_) => options = Some("normalizer"),
+        }
+        // A keyword's normalizer the index defines: the field stays
+        // unsupported for every query but the ones that normalise a value.
+        let normalizer_name = normalizer.filter(|n| {
+            ty == "keyword"
+                && (*n == "lowercase"
+                    || pins.iter().any(|p| {
+                        p.strip_prefix(oss_doc::mapping::analyzers::NORMALIZER_PREFIX) == Some(*n)
+                    }))
+        });
         let is_knn = ty == "knn_vector";
         if ty == "join" {
             fetch.unserved = Some("join");
@@ -189,6 +238,10 @@ impl Mapping {
                 ty,
                 // ALLOC: one name a pinned field, at most MAX_FIELDS.
                 analyzer: pinned.map(str::to_owned),
+                search_analyzer,
+                quote_analyzer,
+                // ALLOC: one name a normalized field, at most MAX_FIELDS.
+                normalizer: normalizer_name.map(str::to_owned),
                 indexed,
                 doc_values: doc_values.unwrap_or(true),
                 rank_feature,
@@ -205,9 +258,15 @@ impl Mapping {
                         let mut field = KnnField::named(
                             dimension,
                             space,
-                            model.map_or(engine, |_| Some("faiss")),
+                            model
+                                .map(|_| "faiss")
+                                .or(engine)
+                                // The plugin's default engine for a binary field is Faiss.
+                                .or(binary.then_some("faiss")),
                         )
-                        .with_byte(byte);
+                        .with_byte(byte)
+                        .with_binary(binary)
+                        .with_half_float(half_float);
                         field.disk_hnsw =
                             field.engine == Engine::Extended && method == Some("disk_hnsw");
                         field.exact_only = self.exact_knn

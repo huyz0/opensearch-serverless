@@ -13,6 +13,26 @@ const MAX_NAMES: usize = 1_000;
 const CLUSTER: &str = "serverless";
 
 impl SqlService {
+    /// PPL `describe <index>`: the index's columns, read from its mapping.
+    pub(super) fn ppl_describe(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        table: &str,
+    ) -> Result<(), RestError> {
+        if let Err(body) = self.permit(req, &[table]) {
+            return resp.send(403, JSON, body.as_bytes());
+        }
+        let mapping = match self.mapping_of(table) {
+            Ok(m) => m,
+            Err(f) => return failure(resp, f),
+        };
+        match oss_query::ppl_describe("serverless", table, &mapping, self.limits.size_limit) {
+            Ok(text) => resp.send(200, JSON, text.as_bytes()),
+            Err(e) => send_error(resp, &e),
+        }
+    }
+
     /// The names `pattern` matches that the caller may read.
     fn matching(&self, req: &Request<'_>, pattern: &str) -> Result<Vec<String>, SqlFailure> {
         let Some(lister) = &self.lister else {

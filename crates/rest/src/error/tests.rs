@@ -35,6 +35,25 @@ fn an_exception_renders_root_cause_type_reason_and_metadata() {
 }
 
 #[test]
+fn a_null_reason_is_written_as_null_in_the_cause() {
+    let e = RestError::exception(
+        403,
+        Exception::new("alerting_exception", "refused")
+            .with_own_root()
+            .caused_by(Exception::new("illegal_state_exception", "").with_null_reason()),
+    );
+    let want = serde_json::json!({
+        "error": {
+            "root_cause": [{"type": "alerting_exception", "reason": "refused"}],
+            "type": "alerting_exception", "reason": "refused",
+            "caused_by": {"type": "illegal_state_exception", "reason": null}
+        },
+        "status": 403
+    });
+    assert_eq!(body(&e), want);
+}
+
+#[test]
 fn the_root_cause_is_the_innermost_and_written_without_its_cause() {
     let e = RestError::exception(
         400,

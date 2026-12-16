@@ -106,7 +106,12 @@ fn compile(item: &Json) -> Result<Op, Answer> {
     })
 }
 
-fn parse_ops(body: &[u8]) -> Result<Vec<Op>, Answer> {
+/// Parses an RFC 6902 array of `add`, `remove` and `replace` operations.
+///
+/// # Errors
+///
+/// `400` for anything else.
+pub fn parse_ops(body: &[u8]) -> Result<Vec<Op>, Answer> {
     let Ok(Json::Arr(items)) = parse(body) else {
         return Err(bad("Wrong request body"));
     };
@@ -273,6 +278,69 @@ pub fn plan_bulk(body: &[u8]) -> Result<Vec<(String, Vec<Op>)>, Answer> {
         }
     }
     Ok(plan)
+}
+
+/// Plans a `PUT` of a whole kind: a body keyed by document name, each value
+/// the whole document, as stock 3.10's bulk `PUT` takes it. Each becomes one
+/// whole-document `add`, so the bulk patch path validates and writes it.
+///
+/// # Errors
+///
+/// The recorded-shape `400` for a body that is not JSON, not a non-empty
+/// object, holds more than `max` documents, an empty name or a value that is
+/// not an object.
+pub fn plan_put(body: &[u8], max: usize) -> Result<Vec<(String, Vec<Op>)>, Answer> {
+    let Ok(Json::Obj(members)) = parse(body) else {
+        return Err(match parse(body) {
+            Ok(_) => bad("Request body must be a non-empty object keyed by resource name."),
+            Err(_) => bad("Request body must be valid JSON."),
+        });
+    };
+    if members.is_empty() {
+        return Err(bad(
+            "Request body must be a non-empty object keyed by resource name.",
+        ));
+    }
+    if members.len() > max {
+        // ALLOC: error path; one message.
+        let n = members.len();
+        return Err(bad(&format!(
+            "Request contains {n} resources; the maximum is {max}."
+        )));
+    }
+    // ALLOC: one entry a document, at most `max`.
+    let mut plan: Vec<(String, Vec<Op>)> = Vec::with_capacity(members.len());
+    for (name, value) in members {
+        if name.is_empty() {
+            return Err(bad("No resource name specified."));
+        }
+        if !matches!(value, Json::Obj(_)) {
+            // ALLOC: error path; one message.
+            return Err(bad(&format!("Resource '{name}' must be a JSON object.")));
+        }
+        if plan.iter().any(|(n, _)| *n == name) {
+            // ALLOC: error path; one message.
+            return Err(bad(&format!("Resource '{name}' is named twice.")));
+        }
+        // ALLOC: one operation a document; the empty path allocates nothing.
+        let op = Op {
+            verb: Verb::Add,
+            tokens: Vec::new(),
+            value: Some(value),
+        };
+        // ALLOC: one operation a document.
+        plan.push((name, vec![op]));
+    }
+    Ok(plan)
+}
+
+/// The answer to a `PUT` of a whole kind.
+pub fn resources_updated() -> Answer {
+    Answer {
+        status: 200,
+        // ALLOC: one answer a request.
+        body: r#"{"status":"OK","message":"Resources updated."}"#.to_owned(),
+    }
 }
 
 /// The answer to a bulk patch that changed nothing.

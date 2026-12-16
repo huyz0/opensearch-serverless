@@ -44,6 +44,7 @@ struct Rig {
     now: Cell<i64>,
     memory: Memory,
     seq: Cell<Option<u64>>,
+    checkpoints: bool,
 }
 
 impl Rig {
@@ -54,6 +55,7 @@ impl Rig {
             now: Cell::new(1_000),
             memory: Memory::new(),
             seq: Cell::new(None),
+            checkpoints: false,
         }
     }
 
@@ -88,6 +90,11 @@ impl Rig {
         let now = self.now.get();
         let clock = move || now;
         let collector = Collector::new(&self.store, BASE, &self.pins, &clock, config);
+        let collector = if self.checkpoints {
+            collector.with_checkpoints()
+        } else {
+            collector
+        };
         let collector = match self.seq.get() {
             Some(seq) => collector.under_snapshot(seq),
             None => collector,
@@ -116,6 +123,9 @@ const LIVE: Config = Config {
 fn whole(term_dir: &str) -> FileLocation<'_> {
     FileLocation::Whole { term_dir }
 }
+
+#[path = "gc/checkpoint.rs"]
+mod checkpoint;
 
 #[test]
 fn an_unreferenced_blob_of_an_older_term_goes_on_the_second_sweep_not_the_first() {

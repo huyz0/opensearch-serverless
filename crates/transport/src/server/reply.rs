@@ -49,7 +49,7 @@ pub(super) fn answer_tcp_handshake(
         &VariableHeader::default(),
         |o| answer.write(o),
     )?;
-    write_all(writer, &buf).map_err(|_| WireError::Truncated {
+    write_frame(writer, shared, &buf).map_err(|_| WireError::Truncated {
         what: "a handshake response",
     })
 }
@@ -121,7 +121,18 @@ pub(super) fn respond(
         })
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
     }
-    write_all(writer, &buf)
+    write_frame(writer, shared, &buf)
+}
+
+/// Writes a frame, and counts it once it is out.
+pub(super) fn write_frame(
+    writer: &Arc<Mutex<TcpStream>>,
+    shared: &Shared,
+    bytes: &[u8],
+) -> io::Result<()> {
+    write_all(writer, bytes)?;
+    shared.config.traffic.sent(bytes.len());
+    Ok(())
 }
 
 pub(super) fn write_all(writer: &Arc<Mutex<TcpStream>>, bytes: &[u8]) -> io::Result<()> {
@@ -178,6 +189,10 @@ pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
         let result = match shared.handlers.get(action) {
             None => Err(RemoteException::action_not_found(action)),
             Some(handler) => {
+                // The caller's trace, opaque id and tenant, for the handler's logs and calls.
+                let _context = oss_obs::context::scope_from_pairs(&frame.variable.request_headers);
+                let _span =
+                    oss_obs::span::root("transport.handle", action, oss_obs::span::Kind::Server);
                 // ALLOC: the response message, at most the frame bound.
                 let mut message = Vec::new();
                 handler

@@ -11,6 +11,7 @@
 //! OpenSearch 3.10.0. An unmapped field matches nothing. A failure is the
 //! exception Java throws; [`shard_failure`] wraps it as the shard reports it.
 
+use crate::dsl::queries::wildcard_field::Op as WildOp;
 use lucene_analysis::Analyzer;
 use lucene_search::extended_query::{ExtendedQuery, PointRangeQuery};
 use lucene_search::query_visitor::Occur;
@@ -43,6 +44,9 @@ pub struct QueryContext<'a> {
     /// What analyses a pinned field's text; none on a node that cannot run a
     /// pin, which then refuses a query on such a field.
     pub pinned: Option<&'a dyn crate::pinned::PinnedTokens>,
+    /// The analyzers the index defines in `index.analysis`, which analyse a
+    /// field that names one as they analysed its documents.
+    pub custom: Option<&'a oss_doc::lucene::custom::Registry>,
     /// The instant `now` in date math means; a date math `now` is refused
     /// without one.
     pub now_millis: Option<i64>,
@@ -226,6 +230,9 @@ pub(crate) fn term(cx: &QueryContext<'_>, field: &str, value: &Value) -> Result<
             "Queries on [rank_feature] fields are not supported",
         ));
     }
+    if let Some(f) = cx.mapping.get(field).filter(|f| f.normalizer.is_some()) {
+        return crate::lucene_normalized::term(cx, field, f, value);
+    }
     let Some(ty) = field_type(cx, field)? else {
         return Ok(match_none());
     };
@@ -233,6 +240,10 @@ pub(crate) fn term(cx: &QueryContext<'_>, field: &str, value: &Value) -> Result<
     let term_query = || TermQuery::new(field, value.text().as_bytes().to_vec());
     Ok(match ty {
         FieldType::Text => Clause::Term(term_query()),
+        FieldType::Wildcard => {
+            let text = crate::dsl::queries::wildcard_field::normalised(cx, field, value.text())?;
+            crate::dsl::queries::wildcard_field::build(field, WildOp::Term, &text, false)?
+        }
         // ALLOC: one box a keyword term query.
         FieldType::Keyword => {
             Clause::ConstantScore(Box::new(ConstantScoreQuery::new(term_query(), 1.0)))
@@ -303,6 +314,14 @@ pub(crate) fn match_query(
     minimum_should_match: Option<&str>,
     zero_terms_all: bool,
 ) -> Result<Clause, Failure> {
+    // A keyword with a normalizer is searched as a term of the normalised value.
+    if cx
+        .mapping
+        .get(field)
+        .is_some_and(|f| f.normalizer.is_some())
+    {
+        return term(cx, field, value);
+    }
     let Some(ty) = field_type(cx, field)? else {
         return Ok(match_none());
     };

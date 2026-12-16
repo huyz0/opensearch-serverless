@@ -35,4 +35,4 @@ None: no downside, and a block the client set is a promise.
 
 ## Risks
 
-A block set takes effect when the bulk's cached index is next confirmed, one confirmation window (`OSS_INDEX_CONFIRM_MS`, 5 s by default), not instantly, even on the node that took the settings update. A write inside that window passes. Core applies a block in cluster state at once; this node cannot without a request a write.
+A block set takes effect when the bulk's cached index is next confirmed, one confirmation window (`serverless.index_cache.confirm_millis`, 5 s by default), not instantly, even on the node that took the settings update. A write inside that window passes. Core applies a block in cluster state at once; this node cannot without a request a write.

@@ -108,8 +108,9 @@ impl SplitContext {
             ));
         };
         let layout = UnitLayout::parse(bytes).map_err(|e| e.to_string())?;
-        let mapping =
-            Mapping::from_descriptor(record.mapping.as_deref()).map_err(|e| e.to_string())?;
+        let mapping = Mapping::from_descriptor(record.mapping.as_deref())
+            .map_err(|e| e.to_string())?
+            .with_limits(oss_writer::mapping::Limits::of_settings(record.settings));
         Ok((
             layout,
             mapping,

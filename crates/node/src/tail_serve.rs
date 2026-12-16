@@ -17,8 +17,11 @@ use oss_transport::actions::tail::{CHECK, FetchRequest, FetchResponse, NONE, Rec
 
 pub use crate::tail_facts::ShardFacts;
 use crate::tail_keep::TailKeep;
-pub use crate::tail_subscription::Sent;
-use crate::tail_subscription::{Serving, Subscription};
+pub use tail_subscription::Sent;
+use tail_subscription::{Serving, Subscription};
+
+#[path = "tail_subscription.rs"]
+mod tail_subscription;
 
 /// How long a subscription's grant lasts, as the writer counts it: the
 /// shell's `GRANT_MILLIS` (500) and `GRANT_MARGIN_MILLIS` (100), so the

@@ -97,3 +97,6 @@ src/holdings_pending.rs	new		the bytes of the pending repairs register (docs/spe
 src/log_ensemble.rs	new		the bytes of the quorum write log's ensemble register (docs/specs/ebs-quorum-writer); the Java shell never reads it
 tests/log_ensemble.rs	new		the ensemble register: round trip, refusals, bounds and the key
 src/manifest_holders.rs	new		the holders a commit's copy gate confirmed, written last and read at most 8 (ADR 0907); a Java reader skips the field
+src/directory.rs	new		the root register of a sharded directory set and the shard function (ADR 0190)
+src/field_bounds.rs	new		keyword term bounds and absent fields beside the numeric digest; the Java skips the key
+src/geo_bounds.rs	new		geo_point boxes of a commit as encoded ints, the geo key of field_bounds

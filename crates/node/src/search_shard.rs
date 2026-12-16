@@ -266,7 +266,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
         };
         let _scratch = reserved.map_err(memory_failure)?;
         let analyzer = Analyzer::standard(None);
-        let hits = {
+        #[cfg(feature = "coordinator")]
+        self.apply_segment_slices();
+        // The request's cancel and time limits reach the shard's collecting loops.
+        let limits = super::stop::current().and_then(|c| c.enter_shard(|| self.check_docs()));
+        let searched = {
             search_at_effort(
                 open,
                 index,
@@ -275,19 +279,24 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 held.pinned.as_deref(),
                 index_effort,
             )
-            .map_err(|e| {
-                // ALLOC: error path; the index name and the node id.
-                Box::new(SearchError::on_shard(
-                    e.status,
-                    e.failure,
-                    ShardFailure {
-                        index: index.to_owned(),
-                        shard,
-                        node: self.node_id.clone(),
-                    },
-                ))
-            })?
         };
+        drop(limits);
+        // A search cancelled inside this shard fails here, whatever the shard answered.
+        if super::stop::current().is_some_and(|c| c.is_cancelled()) {
+            return Err(super::cancelled());
+        }
+        let hits = searched.map_err(|e| {
+            // ALLOC: error path; the index name and the node id.
+            Box::new(SearchError::on_shard(
+                e.status,
+                e.failure,
+                ShardFailure {
+                    index: index.to_owned(),
+                    shard,
+                    node: self.node_id.clone(),
+                },
+            ))
+        })?;
         Ok(ShardQuery {
             held,
             view: overlay,

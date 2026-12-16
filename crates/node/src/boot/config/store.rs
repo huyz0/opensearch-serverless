@@ -2,6 +2,26 @@
 
 use std::path::PathBuf;
 
+pub(super) fn required(get: &impl Fn(&str) -> Option<String>, key: &str) -> Result<String, String> {
+    get(key)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| format!("{key} is required"))
+}
+
+pub(super) fn deployment(
+    get: &impl Fn(&str) -> Option<String>,
+) -> Result<(String, Option<String>), String> {
+    let base = get("OSS_BASE").unwrap_or_default();
+    let branch = get("OSS_BRANCH").filter(|s| !s.is_empty());
+    if branch.is_some() && !base.is_empty() {
+        return Err("OSS_BRANCH requires an empty OSS_BASE".into());
+    }
+    if !base.is_empty() && !base.ends_with('/') {
+        return Err(format!("OSS_BASE [{base}] must be empty or end in /"));
+    }
+    Ok((base, branch))
+}
+
 /// Where a node keeps its blobs.
 #[derive(Clone, PartialEq, Eq)]
 pub enum StoreChoice {
@@ -26,12 +46,22 @@ pub enum StoreChoice {
 }
 
 impl StoreChoice {
+    /// The `OSS_STORE` value for this choice, which is its provider's name.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Fs { .. } => "fs",
+            Self::S3 { .. } => "s3",
+        }
+    }
+
     /// The store `OSS_STORE` names, with the variables it needs.
     ///
     /// # Errors
     ///
     /// A message naming a store that is neither, or a variable it needs that is missing.
-    pub(super) fn read(required: &impl Fn(&str) -> Result<String, String>) -> Result<Self, String> {
+    pub(in crate::boot) fn read(
+        required: &impl Fn(&str) -> Result<String, String>,
+    ) -> Result<Self, String> {
         Ok(match required("OSS_STORE")?.as_str() {
             "fs" => Self::Fs {
                 root: PathBuf::from(required("OSS_FS_ROOT")?),

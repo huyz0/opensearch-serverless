@@ -17,7 +17,7 @@ use crate::route_util::read_body;
 /// The longest acknowledge body.
 const MAX_REQUEST_BYTES: usize = 1 << 20;
 /// The index a completed alert is written to.
-const HISTORY_INDEX: &str = ".opendistro-alerting-alert-history-write";
+pub(super) const HISTORY_INDEX: &str = ".opendistro-alerting-alert-history-write";
 /// The most alerts one answer holds.
 const MAX_PAGE: usize = 10_000;
 
@@ -76,7 +76,7 @@ impl AlertingService {
         subject: &Subject<'_>,
         outcomes: &[Outcome<'_>],
         run: (&Value, &Value, &str),
-    ) -> Result<(), RestError> {
+    ) -> Result<Vec<String>, RestError> {
         let (monitor, ctx, execution) = run;
         let now = now_millis();
         // Throttles count from the run's own period end, so a late run does not shift them.
@@ -86,11 +86,22 @@ impl AlertingService {
             .unwrap_or(now);
         let set = self.alert_set_of(tenant, subject.id)?;
         let mut sends = Vec::new();
+        let mut open = Vec::new();
         set.change(|current| {
             let alerts = alert::parse(current)
                 .map_err(|_| MetaError::InvalidArgument("a stored alert set is unreadable"))?;
             let moved = alert::after_run(&alerts, subject, outcomes, now, execution);
             let mut next = moved.clone().unwrap_or_else(|| alerts.clone());
+            // ALLOC: the ids of the alerts of the triggers that held, at most the set's.
+            open = next
+                .iter()
+                .filter(|a| {
+                    outcomes
+                        .iter()
+                        .any(|t| t.triggered && a["trigger_id"] == t.id)
+                })
+                .filter_map(|a| a["id"].as_str().map(str::to_owned))
+                .collect();
             let done = alert::completed(&alerts, &next, now, tenant);
             if let (Some(sink), false) = (&self.history, done.is_empty()) {
                 let docs: Vec<Doc> = done.iter().map(history_doc).collect();
@@ -122,11 +133,12 @@ impl AlertingService {
         })
         .map(|_| ())
         .map_err(|e| failed(&e))?;
-        self.deliver(&set, sends, now)
+        self.deliver(&set, sends, now)?;
+        Ok(open)
     }
 
     /// Sends `sends`; the ones that fail leave their alert in ERROR.
-    fn deliver(
+    pub(super) fn deliver(
         &self,
         set: &Alerts,
         sends: Vec<notify::Dispatch>,
@@ -167,9 +179,14 @@ impl AlertingService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let m = self.monitors(req)?;
-        let ids: Vec<String> = match param(req, "monitorId") {
-            Some(one) => vec![one],
-            None => m
+        let ids: Vec<String> = match (param(req, "monitorId"), param(req, "workflowIds")) {
+            (Some(one), _) => vec![one],
+            (None, Some(list)) => list
+                .split(',')
+                .filter(|w| !w.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            (None, None) => m
                 .index()
                 .map_err(|e| failed(&e))?
                 .iter()

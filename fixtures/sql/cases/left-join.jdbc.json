@@ -15,19 +15,23 @@
         "type": "integer"
       }
     ],
-    "total": 6,
+    "total": 7,
     "datarows": [
       [
         "ann",
         1
       ],
       [
-        "Al's \"quoted\", name",
-        null
+        "bob",
+        20
       ],
       [
         "bob",
-        null
+        21
+      ],
+      [
+        "cy",
+        5
       ],
       [
         "dee",
@@ -38,11 +42,11 @@
         null
       ],
       [
-        "cy",
+        "Al's \"quoted\", name",
         null
       ]
     ],
-    "size": 6,
+    "size": 7,
     "status": 200
   }
 }

@@ -241,7 +241,10 @@ fn forget(file: Option<&RelostFile>, shards: &[String]) {
     // ALLOC: one borrowed name a shard, at most the caller's list.
     let names: Vec<&str> = shards.iter().map(String::as_str).collect();
     if let Err(e) = file.forget(&names) {
-        eprintln!("relost lines: ended copy-ups not written out: {e}");
+        oss_obs::warn!(
+            "relost lines: ended copy-ups not written out",
+            why = &e.to_string()
+        );
     }
 }
 

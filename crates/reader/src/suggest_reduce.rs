@@ -13,6 +13,7 @@ use oss_rest::write_json_str;
 
 use crate::dsl::suggest::SortBy;
 use crate::response::write_java_float;
+use crate::suggest_phrase::PhraseSuggestion;
 use crate::suggest_term::{TermEntry, TermOption, TermSuggestion};
 
 /// `TermSuggestion.Score` and `Frequency`: the order of two options, the
@@ -125,7 +126,7 @@ pub fn reduce(shards: Vec<Vec<TermSuggestion>>) -> Result<Vec<TermSuggestion>, S
     Ok(leader)
 }
 
-/// `,"suggest":{...}`, nothing when `suggestions` is empty: each suggestion
+/// `,"suggest":{...}`, nothing when there is no suggestion: each suggestion
 /// under its name (`term#name` with `typed_keys`), in the order of their
 /// names as `new Suggest(List)` sorts them, an object a term with its first
 /// `size` options, as `Suggestion.trim` leaves them.
@@ -135,54 +136,72 @@ pub fn reduce(shards: Vec<Vec<TermSuggestion>>) -> Result<Vec<TermSuggestion>, S
 /// A failed write.
 pub fn write(
     out: &mut dyn Write,
-    suggestions: &[TermSuggestion],
+    terms: &[TermSuggestion],
+    phrases: &[PhraseSuggestion],
     typed_keys: bool,
 ) -> io::Result<()> {
-    if suggestions.is_empty() {
+    if terms.is_empty() && phrases.is_empty() {
         return Ok(());
     }
     out.write_all(b",\"suggest\":{")?;
     // ALLOC: one slot a suggestion, bounded by the request body.
-    let mut named: Vec<&TermSuggestion> = suggestions.iter().collect();
+    let mut named: Vec<(&str, Result<&TermSuggestion, &PhraseSuggestion>)> = terms
+        .iter()
+        .map(|t| (t.name.as_str(), Ok(t)))
+        .chain(phrases.iter().map(|p| (p.name.as_str(), Err(p))))
+        // ALLOC: bounded by the entries it is made from.
+        .collect();
     // `String.compareTo`: UTF-16 units.
-    named.sort_by(|a, b| a.name.encode_utf16().cmp(b.name.encode_utf16()));
-    for (i, suggestion) in named.into_iter().enumerate() {
+    named.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+    for (i, (_, suggestion)) in named.into_iter().enumerate() {
         if i > 0 {
             out.write_all(b",")?;
         }
-        if typed_keys {
-            // ALLOC: one key a suggestion.
-            write_json_str(out, &format!("term#{}", suggestion.name))?;
-        } else {
-            write_json_str(out, &suggestion.name)?;
+        match suggestion {
+            Ok(term) => write_term(out, term, typed_keys)?,
+            Err(phrase) => crate::suggest_phrase_reduce::write_one(out, phrase, typed_keys)?,
         }
-        out.write_all(b":[")?;
-        for (j, entry) in suggestion.entries.iter().enumerate() {
-            if j > 0 {
+    }
+    out.write_all(b"}")
+}
+
+/// One `term` suggestion under its key.
+fn write_term(
+    out: &mut dyn Write,
+    suggestion: &TermSuggestion,
+    typed_keys: bool,
+) -> io::Result<()> {
+    if typed_keys {
+        // ALLOC: one key a suggestion.
+        write_json_str(out, &format!("term#{}", suggestion.name))?;
+    } else {
+        write_json_str(out, &suggestion.name)?;
+    }
+    out.write_all(b":[")?;
+    for (j, entry) in suggestion.entries.iter().enumerate() {
+        if j > 0 {
+            out.write_all(b",")?;
+        }
+        out.write_all(b"{\"text\":")?;
+        write_json_str(out, &entry.text)?;
+        write!(
+            out,
+            ",\"offset\":{},\"length\":{},\"options\":[",
+            entry.offset, entry.length
+        )?;
+        for (k, option) in entry.options.iter().take(suggestion.size).enumerate() {
+            if k > 0 {
                 out.write_all(b",")?;
             }
             out.write_all(b"{\"text\":")?;
-            write_json_str(out, &entry.text)?;
-            write!(
-                out,
-                ",\"offset\":{},\"length\":{},\"options\":[",
-                entry.offset, entry.length
-            )?;
-            for (k, option) in entry.options.iter().take(suggestion.size).enumerate() {
-                if k > 0 {
-                    out.write_all(b",")?;
-                }
-                out.write_all(b"{\"text\":")?;
-                write_json_str(out, &option.text)?;
-                out.write_all(b",\"score\":")?;
-                write_java_float(out, option.score)?;
-                write!(out, ",\"freq\":{}}}", option.freq)?;
-            }
-            out.write_all(b"]}")?;
+            write_json_str(out, &option.text)?;
+            out.write_all(b",\"score\":")?;
+            write_java_float(out, option.score)?;
+            write!(out, ",\"freq\":{}}}", option.freq)?;
         }
-        out.write_all(b"]")?;
+        out.write_all(b"]}")?;
     }
-    out.write_all(b"}")
+    out.write_all(b"]")
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! Tests of the descriptor routes.
+//! Tests of `descriptor_routes`, split out for the module size limit.
 
 use super::*;
 use oss_blob::{BlobStore, Emulator};

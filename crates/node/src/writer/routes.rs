@@ -28,6 +28,16 @@ impl RefreshFailure {
 /// What a writer asks of the rest of the cluster: which indexes exist,
 /// who owns a shard it does not hold, and how to send that owner a group.
 pub trait Routes: Send + Sync {
+    /// The same key must be used for forwarding, hand-back and capacity
+    /// decisions. Direct deployments place individual shards.
+    fn placement_key<'a>(
+        &self,
+        index: &'a str,
+        shard: u32,
+    ) -> oss_cluster::placement::ShardKey<'a> {
+        oss_cluster::placement::ShardKey::new(index, i32::try_from(shard).unwrap_or(i32::MAX))
+    }
+
     /// The index called `name`, if there is one.
     fn index(&self, name: &str) -> Option<IndexInfo>;
 

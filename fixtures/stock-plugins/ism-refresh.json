@@ -1,0 +1,258 @@
+{
+  "name": "ism refresh search analyzers",
+  "description": "The stock Index Management plugin's refresh of search analyzers over indices that have none to refresh: its answer shape, the shard counts, alias expansion and the errors. A wildcard is served by stock and refused by this node.",
+  "setup": "ra-s1: one shard; ra-s3: three shards, aliased as ra-al; no replicas",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "placeholders": "`{label}` in a request is the value the step that captured it received; `<label>` in a response is where that value appeared. `<volatile>` is a time, a counter or a generated value that differs on every run.",
+  "steps": [
+    {
+      "name": "one index",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_refresh_search_analyzers/ra-s1"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "successful_refresh_details": [
+            {
+              "index": "ra-s1",
+              "refreshed_analyzers": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "three shards",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_refresh_search_analyzers/ra-s3"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "failed": 0
+          },
+          "successful_refresh_details": [
+            {
+              "index": "ra-s3",
+              "refreshed_analyzers": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "two indices",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_refresh_search_analyzers/ra-s1,ra-s3"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_shards": {
+            "total": 4,
+            "successful": 4,
+            "failed": 0
+          },
+          "successful_refresh_details": [
+            {
+              "index": "ra-s3",
+              "refreshed_analyzers": []
+            },
+            {
+              "index": "ra-s1",
+              "refreshed_analyzers": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "an alias",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_refresh_search_analyzers/ra-al"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "failed": 0
+          },
+          "successful_refresh_details": [
+            {
+              "index": "ra-s3",
+              "refreshed_analyzers": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a missing index",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_refresh_search_analyzers/ra-nope"
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "index_not_found_exception",
+                "reason": "no such index [ra-nope]",
+                "index": "ra-nope",
+                "resource.id": "ra-nope",
+                "resource.type": "index_or_alias",
+                "index_uuid": "_na_"
+              }
+            ],
+            "type": "index_not_found_exception",
+            "reason": "no such index [ra-nope]",
+            "index": "ra-nope",
+            "resource.id": "ra-nope",
+            "resource.type": "index_or_alias",
+            "index_uuid": "_na_"
+          },
+          "status": 404
+        }
+      }
+    },
+    {
+      "name": "one missing among two",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_refresh_search_analyzers/ra-s1,ra-nope"
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "index_not_found_exception",
+                "reason": "no such index [ra-nope]",
+                "index": "ra-nope",
+                "resource.id": "ra-nope",
+                "resource.type": "index_or_alias",
+                "index_uuid": "_na_"
+              }
+            ],
+            "type": "index_not_found_exception",
+            "reason": "no such index [ra-nope]",
+            "index": "ra-nope",
+            "resource.id": "ra-nope",
+            "resource.type": "index_or_alias",
+            "index_uuid": "_na_"
+          },
+          "status": 404
+        }
+      }
+    },
+    {
+      "name": "no index",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_refresh_search_analyzers"
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "Missing indices"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "Missing indices"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "legacy prefix",
+      "request": {
+        "method": "POST",
+        "path": "/_opendistro/_refresh_search_analyzers/ra-s1"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "successful_refresh_details": [
+            {
+              "index": "ra-s1",
+              "refreshed_analyzers": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "get is not allowed",
+      "request": {
+        "method": "GET",
+        "path": "/_plugins/_refresh_search_analyzers/ra-s1"
+      },
+      "response": {
+        "status": 405,
+        "body": {
+          "error": "Incorrect HTTP method for uri [/_plugins/_refresh_search_analyzers/ra-s1] and method [GET], allowed: [POST]",
+          "status": 405
+        }
+      }
+    },
+    {
+      "name": "a wildcard",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_refresh_search_analyzers/ra-s*"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_shards": {
+            "total": 4,
+            "successful": 4,
+            "failed": 0
+          },
+          "successful_refresh_details": [
+            {
+              "index": "ra-s3",
+              "refreshed_analyzers": []
+            },
+            {
+              "index": "ra-s1",
+              "refreshed_analyzers": []
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

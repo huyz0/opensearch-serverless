@@ -103,22 +103,126 @@ pub(super) fn features(value: &Value) -> Result<Vec<Value>, Reason> {
                 ));
             }
         };
-        match object.get("template_language").and_then(Value::as_str) {
-            None | Some("mustache") => {}
+        let language = match object.get("template_language").and_then(Value::as_str) {
+            None | Some("mustache") => "mustache",
+            Some("derived_expression") => "derived_expression",
+            Some("script_feature") => "script_feature",
             Some(other) => {
                 return bad(format!(
-                    "feature [{name}] template_language [{other}] is not supported; use mustache"
+                    "feature [{name}] template_language [{other}] is not supported; use mustache, derived_expression or script_feature"
                 ));
             }
+        };
+        if language == "derived_expression" && !template.is_string() {
+            return bad(format!(
+                "feature [{name}] is a derived_expression and needs a [template] string"
+            ));
         }
         out.push(json!({
             "name": name,
             "params": params,
-            "template_language": "mustache",
+            "template_language": language,
             "template": template,
         }));
     }
+    check_scripts(&out)?;
     Ok(out)
+}
+
+/// Checks every derived expression of a set against the set's names and its
+/// own declared params.
+pub(super) fn check_derived(features: &[Value]) -> Result<(), Reason> {
+    // ALLOC: one name a feature, at most MAX_FEATURES.
+    let names: Vec<&str> = features.iter().filter_map(|f| f["name"].as_str()).collect();
+    for feature in features {
+        if feature["template_language"] != "derived_expression" {
+            continue;
+        }
+        let params: Vec<String> = feature["params"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let template = feature["template"].as_str().unwrap_or_default();
+        oss_reader::ltr::derived::validate(template, &names, &params).map_err(|reason| {
+            // ALLOC: error path; one message.
+            format!(
+                "feature [{}]: {reason}",
+                feature["name"].as_str().unwrap_or_default()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Checks every script feature of a set can run on this node.
+fn check_scripts(features: &[Value]) -> Result<(), Reason> {
+    for feature in features {
+        if feature["template_language"] != "script_feature" {
+            continue;
+        }
+        let template = match &feature["template"] {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        oss_reader::ltr::script_feature::validate(&template).map_err(|reason| {
+            // ALLOC: error path; one message.
+            format!(
+                "feature [{}]: {reason}",
+                feature["name"].as_str().unwrap_or_default()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// The `validation` block of a put body, when it carries one: each feature
+/// renders and parses with `validation.params`, as stock's validation search
+/// would build it. The search against `validation.index` is not run.
+pub(super) fn validate(features: &[Value], body: &Value) -> Result<(), Reason> {
+    let Some(validation) = body.get("validation") else {
+        return Ok(());
+    };
+    let Some(params) = validation.get("params") else {
+        return bad("[validation] needs [params] and [index]");
+    };
+    let params = params.to_string();
+    for feature in features {
+        let language = match feature["template_language"].as_str() {
+            Some("derived_expression") => oss_reader::ltr::models::Language::Derived,
+            Some("script_feature") => oss_reader::ltr::models::Language::Script,
+            _ => oss_reader::ltr::models::Language::Mustache,
+        };
+        let template = match &feature["template"] {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        let wanted: Vec<String> = feature["params"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let checked = oss_reader::ltr::models::Feature {
+            name: feature["name"].as_str().unwrap_or_default().to_owned(),
+            params: wanted,
+            template,
+            language,
+        };
+        oss_reader::ltr::validation::check(&checked, &params).map_err(|reason| {
+            // ALLOC: error path; one message.
+            format!(
+                "Cannot store element, validation failed: feature [{}]: {reason}",
+                checked.name
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// Reads a standalone feature put, `{"feature":{"name"?,"params"?,"template"..}}`; the
@@ -141,6 +245,11 @@ pub(super) fn feature_from_put(name: &str, body: &Value) -> Result<Value, Reason
     let Some(feature) = checked.pop() else {
         return bad("the body must hold a [feature] object");
     };
+    // Its variables name other features, which are known once it joins a set.
+    if feature["template_language"] == "derived_expression" {
+        oss_reader::ltr::derived::check_syntax(feature["template"].as_str().unwrap_or_default())
+            .map_err(|reason| format!("feature [{name}]: {reason}"))?;
+    }
     Ok(json!({"name": name, "type": "feature", "feature": feature}))
 }
 
@@ -160,6 +269,7 @@ impl FeatureSet {
             ));
         }
         let features = features(set.get("features").unwrap_or(&Value::Null))?;
+        check_derived(&features)?;
         // ALLOC: one name, once.
         Ok(Self {
             name: name.to_owned(),
@@ -174,6 +284,7 @@ impl FeatureSet {
         };
         check_name("feature set", name)?;
         let features = features(set.get("features").unwrap_or(&Value::Null))?;
+        check_derived(&features)?;
         // ALLOC: one name, once.
         Ok(Self {
             name: name.to_owned(),
@@ -257,7 +368,9 @@ impl Model {
         let (definition, structured) = match inner.get("definition") {
             Some(Value::String(s)) => (s.clone(), false),
             Some(v @ Value::Object(_)) => (v.to_string(), true),
-            Some(v @ Value::Array(_)) if kind == "model/xgboost+json" => (v.to_string(), true),
+            Some(v @ Value::Array(_)) if kind.starts_with("model/xgboost+json") => {
+                (v.to_string(), true)
+            }
             _ => return bad("a model needs a [definition], a string or an object"),
         };
         // ALLOC: two strings, once, bounded by the body.
@@ -279,7 +392,7 @@ impl Model {
         features: usize,
         mut reserve: impl FnMut(usize) -> Result<(), E>,
     ) -> Result<(), E> {
-        if self.kind == "model/xgboost+json" {
+        if self.kind.starts_with("model/xgboost+json") {
             reserve(oss_reader::ltr::parse_tokenizer_bytes())?;
             reserve(oss_reader::ltr::parse_scratch_bytes(
                 &self.definition,

@@ -62,11 +62,18 @@ impl WriterRole {
         id: &str,
         realtime: bool,
     ) -> Result<Option<Fetched>, String> {
+        if !self.lease_standing() {
+            return Err(
+                "this node's lease has run out; it holds no shard until it renews".to_owned(),
+            );
+        }
         let Some(slot) = self.slot(&index.uuid, shard) else {
             return self.get_unopened(index, shard, id, realtime);
         };
         let mut slot = lock(&slot);
-        if slot.released() {
+        // A failed pipeline is on its way to release (a revoked lease, a
+        // failed write): its engine may be behind the log.
+        if slot.released() || slot.pipeline().failed() {
             // ALLOC: error path; one message.
             return Err(format!(
                 "[{}][{shard}] was released after a failed write",

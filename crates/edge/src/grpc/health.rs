@@ -3,8 +3,8 @@
 use bytes::Bytes;
 
 use super::call;
+use super::call::Context;
 use super::status::{INVALID_ARGUMENT, NOT_FOUND, Status};
-use crate::stream::Shared;
 
 const SERVING: u8 = 1;
 const NOT_SERVING: u8 = 2;
@@ -29,12 +29,12 @@ fn service_of(message: &[u8]) -> Result<&str, Status> {
 }
 
 /// Answers `SERVING` when `/_cluster/health` answers 200, `NOT_SERVING` otherwise.
-pub(crate) async fn check(shared: &Shared, message: &[u8]) -> Result<Bytes, Status> {
+pub(crate) async fn check(context: &Context<'_>, message: &[u8]) -> Result<Bytes, Status> {
     let service = service_of(message)?;
     if !KNOWN.contains(&service) {
         return Err(Status::new(NOT_FOUND, "unknown service"));
     }
-    let serving = match call::unary(shared, "GET", "/_cluster/health", b"").await {
+    let serving = match call::unary(context, "GET", "/_cluster/health", b"").await {
         Ok(answer) => answer.status == 200,
         Err(_) => false,
     };

@@ -46,3 +46,4 @@ Logs:/tmp/knn-task-entry-initial.log, /tmp/knn-task-entry-stress.log,
 /tmp/knn-task-entry-skip-wait-plant.log, /tmp/knn-task-entry-related.log.
 Full normal push, actual automatic review and hosted/main checks remain
 pending. This is local evidence, not a shipped claim.
+- AC-15: `a_listing_groups_by_nodes_by_default_flat_for_none_and_by_task_for_parents` in crates/node/tests/server/tasks_group_by.rs (seen red, 400 unrecognized parameter)

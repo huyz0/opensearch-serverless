@@ -6,7 +6,7 @@ The cost rule that requests scale with nodes and bytes, and the alerting spec's 
 
 ## Change
 
-A node that is a monitor's backup (second by rendezvous) waits `OSS_ALERTING_BACKUP_GRACE_MS` (default 10 s) after the slot is due, then claims without its hint, which reads the claim register first. When the primary has claimed the slot, that read ends it: no write. When the primary is gone, the backup claims and runs the monitor a grace later than the primary would have. A grace of 0 is the old behaviour (both nodes swap at the due time; the backup uses its hint).
+A node that is a monitor's backup (second by rendezvous) waits `serverless.alerting.backup_grace_millis` (default 10 s) after the slot is due, then claims without its hint, which reads the claim register first. When the primary has claimed the slot, that read ends it: no write. When the primary is gone, the backup claims and runs the monitor a grace later than the primary would have. A grace of 0 is the old behaviour (both nodes swap at the due time; the backup uses its hint).
 
 ## Acceptance criteria
 
@@ -19,4 +19,4 @@ Row `alerting.backup_claim.puts`: 0. A run falls from 2 PUT to 1, about half the
 
 ## Switch
 
-`OSS_ALERTING_BACKUP_GRACE_MS`, default 10,000; 0 restores the old behaviour. The failover cost is a slot started up to the grace later when the primary is down.
+`serverless.alerting.backup_grace_millis`, default 10,000; 0 restores the old behaviour. The failover cost is a slot started up to the grace later when the primary is down.

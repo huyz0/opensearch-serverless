@@ -10,8 +10,11 @@
 #[cfg(feature = "coordinator")]
 mod hook;
 mod managed;
+mod noop;
 mod policy;
+mod refresh;
 mod routes;
+mod targets;
 mod templates;
 
 use std::sync::Arc;
@@ -170,14 +173,27 @@ impl IsmService {
     }
 
     fn marker(&self, req: &mut Request<'_>) -> Result<Vec<u8>, RestError> {
-        req.body().reserve(self.buffer_bytes)?;
+        self.marker_in(req.body())
+    }
+
+    fn marker_in(
+        &self,
+        scratch: &mut dyn crate::doc_route::scratch::Scratch,
+    ) -> Result<Vec<u8>, RestError> {
+        scratch.reserve(self.buffer_bytes)?;
         // ALLOC: one marker buffer a request, buffer_bytes, reserved above.
         Ok(vec![0u8; self.buffer_bytes])
     }
 
     fn doc_buffer(req: &mut Request<'_>) -> Result<Vec<u8>, RestError> {
+        Self::doc_buffer_in(req.body())
+    }
+
+    fn doc_buffer_in(
+        scratch: &mut dyn crate::doc_route::scratch::Scratch,
+    ) -> Result<Vec<u8>, RestError> {
         let bytes = DocKind::IsmPolicies.max_doc_bytes();
-        req.body().reserve(bytes)?;
+        scratch.reserve(bytes)?;
         // ALLOC: one document buffer a request, the kind's bound, reserved above.
         Ok(vec![0u8; bytes])
     }

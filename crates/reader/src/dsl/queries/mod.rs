@@ -1,7 +1,6 @@
 //! The queries beyond the first subset: term-level queries (`terms`,
-//! `prefix`, `wildcard`, `regexp`, `fuzzy`, `exists`, `ids`) and compound
-//! ones (`constant_score`, `dis_max`, `match_none`), and the full-text
-//! `match_phrase` and `multi_match`.
+//! `prefix`, `wildcard`, `regexp`, `fuzzy`, `exists`, `ids`) and compound ones
+//! (`constant_score`, `dis_max`, `match_none`), and the full-text `match_phrase` and `multi_match`.
 //!
 //! Each parser is ported from its builder's `fromXContent` at OpenSearch
 //! 3.10.0 (server/src/main/java/org/opensearch/index/query/), with the same
@@ -48,6 +47,7 @@ pub mod phrase_prefix;
 pub mod query_string;
 pub mod query_string_build;
 pub mod rank_feature;
+pub(crate) mod regexp_flags;
 pub mod script_query;
 pub mod script_score_query;
 pub mod simple_string;
@@ -58,11 +58,13 @@ pub mod sltr;
 pub mod span_multi;
 pub mod spans;
 pub mod spans_build;
+mod string_terms;
 pub mod template_query;
 pub mod term_level;
 pub mod terms_lookup;
 pub mod terms_set;
 pub mod uid;
+pub(crate) mod wildcard_field;
 pub mod wrapper;
 
 use crate::dsl::error::DslError;
@@ -190,7 +192,7 @@ pub enum More {
         /// The boost.
         boost: f32,
     },
-    /// `RegexpQueryBuilder` with the default flags.
+    /// `RegexpQueryBuilder`.
     Regexp {
         /// The field.
         field: String,
@@ -198,6 +200,8 @@ pub enum More {
         value: String,
         /// The boost.
         boost: f32,
+        /// The `RegExp` syntax flags (`ALL` by default).
+        flags: u32,
     },
     /// `FuzzyQueryBuilder`.
     Fuzzy {
@@ -438,12 +442,11 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
 }
 
 #[cfg(test)]
+mod compound_tests;
+#[cfg(test)]
 mod named_tests;
 #[cfg(test)]
 mod parse_tests;
-
-#[cfg(test)]
-mod compound_tests;
 
 #[cfg(test)]
 mod geo_bounding_box_tests;
@@ -460,10 +463,11 @@ mod knn_tests;
 #[cfg(test)]
 #[path = "script_score_query_tests.rs"]
 mod script_score_query_tests;
-
 #[cfg(test)]
 mod sltr_tests;
 
+#[cfg(test)]
+mod build_tests;
 #[cfg(test)]
 #[path = "inner_hits_tests.rs"]
 mod inner_hits_tests;
@@ -471,28 +475,21 @@ mod inner_hits_tests;
 mod nested_tests;
 
 #[cfg(test)]
-mod build_tests;
-
-#[cfg(test)]
 mod full_text_tests;
-
 #[cfg(test)]
 mod function_score_build_tests;
+#[cfg(test)]
+mod function_score_tests;
 #[cfg(test)]
 mod fuzzy_match_tests;
 
 #[cfg(test)]
-mod function_score_tests;
-
+mod query_string_build_tests;
 #[cfg(test)]
 mod script_switch_tests;
 
 #[cfg(test)]
-mod query_string_build_tests;
-
-#[cfg(test)]
 mod query_string_tests;
-
 #[cfg(test)]
 mod simple_string_build_tests;
 

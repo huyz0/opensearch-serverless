@@ -68,6 +68,13 @@ pub struct Membership {
     pub(super) revoked_seen: AtomicBool,
     /// Set when this node should renew its lease at the next tick.
     pub(super) renew_soon: AtomicBool,
+    /// Set when a peer's dead notice asks for a fleet refresh at the next
+    /// tick.
+    pub(super) refresh_soon: AtomicBool,
+    /// Set when a renewal found the lease revoked, found it lapsed, or found
+    /// its register moved underneath, until the node has let go of what it
+    /// held.
+    pub(super) release_due: AtomicBool,
     /// Set while this node's last renewal did not land for a cause a retry
     /// can clear.
     pub(super) renew_failing: AtomicBool,
@@ -140,6 +147,8 @@ impl Membership {
             fence_early: AtomicBool::new(false),
             revoked_seen: AtomicBool::new(false),
             renew_soon: AtomicBool::new(false),
+            refresh_soon: AtomicBool::new(false),
+            release_due: AtomicBool::new(false),
             renew_failing: AtomicBool::new(false),
             stamp_millis: AtomicI64::new(0),
             stamped_millis: AtomicI64::new(0),
@@ -245,6 +254,10 @@ impl Membership {
         let mut own = lock(&self.own);
         let own = &mut *own;
         let now = self.clock.now_millis();
+        // Ran out before this renewal: a peer may hold the shards unrevoked.
+        if self.self_lapsed_at(now) {
+            self.release_due.store(true, Ordering::Release);
+        }
         let stamp = self.stamp_lifetime_millis();
         let renewed =
             self.with_handler_role(renewed_until(lease, now.saturating_add(stamp), Some(stamp)));
@@ -266,18 +279,23 @@ impl Membership {
                 own.enrolled = false;
                 self.renew_soon.store(true, Ordering::Release);
                 self.revoked_seen.store(true, Ordering::Release);
+                self.release_due.store(true, Ordering::Release);
                 return Err(ClusterError::Revoked {
                     // ALLOC: the id, once a revocation.
                     node_id: lease.node_id.clone(),
                 });
             }
             self.reads.note(super::LeaseRead::Own);
+            // Our own renewal that landed with its answer lost: see `own_copy`.
+            let mut own_copy = false;
             let actual = match self.store.read_register(&key, &mut own.read)? {
                 Some(read) => {
                     // An unreadable lease is not a duplicate: retry against
                     // whatever generation is stored.
                     let stored = own.read.get(..read.len).unwrap_or_default();
-                    if let Ok(other) = NodeLease::parse(stored)
+                    let parsed = NodeLease::parse(stored);
+                    own_copy = super::nudge::own_copy(&parsed, lease, now);
+                    if let Ok(other) = parsed
                         && other.ephemeral_id != lease.ephemeral_id
                         && other.expires_at_millis > now
                         && other.address != lease.address
@@ -294,13 +312,18 @@ impl Membership {
                 }
                 None => ABSENT_GENERATION,
             };
+            // The register moved underneath, most often because a refresh
+            // pruned it while this node was away: a node that held a lease
+            // and finds it gone may have been replaced. Noted before the
+            // swap, so a swap whose answer is lost cannot drop it.
+            if own.generation != ABSENT_GENERATION && !own_copy {
+                self.release_due.store(true, Ordering::Release);
+            }
             outcome = self.store.swap_register(&key, actual, value)?;
             if let SwapOutcome::Conflict(_) = outcome {
                 return Err(ClusterError::Contended);
             }
-            // The register moved underneath, most often because a refresh
-            // pruned it while this node was away: whatever it remembered
-            // about being enrolled is no evidence now.
+            // Whatever it remembered about being enrolled is no evidence now.
             own.enrolled = false;
             own.force_swap = true;
         }

@@ -213,20 +213,16 @@ fn a_cursor_outside_jdbc_sql_is_400() {
 
 // docs/specs/sql-body-keys AC-1
 #[test]
-fn a_filter_or_parameters_in_the_body_are_refused_not_ignored() {
+fn an_unreadable_filter_is_refused_and_null_forms_run() {
     let (server, searches) = serve();
-    for (key, value) in [
-        ("filter", json!({"term": {"n": 1}})),
-        ("parameters", json!([{"type": "long", "value": 1}])),
-    ] {
-        let (status, reply) = post(
-            &server,
-            "/_plugins/_sql",
-            &json!({"query": "SELECT n FROM t", key: value}),
-        );
-        assert_eq!(status, 400, "{key}: {reply}");
-        assert!(reply.to_string().contains(key), "{key}: {reply}");
-    }
+    // `parameters` and `filter` are served (docs/specs/sql-parameters, sql-filter); a filter
+    // that is not an object is refused.
+    let (status, reply) = post(
+        &server,
+        "/_plugins/_sql",
+        &json!({"query": "SELECT n FROM t", "filter": "x"}),
+    );
+    assert_eq!(status, 400, "filter: {reply}");
     assert_eq!(
         searches.load(Ordering::SeqCst),
         0,

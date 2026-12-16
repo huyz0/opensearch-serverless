@@ -75,4 +75,4 @@ Each test is named by an `AC-n` in `docs/specs/write-pipeline/SPEC.md` with its 
 
 ## Switch
 
-`OSS_WRITE_PIPELINE_DEPTH`, default 8; 1 keeps the earlier path. The crash and forced-order tests above pass and a measurement shows no worse p99 at one client and no extra store requests. The downsides listed above (a failed window fails the groups in flight, reads can see unlogged writes, a quiesce stalls writes for a window) are accepted by the owner's review of this default.
+`OSS_WRITE_PIPELINE_DEPTH`, default 64 (8 until a shard capped at about 58 bulks a second refused writes the store could take; see the spec's AC-20, reviewed by two independent reviewers); 1 keeps the earlier path. The crash and forced-order tests above pass and a measurement shows no worse p99 at one client and no extra store requests. The downsides listed above (a failed window fails the groups in flight, reads can see unlogged writes, a quiesce stalls writes for a window) are accepted by the owner's review of this default.

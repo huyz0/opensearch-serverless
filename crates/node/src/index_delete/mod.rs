@@ -45,6 +45,7 @@ fn refusal(r: Refusal) -> RestError {
 
 /// Deletes indexes and finishes the deletes whose intents fell due.
 pub struct DeleteService {
+    pub(crate) writer: std::sync::Weak<crate::writer::WriterRole>,
     descriptors: DescriptorStore,
     queue: ReclaimQueue,
     heads: NodeHeads,
@@ -97,6 +98,7 @@ impl DeleteService {
             clock,
             buffer_bytes,
             inline_purge_max_shards,
+            writer: std::sync::Weak::new(),
             leave: None,
             events: None,
         })
@@ -245,7 +247,9 @@ impl DeleteService {
         let pause = |d: Duration| std::thread::sleep(d);
         let deleted = self
             .lifecycle(&now, &pause)
-            .delete_index(index, None, self.now())
+            .delete_index_with(index, None, self.now(), |uuid, shards| {
+                self.deleted(index, uuid, shards)
+            })
             .map_err(|e| refuse(500, "index_delete_failure", e.to_string()))?;
         match deleted {
             Some(done) => {
@@ -313,13 +317,22 @@ impl DeleteService {
     pub fn remove(&self, index: &str, uuid: &str) -> Result<bool, MetaError> {
         let now = || self.now();
         let pause = |d: Duration| std::thread::sleep(d);
-        let deleted = self
-            .lifecycle(&now, &pause)
-            .delete_index(index, Some(uuid), self.now())?;
+        let deleted = self.lifecycle(&now, &pause).delete_index_with(
+            index,
+            Some(uuid),
+            self.now(),
+            |id, shards| self.deleted(index, id, shards),
+        )?;
         if let Some(done) = &deleted {
             self.leave_bucket(done);
         }
         Ok(deleted.is_some())
+    }
+
+    fn deleted(&self, index: &str, uuid: &str, shards: u32) {
+        if let Some(writer) = self.writer.upgrade() {
+            writer.deleted_index(index, uuid, shards);
+        }
     }
 
     fn exists(&self, index: &str) -> bool {

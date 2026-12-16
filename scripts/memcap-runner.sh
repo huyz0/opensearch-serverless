@@ -11,6 +11,16 @@
 #
 # MEMCAP_KIB sets the cap in KiB (default 3 GiB per test process; nextest runs
 # one process per test, four at a time on the runner). Linux only.
+#
+# `commit_cost` starts a whole cluster in one process (about 1,050 threads,
+# each with a 2 MiB stack that counts against the cap): it peaks near 2.8 GiB
+# of the 3 GiB, so a slower runner failed to spawn a thread and the process
+# aborted (SIGABRT, "failed to spawn thread: Resource temporarily unavailable").
+# It runs alone (`threads-required` in .config/nextest.toml), so its cap is 6 GiB.
 set -eu
-ulimit -d "${MEMCAP_KIB:-3145728}"
+cap=3145728
+case "$(basename "${1:-}")" in
+    commit_cost-*) cap=6291456 ;;
+esac
+ulimit -d "${MEMCAP_KIB:-$cap}"
 exec "$@"

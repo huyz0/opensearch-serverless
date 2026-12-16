@@ -26,7 +26,7 @@ Six slices, one PR each, none behind an enable switch (see "Switches").
 
 lucene-rust has `lucene-monitor` (the Lucene Monitor percolator: query registration, presearcher, batch matching; about 4,600 lines in `src/`), and nothing else alerting-shaped; a code search for "alerting" in that repository finds no hits. It is the matching engine of document-level monitors only. Monitors, triggers, scheduling, alerts and actions are the plugin's behaviour and are built here. Slice 4 depends on `lucene-monitor` at the same pinned revision as the other lucene crates; whether its query analyser covers the DSL queries a document-level monitor takes (`query_string` and `match` against a mapped field) is checked by a test first, and a query it cannot analyse falls back to matching by a plain query over an in-memory reader, with a batch of at most 1,000 documents and 100 fallback queries a run, past which the run is an `ERROR` alert.
 
-Not here: SNS and email channels; painless beyond the reader's subset; cross-cluster monitors (`cluster_metrics` input beyond `_cluster/health`, `_cluster/stats`, `_nodes/stats` of this node); Java-shell interop; the plugin's `.opendistro-alerting-*` system indices (no index exists; `GET` of them is a 404).
+Not here: SNS and email channels; painless beyond the reader's subset; cross-cluster monitors; cluster-metrics (`uri`) inputs (refused 501, see [alerting-uri-input](../alerting-uri-input/SPEC.md)); Java-shell interop; the plugin's `.opendistro-alerting-*` system indices (no index exists; `GET` of them is a 404).
 
 ## Acceptance criteria
 

@@ -1,8 +1,8 @@
 //! What a cluster settings call may say and how it answers.
 //!
-//! The register holds persistent settings only, so a transient setting, a
-//! list and a value no node could act on are refused before the register is
-//! written. The checks are those the shell makes in the handler, in its order;
+//! The register holds persistent settings only, so a transient setting is
+//! stored as a persistent one (and the answer says so), and a list and a value
+//! no node could act on are refused before the register is written. The checks are those the shell makes in the handler, in its order;
 //! the plugins' own check is a closure the caller gives, run last.
 
 use std::collections::BTreeMap;
@@ -122,16 +122,30 @@ pub fn parse_update_noted(
             .find(|(k, _)| k == name)
             .map(|(_, v)| v)
     };
-    let Some(Json::Obj(persistent)) = member("persistent") else {
-        return Err(illegal(NEEDS_PERSISTENT));
-    };
     let transient = match member("transient") {
         None => &[][..],
         Some(Json::Obj(transient)) => transient.as_slice(),
         Some(_) => return Err(illegal("'transient' settings must be an object")),
     };
+    // A body of transient settings alone is a settings update, as in stock.
+    let persistent = match member("persistent") {
+        Some(Json::Obj(persistent)) => persistent.as_slice(),
+        None if !transient.is_empty() => &[][..],
+        _ => return Err(illegal(NEEDS_PERSISTENT)),
+    };
     let mut persistent = flatten(persistent);
     let transient = flatten(transient);
+    if let Some((key, _)) = transient
+        .iter()
+        .find(|(key, _)| persistent.iter().any(|(other, _)| other == key))
+    {
+        return Err(Refusal::new(
+            400,
+            "illegal_argument_exception",
+            // ALLOC: error path; one message.
+            format!("[{key}] is set in both persistent and transient: name it once"),
+        ));
+    }
     // ALLOC: one message a seed list, once.
     let mut warnings: Vec<String> = Vec::new();
     persistent.retain(|(key, _)| {
@@ -152,11 +166,11 @@ pub fn parse_update_noted(
         ));
     }
     if !transient.is_empty() {
-        return Err(Refusal::new(
-            501,
-            "status_exception",
-            "transient settings are not supported; use persistent",
+        // ALLOC: one message, once.
+        warnings.push(String::from(
+            "[transient] settings are stored as persistent settings here: they survive a restart and are listed under persistent",
         ));
+        persistent.extend(transient);
     }
     if let Some((key, _)) = persistent
         .iter()

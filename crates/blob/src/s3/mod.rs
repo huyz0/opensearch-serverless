@@ -22,6 +22,7 @@ mod request;
 pub mod retry;
 mod signing;
 pub mod sigv4;
+mod versions;
 pub(crate) mod xml;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -264,6 +265,9 @@ impl S3Store {
 }
 
 impl BlobStore for S3Store {
+    fn versions(&self) -> Option<&dyn crate::versions::Versions> {
+        Some(self)
+    }
     fn meter(&self) -> &Meter {
         &self.meter
     }
@@ -329,7 +333,7 @@ impl BlobStore for S3Store {
 
     fn age_millis(&self, key: &str) -> BlobResult<Option<u64>> {
         check_key(key)?;
-        self.run(|_| Some((self.age_once(key), true)))
+        self.run(|_| Some((self.age_once(key, None), true)))
     }
 
     fn delete(&self, key: &str) -> BlobResult<()> {

@@ -1,30 +1,26 @@
-//! docs/specs/zone-loss-takeover Z2, AC-5: a forward that sent nothing is
-//! marked so the writer may place it again; one that may have been sent is
-//! not.
+//! docs/specs/host-loss-writes AC-2, AC-4: a forward that sent nothing is
+//! marked so the write hold may place it again; one that may have been
+//! sent is not.
 
-use oss_node::forward::ForwardError;
-use oss_node::writer::Routes;
+use super::*;
+use oss_node::departed::Departed;
 use oss_transport::client::CallError;
-use oss_writer::bulk::{ItemResult, Kind};
 
-use super::{Answer, fake, fleet, info, op, planned, routes};
+/// The marks a forward that reached no one ends with.
+const MARKS: [&str; 2] = ["[serverless:refused]", "[serverless:unreached]"];
 
-const MARK: &str = "[serverless:not_sent]";
-
-fn reason(fail: fn() -> ForwardError) -> (u16, String) {
+fn answer(fail: fn() -> ForwardError, departed: &Arc<Departed>) -> ItemResult {
     let ops = [op(Kind::Index, false, b"{}")];
     let ids = ["1"];
     let group = planned(&ops, &ids);
     let f = fake(Answer::Fail(fail));
-    let r = routes(fleet(), &f, "n1").forward("n2", &info(), 0, &group);
-    match &r[0] {
-        ItemResult::Failed { status, error } => (*status, error.reason().to_owned()),
-        other => panic!("{other:?}"),
-    }
+    let routes = ClusterRoutes::new(Indexes, Fixed(fleet().into()), Sender(f), "n1")
+        .with_departed(Arc::clone(departed));
+    routes.forward("n2", &info(), 0, &group).remove(0)
 }
 
 #[test]
-fn only_a_forward_that_sent_nothing_is_marked_not_sent() {
+fn only_a_forward_that_sent_nothing_is_marked_as_reaching_no_one() {
     for (fail, marked) in [
         (
             (|| ForwardError::Failed(CallError::Refused)) as fn() -> ForwardError,
@@ -39,67 +35,31 @@ fn only_a_forward_that_sent_nothing_is_marked_not_sent() {
         ),
         (|| ForwardError::BadAnswer, false),
     ] {
-        let (status, why) = reason(fail);
-        assert_eq!(status, 503, "{why}");
-        assert_eq!(why.contains(MARK), marked, "{why}");
+        let ItemResult::Failed { status, error } = answer(fail, &Arc::default()) else {
+            panic!("a failed forward fails its items");
+        };
+        assert_eq!(status, 503, "{}", error.reason());
+        let ends = MARKS.iter().any(|m| error.reason().ends_with(m));
+        assert_eq!(ends, marked, "{}", error.reason());
     }
 }
 
-/// An owner that refused an item with 503 marks its reason, since the wire
-/// carries no status: the sender answers 503, which a client retries.
-#[test]
-fn an_owners_503_comes_back_as_503_not_500() {
-    let ops = [op(Kind::Index, false, b"{}"), op(Kind::Index, false, b"{}")];
-    let ids = ["1", "2"];
-    let group = planned(&ops, &ids);
-    let refused = |reason: &str| oss_transport::actions::write::BulkOutcome {
-        id: "1".to_owned(),
-        failure: Some(reason.to_owned()),
-        ..Default::default()
-    };
-    let f = fake(Answer::Outcomes(vec![
-        refused("fewer than 3 zones hold quorum log replicas [serverless:unavailable]"),
-        refused("a mapping conflict"),
-    ]));
-    let r = routes(fleet(), &f, "n1").forward("n2", &info(), 0, &group);
-    let statuses: Vec<u16> = r
-        .iter()
-        .map(|r| match r {
-            ItemResult::Failed { status, .. } => *status,
-            _ => 0,
-        })
-        .collect();
-    assert_eq!(statuses, [503, 500]);
-}
-
-/// docs/specs/zone-loss-takeover Z5: an owner whose lease ran out by this
-/// node's clock is answered as gone, so the group goes to the takeover, but
-/// its process is not marked departed (a renewal under the same id brings
-/// it back); a lease no longer held is marked, as before.
+/// An owner whose lease ran out by this node's clock is answered as gone,
+/// so the hold places the group again, but its process is not marked
+/// departed (a renewal under the same id brings it back); a lease no longer
+/// held is marked, as before.
 #[test]
 fn a_lapsed_owner_is_answered_as_gone_and_not_marked_departed() {
     for (fail, marked) in [
         ((|| ForwardError::Lapsed) as fn() -> ForwardError, false),
         (|| ForwardError::NoPeer, true),
     ] {
-        let ops = [op(Kind::Index, false, b"{}")];
-        let ids = ["1"];
-        let group = planned(&ops, &ids);
-        let f = fake(Answer::Fail(fail));
-        let departed = std::sync::Arc::new(oss_node::departed::Departed::default());
-        let routes = super::ClusterRoutes::new(
-            super::Indexes,
-            super::Fixed(fleet().into()),
-            super::Sender(std::sync::Arc::clone(&f)),
-            "n1",
-        )
-        .with_departed(std::sync::Arc::clone(&departed));
-        let r = routes.forward("n2", &info(), 0, &group);
+        let departed = Arc::new(Departed::default());
+        let result = answer(fail, &departed);
         assert!(
-            matches!(&r[0], ItemResult::Failed { status: 503, error, .. }
+            matches!(&result, ItemResult::Failed { status: 503, error }
                 if error.kind() == oss_node::cluster_owner::OWNER_GONE),
-            "{:?}",
-            r[0]
+            "{result:?}"
         );
         assert_eq!(departed.is("n2", "eph"), marked);
     }

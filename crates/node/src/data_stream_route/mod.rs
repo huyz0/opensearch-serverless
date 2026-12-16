@@ -1,10 +1,9 @@
-//! Data stream routes: make, show and remove one stream by name.
+//! Data stream routes: create and remove named streams, and list stream metadata.
 //!
 //! Ported from `serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/DataStreamHandler.java`.
 //! A stream is an alias record with a generation over backing indices named
-//! `.ds-<name>-<six-digit generation>`. Every name is literal: a pattern would
-//! need a listing, and a request's cost never depends on how many streams
-//! exist.
+//! `.ds-<name>-<six-digit generation>`. Reads expand selectors through one
+//! bounded catalog page. Mutations address literal names.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -20,9 +19,11 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use crate::index_delete::DeleteService;
 use crate::index_route::IndexService;
-use crate::route_util::{refuse, refused};
+use crate::route_util::refuse;
 
+mod read;
 mod render;
+mod selection;
 
 /// Query parameters a request accepts and has nothing to do for.
 const PARAMS: &[&str] = &["timeout", "master_timeout", "cluster_manager_timeout"];
@@ -104,46 +105,6 @@ impl DataStreamService {
             });
         }
         resp.send(200, JSON, ACK)
-    }
-
-    /// `GET /_data_stream/{name}`.
-    pub fn get(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let name = stream_name(req)?;
-        req.body().reserve(self.buffer_bytes.saturating_mul(3))?;
-        // ALLOC: three buffers a read, buffer_bytes each, reserved above.
-        let mut buf = vec![0u8; self.buffer_bytes];
-        let record = match self
-            .descriptors
-            .resolve(&name, &mut buf)
-            .map_err(read_failed)?
-            .target
-        {
-            Target::Alias(record) if record.data_stream => record.into_owned(),
-            _ => return Err(missing(&name)),
-        };
-        // ALLOC: one entry a backing index, bounded by the record.
-        let mut backing = Vec::with_capacity(record.indices.len());
-        for index in &record.indices {
-            let uuid = self
-                .descriptors
-                .get(index, &mut buf)
-                .map_err(read_failed)?
-                .map(|d| d.uuid.into_owned());
-            backing.push((index.to_string(), uuid));
-        }
-        let template = match self.index.templates() {
-            Some(sets) => {
-                // ALLOC: two scratch buffers a read, buffer_bytes each, reserved above.
-                let mut marker = vec![0u8; self.buffer_bytes];
-                let mut doc = vec![0u8; self.buffer_bytes];
-                sets.inherited(&name, &mut marker, &mut doc)
-                    .map_err(refused)?
-                    .and_then(|i| i.from)
-            }
-            None => None,
-        };
-        let body = render::stream(&record, &backing, template.as_deref());
-        resp.send(200, JSON, body.as_bytes())
     }
 
     /// `DELETE /_data_stream/{name}`.
@@ -343,7 +304,7 @@ pub fn routes(router: Router, service: Arc<DataStreamService>) -> Result<Router,
         .route(
             Method::Get,
             "/_data_stream/{name}",
-            &[],
+            &["name"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| get.get(req, resp),
         )?
         .route(
@@ -355,14 +316,8 @@ pub fn routes(router: Router, service: Arc<DataStreamService>) -> Result<Router,
         .route(
             Method::Get,
             "/_data_stream",
-            &[],
-            move |_req: &mut Request<'_>, _resp: &mut Response<'_>| {
-                Err(refuse(
-                    501,
-                    "unsupported_data_stream_name",
-                    "listing every data stream needs a listing: name the data stream",
-                ))
-            },
+            &["name"],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.get(req, resp),
         )
 }
 

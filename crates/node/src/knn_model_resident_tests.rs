@@ -34,7 +34,7 @@ fn spec(space: ModelSpace, pq_m: Option<usize>) -> TrainSpec {
 fn a_flat_and_a_pq_blob_become_models_of_their_shape_and_checksum() {
     for (space, similarity) in [
         (ModelSpace::L2, Similarity::Euclidean),
-        (ModelSpace::InnerProduct, Similarity::DotProduct),
+        (ModelSpace::InnerProduct, Similarity::MaximumInnerProduct),
     ] {
         for (pq_m, name) in [(None, "flat"), (Some(2), "pq")] {
             let blob = train(&sample(), &spec(space, pq_m)).unwrap();

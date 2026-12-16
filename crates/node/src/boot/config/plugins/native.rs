@@ -1,4 +1,4 @@
-//! `OSS_PLUGINS_NATIVE_STUCK_ACTION` and `OSS_PLUGINS_NATIVE_MAX_STUCK`.
+//! `serverless.plugins.native.stuck_action` and `serverless.plugins.native.max_stuck` (were `OSS_PLUGINS_NATIVE_STUCK_ACTION` and `OSS_PLUGINS_NATIVE_MAX_STUCK`).
 
 use crate::plugins::{NativeStuck, StuckAction};
 use crate::plugins_native_setting::{NATIVE_MAX_STUCK, NATIVE_STUCK_ACTION};

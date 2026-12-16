@@ -137,10 +137,12 @@ pub(super) fn page_source(
     size: Option<u32>,
 ) -> Result<SearchSource, Answer> {
     let rec = record(req, &state.body)?;
-    if let Some(view) = view {
-        view.check(&rec, req)?;
-    }
+    let guard = match view {
+        Some(view) => view.check(&rec, req)?,
+        None => None,
+    };
     let mut source = SearchSource::parse(&rec).map_err(bad_request)?;
+    source.source.guard = guard;
     refuse_unscrollable(&source)?;
     if let Some(size) = size {
         source.size = usize::try_from(size).unwrap_or(usize::MAX);
@@ -179,6 +181,12 @@ fn refuse_unscrollable(source: &SearchSource) -> Result<(), Answer> {
         Some("aggregations are not supported with scroll here; run them in a search of their own")
     } else if !source.search_after.is_empty() {
         Some("[search_after] cannot be used with scroll")
+    } else if let Some(reason) = source
+        .slice
+        .as_ref()
+        .and_then(|s| s.too_many("max_slices_per_scroll"))
+    {
+        return Err(illegal(reason));
     } else if source.pit.is_some() {
         Some("[pit] cannot be used with scroll")
     } else if source.collapse.is_some() {

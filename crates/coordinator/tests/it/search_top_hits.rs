@@ -62,6 +62,7 @@ fn shard(scores: &[f32]) -> Hits {
         inner: Vec::new(),
         terminated_early: None,
         suggest: Vec::new(),
+        phrase: Vec::new(),
     }
 }
 

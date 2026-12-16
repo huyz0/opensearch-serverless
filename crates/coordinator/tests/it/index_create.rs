@@ -200,13 +200,16 @@ fn shard_and_replica_counts_are_consumed() {
 fn alias_options_are_kept_and_unsupported_ones_refused() {
     let r = ok(
         1,
-        r#"{"aliases": {"a": {"is_write_index": true, "is_hidden": false}, "b": {}, "c": 1, "d": {"is_hidden": "true"}}}"#,
+        r#"{"aliases": {"a": {"is_write_index": true, "is_hidden": false}, "b": {}, "d": {"is_hidden": "true"}}}"#,
     );
     let names: Vec<&str> = r.aliases.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["a", "b", "c", "d"]);
+    assert_eq!(names, ["a", "b", "d"]);
     let a: Vec<&str> = r.aliases[0].1.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(a, ["is_write_index", "is_hidden"]);
-    assert!(r.aliases[1].1.is_empty() && r.aliases[2].1.is_empty());
+    assert!(r.aliases[1].1.is_empty());
+    let bad = refused(1, r#"{"aliases": {"c": 1}}"#);
+    assert_eq!(bad.0, 400);
+    assert!(bad.2.contains("alias [c] must be an object"), "{}", bad.2);
     assert_eq!(r.shards, 1);
     assert!(r.mapping.is_none());
 

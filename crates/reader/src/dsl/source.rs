@@ -16,7 +16,9 @@ use crate::dsl::query::{Query, parse_inner, parse_top};
 use crate::dsl::search_after::{AfterValue, parse_search_after};
 use crate::dsl::sort::{SortKey, parse_sort};
 use crate::dsl::tokens::{Kind, Parser};
-use crate::dsl::values::{bool_value, float_value, int_value, is_time_value, non_negative};
+use crate::dsl::values::{
+    bool_value, float_value, int_value, is_time_value, non_negative, time_millis,
+};
 use crate::fetch::docvalue_fields::{DocValueField, parse_docvalue_fields};
 use crate::fetch::highlight_parse::{HighlightSpec, parse_highlight};
 use crate::fetch::source_filter::{SourceFilter, parse_source};
@@ -49,7 +51,6 @@ const OBJECT_KEYS: &[&str] = &[
     "suggest",
     "rescore",
     "ext",
-    "slice",
     "collapse",
     "search_pipeline",
     "derived",
@@ -118,6 +119,10 @@ pub struct SearchSource {
     /// `terminate_after`: collect only the first this many matches of the
     /// shard; 0 is off.
     pub terminate_after: u64,
+    /// `timeout`, in milliseconds: the search stops asking further shards once
+    /// it has run this long and answers what it has with `timed_out`; none is
+    /// no limit (`-1` and `0` too).
+    pub timeout_millis: Option<u64>,
     /// `track_scores`: whether a field sort still scores each hit and tracks
     /// the best score of every match.
     pub track_scores: bool,
@@ -134,8 +139,10 @@ pub struct SearchSource {
     pub rescore: Vec<crate::dsl::rescore::Rescorer>,
     /// `collapse`: the field whose values keep one hit each.
     pub collapse: Option<crate::dsl::collapse::Collapse>,
-    /// `suggest`: the `term` suggestions, in order; none when the key is absent.
-    pub suggest: Option<Vec<crate::dsl::suggest::TermSpec>>,
+    /// `suggest`: the suggestions; none when the key is absent.
+    pub suggest: Option<crate::dsl::suggest::Suggest>,
+    /// `slice`: the share of the documents the query is narrowed to; set once the body is parsed.
+    pub slice: Option<crate::dsl::slice::Slice>,
     /// `pit`: the point in time the search runs on.
     pub pit: Option<PitRef>,
     /// Set by a search pipeline's `truncate_hits`: the hits answered are
@@ -154,6 +161,8 @@ pub struct SearchSource {
     pub total_as_int: bool,
     /// `typed_keys`: each aggregation's key in the response carries its type, `min#name`.
     pub typed_keys: bool,
+    /// `profile: true`: the response carries where this request's time went.
+    pub profile: bool,
     /// `search_type=dfs_query_then_fetch`: served only over one shard, where stock runs it as `query_then_fetch`.
     pub dfs: bool,
 }
@@ -202,6 +211,7 @@ impl Default for SearchSource {
             min_score: None,
             post_filter: None,
             terminate_after: 0,
+            timeout_millis: None,
             track_scores: false,
             version: false,
             seq_no_primary_term: false,
@@ -211,6 +221,7 @@ impl Default for SearchSource {
             rescore: Vec::new(),
             suggest: None,
             collapse: None,
+            slice: None,
             pit: None,
             response_size_cap: None,
             fusion: None,
@@ -218,6 +229,7 @@ impl Default for SearchSource {
             now_millis: None,
             total_as_int: false,
             typed_keys: false,
+            profile: false,
             dfs: false,
         }
     }
@@ -330,15 +342,14 @@ impl SearchSource {
                 // ALLOC: one id, bounded by the recorded body.
                 self.search_pipeline = Some(p.text().to_owned());
             }
-            // A time limit changes nothing here: a search is not cut short.
             "timeout" if matches!(kind, Kind::String | Kind::Number) && is_time_value(p.text()) => {
+                self.timeout_millis = time_millis(p.text());
             }
             "stored_fields" if kind == Kind::String => {
                 // ALLOC: one name, bounded by the recorded body.
                 self.stored_fields = Some(vec![p.text().to_owned()]);
             }
-            // A profile is not built, so only the default of no profile is read.
-            "profile" if kind == Kind::Bool && p.text() == "false" => {}
+            "profile" if kind == Kind::Bool => self.profile = bool_value(p)?,
             known if VALUE_KEYS.contains(&known) => return Err(unsupported(known)),
             _ => return Err(unknown_key(p, kind, name)),
         }
@@ -359,6 +370,7 @@ impl SearchSource {
             "highlight" => self.highlight = Some(parse_highlight(p)?),
             "post_filter" => self.post_filter = Some(parse_inner(p)?),
             "pit" => self.pit = Some(parse_pit(p)?),
+            "slice" => self.slice = Some(crate::dsl::slice::parse(p)?),
             "script_fields" => self.script_fields = crate::fetch::script_fields::parse(p)?,
             "rescore" => self.rescore = crate::dsl::rescore::parse_object(p)?,
             "collapse" => self.collapse = Some(crate::dsl::collapse::parse(p)?),

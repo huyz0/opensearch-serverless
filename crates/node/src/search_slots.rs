@@ -269,6 +269,16 @@ impl Gated {
         &self.gate
     }
 
+    /// The tenant of the index in `path`, named as [`Self::admit`] names it;
+    /// none for a wildcard, an empty name or a system index.
+    pub fn tenant_of(&self, path: &str) -> Option<String> {
+        let name = path.split(',').next().map(str::trim)?;
+        if name.is_empty() || name.contains(['*', '?']) || name.starts_with('_') {
+            return None;
+        }
+        Some((self.lane)(name).0)
+    }
+
     /// Admits a search of the index in `path` (the first plain name of a
     /// comma list; a wildcard or an empty name is not gated), `None` when
     /// it is not gated. The returned guard holds the permit, if any.

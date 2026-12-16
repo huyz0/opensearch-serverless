@@ -141,7 +141,10 @@ pub(crate) fn apply_limits(source: &dyn Source) {
     let now = Limits::current();
     let (limits, refused) = limits_from(source, now);
     for why in refused {
-        eprintln!("cluster settings: {why}; the Painless limit in force is kept");
+        oss_obs::warn!(
+            "cluster setting refused, the Painless limit in force is kept",
+            why = &why
+        );
     }
     if limits != now {
         painless_switch::set_limits_to(limits);

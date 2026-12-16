@@ -51,6 +51,15 @@ impl<'a> Analysis<'a> {
         if f.ty == FieldType::Keyword {
             return Ok(Self::Keyword);
         }
+        if f.diverges() {
+            return Err(Failure::plain(
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "[more_like_this] on field [{field}], which reads a query apart from its index analyzer, is not supported by this node yet"
+                ),
+            ));
+        }
         let Some(pin) = f.analyzer.as_deref() else {
             return Ok(Self::Builtin(cx.analyzer, field));
         };

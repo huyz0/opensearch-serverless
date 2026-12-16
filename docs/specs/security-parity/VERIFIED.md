@@ -1,0 +1,113 @@
+# Security plugin parity: evidence
+
+- AC-1: `a_request_reaches_the_upstream_whole_and_its_answer_comes_back`
+- AC-2: `nothing_stored_leaves_every_domain_on`
+- AC-3: `a_write_is_refused_until_the_cluster_setting_allows_it`
+- AC-4: `a_body_the_plugin_would_refuse_stores_nothing`
+- AC-5: `the_static_administrator_signs_in_whatever_is_stored`
+- AC-6: `the_answer_is_what_is_enforced_and_a_patch_edits_it`
+- AC-7: `a_stored_document_that_does_not_check_leaves_the_node_serving_the_defaults`
+- AC-8: `roles_enabled_opens_the_management_api_to_the_roles_it_lists`
+- AC-9: `reading_the_stored_configuration_costs_one_marker_an_interval_and_none_between`
+- AC-15.1: `a_tenants_objects_are_its_own`, `bulk_and_mget_bodies_read_the_same_namespace`
+- AC-15.2: `another_tenants_index_and_unlisted_routes_are_refused`
+- AC-15.3: `two_tenants_whose_names_collide_never_share_an_index`
+- AC-15.4: `a_warm_tenant_request_makes_the_requests_of_its_physical_twin`
+- AC-15.5: `the_capability_answers_follow_the_cluster_setting`
+- AC-15.4 (sweep, run by hand with OSS_TENANT_SWEEP): `a_sweep_of_tenants_costs_the_same_requests_each`
+- AC-15 (crash): `concurrent_first_writes_make_one_index_and_all_succeed`, `a_deleted_tenant_index_is_recreated_as_the_same_tenants_own_index`
+- AC-15.6: `a_tenants_objects_are_its_own`
+- AC-15.5 (PUT and securityconfig): `put_tenancy_config_stores_the_settings_and_securityconfig_follows_them`; `_msearch`: `msearch_headers_read_the_same_namespace`
+- AC-10: `the_opendistro_prefix_serves_every_route_with_a_deprecation_warning`, `every_security_route_answers_under_the_legacy_prefix`, `a_legacy_path_finds_the_successor_route_and_binds_its_own_segments`, `only_whole_segments_match_and_other_paths_are_untouched`, `prefixes_must_have_the_same_segments_and_be_registered_once`
+- AC-11: `authinfo_answers_post_as_it_answers_get`
+- AC-12: `the_singular_routes_read_write_and_delete_their_kinds`, `a_disabled_endpoint_refuses_the_role_but_never_the_static_administrator`
+- AC-13: `a_put_of_a_whole_kind_checks_every_document_before_writing`, `a_put_of_a_whole_kind_costs_what_a_bulk_patch_costs`
+- AC-14: `a_per_user_cache_flush_answers_as_stock_and_only_to_administrators`, `a_flush_makes_a_remembered_login_check_again`, `a_flush_makes_a_remembered_directory_login_ask_again`
+- AC-15: `a_vouched_preface_gives_the_address_subject_and_transport`, `an_ipv6_preface_gives_its_address`, `http_bytes_are_handed_back_as_read`, `a_preface_the_secret_does_not_vouch_for_closes_the_connection`, `the_preface_is_a_proxy_v2_header_with_the_secret_subject_and_transport`, `passthrough_carries_the_subject_and_address_and_drops_forged_headers`, `a_connection_without_a_preface_has_no_address`, `the_secret_is_made_when_the_front_bridges_over_loopback`, `client_ca_needs_its_secret_a_loopback_upstream_and_a_known_attribute`, `a_secret_needs_a_loopback_upstream_even_without_client_certificates`, `grpc_and_h3_calls_carry_the_client_address_and_transport`, `a_parked_request_keeps_the_address_its_connection_vouched_for`, `plain_http_is_served_with_no_address_and_a_late_preface_is_not_one`, `a_preface_with_the_wrong_secret_closes_the_connection_unanswered`, `a_trickled_preface_is_cut_off_at_the_request_timeout`
+- AC-16: `the_edge_headers_are_stripped_and_never_vouch`, `duplicate_subject_or_secret_headers_give_no_subject`, `a_client_cannot_send_the_edge_headers`
+- AC-17: `the_remote_address_is_written_when_the_edge_vouched_for_one`, `a_certificate_login_is_audited_with_its_source_and_escaped_name`
+- AC-18: `a_listed_proxy_names_the_user_roles_attributes_and_client_address`, `a_listed_proxy_without_a_user_header_falls_through_and_is_never_its_own_identity`, `a_subject_list_gives_stock_header_names`, `an_address_entry_is_an_ip_an_ip_and_port_or_a_bracketed_v6_and_port`, `only_a_listed_name_is_a_proxy`, `the_proxy_headers_are_taken_and_forwarded_for_is_copied`
+- AC-19: `the_proxy_secret_proves_a_proxy_only_over_the_edge_and_once`, `wrong_proxy_secrets_are_throttled_and_never_lock_out_the_proxy`, `proxy_logins_and_wrong_secrets_are_audited_with_the_forwarded_address`, `wrong_secrets_share_one_bucket_that_throttles_after_five_in_the_window`, `a_secret_is_kept_as_its_digest_and_must_be_long`, `a_proxy_secret_needs_tls_on_every_listener_of_the_edge`
+- AC-20: `no_handler_sees_the_proxy_headers_from_anyone`, `without_a_prefix_no_header_is_an_attribute_and_forwarded_for_alone_claims_nothing`, `unusable_names_and_separators_are_refused`
+- AC-21: `a_proxy_cannot_claim_a_stored_reserved_repeated_or_oversized_user`, `a_user_name_is_utf8_bounded_and_free_of_control_characters`, `roles_are_split_trimmed_and_bounded_and_never_reserved`, `attributes_are_named_as_stock_bounded_and_end_with_the_user_name`
+- AC-22: `anonymous_login_is_off_by_default_and_never_a_fallback_for_bad_credentials`, `nothing_set_is_no_proxy_and_no_anonymous`, `no_stored_user_may_take_the_anonymous_name`
+- AC-23: `authinfo_answers_the_address_the_edge_vouched_for`, `a_listed_proxy_names_the_user_roles_attributes_and_client_address`, `a_certificate_login_is_audited_with_its_source_and_escaped_name`, `proxy_logins_and_wrong_secrets_are_audited_with_the_forwarded_address`
+- AC-24: `several_secrets_and_public_keys_make_one_domain_of_up_to_eight`
+- AC-25: `without_exp_required_a_token_may_omit_it_and_every_other_rule_still_refuses`, `a_token_without_exp_is_admitted_only_when_exp_is_optional`, `exp_is_required_unless_turned_off_and_off_refuses_what_relies_on_it`
+- AC-26: `the_token_header_and_parameter_are_read_lowercased_and_named_safely`, `the_jwt_header_and_url_parameter_are_names_the_node_leaves_free`
+- AC-27: `a_custom_header_carries_the_token_and_authorization_stays_basic`
+- AC-28: `a_url_parameter_carries_the_token_only_without_a_header_and_no_handler_sees_it`, `the_parameter_is_taken_out_and_its_last_value_decoded`, `a_token_parameter_a_route_or_every_route_takes_is_refused`, `an_error_shows_the_target_without_the_parameter`
+- AC-29: `several_keys_each_admit_their_own_tokens_and_no_key_changes_algorithm`
+- AC-30: `starttls_raises_the_connection_and_any_other_answer_fails_the_login`, `starttls_opens_plain_hosts_and_a_list_holds_up_to_four_of_one_scheme`, `hosts_starttls_nesting_and_the_role_attribute_are_read`
+- AC-31: `a_login_moves_past_unreachable_busy_or_mute_hosts_but_never_past_an_answer`, `starttls_opens_plain_hosts_and_a_list_holds_up_to_four_of_one_scheme`
+- AC-32: `nested_groups_are_read_to_the_set_depth_and_a_cycle_ends`, `group_dns_are_escaped_and_packed_under_the_filter_bound`
+- AC-33: `an_attribute_of_the_user_gives_roles_by_value_or_group_dn`, `the_first_rdn_names_the_role_only_when_it_is_the_single_role_name_type`
+- AC-34: `a_token_user_gets_its_directory_roles_after_its_own_once_per_ttl`, `skipped_names_and_domains_not_listed_are_never_looked_up`, `skipped_names_match_whole_with_star_and_question_mark`, `role_lookups_for_other_domains_need_a_service_account_and_bounded_settings`
+- AC-35: `an_unreachable_directory_serves_the_last_roles_and_pauses_every_lookup`
+- AC-36: `the_dn_is_printed_as_java_prints_it`, `a_certificate_gives_its_subject_dn`, `escaping_marks_only_the_edges_and_the_specials`, `identifiers_carry_class_constructed_bit_and_tag`, `hex_values_carry_their_length_form`
+- AC-37: `a_whole_dn_travels_in_its_own_field_and_fits_the_bound`, `a_whole_dn_is_read_from_its_own_field_up_to_its_bound`, `a_preface_of_exactly_the_bound_is_read_and_one_byte_more_is_not`, `a_guard_reads_the_address_subject_and_transport_of_its_connection`, `in_dn_mode_the_edge_sends_the_whole_subject_as_a_dn`, `client_ca_needs_its_secret_a_loopback_upstream_and_a_known_attribute`
+- AC-38: `every_dn_java_prints_is_accepted_as_printed`, `a_dn_not_as_the_edge_prints_it_is_refused`, `a_list_splits_only_on_unescaped_semicolons`, `in_dn_mode_the_list_holds_printed_dns_split_on_semicolons`
+- AC-39: `a_whole_dn_is_its_own_identity_and_never_an_attribute_name`, `a_proxy_listed_by_dn_is_matched_only_by_a_dn_and_cannot_name_a_dn_user`, `only_a_listed_name_is_a_proxy`, `listing_cert_covers_whole_dns_and_a_dn_shaped_value_is_never_looked_up`
+- AC-53: `the_key_is_derived_as_the_jdk_derives_it`, `a_token_is_signed_as_stock_signs_it`, `expiry_follows_stock_grammar_and_bases`, `a_key_the_jdk_refuses_is_refused`, `a_short_key_or_one_stock_would_rewrite_is_refused`
+- AC-54: `a_signed_assertion_gives_its_claims`, `the_jdk_signed_fixture_verifies_with_its_certificate`, `a_change_after_signing_or_another_key_is_refused`, `exactly_one_plain_assertion_is_read`, `a_signature_elsewhere_is_refused`, `the_response_or_both_may_carry_the_signature`
+- AC-55: `conditions_hold_with_drift_and_name_the_audience`, `a_bearer_confirmation_must_name_the_acs_and_be_current`, `a_reply_needs_its_request_and_an_unsolicited_login_has_none`, `the_subject_needs_a_name_id`, `the_session_must_not_have_ended`
+- AC-56: `a_signed_response_is_exchanged_once_for_a_token_the_domain_accepts`, `a_bad_exchange_is_refused_and_never_locks_out_a_good_one`, `the_request_path_never_fetches_metadata`, `verifications_in_flight_are_bounded`, `an_assertion_is_exchanged_once_while_usable`, `a_rebuilt_domain_keeps_the_assertions_already_taken`, `a_replayed_or_forged_response_is_refused_with_the_challenge`, `the_legacy_prefix_serves_the_exchange_and_other_paths_stay_closed`
+- AC-57: `a_saml_login_signs_in_with_the_responses_roles`, `the_challenge_sends_an_authn_request_and_forces_authn_without_logout`, `a_logout_url_names_the_user_when_the_idp_has_one`, `the_authn_request_asks_for_a_post_to_the_acs`, `a_booted_node_signs_in_a_saml_user`, `a_stored_saml_domain_is_read_and_skips_its_users`
+- AC-58: `fetched_metadata_is_replaced_and_kept_until_stale`, `the_entity_is_chosen_by_id_in_an_aggregate`, `only_signing_keys_and_redirect_bindings_count`, `keys_are_capped_and_bad_documents_refused`, `metadata_comes_from_exactly_one_source`, `dropping_the_metadata_ends_its_task_at_once`
+- AC-59: `a_bad_value_is_refused_at_write`, `every_required_name_is_named_when_missing`, `no_metadata_source_is_no_domain`, `a_full_domain_is_read_with_its_defaults`, `the_key_and_file_are_read_at_start_and_moved_variables_are_not`, `no_settings_is_no_domain_and_inline_metadata_is_one_at_once`, `a_rebuilt_domain_for_the_same_idp_waits_for_its_metadata`, `another_idp_replaces_the_domain_at_once`, `settings_that_make_no_domain_turn_saml_off_and_say_why`, `a_node_file_alone_makes_no_domain`, `followers_read_the_latest_settings`, `the_saml_settings_reach_the_listener_once_a_change`, `a_token_lives_only_as_long_as_its_idp`, `a_guarded_fetch_reaches_loopback_only_when_allowed`, `a_restore_leaves_the_saml_settings_alone`, `only_the_security_administrator_writes_the_saml_settings`, `a_stored_saml_domain_is_read_and_skips_its_users`, `the_acs_url_is_dashboards_own_or_a_resolved_endpoint_on_it`
+- AC-40: `a_stored_configuration_switches_categories_and_users_without_a_restart`
+- AC-41: `a_change_is_on_record_even_when_it_switches_auditing_off`
+- AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`, `events_waiting_when_a_window_opens_all_go_in_that_window`
+- AC-43: `a_failed_login_flood_is_capped_and_cannot_crowd_out_other_events`
+- AC-44: `the_webhook_posts_one_array_a_window_and_never_reaches_a_private_address_unasked`
+- AC-6.1: `algorithm_regex_and_wildcard_masked_entries_grant_and_are_carried_whole`, `include_lists_mixed_lists_and_masked_fields_grant_nothing`
+- AC-6.2: `a_masked_entry_is_read_by_its_field_part`, `a_wildcard_masked_field_names_what_it_could_match`
+- AC-6.3: `an_algorithm_a_regex_and_a_wildcard_mask_as_stock_entries_say`, `a_named_algorithm_hashes_the_salt_then_the_value`, `a_regex_entry_replaces_matches_in_the_text_and_leaves_the_rest`, `a_wildcard_field_name_masks_every_path_it_matches`, `an_entry_that_cannot_be_compiled_masks_by_the_default_digest_never_raw`, `the_first_entry_for_a_path_wins`
+- AC-6.4: `a_plain_name_is_the_default_digest`, `algorithms_ignore_case_and_dashes`, `a_regex_entry_splits_at_the_last_closing_marker`, `malformed_and_oversized_entries_are_refused`
+- AC-6.5: `a_regex_that_finds_nothing_never_exposes_a_value_a_later_digest_masks`, `more_masked_entries_than_the_bound_grant_nothing`, `a_wildcard_in_the_middle_of_a_masked_field_still_names_its_parents`
+- AC-5.1: `include_lists_patterns_and_mixed_lists_are_carried_whole`, `include_lists_mixed_lists_and_masked_fields_grant_nothing`
+- AC-5.2: `roles_that_hide_different_fields_show_what_any_of_them_shows`, `include_roles_union_and_unexpressible_mixes_grant_nothing`
+- AC-5.3: `a_request_naming_only_shown_fields_and_plain_words_passes`, `a_hidden_field_a_parent_a_child_or_a_subfield_is_refused`, `a_hidden_field_named_like_a_query_keyword_is_still_refused`, `an_unmapped_name_and_an_empty_include_pass_and_a_long_wildcard_does_not`, `a_role_include_list_narrows_beyond_the_requests_own_includes`
+- AC-5.4: `an_include_list_shows_only_its_fields_and_the_caller_cannot_widen_it`
+- AC-5.5: `a_request_naming_a_field_the_view_does_not_show_is_refused`
+- AC-5.6: `permissions_union_and_a_mixed_list_hides_what_it_excludes`, `a_pattern_hides_every_match_and_roles_that_hide_differently_show_the_overlap`
+- AC-5.7: `routes_that_cannot_carry_an_include_view_refuse_it`
+- AC-5.2 (dls): `roles_with_different_views_and_different_documents_grant_nothing`
+- AC-5.3 (alias, copy_to): `an_alias_of_a_hidden_field_and_a_copy_target_are_hidden_too`, `a_role_exclude_list_hides_by_pattern_and_the_request_cannot_bring_it_back`
+- AC-45: `an_on_behalf_of_token_acts_as_the_user_with_the_roles_it_was_minted_with`
+- AC-46: `a_token_signed_with_another_key_or_altered_is_refused_and_a_previous_key_still_works`
+- AC-47: `a_token_cannot_mint_a_token_and_the_static_administrator_has_nothing_to_delegate`
+- AC-48: `the_cluster_setting_switches_on_behalf_of_tokens_off_live`
+- AC-49: `an_api_token_is_shown_once_and_acts_with_its_roles_on_every_request`
+- AC-50: `revoking_a_token_ends_it_and_a_second_revoke_finds_nothing`
+- AC-51: `what_stock_sends_that_this_server_would_ignore_is_refused`
+- AC-52: `tokens_cost_no_request_to_present_and_no_more_than_one_marker_to_refresh`
+- AC-60: `a_check_finds_nothing_and_a_perform_is_stocks_refusal`, `a_type_other_than_roles_is_unsupported_for_both`
+- AC-61: `each_field_is_printed_as_java_prints_it`, `dates_and_addresses_are_javas_forms`, `the_client_ca_comes_first_then_the_key_material`, `the_edge_lists_its_certificates_only_when_a_listener_serves_tls`
+- AC-62: `every_live_node_is_asked_and_one_that_fails_is_counted_and_listed`, `a_selection_by_local_id_or_name_asks_only_those_nodes`, `past_the_overall_deadline_a_peer_is_not_asked_and_counts_as_failed`, `without_a_forwarder_only_this_node_is_listed`, `a_peer_answer_must_be_one_json_object`, `peers_are_asked_a_chunk_at_a_time_each_within_what_is_left`, `a_chunk_that_starts_past_the_deadline_is_never_asked`, `a_listing_reserves_every_answer_before_it_asks`, `the_handler_answers_from_the_view_and_refuses_a_bad_request`, `each_type_survives_the_wire_and_an_unknown_byte_is_refused`, `an_answer_is_bounded_both_ways`
+- AC-63: `a_node_lists_its_http_certificates_as_stock_writes_them`, `every_node_lists_the_certificates_its_edge_loaded`
+- AC-64: `ssl_certs_lists_only_the_key_material_or_says_the_keystore_is_missing`, `every_node_lists_the_certificates_its_edge_loaded`
+- AC-65: `the_certificate_apis_stay_closed_until_the_setting_and_a_role_allow_them`, `the_admin_api_switch_is_read_and_off_unless_true`
+- AC-66: `a_new_chain_with_the_same_names_is_served_by_the_next_handshake`, `a_refused_reload_keeps_what_every_listener_served`, `a_client_ca_rotation_alone_keeps_the_key_material_unchecked`, `each_outcome_names_the_leaf_and_only_an_update_changes_the_view`, `a_node_without_tls_has_nothing_to_reload`, `a_reload_is_written_with_both_certificates_and_the_outcome`, `a_refusal_keeps_only_what_is_known_and_a_long_reason_is_cut`, `a_reload_serves_new_files_only_when_the_settings_allow_it`
+- AC-67: `reload_is_off_and_keeps_the_names_unless_set_otherwise`, `a_reload_serves_new_files_only_when_the_settings_allow_it`
+- AC-70: `a_dls_user_with_the_scroll_action_continues_its_scroll_under_its_scope`, `a_scroll_id_gives_another_user_that_users_scope_and_needs_the_action`
+- AC-71: `an_id_with_a_keep_alive_past_the_cap_is_not_one_this_node_wrote`
+- AC-72: `a_dls_user_cannot_run_a_global_aggregation_or_a_join_query`
+- AC-73: `each_msearch_item_is_checked_by_name_and_carries_its_own_scope`, `msearch_needs_its_cluster_action`
+- AC-74: `a_read_everything_user_cannot_name_a_system_index`
+- AC-75: `a_grant_on_an_alias_serves_a_search_through_it_with_its_own_filter`
+- AC-76: `an_msearch_item_drops_forbidden_names_when_the_configuration_says_so`
+- AC-77: `a_dls_user_opens_a_point_in_time_and_searches_it_without_an_index`
+- AC-78: `a_query_takes_an_internal_attribute_and_a_user_without_it_is_refused`, `an_attribute_is_escaped_into_a_string_and_a_missing_one_refuses`, `an_attribute_outside_a_string_refuses`
+- AC-79: `a_search_and_a_count_over_a_list_drop_forbidden_names_only_when_configured`
+- AC-80: `a_notifications_action_opens_only_its_own_routes`
+- AC-81: `a_grant_on_an_index_serves_a_search_and_count_through_its_alias_and_nothing_else`
+- AC-82: `an_alias_of_several_indices_is_served_only_when_every_member_is_granted_one_query`
+- AC-83: `an_inline_role_is_held_in_addition_to_the_mapped_roles`, `a_role_is_covered_only_when_its_creator_holds_all_of_it`, `an_api_token_identity_carries_its_own_role_into_who`
+- AC-84: `stock_permission_lists_are_read_stored_and_made_a_role`, `permission_lists_past_their_bounds_or_sent_twice_are_refused`, `a_token_with_permission_lists_reads_only_what_they_grant`
+- AC-85: `jgss_tokens_are_accepted_as_stocks_acceptor_accepted_them`, `a_jgss_token_is_refused_out_of_time_for_another_principal_or_under_rc4`, `a_built_token_is_accepted_and_every_check_refuses_its_own_fault`, `junk_is_refused_without_a_panic`, `the_replay_cache_keeps_an_authenticator_through_the_window_edge_and_refuses_when_full`, `the_kerberos_settings_take_what_they_can_hold`, `n_fold_matches_rfc_3961`, `cts_matches_rfc_3962`, `what_is_encrypted_decrypts_and_any_change_is_refused`, `keys_of_taken_types_are_read_and_others_skipped`, `a_bad_file_is_refused`, `a_kerberos_domain_is_stored_with_its_realm_rule`, `a_jgss_ticket_signs_in_its_principal_once_the_acceptor_principal_is_set`, `a_stored_kerberos_domain_challenges_with_negotiate_and_keeps_the_realm_when_asked`
+- AC-86: `the_compliance_configuration_is_compiled_and_what_it_cannot_honour_is_refused`, `compliance_events_follow_the_switches_and_ignore_lists`, `glob_takes_stars_and_question_marks` (crates/coordinator/tests/stored_audit.rs). `cargo test -p oss-coordinator --test stored_audit`: 7 passed (2026-12-08).
+- AC-87: `compliance_events_cannot_crowd_out_a_window`, `a_window_is_bounded_by_bytes` (crates/node/src/security_audit/index_sink/tests.rs), `a_request_builds_at_most_its_cap_and_counts_the_rest`, `a_write_line_carries_version_and_operation_and_a_long_body_is_cut`, `compliance_takes_at_most_half_the_log_queue` (crates/node/src/security_audit/compliance/tests.rs). `cargo test -p oss-node --all-features --lib security_audit`: 24 passed (2026-12-08).
+- AC-88: `the_response_hook_sees_each_handled_request_and_its_status` (crates/rest/tests/request_hook.rs), `the_external_configuration_is_taken_once_and_carries_no_environment` (crates/node/src/security_audit/compliance/tests.rs), `the_security_api_raises_internal_config_reads_and_writes`, `external_config_is_raised_once_without_the_environment` (crates/node/tests/server/security_compliance.rs).
+- AC-89: `each_committed_item_in_a_watched_index_is_on_record`, `the_document_is_carried_when_metadata_only_is_off_and_a_bulk_is_capped` (crates/node/src/security_audit/writes/tests.rs), `committed_writes_to_a_watched_index_are_on_record` (crates/node/tests/server/boot_security_compliance.rs). `cargo test -p oss-node --all-features --lib security_audit`: 26 passed; `--test server -- boot_security_compliance`: 1 passed (2026-12-08).
+- AC-90: `search_hits_name_watched_fields_only`, `values_are_kept_and_arrays_grouped`, `every_chunk_boundary_gives_the_same_events`, `nested_hits_and_inherited_index_are_seen`, `a_forged_index_inside_a_source_names_nothing`, `a_source_without_an_index_is_skipped`, `long_values_are_cut_inside_a_whole_character`, `deep_and_unwatched_values_are_skipped_without_losing_place`, `fields_stop_at_their_caps`, `non_json_bodies_raise_nothing` (crates/node/src/security_audit/reads/scan_tests.rs), `the_tap_sees_the_body_before_filter_path_cuts_it` (crates/rest/tests/request_hook.rs), `documents_returned_from_a_watched_index_are_on_record` (crates/node/tests/server/boot_security_compliance.rs). `cargo test -p oss-node --all-features --lib security_audit::reads`: 10 passed; `-p oss-rest --test request_hook`: 3 passed; `-p oss-node --all-features --test server -- boot_security_compliance`: 2 passed (2026-12-08).

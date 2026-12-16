@@ -1,0 +1,929 @@
+{
+  "name": "alerting comments",
+  "description": "The stock Alerting plugin's alert comment routes: create, update, delete and search, with the validation messages. Generated ids are placeholders.",
+  "setup": "index compat-cm-src: one shard, one document",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "placeholders": "`{label}` in a request is the value the step that captured it received; `<label>` in a response is where that value appeared. `<volatile>` is a time, a counter or a generated value that differs on every run.",
+  "steps": [
+    {
+      "name": "create monitor",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "compat-cm-m1",
+          "monitor_type": "query_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "search": {
+                "indices": [
+                  "compat-cm-src"
+                ],
+                "query": {
+                  "size": 0,
+                  "query": {
+                    "match_all": {}
+                  }
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "query_level_trigger": {
+                "id": "trig-cm",
+                "name": "t",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "true",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<m>",
+          "_version": "<volatile>",
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": "<volatile>",
+            "name": "compat-cm-m1",
+            "monitor_type": "query_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "search": {
+                  "indices": [
+                    "compat-cm-src"
+                  ],
+                  "query": {
+                    "size": 0,
+                    "query": {
+                      "match_all": {
+                        "boost": 1.0
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "query_level_trigger": {
+                  "id": "trig-cm",
+                  "name": "t",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "true",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "execute it so an alert exists",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors/{m}/_execute"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "monitor_name": "compat-cm-m1",
+          "period_start": "<volatile>",
+          "period_end": "<volatile>",
+          "error": null,
+          "input_results": {
+            "results": [
+              {
+                "_shards": {
+                  "total": 1,
+                  "failed": 0,
+                  "successful": 1,
+                  "skipped": 0
+                },
+                "hits": {
+                  "hits": [],
+                  "total": {
+                    "value": 1,
+                    "relation": "eq"
+                  },
+                  "max_score": null
+                },
+                "took": "<volatile>",
+                "timed_out": false
+              }
+            ],
+            "ppl_query_results": [],
+            "ppl_num_results": null,
+            "error": null
+          },
+          "trigger_results": {
+            "trig-cm": {
+              "name": "t",
+              "triggered": true,
+              "action_results": {},
+              "ppl_query_results": [],
+              "error": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "list its alerts",
+      "request": {
+        "method": "GET",
+        "path": "/_plugins/_alerting/monitors/alerts",
+        "query": {
+          "monitorId": "{m}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "alerts": [
+            {
+              "id": "<al>",
+              "version": 1,
+              "monitor_id": "<m>",
+              "workflow_id": "",
+              "workflow_name": "",
+              "associated_alert_ids": [],
+              "schema_version": "<volatile>",
+              "monitor_version": 1,
+              "monitor_name": "compat-cm-m1",
+              "execution_id": "<volatile>",
+              "trigger_id": "trig-cm",
+              "trigger_name": "t",
+              "finding_ids": [],
+              "related_doc_ids": [],
+              "state": "ACTIVE",
+              "error_message": null,
+              "alert_history": [],
+              "severity": "1",
+              "action_execution_results": [],
+              "start_time": "<volatile>",
+              "last_notification_time": "<volatile>",
+              "end_time": "<volatile>",
+              "acknowledged_time": "<volatile>"
+            }
+          ],
+          "totalAlerts": 1
+        }
+      }
+    },
+    {
+      "name": "comment on the alert",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/comments/{al}",
+        "body": {
+          "content": "first comment"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<c1>",
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "comment": {
+            "entity_id": "<al>",
+            "entity_type": "alert",
+            "content": "first comment",
+            "created_time": "<volatile>",
+            "last_updated_time": "<volatile>",
+            "user": null
+          }
+        }
+      }
+    },
+    {
+      "name": "comment again",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/comments/{al}",
+        "body": {
+          "content": "second comment"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<c2>",
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "comment": {
+            "entity_id": "<al>",
+            "entity_type": "alert",
+            "content": "second comment",
+            "created_time": "<volatile>",
+            "last_updated_time": "<volatile>",
+            "user": null
+          }
+        }
+      }
+    },
+    {
+      "name": "comment with no content",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/comments/{al}",
+        "body": {}
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "alerting_exception",
+                "reason": "Missing comment content"
+              }
+            ],
+            "type": "alerting_exception",
+            "reason": "Missing comment content",
+            "caused_by": {
+              "type": "exception",
+              "reason": "java.lang.IllegalArgumentException: Missing comment content"
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "comment with empty content",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/comments/{al}",
+        "body": {
+          "content": ""
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "alerting_exception",
+                "reason": "Missing comment content"
+              }
+            ],
+            "type": "alerting_exception",
+            "reason": "Missing comment content",
+            "caused_by": {
+              "type": "exception",
+              "reason": "java.lang.IllegalArgumentException: Missing comment content"
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "comment on a missing alert",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/comments/nope",
+        "body": {
+          "content": "x"
+        }
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "alerting_exception",
+                "reason": "Alert not found"
+              }
+            ],
+            "type": "alerting_exception",
+            "reason": "Alert not found",
+            "caused_by": {
+              "type": "exception",
+              "reason": "org.opensearch.OpenSearchStatusException: Alert not found"
+            }
+          },
+          "status": 404
+        }
+      }
+    },
+    {
+      "name": "search all comments",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/comments/_search",
+        "body": {
+          "query": {
+            "match_all": {}
+          },
+          "sort": [
+            {
+              "created_time": "asc"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": null,
+            "hits": [
+              {
+                "_index": ".opensearch-alerting-comments-history-<n>.<n>.<n>-1",
+                "_id": "<c1>",
+                "_version": "<volatile>",
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "_score": null,
+                "_source": {
+                  "entity_id": "<al>",
+                  "entity_type": "alert",
+                  "content": "first comment",
+                  "created_time": "<volatile>",
+                  "last_updated_time": "<volatile>",
+                  "user": null
+                },
+                "sort": [
+                  "<volatile>"
+                ]
+              },
+              {
+                "_index": ".opensearch-alerting-comments-history-<n>.<n>.<n>-1",
+                "_id": "<c2>",
+                "_version": "<volatile>",
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "_score": null,
+                "_source": {
+                  "entity_id": "<al>",
+                  "entity_type": "alert",
+                  "content": "second comment",
+                  "created_time": "<volatile>",
+                  "last_updated_time": "<volatile>",
+                  "user": null
+                },
+                "sort": [
+                  "<volatile>"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "search comments of the alert",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/comments/_search",
+        "body": {
+          "query": {
+            "term": {
+              "entity_id": "{al}"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": ".opensearch-alerting-comments-history-<n>.<n>.<n>-1",
+                "_id": "<c1>",
+                "_version": "<volatile>",
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "_score": 1.0,
+                "_source": {
+                  "entity_id": "<al>",
+                  "entity_type": "alert",
+                  "content": "first comment",
+                  "created_time": "<volatile>",
+                  "last_updated_time": "<volatile>",
+                  "user": null
+                }
+              },
+              {
+                "_index": ".opensearch-alerting-comments-history-<n>.<n>.<n>-1",
+                "_id": "<c2>",
+                "_version": "<volatile>",
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "_score": 1.0,
+                "_source": {
+                  "entity_id": "<al>",
+                  "entity_type": "alert",
+                  "content": "second comment",
+                  "created_time": "<volatile>",
+                  "last_updated_time": "<volatile>",
+                  "user": null
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "search comments by get",
+      "request": {
+        "method": "GET",
+        "path": "/_plugins/_alerting/comments/_search"
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "parse_exception",
+                "reason": "request body or source parameter is required"
+              }
+            ],
+            "type": "parse_exception",
+            "reason": "request body or source parameter is required"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "search with size",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/comments/_search",
+        "body": {
+          "query": {
+            "match_all": {}
+          },
+          "size": 1,
+          "sort": [
+            {
+              "created_time": "desc"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": null,
+            "hits": [
+              {
+                "_index": ".opensearch-alerting-comments-history-<n>.<n>.<n>-1",
+                "_id": "<c2>",
+                "_version": "<volatile>",
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "_score": null,
+                "_source": {
+                  "entity_id": "<al>",
+                  "entity_type": "alert",
+                  "content": "second comment",
+                  "created_time": "<volatile>",
+                  "last_updated_time": "<volatile>",
+                  "user": null
+                },
+                "sort": [
+                  "<volatile>"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "update a comment",
+      "request": {
+        "method": "PUT",
+        "path": "/_plugins/_alerting/comments/{c1}",
+        "body": {
+          "content": "edited"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_id": "<c1>",
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "comment": {
+            "entity_id": "<al>",
+            "entity_type": "alert",
+            "content": "edited",
+            "created_time": "<volatile>",
+            "last_updated_time": "<volatile>",
+            "user": null
+          }
+        }
+      }
+    },
+    {
+      "name": "update with no content",
+      "request": {
+        "method": "PUT",
+        "path": "/_plugins/_alerting/comments/{c1}",
+        "body": {}
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "alerting_exception",
+                "reason": "Missing comment content"
+              }
+            ],
+            "type": "alerting_exception",
+            "reason": "Missing comment content",
+            "caused_by": {
+              "type": "exception",
+              "reason": "java.lang.IllegalArgumentException: Missing comment content"
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "update a missing comment",
+      "request": {
+        "method": "PUT",
+        "path": "/_plugins/_alerting/comments/nope",
+        "body": {
+          "content": "x"
+        }
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "alerting_exception",
+                "reason": "Comment not found"
+              }
+            ],
+            "type": "alerting_exception",
+            "reason": "Comment not found",
+            "caused_by": {
+              "type": "exception",
+              "reason": "org.opensearch.OpenSearchStatusException: Comment not found"
+            }
+          },
+          "status": 404
+        }
+      }
+    },
+    {
+      "name": "search after the update",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/comments/_search",
+        "body": {
+          "query": {
+            "match_all": {}
+          },
+          "sort": [
+            {
+              "created_time": "asc"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": null,
+            "hits": [
+              {
+                "_index": ".opensearch-alerting-comments-history-<n>.<n>.<n>-1",
+                "_id": "<c1>",
+                "_version": "<volatile>",
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "_score": null,
+                "_source": {
+                  "entity_id": "<al>",
+                  "entity_type": "alert",
+                  "content": "edited",
+                  "created_time": "<volatile>",
+                  "last_updated_time": "<volatile>",
+                  "user": null
+                },
+                "sort": [
+                  "<volatile>"
+                ]
+              },
+              {
+                "_index": ".opensearch-alerting-comments-history-<n>.<n>.<n>-1",
+                "_id": "<c2>",
+                "_version": "<volatile>",
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "_score": null,
+                "_source": {
+                  "entity_id": "<al>",
+                  "entity_type": "alert",
+                  "content": "second comment",
+                  "created_time": "<volatile>",
+                  "last_updated_time": "<volatile>",
+                  "user": null
+                },
+                "sort": [
+                  "<volatile>"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "delete a comment",
+      "request": {
+        "method": "DELETE",
+        "path": "/_plugins/_alerting/comments/{c2}"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_id": "<c2>"
+        }
+      }
+    },
+    {
+      "name": "delete it again",
+      "request": {
+        "method": "DELETE",
+        "path": "/_plugins/_alerting/comments/{c2}"
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "alerting_exception",
+                "reason": "Comment not found"
+              }
+            ],
+            "type": "alerting_exception",
+            "reason": "Comment not found",
+            "caused_by": {
+              "type": "exception",
+              "reason": "org.opensearch.OpenSearchStatusException: Comment not found"
+            }
+          },
+          "status": 404
+        }
+      }
+    },
+    {
+      "name": "delete a missing comment",
+      "request": {
+        "method": "DELETE",
+        "path": "/_plugins/_alerting/comments/nope"
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "alerting_exception",
+                "reason": "Comment not found"
+              }
+            ],
+            "type": "alerting_exception",
+            "reason": "Comment not found",
+            "caused_by": {
+              "type": "exception",
+              "reason": "org.opensearch.OpenSearchStatusException: Comment not found"
+            }
+          },
+          "status": 404
+        }
+      }
+    },
+    {
+      "name": "search after the delete",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/comments/_search",
+        "body": {
+          "query": {
+            "match_all": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 1,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": ".opensearch-alerting-comments-history-<n>.<n>.<n>-1",
+                "_id": "<c1>",
+                "_version": "<volatile>",
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "_score": 1.0,
+                "_source": {
+                  "entity_id": "<al>",
+                  "entity_type": "alert",
+                  "content": "edited",
+                  "created_time": "<volatile>",
+                  "last_updated_time": "<volatile>",
+                  "user": null
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "the alert as listed",
+      "request": {
+        "method": "GET",
+        "path": "/_plugins/_alerting/monitors/alerts",
+        "query": {
+          "monitorId": "{m}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "alerts": [
+            {
+              "id": "<al>",
+              "version": 1,
+              "monitor_id": "<m>",
+              "workflow_id": "",
+              "workflow_name": "",
+              "associated_alert_ids": [],
+              "schema_version": "<volatile>",
+              "monitor_version": 1,
+              "monitor_name": "compat-cm-m1",
+              "execution_id": "<volatile>",
+              "trigger_id": "trig-cm",
+              "trigger_name": "t",
+              "finding_ids": [],
+              "related_doc_ids": [],
+              "state": "ACTIVE",
+              "error_message": null,
+              "alert_history": [],
+              "severity": "1",
+              "action_execution_results": [],
+              "start_time": "<volatile>",
+              "last_notification_time": "<volatile>",
+              "end_time": "<volatile>",
+              "acknowledged_time": "<volatile>"
+            }
+          ],
+          "totalAlerts": 1
+        }
+      }
+    },
+    {
+      "name": "legacy prefix search",
+      "request": {
+        "method": "GET",
+        "path": "/_opendistro/_alerting/comments/_search"
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": "no handler found for uri [/_opendistro/_alerting/comments/_search] and method [GET]"
+        }
+      }
+    }
+  ]
+}

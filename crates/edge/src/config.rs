@@ -47,6 +47,34 @@ impl std::fmt::Debug for Secret {
     }
 }
 
+/// Wakes a connection waiting on its [`OutputPermit`]: the gate calls it
+/// whenever the permit may have stopped being active or its deadline moved.
+pub type OutputWaker = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+/// Keep a transport registered until all its buffered output has been discarded.
+/// Dropping the permit releases the registration.
+pub trait OutputPermit: Send + Sync {
+    /// Whether output may still be released.
+    fn active(&self) -> bool;
+    /// When the permit lapses by itself, in wall-clock milliseconds since
+    /// the Unix epoch; `None` for never. Once that time has passed,
+    /// [`active`](Self::active) must return false: the edge sleeps until the
+    /// deadline and then checks again, so a permit that stayed active past
+    /// it would be checked in a busy loop.
+    fn deadline_millis(&self) -> Option<u64>;
+}
+
+/// Admission for an entire TLS connection, including multiplexed responses.
+pub trait OutputGate: std::fmt::Debug + Send + Sync {
+    /// Register before forwarding any request. None refuses the connection.
+    /// The gate calls `wake` when the permit may have changed.
+    fn register(
+        &self,
+        peer: std::net::SocketAddr,
+        wake: OutputWaker,
+    ) -> Option<Box<dyn OutputPermit>>;
+}
+
 /// What the front serves and how much of it.
 #[derive(Debug, Clone)]
 pub struct EdgeConfig {
@@ -66,10 +94,12 @@ pub struct EdgeConfig {
     pub key: Option<PathBuf>,
     /// PEM CA certificates a client certificate is verified against on the `tls` and TLS `grpc` listeners; none asks for none.
     pub client_ca: Option<PathBuf>,
-    /// The subject attribute (`CN`, `O`, `OU`, `C`, `L` or `ST`) a verified certificate's name is read from.
+    /// The subject attribute (`CN`, `O`, `OU`, `C`, `L` or `ST`) a verified certificate's name is read from, or `DN` for the whole subject.
     pub subject_attribute: String,
     /// The per-process secret the server needs to accept the name; required with `client_ca`.
     pub trusted_secret: Option<Secret>,
+    /// Optional lifetime barrier for TLS output.
+    pub output_gate: Option<std::sync::Arc<dyn OutputGate>>,
     /// The node's own HTTP/1.1 listener every stream is bridged to.
     pub upstream: SocketAddr,
     /// The HTTP/1.1 server's worker count; `max_streams` is held under a quarter of it.
@@ -112,6 +142,7 @@ impl EdgeConfig {
             // ALLOC: a default attribute name, once at start.
             subject_attribute: "CN".to_owned(),
             trusted_secret: None,
+            output_gate: None,
             upstream,
             workers,
             max_streams: (workers / 4).max(1),
@@ -201,6 +232,12 @@ impl EdgeConfig {
         if self.h3.is_some() && (self.cert.is_none() || self.key.is_none()) {
             return Err("the edge h3 listener needs both a certificate and a key".into());
         }
+        if self.trusted_secret.is_some() && !self.upstream.ip().is_loopback() {
+            return Err(
+                "an edge with the trusted secret needs a loopback upstream: the secret crosses it"
+                    .into(),
+            );
+        }
         if self.client_ca.is_some() {
             if self.tls.is_none() && self.grpc.is_none() {
                 return Err("edge client_ca needs a tls or grpc listener".into());
@@ -208,13 +245,8 @@ impl EdgeConfig {
             if self.trusted_secret.is_none() {
                 return Err("edge client_ca needs the trusted secret the server shares".into());
             }
-            if !self.upstream.ip().is_loopback() {
-                return Err(
-                    "edge client_ca needs a loopback upstream: the secret crosses it".into(),
-                );
-            }
             if !crate::subject::known(&self.subject_attribute) {
-                return Err("edge subject_attribute is one of CN, O, OU, C, L, ST".into());
+                return Err("edge subject_attribute is one of CN, O, OU, C, L, ST, DN".into());
             }
         }
         Ok(())

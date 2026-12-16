@@ -3,11 +3,11 @@
 /// What a detector's checkpoints and slots are timed by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bounds {
-    /// `OSS_AD_CHECKPOINT_INTERVAL_MS`: the least time between two checkpoints of a detector.
+    /// `serverless.ad.checkpoint_interval_ms`: the least time between two checkpoints of a detector.
     pub checkpoint_interval_ms: i64,
-    /// `OSS_AD_MAX_SKEW_MS`: the most two nodes' clocks may differ.
+    /// `serverless.ad.max_skew_ms`: the most two nodes' clocks may differ.
     pub max_skew_ms: i64,
-    /// `OSS_AD_VISIBILITY_LAG_MS`: how long a written document takes to be searchable.
+    /// `serverless.ad.visibility_lag_ms`: how long a written document takes to be searchable.
     pub visibility_lag_ms: i64,
 }
 

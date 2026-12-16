@@ -1,4 +1,4 @@
-//! Tests of the settings a create may carry.
+//! Tests of `create_settings`, split out for the module size limit.
 
 use super::*;
 

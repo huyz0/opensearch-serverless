@@ -42,9 +42,10 @@ pub fn mount_topics(
             // A refusal (the node's registry is full) leaves the plugin on
             // polling for that topic; the route will refuse it too.
             if sink.register(plugin.id(), name).is_err() {
-                eprintln!(
-                    "plugin {}: topic {name} was not registered; it stays on polling",
-                    plugin.id()
+                oss_obs::warn!(
+                    "a plugin topic was not registered; it stays on polling",
+                    plugin = &plugin.id().to_string(),
+                    topic = &name.to_string()
                 );
             }
         }

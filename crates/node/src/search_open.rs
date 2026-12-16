@@ -103,12 +103,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
             // The lock is released before waiting.
             let found = self.lock().find(&key);
             match found {
-                Found::Open(held) => return Ok(held),
+                Found::Open(held) => return self.rechecked(index, shard, held),
                 Found::Wait(opening) => opening.wait(),
                 Found::Lead => break,
             }
         }
         let lead = Lead::new(&self.open, &key);
+        // The rest of this function is a cold open, for the request that led it.
+        let _opening = oss_blob::cost::timed(oss_blob::cost::Part::Open);
         let found = self.find_commit(index, shard, ahead);
         // A kept shape is dropped when the index is gone, has fewer shards,
         // or was made again under another uuid.
@@ -241,13 +243,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
             index: index.to_owned(),
             shard_no: shard,
             charge,
-            source: if overlays {
-                self.overlay.get().cloned()
-            } else {
-                None
-            },
+            source: overlays.then(|| self.overlay.get().cloned()).flatten(),
             epoch: self.epoch,
             unpublished,
+            checked: std::sync::atomic::AtomicU64::new(self.now_millis()),
         }))
     }
 

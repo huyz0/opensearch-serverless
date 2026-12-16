@@ -36,12 +36,6 @@ const PATTERN_CAP: usize = 1_000;
 
 const ACKNOWLEDGED: &str = "{\"acknowledged\":true}";
 
-/// The most hits a search window may be set to: a search's hits are held in
-/// memory, so the node bounds the window (the reader's `MAX_RESULT_WINDOW`).
-const WINDOW_CEILING: u32 = 10_000;
-
-const WINDOW_KEY: &str = "index.max_result_window";
-
 /// The block settings: the write blocks a bulk reads from the descriptor, the
 /// read block a reader opens with, and the metadata block this route checks.
 fn write_block_key(key: &str) -> bool {
@@ -80,18 +74,10 @@ impl Scope for Registry {
                 )),
             });
         }
-        if key == WINDOW_KEY {
-            return Kind::Ours(match value.map(str::trim) {
+        if key == crate::create_settings::MAX_RESULT_WINDOW {
+            return Kind::Ours(match value {
                 None => Ok(()),
-                Some(text) => match text.parse::<u32>() {
-                    Ok(w) if (1..=WINDOW_CEILING).contains(&w) => Ok(()),
-                    Ok(w) if w > WINDOW_CEILING => Err(format!(
-                        "[{key}] of [{w}] is above the most this node holds, [{WINDOW_CEILING}]: a search's hits are kept in memory"
-                    )),
-                    _ => Err(format!(
-                        "failed to parse value [{text}] for setting [{key}], must be >= 1"
-                    )),
-                },
+                Some(text) => crate::create_settings::window_value(text),
             });
         }
         if key == crate::writer::COST_TIER || key == crate::writer::COST_BUDGET {

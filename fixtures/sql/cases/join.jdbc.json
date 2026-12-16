@@ -11,13 +11,22 @@
         "type": "keyword"
       }
     ],
-    "total": 1,
+    "total": 4,
     "datarows": [
       [
         "ann"
+      ],
+      [
+        "bob"
+      ],
+      [
+        "bob"
+      ],
+      [
+        "cy"
       ]
     ],
-    "size": 1,
+    "size": 4,
     "status": 200
   }
 }

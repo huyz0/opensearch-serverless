@@ -60,6 +60,10 @@ pub enum MetaError {
     /// The marker names a document whose bytes are not in the store, twice
     /// over: the set is damaged.
     MissingContent(String),
+    /// The set moved to shards: its flat marker holds only a pointer, and the
+    /// caller must read the sharded form
+    /// ([ADR 0190](../../../docs/adr/0190-sharded-security-directory-sets.md)).
+    Moved,
     /// A set made to be created first (learning to rank's stores) has no
     /// marker: it was never created, or was removed.
     NoSuchSet,
@@ -92,6 +96,7 @@ impl fmt::Display for MetaError {
                 write!(f, "[{name}] is indexed but its content is not in the store")
             }
             Self::NoSuchSet => f.write_str("the set does not exist"),
+            Self::Moved => f.write_str("the set moved to shards"),
         }
     }
 }
@@ -113,7 +118,8 @@ impl std::error::Error for MetaError {
             | Self::InvalidDocName(_)
             | Self::TooManyDocs
             | Self::MissingContent(_)
-            | Self::NoSuchSet => None,
+            | Self::NoSuchSet
+            | Self::Moved => None,
         }
     }
 }

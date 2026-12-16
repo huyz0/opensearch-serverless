@@ -226,10 +226,7 @@ impl ShardHeadStore {
             });
         }
         if let Some(owner) = current.owner_node_id.as_deref()
-            && (current.is_held_at(now)
-                || !self
-                    .oracle
-                    .revoke(owner, current.owner_ephemeral_id.as_deref()))
+            && !self.owner_gone(owner, &current, now)
         {
             return Ok(Acquisition::HeldByAnother(
                 member.shown(index, shard, &current),

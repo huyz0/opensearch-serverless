@@ -61,19 +61,23 @@ fn run(
         let began = Instant::now();
         match open() {
             Ok(replica) => {
-                eprintln!(
-                    "quorum log replica open in {} ms",
-                    began.elapsed().as_millis()
+                oss_obs::info!(
+                    "quorum log replica open",
+                    took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX)
                 );
                 slot.opened(State::Open(Arc::new(replica)));
                 return;
             }
             Err(e @ (OpenError::Locked | OpenError::Io(_))) => {
-                eprintln!("quorum log replica not open yet, trying again: {e}");
+                oss_obs::warn!(
+                    "quorum log replica not open yet, trying again",
+                    why = &e.to_string()
+                );
             }
             Err(e @ (OpenError::Corrupt(_) | OpenError::Incarnation)) => {
-                eprintln!(
-                    "quorum log replica off: {e}; move its directory aside to rejoin under a new incarnation"
+                oss_obs::error!(
+                    "quorum log replica off; move its directory aside to rejoin under a new incarnation",
+                    why = &e.to_string()
                 );
                 slot.opened(State::Unprovable);
                 return;

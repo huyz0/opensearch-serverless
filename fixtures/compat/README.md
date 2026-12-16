@@ -140,7 +140,7 @@ The mapping fixtures are replayed through the writer's mapping by `crates/writer
 
 Recorded from the same tarball with its bundled plugins, the same way (`record.py`), and replayed by `oss-compat`:
 
-- `knn-options/`: Lucene query options (`ef_search`, `rescore`, `expand_nested_docs`, `min_score`, `max_distance`), the plugin API (stats, warmup, models, `_train`), 80 mapping cases across Faiss, Lucene and nmslib with their validation messages, and Faiss search options.
+- `knn-options/`: Lucene query options (`ef_search`, `rescore`, `expand_nested_docs`, `min_score`, `max_distance`), the plugin API (stats, warmup, models, `_train`), 80 mapping cases across Faiss, Lucene and nmslib with their validation messages, Faiss search options, and binary (Hamming) vectors.
 - `notifications/`: every channel type, list filters, sort and paging, test sends against a local target, refusals.
 - `observability/`: saved objects with explicit ids. Lists are search-based, so each list step follows a refresh of `.opensearch-observability`.
 - `security-api/`: the REST management API, recorded from a node with the security plugin on (see [../stock-plugins/README.md](../stock-plugins/README.md)).

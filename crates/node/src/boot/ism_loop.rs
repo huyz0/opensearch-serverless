@@ -162,8 +162,9 @@ pub(super) fn run_policies(
         let _ = scheduler.tick(clock.now_millis(), &refs);
         let skipped = scheduler.skipped();
         if skipped > 0 {
-            eprintln!(
-                "ism: {skipped} step(s) skipped for want of memory; listed again at the next pass"
+            oss_obs::warn!(
+                "ism steps skipped for want of memory; listed again at the next pass",
+                skipped = skipped
             );
         }
     })

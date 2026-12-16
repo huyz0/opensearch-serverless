@@ -27,16 +27,32 @@ pub struct SourceFilter {
     pub excludes: Vec<String>,
     /// `stored_fields: _none_`: the hit has no `_id` either.
     pub no_id: bool,
-    /// The fields whose values a hit carries as a digest, by dotted path.
+    /// The masking entries (`field`, `field::ALGORITHM`, `field::/re/::text`), the
+    /// field a dotted path pattern; a hit's matching values are rewritten.
     pub masked: Vec<String>,
     /// The salt the digests are keyed with.
     pub salt: String,
+    /// The patterns a caller's field view shows only, applied after the request's
+    /// own `includes` and `excludes`; every field when empty. Here `?` is any
+    /// one character, as in a field-level security list.
+    pub role_includes: Vec<String>,
+    /// The patterns a caller's field view hides, applied with `role_includes`.
+    pub role_excludes: Vec<String>,
+    /// The check an include-list view puts on the request once the mapping is known.
+    pub guard: Option<std::sync::Arc<crate::field_guard::FieldGuard>>,
+    /// `masked`, compiled once and shared by every clone.
+    pub rules: super::source_mask::Rules,
 }
 
 impl SourceFilter {
     /// Whether the stored source is written as stored.
     pub fn is_whole(&self) -> bool {
-        !self.skip && self.includes.is_empty() && self.excludes.is_empty() && self.masked.is_empty()
+        !self.skip
+            && self.includes.is_empty()
+            && self.excludes.is_empty()
+            && self.masked.is_empty()
+            && self.role_includes.is_empty()
+            && self.role_excludes.is_empty()
     }
 }
 
@@ -145,6 +161,9 @@ enum Auto<'p> {
     All,
     /// The patterns; none is `Automata.makeEmpty()`.
     Patterns(&'p [String]),
+    /// The patterns of a field-level security list: as `Patterns`, with `?`
+    /// matching any one character.
+    Glob(&'p [String]),
 }
 
 /// A state: `None` is Java's `-1`, no match possible any more.
@@ -159,7 +178,7 @@ struct State {
 impl Auto<'_> {
     fn start(self) -> Option<State> {
         let mut s = State::default();
-        if let Auto::Patterns(ps) = self {
+        if let Auto::Patterns(ps) | Auto::Glob(ps) = self {
             for i in 0..ps.len() {
                 close(ps, &mut s.at, i, 0);
             }
@@ -174,7 +193,7 @@ impl Auto<'_> {
         s.tail
             || match self {
                 Auto::All => true,
-                Auto::Patterns(ps) => {
+                Auto::Patterns(ps) | Auto::Glob(ps) => {
                     s.at.iter()
                         .any(|&(i, j)| ps.get(i).is_some_and(|p| j == p.chars().count()))
                 }
@@ -186,15 +205,18 @@ impl Auto<'_> {
         if s.tail {
             return Some(s);
         }
-        let Auto::Patterns(ps) = self else {
+        let (Auto::Patterns(ps) | Auto::Glob(ps)) = self else {
             return Some(s);
         };
+        let any_one = matches!(self, Auto::Glob(_));
         let mut next = State::default();
         for &(i, j) in &s.at {
             let Some(p) = ps.get(i) else { continue };
             match p.chars().nth(j) {
                 Some('*') => close(ps, &mut next.at, i, j),
-                Some(pc) if pc == c => close(ps, &mut next.at, i, j.saturating_add(1)),
+                Some(pc) if pc == c || (any_one && pc == '?') => {
+                    close(ps, &mut next.at, i, j.saturating_add(1));
+                }
                 None if c == '.' => next.tail = true,
                 _ => {}
             }
@@ -384,6 +406,19 @@ pub fn write_filtered(out: &mut dyn Write, f: &SourceFilter, source: &[u8]) -> i
             exclude: Auto::Patterns(&f.excludes),
         };
         filter.object(entries, include, &include.start(), &filter.exclude.start())
+    };
+    let kept = if f.role_includes.is_empty() && f.role_excludes.is_empty() {
+        kept
+    } else {
+        let include = if f.role_includes.is_empty() {
+            Auto::All
+        } else {
+            Auto::Glob(&f.role_includes)
+        };
+        let filter = Filter {
+            exclude: Auto::Glob(&f.role_excludes),
+        };
+        filter.object(kept, include, &include.start(), &filter.exclude.start())
     };
     let kept = if f.masked.is_empty() {
         kept

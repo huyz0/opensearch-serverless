@@ -18,6 +18,7 @@ oss-reader = { workspace = true }
 oss-writer = { workspace = true }
 lucene-painless = { workspace = true }
 regex = { workspace = true }
+onig = { workspace = true }
 
 [lints]
 workspace = true

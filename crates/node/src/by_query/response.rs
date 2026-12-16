@@ -27,7 +27,7 @@ pub(super) fn render_reindex(
     walk: &Walk,
     index: &str,
     took_millis: u64,
-    counts: (u64, u64, u64),
+    (counts, retries): ((u64, u64, u64), u64),
 ) -> (u16, String) {
     let (created, updated, deleted) = counts;
     render_with(
@@ -35,6 +35,7 @@ pub(super) fn render_reindex(
         index,
         took_millis,
         format!(r#""updated":{updated},"created":{created},"deleted":{deleted}"#),
+        retries,
     )
 }
 
@@ -48,15 +49,21 @@ fn render_counts(
         Some((updated, deleted)) => format!(r#""updated":{updated},"deleted":{deleted}"#),
         None => format!(r#""deleted":{}"#, walk.changed),
     };
-    render_with(walk, index, took_millis, counts)
+    render_with(walk, index, took_millis, counts, 0)
 }
 
-fn render_with(walk: &Walk, index: &str, took_millis: u64, counts: String) -> (u16, String) {
+fn render_with(
+    walk: &Walk,
+    index: &str,
+    took_millis: u64,
+    counts: String,
+    bulk_retries: u64,
+) -> (u16, String) {
     // ALLOC: one small body a request, bounded by the id and message.
     let mut out = String::new();
     let _ = write!(
         out,
-        r#"{{"took":{took_millis},"timed_out":false,"total":{},{counts},"batches":{},"version_conflicts":{},"noops":{},"retries":{{"bulk":0,"search":0}},"throttled_millis":0,"requests_per_second":-1.0,"throttled_until_millis":0,"failures":["#,
+        r#"{{"took":{took_millis},"timed_out":false,"total":{},{counts},"batches":{},"version_conflicts":{},"noops":{},"retries":{{"bulk":{bulk_retries},"search":0}},"throttled_millis":0,"requests_per_second":-1.0,"throttled_until_millis":0,"failures":["#,
         walk.visited, walk.batches, walk.conflicts, walk.noops,
     );
     let mut status = 200;

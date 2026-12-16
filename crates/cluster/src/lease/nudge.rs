@@ -2,18 +2,22 @@
 //! period (spec `docs/specs/lease-heartbeat` AC-5). A request is one flag:
 //! it costs no request, and the renewal it brings is the one the node would
 //! make anyway, earlier. A renewal that did not land for a cause a retry
-//! can clear is noted too, so the node tries again before peers find its
-//! lease two renewals behind (spec `docs/specs/zone-loss-takeover` Z14).
+//! can clear is noted too, so the node tries again well before its lease
+//! runs out (spec `docs/specs/renewal-retry`). Callers renew one at a time
+//! (the lease keeper serializes them): the note compares the expiry before
+//! and after a renewal.
 
 use std::sync::atomic::Ordering;
 
 use oss_blob::BlobError;
+use oss_format::NodeLease;
 
 use super::membership::Membership;
 use crate::ClusterError;
 
 /// Whether a renewal that failed with `error` can land when tried again:
 /// the store was unavailable, slow or busy, or the register kept moving.
+/// A stream error is the caller's own buffer bound and fails again.
 /// A refused, malformed or duplicate lease fails the same way again, and a
 /// revoked one asks for its own renewal.
 fn retryable(error: &ClusterError) -> bool {
@@ -25,7 +29,6 @@ fn retryable(error: &ClusterError) -> bool {
                     | BlobError::Unavailable
                     | BlobError::Conflict
                     | BlobError::Busy
-                    | BlobError::Stream(_)
             )
     )
 }
@@ -60,4 +63,44 @@ impl Membership {
         };
         self.renew_failing.store(failing, Ordering::Release);
     }
+}
+
+impl Membership {
+    /// Asks for a fleet refresh at the next tick: a peer said a verdict
+    /// declared a node dead, so the view that still lists it is out of date.
+    /// One flag, no request; the refresh it brings is the one the node would
+    /// make at its next period, earlier.
+    pub fn request_refresh(&self) {
+        self.refresh_soon.store(true, Ordering::Release);
+    }
+
+    /// Whether a refresh was asked for since the last call, and clears the
+    /// ask.
+    pub fn take_refresh_request(&self) -> bool {
+        self.refresh_soon.swap(false, Ordering::AcqRel)
+    }
+}
+
+impl Membership {
+    /// Whether a renewal found this process's lease revoked, lapsed or its
+    /// register moved since the last call, and clears the mark: the node must let go of every shard it
+    /// held, since a peer may hold them by now.
+    pub fn take_revoked(&self) -> bool {
+        self.release_due.swap(false, Ordering::AcqRel)
+    }
+}
+
+/// Whether `stored`, read from this node's lease register after a renewal
+/// conflicted, is this very process's own live, unrevoked lease: a renewal
+/// of ours that landed after its answer was lost. Every peer that takes a
+/// node's shards over first swaps its lease to a revoked copy at the
+/// generation it read, or finds the register absent; a revoked copy is
+/// caught before this, and an absent register (or another process's lease,
+/// or a lapse since this process's last answered renewal, which
+/// `Membership::self_lapsed_at` flags) still marks the node. So with this
+/// copy in place no peer can hold the shards, and the node keeps them.
+pub(super) fn own_copy<E>(stored: &Result<NodeLease, E>, lease: &NodeLease, now: i64) -> bool {
+    matches!(stored, Ok(stored) if stored.ephemeral_id == lease.ephemeral_id
+        && !stored.revoked
+        && stored.expires_at_millis > now)
 }

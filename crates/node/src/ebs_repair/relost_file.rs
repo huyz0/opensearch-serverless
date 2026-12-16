@@ -102,9 +102,10 @@ impl RelostFile {
             return true;
         }
         if size(&next) > MAX_BYTES {
-            eprintln!(
-                "relost lines: {} would pass {MAX_BYTES} bytes; the record keeps the chunk",
-                self.path.display()
+            oss_obs::warn!(
+                "relost lines: the file would pass its byte cap; the record keeps the chunk",
+                path = &self.path.display().to_string(),
+                max_bytes = MAX_BYTES
             );
             return false;
         }
@@ -114,9 +115,10 @@ impl RelostFile {
                 true
             }
             Err(e) => {
-                eprintln!(
-                    "relost lines: {} not written, the record keeps the chunk: {e}",
-                    self.path.display()
+                oss_obs::warn!(
+                    "relost lines: not written, the record keeps the chunk",
+                    path = &self.path.display().to_string(),
+                    why = &e.to_string()
                 );
                 false
             }

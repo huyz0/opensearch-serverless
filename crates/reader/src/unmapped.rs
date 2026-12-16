@@ -63,6 +63,9 @@ pub enum Unmapped {
 static AS_TEXT: Field = Field {
     ty: FieldType::Text,
     analyzer: None,
+    search_analyzer: None,
+    quote_analyzer: None,
+    normalizer: None,
     indexed: true,
     doc_values: false,
     knn: None,
@@ -70,6 +73,7 @@ static AS_TEXT: Field = Field {
     fetch: Fetch {
         parent: None,
         ignore_above: None,
+        lowercase: false,
         unserved: None,
         stored: false,
         strict_z: false,

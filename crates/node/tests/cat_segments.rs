@@ -114,7 +114,7 @@ fn the_columns_answer_by_alias_and_docs_only_when_named() {
     assert_eq!(v[0]["si"], "100", "{v}");
     assert_eq!(v[0]["dc"], "5", "a one-segment shard's docs: {v}");
     assert_eq!(v[1]["s"], "1", "{v}");
-    assert!(v[1]["dc"].is_null() || v[1]["dc"] == "null", "{v}");
+    assert!(v[1]["dc"].is_null(), "{v}");
     assert_eq!(v.as_array().map(Vec::len), Some(3), "{v}");
     let sorted = get(&r, "/_cat/segments/one?h=seg,size&s=size:desc");
     assert_eq!(sorted.text(), "_a 100b\n_0 10b\n_1 10b\n", "by bytes");

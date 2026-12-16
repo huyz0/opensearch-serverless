@@ -15,6 +15,10 @@ struct Fake {
     dead: HashSet<String>,
     blind: bool,
     told: Mutex<Vec<String>>,
+    /// The peers told that a process was dead.
+    peers_told: Mutex<Vec<String>>,
+    /// The processes whose waiting calls were ended.
+    ended: Mutex<Vec<String>>,
 }
 
 impl Ping for Fake {
@@ -33,6 +37,17 @@ impl Ping for Fake {
         self.told.lock().unwrap().push(lease.node_id.clone());
     }
 
+    fn end_calls_to(&self, lease: &NodeLease) {
+        self.ended.lock().unwrap().push(lease.node_id.clone());
+    }
+
+    fn tell_dead_to(&self, peer: &NodeLease, dead: &NodeLease) {
+        self.peers_told
+            .lock()
+            .unwrap()
+            .push(format!("{}:{}", peer.node_id, dead.node_id));
+    }
+
     fn probe(&self, via: &NodeLease, target: &NodeLease) -> Probe {
         if self.dead.contains(&via.node_id) {
             Probe::Unreachable
@@ -49,6 +64,8 @@ fn dead(ids: &[&str]) -> Fake {
         dead: ids.iter().map(|i| (*i).to_owned()).collect(),
         blind: false,
         told: Mutex::default(),
+        peers_told: Mutex::default(),
+        ended: Mutex::default(),
     }
 }
 
@@ -208,6 +225,25 @@ fn a_dead_node_is_revoked_once_unless_the_observer_is_cut_off() {
         vec!["n3"],
         "the dead is told once"
     );
+    let mut peers = fleet.peers_told.lock().unwrap().clone();
+    peers.sort();
+    let mut want: Vec<String> = (0..30)
+        .map(|i| format!("n{i}"))
+        .filter(|id| *id != "n3" && *id != me)
+        .map(|id| format!("{id}:n3"))
+        .collect();
+    want.sort();
+    assert_eq!(
+        peers, want,
+        "every live peer but the observer and the dead is told, once"
+    );
+    assert!(blind.peers_told.lock().unwrap().is_empty());
+    assert_eq!(
+        *fleet.ended.lock().unwrap(),
+        vec!["n3"],
+        "the calls waiting on the dead are ended, and only on a verdict"
+    );
+    assert!(blind.ended.lock().unwrap().is_empty());
     assert_eq!(counts.count(Step::Verdict), 1);
     assert_eq!(counts.count(Step::StoodDown), 1);
 }

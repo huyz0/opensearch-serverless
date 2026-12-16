@@ -118,16 +118,11 @@ fn a_minus_and_a_slash_are_operators_until_they_open_a_comment() {
 #[test]
 fn a_dot_starts_a_name_only_where_no_name_precedes_it() {
     let l = Limits::default();
-    // `.kibana` is a name, so the statement reads as a join, which is refused for that
-    // and not for a stray dot.
-    let said = parse("select * from t, .kibana", &l)
-        .expect_err("a join")
-        .to_json();
+    // `.kibana` is a name after a comma, so the statement reads as two tables
+    let st = parse("select * from t, .kibana", &l).expect("two tables");
     assert!(
-        said["error"]["details"]
-            .as_str()
-            .is_some_and(|d| d.contains("a join")),
-        "{said}"
+        format!("{st:?}").contains("from: [\"t\", \".kibana\"]"),
+        "{st:?}"
     );
     // a name may start with a dot after a symbol, and a `(` before a word is a `(`
     let said = parse("select a from t where b = .c", &l)

@@ -1,5 +1,4 @@
-//! The node writer role on the emulator: a write is applied, staged in the
-//! node's one log, and only then acknowledged.
+//! The node writer role on the emulator: applied, staged in the node's one log, then acked.
 
 use std::{collections::BTreeSet, sync::Arc, sync::Mutex, time::Duration};
 

@@ -86,6 +86,29 @@ fn a_lifetime_over_the_bound_is_refused() {
     assert!(claims(&payload(json!({"exp":NOW + 91})), &bounded, NOW).is_none());
 }
 
+// docs/specs/security-parity AC-25: with exp optional, every other rule still holds.
+#[test]
+fn without_exp_required_a_token_may_omit_it_and_every_other_rule_still_refuses() {
+    let open = Rules {
+        require_exp: false,
+        ..rules()
+    };
+    let refused = |extra: Value| claims(&payload(extra), &open, NOW).is_none();
+    assert!(
+        !refused(json!({"exp":null})),
+        "no exp is a token that never expires"
+    );
+    assert!(
+        refused(json!({"exp":"soon"})),
+        "an exp that is not a number"
+    );
+    assert!(refused(json!({"exp":NOW - 31})), "an exp in the past");
+    assert!(refused(json!({"exp":null,"nbf":NOW + 31})));
+    assert!(refused(json!({"exp":null,"iss":"iss-b"})));
+    assert!(refused(json!({"exp":null,"aud":"aud-b"})));
+    assert!(refused(json!({"exp":null,"sub":null})));
+}
+
 #[test]
 fn only_a_plain_algorithm_header_is_read() {
     assert_eq!(

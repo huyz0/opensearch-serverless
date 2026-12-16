@@ -73,6 +73,8 @@ pub use assemble::release_crash_markers;
 pub(crate) use assemble::{HostSinks, configured_modules, install_configured};
 pub use assemble::{InstallError, STATUS_PATH, install};
 #[cfg(feature = "writer")]
+pub(crate) use cat_route::served_names;
+#[cfg(feature = "writer")]
 pub use cat_route::{CAT_PLUGINS_PATH, cat_routes};
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use egress::NodeEgress;

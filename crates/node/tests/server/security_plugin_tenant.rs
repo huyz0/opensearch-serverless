@@ -111,7 +111,7 @@ fn selected_plugin_requests_cannot_combine_tenant_and_index_snapshots() {
         ),
         (
             "roles/hidden",
-            r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],"fls":["~secret"]}]}"#,
+            r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],"masked_fields":["secret"]}]}"#,
         ),
         ("rolesmapping/broad", r#"{"users":["u"]}"#),
         ("rolesmapping/global", r#"{"users":["u"]}"#),
@@ -128,8 +128,13 @@ fn selected_plugin_requests_cannot_combine_tenant_and_index_snapshots() {
             .is_none()
     );
     assert!(
-        security_tenant::access(&initial, Who::stored("u"), RequestedTenant::Named("global"))
-            .is_ok()
+        security_tenant::access(
+            &initial,
+            Who::stored("u"),
+            RequestedTenant::Named("global"),
+            security_tenant::View::OFF,
+        )
+        .is_ok()
     );
     let guard = Arc::new(WholeIndexGuard::new(Arc::clone(&r.state)));
     let identity = Identity::stored("u".into());
@@ -173,7 +178,9 @@ fn selected_plugin_requests_cannot_combine_tenant_and_index_snapshots() {
         change: Box::new(move || {
             // Real route authorization under B succeeded. Remove the global
             // grant first, then the conflicting field restriction: no complete
-            // snapshot permits both selected tenancy and a whole-index search.
+            // snapshot permits both selected tenancy and a whole-index search. (A
+            // masked field is the conflict: a role showing every field no longer
+            // cancels a hiding one, but roles masking differently grant nothing.)
             for role in ["global", "hidden"] {
                 let changed = support::request_as(
                     management,
@@ -189,7 +196,8 @@ fn selected_plugin_requests_cannot_combine_tenant_and_index_snapshots() {
                 security_tenant::access(
                     &current,
                     Who::stored("u"),
-                    RequestedTenant::Named("global")
+                    RequestedTenant::Named("global"),
+                    security_tenant::View::OFF,
                 )
                 .is_err()
             );
@@ -291,7 +299,7 @@ fn a_token_plugin_call_cannot_be_reinterpreted_as_a_new_stored_user() {
         ),
         (
             "roles/token-hidden",
-            r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],"fls":["~secret"]}]}"#,
+            r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],"masked_fields":["secret"]}]}"#,
         ),
         ("rolesmapping/token-wide", r#"{"backend_roles":["idp"]}"#),
         ("rolesmapping/token-hidden", r#"{"backend_roles":["idp"]}"#),

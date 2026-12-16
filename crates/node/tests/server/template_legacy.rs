@@ -103,7 +103,7 @@ fn a_legacy_template_is_removed_and_a_bad_body_refused() {
     );
     let unknown = r#"{"index_patterns":["x"],"bogus":1}"#;
     assert_eq!(call(&r, "PUT", "/_template/a", Some(unknown)).0, 400);
-    let aliases = r#"{"index_patterns":["x"],"aliases":{"a":{}}}"#;
+    let aliases = r#"{"index_patterns":["x"],"aliases":{"a":{"filter":{"term":{"a":1}}}}}"#;
     assert_eq!(call(&r, "PUT", "/_template/a", Some(aliases)).0, 501);
     assert_eq!(call(&r, "PUT", "/_template/_x", Some(LOGS)).0, 501);
 }

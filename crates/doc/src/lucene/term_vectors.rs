@@ -59,15 +59,20 @@ impl FieldNumbers for Names {
 /// # Errors
 ///
 /// The [`MappingError`] indexing the source would answer, or a field whose
-/// analyzer is pinned and not given.
+/// analyzer is pinned and not given. `analysis` holds the analyzers the index
+/// defines; a field that names one without it is refused.
 pub fn term_vectors(
     mapping: &Mapping,
     id: &str,
     source: &[u8],
     modules: &[(String, Arc<dyn Analyze>)],
+    analysis: Option<&Arc<super::custom::Registry>>,
 ) -> Result<Vec<FieldVector>, MappingError> {
     let parsed = document::parse(mapping, id, source)?;
     let mut indexer = Indexer::new().with_offsets();
+    if let Some(registry) = analysis {
+        indexer = indexer.with_analysis(Arc::clone(registry));
+    }
     for (name, module) in modules {
         indexer = indexer.with_module(name, Arc::clone(module));
     }
@@ -121,6 +126,7 @@ mod tests {
             "1",
             br#"{"t":"The quick fox, the end","k":"A B","n":3,"b":true}"#,
             &[],
+            None,
         )
         .expect("vectors");
         let fields: Vec<&str> = got.iter().map(|f| f.field.as_str()).collect();
@@ -143,6 +149,6 @@ mod tests {
     #[test]
     fn a_source_the_mapping_refuses_is_refused() {
         let mapping = Mapping::parse(br#"{"properties":{"n":{"type":"long"}}}"#).expect("mapping");
-        assert!(term_vectors(&mapping, "1", br#"{"n":"x"}"#, &[]).is_err());
+        assert!(term_vectors(&mapping, "1", br#"{"n":"x"}"#, &[], None).is_err());
     }
 }

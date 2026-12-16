@@ -54,11 +54,15 @@ pub struct Response<'a> {
     head_only: bool,
     http10: bool,
     connection: Option<&'static str>,
-    echo: [(&'static str, Option<&'a str>); 2],
+    echo: [(&'static str, Option<&'a str>); 3],
     /// What this request's store requests cost, when it asked.
     cost: Option<std::sync::Arc<dyn crate::cost::CostSession>>,
     /// The request's `filter_path`, applied to a JSON body that is not an error.
     filter: Option<Box<Filter>>,
+    /// A `Warning` header value the router adds, such as a deprecated path's.
+    warning: Option<&'static str>,
+    /// What sees the body as the handler writes it, before the filter.
+    tap: Option<Box<dyn crate::namespace::BodyTap>>,
 }
 
 impl std::fmt::Debug for Response<'_> {
@@ -125,16 +129,37 @@ impl<'a> Response<'a> {
             head_only,
             http10: false,
             connection,
-            echo: [("x-opaque-id", opaque_id), ("x-request-id", request_id)],
+            echo: [
+                ("x-opaque-id", opaque_id),
+                ("x-request-id", request_id),
+                ("traceparent", None),
+            ],
             cost: None,
             filter: None,
+            tap: None,
+            warning: None,
         }
+    }
+
+    /// Answers with this `traceparent` (docs/specs/request-tracing).
+    pub(crate) fn set_traceparent(&mut self, traceparent: Option<&'a str>) {
+        self.echo[2].1 = traceparent;
+    }
+
+    /// Lets `tap` see the body as the handler writes it.
+    pub(crate) fn set_tap(&mut self, tap: Box<dyn crate::namespace::BodyTap>) {
+        self.tap = Some(tap);
     }
 
     /// Filters a JSON body that is not an error by `filter`.
     pub(crate) fn set_filter(&mut self, filter: Filter) {
         // ALLOC: once per request that names a filter_path.
         self.filter = Some(Box::new(filter));
+    }
+
+    /// Has the response head carry `value` as a `Warning` header.
+    pub(crate) fn set_warning(&mut self, value: &'static str) {
+        self.warning = Some(value);
     }
 
     /// Has the response head carry what `session` has counted when it is
@@ -149,10 +174,11 @@ impl<'a> Response<'a> {
         self.cost = None;
     }
 
-    /// Marks the client as HTTP/1.0, which cannot read a chunked body: one
-    /// of unknown length is sent raw and the connection closes after it.
-    pub(crate) fn set_http10(&mut self) {
-        self.http10 = true;
+    /// Marks the client as HTTP/1.0 or not; HTTP/1.0 cannot read a chunked
+    /// body: one of unknown length is sent raw and the connection closes
+    /// after it.
+    pub(crate) fn set_http10(&mut self, http10: bool) {
+        self.http10 = http10;
     }
 
     /// Whether the connection must close after this response.
@@ -214,6 +240,9 @@ impl<'a> Response<'a> {
         }
         for (name, value) in headers {
             header_line(&mut head, name, value)?;
+        }
+        if let Some(w) = self.warning {
+            header_line(&mut head, "warning", w)?;
         }
         if let Some(cost) = &self.cost {
             write!(
@@ -430,14 +459,19 @@ impl BodyWriter<'_, '_> {
 
 impl Write for BodyWriter<'_, '_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        match self.resp.filter.take() {
-            None => self.resp.write_body(data),
+        let taken = match self.resp.filter.take() {
+            None => self.resp.write_body(data)?,
             Some(mut filter) => {
                 let fed = filter.feed(data, &mut RawBody(self.resp));
                 self.resp.filter = Some(filter);
-                fed.map(|()| data.len())
+                fed.map(|()| data.len())?
             }
+        };
+        // The tap sees exactly the bytes taken, so a retried short write is seen once.
+        if let Some(tap) = self.resp.tap.as_mut() {
+            tap.feed(data.get(..taken).unwrap_or(data));
         }
+        Ok(taken)
     }
 
     /// Sends the buffered bytes now, as one chunk when chunked.

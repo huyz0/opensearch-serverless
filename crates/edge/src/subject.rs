@@ -21,9 +21,13 @@ fn oid_of(attribute: &str) -> Option<&'static str> {
     })
 }
 
-/// Whether `attribute` is one this module can read.
+/// The setting value that names the user by the whole subject DN
+/// ([ADR 0144](../../../docs/adr/0144-a-client-certificate-can-name-its-user-by-the-whole-subject-dn.md)).
+pub(crate) const DN: &str = "DN";
+
+/// Whether `attribute` is one this module can read, or [`DN`].
 pub(crate) fn known(attribute: &str) -> bool {
-    oid_of(attribute).is_some()
+    attribute == DN || oid_of(attribute).is_some()
 }
 
 /// The value of the one `attribute` in the subject of `der`, when there is

@@ -1,0 +1,13 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "explain": {
+    "calcite": {
+      "logical": "LogicalSystemLimit(fetch=[10000], type=[QUERY_SIZE_LIMIT])\n  LogicalProject(score=[SPAN_BUCKET($0, 10)])\n    CalciteLogicalIndexScan(table=[[OpenSearch, compat-sql]])\n",
+      "physical": "EnumerableCalc(expr#0=[{inputs}], expr#1=[10], expr#2=[SPAN_BUCKET($t0, $t1)], score=[$t2])\n  CalciteEnumerableIndexScan(table=[[OpenSearch, compat-sql]], PushDownContext=[[PROJECT->[score], LIMIT->10000], OpenSearchRequestBuilder(sourceBuilder={\"from\":0,\"size\":10000,\"timeout\":\"1m\",\"_source\":{\"includes\":[\"score\"]}}, requestedTotalSize=10000, pageSize=null, startFrom=0)])\n"
+    }
+  }
+}

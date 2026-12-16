@@ -17,142 +17,10 @@ use oss_types::settings::{Kind, Setting, Source};
 use oss_writer::publish::staging;
 
 use super::config::NodeConfig;
-use super::support::store_of;
 
-/// Each moved environment variable and the setting that replaces it.
-#[must_use]
-pub fn moved() -> Vec<(&'static str, &'static Setting)> {
-    // ALLOC: one entry a moved knob, at start.
-    #[cfg_attr(not(feature = "coordinator"), allow(unused_mut))]
-    let mut all = vec![
-        ("OSS_AD", crate::ad_setting::AD_ENABLED.setting()),
-        ("OSS_ISM", crate::ism_setting::ISM_ENABLED.setting()),
-        ("OSS_ISM_HISTORY", crate::ism_setting::ISM_HISTORY.setting()),
-        ("OSS_ML", crate::ml_setting::ML_ENABLED.setting()),
-        (
-            "OSS_SEARCH_PIPELINES",
-            crate::search_pipelines_setting::SEARCH_PIPELINES_ENABLED.setting(),
-        ),
-        ("OSS_SQL", crate::sql_setting::SQL_ENABLED.setting()),
-        ("OSS_PPL", crate::sql_setting::PPL_ENABLED.setting()),
-        ("OSS_LTR", crate::ltr_setting::LTR_ENABLED.setting()),
-        (
-            "OSS_ASYNC_SEARCH",
-            crate::async_search_setting::ASYNC_SEARCH_ENABLED.setting(),
-        ),
-        (
-            "OSS_NOTIFICATIONS",
-            crate::notifications_setting::NOTIFICATIONS_ENABLED.setting(),
-        ),
-        (
-            "OSS_OBSERVABILITY",
-            crate::observability_setting::OBSERVABILITY_ENABLED.setting(),
-        ),
-        (
-            "OSS_REPORTS",
-            crate::reports_setting::REPORTS_ENABLED.setting(),
-        ),
-        (
-            "OSS_PLUGINS_GRPC",
-            crate::plugins_grpc_setting::PLUGINS_GRPC_ENABLED.setting(),
-        ),
-        (
-            "OSS_PLUGINS_NATIVE",
-            crate::plugins_native_setting::NATIVE_ENABLED.setting(),
-        ),
-        (
-            "OSS_JOBS_PLACEMENT",
-            crate::jobs_setting::JOBS_PLACEMENT.setting(),
-        ),
-        (
-            "OSS_JOBS_CLAIMERS",
-            crate::jobs_setting::JOBS_CLAIMERS.setting(),
-        ),
-        (
-            "OSS_TASKS_WAIT_MAX_SECS",
-            crate::jobs_setting::TASKS_WAIT_MAX.setting(),
-        ),
-        (
-            "OSS_TASKS_PER_OWNER_MAX",
-            crate::jobs_setting::TASKS_PER_OWNER_MAX.setting(),
-        ),
-        (
-            "OSS_LEASE_TTL_MS",
-            oss_cluster::early_revoke::LEASE_TTL.setting(),
-        ),
-        (
-            "OSS_LEASE_PEER_VIEW",
-            oss_cluster::lease::PEER_VIEW.setting(),
-        ),
-        ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
-        ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
-        (
-            "OSS_COMMIT_OPEN_FROM_LOGGED",
-            staging::OPEN_FROM_LOGGED.setting(),
-        ),
-        (
-            "OSS_EBS_COPY_CONFIRM",
-            crate::copies_setting::HOLDER_ENABLED.setting(),
-        ),
-        (
-            "OSS_EBS_COPY_CONFIRM_WORKERS",
-            crate::copies_setting::CONFIRM_WORKERS.setting(),
-        ),
-        (
-            "OSS_EBS_COPY_CONFIRM_QUEUE",
-            crate::copies_setting::CONFIRM_QUEUE.setting(),
-        ),
-        // Read at start, then followed while the node runs (the mode only
-        // once the writer started with it on).
-        (
-            "OSS_EBS_PUBLISH_AFTER_COPIES",
-            crate::copies_setting::PUBLISH_GATE.setting(),
-        ),
-        (
-            "OSS_EBS_MIN_COPIES",
-            crate::copies_setting::MIN_COPIES.setting(),
-        ),
-        (
-            "OSS_EBS_MIN_ZONES",
-            crate::copies_setting::MIN_ZONES.setting(),
-        ),
-        (
-            "OSS_EBS_COPY_DEADLINE_MILLIS",
-            crate::copies_setting::CONFIRM_TIMEOUT_MILLIS.setting(),
-        ),
-        (
-            "OSS_WRITER_MERGE",
-            crate::writer::merging::ENABLED.setting(),
-        ),
-        (
-            "OSS_WRITER_MERGE_SEGMENTS_PER_TIER",
-            crate::writer::merging::SEGMENTS_PER_TIER.setting(),
-        ),
-        (
-            "OSS_WRITER_MERGE_AT_ONCE",
-            crate::writer::merging::MAX_MERGE_AT_ONCE.setting(),
-        ),
-        (
-            "OSS_WRITER_MERGE_MAX_SEGMENT_MB",
-            crate::writer::merging::MAX_MERGED_SEGMENT_MB.setting(),
-        ),
-        // Read from the register while the node runs; the variable is not
-        // read at all, and named here so a node that has it set says so.
-        (
-            "OSS_COMMIT_CHECKPOINT_MS",
-            staging::CHECKPOINT_MILLIS.setting(),
-        ),
-    ];
-    #[cfg(feature = "coordinator")]
-    all.extend([
-        ("OSS_KNN", crate::knn_setting::KNN_ENABLED.setting()),
-        (
-            "OSS_NESTED",
-            crate::nested_setting::NESTED_ENABLED.setting(),
-        ),
-    ]);
-    all
-}
+mod moved;
+pub mod node_settings;
+pub use moved::moved;
 
 /// The settings read once at start by their own key, that no environment
 /// variable ever set.
@@ -194,23 +62,33 @@ pub fn over<'a>(
     let moved = moved();
     let keys = at_start();
     move |name| {
-        let setting = moved
-            .iter()
-            .find(|(var, _)| *var == name)
-            .map(|(_, setting)| *setting)
-            .or_else(|| keys.iter().copied().find(|s| s.key == name));
         if is_awareness_list(name) {
             // Read from the register only: which node attribute is the zone.
             // ALLOC: one short value, at start.
             return held.value(name).map(str::to_owned);
         }
-        match setting {
-            Some(setting) => Some(
+        match moved.iter().find(|(var, _)| *var == name) {
+            // Partitioned sources default to hand-back only when the register
+            // has no explicit choice. Preserve absence through the lookup.
+            Some(("OSS_HAND_BACK", setting)) => held
+                .value(setting.key)
+                .filter(|v| setting.check(v).is_ok())
+                .map(str::to_owned),
+            Some((var, setting)) => Some(moved::membership::vetted(
+                var,
                 held.value(setting.key)
                     .filter(|v| setting.check(v).is_ok())
                     .map_or_else(|| default_text(setting.kind), str::to_owned),
-            ),
-            None => env(name),
+                held,
+            )),
+            None => match keys.iter().copied().find(|s| s.key == name) {
+                Some(setting) => Some(
+                    held.value(setting.key)
+                        .filter(|v| setting.check(v).is_ok())
+                        .map_or_else(|| default_text(setting.kind), str::to_owned),
+                ),
+                None => env(name),
+            },
         }
     }
 }
@@ -258,7 +136,9 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
             ));
         }
     }
+    out.extend(moved::membership::warnings(held));
     out.extend(derived_off(held));
+    out.extend(raised_heap(held));
     out.extend(holder_off(env, held));
     out.extend(replica_off(env, held));
     if env("OSS_LOCAL_COPY_BYTES_PER_SECOND").is_some() {
@@ -314,6 +194,19 @@ fn replica_off(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Optio
     ))
 }
 
+/// A warning when the register's heap bound is under the 16 MiB floor the
+/// page cache raises it to.
+fn raised_heap(held: &dyn Source) -> Option<String> {
+    let key = crate::page_cache_setting::HEAP_BYTES.setting().key;
+    let bytes: u64 = held.value(key)?.parse().ok()?;
+    (bytes != 0 && bytes < super::config::page_cache::MIN_HEAP_BYTES).then(|| {
+        format!(
+            "[{key}] is {bytes}, under the floor: the page cache uses {} instead",
+            super::config::page_cache::MIN_HEAP_BYTES
+        )
+    })
+}
+
 /// A warning for each commit switch the register leaves on that is off
 /// because the switch it works with is: logging only logs staged commits,
 /// and opening only opens logged ones.
@@ -362,7 +255,7 @@ pub fn refusals(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Resu
 }
 
 /// The cluster register of the store the bootstrap variables in `env`
-/// name, opened without a request.
+/// name. A named deployment checks its seal or branch root at mount.
 ///
 /// # Errors
 ///
@@ -370,7 +263,9 @@ pub fn refusals(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Resu
 pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, String> {
     let none = oss_format::ClusterSettings::default();
     let bootstrap = NodeConfig::from_lookup(over(&env, &none))?;
-    let store: Arc<dyn BlobStore> = store_of(&bootstrap.store).map_err(|e| e.to_string())?;
+    let store: Arc<dyn BlobStore> = super::branch::mounted(&bootstrap)
+        .map_err(|e| e.to_string())?
+        .store;
     ClusterConfig::new(store, &bootstrap.base).map_err(|e| e.to_string())
 }
 
@@ -392,12 +287,58 @@ pub fn node_config(
         .read(&mut buf)
         .map_err(|e| format!("cluster settings: {e}"))?
         .settings;
+    if let Some(refusal) = crate::security_setting::knobs::stale_jwt_rules(&env) {
+        return Err(refusal);
+    }
     refusals(&env, &held)?;
-    let warned = warnings(&env, &held);
-    let config = NodeConfig::from_lookup(over(&env, &held))?;
+    let mut warned = warnings(&env, &held);
+    let mut config = NodeConfig::from_lookup(over(&env, &held))
+        .map_err(|e| crate::security_setting::knobs::name_settings(&e))?;
+    config.branch_drain_seconds = oss_janitor::settings::BRANCH_DRAIN_SECONDS
+        .get(&held)
+        .map_err(|e| e.message)?
+        .unsigned_abs();
+    // A bad value turns the stop drain off rather than stop the start: off
+    // is how a node always stopped, and it costs no shard.
+    let stop_drain = &crate::settings::lifecycle::STOP_DRAIN_MILLIS;
+    config.stop_drain_millis = stop_drain
+        .get(&held)
+        .unwrap_or_else(|e| {
+            warned.push(format!(
+                "the cluster setting [{}] is ignored and its default used: {}",
+                stop_drain.setting().key,
+                e.message
+            ));
+            stop_drain.default()
+        })
+        .unsigned_abs()
+        .into();
+    config.janitor_checkpoints = oss_janitor::settings::CHECKPOINTS
+        .get(&held)
+        .map_err(|e| e.message)?;
     Ok((config, warned))
 }
 
 #[cfg(test)]
 #[path = "persisted_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "persisted_knob_tests.rs"]
+mod knob_tests;
+
+#[cfg(test)]
+#[path = "persisted_snapshot_tests.rs"]
+mod snapshot_tests;
+
+#[cfg(test)]
+#[path = "persisted_plugin_tests.rs"]
+mod plugin_tests;
+
+#[cfg(test)]
+#[path = "persisted_tenant_tests.rs"]
+mod tenant_tests;
+
+#[cfg(test)]
+#[path = "persisted_membership_tests.rs"]
+mod membership_tests;

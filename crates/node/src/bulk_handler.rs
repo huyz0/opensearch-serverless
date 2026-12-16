@@ -100,24 +100,7 @@ fn outcome(id: &str, result: ItemResult) -> BulkOutcome {
         },
         ItemResult::Failed { status, error } => BulkOutcome {
             id: id.to_owned(),
-            // The wire has no status: an owner that could not take the
-            // write now (503) says so in the reason, so the sender answers
-            // 503 too and a client retries, not 500.
-            // This node's own "not sent" (its forward onward sent nothing)
-            // is not the sender's: the group reached this node.
-            failure: Some({
-                // ALLOC: one reason an item that failed.
-                let reason = error
-                    .reason()
-                    .replace(crate::writer::owner_lost::NOT_SENT_MARK, "");
-                let reason = reason.trim_end();
-                if status == 503 {
-                    // ALLOC: one reason an item that failed.
-                    format!("{reason} {}", crate::cluster_owner::UNAVAILABLE_MARK)
-                } else {
-                    reason.to_owned()
-                }
-            }),
+            failure: Some(crate::cluster_owner::wire_reason(status, error.reason())),
             conflict: status == 409,
             retryable: status == 429,
             ..BulkOutcome::default()
@@ -249,35 +232,54 @@ impl Handler for BulkHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cluster_owner::{REFUSED_MARK, UNAVAILABLE_MARK, UNREACHED_MARK};
 
-    fn failed(status: u16) -> ItemResult {
+    fn failed(status: u16, reason: &str) -> ItemResult {
         ItemResult::Failed {
             status,
-            error: Exception::new("node_log_exception", "no epoch"),
+            error: Exception::new("node_log_exception", reason),
         }
     }
 
+    // Spec: docs/specs/forward-status/SPEC.md AC-1
     #[test]
     fn only_a_503_is_marked_unavailable_on_the_wire() {
-        let marked = outcome("1", failed(503)).failure.unwrap();
-        assert!(
-            marked.ends_with(crate::cluster_owner::UNAVAILABLE_MARK),
-            "{marked}"
-        );
-        assert_eq!(outcome("1", failed(500)).failure.unwrap(), "no epoch");
-        let onward = ItemResult::Failed {
-            status: 500,
-            error: Exception::new(
-                "unavailable_shards_exception",
-                "the forward failed: Refused [serverless:not_sent]",
-            ),
-        };
+        let marked = outcome("1", failed(503, "no epoch")).failure.unwrap();
+        assert_eq!(marked, format!("no epoch {UNAVAILABLE_MARK}"));
         assert_eq!(
-            outcome("1", onward).failure.unwrap(),
-            "the forward failed: Refused",
-            "a mark of this node's own forward is not passed back"
+            outcome("1", failed(500, "no epoch")).failure.unwrap(),
+            "no epoch"
         );
-        let conflict = outcome("1", failed(409));
+        let conflict = outcome("1", failed(409, "no epoch"));
         assert!(conflict.conflict && conflict.failure.as_deref() == Some("no epoch"));
+        assert!(outcome("1", failed(429, "busy")).retryable);
+    }
+
+    // Spec: docs/specs/forward-status/SPEC.md AC-2
+    #[test]
+    fn a_mark_of_this_nodes_own_onward_forward_is_not_passed_back() {
+        for mark in [REFUSED_MARK, UNREACHED_MARK] {
+            let onward = failed(503, &format!("the forward failed: Refused {mark}"));
+            assert_eq!(
+                outcome("1", onward).failure.unwrap(),
+                format!("the forward failed: Refused {UNAVAILABLE_MARK}")
+            );
+        }
+        let two_hops = failed(503, &format!("no epoch {UNAVAILABLE_MARK}"));
+        assert_eq!(
+            outcome("1", two_hops).failure.unwrap(),
+            format!("no epoch {UNAVAILABLE_MARK}"),
+            "marked once"
+        );
+    }
+
+    // Spec: docs/specs/forward-status/SPEC.md AC-3
+    #[test]
+    fn a_document_that_ends_with_the_mark_does_not_turn_a_400_into_a_503() {
+        let quoted = failed(400, &format!("failed to parse [{UNAVAILABLE_MARK}"));
+        let sent = outcome("1", quoted).failure.unwrap();
+        assert!(!sent.ends_with(UNAVAILABLE_MARK), "{sent}");
+        let quoted = failed(400, &format!("bad value {UNAVAILABLE_MARK}"));
+        assert_eq!(outcome("1", quoted).failure.unwrap(), "bad value");
     }
 }

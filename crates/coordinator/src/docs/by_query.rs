@@ -51,6 +51,36 @@ pub struct Walk {
     pub batches: u32,
 }
 
+impl Walk {
+    /// A walk that has seen nothing.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            visited: 0,
+            changed: 0,
+            noops: 0,
+            conflicts: 0,
+            aborted_on: None,
+            conflict: None,
+            batches: 0,
+        }
+    }
+
+    /// Adds the counts of `other` (a walk of other shards run beside this
+    /// one); the conflict this walk aborted on stays, else `other`'s is taken.
+    pub fn absorb(&mut self, other: &Walk) {
+        self.visited = self.visited.saturating_add(other.visited);
+        self.changed = self.changed.saturating_add(other.changed);
+        self.noops = self.noops.saturating_add(other.noops);
+        self.conflicts = self.conflicts.saturating_add(other.conflicts);
+        self.batches = self.batches.saturating_add(other.batches);
+        if self.aborted_on.is_none() {
+            self.aborted_on.clone_from(&other.aborted_on);
+            self.conflict.clone_from(&other.conflict);
+        }
+    }
+}
+
 /// What a walk's observer is told: the counts so far and how the changed
 /// documents split into `(updated, created, deleted)`.
 pub type Observer<'a> = dyn FnMut(&Walk, (u64, u64, u64)) + 'a;
@@ -106,6 +136,41 @@ pub trait Change {
     ///
     /// A failure other than a conflict.
     fn apply(&mut self, hit: &Hit, refresh: bool) -> Result<Applied, Self::Error>;
+
+    /// Whether the change takes a page at once ([`Self::apply_page`]); one
+    /// that does not is asked hit by hit, so a reader of the walk's
+    /// progress sees each change as it lands.
+    fn takes_pages(&self) -> bool {
+        false
+    }
+
+    /// Changes a page of `hits` at once, answering for each in order;
+    /// `refresh` when the page is the shard's last, to ride its last hit.
+    /// With `stop_on_conflict` the answers may end at the first conflict.
+    /// The default changes them one at a time.
+    ///
+    /// # Errors
+    ///
+    /// A failure other than a conflict.
+    fn apply_page(
+        &mut self,
+        hits: &[Hit],
+        refresh: bool,
+        stop_on_conflict: bool,
+    ) -> Result<Vec<Applied>, Self::Error> {
+        // ALLOC: one answer a hit of a page, at most BATCH_SIZE.
+        let mut out = Vec::with_capacity(hits.len());
+        for (i, hit) in hits.iter().enumerate() {
+            let last = refresh && i.saturating_add(1) == hits.len();
+            let applied = self.apply(hit, last)?;
+            let stop = stop_on_conflict && matches!(applied, Applied::Conflict(_));
+            out.push(applied);
+            if stop {
+                break;
+            }
+        }
+        Ok(out)
+    }
 
     /// How the `changed` documents so far split into `(updated, created,
     /// deleted)`; all deleted unless the change says otherwise.
@@ -200,24 +265,46 @@ where
             let last_page = count < want || out.visited.saturating_add(count) >= max_docs;
             // A page of changes is a page of writes, accounted as one.
             let _held = source.admit(page_bytes(&hits))?;
-            for (i, hit) in hits.iter().enumerate() {
-                out.visited = out.visited.saturating_add(1);
+            if change.takes_pages() {
                 // The refresh, when asked for, rides the shard's last change.
-                let last = refresh && last_page && i.saturating_add(1) == hits.len();
-                match change.apply(hit, last)? {
-                    Applied::Changed => out.changed = out.changed.saturating_add(1),
-                    Applied::Noop => out.noops = out.noops.saturating_add(1),
-                    Applied::Conflict(message) => {
-                        out.conflicts = out.conflicts.saturating_add(1);
-                        if abort_on_conflict {
-                            out.aborted_on = Some(hit.id.clone());
-                            out.conflict = Some(message);
-                            observe(&out, change.split(out.changed));
-                            return Ok(out);
+                let answers = change.apply_page(&hits, refresh && last_page, abort_on_conflict)?;
+                for (hit, applied) in hits.iter().zip(answers) {
+                    out.visited = out.visited.saturating_add(1);
+                    match applied {
+                        Applied::Changed => out.changed = out.changed.saturating_add(1),
+                        Applied::Noop => out.noops = out.noops.saturating_add(1),
+                        Applied::Conflict(message) => {
+                            out.conflicts = out.conflicts.saturating_add(1);
+                            if abort_on_conflict {
+                                out.aborted_on = Some(hit.id.clone());
+                                out.conflict = Some(message);
+                                observe(&out, change.split(out.changed));
+                                return Ok(out);
+                            }
                         }
                     }
+                    observe(&out, change.split(out.changed));
                 }
-                observe(&out, change.split(out.changed));
+            } else {
+                for (i, hit) in hits.iter().enumerate() {
+                    out.visited = out.visited.saturating_add(1);
+                    // The refresh, when asked for, rides the shard's last change.
+                    let last = refresh && last_page && i.saturating_add(1) == hits.len();
+                    match change.apply(hit, last)? {
+                        Applied::Changed => out.changed = out.changed.saturating_add(1),
+                        Applied::Noop => out.noops = out.noops.saturating_add(1),
+                        Applied::Conflict(message) => {
+                            out.conflicts = out.conflicts.saturating_add(1);
+                            if abort_on_conflict {
+                                out.aborted_on = Some(hit.id.clone());
+                                out.conflict = Some(message);
+                                observe(&out, change.split(out.changed));
+                                return Ok(out);
+                            }
+                        }
+                    }
+                    observe(&out, change.split(out.changed));
+                }
             }
             after = hits.last().map(|hit| hit.seq_no);
             if last_page {

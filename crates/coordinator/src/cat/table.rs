@@ -45,6 +45,10 @@ pub struct Answer {
     pub body: String,
 }
 
+/// The cell of a value a row has none of: drawn blank in text and as JSON `null`, as
+/// `RestTable` draws a null (a NUL cannot be any name or value a row holds).
+pub const NULL: &str = "\0";
+
 /// A table of `N` columns.
 #[derive(Clone, Debug)]
 pub struct Table<const N: usize> {
@@ -97,7 +101,7 @@ impl<const N: usize> Table<N> {
         };
         for row in &mut self.rows {
             // ALLOC: one cell a row, replacing the one there.
-            let value = cell(row).unwrap_or_else(|| "null".to_owned());
+            let value = cell(row).unwrap_or_else(|| NULL.to_owned());
             if let Some(slot) = row.get_mut(i) {
                 *slot = value;
             }
@@ -210,10 +214,10 @@ impl<const N: usize> Table<N> {
         self.rows.push(cells);
     }
 
-    /// Adds a row in which a missing cell is drawn as `null`.
+    /// Adds a row in which a missing cell is null: blank in text, `null` in JSON.
     pub fn row_opt(&mut self, cells: [Option<String>; N]) {
-        // ALLOC: one "null" for each missing cell.
-        self.row(cells.map(|c| c.unwrap_or_else(|| "null".to_owned())));
+        // ALLOC: one null cell for each missing cell.
+        self.row(cells.map(|c| c.unwrap_or_else(|| NULL.to_owned())));
     }
 
     /// The table in the format asked for (`text` or none is text, anything
@@ -247,7 +251,7 @@ impl<const N: usize> Table<N> {
         }
         for row in &self.rows {
             for (w, (i, _)) in widths.iter_mut().zip(&columns) {
-                *w = (*w).max(width(&row[*i]));
+                *w = (*w).max(width(blank(&row[*i])));
             }
         }
         // ALLOC: one string, bounded by the rows the caller read.
@@ -259,7 +263,7 @@ impl<const N: usize> Table<N> {
         }
         for row in &self.rows {
             // ALLOC: one reference a column drawn, at most N.
-            let cells: Vec<&str> = columns.iter().map(|(i, _)| row[*i].as_str()).collect();
+            let cells: Vec<&str> = columns.iter().map(|(i, _)| blank(&row[*i])).collect();
             line(&mut out, &cells, &widths);
         }
         if let Some(page) = page {
@@ -299,7 +303,10 @@ impl<const N: usize> Table<N> {
                 }
                 write_str(&mut out, header);
                 out.push(':');
-                write_str(&mut out, &row[*i]);
+                match row[*i].as_str() {
+                    NULL => out.push_str("null"),
+                    cell => write_str(&mut out, cell),
+                }
             }
             out.push('}');
         }
@@ -311,16 +318,17 @@ impl<const N: usize> Table<N> {
     }
 }
 
-/// How two cells sort: `null` first, numbers as numbers, else as text.
+/// What text draws for a cell: nothing for a null.
+fn blank(cell: &str) -> &str {
+    if cell == NULL { "" } else { cell }
+}
+
+/// How two cells sort: numbers as numbers, else as text, where a null (a NUL, below every
+/// other character) comes first.
 fn compare(a: &str, b: &str) -> Ordering {
-    match (a, b) {
-        ("null", "null") => Ordering::Equal,
-        ("null", _) => Ordering::Less,
-        (_, "null") => Ordering::Greater,
-        _ => match (a.parse::<f64>(), b.parse::<f64>()) {
-            (Ok(x), Ok(y)) => x.total_cmp(&y),
-            _ => a.cmp(b),
-        },
+    match (a.parse::<f64>(), b.parse::<f64>()) {
+        (Ok(x), Ok(y)) => x.total_cmp(&y),
+        _ => a.cmp(b),
     }
 }
 

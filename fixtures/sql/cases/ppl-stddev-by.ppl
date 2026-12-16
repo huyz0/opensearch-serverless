@@ -1,0 +1,1 @@
+source=compat-sql | stats stddev_pop(age) as sd, var_samp(age) by city

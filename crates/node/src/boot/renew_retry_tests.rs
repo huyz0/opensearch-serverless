@@ -1,5 +1,5 @@
 //! Tests of the retry of a renewal that did not land (spec
-//! `docs/specs/zone-loss-takeover` Z14).
+//! `docs/specs/renewal-retry`).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

@@ -298,4 +298,7 @@ exclude_re = [
     # The tokens left when `parse` reaches this arm are values: an end of
     # array cannot occur at an object's level, so the guard always holds.
     "crates/reader/src/dsl/sort_geo.rs:.*replace match guard k.is_value\\(\\) with true in parse",
+    # `emit` only writes the finished line to standard error, which a test
+    # cannot read back; the line it writes is built by `build_line`, tested.
+    "crates/obs/src/log.rs:.*replace emit with \\(\\)",
 ]

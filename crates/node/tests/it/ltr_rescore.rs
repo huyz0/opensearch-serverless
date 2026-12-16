@@ -5,7 +5,9 @@ use std::sync::{Arc, Once};
 
 use crate::support::{request, start};
 use oss_reader::ltr::Evaluator;
-use oss_reader::ltr::models::{Feature, FeatureSet, Models, ResolveError, Resolved, install};
+use oss_reader::ltr::models::{
+    Feature, FeatureSet, Language, Models, ResolveError, Resolved, install,
+};
 use serde_json::{Value, json};
 
 const ANIMAL: &str = r#"{"constant_score":{"filter":{"term":{"tag":"animal"}},"boost":5}}"#;
@@ -20,25 +22,49 @@ fn features() -> Vec<Feature> {
             name: "animal".into(),
             params: vec![],
             template: ANIMAL.into(),
+            language: Language::Mustache,
         },
         Feature {
             name: "food".into(),
             params: vec!["w".into()],
             template: FOOD.into(),
+            language: Language::Mustache,
         },
     ]
 }
 
 impl Models for Fake {
     fn resolve(&self, store: Option<&str>, name: &str) -> Result<Arc<Resolved>, ResolveError> {
-        if store.is_some() || !matches!(name, "lin" | "dump" | "zero") {
+        if store.is_some() || !matches!(name, "lin" | "dump" | "zero" | "derived" | "script") {
             return Err(ResolveError::NotFound(format!(
                 "model [{name}] does not exist"
             )));
         }
-        let features = features();
+        let mut features = features();
+        if name == "derived" {
+            features.push(Feature {
+                name: "boosted".into(),
+                params: vec!["w".into()],
+                template: "animal * 2 + w".into(),
+                language: Language::Derived,
+            });
+        }
+        if name == "script" {
+            features.push(Feature {
+                name: "doubled".into(),
+                params: vec!["w".into()],
+                template:
+                    r#"{"lang":"painless","source":"params.w * 2 + params.k","params":{"k":1}}"#
+                        .into(),
+                language: Language::Script,
+            });
+        }
         let names: Vec<String> = features.iter().map(|f| f.name.clone()).collect();
-        let evaluator = if name == "lin" {
+        let evaluator = if name == "script" {
+            Evaluator::parse("model/linear", r#"{"doubled":1.0}"#, &names)
+        } else if name == "derived" {
+            Evaluator::parse("model/linear", r#"{"boosted":1.0}"#, &names)
+        } else if name == "lin" {
             Evaluator::parse("model/linear", r#"{"animal":2.0,"food":1.0}"#, &names)
         } else {
             let fixture: Value = serde_json::from_str(STOCK).expect("recording");
@@ -217,17 +243,57 @@ fn a_missing_model_is_404_an_unknown_feature_400_and_a_wide_window_400() {
 }
 
 #[test]
-fn an_sltr_query_anywhere_but_a_rescore_is_refused() {
+fn a_model_sltr_query_scores_every_hit_with_the_model() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| install(Arc::new(Fake)));
     let node = start();
-    let body = r#"{"query":{"sltr":{"model":"lin","params":{"w":1}}}}"#;
+    let body = r#"{"size":10,"query":{"sltr":{"model":"lin","params":{"w":1}}}}"#;
     let r = request(
         node.addr(),
         "POST",
         "/compat-term/_search",
         Some(body.as_bytes()),
     );
-    assert_eq!(r.status, 400, "{}", r.text());
-    assert!(r.text().contains("rescore_query"), "{}", r.text());
+    assert_eq!(r.status, 200, "{}", r.text());
+    let got = scores(&r.text());
+    assert!(!got.is_empty(), "{}", r.text());
+    for (id, score) in &got {
+        // animal documents 2 x 5; the food one 1 (w); the others 0
+        let want = match id.as_str() {
+            "1" | "2" | "5" => 10.0,
+            "4" => 1.0,
+            _ => 0.0,
+        };
+        assert_eq!(*score, want, "{id}: {}", r.text());
+    }
+}
+
+// docs/specs/ltr-stock-parity AC-3
+#[test]
+fn a_derived_expression_feature_reads_other_features_and_params() {
+    let inner = r#""rescore_query":{"sltr":{"model":"derived","params":{"w":3}}},"query_weight":0"#;
+    let (status, body) = run(inner, 10);
+    assert_eq!(status, 200, "{body}");
+    for (id, score) in scores(&body) {
+        // animal documents: 5 * 2 + 3; the others: the param alone
+        let want = if matches!(id.as_str(), "1" | "2" | "5") {
+            13.0
+        } else {
+            3.0
+        };
+        assert_eq!(score, want, "{id}: {body}");
+    }
+}
+
+// docs/specs/ltr-stock-parity AC-4
+#[test]
+fn a_script_feature_runs_its_painless_score_script_with_the_query_params() {
+    oss_reader::painless_switch::set_native_compile(true);
+    let inner = r#""rescore_query":{"sltr":{"model":"script","params":{"w":3}}},"query_weight":0"#;
+    let (status, body) = run(inner, 10);
+    assert_eq!(status, 200, "{body}");
+    let got = scores(&body);
+    assert!(!got.is_empty(), "{body}");
+    // 3 * 2 + 1 on every document
+    assert!(got.iter().all(|(_, s)| *s == 7.0), "{body}");
 }

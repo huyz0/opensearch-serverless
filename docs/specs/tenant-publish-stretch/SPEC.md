@@ -27,9 +27,11 @@ Fewer: a stretched tenant publishes less often. No request is added.
 
 ## Switch
 
-`OSS_TENANT_LEVELS=enforce`; the default `observe` changes nothing, and levels exist only with `OSS_STORE_USAGE` on.
+`serverless.tenant.levels=enforce`; the default `observe` changes nothing, and levels exist only with `OSS_STORE_USAGE` on.
 
 ## Risks
 
 - A node or index at age zero is never stretched: it publishes every pass by design, so level 1 does not reach it.
 - A longer wait is a longer time before a refresh-less write is searchable from a commit; writes a search needs are still pushed by the tail overlay, and a refresh publishes at once.
+
+The tenant and shard-cap variables of the original text are cluster settings read at node start; the old variables are ignored with a warning ([ADR 0191](../../adr/0191-operational-settings-are-persisted-not-env.md)).

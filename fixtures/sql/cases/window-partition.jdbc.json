@@ -1,0 +1,58 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "response": {
+    "schema": [
+      {
+        "name": "name",
+        "type": "keyword"
+      },
+      {
+        "name": "city",
+        "type": "keyword"
+      },
+      {
+        "name": "rank() over (partition by city order by age)",
+        "type": "integer"
+      }
+    ],
+    "datarows": [
+      [
+        "eve",
+        null,
+        1
+      ],
+      [
+        "ann",
+        "x",
+        1
+      ],
+      [
+        "cy",
+        "x",
+        2
+      ],
+      [
+        "Al's \"quoted\", name",
+        "x",
+        3
+      ],
+      [
+        "bob",
+        "y",
+        1
+      ],
+      [
+        "dee",
+        "z",
+        1
+      ]
+    ],
+    "total": 6,
+    "size": 6,
+    "status": 200
+  }
+}

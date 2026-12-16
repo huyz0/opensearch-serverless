@@ -1,0 +1,1 @@
+source=compat-sql | stats avg(balance) by span(age, 10), city

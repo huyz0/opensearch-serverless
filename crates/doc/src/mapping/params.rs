@@ -164,6 +164,10 @@ pub enum Kind {
     KnnMethod,
     /// A `knn_vector` top-level `space_type`.
     KnnSpace,
+    /// A `knn_vector` `mode`: `in_memory`, `on_disk` or null.
+    KnnMode,
+    /// A `knn_vector` `compression_level`: empty, `1x` to `32x`, or null.
+    KnnCompression,
     /// A `join` field's `relations`.
     Relations,
 }

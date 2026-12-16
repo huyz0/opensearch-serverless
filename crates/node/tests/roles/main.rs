@@ -2,6 +2,7 @@
 //! as its own process under nextest. One binary links once, where twenty linked twenty times.
 
 mod boot_tombstone;
+mod branch_store;
 mod bucket_orphans;
 mod bucket_wiring;
 mod bulk_handler;
@@ -20,6 +21,9 @@ mod owner_cache;
 mod publish_age;
 mod publish_read;
 mod reclaim_gate;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+#[path = "../support/mod.rs"]
+mod support;
 mod tombstone_pass;
 mod write_gate;
 mod writer_ebs;

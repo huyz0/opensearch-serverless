@@ -1,0 +1,3408 @@
+{
+  "name": "alerting workflow chain",
+  "description": "Stock Alerting: what a workflow hands from one delegate to the next (doc-level findings narrow a later doc-level delegate).",
+  "setup": "index compat-chain-src: three documents d1 (a,b), d2 (a), d3 (b)",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "placeholders": "`{label}` in a request is the value the step that captured it received; `<label>` in a response is where that value appeared. `<volatile>` is a time, a counter or a generated value that differs on every run.",
+  "steps": [
+    {
+      "name": "create doc monitor on a",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "da",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-chain-src"
+                ],
+                "queries": [
+                  {
+                    "id": "q-da",
+                    "name": "q-da",
+                    "query": "a:y",
+                    "tags": []
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-da",
+                "name": "t",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=\"\"]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<da>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "da",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-chain-src"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "q-da",
+                      "fields": [],
+                      "query": "a:y",
+                      "tags": [],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=\"\"]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "create doc monitor on b",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "db",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-chain-src"
+                ],
+                "queries": [
+                  {
+                    "id": "q-db",
+                    "name": "q-db",
+                    "query": "b:y",
+                    "tags": []
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-db",
+                "name": "t",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=\"\"]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<db>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "db",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-chain-src"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "q-db",
+                      "fields": [],
+                      "query": "b:y",
+                      "tags": [],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=\"\"]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "create doc monitor on c",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "dc",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-chain-src"
+                ],
+                "queries": [
+                  {
+                    "id": "q-dc",
+                    "name": "q-dc",
+                    "query": "c:y",
+                    "tags": []
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-dc",
+                "name": "t",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=\"\"]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<dc>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "dc",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-chain-src"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "q-dc",
+                      "fields": [],
+                      "query": "c:y",
+                      "tags": [],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=\"\"]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "create doc monitor that matches nothing",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "dn",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-chain-src"
+                ],
+                "queries": [
+                  {
+                    "id": "q-dn",
+                    "name": "q-dn",
+                    "query": "a:zzz",
+                    "tags": []
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-dn",
+                "name": "t",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=\"\"]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<dn>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "dn",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-chain-src"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "q-dn",
+                      "fields": [],
+                      "query": "a:zzz",
+                      "tags": [],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=\"\"]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "create query monitor",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "qm",
+          "monitor_type": "query_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "search": {
+                "indices": [
+                  "compat-chain-src"
+                ],
+                "query": {
+                  "size": 0,
+                  "query": {
+                    "match_all": {}
+                  }
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "query_level_trigger": {
+                "id": "trig-qm",
+                "name": "t",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "ctx.results[0].hits.total.value > 0",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<qm>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "qm",
+            "monitor_type": "query_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "search": {
+                  "indices": [
+                    "compat-chain-src"
+                  ],
+                  "query": {
+                    "size": 0,
+                    "query": {
+                      "match_all": {
+                        "boost": 1.0
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "query_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "ctx.results[0].hits.total.value > 0",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "create workflow a then b",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-ab",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{da}"
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{db}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "{da}"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-ab",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={da}] && monitor[id={db}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<wab>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "workflow": {
+            "type": "workflow",
+            "schema_version": 0,
+            "name": "wf-ab",
+            "workflow_type": "composite",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "composite_input": {
+                  "sequence": {
+                    "delegates": [
+                      {
+                        "order": 1,
+                        "monitor_id": "<da>"
+                      },
+                      {
+                        "order": 2,
+                        "monitor_id": "<db>",
+                        "chained_monitor_findings": {
+                          "monitor_id": "<da>",
+                          "monitor_ids": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "chained_alert_trigger": {
+                  "id": "<volatile>",
+                  "name": "ct",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "monitor[id=<da>] && monitor[id=<db>]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "owner": "alerting",
+            "audit_delegate_monitor_alerts": true
+          }
+        }
+      }
+    },
+    {
+      "name": "execute a then b",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{wab}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-ab",
+          "workflow_id": "<wab>",
+          "trigger_results": {
+            "ct-wf-ab": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "da",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-da": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "db",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-db": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "index batch 1",
+      "request": {
+        "method": "POST",
+        "path": "/compat-chain-src/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "raw": "{\"index\":{\"_id\":\"e1\"}}\n{\"a\":\"y\",\"b\":\"y\",\"c\":\"y\"}\n{\"index\":{\"_id\":\"e2\"}}\n{\"a\":\"y\",\"b\":\"n\",\"c\":\"y\"}\n{\"index\":{\"_id\":\"e3\"}}\n{\"a\":\"n\",\"b\":\"y\",\"c\":\"y\"}\n"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "e1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "e2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "e3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "execute a then b with new documents",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{wab}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-ab",
+          "workflow_id": "<wab>",
+          "trigger_results": {
+            "ct-wf-ab": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "da",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "q-da": [
+                      "e1|compat-chain-src",
+                      "e2|compat-chain-src"
+                    ]
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-da": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "db",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "q-db": [
+                      "e1|compat-chain-src"
+                    ]
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-db": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "create workflow b then a",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-ba",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{db}"
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{da}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "{db}"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-ba",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={db}] && monitor[id={da}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<wba>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "workflow": {
+            "type": "workflow",
+            "schema_version": 0,
+            "name": "wf-ba",
+            "workflow_type": "composite",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "composite_input": {
+                  "sequence": {
+                    "delegates": [
+                      {
+                        "order": 1,
+                        "monitor_id": "<db>"
+                      },
+                      {
+                        "order": 2,
+                        "monitor_id": "<da>",
+                        "chained_monitor_findings": {
+                          "monitor_id": "<db>",
+                          "monitor_ids": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "chained_alert_trigger": {
+                  "id": "<volatile>",
+                  "name": "ct",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "monitor[id=<db>] && monitor[id=<da>]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "owner": "alerting",
+            "audit_delegate_monitor_alerts": true
+          }
+        }
+      }
+    },
+    {
+      "name": "execute b then a to start its context",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{wba}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-ba",
+          "workflow_id": "<wba>",
+          "trigger_results": {
+            "ct-wf-ba": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "db",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-db": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "da",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-da": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "index batch 2",
+      "request": {
+        "method": "POST",
+        "path": "/compat-chain-src/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "raw": "{\"index\":{\"_id\":\"f1\"}}\n{\"a\":\"y\",\"b\":\"y\",\"c\":\"n\"}\n{\"index\":{\"_id\":\"f2\"}}\n{\"a\":\"y\",\"b\":\"n\",\"c\":\"n\"}\n{\"index\":{\"_id\":\"f3\"}}\n{\"a\":\"n\",\"b\":\"y\",\"c\":\"n\"}\n"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "f1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "f2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "f3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "execute b then a with new documents",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{wba}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-ba",
+          "workflow_id": "<wba>",
+          "trigger_results": {
+            "ct-wf-ba": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "db",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "q-db": [
+                      "f1|compat-chain-src",
+                      "f3|compat-chain-src"
+                    ]
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-db": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "da",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "q-da": [
+                      "f1|compat-chain-src"
+                    ]
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-da": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "create workflow a then c",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-ac",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{da}"
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{dc}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "{da}"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-ac",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={da}] && monitor[id={dc}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<wac>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "workflow": {
+            "type": "workflow",
+            "schema_version": 0,
+            "name": "wf-ac",
+            "workflow_type": "composite",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "composite_input": {
+                  "sequence": {
+                    "delegates": [
+                      {
+                        "order": 1,
+                        "monitor_id": "<da>"
+                      },
+                      {
+                        "order": 2,
+                        "monitor_id": "<dc>",
+                        "chained_monitor_findings": {
+                          "monitor_id": "<da>",
+                          "monitor_ids": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "chained_alert_trigger": {
+                  "id": "<volatile>",
+                  "name": "ct",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "monitor[id=<da>] && monitor[id=<dc>]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "owner": "alerting",
+            "audit_delegate_monitor_alerts": true
+          }
+        }
+      }
+    },
+    {
+      "name": "execute a then c to start its context",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{wac}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-ac",
+          "workflow_id": "<wac>",
+          "trigger_results": {
+            "ct-wf-ac": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "da",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-da": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "dc",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-dc": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "index batch 3",
+      "request": {
+        "method": "POST",
+        "path": "/compat-chain-src/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "raw": "{\"index\":{\"_id\":\"g1\"}}\n{\"a\":\"y\",\"b\":\"y\",\"c\":\"y\"}\n{\"index\":{\"_id\":\"g2\"}}\n{\"a\":\"y\",\"b\":\"n\",\"c\":\"n\"}\n{\"index\":{\"_id\":\"g3\"}}\n{\"a\":\"n\",\"b\":\"y\",\"c\":\"y\"}\n"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "g1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "g2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "g3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "execute a then c with new documents",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{wac}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-ac",
+          "workflow_id": "<wac>",
+          "trigger_results": {
+            "ct-wf-ac": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "da",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "q-da": [
+                      "g1|compat-chain-src",
+                      "g2|compat-chain-src"
+                    ]
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-da": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "dc",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "q-dc": [
+                      "g1|compat-chain-src"
+                    ]
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-dc": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "create workflow chained to a later delegate",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-later",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{da}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "{db}"
+                      }
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{db}"
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-later",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={da}] && monitor[id={db}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "action_request_validation_exception",
+                "reason": "Validation Failed: 1: Chained Findings Monitor <db> should be executed before monitor <da>;"
+              }
+            ],
+            "type": "action_request_validation_exception",
+            "reason": "Validation Failed: 1: Chained Findings Monitor <db> should be executed before monitor <da>;"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "create workflow chained to itself",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-self",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{da}"
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{db}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "{db}"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-self",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={da}] && monitor[id={db}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "action_request_validation_exception",
+                "reason": "Validation Failed: 1: Chained Findings Monitor <db> should be executed before monitor <db>;"
+              }
+            ],
+            "type": "action_request_validation_exception",
+            "reason": "Validation Failed: 1: Chained Findings Monitor <db> should be executed before monitor <db>;"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "create workflow chained to a non delegate",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-nd",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{da}"
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{db}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "{dc}"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-nd",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={da}] && monitor[id={db}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "action_request_validation_exception",
+                "reason": "Validation Failed: 1: Chained Findings Monitor <dc> doesn't exist in sequence;"
+              }
+            ],
+            "type": "action_request_validation_exception",
+            "reason": "Validation Failed: 1: Chained Findings Monitor <dc> doesn't exist in sequence;"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "create workflow chained to a missing monitor",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-miss",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{da}"
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{db}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "nope"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-miss",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={da}] && monitor[id={db}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "action_request_validation_exception",
+                "reason": "Validation Failed: 1: Chained Findings Monitor nope doesn't exist in sequence;"
+              }
+            ],
+            "type": "action_request_validation_exception",
+            "reason": "Validation Failed: 1: Chained Findings Monitor nope doesn't exist in sequence;"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "create workflow chained to a query monitor",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-cq",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{qm}"
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{db}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "{qm}"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-cq",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={qm}] && monitor[id={db}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "alerting_exception",
+                "reason": "Query level monitor can't be part of chained findings"
+              }
+            ],
+            "type": "alerting_exception",
+            "reason": "Query level monitor can't be part of chained findings",
+            "caused_by": {
+              "type": "exception",
+              "reason": "java.lang.IllegalArgumentException: Query level monitor can't be part of chained findings"
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "create workflow a then query chained",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-aqc",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{da}"
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{qm}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "{da}"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-aqc",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={da}] && monitor[id={qm}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<waqc>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "workflow": {
+            "type": "workflow",
+            "schema_version": 0,
+            "name": "wf-aqc",
+            "workflow_type": "composite",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "composite_input": {
+                  "sequence": {
+                    "delegates": [
+                      {
+                        "order": 1,
+                        "monitor_id": "<da>"
+                      },
+                      {
+                        "order": 2,
+                        "monitor_id": "<qm>",
+                        "chained_monitor_findings": {
+                          "monitor_id": "<da>",
+                          "monitor_ids": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "chained_alert_trigger": {
+                  "id": "<volatile>",
+                  "name": "ct",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "monitor[id=<da>] && monitor[id=<qm>]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "owner": "alerting",
+            "audit_delegate_monitor_alerts": true
+          }
+        }
+      }
+    },
+    {
+      "name": "create workflow none then b chained",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-nb",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{dn}"
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{db}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "{dn}"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-nb",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={dn}] && monitor[id={db}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<wnb>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "workflow": {
+            "type": "workflow",
+            "schema_version": 0,
+            "name": "wf-nb",
+            "workflow_type": "composite",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "composite_input": {
+                  "sequence": {
+                    "delegates": [
+                      {
+                        "order": 1,
+                        "monitor_id": "<dn>"
+                      },
+                      {
+                        "order": 2,
+                        "monitor_id": "<db>",
+                        "chained_monitor_findings": {
+                          "monitor_id": "<dn>",
+                          "monitor_ids": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "chained_alert_trigger": {
+                  "id": "<volatile>",
+                  "name": "ct",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "monitor[id=<dn>] && monitor[id=<db>]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "owner": "alerting",
+            "audit_delegate_monitor_alerts": true
+          }
+        }
+      }
+    },
+    {
+      "name": "get workflow with a chained delegate",
+      "request": {
+        "method": "GET",
+        "path": "/_plugins/_alerting/workflows/{waqc}"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_id": "<waqc>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "workflow": {
+            "type": "workflow",
+            "schema_version": 0,
+            "name": "wf-aqc",
+            "workflow_type": "composite",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "composite_input": {
+                  "sequence": {
+                    "delegates": [
+                      {
+                        "order": 1,
+                        "monitor_id": "<da>"
+                      },
+                      {
+                        "order": 2,
+                        "monitor_id": "<qm>",
+                        "chained_monitor_findings": {
+                          "monitor_id": "<da>",
+                          "monitor_ids": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "chained_alert_trigger": {
+                  "id": "<volatile>",
+                  "name": "ct",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "monitor[id=<da>] && monitor[id=<qm>]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "owner": "alerting",
+            "audit_delegate_monitor_alerts": true
+          }
+        }
+      }
+    },
+    {
+      "name": "execute a then query chained",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{waqc}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-aqc",
+          "workflow_id": "<waqc>",
+          "trigger_results": {
+            "ct-wf-aqc": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "da",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-da": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "qm",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "_shards": {
+                      "total": 1,
+                      "failed": 0,
+                      "successful": 1,
+                      "skipped": 0
+                    },
+                    "hits": {
+                      "hits": [],
+                      "total": {
+                        "value": 12,
+                        "relation": "eq"
+                      },
+                      "max_score": "<volatile>"
+                    },
+                    "took": "<volatile>",
+                    "timed_out": false
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-qm": {
+                  "name": "t",
+                  "triggered": true,
+                  "action_results": {},
+                  "ppl_query_results": [],
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "execute none then b to start its context",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{wnb}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-nb",
+          "workflow_id": "<wnb>",
+          "trigger_results": {
+            "ct-wf-nb": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "dn",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-dn": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "db",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-db": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "index batch 4",
+      "request": {
+        "method": "POST",
+        "path": "/compat-chain-src/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "raw": "{\"index\":{\"_id\":\"h1\"}}\n{\"a\":\"y\",\"b\":\"y\",\"c\":\"y\"}\n{\"index\":{\"_id\":\"h2\"}}\n{\"a\":\"y\",\"b\":\"n\",\"c\":\"n\"}\n{\"index\":{\"_id\":\"h3\"}}\n{\"a\":\"n\",\"b\":\"y\",\"c\":\"y\"}\n"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "h1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "h2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "h3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "execute none then b with new documents",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{wnb}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-nb",
+          "workflow_id": "<wnb>",
+          "trigger_results": {
+            "ct-wf-nb": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "dn",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-dn": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "db",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "q-db": [
+                      "h1|compat-chain-src",
+                      "h3|compat-chain-src"
+                    ]
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-db": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "execute a then query chained with new documents",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{waqc}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-aqc",
+          "workflow_id": "<waqc>",
+          "trigger_results": {
+            "ct-wf-aqc": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "da",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "q-da": [
+                      "h1|compat-chain-src",
+                      "h2|compat-chain-src"
+                    ]
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-da": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "qm",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "_shards": {
+                      "total": 1,
+                      "failed": 0,
+                      "successful": 1,
+                      "skipped": 0
+                    },
+                    "hits": {
+                      "hits": [],
+                      "total": {
+                        "value": 2,
+                        "relation": "eq"
+                      },
+                      "max_score": "<volatile>"
+                    },
+                    "took": "<volatile>",
+                    "timed_out": false
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-qm": {
+                  "name": "t",
+                  "triggered": true,
+                  "action_results": {},
+                  "ppl_query_results": [],
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "create doc monitor on a over two indices",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "dx",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-chain-src",
+                  "compat-chain-two"
+                ],
+                "queries": [
+                  {
+                    "id": "q-dx",
+                    "name": "q-dx",
+                    "query": "a:y",
+                    "tags": []
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-dx",
+                "name": "t",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=\"\"]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<dx>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "dx",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-chain-src",
+                    "compat-chain-two"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "q-dx",
+                      "fields": [],
+                      "query": "a:y",
+                      "tags": [],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=\"\"]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "create doc monitor on b over two indices",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "dy",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-chain-src",
+                  "compat-chain-two"
+                ],
+                "queries": [
+                  {
+                    "id": "q-dy",
+                    "name": "q-dy",
+                    "query": "b:y",
+                    "tags": []
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-dy",
+                "name": "t",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=\"\"]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<dy>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "dy",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-chain-src",
+                    "compat-chain-two"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "q-dy",
+                      "fields": [],
+                      "query": "b:y",
+                      "tags": [],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=\"\"]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "create workflow over two indices",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows",
+        "body": {
+          "name": "wf-two",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "workflow_type": "composite",
+          "inputs": [
+            {
+              "composite_input": {
+                "sequence": {
+                  "delegates": [
+                    {
+                      "order": 1,
+                      "monitor_id": "{dx}"
+                    },
+                    {
+                      "order": 2,
+                      "monitor_id": "{dy}",
+                      "chained_monitor_findings": {
+                        "monitor_id": "{dx}"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "chained_alert_trigger": {
+                "id": "ct-wf-two",
+                "name": "ct",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "monitor[id={dx}] && monitor[id={dy}]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<wtwo>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "workflow": {
+            "type": "workflow",
+            "schema_version": 0,
+            "name": "wf-two",
+            "workflow_type": "composite",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "composite_input": {
+                  "sequence": {
+                    "delegates": [
+                      {
+                        "order": 1,
+                        "monitor_id": "<dx>"
+                      },
+                      {
+                        "order": 2,
+                        "monitor_id": "<dy>",
+                        "chained_monitor_findings": {
+                          "monitor_id": "<dx>",
+                          "monitor_ids": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "chained_alert_trigger": {
+                  "id": "<volatile>",
+                  "name": "ct",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "monitor[id=<dx>] && monitor[id=<dy>]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "owner": "alerting",
+            "audit_delegate_monitor_alerts": true
+          }
+        }
+      }
+    },
+    {
+      "name": "execute over two indices to start its context",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{wtwo}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-two",
+          "workflow_id": "<wtwo>",
+          "trigger_results": {
+            "ct-wf-two": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "dx",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-dx": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "dy",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {}
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-dy": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "index batch 5",
+      "request": {
+        "method": "POST",
+        "path": "/compat-chain-src/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "raw": "{\"index\":{\"_id\":\"k1\"}}\n{\"a\":\"y\",\"b\":\"y\",\"c\":\"n\"}\n{\"index\":{\"_id\":\"k2\"}}\n{\"a\":\"n\",\"b\":\"y\",\"c\":\"n\"}\n"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "k1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-chain-src",
+                "_id": "k2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "index batch 5 in the second index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-chain-two/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "raw": "{\"index\":{\"_id\":\"m1\"}}\n{\"a\":\"n\",\"b\":\"y\",\"c\":\"n\"}\n{\"index\":{\"_id\":\"m2\"}}\n{\"a\":\"n\",\"b\":\"y\",\"c\":\"n\"}\n"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-chain-two",
+                "_id": "m1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-chain-two",
+                "_id": "m2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "execute over two indices with new documents",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/workflows/{wtwo}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "execution_id": "<volatile>",
+          "workflow_name": "wf-two",
+          "workflow_id": "<wtwo>",
+          "trigger_results": {
+            "ct-wf-two": {
+              "name": "ct",
+              "triggered": false,
+              "action_results": {},
+              "error": null
+            }
+          },
+          "monitor_run_results": [
+            {
+              "monitor_name": "dx",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "q-dx": [
+                      "k1|compat-chain-src"
+                    ]
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-dx": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            },
+            {
+              "monitor_name": "dy",
+              "period_start": "<volatile>",
+              "period_end": "<volatile>",
+              "error": null,
+              "input_results": {
+                "results": [
+                  {
+                    "q-dy": [
+                      "k1|compat-chain-src",
+                      "m1|compat-chain-two",
+                      "m2|compat-chain-two"
+                    ]
+                  }
+                ],
+                "ppl_query_results": [],
+                "ppl_num_results": null,
+                "error": null
+              },
+              "trigger_results": {
+                "trig-dy": {
+                  "name": "t",
+                  "triggeredDocs": [],
+                  "action_results": {},
+                  "error": null
+                }
+              }
+            }
+          ],
+          "execution_start_time": "<volatile>",
+          "execution_end_time": "<volatile>",
+          "error": null
+        }
+      }
+    }
+  ]
+}

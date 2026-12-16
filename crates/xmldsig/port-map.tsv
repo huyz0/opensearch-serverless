@@ -1,0 +1,10 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root and errors; the JDK javax.xml.crypto.dsig is the oracle, not ported
+src/tree.rs	new		a strict XML 1.0 parser into a bounded tree, refusing DTDs, comments and processing instructions
+src/tree_tests.rs	new		tests of the strict parser
+src/c14n.rs	new		exclusive XML canonicalisation 1.0 without comments, checked against the JDK
+src/verify.rs	new		enveloped XML-DSig verification for the one SAML profile
+src/key.rs	new		verification keys from X.509 certificates and the accepted signature algorithms
+tests/jdk.rs	new		canonical bytes and signatures against JDK recordings
+tests/attacks.rs	new		planted attacks on a JDK-signed response
+src/parse.rs	new		the strict recursive-descent parser behind Document::parse

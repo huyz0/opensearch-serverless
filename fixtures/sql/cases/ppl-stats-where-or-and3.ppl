@@ -1,0 +1,1 @@
+source=compat-sql | stats count() as c, avg(age) as a by city | where c > 2 or a > 40 and city = 'z' or city = 'y'

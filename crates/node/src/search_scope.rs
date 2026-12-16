@@ -8,6 +8,7 @@
 use oss_blob::BlobStore;
 use oss_reader::dsl::tokens::Kind;
 use oss_reader::dsl::{BoolQuery, Query, Recorder, SearchSource, source};
+use oss_reader::field_guard::FieldGuard;
 use oss_rest::{Request, RestError};
 
 use super::{Answer, SearchService, bad_request};
@@ -17,6 +18,8 @@ use super::{Answer, SearchService, bad_request};
 pub struct ReadView {
     /// The query (a JSON object) the reads must also match.
     pub query: Option<String>,
+    /// The patterns the reads may show only, sorted; every field when empty.
+    pub include: Vec<String>,
     /// The fields the reads must not return or mention, sorted.
     pub hidden: Vec<String>,
     /// The fields the reads return as a digest, sorted.
@@ -33,6 +36,69 @@ pub trait ReadScope: Send + Sync {
     /// authorizes; restrictions from another action must not replace it.
     fn scope(&self, req: &Request<'_>, action: &'static str)
     -> Result<Option<ReadView>, RestError>;
+
+    /// Whether the request names one plain index the caller has no grant on by
+    /// that name, which the route let through to be resolved: it may be an
+    /// alias onto an index the caller may read. The service then answers one
+    /// 403 for anything but one resolved index the caller is checked against.
+    fn deferred(&self, _req: &Request<'_>, _action: &'static str) -> bool {
+        false
+    }
+
+    /// The refusal for a request whose single name could not be resolved to
+    /// indices the caller may read: the route's own denial, so nothing tells a
+    /// missing name from a forbidden one.
+    fn denied(&self, _req: &Request<'_>, action: &'static str) -> RestError {
+        RestError::simple(
+            403,
+            format!("no permissions for [{action}] with the document-level security applied"),
+        )
+    }
+
+    /// The names a `_search` or `_count` over a list may keep when the
+    /// configuration drops forbidden names (`do_not_fail_on_forbidden`):
+    /// `Some(list)` to read instead of the request's own, `None` to leave it.
+    /// A refusal when none of the names may be read.
+    fn kept_names(
+        &self,
+        _req: &Request<'_>,
+        _action: &'static str,
+    ) -> Result<Option<String>, RestError> {
+        Ok(None)
+    }
+
+    /// The scope of a request's items, each naming its own indices: one
+    /// policy snapshot and one identity check, taken once for the request.
+    /// A refusal when the caller may not make the request at all. An
+    /// implementation that cannot scope items must refuse; the default does.
+    fn items(
+        &self,
+        _req: &Request<'_>,
+        _action: &'static str,
+    ) -> Result<Box<dyn ItemScope>, RestError> {
+        Err(RestError::simple(
+            403,
+            "no permissions for items with the document-level security applied",
+        ))
+    }
+}
+
+/// The scope of the items of one multi-request.
+pub trait ItemScope: Send {
+    /// What an item naming `names` may read and the view it carries. A
+    /// refusal when the caller may not read what the item names.
+    fn scope(&self, names: &[&str]) -> Result<ItemView, RestError>;
+}
+
+/// What one item may read.
+#[derive(Debug, Default)]
+pub struct ItemView {
+    /// The view the item carries; `None` when none applies.
+    pub view: Option<ReadView>,
+    /// The names the item may read when the configuration drops forbidden
+    /// names and some were dropped (a comma list; empty when none are left);
+    /// `None` when the item reads what it named.
+    pub only: Option<String>,
 }
 
 /// The keys that return field values by a route other than `_source`.
@@ -60,6 +126,11 @@ const RETURNING: [&str; 21] = [
     "scroll",
 ];
 
+/// The keys a document-level security filter does not reach: a `global`
+/// aggregation runs under `match_all`, and a join query or inner hits read
+/// other documents of the index.
+const UNFILTERED: [&str; 4] = ["global", "has_child", "has_parent", "inner_hits"];
+
 /// The URL parameters that carry field names.
 const FIELD_PARAMS: [&str; 8] = [
     "q",
@@ -82,83 +153,118 @@ fn refused() -> Answer {
     ))
 }
 
-/// Whether `pattern` (`*` any run, `?` one character) matches all of `text`.
-// ARITH: indices into the two slices, each stepped by one and bounded by their lengths.
-#[allow(clippy::arithmetic_side_effects)]
-fn glob(pattern: &[u8], text: &[u8]) -> bool {
-    // Iterative two-pointer match: at most pattern x text steps, no recursion.
-    let (mut p, mut t) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while t < text.len() {
-        match pattern.get(p) {
-            Some(b'*') => {
-                star = Some((p, t));
-                p += 1;
-            }
-            Some(&c) if c == b'?' || c == text[t] => {
-                p += 1;
-                t += 1;
-            }
-            _ => match star {
-                Some((sp, st)) => {
-                    p = sp + 1;
-                    t = st + 1;
-                    star = Some((sp, st + 1));
-                }
-                None => return false,
-            },
-        }
-    }
-    pattern[p..].iter().all(|&c| c == b'*')
-}
+/// The most distinct names one request's guard holds.
+const MAX_TOKENS: usize = 4096;
 
 impl ReadView {
-    /// Whether `name` is a hidden field, a parent path of one or a child path
-    /// of one, or a wildcard that could stand for any of those.
+    /// Whether `name` is a hidden or masked field, a parent path of one or a
+    /// child path of one, or a wildcard that could stand for any of those. A
+    /// masked entry is read by its field part; its field may hold wildcards.
     fn names(&self, name: &str) -> bool {
-        let wild = name.contains(['*', '?']);
-        self.hidden.iter().chain(&self.masked).any(|h| {
-            name == h
-                || name
-                    .strip_prefix(h.as_str())
-                    .is_some_and(|r| r.starts_with('.'))
-                || h.strip_prefix(name).is_some_and(|r| r.starts_with('.'))
-                || (wild
-                    && (glob(name.as_bytes(), h.as_bytes())
-                        || glob(name.as_bytes(), format!("{h}.x").as_bytes())))
-        })
+        self.hidden
+            .iter()
+            .map(String::as_str)
+            .chain(self.masked.iter().map(|m| oss_types::mask::field_of(m)))
+            .any(|h| oss_types::fields::names(h, name))
     }
 
     /// Refuses a request that names a hidden field, or asks for a value by a
     /// route that does not go through `_source`: any key or string of the
     /// body, and the URL parameters that carry fields.
-    pub(super) fn check(&self, rec: &Recorder, req: &Request<'_>) -> Result<(), Answer> {
-        if self.hidden.is_empty() && self.masked.is_empty() {
-            return Ok(());
+    ///
+    /// With an include list the hidden fields are the mapped fields it does
+    /// not show, known only once an index is open: the names the request
+    /// holds are returned as a guard the reader checks against each mapping.
+    pub(super) fn check(
+        &self,
+        rec: &Recorder,
+        req: &Request<'_>,
+    ) -> Result<Option<std::sync::Arc<FieldGuard>>, Answer> {
+        if !self.restricts_fields() {
+            return self.check_body(rec);
         }
         // `q` searches every field by default, so it is refused outright.
         if req.param("q").is_some() {
             return Err(refused());
         }
+        // ALLOC: the names of the field parameters of one request.
+        let mut names: Vec<String> = Vec::new();
         for name in FIELD_PARAMS {
             // Each comma-separated item, without a `:asc` style suffix.
-            if let Some(value) = req.param(name)
-                && value
-                    .split(',')
-                    .any(|item| self.names(item.split(':').next().unwrap_or(item)))
-            {
-                return Err(refused());
+            if let Some(value) = req.param(name) {
+                for item in value.split(',') {
+                    let item = item.split(':').next().unwrap_or(item);
+                    if self.names(item) {
+                        return Err(refused());
+                    }
+                    // ALLOC: one name a field parameter item.
+                    names.push(item.to_owned());
+                }
             }
         }
+        self.scan(rec, names)
+    }
+
+    /// The body half of [`Self::check`], for an item that has no URL
+    /// parameters of its own.
+    pub(super) fn check_body(
+        &self,
+        rec: &Recorder,
+    ) -> Result<Option<std::sync::Arc<FieldGuard>>, Answer> {
+        self.scan(rec, Vec::new())
+    }
+
+    fn restricts_fields(&self) -> bool {
+        !self.include.is_empty() || !self.hidden.is_empty() || !self.masked.is_empty()
+    }
+
+    fn scan(
+        &self,
+        rec: &Recorder,
+        params: Vec<String>,
+    ) -> Result<Option<std::sync::Arc<FieldGuard>>, Answer> {
+        if self.query.is_some() {
+            let mut parser = rec.parser();
+            while let Some(kind) = parser.next_token() {
+                if kind == Kind::FieldName && UNFILTERED.contains(&parser.text()) {
+                    return Err(Answer::Rest(RestError::exception(
+                        403,
+                        oss_rest::Exception::new(
+                            "security_exception",
+                            "no permissions for a global aggregation, join query or inner hits with the document-level security applied",
+                        ),
+                    )));
+                }
+            }
+        }
+        if !self.restricts_fields() {
+            return Ok(None);
+        }
+        // ALLOC: the names of one request, at most MAX_TOKENS of its recorded body.
+        let mut tokens: std::collections::BTreeSet<String> = params.into_iter().collect();
+        let mut overflow = false;
+        let mut keep = |t: &str| {
+            if self.include.is_empty() {
+                return;
+            }
+            // A name past the bound could not be checked: the request is refused.
+            if tokens.len() >= MAX_TOKENS && !tokens.contains(t) {
+                overflow = true;
+            } else {
+                tokens.insert(t.to_owned());
+            }
+        };
         let mut parser = rec.parser();
         while let Some(kind) = parser.next_token() {
             let bad = match kind {
                 Kind::FieldName => {
                     let key = parser.text();
+                    keep(key);
                     RETURNING.contains(&key) || self.names(key)
                 }
                 Kind::String => {
                     let value = parser.text();
+                    keep(value);
                     self.names(value)
                 }
                 _ => false,
@@ -167,7 +273,15 @@ impl ReadView {
                 return Err(refused());
             }
         }
-        Ok(())
+        if overflow || tokens.len() > MAX_TOKENS {
+            return Err(refused());
+        }
+        Ok((!self.include.is_empty()).then(|| {
+            std::sync::Arc::new(FieldGuard {
+                include: self.include.clone(),
+                tokens: tokens.into_iter().collect(),
+            })
+        }))
     }
 }
 
@@ -178,10 +292,8 @@ pub(super) fn narrow(source: &mut SearchSource, view: Option<&ReadView>) -> Resu
     let Some(view) = view else {
         return Ok(());
     };
-    for field in &view.hidden {
-        source.source.excludes.push(field.clone());
-        source.source.excludes.push(format!("{field}.*"));
-    }
+    source.source.role_excludes.clone_from(&view.hidden);
+    source.source.role_includes.clone_from(&view.include);
     source.source.masked.clone_from(&view.masked);
     view.salt.as_ref().clone_into(&mut source.source.salt);
     let Some(filter) = &view.query else {
@@ -232,6 +344,99 @@ impl<S: BlobStore + 'static> SearchService<S> {
         self.scope.set(scope).is_ok()
     }
 
+    /// The scope of a multi-search's items, when a scope is installed.
+    pub(super) fn item_scope(
+        &self,
+        req: &Request<'_>,
+    ) -> Result<Option<Box<dyn ItemScope>>, RestError> {
+        match self.scope.get() {
+            Some(scope) => scope.items(req, "indices:data/read/search").map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The body and view of a `_search` that names no index, under a scope:
+    /// the point in time it names holds the index the caller is checked
+    /// against, read once more here without moving its deadline (the search
+    /// then reads it with the deadline). An id that names no view is left to
+    /// the search to answer.
+    pub(super) fn read_pit_source(
+        &self,
+        req: &mut Request<'_>,
+    ) -> Result<(oss_reader::dsl::SearchSource, Option<ReadView>), Answer> {
+        super::uri_query::read_search_source_deciding(req, self.lookup_docs(), |req, probe| {
+            let items = self
+                .item_scope(req)
+                .map_err(Answer::Rest)?
+                .ok_or_else(|| Answer::Rest(RestError::simple(403, "no scope")))?;
+            // Without a point in time there is no index to hold the caller to.
+            let Some(pit) = probe.pit.as_ref() else {
+                return Err(Answer::Rest(RestError::simple(
+                    403,
+                    "no permissions for [indices:data/read/search] on a search that names no index or point in time",
+                )));
+            };
+            let held = self.read_view(req, &pit.id, None, false)?;
+            items
+                .scope(&[held.index.as_str()])
+                .map(|item| item.view)
+                .map_err(Answer::Rest)
+        })
+    }
+
+    /// Whether the route let this request's single name through unresolved
+    /// (see [`ReadScope::deferred`]).
+    pub(super) fn deferred(&self, req: &Request<'_>) -> bool {
+        self.scope
+            .get()
+            .is_some_and(|scope| scope.deferred(req, "indices:data/read/search"))
+    }
+
+    /// The targets of a request, or for a deferred one the single 403 that
+    /// answers a missing name, an unreadable member and several members alike.
+    pub(super) fn resolve_for(
+        &self,
+        req: &mut Request<'_>,
+        deferred: bool,
+    ) -> Result<super::multi::Targets, RestError> {
+        let targets = self.resolve_targets(req);
+        if !deferred {
+            return targets;
+        }
+        match targets {
+            Ok(super::multi::Targets::One) if req.resolved_from().is_some() => {
+                Ok(super::multi::Targets::One)
+            }
+            // The members stand in the path, so the scope checks each of them and carries one
+            // query for all: members whose grants disagree on it are refused.
+            Ok(super::multi::Targets::Many(members)) => {
+                let written = req.path_param("index").map(|n| n.to_string());
+                // ALLOC: one request's names, at most MAX_INDEXES.
+                req.rename_path_param_from("index", members.join(","), written.unwrap_or_default());
+                Ok(super::multi::Targets::Many(members))
+            }
+            _ => Err(self.scope.get().map_or_else(
+                || RestError::simple(403, "no permissions for [indices:data/read/search]"),
+                |scope| scope.denied(req, "indices:data/read/search"),
+            )),
+        }
+    }
+
+    /// Narrows a `_search` or `_count` over a list to the names the caller may
+    /// read, when the configuration says to drop the rest.
+    pub(super) fn narrow_forbidden(&self, req: &mut Request<'_>) -> Result<(), Answer> {
+        let Some(scope) = self.scope.get() else {
+            return Ok(());
+        };
+        let kept = scope
+            .kept_names(req, "indices:data/read/search")
+            .map_err(Answer::Rest)?;
+        if let Some(kept) = kept {
+            req.rename_path_param("index", kept);
+        }
+        Ok(())
+    }
+
     /// The view the request's reads carry, when a scope is installed.
     pub(super) fn security_view(&self, req: &Request<'_>) -> Result<Option<ReadView>, Answer> {
         self.security_view_for(req, "indices:data/read/search")
@@ -249,3 +454,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "search_scope_tests.rs"]
+mod tests;

@@ -1,0 +1,37 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "response": {
+    "schema": [
+      {
+        "name": "score",
+        "type": "string"
+      }
+    ],
+    "datarows": [
+      [
+        "100.0-102.5"
+      ],
+      [
+        "50.0-52.5"
+      ],
+      [
+        "5.0-7.5"
+      ],
+      [
+        "0.0-2.5"
+      ],
+      [
+        "9999999997.5-10000000000.0"
+      ],
+      [
+        "0.0-2.5"
+      ]
+    ],
+    "total": 6,
+    "size": 6
+  }
+}

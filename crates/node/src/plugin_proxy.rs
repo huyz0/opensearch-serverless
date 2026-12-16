@@ -39,6 +39,34 @@ const HOP_BY_HOP: [&str; 8] = [
     "content-length",
 ];
 
+/// Headers naming the client's address that a Java node may trust from a
+/// listed internal proxy (`xff.remoteIpHeader`), plus this node's own
+/// `X-Forwarded-Host` and `X-Forwarded-Proto`, which are set after the
+/// client's are dropped.
+const ADDRESS_HEADERS: [&str; 9] = [
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "forwarded",
+    "true-client-ip",
+    "x-client-ip",
+    "x-cluster-client-ip",
+    "cf-connecting-ip",
+];
+
+/// Whether a client header could tell a Java node something this node cannot
+/// vouch for: a client address, or a proxy identity under the documented
+/// `x-proxy-` names. Stock trusts a proxy identity only once the address
+/// header from a listed internal proxy is present, so dropping the address
+/// headers is what disables it; the `x-proxy-` rule is defence in depth for
+/// the default names.
+fn forgeable(lower: &str) -> bool {
+    lower.starts_with("x-proxy-")
+        || lower.starts_with("x-original-forwarded")
+        || ADDRESS_HEADERS.contains(&lower)
+}
+
 /// What the proxy is set with.
 #[derive(Debug, Clone)]
 pub struct ProxySettings {
@@ -200,17 +228,13 @@ impl PluginProxy {
                 connection_named.extend(value.split(',').map(|t| t.trim().to_ascii_lowercase()));
             }
         }
-        let mut forwarded_for = None;
         for (name, value) in req.headers() {
             let lower = name.to_ascii_lowercase();
             if HOP_BY_HOP.contains(&lower.as_str())
                 || lower.starts_with("proxy-")
                 || connection_named.contains(&lower)
+                || forgeable(&lower)
             {
-                continue;
-            }
-            if lower == "x-forwarded-for" {
-                forwarded_for = Some(value);
                 continue;
             }
             builder = builder.header(name, value);
@@ -219,9 +243,6 @@ impl PluginProxy {
             builder = builder.header("x-forwarded-host", host);
         }
         builder = builder.header("x-forwarded-proto", "http");
-        if let Some(v) = forwarded_for {
-            builder = builder.header("x-forwarded-for", v);
-        }
         if let Some(n) = declared {
             builder = builder.header("content-length", n);
         }

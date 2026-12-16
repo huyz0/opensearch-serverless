@@ -2,7 +2,7 @@
 
 ## Serves
 
-[ADR 0038](../../adr/0038-snapshots-read-first.md): `serverless.snapshots.enabled` (`OSS_SNAPSHOTS_ENABLED`) defaults to true, so a node serves the snapshot and repository routes and a delete of an index reads the snapshots before it purges. `serverless.snapshots.take.enabled` (`OSS_SNAPSHOTS_TAKE_ENABLED`) defaults to true too, so a node takes, lists and deletes shallow snapshots. `serverless.snapshots.restore.enabled` (`OSS_SNAPSHOTS_RESTORE_ENABLED`) defaults to true as well, so a node restores a shallow snapshot a Rust or a Java node took.
+[ADR 0038](../../adr/0038-snapshots-read-first.md): `serverless.snapshots.enabled` defaults to true, so a node serves the snapshot and repository routes and a delete of an index reads the snapshots before it purges. `serverless.snapshots.take.enabled` defaults to true too, so a node takes, lists and deletes shallow snapshots. `serverless.snapshots.restore.enabled` defaults to true as well, so a node restores a shallow snapshot a Rust or a Java node took.
 
 ## Change
 
@@ -38,3 +38,6 @@ A restore's downside was that a node dying part-way left an index that answered 
 ## Out of scope
 
 `serverless.system_indices.patterns` stays empty, as the Rust node loads no plugin that declares a system index; an operator who runs plugin indices on Java nodes names them.
+
+
+The snapshot switches, bounds and stock roots are cluster settings read at node start; the `OSS_SNAPSHOTS_*` and `OSS_STOCK_*` variables are ignored with a warning ([ADR 0191](../../adr/0191-operational-settings-are-persisted-not-env.md)). `restore.background.grace_millis` is bounded to 0 to 86,400,000 ms (the variable was unbounded). The AC tests above exercise the shared config parser the register's values feed.

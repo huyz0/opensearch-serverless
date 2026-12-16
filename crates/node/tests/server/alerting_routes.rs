@@ -71,15 +71,18 @@ pub(crate) fn rig() -> Rig {
 }
 
 pub(crate) fn rig_with(search: Arc<dyn WindowSearch>) -> Rig {
+    rig_service(|service| service.with_search(search))
+}
+
+/// A rig whose service is `configure`d: a search, a source of matches.
+pub(crate) fn rig_service(configure: impl FnOnce(AlertingService) -> AlertingService) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let descriptors =
         || DescriptorStore::new(Arc::clone(&blobs), "", DeleteMode::Conditional).expect("names");
-    let service = Arc::new(
-        AlertingService::new(&blobs, "")
-            .with_descriptors(descriptors(), 1 << 16)
-            .with_search(search),
-    );
+    let service = Arc::new(configure(
+        AlertingService::new(&blobs, "").with_descriptors(descriptors(), 1 << 16),
+    ));
     let clock: PitClock = Arc::new(|| 1_234_567);
     let indices = Arc::new(IndexService::new(descriptors(), clock, 1 << 16));
     let router = index_routes(Router::new(), indices).expect("routes");

@@ -23,6 +23,7 @@ use oss_writer::index::Fetched;
 
 use crate::departed::Departed;
 
+mod not_sent;
 mod owner_cache;
 mod refresh;
 mod wire;
@@ -30,6 +31,10 @@ use crate::forward::{BulkForwarder, ForwardError};
 use crate::push_link::Leases;
 use crate::read_forward::GetSend;
 use crate::writer::{PrepareOutcome, RefreshFailure, Routes};
+pub(crate) use not_sent::{
+    REFUSED_MARK, UNAVAILABLE_MARK, UNREACHED_MARK, wire_reason, without_marks,
+};
+use wire::failed_all;
 use wire::{operation, result_of};
 
 /// Which indexes exist.
@@ -122,6 +127,7 @@ pub struct ClusterRoutes<S, L, B> {
     reads: Option<Arc<dyn GetSend>>,
     gone: Arc<Departed>,
     owners: owner_cache::OwnerCache,
+    partitions: Option<oss_blob::branch::live::Partitions>,
 }
 
 /// The kind a forward's failure carries when the owner refused the
@@ -142,13 +148,29 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
             reads: None,
             gone: Arc::default(),
             owners: owner_cache::OwnerCache::default(),
+            partitions: None,
         }
+    }
+
+    /// For a partitioned live source, place a whole publication partition
+    /// on one live ingest node using the ordinary cached lease view.
+    #[must_use]
+    pub fn with_publication_partitions(mut self, enabled: bool) -> Self {
+        self.partitions = enabled.then_some(oss_blob::branch::live::Partitions::Standard);
+        self
+    }
+
+    /// Use the placement scheme read from the source control register.
+    #[must_use]
+    pub fn with_journals(mut self, layout: Option<oss_blob::branch::live::Partitions>) -> Self {
+        self.partitions = layout;
+        self
     }
 
     /// The owner of `shard` of `index` among the live writers of `leases`
     /// that are not left out of placement.
     fn place(&self, leases: &[NodeLease], index: &IndexInfo, shard: u32) -> Owner {
-        let key = ShardKey::new(&index.name, i32::try_from(shard).unwrap_or(i32::MAX));
+        let key = self.placement_key(&index.name, shard);
         let ids = leases
             .iter()
             .filter(|l| live_writer(l) && !self.gone.is(&l.node_id, &l.ephemeral_id))
@@ -197,31 +219,19 @@ pub(crate) fn live_writer(lease: &NodeLease) -> bool {
     !lease.revoked && takes_shards(lease)
 }
 
-fn failed_all(
-    group: &[Planned<'_>],
-    status: u16,
-    kind: &'static str,
-    reason: &str,
-) -> Vec<ItemResult> {
-    group
-        .iter()
-        .map(|_| ItemResult::Failed {
-            status,
-            error: Exception::new(kind, reason),
-        })
-        // ALLOC: one result an item of the group.
-        .collect()
-}
-
 /// What a peer's refusal carries when it does not own the shard: the typed
 /// marker its message ends with.
 pub(crate) const NOT_OWNER_MARK: &str = "[serverless:not_owner]";
 
-/// Ends the reason of a forwarded item its owner refused with 503: the wire
-/// carries no status.
-pub(crate) const UNAVAILABLE_MARK: &str = "[serverless:unavailable]";
-
 impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
+    fn placement_key<'a>(&self, index: &'a str, shard: u32) -> ShardKey<'a> {
+        if let Some(layout) = self.partitions {
+            oss_cluster::placement::journal_key(layout, index, shard)
+        } else {
+            ShardKey::new(index, i32::try_from(shard).unwrap_or(i32::MAX))
+        }
+    }
+
     fn index(&self, name: &str) -> Option<IndexInfo> {
         self.indexes.index(name)
     }
@@ -243,9 +253,15 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         if !quiet {
             return self.place(&leases, index, shard);
         }
-        self.owners.owner(&leases, marks, (&index.name, shard), || {
-            self.place(&leases, index, shard)
-        })
+        // Thousands of logical shards sharing one journal need one ranking
+        // per membership view. Direct sources retain their exact shard key.
+        let key = self
+            .partitions
+            .map_or((index.name.as_str(), shard), |layout| {
+                ("", u32::from(layout.partition(&index.name, shard)))
+            });
+        self.owners
+            .owner(&leases, marks, key, || self.place(&leases, index, shard))
     }
 
     fn refresh_remote(&self, node: &str, index: &IndexInfo, shard: u32) -> Result<(), String> {
@@ -423,16 +439,23 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                         "the bulk is too large to forward",
                     );
                 }
-                Err(ForwardError::Failed(oss_transport::client::CallError::Refused))
-                    if self.is_departed(node) =>
-                {
+                Err(ForwardError::Failed(CallError::Refused)) if self.is_departed(node) => {
                     // The node said it was leaving and its port is closed now.
                     return failed_all(group, 503, OWNER_GONE, "the owner left");
                 }
-                Err(e @ ForwardError::Lapsed) => {
-                    // Nothing was sent; the process is not marked departed:
-                    // a renewal it makes under the same id brings it back.
-                    return failed_all(group, 503, OWNER_GONE, &e.to_string());
+                Err(ForwardError::Failed(CallError::Refused)) => {
+                    // Nothing listens on the owner's port and its lease still
+                    // stands: nothing was delivered, so the group may be
+                    // placed again.
+                    return failed_all(
+                        group,
+                        503,
+                        "unavailable_shards_exception",
+                        &format!("the forward failed: Refused {REFUSED_MARK}"),
+                    );
+                }
+                Err(e @ (ForwardError::Lapsed | ForwardError::Failed(CallError::Unreached))) => {
+                    return not_sent::failed(group, &e);
                 }
                 Err(e @ (ForwardError::Gone | ForwardError::NoPeer)) => {
                     // The owner's lease is revoked or released: nothing was sent.
@@ -440,18 +463,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                     return failed_all(group, 503, OWNER_GONE, &e.to_string());
                 }
                 Err(e) => {
-                    let mut why = e.to_string();
-                    if matches!(
-                        e,
-                        ForwardError::Failed(CallError::Refused | CallError::Unreached)
-                    ) {
-                        // Nothing reached the owner: the group may be placed
-                        // again. Not `Busy`: an answer dropped for want of
-                        // memory is `Busy` too, after the owner applied it.
-                        // ALLOC: error path; one reason grows by the mark.
-                        why.push(' ');
-                        why.push_str(crate::writer::owner_lost::NOT_SENT_MARK);
-                    }
+                    let why = e.to_string();
                     let kind = if why.contains(NOT_OWNER_MARK) {
                         self.owners.clear();
                         crate::writer::NOT_OWNER

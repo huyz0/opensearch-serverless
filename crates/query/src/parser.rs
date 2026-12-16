@@ -1,6 +1,7 @@
 //! A recursive-descent parser for the statements of slice 1.
 
 use crate::ast::{Dialect, Item, Order, Select, Statement};
+use crate::bound::Bound;
 use crate::lexer::{Kind, Token, lex};
 use crate::{Error, Limits};
 
@@ -20,7 +21,7 @@ const RESERVED: [&str; 8] = [
     "select", "from", "where", "group", "order", "by", "having", "limit",
 ];
 
-const STOP: [&str; 14] = [
+pub(crate) const STOP: [&str; 14] = [
     "where", "order", "limit", "group", "having", "join", "union", "inner", "left", "right",
     "cross", "offset", "on", "full",
 ];
@@ -31,6 +32,19 @@ const STOP: [&str; 14] = [
 ///
 /// A bound passed, a syntax error, or a construct the planner cannot push.
 pub fn parse(sql: &str, limits: &Limits) -> Result<Statement, Error> {
+    parse_with(sql, limits, None)
+}
+
+/// Parses one statement whose `?` placeholders take `params` in order.
+///
+/// # Errors
+///
+/// As [`parse`], and more placeholders than `params`.
+pub fn parse_with(
+    sql: &str,
+    limits: &Limits,
+    params: Option<&[Bound]>,
+) -> Result<Statement, Error> {
     let first = sql.split_whitespace().next().map(str::to_ascii_lowercase);
     match first.as_deref() {
         None => return Err(Error::empty()),
@@ -40,7 +54,7 @@ pub fn parse(sql: &str, limits: &Limits) -> Result<Statement, Error> {
         }
         Some(_) => {}
     }
-    let tokens = lex(sql, limits)?;
+    let tokens = lex(sql, limits, params)?;
     let mut p = Parser {
         tokens,
         at: 0,
@@ -206,14 +220,7 @@ impl Parser {
 
     fn select(&mut self) -> Result<Select, Error> {
         let distinct = self.eat_word("distinct");
-        // ALLOC: bounded by the token limit.
-        let mut items = Vec::new();
-        loop {
-            items.push(self.item()?);
-            if !self.eat_sym(",") {
-                break;
-            }
-        }
+        let (items, windows) = self.select_items()?;
         if !self.is_word("from") && self.constant_items(&items) {
             return Ok(Select {
                 dialect: Dialect::Sql,
@@ -222,7 +229,8 @@ impl Parser {
                 filter: None,
                 distinct,
                 group: Vec::new(),
-                having: None,
+                having: Vec::new(),
+                having_or: Vec::new(),
                 order: Vec::new(),
                 limit: None,
                 offset: 0,
@@ -231,16 +239,23 @@ impl Parser {
                 flatten: Vec::new(),
                 windows: Vec::new(),
                 after: None,
+                reverse_page: false,
                 join: None,
             });
         }
         self.expect_word("from")?;
         let from = self.table()?;
         let alias = self.alias()?;
-        if self.is_sym(",") {
-            return Err(Error::unsupported(
-                "selecting from several tables (a join) is not supported",
-            ));
+        let from = if self.is_sym(",") {
+            self.more_tables(from, alias.is_some())?
+        } else {
+            vec![from]
+        };
+        if self.is_word("join") || self.is_word("inner") || self.is_word("left") {
+            let [only] = <[String; 1]>::try_from(from).map_err(|_| {
+                Error::unsupported("a JOIN after several tables in FROM is not supported")
+            })?;
+            return self.sql_join(items, (only, alias));
         }
         for stop in ["join", "inner", "left", "right", "cross", "full", "union"] {
             if self.is_word(stop) {
@@ -253,26 +268,28 @@ impl Parser {
         let mut sel = Select {
             dialect: Dialect::Sql,
             items,
-            from: vec![from],
+            from,
             filter: None,
             distinct,
             group: Vec::new(),
-            having: None,
+            having: Vec::new(),
+            having_or: Vec::new(),
             order: Vec::new(),
             limit: None,
             offset: 0,
             dedup: Vec::new(),
             fills: Vec::new(),
             flatten: Vec::new(),
-            windows: Vec::new(),
+            windows,
             after: None,
+            reverse_page: false,
             join: None,
         };
         if self.eat_word("where") {
             sel.filter = Some(self.or(alias.as_deref())?);
         }
         sel.group = self.group_by(alias.as_deref())?;
-        sel.having = self.having(alias.as_deref())?;
+        sel.having = self.having(alias.as_deref())?.into_iter().collect();
         if self.eat_word("order") {
             self.expect_word("by")?;
             loop {
@@ -315,6 +332,7 @@ impl Parser {
                 }
             }
         }
+        Self::windows_ok(&mut sel, alias.as_deref())?;
         for item in &mut sel.items {
             if let Item::Field(name, _) = item {
                 *name = strip_alias(name, alias.as_deref());
@@ -332,7 +350,7 @@ impl Parser {
         self.fail()
     }
 
-    fn table(&mut self) -> Result<String, Error> {
+    pub(crate) fn table(&mut self) -> Result<String, Error> {
         match self.peek().cloned() {
             Some(Kind::Word(w) | Kind::Quoted(w)) => {
                 self.bump();
@@ -350,7 +368,7 @@ impl Parser {
         }
     }
 
-    fn alias(&mut self) -> Result<Option<String>, Error> {
+    pub(crate) fn alias(&mut self) -> Result<Option<String>, Error> {
         if self.eat_word("as") {
             return match self.peek().cloned() {
                 Some(Kind::Word(w) | Kind::Quoted(w)) => {
@@ -373,7 +391,7 @@ impl Parser {
         }
     }
 
-    fn item(&mut self) -> Result<Item, Error> {
+    pub(crate) fn item(&mut self) -> Result<Item, Error> {
         if self.eat_sym("*") {
             return Ok(Item::Star);
         }
@@ -446,7 +464,9 @@ impl Parser {
             }
         }
         if self.is_word("over") {
-            return Err(Error::unsupported("window functions are not supported yet"));
+            return Err(Error::unsupported(
+                "a window function over this is not supported",
+            ));
         }
         Ok(out)
     }

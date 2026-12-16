@@ -21,15 +21,23 @@ use crate::admission::{Permit, QueueEvent, SearchAdmission};
 pub(crate) struct Entry {
     pub(crate) stream: TcpStream,
     pub(crate) bytes: Vec<u8>,
+    /// What the edge vouched for about the connection.
+    pub(crate) facts: Option<Arc<crate::preface::EdgeFacts>>,
     tenant: Arc<str>,
     since: Instant,
 }
 
 impl Entry {
-    pub(crate) fn new(stream: TcpStream, bytes: Vec<u8>, tenant: Arc<str>) -> Self {
+    pub(crate) fn new(stream: TcpStream, ticket: crate::shared::ParkTicket) -> Self {
+        let crate::shared::ParkTicket {
+            tenant,
+            bytes,
+            facts,
+        } = ticket;
         Self {
             stream,
             bytes,
+            facts,
             tenant,
             since: Instant::now(),
         }
@@ -106,7 +114,7 @@ fn answer(stream: &TcpStream, bytes: &[u8]) {
 
 /// Whether the peer has closed: a non-blocking peek reads end of stream or
 /// an error. Bytes pending are not a close.
-fn peer_closed(stream: &TcpStream) -> bool {
+pub(crate) fn peer_closed(stream: &TcpStream) -> bool {
     if stream.set_nonblocking(true).is_err() {
         return true;
     }
@@ -118,6 +126,30 @@ fn peer_closed(stream: &TcpStream) -> bool {
         Ok(_) => false,
         Err(e) => !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
     }
+}
+
+/// Whether the peer has closed, asked while another thread may be reading or
+/// writing the stream: one `recv(MSG_PEEK | MSG_DONTWAIT)`, which does not
+/// touch the socket's blocking mode. Where that is not available it is
+/// [`peer_closed`].
+#[cfg(unix)]
+pub(crate) fn peer_gone(stream: &TcpStream) -> bool {
+    use rustix::net::{RecvFlags, recv};
+    let mut one = [0u8; 1];
+    match recv(stream, &mut one[..], RecvFlags::PEEK | RecvFlags::DONTWAIT) {
+        Ok((_, 0)) => true,
+        Ok(_) => false,
+        Err(e) => {
+            let kind = std::io::Error::from(e).kind();
+            !matches!(kind, ErrorKind::WouldBlock | ErrorKind::Interrupted)
+        }
+    }
+}
+
+/// As the Unix form, by flipping the socket's blocking mode.
+#[cfg(not(unix))]
+pub(crate) fn peer_gone(stream: &TcpStream) -> bool {
+    peer_closed(stream)
 }
 
 /// Whether a sweep is due: a full idle poll has passed since the last.

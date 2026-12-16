@@ -90,8 +90,10 @@ impl WriterRole {
             .cloned()
     }
 
-    /// Sends a group to `node`, forgetting where a shard is held when the
-    /// node could not apply it.
+    /// Sends a group to `node`, and while `serverless.write.hold_millis`
+    /// allows, places it again, on whoever owns the shard now, as long as it
+    /// reached no one (the owner refused the connection or its lease is
+    /// gone). It then waits for the new owner instead of failing.
     pub(crate) fn forward(
         &self,
         node: &str,
@@ -99,11 +101,92 @@ impl WriterRole {
         shard: u32,
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
+        self.forward_from(&super::hold::BulkHold::start(), node, index, shard, group)
+    }
+
+    /// [`Self::forward`] with the hold window counted from `started`, the
+    /// start of the bulk, so groups sent in later waves share its one window.
+    /// A group stops waiting once `peer`, the client of the bulk, has gone:
+    /// nobody is left to read the answer.
+    pub(crate) fn forward_from(
+        &self,
+        bulk: &super::hold::BulkHold,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+        group: &[Planned<'_>],
+    ) -> Vec<ItemResult> {
+        let mut results = self.forward_once(node, index, shard, group);
+        let window = self.hold.window();
+        if window.is_zero() || !results.first().is_some_and(reached_no_one) {
+            return results;
+        }
+        // A group past the node's cap fails at once, as it did without the
+        // hold: a held group pins a request thread.
+        let Some(_place) = self.hold.enter_for(bulk) else {
+            return results;
+        };
+        // The window counts from the first send; one that cannot be added is
+        // no window.
+        let Some(until) = bulk.started.checked_add(window) else {
+            return results;
+        };
+        let mut last = node.to_owned();
+        let mut attempt = 0u32;
+        while results.first().is_some_and(reached_no_one) {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            if bulk.client_gone() {
+                break;
+            }
+            self.hold.sleep(super::hold::pause(attempt).min(left));
+            if self.hold.stopped() || bulk.client_gone() {
+                break;
+            }
+            attempt = attempt.saturating_add(1);
+            results = match self.routes.owner(index, shard) {
+                Owner::Node(next) => {
+                    // A resend waits no longer than what is left of the window.
+                    let left = until.saturating_duration_since(std::time::Instant::now());
+                    let sent = crate::forward::capped(left.max(super::hold::MIN_RESEND), || {
+                        self.forward_once(&next, index, shard, group)
+                    });
+                    last = next;
+                    sent
+                }
+                // This node owns it now: one take, whose answer is final, so
+                // a real open failure is not retried into the window's end.
+                Owner::Local => {
+                    return self.take_after_refusal(&last, index, shard, group, results);
+                }
+            };
+        }
+        results
+    }
+
+    /// Sends a group to `node` once, forgetting where a shard is held when
+    /// the node could not apply it.
+    fn forward_once(
+        &self,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+        group: &[Planned<'_>],
+    ) -> Vec<ItemResult> {
         let mut results = self.routes.forward(node, index, shard, group);
-        if super::owner_lost::not_sent(&results) {
-            // Nothing reached the owner: place the group again on whoever
-            // owns the shard now, waiting a bounded time for a takeover.
-            results = self.place_again(node, index, shard, group, results);
+        if results.first().is_some_and(refused_as_gone) {
+            // Nothing reached the owner and its lease is revoked: place the
+            // group again, once, on whoever owns the shard now.
+            results = match self.routes.owner(index, shard) {
+                Owner::Node(next) if next != node => {
+                    self.routes.forward(&next, index, shard, group)
+                }
+                // Applied here or sent where the head names, never forwarded
+                // through this method again.
+                _ => self.take_after_refusal(node, index, shard, group, results),
+            };
         }
         if results
             .iter()
@@ -124,7 +207,7 @@ impl WriterRole {
     /// applies the group where it names, once; if the head names no one else,
     /// this node takes the shard, as the peer's own convention for a refused
     /// steered write says the sender does.
-    pub(super) fn take_after_refusal(
+    fn take_after_refusal(
         &self,
         node: &str,
         index: &IndexInfo,
@@ -192,6 +275,9 @@ impl WriterRole {
         group: &[Planned<'_>],
         entered: bool,
     ) -> Vec<ItemResult> {
+        if !self.lease_standing() {
+            return Self::lapsed_results(group);
+        }
         // A unit a split here retired: its halves take the group.
         if let Some(split) = self.splits.get(&index.uuid, shard) {
             return self.apply_split(index, split, group);
@@ -256,6 +342,21 @@ fn leaving_pause(read: u32) -> std::time::Duration {
     LEAVING_PAUSE
         .saturating_mul(1u32.checked_shl(read).unwrap_or(u32::MAX))
         .min(LEAVING_PAUSE_MAX)
+}
+
+/// Whether a forward found its owner gone before sending anything.
+fn refused_as_gone(result: &ItemResult) -> bool {
+    matches!(result, ItemResult::Failed { error, .. } if error.kind() == crate::cluster_owner::OWNER_GONE)
+}
+
+/// Whether a forward reached no one: the owner refused the connection, its
+/// host could not be reached before anything was sent, or its lease is
+/// gone. Nothing was applied, so the group may be placed again.
+fn reached_no_one(result: &ItemResult) -> bool {
+    refused_as_gone(result)
+        || matches!(result, ItemResult::Failed { status: 503, error }
+            if error.reason().ends_with(crate::cluster_owner::REFUSED_MARK)
+                || error.reason().ends_with(crate::cluster_owner::UNREACHED_MARK))
 }
 
 /// Whether a forward was refused because the peer does not own the shard.

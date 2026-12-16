@@ -19,6 +19,7 @@ mod election;
 mod failed_reads;
 mod head_registers;
 mod heads;
+mod heads_revoked;
 mod java;
 mod ledger;
 mod missed;

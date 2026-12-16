@@ -221,3 +221,16 @@ fn the_models_a_mapping_names_are_loaded_before_its_segments_open() {
     drop(loader);
     assert!(ensure(&named(&["a"])).is_ok());
 }
+
+// docs/specs/knn-plugin-api AC-38: a Faiss inner-product distance is the negated product.
+#[test]
+fn a_faiss_inner_product_max_distance_is_a_negated_product_and_lucene_keeps_the_product() {
+    use super::{Mode, radial::threshold};
+    use crate::mapping::{Engine, Space};
+    let at = |d: f32, engine| threshold(Mode::MaxDistance(d), Space::InnerProduct, engine).unwrap();
+    assert!((at(0.5, Engine::Faiss) - 1.0 / 1.5).abs() < 1e-6);
+    assert!((at(2.0, Engine::Faiss) - 1.0 / 3.0).abs() < 1e-6);
+    assert!((at(-0.5, Engine::Faiss) - 1.5).abs() < 1e-6);
+    assert!((at(0.5, Engine::Lucene) - 1.5).abs() < 1e-6);
+    assert!((at(-0.5, Engine::Lucene) - 1.0 / 1.5).abs() < 1e-6);
+}

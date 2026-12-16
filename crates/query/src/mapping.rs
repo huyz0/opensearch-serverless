@@ -8,8 +8,9 @@ use crate::Error;
 
 /// How deep a mapping's objects may nest before it is refused.
 const MAX_DEPTH: usize = 32;
-/// How many fields a mapping may flatten to before it is refused.
-const MAX_FIELDS: usize = 20_000;
+/// How many fields a mapping may flatten to before it is refused: the most
+/// `index.mapping.total_fields.limit` lets an index set.
+const MAX_FIELDS: usize = 50_000;
 
 /// One leaf field.
 #[derive(Debug, Clone, PartialEq, Eq)]

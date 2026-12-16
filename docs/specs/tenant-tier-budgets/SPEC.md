@@ -7,7 +7,7 @@ Roadmap R13.4: the budget a tenant's cost is judged against, by tier, as in the 
 ## Change
 
 - An index can be created with `index.serverless.cost.tier` (`small`, `standard` or `large`) and `index.serverless.cost.budget` (cost units a minute, a positive whole number; it wins over the tier). Both are kept in the descriptor's settings next to the bucket group, and a writer node that opens a shard of the index tells the levels. Any other index setting is still refused at create.
-- Node settings: `OSS_TENANT_BUDGET_SMALL` (20), `OSS_TENANT_BUDGET_STANDARD` (200), `OSS_TENANT_BUDGET_PER_MINUTE` (2,000, the large tier), and `OSS_TENANT_DEFAULT_TIER` (`small`, `standard`, `large`; unset it is `large` in `observe`, so no one is flagged before budgets are chosen, and `standard` in `enforce`).
+- Node settings: `serverless.tenant.budget.small` (20), `serverless.tenant.budget.standard` (200), `serverless.tenant.budget.large` (2,000, the large tier), and `serverless.tenant.default_tier` (`small`, `standard`, `large`; unset it is `large` in `observe`, so no one is flagged before budgets are chosen, and `standard` in `enforce`).
 - A tenant's budget is the largest of its indices' budgets (an index with none has the default tier's). The tick judges each tenant against it, and the usage report shows it as `budget_per_minute`.
 - Not in this change: a cluster setting for the tier budgets. Changing the tier or budget of an existing index is [tenant-cost-settings-update](../tenant-cost-settings-update/SPEC.md).
 
@@ -30,8 +30,10 @@ Unchanged: the settings ride in the descriptor create already writes.
 
 ## Switch
 
-Rides `OSS_TENANT_LEVELS`: in `observe` the budgets only decide which level is reported.
+Rides `serverless.tenant.levels`: in `observe` the budgets only decide which level is reported.
 
 ## Risks
 
 - A tenant of one big index and many small ones is judged against the big one's budget (the largest wins), so a noisy small index hides behind it.
+
+The tenant and shard-cap variables of the original text are cluster settings read at node start; the old variables are ignored with a warning ([ADR 0191](../../adr/0191-operational-settings-are-persisted-not-env.md)).

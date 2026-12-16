@@ -55,12 +55,16 @@ pub(super) struct Opening<'a> {
     pub(super) mapping: Arc<Mapping>,
     /// The modules its index pins, when it does.
     pub(super) modules: Option<&'a dyn PinnedModules>,
+    /// The analyzers its index defines in `index.analysis`.
+    pub(super) analysis: Option<Arc<oss_doc::lucene::custom::Registry>>,
     /// Its `index.percolator.map_unmapped_fields_as_text`.
     pub(super) unmapped_as_text: bool,
     /// The stored-field and vector format for new segments.
     pub(super) format: oss_writer::index::knn::WriterFormat,
     /// How long an in-memory delete version survives.
     pub(super) gc_deletes: Option<u64>,
+    /// Its `index.context_aware.enabled`.
+    pub(super) context_aware: Option<usize>,
 }
 
 /// Puts a set of modules back to live writes when a replay ends, however it
@@ -105,9 +109,11 @@ impl WriterRole {
             Opening {
                 mapping: mapping.into(),
                 modules: None,
+                analysis: None,
                 unmapped_as_text: false,
                 format: Default::default(),
                 gc_deletes: Some(oss_writer::index::GC_DELETES_MILLIS),
+                context_aware: None,
             },
             |_| Ok(()),
             |_| Ok(None),
@@ -165,8 +171,9 @@ impl WriterRole {
                 opening.unmapped_as_text,
                 opening.format,
                 opening.gc_deletes,
+                opening.context_aware,
             ),
-            (opening.modules, models),
+            (opening.modules, models, opening.analysis),
             now_millis,
             self.merging_for_open(&index.name, &index.uuid),
             fill,

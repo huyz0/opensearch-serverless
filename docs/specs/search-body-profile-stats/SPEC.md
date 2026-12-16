@@ -6,14 +6,14 @@ The body-keys part of the `_search` refusals of [compatibility](../../compatibil
 
 ## Change
 
-- `profile` of `false` is read and changes nothing, as `SearchSourceBuilder` reads it. `profile: true` stays refused: a profile answer is not built.
+- `profile` of `false` is read and changes nothing, as `SearchSourceBuilder` reads it. `profile: true` is served by [search-profile](../search-profile/SPEC.md).
 - `stats` as an array of strings is read and changes nothing: this node keeps no per-group search statistics, and the search answers as it would without the key. An element that is not a string is refused as not supported.
 - Not here: `stored_fields`, `fields`, `indices_boost` and `ext`, which stay refused.
 
 ## Acceptance criteria
 
 - AC-1: a body with `"profile":false` and one with `"stats":["a","b"]` (alone or together) answer 200 with the body the same search answers without them (`took` aside).
-- AC-2: `"profile":true` and a `stats` element that is not a string answer 400 "not supported by this node yet".
+- AC-2: a `stats` element that is not a string answers 400 "not supported by this node yet".
 
 ## S3 request budget
 

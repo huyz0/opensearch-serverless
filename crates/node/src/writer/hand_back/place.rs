@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use oss_cluster::placement::{ShardKey, owner_weighted, owner_with_added};
+use oss_cluster::placement::{owner_weighted, owner_with_added};
 use oss_format::NodeLease;
 
 use super::Misplaced;
@@ -67,7 +67,7 @@ impl WriterRole {
             let Some(name) = self.names.name_of(&key.0) else {
                 continue;
             };
-            let shard = ShardKey::new(&name, i32::try_from(key.1).unwrap_or(i32::MAX));
+            let shard = self.routes.placement_key(&name, key.1);
             let kept = before
                 .get(&key)
                 .filter(|(id, _)| ids.binary_search(&id.as_str()).is_ok());

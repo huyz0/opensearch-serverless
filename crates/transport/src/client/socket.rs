@@ -11,12 +11,14 @@ use std::time::{Duration, Instant};
 use super::{CallError, Connection};
 use crate::channel::{ChannelError, FrameReader, HeldFrame, Inbound};
 use crate::exception::{ExceptionKind, RemoteException, ids};
+use crate::traffic::Traffic;
 
 pub(super) fn send_and_wait(
     connection: &Connection,
     frame: &[u8],
     answer: &Receiver<Result<HeldFrame, CallError>>,
     (deadline, give_up): (Instant, &dyn Fn() -> bool),
+    traffic: &Traffic,
     written: impl FnOnce(),
 ) -> Result<HeldFrame, CallError> {
     {
@@ -31,6 +33,7 @@ pub(super) fn send_and_wait(
             let _ = writer.shutdown(std::net::Shutdown::Both);
             return Err(io_error(e));
         }
+        traffic.sent(frame.len());
     }
     written();
     loop {
@@ -69,6 +72,7 @@ pub(super) fn wait_readable(
                     .map_err(io_error)?;
                 return Ok(());
             }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e)
                 if matches!(
                     e.kind(),
@@ -91,10 +95,16 @@ pub(super) fn wait_readable(
 pub const GIVE_UP_EVERY: Duration = Duration::from_millis(250);
 
 /// Routes a socket's answers to their waiters until it closes.
-pub(super) fn route(mut stream: TcpStream, reader: &FrameReader, connection: &Connection) {
+pub(super) fn route(
+    mut stream: TcpStream,
+    reader: &FrameReader,
+    connection: &Connection,
+    traffic: &Traffic,
+) {
     loop {
         match reader.read(&mut stream, |_, _| Ok(())) {
             Ok(Some(Inbound::Frame(frame))) => {
+                traffic.received(frame.header.wire_bytes());
                 let waiter = connection
                     .waiters
                     .lock()

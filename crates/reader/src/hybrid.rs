@@ -325,7 +325,7 @@ pub(crate) fn search_at_effort<S: BlobStore + 'static>(
         // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
         Vec::new()
     } else {
-        crate::fetch::script_fields::all(source, &meta.mapping)?
+        crate::fetch::script_fields::all(source, (&meta.mapping, &meta.analysis))?
     };
     // The total and the aggregations cover every document any sub-query
     // matches: one pass over the sub-queries as a `should`, no hits.
@@ -419,6 +419,7 @@ fn shared_knn<S: BlobStore + 'static>(
         max_doc: shard.reader.max_doc(),
         knn: None,
         pinned,
+        custom: meta.analysis.registry(),
         now_millis,
         shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
         volatile: None,

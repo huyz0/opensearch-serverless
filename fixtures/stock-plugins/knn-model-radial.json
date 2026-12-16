@@ -1,0 +1,4386 @@
+{
+  "name": "k-NN radial and filtered search over a model-mapped field",
+  "description": "Radial (min_score, max_distance), filtered and option searches over a knn_vector field mapped from a trained IVF model, for l2 and innerproduct, as the stock plugin 3.10.0 answers them.",
+  "setup": "index compat-radtrain: 300 documents with a 3-dimensional vector v from seed 11",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "placeholders": "`{label}` in a request is the value the step that captured it received; `<label>` in a response is where that value appeared. `<volatile>` is a time, a counter or a generated value that differs on every run.",
+  "steps": [
+    {
+      "name": "train l2",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_knn/models/compat-rl2/_train",
+        "body": {
+          "training_index": "compat-radtrain",
+          "training_field": "v",
+          "dimension": 3,
+          "method": {
+            "name": "ivf",
+            "engine": "faiss",
+            "space_type": "l2",
+            "parameters": {
+              "nlist": 4,
+              "nprobes": 4
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "model_id": "compat-rl2"
+        }
+      }
+    },
+    {
+      "name": "l2 state",
+      "request": {
+        "method": "GET",
+        "path": "/_plugins/_knn/models/compat-rl2"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "model_id": "compat-rl2",
+          "model_blob": "<volatile>",
+          "state": "created",
+          "timestamp": "<volatile>",
+          "description": "",
+          "error": "",
+          "space_type": "l2",
+          "dimension": 3,
+          "engine": "faiss",
+          "training_node_assignment": "<volatile>",
+          "model_definition": {
+            "name": "ivf",
+            "parameters": {
+              "nprobes": 4,
+              "nlist": 4,
+              "encoder": {
+                "name": "flat",
+                "parameters": {}
+              }
+            }
+          },
+          "data_type": "float",
+          "compression_level": "1x",
+          "model_version": "3.10.0"
+        }
+      }
+    },
+    {
+      "name": "train ip",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_knn/models/compat-rip/_train",
+        "body": {
+          "training_index": "compat-radtrain",
+          "training_field": "v",
+          "dimension": 3,
+          "method": {
+            "name": "ivf",
+            "engine": "faiss",
+            "space_type": "innerproduct",
+            "parameters": {
+              "nlist": 4,
+              "nprobes": 4
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "model_id": "compat-rip"
+        }
+      }
+    },
+    {
+      "name": "ip state",
+      "request": {
+        "method": "GET",
+        "path": "/_plugins/_knn/models/compat-rip"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "model_id": "compat-rip",
+          "model_blob": "<volatile>",
+          "state": "created",
+          "timestamp": "<volatile>",
+          "description": "",
+          "error": "",
+          "space_type": "innerproduct",
+          "dimension": 3,
+          "engine": "faiss",
+          "training_node_assignment": "<volatile>",
+          "model_definition": {
+            "name": "ivf",
+            "parameters": {
+              "nprobes": 4,
+              "nlist": 4,
+              "encoder": {
+                "name": "flat",
+                "parameters": {}
+              }
+            }
+          },
+          "data_type": "float",
+          "compression_level": "1x",
+          "model_version": "3.10.0"
+        }
+      }
+    },
+    {
+      "name": "create compat-radl2",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-radl2",
+        "body": {
+          "settings": {
+            "index.knn": true,
+            "number_of_shards": 1,
+            "number_of_replicas": 0
+          },
+          "mappings": {
+            "properties": {
+              "v": {
+                "type": "knn_vector",
+                "model_id": "compat-rl2"
+              },
+              "tag": {
+                "type": "keyword"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": "compat-radl2"
+        }
+      }
+    },
+    {
+      "name": "index compat-radl2",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "raw": "{\"index\": {\"_id\": \"0\"}}\n{\"v\": [-0.095, 0.12, 0.848], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"1\"}}\n{\"v\": [-0.069, 0.016, 0.175], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"2\"}}\n{\"v\": [-0.631, 0.024, 0.26], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"3\"}}\n{\"v\": [0.586, -0.812, -0.393], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"4\"}}\n{\"v\": [-0.819, 0.619, 0.387], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"5\"}}\n{\"v\": [-0.916, 0.964, 0.93], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"6\"}}\n{\"v\": [0.308, 0.231, -0.685], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"7\"}}\n{\"v\": [-0.97, 0.057, -0.881], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"8\"}}\n{\"v\": [-0.62, -0.516, -0.94], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"9\"}}\n{\"v\": [-0.072, -0.119, 0.685], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"10\"}}\n{\"v\": [0.038, 0.281, -0.0], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"11\"}}\n{\"v\": [0.325, -0.085, -0.444], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"12\"}}\n{\"v\": [0.995, 0.991, 0.68], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"13\"}}\n{\"v\": [0.416, -0.369, -0.541], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"14\"}}\n{\"v\": [-0.422, -0.86, 0.533], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"15\"}}\n{\"v\": [-0.199, 0.693, -0.227], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"16\"}}\n{\"v\": [0.916, 0.695, -0.999], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"17\"}}\n{\"v\": [-0.581, 0.821, -0.06], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"18\"}}\n{\"v\": [0.961, -0.205, -0.854], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"19\"}}\n{\"v\": [0.259, 0.557, -0.46], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"20\"}}\n{\"v\": [-0.826, -0.335, 0.928], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"21\"}}\n{\"v\": [0.516, -0.764, -0.507], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"22\"}}\n{\"v\": [-0.798, -0.88, 0.594], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"23\"}}\n{\"v\": [-0.645, 0.119, -0.105], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"24\"}}\n{\"v\": [-0.619, 0.464, -0.738], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"25\"}}\n{\"v\": [0.287, -0.767, -0.158], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"26\"}}\n{\"v\": [-0.574, -0.46, 0.942], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"27\"}}\n{\"v\": [0.607, -0.392, 0.77], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"28\"}}\n{\"v\": [-0.579, -0.211, 0.709], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"29\"}}\n{\"v\": [0.284, -0.799, 0.979], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"30\"}}\n{\"v\": [-0.574, -0.483, 0.545], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"31\"}}\n{\"v\": [-0.342, -0.407, -0.853], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"32\"}}\n{\"v\": [-0.82, 0.165, -0.514], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"33\"}}\n{\"v\": [0.203, -0.257, -0.094], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"34\"}}\n{\"v\": [0.918, -0.033, 0.149], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"35\"}}\n{\"v\": [0.733, -0.634, -0.692], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"36\"}}\n{\"v\": [0.817, 0.636, -0.501], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"37\"}}\n{\"v\": [-0.62, 0.479, 0.881], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"38\"}}\n{\"v\": [-0.607, 0.9, 0.764], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"39\"}}\n{\"v\": [0.207, -0.157, -0.792], \"tag\": \"a\"}\n"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "0",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "4",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "5",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "6",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "7",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "8",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "10",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "11",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "12",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "13",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "14",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "15",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "16",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "17",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "18",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "19",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "20",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "21",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "22",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "23",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "24",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "25",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "26",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "27",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "28",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "29",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "30",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "31",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "32",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "33",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "34",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "35",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "36",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "37",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "38",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radl2",
+                "_id": "39",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "create compat-radip",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-radip",
+        "body": {
+          "settings": {
+            "index.knn": true,
+            "number_of_shards": 1,
+            "number_of_replicas": 0
+          },
+          "mappings": {
+            "properties": {
+              "v": {
+                "type": "knn_vector",
+                "model_id": "compat-rip"
+              },
+              "tag": {
+                "type": "keyword"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": "compat-radip"
+        }
+      }
+    },
+    {
+      "name": "index compat-radip",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "raw": "{\"index\": {\"_id\": \"0\"}}\n{\"v\": [-0.095, 0.12, 0.848], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"1\"}}\n{\"v\": [-0.069, 0.016, 0.175], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"2\"}}\n{\"v\": [-0.631, 0.024, 0.26], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"3\"}}\n{\"v\": [0.586, -0.812, -0.393], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"4\"}}\n{\"v\": [-0.819, 0.619, 0.387], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"5\"}}\n{\"v\": [-0.916, 0.964, 0.93], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"6\"}}\n{\"v\": [0.308, 0.231, -0.685], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"7\"}}\n{\"v\": [-0.97, 0.057, -0.881], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"8\"}}\n{\"v\": [-0.62, -0.516, -0.94], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"9\"}}\n{\"v\": [-0.072, -0.119, 0.685], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"10\"}}\n{\"v\": [0.038, 0.281, -0.0], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"11\"}}\n{\"v\": [0.325, -0.085, -0.444], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"12\"}}\n{\"v\": [0.995, 0.991, 0.68], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"13\"}}\n{\"v\": [0.416, -0.369, -0.541], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"14\"}}\n{\"v\": [-0.422, -0.86, 0.533], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"15\"}}\n{\"v\": [-0.199, 0.693, -0.227], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"16\"}}\n{\"v\": [0.916, 0.695, -0.999], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"17\"}}\n{\"v\": [-0.581, 0.821, -0.06], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"18\"}}\n{\"v\": [0.961, -0.205, -0.854], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"19\"}}\n{\"v\": [0.259, 0.557, -0.46], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"20\"}}\n{\"v\": [-0.826, -0.335, 0.928], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"21\"}}\n{\"v\": [0.516, -0.764, -0.507], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"22\"}}\n{\"v\": [-0.798, -0.88, 0.594], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"23\"}}\n{\"v\": [-0.645, 0.119, -0.105], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"24\"}}\n{\"v\": [-0.619, 0.464, -0.738], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"25\"}}\n{\"v\": [0.287, -0.767, -0.158], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"26\"}}\n{\"v\": [-0.574, -0.46, 0.942], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"27\"}}\n{\"v\": [0.607, -0.392, 0.77], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"28\"}}\n{\"v\": [-0.579, -0.211, 0.709], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"29\"}}\n{\"v\": [0.284, -0.799, 0.979], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"30\"}}\n{\"v\": [-0.574, -0.483, 0.545], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"31\"}}\n{\"v\": [-0.342, -0.407, -0.853], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"32\"}}\n{\"v\": [-0.82, 0.165, -0.514], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"33\"}}\n{\"v\": [0.203, -0.257, -0.094], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"34\"}}\n{\"v\": [0.918, -0.033, 0.149], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"35\"}}\n{\"v\": [0.733, -0.634, -0.692], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"36\"}}\n{\"v\": [0.817, 0.636, -0.501], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"37\"}}\n{\"v\": [-0.62, 0.479, 0.881], \"tag\": \"a\"}\n{\"index\": {\"_id\": \"38\"}}\n{\"v\": [-0.607, 0.9, 0.764], \"tag\": \"b\"}\n{\"index\": {\"_id\": \"39\"}}\n{\"v\": [0.207, -0.157, -0.792], \"tag\": \"a\"}\n"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "0",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "4",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "6",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "7",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "8",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "9",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "10",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "11",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "12",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "13",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "14",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "15",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "16",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "17",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "18",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "19",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "20",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "21",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "22",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "23",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "24",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "25",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "26",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "27",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "28",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "29",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "30",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "31",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "32",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "33",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "34",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "35",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "36",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "38",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-radip",
+                "_id": "39",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 top k",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 5,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "k": 5
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 5,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": "compat-radl2",
+                "_id": "0",
+                "_score": 1.0
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_score": 0.9223229
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "28",
+                "_score": 0.73360145
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "37",
+                "_score": 0.71144253
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "1",
+                "_score": 0.6828637
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 min_score 0.5",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "min_score": 0.5
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 13,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": "compat-radl2",
+                "_id": "0",
+                "_score": 1.0
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_score": 0.9223229
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "28",
+                "_score": 0.73360145
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "37",
+                "_score": 0.71144253
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "1",
+                "_score": 0.6828637
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "26",
+                "_score": 0.6350509
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "2",
+                "_score": 0.6089184
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "30",
+                "_score": 0.5935215
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "20",
+                "_score": 0.57215244
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "27",
+                "_score": 0.56784886
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "10",
+                "_score": 0.56730705
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "38",
+                "_score": 0.5325948
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "4",
+                "_score": 0.50360125
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 min_score 0.9",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "min_score": 0.9
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": "compat-radl2",
+                "_id": "0",
+                "_score": 1.0
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_score": 0.9223229
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 max_distance 0.5",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "max_distance": 0.5
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 5,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": "compat-radl2",
+                "_id": "0",
+                "_score": 1.0
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_score": 0.9223229
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "28",
+                "_score": 0.73360145
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "37",
+                "_score": 0.71144253
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "1",
+                "_score": 0.6828637
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 max_distance 2",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "max_distance": 2
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 25,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": "compat-radl2",
+                "_id": "0",
+                "_score": 1.0
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_score": 0.9223229
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "28",
+                "_score": 0.73360145
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "37",
+                "_score": 0.71144253
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "1",
+                "_score": 0.6828637
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "26",
+                "_score": 0.6350509
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "2",
+                "_score": 0.6089184
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "30",
+                "_score": 0.5935215
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "20",
+                "_score": 0.57215244
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "27",
+                "_score": 0.56784886
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "10",
+                "_score": 0.56730705
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "38",
+                "_score": 0.5325948
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "4",
+                "_score": 0.50360125
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "29",
+                "_score": 0.49866283
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "33",
+                "_score": 0.4720773
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "14",
+                "_score": 0.46156245
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "23",
+                "_score": 0.45234334
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "5",
+                "_score": 0.41786787
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "15",
+                "_score": 0.40083855
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "34",
+                "_score": 0.39398324
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "17",
+                "_score": 0.39184016
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "22",
+                "_score": 0.39081967
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "11",
+                "_score": 0.34629765
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "25",
+                "_score": 0.3395898
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "12",
+                "_score": 0.3361384
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 min_score with nprobes 1",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "min_score": 0.5,
+                "method_parameters": {
+                  "nprobes": 1
+                }
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 13,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": "compat-radl2",
+                "_id": "0",
+                "_score": 1.0
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_score": 0.9223229
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "28",
+                "_score": 0.73360145
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "37",
+                "_score": 0.71144253
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "1",
+                "_score": 0.6828637
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "26",
+                "_score": 0.6350509
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "2",
+                "_score": 0.6089184
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "30",
+                "_score": 0.5935215
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "20",
+                "_score": 0.57215244
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "27",
+                "_score": 0.56784886
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "10",
+                "_score": 0.56730705
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "38",
+                "_score": 0.5325948
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "4",
+                "_score": 0.50360125
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 min_score with ef_search",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "min_score": 0.5,
+                "method_parameters": {
+                  "ef_search": 10
+                }
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "query_shard_exception",
+                "reason": "failed to create query: Parameters not valid for [FAISS]:[ivf]:[min_score] combination: [Validation Failed: 1: Unknown parameter 'ef_search' found;]",
+                "index": "compat-radl2",
+                "index_uuid": "<volatile>"
+              }
+            ],
+            "type": "search_phase_execution_exception",
+            "reason": "all shards failed",
+            "phase": "query",
+            "grouped": true,
+            "failed_shards": [
+              {
+                "shard": 0,
+                "index": "compat-radl2",
+                "node": "kg_7raU9TZepsI7DkA8HIg",
+                "reason": {
+                  "type": "query_shard_exception",
+                  "reason": "failed to create query: Parameters not valid for [FAISS]:[ivf]:[min_score] combination: [Validation Failed: 1: Unknown parameter 'ef_search' found;]",
+                  "index": "compat-radl2",
+                  "index_uuid": "<volatile>",
+                  "caused_by": {
+                    "type": "illegal_argument_exception",
+                    "reason": "Parameters not valid for [FAISS]:[ivf]:[min_score] combination: [Validation Failed: 1: Unknown parameter 'ef_search' found;]"
+                  }
+                }
+              }
+            ],
+            "caused_by": {
+              "type": "query_shard_exception",
+              "reason": "failed to create query: Parameters not valid for [FAISS]:[ivf]:[min_score] combination: [Validation Failed: 1: Unknown parameter 'ef_search' found;]",
+              "index": "compat-radl2",
+              "index_uuid": "<volatile>",
+              "caused_by": {
+                "type": "illegal_argument_exception",
+                "reason": "Parameters not valid for [FAISS]:[ivf]:[min_score] combination: [Validation Failed: 1: Unknown parameter 'ef_search' found;]"
+              }
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 k with filter",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 5,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "k": 5,
+                "filter": {
+                  "term": {
+                    "tag": "a"
+                  }
+                }
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 5,
+              "relation": "eq"
+            },
+            "max_score": 0.9223229,
+            "hits": [
+              {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_score": 0.9223229
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "37",
+                "_score": 0.71144253
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "1",
+                "_score": 0.6828637
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "27",
+                "_score": 0.56784886
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "29",
+                "_score": 0.49866283
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 min_score with filter",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "min_score": 0.5,
+                "filter": {
+                  "term": {
+                    "tag": "a"
+                  }
+                }
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 4,
+              "relation": "eq"
+            },
+            "max_score": 0.9223229,
+            "hits": [
+              {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_score": 0.9223229
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "37",
+                "_score": 0.71144253
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "1",
+                "_score": 0.6828637
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "27",
+                "_score": 0.56784886
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 max_distance with filter",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "max_distance": 2,
+                "filter": {
+                  "term": {
+                    "tag": "a"
+                  }
+                }
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 12,
+              "relation": "eq"
+            },
+            "max_score": 0.9223229,
+            "hits": [
+              {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_score": 0.9223229
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "37",
+                "_score": 0.71144253
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "1",
+                "_score": 0.6828637
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "27",
+                "_score": 0.56784886
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "29",
+                "_score": 0.49866283
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "33",
+                "_score": 0.4720773
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "23",
+                "_score": 0.45234334
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "5",
+                "_score": 0.41786787
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "15",
+                "_score": 0.40083855
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "17",
+                "_score": 0.39184016
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "11",
+                "_score": 0.34629765
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "25",
+                "_score": 0.3395898
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 expand_nested_docs",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 3,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "k": 3,
+                "expand_nested_docs": true
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "query_shard_exception",
+                "reason": "failed to create query: Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is only supported with a nested field.",
+                "index": "compat-radl2",
+                "index_uuid": "<volatile>"
+              }
+            ],
+            "type": "search_phase_execution_exception",
+            "reason": "all shards failed",
+            "phase": "query",
+            "grouped": true,
+            "failed_shards": [
+              {
+                "shard": 0,
+                "index": "compat-radl2",
+                "node": "kg_7raU9TZepsI7DkA8HIg",
+                "reason": {
+                  "type": "query_shard_exception",
+                  "reason": "failed to create query: Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is only supported with a nested field.",
+                  "index": "compat-radl2",
+                  "index_uuid": "<volatile>",
+                  "caused_by": {
+                    "type": "illegal_argument_exception",
+                    "reason": "Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is only supported with a nested field."
+                  }
+                }
+              }
+            ],
+            "caused_by": {
+              "type": "query_shard_exception",
+              "reason": "failed to create query: Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is only supported with a nested field.",
+              "index": "compat-radl2",
+              "index_uuid": "<volatile>",
+              "caused_by": {
+                "type": "illegal_argument_exception",
+                "reason": "Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is only supported with a nested field."
+              }
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "compat-radl2 rescore",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radl2/_search",
+        "body": {
+          "size": 3,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "k": 3,
+                "rescore": true
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 3,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": "compat-radl2",
+                "_id": "0",
+                "_score": 1.0
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "9",
+                "_score": 0.9223229
+              },
+              {
+                "_index": "compat-radl2",
+                "_id": "28",
+                "_score": 0.73360145
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radip top k",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 5,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "k": 5
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 5,
+              "relation": "eq"
+            },
+            "max_score": 1.9913399,
+            "hits": [
+              {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_score": 1.9913399
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_score": 1.8634679
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "20",
+                "_score": 1.8252139
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "38",
+                "_score": 1.813537
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "26",
+                "_score": 1.798146
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radip min_score 0.5",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "min_score": 0.5
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 40,
+              "relation": "eq"
+            },
+            "max_score": 1.9913399,
+            "hits": [
+              {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_score": 1.9913399
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_score": 1.8634679
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "20",
+                "_score": 1.8252139
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "38",
+                "_score": 1.813537
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "26",
+                "_score": 1.798146
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "0",
+                "_score": 1.7425289
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "29",
+                "_score": 1.7073319
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "28",
+                "_score": 1.6309171
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "12",
+                "_score": 1.601035
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "9",
+                "_score": 1.5734401
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "27",
+                "_score": 1.548255
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "4",
+                "_score": 1.480261
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "22",
+                "_score": 1.473922
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "30",
+                "_score": 1.45873
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "14",
+                "_score": 1.388874
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "2",
+                "_score": 1.2833049
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "1",
+                "_score": 1.156875
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "17",
+                "_score": 1.1028349
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "34",
+                "_score": 1.035182
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "10",
+                "_score": 1.03011
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "23",
+                "_score": 0.98669446
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "15",
+                "_score": 0.9170686
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "33",
+                "_score": 0.8850834
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "25",
+                "_score": 0.79790056
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "32",
+                "_score": 0.7472881
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "19",
+                "_score": 0.741925
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "11",
+                "_score": 0.7054241
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "36",
+                "_score": 0.70119196
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "3",
+                "_score": 0.6727782
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "24",
+                "_score": 0.66166496
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "13",
+                "_score": 0.64826965
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "21",
+                "_score": 0.6366847
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "6",
+                "_score": 0.63194346
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "7",
+                "_score": 0.60676
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "39",
+                "_score": 0.584754
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "35",
+                "_score": 0.5771903
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "31",
+                "_score": 0.5748137
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "8",
+                "_score": 0.55551237
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "18",
+                "_score": 0.54345256
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "16",
+                "_score": 0.54031503
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radip min_score 0.9",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "min_score": 0.9
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 22,
+              "relation": "eq"
+            },
+            "max_score": 1.9913399,
+            "hits": [
+              {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_score": 1.9913399
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_score": 1.8634679
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "20",
+                "_score": 1.8252139
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "38",
+                "_score": 1.813537
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "26",
+                "_score": 1.798146
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "0",
+                "_score": 1.7425289
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "29",
+                "_score": 1.7073319
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "28",
+                "_score": 1.6309171
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "12",
+                "_score": 1.601035
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "9",
+                "_score": 1.5734401
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "27",
+                "_score": 1.548255
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "4",
+                "_score": 1.480261
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "22",
+                "_score": 1.473922
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "30",
+                "_score": 1.45873
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "14",
+                "_score": 1.388874
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "2",
+                "_score": 1.2833049
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "1",
+                "_score": 1.156875
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "17",
+                "_score": 1.1028349
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "34",
+                "_score": 1.035182
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "10",
+                "_score": 1.03011
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "23",
+                "_score": 0.98669446
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "15",
+                "_score": 0.9170686
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radip max_distance 0.5",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "max_distance": 0.5
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 29,
+              "relation": "eq"
+            },
+            "max_score": 1.9913399,
+            "hits": [
+              {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_score": 1.9913399
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_score": 1.8634679
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "20",
+                "_score": 1.8252139
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "38",
+                "_score": 1.813537
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "26",
+                "_score": 1.798146
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "0",
+                "_score": 1.7425289
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "29",
+                "_score": 1.7073319
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "28",
+                "_score": 1.6309171
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "12",
+                "_score": 1.601035
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "9",
+                "_score": 1.5734401
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "27",
+                "_score": 1.548255
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "4",
+                "_score": 1.480261
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "22",
+                "_score": 1.473922
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "30",
+                "_score": 1.45873
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "14",
+                "_score": 1.388874
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "2",
+                "_score": 1.2833049
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "1",
+                "_score": 1.156875
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "17",
+                "_score": 1.1028349
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "34",
+                "_score": 1.035182
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "10",
+                "_score": 1.03011
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "23",
+                "_score": 0.98669446
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "15",
+                "_score": 0.9170686
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "33",
+                "_score": 0.8850834
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "25",
+                "_score": 0.79790056
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "32",
+                "_score": 0.7472881
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "19",
+                "_score": 0.741925
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "11",
+                "_score": 0.7054241
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "36",
+                "_score": 0.70119196
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "3",
+                "_score": 0.6727782
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radip max_distance 2",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "max_distance": 2
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 40,
+              "relation": "eq"
+            },
+            "max_score": 1.9913399,
+            "hits": [
+              {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_score": 1.9913399
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_score": 1.8634679
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "20",
+                "_score": 1.8252139
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "38",
+                "_score": 1.813537
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "26",
+                "_score": 1.798146
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "0",
+                "_score": 1.7425289
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "29",
+                "_score": 1.7073319
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "28",
+                "_score": 1.6309171
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "12",
+                "_score": 1.601035
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "9",
+                "_score": 1.5734401
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "27",
+                "_score": 1.548255
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "4",
+                "_score": 1.480261
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "22",
+                "_score": 1.473922
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "30",
+                "_score": 1.45873
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "14",
+                "_score": 1.388874
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "2",
+                "_score": 1.2833049
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "1",
+                "_score": 1.156875
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "17",
+                "_score": 1.1028349
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "34",
+                "_score": 1.035182
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "10",
+                "_score": 1.03011
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "23",
+                "_score": 0.98669446
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "15",
+                "_score": 0.9170686
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "33",
+                "_score": 0.8850834
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "25",
+                "_score": 0.79790056
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "32",
+                "_score": 0.7472881
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "19",
+                "_score": 0.741925
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "11",
+                "_score": 0.7054241
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "36",
+                "_score": 0.70119196
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "3",
+                "_score": 0.6727782
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "24",
+                "_score": 0.66166496
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "13",
+                "_score": 0.64826965
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "21",
+                "_score": 0.6366847
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "6",
+                "_score": 0.63194346
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "7",
+                "_score": 0.60676
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "39",
+                "_score": 0.584754
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "35",
+                "_score": 0.5771903
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "31",
+                "_score": 0.5748137
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "8",
+                "_score": 0.55551237
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "18",
+                "_score": 0.54345256
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "16",
+                "_score": 0.54031503
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radip min_score with nprobes 1",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "min_score": 0.5,
+                "method_parameters": {
+                  "nprobes": 1
+                }
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 40,
+              "relation": "eq"
+            },
+            "max_score": 1.9913399,
+            "hits": [
+              {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_score": 1.9913399
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_score": 1.8634679
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "20",
+                "_score": 1.8252139
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "38",
+                "_score": 1.813537
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "26",
+                "_score": 1.798146
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "0",
+                "_score": 1.7425289
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "29",
+                "_score": 1.7073319
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "28",
+                "_score": 1.6309171
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "12",
+                "_score": 1.601035
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "9",
+                "_score": 1.5734401
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "27",
+                "_score": 1.548255
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "4",
+                "_score": 1.480261
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "22",
+                "_score": 1.473922
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "30",
+                "_score": 1.45873
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "14",
+                "_score": 1.388874
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "2",
+                "_score": 1.2833049
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "1",
+                "_score": 1.156875
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "17",
+                "_score": 1.1028349
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "34",
+                "_score": 1.035182
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "10",
+                "_score": 1.03011
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "23",
+                "_score": 0.98669446
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "15",
+                "_score": 0.9170686
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "33",
+                "_score": 0.8850834
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "25",
+                "_score": 0.79790056
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "32",
+                "_score": 0.7472881
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "19",
+                "_score": 0.741925
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "11",
+                "_score": 0.7054241
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "36",
+                "_score": 0.70119196
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "3",
+                "_score": 0.6727782
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "24",
+                "_score": 0.66166496
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "13",
+                "_score": 0.64826965
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "21",
+                "_score": 0.6366847
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "6",
+                "_score": 0.63194346
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "7",
+                "_score": 0.60676
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "39",
+                "_score": 0.584754
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "35",
+                "_score": 0.5771903
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "31",
+                "_score": 0.5748137
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "8",
+                "_score": 0.55551237
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "18",
+                "_score": 0.54345256
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "16",
+                "_score": 0.54031503
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radip min_score with ef_search",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "min_score": 0.5,
+                "method_parameters": {
+                  "ef_search": 10
+                }
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "query_shard_exception",
+                "reason": "failed to create query: Parameters not valid for [FAISS]:[ivf]:[min_score] combination: [Validation Failed: 1: Unknown parameter 'ef_search' found;]",
+                "index": "compat-radip",
+                "index_uuid": "<volatile>"
+              }
+            ],
+            "type": "search_phase_execution_exception",
+            "reason": "all shards failed",
+            "phase": "query",
+            "grouped": true,
+            "failed_shards": [
+              {
+                "shard": 0,
+                "index": "compat-radip",
+                "node": "kg_7raU9TZepsI7DkA8HIg",
+                "reason": {
+                  "type": "query_shard_exception",
+                  "reason": "failed to create query: Parameters not valid for [FAISS]:[ivf]:[min_score] combination: [Validation Failed: 1: Unknown parameter 'ef_search' found;]",
+                  "index": "compat-radip",
+                  "index_uuid": "<volatile>",
+                  "caused_by": {
+                    "type": "illegal_argument_exception",
+                    "reason": "Parameters not valid for [FAISS]:[ivf]:[min_score] combination: [Validation Failed: 1: Unknown parameter 'ef_search' found;]"
+                  }
+                }
+              }
+            ],
+            "caused_by": {
+              "type": "query_shard_exception",
+              "reason": "failed to create query: Parameters not valid for [FAISS]:[ivf]:[min_score] combination: [Validation Failed: 1: Unknown parameter 'ef_search' found;]",
+              "index": "compat-radip",
+              "index_uuid": "<volatile>",
+              "caused_by": {
+                "type": "illegal_argument_exception",
+                "reason": "Parameters not valid for [FAISS]:[ivf]:[min_score] combination: [Validation Failed: 1: Unknown parameter 'ef_search' found;]"
+              }
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "compat-radip k with filter",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 5,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "k": 5,
+                "filter": {
+                  "term": {
+                    "tag": "a"
+                  }
+                }
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 5,
+              "relation": "eq"
+            },
+            "max_score": 1.9913399,
+            "hits": [
+              {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_score": 1.9913399
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_score": 1.8634679
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "29",
+                "_score": 1.7073319
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "9",
+                "_score": 1.5734401
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "27",
+                "_score": 1.548255
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radip min_score with filter",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "min_score": 0.5,
+                "filter": {
+                  "term": {
+                    "tag": "a"
+                  }
+                }
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 20,
+              "relation": "eq"
+            },
+            "max_score": 1.9913399,
+            "hits": [
+              {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_score": 1.9913399
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_score": 1.8634679
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "29",
+                "_score": 1.7073319
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "9",
+                "_score": 1.5734401
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "27",
+                "_score": 1.548255
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "1",
+                "_score": 1.156875
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "17",
+                "_score": 1.1028349
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "23",
+                "_score": 0.98669446
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "15",
+                "_score": 0.9170686
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "33",
+                "_score": 0.8850834
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "25",
+                "_score": 0.79790056
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "19",
+                "_score": 0.741925
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "11",
+                "_score": 0.7054241
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "3",
+                "_score": 0.6727782
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "13",
+                "_score": 0.64826965
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "21",
+                "_score": 0.6366847
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "7",
+                "_score": 0.60676
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "39",
+                "_score": 0.584754
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "35",
+                "_score": 0.5771903
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "31",
+                "_score": 0.5748137
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radip max_distance with filter",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 40,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "max_distance": 2,
+                "filter": {
+                  "term": {
+                    "tag": "a"
+                  }
+                }
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 20,
+              "relation": "eq"
+            },
+            "max_score": 1.9913399,
+            "hits": [
+              {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_score": 1.9913399
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_score": 1.8634679
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "29",
+                "_score": 1.7073319
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "9",
+                "_score": 1.5734401
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "27",
+                "_score": 1.548255
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "1",
+                "_score": 1.156875
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "17",
+                "_score": 1.1028349
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "23",
+                "_score": 0.98669446
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "15",
+                "_score": 0.9170686
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "33",
+                "_score": 0.8850834
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "25",
+                "_score": 0.79790056
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "19",
+                "_score": 0.741925
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "11",
+                "_score": 0.7054241
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "3",
+                "_score": 0.6727782
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "13",
+                "_score": 0.64826965
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "21",
+                "_score": 0.6366847
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "7",
+                "_score": 0.60676
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "39",
+                "_score": 0.584754
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "35",
+                "_score": 0.5771903
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "31",
+                "_score": 0.5748137
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "compat-radip expand_nested_docs",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 3,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "k": 3,
+                "expand_nested_docs": true
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "query_shard_exception",
+                "reason": "failed to create query: Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is only supported with a nested field.",
+                "index": "compat-radip",
+                "index_uuid": "<volatile>"
+              }
+            ],
+            "type": "search_phase_execution_exception",
+            "reason": "all shards failed",
+            "phase": "query",
+            "grouped": true,
+            "failed_shards": [
+              {
+                "shard": 0,
+                "index": "compat-radip",
+                "node": "kg_7raU9TZepsI7DkA8HIg",
+                "reason": {
+                  "type": "query_shard_exception",
+                  "reason": "failed to create query: Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is only supported with a nested field.",
+                  "index": "compat-radip",
+                  "index_uuid": "<volatile>",
+                  "caused_by": {
+                    "type": "illegal_argument_exception",
+                    "reason": "Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is only supported with a nested field."
+                  }
+                }
+              }
+            ],
+            "caused_by": {
+              "type": "query_shard_exception",
+              "reason": "failed to create query: Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is only supported with a nested field.",
+              "index": "compat-radip",
+              "index_uuid": "<volatile>",
+              "caused_by": {
+                "type": "illegal_argument_exception",
+                "reason": "Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is only supported with a nested field."
+              }
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "compat-radip rescore",
+      "request": {
+        "method": "POST",
+        "path": "/compat-radip/_search",
+        "body": {
+          "size": 3,
+          "query": {
+            "knn": {
+              "v": {
+                "vector": [
+                  -0.095,
+                  0.12,
+                  0.848
+                ],
+                "k": 3,
+                "rescore": true
+              }
+            }
+          },
+          "_source": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 3,
+              "relation": "eq"
+            },
+            "max_score": 1.9913399,
+            "hits": [
+              {
+                "_index": "compat-radip",
+                "_id": "5",
+                "_score": 1.9913399
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "37",
+                "_score": 1.8634679
+              },
+              {
+                "_index": "compat-radip",
+                "_id": "20",
+                "_score": 1.8252139
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

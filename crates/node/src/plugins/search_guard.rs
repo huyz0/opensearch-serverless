@@ -16,7 +16,10 @@ pub(crate) fn whole(config: &Config, principal: &str, action: &str, names: &[&st
     config
         .index_scope(Who::stored(principal), action, names)
         .is_some_and(|scope| {
-            scope.query.is_none() && scope.hidden.is_empty() && scope.masked.is_empty()
+            scope.query.is_none()
+                && scope.include.is_empty()
+                && scope.hidden.is_empty()
+                && scope.masked.is_empty()
         })
 }
 
@@ -53,7 +56,7 @@ impl SqlGuard for WholeIndexGuard {
             return Err(String::new());
         };
         let who = Who::stored(principal.name());
-        if crate::security_tenant::access(&config, who, tenant).is_ok()
+        if crate::security_tenant::access(&config, who, tenant, self.state.tenancy()).is_ok()
             && whole(&config, principal.name(), action, names)
         {
             Ok(())

@@ -3,8 +3,19 @@
 
 use oss_types::settings::{Registry, RegistryError, Setting};
 
+pub(crate) mod index_cache;
+pub(crate) mod lifecycle;
+pub(crate) mod membership;
+pub(crate) mod plugin_bounds;
 #[cfg(feature = "coordinator")]
 pub(crate) mod replicas;
+pub(crate) mod search_admission;
+pub(crate) mod snapshots;
+pub(crate) mod tenant;
+pub(crate) mod warm;
+#[cfg(all(feature = "writer", feature = "coordinator"))]
+pub(crate) mod wildcard;
+pub(crate) mod write_pipeline;
 
 /// Whether this setting text can be emitted unchanged as a JSON integer.
 #[cfg(feature = "writer")]
@@ -20,6 +31,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
     vec![
         #[cfg(any(feature = "reader", feature = "writer", feature = "coordinator"))]
         oss_blob::settings::SETTINGS,
+        #[cfg(all(feature = "reader", feature = "writer"))]
+        crate::usage_metrics::tracing_setting::SETTINGS,
         #[cfg(feature = "reader")]
         crate::newest_ask::SETTINGS,
         #[cfg(feature = "reader")]
@@ -42,19 +55,34 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::search::prune::SETTINGS,
         #[cfg(all(feature = "reader", feature = "coordinator"))]
         crate::search::cold_cap::SETTINGS,
+        #[cfg(feature = "reader")]
+        crate::search::recheck::SETTINGS,
+        #[cfg(feature = "reader")]
+        crate::search::insights_setting::SETTINGS,
+        #[cfg(feature = "reader")]
+        crate::search::stop::SETTINGS,
+        #[cfg(feature = "reader")]
+        crate::search::insights_live::disconnect::SETTINGS,
         #[cfg(all(feature = "reader", feature = "coordinator"))]
         crate::search::fanout_cap::SETTINGS,
         #[cfg(all(feature = "writer", feature = "coordinator"))]
         crate::knn_setting::SETTINGS,
         #[cfg(all(feature = "writer", feature = "coordinator"))]
         crate::nested_setting::SETTINGS,
+        #[cfg(all(feature = "writer", feature = "coordinator"))]
+        wildcard::SETTINGS,
         #[cfg(feature = "coordinator")]
         replicas::SETTINGS,
+        #[cfg(all(feature = "writer", feature = "coordinator"))]
+        crate::by_query::reindex_settings::SETTINGS,
         crate::geospatial_setting::SETTINGS,
+        crate::page_cache_setting::SETTINGS,
         crate::security_setting::SETTINGS,
+        crate::security_setting::knobs::SETTINGS,
         crate::ad_setting::SETTINGS,
         crate::ism_setting::SETTINGS,
         crate::async_search_setting::SETTINGS,
+        plugin_bounds::SETTINGS,
         crate::plugins_grpc_setting::SETTINGS,
         crate::plugins_native_setting::SETTINGS,
         crate::ml_setting::SETTINGS,
@@ -64,8 +92,14 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::copies_setting::SETTINGS,
         crate::snapshot_ebs_setting::SETTINGS,
         crate::quorum_log_setting::SETTINGS,
-        #[cfg(feature = "writer")]
-        crate::forward_lapse::SETTINGS,
+        search_admission::SETTINGS,
+        index_cache::SETTINGS,
+        snapshots::SETTINGS,
+        tenant::SETTINGS,
+        membership::SETTINGS,
+        warm::SETTINGS,
+        write_pipeline::SETTINGS,
+        lifecycle::SETTINGS,
         crate::ltr_setting::SETTINGS,
         crate::sql_setting::SETTINGS,
         crate::observability_setting::SETTINGS,
@@ -74,8 +108,6 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::extension_setting::SETTINGS,
         #[cfg(feature = "writer")]
         crate::writer::SPLIT_SETTINGS,
-        #[cfg(feature = "writer")]
-        crate::writer::owner_lost::SETTINGS,
         #[cfg(feature = "writer")]
         oss_writer::log::settings::SETTINGS,
         #[cfg(feature = "writer")]
@@ -92,6 +124,10 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         oss_writer::bucket::settings::SETTINGS,
         #[cfg(feature = "writer")]
         oss_writer::bucket::policy::SETTINGS,
+        #[cfg(feature = "writer")]
+        crate::writer::hold::SETTINGS,
+        #[cfg(feature = "writer")]
+        crate::forward::lapse::SETTINGS,
         #[cfg(feature = "writer")]
         crate::writer::PROACTIVE_SETTINGS,
         #[cfg(feature = "writer")]
@@ -217,9 +253,18 @@ mod tests {
     fn every_provided_setting_in_the_workspace_is_registered() {
         /// The keys each `*Setting::new(` in `text` defines.
         fn defined(text: &str) -> Vec<String> {
-            text.split("Setting::new(")
+            let direct = text
+                .split("Setting::new(")
                 .skip(1)
-                .filter_map(|rest| rest.trim_start().strip_prefix('"'))
+                .filter_map(|rest| rest.trim_start().strip_prefix('"'));
+            // A knob file defines its settings through `name!(CONST, "key", ..)`.
+            let by_macro = ["text!(", "text_or!(", "flag!(", "number!("]
+                .iter()
+                .flat_map(|m| text.split(m).skip(1))
+                .filter_map(|rest| rest.split_once(','))
+                .filter_map(|(_, rest)| rest.trim_start().strip_prefix('"'));
+            direct
+                .chain(by_macro)
                 .filter_map(|rest| rest.split_once('"').map(|(key, _)| key.to_owned()))
                 .collect()
         }
@@ -242,9 +287,10 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for file in files {
             let text = std::fs::read_to_string(&file).expect("reads");
-            let provides = text
-                .lines()
-                .any(|l| l.starts_with("pub static ") && l.contains("SETTINGS: &[&Setting]"));
+            let provides = text.lines().any(|l| {
+                (l.starts_with("pub static ") || l.starts_with("pub(crate) static "))
+                    && l.contains("SETTINGS: &[&Setting]")
+            });
             if !provides {
                 continue;
             }

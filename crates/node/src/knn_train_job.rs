@@ -102,7 +102,7 @@ pub(crate) fn reserve(budget: &MemoryBudget, request: &TrainRequest) -> Result<R
         JobError::Memory {
             needed,
             message: format!(
-                "training needs at least {needed} bytes of the training pool, which holds {}; raise OSS_KNN_TRAINING_MB or lower nlist",
+                "training needs at least {needed} bytes of the training pool, which holds {}; raise serverless.knn.training_mb or lower nlist",
                 budget.limit(Pool::Training)
             ),
         }

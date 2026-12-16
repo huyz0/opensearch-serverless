@@ -59,6 +59,13 @@ fn two_nodes_refuse_nonisolated_tenants_without_warm_store_requests() {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let a = rig_over(Arc::clone(&store));
     let b = rig_over(Arc::clone(&store));
+    // The refusal path is the one with tenancy switched off.
+    for r in [&a, &b] {
+        r.state
+            .tenancy_switches()
+            .enabled
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
     make_user(&a, "u", "Zz9!longEnough");
     for (path, body) in [
         ("tenants/team-a", "{}"),

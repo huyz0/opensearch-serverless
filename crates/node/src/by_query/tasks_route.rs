@@ -233,6 +233,62 @@ fn running(nanos: u64) -> String {
     }
 }
 
+/// How a task listing is laid out: `group_by` of the stock listing.
+#[derive(Clone, Copy)]
+enum Group {
+    /// Tasks under their node (the default).
+    Nodes,
+    /// One flat list of tasks.
+    None,
+    /// Tasks keyed by id; no task has a parent, so each is a root.
+    Parents,
+}
+
+impl Group {
+    fn of(value: Option<&str>) -> Result<Self, RestError> {
+        match value {
+            None | Some("nodes") => Ok(Self::Nodes),
+            Some("none") => Ok(Self::None),
+            Some("parents") => Ok(Self::Parents),
+            Some(other) => Err(RestError::illegal_argument(format!(
+                "[group_by] must be one of [nodes], [none] or [parents] but was [{other}]"
+            ))),
+        }
+    }
+
+    /// `listing` (grouped by node) laid out as this grouping asks.
+    fn shape(self, listing: String) -> String {
+        if matches!(self, Self::Nodes) {
+            return listing;
+        }
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&listing) else {
+            return listing;
+        };
+        let mut flat = Vec::new();
+        for node in parsed
+            .get("nodes")
+            .and_then(|n| n.as_object())
+            .into_iter()
+            .flat_map(|n| n.values())
+        {
+            for task in node
+                .get("tasks")
+                .and_then(|t| t.as_object())
+                .into_iter()
+                .flat_map(|t| t.iter())
+            {
+                flat.push((task.0.clone(), task.1.clone()));
+            }
+        }
+        let tasks = if matches!(self, Self::None) {
+            serde_json::Value::Array(flat.into_iter().map(|(_, task)| task).collect())
+        } else {
+            serde_json::Value::Object(flat.into_iter().collect())
+        };
+        serde_json::json!({ "tasks": tasks }).to_string()
+    }
+}
+
 /// The task routes added to `router`.
 ///
 /// # Errors
@@ -247,7 +303,7 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
         .route(
             Method::Get,
             "/_tasks",
-            &["actions", "nodes", "detailed"],
+            &["actions", "nodes", "detailed", "group_by"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let actions = req.param("actions");
                 let all = req.param("nodes").is_some_and(|n| n == "_all");
@@ -260,6 +316,7 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
                         )));
                     }
                 };
+                let group = Group::of(req.param("group_by").as_deref())?;
                 let user = req.principal().unwrap_or_default();
                 let body = if all {
                     listing
@@ -270,7 +327,7 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
                         .tasks
                         .listing_as(actions.as_deref(), detailed, Some(user), now_millis())
                 };
-                resp.send(200, JSON, body.as_bytes())
+                resp.send(200, JSON, group.shape(body).as_bytes())
             },
         )?
         .route(
@@ -361,6 +418,7 @@ mod tests {
             .unwrap_or("")
             .split_whitespace()
             .collect();
+        // The `ip` cell is unknown, so it is blank and splits away.
         assert_eq!(
             row,
             [
@@ -372,7 +430,6 @@ mod tests {
                 "3723000",
                 "01:02:03",
                 "2.5s",
-                "null",
                 "n1"
             ],
             "{text}"

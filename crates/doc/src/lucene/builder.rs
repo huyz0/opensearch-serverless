@@ -11,6 +11,12 @@ use lucene_index::index_writer::{DocumentVector, ExplicitDocument, ExplicitField
 use lucene_util::half_float::half_float_to_sortable_short;
 
 use super::Indexer;
+
+/// `IndexWriter.MAX_TERM_LENGTH`: the longest value a field of bytes holds.
+const MAX_TERM_LENGTH: usize = 32_766;
+
+/// Separates the values of a `wildcard` field's document (lucene-rust's `VALUE_SEPARATOR`).
+const WILDCARD_SEPARATOR: u8 = lucene_codecs::substring::VALUE_SEPARATOR;
 use super::encode::{
     double_to_sortable_long, float_to_sortable_int, int_point, long_point, short_point,
 };
@@ -181,6 +187,52 @@ impl Builder {
             }
             bytes
         })
+    }
+
+    /// A `wildcard` value as a binary doc value (the values of a document
+    /// joined, see [`WILDCARD_SEPARATOR`]); a value over the largest
+    /// term a Lucene index accepts is refused as a keyword's is.
+    pub(super) fn wildcard(
+        &mut self,
+        number: i32,
+        name: &str,
+        value: &str,
+    ) -> Result<(), MappingError> {
+        if value.len() > MAX_TERM_LENGTH {
+            // ALLOC: error path; one message.
+            return Err(MappingError::illegal_argument(&format!(
+                "Document contains at least one immense term in field=\"{name}\" (whose UTF8 encoding is longer than the max length {MAX_TERM_LENGTH})"
+            )));
+        }
+        // A later value joins the earlier ones: sorted and without repeats, as a
+        // sorted set holds them, each separated by a byte text never holds.
+        if let Some(StoredField {
+            value: Stored::Binary(joined),
+            ..
+        }) = self
+            .doc_values
+            .iter_mut()
+            .find(|d| d.field_number == number)
+        {
+            // ALLOC: the document's values of one field, bounded by MAX_TERM_LENGTH below.
+            let mut values: Vec<&[u8]> = joined.split(|&b| b == WILDCARD_SEPARATOR).collect();
+            if !values.contains(&value.as_bytes()) {
+                values.push(value.as_bytes());
+                values.sort_unstable();
+            }
+            // ALLOC: the joined value, checked against MAX_TERM_LENGTH below.
+            let mut next = values.join(&WILDCARD_SEPARATOR);
+            if next.len() > MAX_TERM_LENGTH {
+                // ALLOC: error path; one message.
+                return Err(MappingError::illegal_argument(&format!(
+                    "Document contains at least one immense term in field=\"{name}\" (the values of a wildcard field together are longer than the max length {MAX_TERM_LENGTH})"
+                )));
+            }
+            std::mem::swap(joined, &mut next);
+            return Ok(());
+        }
+        // ALLOC: one value, bounded by the document's bytes.
+        self.binary_doc_value(number, name, || value.as_bytes().to_vec())
     }
 
     fn binary_doc_value(

@@ -62,7 +62,7 @@ impl Membership {
     /// is not yet due to have renewed since: its renewal and a third of the
     /// lifetime it stamped. A copy read just before its owner renews is read
     /// again at the next write; leaning either way by the skew margin cost
-    /// more reads on the simulated fleets (RESULTS.md Z21).
+    /// more reads on the simulated fleets (docs/specs/digest-pace).
     pub(super) fn digest_keeps(&self, held: &NodeLease, own: Option<&str>, now: i64) -> bool {
         let ttl = self.config.ttl_millis;
         let lifetime = held.lifetime_millis.unwrap_or(ttl);

@@ -1,0 +1,13 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "explain": {
+    "calcite": {
+      "logical": "LogicalSystemLimit(sort0=[$0], dir0=[ASC-nulls-first], fetch=[10000], type=[QUERY_SIZE_LIMIT])\n  LogicalSort(sort0=[$0], dir0=[ASC-nulls-first])\n    LogicalProject(c=[$1], span(joined,1d)=[$0])\n      LogicalAggregate(group=[{0}], c=[COUNT()])\n        LogicalProject(span(joined,1d)=[SPAN($6, 1, 'd')])\n          LogicalFilter(condition=[IS NOT NULL($6)])\n            CalciteLogicalIndexScan(table=[[OpenSearch, compat-sql]])\n",
+      "physical": "EnumerableLimit(fetch=[10000])\n  CalciteEnumerableIndexScan(table=[[OpenSearch, compat-sql]], PushDownContext=[[AGGREGATION->rel#29410:LogicalAggregate.NONE.[](input=RelSubset#29409,group={0},c=COUNT()), PROJECT->[c, span(joined,1d)], SORT_AGG_METRICS->[0 ASC FIRST]], OpenSearchRequestBuilder(sourceBuilder={\"from\":0,\"size\":0,\"timeout\":\"1m\",\"aggregations\":{\"span(joined,1d)\":{\"date_histogram\":{\"field\":\"joined\",\"fixed_interval\":\"1d\",\"offset\":0,\"order\":[{\"_count\":\"asc\"},{\"_key\":\"asc\"}],\"keyed\":false,\"min_doc_count\":1}}}}, requestedTotalSize=2147483647, pageSize=null, startFrom=0)])\n"
+    }
+  }
+}

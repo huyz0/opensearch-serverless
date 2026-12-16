@@ -21,7 +21,9 @@ use lucene_util::numeric_utils::{sortable_int_to_float, sortable_long_to_double}
 use std::io::{self, Write};
 
 use lucene_search::directory_reader::SegmentReader;
-use lucene_search::reader::doc_values::{get_sorted_numeric, get_sorted_set};
+use lucene_search::reader::doc_values::get_sorted_numeric;
+
+pub(crate) use super::docvalue_terms::{binary, terms};
 use oss_rest::write_json_str;
 
 use crate::aggs::metric::date_text::write_date;
@@ -147,6 +149,8 @@ pub enum ValueKind {
     GeoPoint,
     /// Sorted set terms, written as strings.
     Term,
+    /// A `wildcard` field's one binary value, written as a string.
+    Binary,
     /// Sorted set 16-byte addresses, written as `InetAddresses.toAddrString` text.
     Ip,
     /// Sorted numeric 1 and 0, written as `true` and `false` (`DocValueFormat.BOOLEAN`).
@@ -261,8 +265,7 @@ pub fn resolve(fields: &[DocValueField], mapping: &Mapping) -> Result<Vec<HitFie
     Ok(order.iter().filter_map(|&i| out.get(i).cloned()).collect())
 }
 
-/// `_seq_no` and `_primary_term`: the metadata fields whose doc values a hit
-/// may carry, as long fields.
+/// `_seq_no` and `_primary_term`: metadata fields whose doc values a hit may carry, as longs.
 fn is_sequence_field(name: &str) -> bool {
     matches!(name, "_seq_no" | "_primary_term")
 }
@@ -276,7 +279,7 @@ fn kind_of(name: &str, mapping: &Mapping) -> Result<ValueKind, ShardError> {
     let Some(field) = mapping.get(name) else {
         return Ok(ValueKind::Term);
     };
-    let (kind, type_name) = match &field.ty {
+    let (kind, type_name) = match field.read_ty(crate::mapping_served::Served::DocValues) {
         FieldType::Text => {
             // ALLOC: error path; one message.
             return Err(bad_request(format!(
@@ -295,6 +298,7 @@ fn kind_of(name: &str, mapping: &Mapping) -> Result<ValueKind, ShardError> {
                 other.refusal_name()
             )));
         }
+        FieldType::Wildcard => (ValueKind::Binary, "wildcard"),
         FieldType::Keyword => (ValueKind::Term, "keyword"),
         FieldType::Ip => (ValueKind::Ip, "ip"),
         FieldType::Boolean => (ValueKind::Boolean, "boolean"),
@@ -356,6 +360,7 @@ pub fn write_fields(
                 decimals(segment, &field.name, doc, field.kind)?
             }
             ValueKind::Term | ValueKind::Ip => terms(segment, &field.name, doc)?,
+            ValueKind::Binary => binary(segment, &field.name, doc)?,
             ValueKind::Script => crate::fetch::script_fields::values(field, segment, doc)?,
         };
         if values.is_empty() {
@@ -470,29 +475,6 @@ fn decimals(
         }
     }
     Ok(values)
-}
-
-pub(crate) fn terms(segment: &SegmentReader, field: &str, doc: i32) -> io::Result<Vec<Value>> {
-    let mut dv = get_sorted_set(segment, field).map_err(io::Error::other)?;
-    if !dv.advance_exact(doc).map_err(io::Error::other)? {
-        // ALLOC: empty.
-        return Ok(Vec::new());
-    }
-    let count = usize::try_from(dv.doc_value_count()).unwrap_or(0);
-    // ALLOC: one ordinal a value of the field in this document.
-    let mut ords = Vec::with_capacity(count);
-    for _ in 0..count {
-        ords.push(dv.next_ord().map_err(io::Error::other)?);
-    }
-    // ALLOC: one term a value, at most a keyword's length.
-    ords.into_iter()
-        .map(|ord| {
-            dv.lookup_ord(ord)
-                .map(Value::Term)
-                .map_err(io::Error::other)
-        })
-        // ALLOC: one term a value, as above.
-        .collect()
 }
 
 #[cfg(test)]

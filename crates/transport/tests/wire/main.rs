@@ -14,6 +14,7 @@ mod fake_peer;
 mod forwarding;
 mod frames;
 mod held;
+mod insights;
 mod lanes;
 mod loopback;
 mod mac_rotation;
@@ -30,6 +31,7 @@ mod tail;
 mod tap;
 mod tasks;
 mod threshold;
+mod trace_context;
 mod warm;
 mod watch;
 

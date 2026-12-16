@@ -114,6 +114,7 @@ pub fn shard_term_vectors<S: BlobStore + 'static>(
                 max_doc: shard.reader.max_doc(),
                 knn: None,
                 pinned,
+                custom: meta.analysis.registry(),
                 now_millis: None,
                 shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
                 volatile: None,
@@ -127,16 +128,17 @@ pub fn shard_term_vectors<S: BlobStore + 'static>(
             (id, stored.as_slice(), version)
         }
     };
-    let vectors = term_vectors(&mapping, id, source, &[]).map_err(|e| {
-        if e.ty.starts_with("extension_") {
-            refused("term vectors of a field whose analyzer is pinned")
-        } else {
-            ShardError::bad_request(Failure::plain(
-                // ALLOC: error path; the mapping's words.
-                e.ty, e.reason,
-            ))
-        }
-    })?;
+    let vectors =
+        term_vectors(&mapping, id, source, &[], meta.analysis.0.as_ref()).map_err(|e| {
+            if e.ty.starts_with("extension_") {
+                refused("term vectors of a field whose analyzer is pinned")
+            } else {
+                ShardError::bad_request(Failure::plain(
+                    // ALLOC: error path; the mapping's words.
+                    e.ty, e.reason,
+                ))
+            }
+        })?;
     let mut total = 0i64;
     // ALLOC: one entry a field the document indexes.
     let mut out = Vec::new();

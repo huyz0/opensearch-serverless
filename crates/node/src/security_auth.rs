@@ -3,14 +3,17 @@
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use oss_coordinator::security::{admissible, basic};
+use oss_coordinator::security::{DomainKind, basic};
 use oss_rest::Identity;
 
 use crate::security_jwt::Jwt;
 use crate::security_state::{Clock, SecurityState};
+
+mod bearer;
+mod negotiate;
 
 /// The most password checks that run at once; the next is refused.
 pub const MAX_VERIFICATIONS: usize = 4;
@@ -41,12 +44,24 @@ pub enum Refusal {
 
 struct Passed {
     hash: String,
+    /// The node's flush count when the check passed.
+    flushes: u64,
+}
+
+/// What a user lookup that failed answers: busy is throttled, a store that
+/// cannot be read is unavailable, never an unknown user.
+fn refusal_of(e: oss_coordinator::security::LookupError) -> Refusal {
+    match e {
+        oss_coordinator::security::LookupError::Throttled => Refusal::Throttled,
+        oss_coordinator::security::LookupError::Unavailable => Refusal::Unavailable,
+    }
 }
 
 /// A directory user's login that passed, and when.
 struct Directed {
     identity: Arc<Identity>,
     at: u64,
+    flushes: u64,
 }
 
 /// The directory logins that run at once, a pool of their own: a slow
@@ -70,12 +85,28 @@ pub struct Authenticator {
     capacity: usize,
     clock: Clock,
     jwt: Option<Jwt>,
+    /// Which stored domain kind the token domain answers to.
+    pub(crate) jwt_kind: DomainKind,
     directory: Option<crate::security_ldap::Ldap>,
     directory_running: AtomicUsize,
     directory_passed: Mutex<HashMap<(String, u64), Directed>>,
+    /// Password hashes checked against a stored user, remembered checks aside.
+    checked: AtomicU64,
     /// Failed tokens in the current window: one shared bucket, so forged
     /// subjects grow nothing.
-    token_failures: Mutex<(u64, u32)>,
+    token_failures: Mutex<HashMap<String, (u64, u32)>>,
+    obo: Option<(
+        Arc<crate::security_tokens::Obo>,
+        Arc<crate::security_runtime::SecurityRuntime>,
+    )>,
+    /// The trusted-proxy and anonymous domains in front of the others.
+    pub(crate) front: crate::security_proxy::Front,
+    /// Directory roles for users of other domains, when configured.
+    pub(crate) directory_roles: Option<Arc<crate::security_ldap_authz::DirectoryRoles>>,
+    /// The SAML domain, whose exchanged tokens are tried before the token domain's.
+    pub(crate) saml: Option<Arc<crate::security_saml::slot::SamlSlot>>,
+    /// The Kerberos acceptor and the settings naming its principals and skew.
+    pub(crate) kerberos: Option<negotiate::Kerberos>,
 }
 
 /// The cost a bcrypt hash asks for (`$2b$12$...`); past the cap when it is
@@ -101,6 +132,11 @@ impl Drop for Slot<'_> {
 }
 
 impl Authenticator {
+    /// The tenancy switches in force now.
+    pub(crate) fn tenancy(&self) -> crate::security_tenant::View {
+        self.state.tenancy()
+    }
+
     /// An authenticator over `state`.
     pub fn new(state: Arc<SecurityState>, clock: Clock) -> Self {
         Self {
@@ -115,10 +151,17 @@ impl Authenticator {
             capacity: MAX_CACHED,
             clock,
             jwt: None,
+            jwt_kind: DomainKind::Jwt,
             directory: None,
             directory_running: AtomicUsize::new(0),
             directory_passed: Mutex::new(HashMap::new()),
-            token_failures: Mutex::new((0, 0)),
+            checked: AtomicU64::new(0),
+            token_failures: Mutex::new(HashMap::new()),
+            obo: None,
+            front: crate::security_proxy::Front::default(),
+            directory_roles: None,
+            saml: None,
+            kerberos: None,
         }
     }
 
@@ -143,8 +186,14 @@ impl Authenticator {
         match settings {
             None => self,
             Some(s) => {
+                let mut this = self;
+                this.jwt_kind = match &s.keys {
+                    crate::security_setting::Keys::Discovered(_) => DomainKind::Openid,
+                    crate::security_setting::Keys::Fixed(_)
+                    | crate::security_setting::Keys::Several(_) => DomainKind::Jwt,
+                };
                 let now: crate::security_jwt::WallClock = Arc::new(crate::security_jwt::wall_secs);
-                self.with_jwt(domain(s, &crate::security_fetch::http_fetch(), &now, true))
+                this.with_jwt(domain(s, &crate::security_fetch::http_fetch(), &now, true))
             }
         }
     }
@@ -156,10 +205,29 @@ impl Authenticator {
         self
     }
 
+    /// Accepts tokens the SAML domain exchanged.
+    #[must_use]
+    pub fn with_saml(mut self, saml: Arc<crate::security_saml::slot::SamlSlot>) -> Self {
+        self.saml = Some(saml);
+        self
+    }
+
     /// Accepts tokens signed with the domain's key.
     #[must_use]
     pub fn with_jwt(mut self, jwt: Jwt) -> Self {
         self.jwt = Some(jwt);
+        self
+    }
+
+    /// Accepts on-behalf-of tokens signed with `obo`'s key while the cluster
+    /// setting in `runtime` leaves them on.
+    #[must_use]
+    pub fn with_obo(
+        mut self,
+        obo: Arc<crate::security_tokens::Obo>,
+        runtime: Arc<crate::security_runtime::SecurityRuntime>,
+    ) -> Self {
+        self.obo = Some((obo, runtime));
         self
     }
 
@@ -175,6 +243,12 @@ impl Authenticator {
     /// How many passed checks are remembered.
     pub fn remembered(&self) -> usize {
         lock(&self.passed).len()
+    }
+
+    /// How many passwords were checked against a stored user's hash, which a
+    /// remembered check skips: a measure of bcrypt work, for a test or a metric.
+    pub fn checked(&self) -> u64 {
+        self.checked.load(Ordering::SeqCst)
     }
 
     fn slot(&self) -> Option<Slot<'_>> {
@@ -221,14 +295,21 @@ impl Authenticator {
     ///
     /// [`Refusal`].
     pub fn authenticate(&self, user: &str, password: &str) -> Result<Arc<str>, Refusal> {
+        // Taken before the check, so a flush while it runs is not missed.
+        let flushes = self.state.flushes(user);
         let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
         let now = (self.clock)();
-        let stored = config.user(user).filter(|u| !u.hash.is_empty());
+        let stored = config
+            .user_checked(user)
+            .map_err(refusal_of)?
+            .filter(|u| !u.hash.is_empty());
         let key = (user.to_owned(), self.keys.hash_one(password));
-        if let Some(stored) = stored {
+        if let Some(stored) = &stored {
             let mut passed = lock(&self.passed);
             match passed.get(&key) {
-                Some(p) if p.hash == stored.hash => return Ok(Arc::from(user)),
+                Some(p) if p.hash == stored.hash && p.flushes == flushes => {
+                    return Ok(Arc::from(user));
+                }
                 Some(_) => {
                     passed.remove(&key);
                 }
@@ -240,7 +321,12 @@ impl Authenticator {
         }
         let slot = self.slot().ok_or(Refusal::Throttled)?;
         // A missing user is checked against the decoy: same cost, never right.
-        let hash = stored.map_or(self.decoy.as_str(), |u| u.hash.as_str());
+        let hash = stored
+            .as_ref()
+            .map_or(self.decoy.as_str(), |u| u.hash.as_str());
+        if stored.is_some() {
+            self.checked.fetch_add(1, Ordering::SeqCst);
+        }
         let right = stored.is_some()
             && cost_of(hash) <= MAX_COST
             && bcrypt::verify(password, hash).unwrap_or(false);
@@ -260,37 +346,10 @@ impl Authenticator {
             key,
             Passed {
                 hash: stored.hash.clone(),
+                flushes,
             },
         );
         Ok(Arc::from(user))
-    }
-
-    /// Admits a bearer `token`, or says why not. A throttled bucket refuses
-    /// before any signature is checked.
-    fn admit_token(&self, token: &str) -> Result<Arc<Identity>, Refusal> {
-        let jwt = self.jwt.as_ref().ok_or(Refusal::Unauthorized)?;
-        let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
-        let now = (self.clock)();
-        {
-            let bucket = lock(&self.token_failures);
-            if now.saturating_sub(bucket.0) < FAILURE_WINDOW_MILLIS && bucket.1 >= MAX_FAILURES {
-                return Err(Refusal::Throttled);
-            }
-        }
-        let slot = self.slot().ok_or(Refusal::Throttled)?;
-        let verified = jwt.verify(token);
-        drop(slot);
-        match verified.filter(|c| admissible(&config, c)) {
-            Some(claims) => Ok(Identity::token(Arc::from(claims.subject), claims.roles)),
-            None => {
-                let mut bucket = lock(&self.token_failures);
-                if now.saturating_sub(bucket.0) >= FAILURE_WINDOW_MILLIS {
-                    *bucket = (now, 0);
-                }
-                bucket.1 = bucket.1.saturating_add(1);
-                Err(Refusal::Unauthorized)
-            }
-        }
     }
 
     /// Admits `header`'s user, basic or bearer, or says why not.
@@ -299,25 +358,36 @@ impl Authenticator {
     ///
     /// [`Refusal`].
     pub fn admit_identity(&self, header: Option<&str>) -> Result<Arc<Identity>, Refusal> {
-        let bearer = header
-            .and_then(|h| h.split_once(' '))
-            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-            .map(|(_, token)| token.trim());
-        match bearer {
-            Some(token) => self.admit_token(token),
-            None => self.admit_basic(header),
+        match header.and_then(|h| h.split_once(' ')) {
+            Some((scheme, token)) if scheme.eq_ignore_ascii_case("bearer") => {
+                self.admit_token(token.trim())
+            }
+            Some((scheme, token)) if scheme.eq_ignore_ascii_case("negotiate") => {
+                self.admit_negotiate(token)
+            }
+            _ => self.admit_basic(header),
         }
     }
 
     /// Admits `header`'s basic user: a stored one against the stored set, any
     /// other against the directory when there is one.
-    fn admit_basic(&self, header: Option<&str>) -> Result<Arc<Identity>, Refusal> {
+    pub(crate) fn admit_basic(&self, header: Option<&str>) -> Result<Arc<Identity>, Refusal> {
         let (user, password) = header.and_then(basic).ok_or(Refusal::Unauthorized)?;
-        if let Some(directory) = &self.directory {
-            let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
-            if config.user(&user).is_none() && !config.is_admin(user.as_str()) {
-                return self.admit_directory(directory, &config, &user, &password);
+        let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
+        // The static administrator is no stored domain's: it signs in whatever is stored.
+        if config.is_admin(user.as_str()) {
+            return self.authenticate(&user, &password).map(Identity::stored);
+        }
+        if let Some(directory) = &self.directory
+            && config.user_checked(&user).map_err(refusal_of)?.is_none()
+        {
+            if !config.stored().allows(DomainKind::Ldap, Some(&user)) {
+                return Err(Refusal::Unauthorized);
             }
+            return self.admit_directory(directory, &config, &user, &password);
+        }
+        if !config.stored().allows(DomainKind::Basic, Some(&user)) {
+            return Err(Refusal::Unauthorized);
         }
         self.authenticate(&user, &password).map(Identity::stored)
     }
@@ -332,6 +402,8 @@ impl Authenticator {
         user: &str,
         password: &str,
     ) -> Result<Arc<Identity>, Refusal> {
+        // Taken before the directory is asked, so a flush while it runs is not missed.
+        let flushes = self.state.flushes(user);
         let now = (self.clock)();
         if self.throttled(user, now) {
             return Err(Refusal::Throttled);
@@ -344,7 +416,9 @@ impl Authenticator {
         {
             let mut passed = lock(&self.directory_passed);
             match passed.get(&key) {
-                Some(p) if now.saturating_sub(p.at) < DIRECTORY_TTL_MILLIS => {
+                Some(p)
+                    if now.saturating_sub(p.at) < DIRECTORY_TTL_MILLIS && p.flushes == flushes =>
+                {
                     return Ok(Arc::clone(&p.identity));
                 }
                 Some(_) => {
@@ -361,9 +435,9 @@ impl Authenticator {
         let login = directory.login(user, password);
         drop(slot);
         // A name that a stored user holds is never claimed by the directory.
-        let Some(login) =
-            login.filter(|l| config.user(&l.name).is_none() && !config.is_admin(l.name.as_str()))
-        else {
+        let Some(login) = login.filter(|l| {
+            matches!(config.user_checked(&l.name), Ok(None)) && !config.is_admin(l.name.as_str())
+        }) else {
             self.failed(user, now);
             return Err(Refusal::Unauthorized);
         };
@@ -377,6 +451,7 @@ impl Authenticator {
             Directed {
                 identity: Arc::clone(&identity),
                 at: now,
+                flushes,
             },
         );
         Ok(identity)
@@ -393,28 +468,4 @@ impl Authenticator {
     }
 }
 
-/// The domain `settings` describe. With `start`, a provider's keys are
-/// fetched by a task that starts now.
-pub fn domain(
-    settings: &crate::security_setting::JwtSettings,
-    fetch: &crate::security_fetch::Fetch,
-    now: &crate::security_jwt::WallClock,
-    start: bool,
-) -> Jwt {
-    use crate::security_setting::Keys;
-    match &settings.keys {
-        Keys::Fixed(key) => Jwt::new(key.clone(), settings.rules.clone(), Arc::clone(now)),
-        Keys::Discovered(discovery) => {
-            let live = crate::security_oidc::Live::new(
-                discovery.clone(),
-                settings.rules.clone(),
-                Arc::clone(fetch),
-                Arc::clone(now),
-            );
-            if start {
-                live.spawn();
-            }
-            Jwt::live(live, Arc::clone(now))
-        }
-    }
-}
+pub use crate::security_jwt::domain;

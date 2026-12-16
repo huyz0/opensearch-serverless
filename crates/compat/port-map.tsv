@@ -11,3 +11,4 @@ src/compare.rs	new		structural JSON comparison with pointer-addressed difference
 src/target.rs	new		the system-under-test trait
 src/runner.rs	new		replays fixtures and reports per step
 src/runner_tests.rs	new		runner self-tests against a fake target
+tests/node_cluster/knn_binary.rs	new		the stock binary-vector recording replayed through the assembled node (docs/specs/knn-binary-vectors)

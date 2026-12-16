@@ -12,11 +12,11 @@ use lucene_search::function::FunctionScoreQuery;
 use lucene_search::query::FieldExistsQuery;
 use lucene_search::{
     BooleanQuery, Clause, ConstantScoreQuery, DisjunctionMaxQuery, FuzzyQuery, PrefixQuery,
-    RegexpQuery, TermInSetQuery, TermQuery, WildcardQuery,
+    TermInSetQuery, TermQuery,
 };
 
 use crate::dsl::bool_query::MAX_CLAUSES;
-use crate::dsl::queries::{Fuzziness, More, full_text_build, uid};
+use crate::dsl::queries::{Fuzziness, More, full_text_build, uid, wildcard_field};
 use crate::dsl::values::Value;
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build, field_type, match_none, term, unsupported};
@@ -34,17 +34,20 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::Terms { field, values, .. } => terms(cx, field, values),
         More::Prefix { field, value, .. } => {
             not_on_a_pin(cx, "prefix", field)?;
-            string_query(cx, "prefix", field, || {
-                Clause::Prefix(PrefixQuery::new(field.as_str(), value.as_bytes()))
-            })
+            prefix_clause(cx, field, value)
         }
         More::Wildcard { field, value, .. } => {
             not_on_a_pin(cx, "wildcard", field)?;
             wildcard_clause(cx, field, value)
         }
-        More::Regexp { field, value, .. } => {
+        More::Regexp {
+            field,
+            value,
+            flags,
+            ..
+        } => {
             not_on_a_pin(cx, "regexp", field)?;
-            regexp_clause(cx, field, value)
+            super::regexp_flags::clause(cx, field, value, *flags)
         }
         More::Fuzzy {
             field,
@@ -149,14 +152,18 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::Intervals(q, _) => super::intervals_build::build(cx, q),
         More::Span(q, _) => super::spans_build::build(cx, q),
         More::Sltr(q) if q.featureset.is_some() => crate::search_ltr::feature_set_clause(q, cx),
-        More::Sltr(_) => Err(unsupported(
-            "an [sltr] query with a [model] anywhere but as the rescore_query of a rescore",
-        )),
+        More::Sltr(q) => crate::search_ltr_query::model_clause(q, cx),
     }
 }
 
 /// Refuses a term query on a pinned field: no query here expands its terms.
 pub(super) fn not_on_a_pin(cx: &QueryContext<'_>, kind: &str, field: &str) -> Result<(), Failure> {
+    if cx.mapping.get(field).is_some_and(|f| f.diverges()) {
+        // ALLOC: error path; one message.
+        return Err(unsupported(&format!(
+            "a [{kind}] query on field [{field}], which reads a query apart from its index analyzer"
+        )));
+    }
     match cx.mapping.get(field).and_then(|f| f.analyzer.as_deref()) {
         // ALLOC: error path; one message.
         Some(pin) => Err(unsupported(&format!(
@@ -173,81 +180,16 @@ fn constant(inner: Clause) -> Clause {
 
 pub(super) use crate::mapping_types::type_name;
 
-/// `prefixQuery` on one field, as `newPrefixQuery` builds it per field.
-pub(crate) fn prefix_clause(
-    cx: &QueryContext<'_>,
-    field: &str,
-    term: &str,
-) -> Result<Clause, Failure> {
-    string_query(cx, "prefix", field, || {
-        Clause::Prefix(PrefixQuery::new(field, term.as_bytes()))
-    })
-}
-
-/// `wildcardQuery` on one field.
-pub(crate) fn wildcard_clause(
-    cx: &QueryContext<'_>,
-    field: &str,
-    pattern: &str,
-) -> Result<Clause, Failure> {
-    string_query(cx, "wildcard", field, || {
-        Clause::Wildcard(WildcardQuery::new(field, pattern.as_bytes()))
-    })
-}
-
-/// `regexpQuery` on one field, refused past `index.max_regex_length`.
-pub(crate) fn regexp_clause(
-    cx: &QueryContext<'_>,
-    field: &str,
-    value: &str,
-) -> Result<Clause, Failure> {
-    if value.chars().count() > MAX_REGEX_LENGTH && cx.mapping.get(field).is_some() {
-        return Err(Failure::plain(
-            "illegal_argument_exception",
-            // ALLOC: error path; one message.
-            format!(
-                "The length of regex [{}] used in the Regexp Query request has exceeded the \
-                 allowed maximum of [{MAX_REGEX_LENGTH}]. This maximum can be set by \
-                 changing the [index.max_regex_length] index level setting.",
-                value.chars().count()
-            ),
-        ));
-    }
-    string_query(cx, "regexp", field, || {
-        Clause::Regexp(RegexpQuery::new(field, value))
-    })
-}
-
-/// `prefixQuery`, `wildcardQuery` and `regexpQuery`: string fields only;
-/// any other type is a `QueryShardException`.
-pub(crate) fn string_query(
-    cx: &QueryContext<'_>,
-    kind: &str,
-    field: &str,
-    make: impl FnOnce() -> Clause,
-) -> Result<Clause, Failure> {
-    let Some(ty) = field_type(cx, field)? else {
-        return Ok(match_none());
-    };
-    match ty {
-        FieldType::Text | FieldType::Keyword => Ok(make()),
-        other => Err(Failure::opensearch(
-            "query_shard_exception",
-            // ALLOC: error path; one message.
-            format!(
-                "Can only use {kind} queries on keyword and text fields - not on [{field}] which \
-                 is of type [{}]",
-                type_name(other)
-            ),
-        )),
-    }
-}
+pub(crate) use super::string_terms::{prefix_clause, string_query, wildcard_clause};
 
 /// `MappedFieldType.termsQuery` for each type.
 fn terms(cx: &QueryContext<'_>, field: &str, values: &[Value]) -> Result<Clause, Failure> {
     values
         .first()
         .map_or(Ok(()), |_| crate::unmapped::refuse_source(field))?;
+    if let Some(f) = cx.mapping.get(field).filter(|f| f.normalizer.is_some()) {
+        return crate::lucene_normalized::terms(cx, field, f, values);
+    }
     let Some(ty) = field_type(cx, field)? else {
         return Ok(match_none());
     };
@@ -275,6 +217,7 @@ fn terms(cx: &QueryContext<'_>, field: &str, values: &[Value]) -> Result<Clause,
         Ok(Clause::Extended(Box::new(ExtendedQuery::PointInSet(q))))
     };
     match ty {
+        FieldType::Wildcard => wildcard_field::terms(field, values.iter().map(Value::text)),
         FieldType::Text | FieldType::Keyword => Ok(Clause::TermInSet(TermInSetQuery::new(
             field,
             // ALLOC: one term a value, bounded by the body's recording.
@@ -340,8 +283,14 @@ pub(crate) fn fuzzy(
     max_expansions: i32,
     transpositions: bool,
 ) -> Result<Clause, Failure> {
-    let Some(ty) = field_type(cx, field)? else {
-        return Ok(match_none());
+    let normalised = crate::lucene_normalized::of(cx, field)
+        .map(|f| crate::lucene_normalized::normalise(cx, field, f, value.text()))
+        .transpose()?;
+    let ty = match (&normalised, field_type(cx, field)) {
+        (Some(_), _) => &FieldType::Keyword,
+        (None, Ok(Some(ty))) => ty,
+        (None, Ok(None)) => return Ok(match_none()),
+        (None, Err(e)) => return Err(e),
     };
     if !matches!(ty, FieldType::Text | FieldType::Keyword) {
         return Err(Failure::plain(
@@ -368,7 +317,7 @@ pub(crate) fn fuzzy(
         // ALLOC: the field name, once a fuzzy query.
         field: field.to_owned(),
         // ALLOC: the term's bytes, once a fuzzy query.
-        term: text.as_bytes().to_vec(),
+        term: normalised.as_deref().unwrap_or(text).as_bytes().to_vec(),
         max_edits: fuzziness.as_distance(text),
         prefix_length,
         transpositions,
@@ -410,11 +359,12 @@ fn exists_one(cx: &QueryContext<'_>, field: &str) -> Result<Clause, Failure> {
     if f.rank_feature.is_some() {
         return Ok(constant(super::rank_feature::exists(field)));
     }
-    if let FieldType::Unsupported(what) = &f.ty {
+    if let FieldType::Unsupported(what) = f.read_ty(crate::mapping_served::Served::Exists) {
         // ALLOC: error path; one message.
         return Err(unsupported(&format!("an exists query on {what} [{field}]")));
     }
-    let inner = if f.doc_values || f.ty == FieldType::Text {
+    // A `wildcard` field keeps its doc values whatever `doc_values` says.
+    let inner = if f.doc_values || matches!(f.ty, FieldType::Text | FieldType::Wildcard) {
         Clause::Exists(FieldExistsQuery::new(field))
     } else {
         Clause::Term(TermQuery::new("_field_names", field.as_bytes()))

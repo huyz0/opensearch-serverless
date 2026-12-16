@@ -40,13 +40,38 @@ pub fn allowed(url: &str) -> bool {
 /// The real fetcher: one agent, no redirects, no proxy, no idle connections.
 #[must_use]
 pub fn http_fetch() -> Fetch {
-    let config = Config::builder()
+    http_fetch_limited(MAX_BODY)
+}
+
+/// [`http_fetch`] reading at most `limit` bytes of an answer.
+#[must_use]
+pub fn http_fetch_limited(limit: u64) -> Fetch {
+    fetch_with(ureq::Agent::new_with_config(config()), limit)
+}
+
+/// [`http_fetch_limited`] that reaches only public addresses unless `private_ok`: the check
+/// runs in the connection's own name lookup, as the audit webhook's does. For an address a
+/// cluster setting names.
+#[must_use]
+pub fn guarded_fetch(limit: u64, private_ok: bool) -> Fetch {
+    let agent = ureq::Agent::with_parts(
+        config(),
+        ureq::unversioned::transport::DefaultConnector::default(),
+        crate::security_audit::webhook::Guarded { private_ok },
+    );
+    fetch_with(agent, limit)
+}
+
+fn config() -> Config {
+    Config::builder()
         .max_redirects(0)
         .proxy(None)
         .max_idle_connections(0)
         .timeout_global(Some(TIMEOUT))
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
+        .build()
+}
+
+fn fetch_with(agent: ureq::Agent, limit: u64) -> Fetch {
     Arc::new(move |url| {
         if !allowed(url) {
             return Err("the address must be https, or http to a loopback host".to_owned());
@@ -58,7 +83,7 @@ pub fn http_fetch() -> Fetch {
         response
             .body_mut()
             .with_config()
-            .limit(MAX_BODY)
+            .limit(limit)
             .read_to_vec()
             .map_err(|e| e.to_string())
     })
@@ -137,6 +162,14 @@ mod tests {
         assert_eq!(http_fetch()(&url).expect("at the bound").len(), exact.len());
     }
 
+    #[test]
+    fn a_limited_fetcher_reads_up_to_its_own_bound() {
+        let url = once(answer("200 OK", "", b"12345"));
+        assert!(http_fetch_limited(4)(&url).is_err());
+        let url = once(answer("200 OK", "", b"1234"));
+        assert_eq!(http_fetch_limited(4)(&url).expect("at the bound"), b"1234");
+    }
+
     // docs/specs/security-complete AC-30
     #[test]
     fn a_redirect_and_an_error_status_are_refused() {
@@ -148,5 +181,15 @@ mod tests {
         assert!(http_fetch()(&url).is_err());
         let url = once(answer("500 Internal Server Error", "", b"no"));
         assert!(http_fetch()(&url).is_err());
+    }
+
+    // docs/specs/security-parity AC-59
+    #[test]
+    fn a_guarded_fetch_reaches_loopback_only_when_allowed() {
+        let url = once(answer("200 OK", "", b"<md/>"));
+        let refused = guarded_fetch(MAX_BODY, false)(&url).unwrap_err();
+        assert!(!refused.is_empty());
+        let url = once(answer("200 OK", "", b"<md/>"));
+        assert_eq!(guarded_fetch(MAX_BODY, true)(&url).unwrap(), b"<md/>");
     }
 }

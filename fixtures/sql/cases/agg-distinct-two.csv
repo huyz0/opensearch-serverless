@@ -1,0 +1,2 @@
+COUNT(DISTINCT age),COUNT(DISTINCT score)
+5.0,6.0

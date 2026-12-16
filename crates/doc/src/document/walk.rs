@@ -4,7 +4,7 @@
 
 use crate::mapping::json::Json;
 use crate::mapping::{
-    Dynamic, FieldType, Leaf, Mapper, Mapping, MappingError, NumType, Object, Value,
+    Dynamic, FieldType, Leaf, Limits, Mapper, Mapping, MappingError, NumType, Object, Value,
 };
 
 pub(super) use super::lookup::Scope;
@@ -14,9 +14,6 @@ use super::preview::preview;
 use super::reader::{Reader, Tok};
 use super::values::{FieldValue, Taken, take};
 use super::{ParsedDocument, dynamic_object, split_path};
-
-/// `index.mapping.depth.limit`'s default, for objects and for arrays.
-const DEPTH_LIMIT: usize = 20;
 
 /// Metadata fields a document body may not hold.
 const METADATA_FIELDS: [&str; 11] = [
@@ -49,6 +46,8 @@ pub struct Parser<'m, 'a> {
     pub(super) update: Object,
     /// Fields the mapping had, and fields the update adds, as the total fields limit counts them.
     pub(super) existing: usize,
+    /// The limits this parse keeps: the mapping's own unless the caller replays.
+    pub(super) limits: Limits,
     pub(super) added: usize,
     pub(super) conflict: Option<MappingError>,
     /// Whether the document has a routing value, where the caller knows (`parse_routed`).
@@ -71,6 +70,7 @@ impl<'m, 'a> Parser<'m, 'a> {
             out: ParsedDocument::default(),
             update: dynamic_object(),
             existing: mapping.field_count(),
+            limits: mapping.limits(),
             added: 0,
             conflict: None,
             routed: None,
@@ -145,10 +145,11 @@ impl<'m, 'a> Parser<'m, 'a> {
     /// `innerParseObject`, after its `{`.
     pub(super) fn inner_object(&mut self, scope: Scope<'m>) -> Result<(), MappingError> {
         self.depth = self.depth.saturating_add(1);
-        if self.depth > DEPTH_LIMIT {
+        if self.depth > self.limits.depth {
             // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
             return Err(MappingError::opensearch_parse(&format!(
-                "The depth of the field has exceeded the allowed limit of [{DEPTH_LIMIT}]. This limit can be set by changing the [index.mapping.depth.limit] index level setting."
+                "The depth of the field has exceeded the allowed limit of [{}]. This limit can be set by changing the [index.mapping.depth.limit] index level setting.",
+                self.limits.depth
             )));
         }
         loop {
@@ -379,10 +380,11 @@ impl<'m, 'a> Parser<'m, 'a> {
         parts: &[&str],
     ) -> Result<(), MappingError> {
         self.array_depth = self.array_depth.saturating_add(1);
-        if self.array_depth > DEPTH_LIMIT {
+        if self.array_depth > self.limits.depth {
             // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
             return Err(MappingError::opensearch_parse(&format!(
-                "The depth of the nested array field has exceeded the allowed limit of [{DEPTH_LIMIT}]. This limit can be set by changing the [index.mapping.depth.limit] index level setting."
+                "The depth of the nested array field has exceeded the allowed limit of [{}]. This limit can be set by changing the [index.mapping.depth.limit] index level setting.",
+                self.limits.depth
             )));
         }
         if let Some(Mapper::Leaf(leaf)) = get_mapper(scope.obj, parts)

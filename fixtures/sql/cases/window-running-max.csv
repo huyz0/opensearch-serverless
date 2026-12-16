@@ -1,0 +1,7 @@
+name,max(age) over (order by age desc)
+"Al's ""quoted"", name",50
+eve,50
+cy,50
+ann,50
+bob,50
+dee,50

@@ -12,6 +12,7 @@ use oss_cluster::lease::Membership;
 use oss_cluster::provider::{
     Candidate, MAX_PERIOD, MIN_PERIOD, MembershipProvider, Token, Trigger, by_name,
 };
+use oss_types::provider::{Scope, Seam};
 
 use super::{BootError, NodeConfig, renew::Renewal};
 use crate::lease_announce::{ANNOUNCE_GAP, ReadClock};
@@ -133,6 +134,25 @@ fn names_of(answer: &oss_cluster::provider::Candidates) -> Vec<String> {
         .collect()
 }
 
+/// The membership seam (ADR 0197): `serverless.membership.provider` names a
+/// built-in provider here, or `plugin:<id>` for one a plugin serves, which
+/// registers at assembly and so is resolved by [`plugin`], not by this table.
+pub(crate) const MEMBERSHIP: Seam<NodeConfig, dyn MembershipProvider> = Seam::new(
+    "membership",
+    "serverless.membership.provider",
+    Scope::ClusterAtStart,
+    "s3-lease",
+    &[("s3-lease", lease), ("kubernetes", kubernetes_provider)],
+);
+
+fn lease(_: &NodeConfig) -> Result<Arc<dyn MembershipProvider>, String> {
+    by_name("s3-lease").ok_or_else(|| "this build has no lease provider".to_owned())
+}
+
+fn kubernetes_provider(config: &NodeConfig) -> Result<Arc<dyn MembershipProvider>, String> {
+    kubernetes(config).map_err(|e| e.to_string())
+}
+
 /// The provider the settings name.
 fn build(
     config: &NodeConfig,
@@ -142,12 +162,10 @@ fn build(
     if let Some(id) = name.strip_prefix(super::config::membership::PLUGIN) {
         return Ok(plugin(id, config, events));
     }
-    if name == super::config::membership::KUBERNETES {
-        return kubernetes(config).map(Some);
-    }
-    by_name(name)
+    MEMBERSHIP
+        .build(name, config)
         .map(Some)
-        .ok_or_else(|| BootError::Cluster(format!("membership provider [{name}]")))
+        .map_err(|e| BootError::Cluster(e.to_string()))
 }
 
 /// The plugin `id` as the provider, or none with the reason on stderr: a
@@ -171,7 +189,11 @@ fn plugin(
     match made {
         Ok(provider) => Some(Arc::new(provider)),
         Err(why) => {
-            eprintln!("membership provider plugin:{id}: {why}; the node runs on its leases");
+            oss_obs::warn!(
+                "membership provider plugin failed; the node runs on its leases",
+                plugin = &id.to_string(),
+                why = &why.to_string()
+            );
             None
         }
     }
@@ -234,9 +256,13 @@ pub(super) fn start(
         address: advertise.to_owned(),
     };
     let target: Arc<dyn Target> = Arc::clone(membership) as Arc<dyn Target>;
-    let Some(looping) =
-        ProviderLoop::new(provider, target, me, super::MAX_MEMBERS, Arc::clone(clock))
-    else {
+    let Some(looping) = ProviderLoop::new(
+        provider,
+        target,
+        me,
+        membership.max_members(),
+        Arc::clone(clock),
+    ) else {
         return Ok(None);
     };
     let looping = Arc::new(Mutex::new(looping));

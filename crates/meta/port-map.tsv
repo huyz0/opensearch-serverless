@@ -41,9 +41,12 @@ src/bitmap.rs	new		the bit helpers of the active-shard bitmap, split from the re
 src/claim.rs	new		what a slot claim found, split from the registry; no Java counterpart
 src/schedule_registry.rs	new		registration, removal and slot claims over the registry registers (alerting spec, slice 1); no Java counterpart
 src/monitors.rs	new		a tenant's monitors over the index register and the registry (alerting spec, slice 2); no Java counterpart
+src/monitors/bodies.rs	new		a monitor body's content blob: read, written under a new key, and deleted once unnamed; no Java counterpart
+src/monitors/sent.rs	new		how a change of the monitor index ended, and what a put whose swap answer was lost may have done; no Java counterpart
+src/monitors/types.rs	new		the values a monitor put and delete take and return; no Java counterpart
 src/doc_set/update.rs	new		update: a change rebuilt from the current document on every swap attempt; the Java has no read-modify-write set change
 src/doc_set/fenced.rs	new		get_versioned and put_if_unchanged: a change that lands only over the version the caller read
-src/doc_set/put.rs	new		put and put_counted, moved from doc_set.rs
+src/doc_set/put.rs	new		put, put_counted and put_capped, moved from doc_set.rs; a swap with a lost answer keeps the bytes it may have named
 src/doc_set/unnamed.rs	new		what a change remembers of bytes a marker swap with a lost answer may name: deleted only after a marker read shows them unnamed, and a change whose swap landed unseen is done
 src/alerts.rs	new		a monitor's alert register read and changed by compare-and-swap (alerting spec, slice 6); no Java counterpart
 src/ad_checkpoint.rs	new		the checkpoint of a detector's models: chunks and the marker that names them, written by compare-and-swap, deleted by tombstone; no Java counterpart (anomaly-detection ADR 0078)
@@ -59,3 +62,10 @@ src/snapshot_on_disks.rs	new		docs/specs/ebs-snapshots: a take of a shard on nod
 src/snapshot_on_disks/body.rs	new		docs/specs/ebs-snapshots: a compact blob put together from its header and holders ranges, footers checked
 src/snapshot_on_disks/export.rs	new		docs/specs/ebs-snapshots S2: a take of a shard on node disks into a stock repository reads from holders
 src/snapshot_on_disks/layout.rs	new		docs/specs/ebs-snapshots: compact blobs a take puts, keyed by a digest of the writer key and files
+src/directory.rs	new		a security directory set: flat until 1000 names, then 65,536 shards behind a root register (ADR 0190); the Java has no such set
+src/directory/migrate.rs	new		the copy of a flat set into shards and the one swap that points readers at them
+src/directory/page.rs	new		listing a moved set by whole shards
+src/directory/write.rs	new		a change to a moved set: shard swap then root swap
+src/doc_set/moved.rs	new		a flat set that moved to shards answers Moved; the Java has no such marker
+src/doc_set/names.rs	new		validate_doc_name, moved out of doc_set.rs unchanged to keep it under the size limit
+tests/descriptors/directory.rs	new		directory set request counts over the emulator

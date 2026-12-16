@@ -62,6 +62,7 @@ pub(super) fn wire_commit_push(
     membership: &Arc<Membership>,
     config: &NodeConfig,
     departed: &Arc<crate::departed::Departed>,
+    partitions: Option<oss_blob::branch::live::Partitions>,
 ) -> Result<Option<Renewal>, BootError> {
     wire_copy_gates(assembled, (client, auth), membership, config);
     count_wiring::wire(
@@ -104,6 +105,7 @@ pub(super) fn wire_commit_push(
         crate::held_announce::TransportHeldLink::new(Arc::clone(client), Arc::clone(auth)),
         &config.node_id,
     )
+    .with_journals(partitions)
     .with_departed(Arc::clone(departed));
     if !config.commit_push {
         // With nothing pushed to other nodes, telling a writer is moot.
@@ -178,11 +180,11 @@ fn wire_copy_gates(
         ),
     );
     if gate.is_some() && config.index_confirm_millis == 0 {
-        eprintln!(
+        oss_obs::warn!(
             "the publish gate is on with OSS_INDEX_CONFIRM_MS 0: no index cache, so every index is gated at serverless.copies.min, whatever its index.serverless.copies.min"
         );
     }
     if !assembled.role.set_copy_gates(gates) && gate.is_some() {
-        eprintln!("OSS_EBS_PUBLISH_AFTER_COPIES is on but this node does not publish");
+        oss_obs::warn!("OSS_EBS_PUBLISH_AFTER_COPIES is on but this node does not publish");
     }
 }

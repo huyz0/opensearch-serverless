@@ -82,6 +82,9 @@ pub enum Function {
         seed: Option<i32>,
         /// The field the seed hashes with; `_id` when a seed has none.
         field: Option<String>,
+        /// Hash without the shard's salt, so every shard of an index gives a
+        /// document the same value: how a `slice` splits documents.
+        unsalted: bool,
     },
 }
 

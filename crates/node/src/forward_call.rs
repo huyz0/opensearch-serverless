@@ -66,8 +66,9 @@ pub(crate) fn signed_call(
     )
 }
 
-/// As [`signed_call`], but the wait for the answer also ends, as a timeout,
-/// once `give_up` says so (see `Client::call_until`).
+/// As [`signed_call`], but each wait also ends once `give_up` says so (see
+/// `Client::call_until`): the answer's as a timeout, a handshake's or a
+/// wait for a socket's as unreached.
 ///
 /// # Errors
 ///

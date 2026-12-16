@@ -1,7 +1,8 @@
-//! The node binary's composition root. Each role is compiled in only behind
-//! its Cargo feature, so a reader-only build carries no writer code;
-//! [`enabled_roles`] reports what it has.
-
+//! The node binary's composition root.
+//!
+//! Each role is compiled in only when its build switch (a Cargo feature) is
+//! on, so a reader-only build carries no writer code. [`enabled_roles`] reports
+//! what this binary was built with.
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ad_route;
 pub mod ad_setting;
@@ -33,8 +34,6 @@ pub mod async_search_setting;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod boot;
 #[cfg(feature = "writer")]
-mod bulk_extra;
-#[cfg(feature = "writer")]
 pub mod bulk_handler;
 #[cfg(feature = "writer")]
 pub mod bulk_route;
@@ -46,8 +45,6 @@ pub mod by_query;
 mod cat_help;
 #[cfg(feature = "writer")]
 pub mod cat_node_route;
-#[cfg(feature = "writer")]
-mod cat_nodeattrs;
 #[cfg(feature = "writer")]
 pub mod cat_route;
 #[cfg(feature = "writer")]
@@ -65,8 +62,6 @@ mod cluster_plugin_defaults;
 mod cluster_plugin_keys;
 #[cfg(feature = "writer")]
 pub mod cluster_route;
-#[cfg(all(feature = "writer", feature = "coordinator"))]
-mod cluster_state_index;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod cluster_state_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -125,8 +120,6 @@ pub mod extension_store;
 pub mod forward;
 #[cfg(feature = "writer")]
 mod forward_call;
-#[cfg(feature = "writer")]
-pub mod forward_lapse;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod geojson_upload;
 pub mod geospatial_setting;
@@ -152,13 +145,9 @@ pub mod index_cache;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_delete;
 #[cfg(feature = "writer")]
-pub(crate) mod index_merge;
-#[cfg(feature = "writer")]
 mod index_recovery;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_route;
-#[cfg(feature = "writer")]
-mod index_segments;
 #[cfg(feature = "writer")]
 mod index_stats;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
@@ -191,8 +180,6 @@ pub mod knn_model_blob;
 pub mod knn_model_cache;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub(crate) mod knn_model_doc;
-#[cfg(all(feature = "reader", feature = "writer"))]
-pub(crate) mod knn_model_query;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_model_refs;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -272,6 +259,7 @@ pub mod pack_holds;
 pub mod pack_pass;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod page_cache_disk;
+pub mod page_cache_setting;
 #[cfg(feature = "reader")]
 pub mod painless_setting;
 #[cfg(feature = "reader")]
@@ -350,6 +338,7 @@ pub mod search_shard_action;
 pub mod search_shards_route;
 #[cfg(feature = "reader")]
 pub mod search_slots;
+pub mod search_task;
 #[cfg(feature = "writer")]
 pub mod security_audit;
 #[cfg(feature = "writer")]
@@ -359,6 +348,10 @@ pub mod security_authz;
 #[cfg(feature = "writer")]
 pub(crate) mod security_authz_all_access;
 #[cfg(feature = "writer")]
+pub mod security_certs;
+#[cfg(feature = "writer")]
+pub(crate) mod security_directory;
+#[cfg(feature = "writer")]
 pub mod security_fetch;
 #[cfg(feature = "writer")]
 pub mod security_guard;
@@ -367,11 +360,20 @@ pub mod security_jwks;
 #[cfg(feature = "writer")]
 pub mod security_jwt;
 #[cfg(feature = "writer")]
+pub mod security_kerberos;
+#[cfg(feature = "writer")]
 pub mod security_ldap;
+#[cfg(feature = "writer")]
+pub mod security_ldap_authz;
 #[cfg(feature = "writer")]
 pub mod security_oidc;
 #[cfg(feature = "writer")]
+pub mod security_proxy;
+#[cfg(feature = "writer")]
 pub mod security_route;
+pub mod security_runtime;
+#[cfg(feature = "writer")]
+pub mod security_saml;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod security_scope;
 pub mod security_setting;
@@ -379,6 +381,8 @@ pub mod security_setting;
 pub mod security_state;
 #[cfg(feature = "writer")]
 pub mod security_tenant;
+#[cfg(feature = "writer")]
+pub mod security_tokens;
 #[cfg(feature = "writer")]
 pub mod security_who;
 pub mod settings;
@@ -443,8 +447,6 @@ pub mod tail_push;
 pub mod tail_reader_link;
 #[cfg(feature = "writer")]
 pub mod tail_serve;
-#[cfg(feature = "writer")]
-mod tail_subscription;
 #[cfg(feature = "writer")]
 pub mod template_route;
 #[cfg(feature = "writer")]

@@ -2,11 +2,36 @@
 //! tested.
 
 #[cfg(all(feature = "reader", feature = "writer"))]
+use oss_node::boot::persisted::node_settings::NodeSettings;
+
+#[cfg(all(feature = "reader", feature = "writer"))]
 fn main() -> std::process::ExitCode {
-    let config = match oss_node::boot::persisted::node_config(|key| std::env::var(key).ok()) {
+    if std::env::args().nth(1).as_deref() == Some("branch") {
+        return match oss_node::boot::branch::command(std::env::args().skip(2), |key| {
+            std::env::var(key).ok()
+        }) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("branch: {error}");
+                std::process::ExitCode::from(2)
+            }
+        };
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let settings = match NodeSettings::from_process(&args) {
+        Ok(settings) => settings,
+        Err(why) => {
+            eprintln!("opensearch-serverless node: {why}");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    let config = match oss_node::boot::persisted::node_config(|key| settings.get(key)) {
         Ok((config, warnings)) => {
-            for warning in warnings {
+            for warning in settings.warnings().iter().chain(&warnings) {
                 eprintln!("opensearch-serverless node: {warning}");
+            }
+            for key in settings.unread() {
+                eprintln!("opensearch-serverless node: [{key}] is set but nothing read it");
             }
             config
         }
@@ -15,6 +40,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
+    oss_obs::log::set_node(&config.node_id.to_string());
     #[cfg(not(feature = "extensions"))]
     if std::env::var("OSS_EXTENSIONS_PERCENT").is_ok_and(|v| v.trim() != "0") {
         eprintln!(
@@ -32,14 +58,24 @@ fn main() -> std::process::ExitCode {
             };
         }
     };
+    for line in oss_node::boot::seams::lines(&config) {
+        eprintln!("opensearch-serverless node: {line}");
+    }
     println!(
         "opensearch-serverless node {} listening on {}",
         config.node_id,
         node.addr()
     );
-    if let Err(why) = wait_for_stop() {
-        eprintln!("opensearch-serverless node: {why}");
-        return std::process::ExitCode::FAILURE;
+    match wait_for_stop() {
+        // A supervisor's stop drains first; Ctrl-C at a terminal does not.
+        Ok(Stop::Terminate) => {
+            node.drain_for_stop(config.stop_drain_millis);
+        }
+        Ok(Stop::Interrupt) => {}
+        Err(why) => {
+            eprintln!("opensearch-serverless node: {why}");
+            return std::process::ExitCode::FAILURE;
+        }
     }
     let retired = oss_node::boot::retire_within(node, config.retire_timeout_millis);
     // A stop we were asked for is not a crash: the native plugins active in
@@ -81,21 +117,35 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+/// How the process was told to stop.
+#[cfg(all(feature = "reader", feature = "writer"))]
+#[cfg_attr(not(unix), allow(dead_code))]
+enum Stop {
+    /// `SIGTERM`, a supervisor's stop.
+    Terminate,
+    /// `SIGINT`, Ctrl-C.
+    Interrupt,
+}
+
 /// Blocks until the process is told to stop (`SIGTERM`, `SIGINT`); a second
-/// signal while the node retires ends the process at once with status 130,
-/// and a killed process leaves its lease to lapse in one lifetime.
+/// signal while the node drains or retires ends the process at once with
+/// status 130, and a killed process leaves its lease to lapse in one lifetime.
 #[cfg(all(unix, feature = "reader", feature = "writer"))]
-fn wait_for_stop() -> Result<(), String> {
+fn wait_for_stop() -> Result<Stop, String> {
     use signal_hook::consts::{SIGINT, SIGTERM};
     let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGINT])
         .map_err(|e| format!("no signal handler: {e}"))?;
     let (first, wait) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut seen = 0usize;
-        for _ in signals.forever() {
+        for signal in signals.forever() {
             seen = seen.saturating_add(1);
             if seen == 1 {
-                let _ = first.try_send(());
+                let _ = first.try_send(if signal == SIGINT {
+                    Stop::Interrupt
+                } else {
+                    Stop::Terminate
+                });
             } else {
                 std::process::exit(130);
             }
@@ -106,7 +156,7 @@ fn wait_for_stop() -> Result<(), String> {
 
 /// Without signals to wait for, runs until the process is killed.
 #[cfg(all(not(unix), feature = "reader", feature = "writer"))]
-fn wait_for_stop() -> Result<(), String> {
+fn wait_for_stop() -> Result<Stop, String> {
     loop {
         std::thread::park();
     }

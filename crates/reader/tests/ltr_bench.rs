@@ -20,7 +20,9 @@ use oss_blob::{BlobStore, Emulator, PooledStore, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
 use oss_reader::dsl::parse_chunks;
 use oss_reader::ltr::Evaluator;
-use oss_reader::ltr::models::{Feature, FeatureSet, Models, ResolveError, Resolved, install};
+use oss_reader::ltr::models::{
+    Feature, FeatureSet, Language, Models, ResolveError, Resolved, install,
+};
 use oss_reader::search::search;
 use oss_reader::{OpenShard, open_shard};
 use oss_testkit::index::{Spec, blobs};
@@ -36,6 +38,7 @@ fn features() -> Vec<Feature> {
             name: format!("f{i}"),
             params: Vec::new(),
             template: format!(r#"{{"term":{{"x0":"w{i}"}}}}"#),
+            language: Language::Mustache,
         })
         .collect()
 }

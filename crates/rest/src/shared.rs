@@ -36,10 +36,14 @@ impl Shared {
 pub(crate) struct ParkTicket {
     pub(crate) tenant: Arc<str>,
     pub(crate) bytes: Vec<u8>,
+    /// What the edge vouched for about the connection, read once at its start.
+    pub(crate) facts: Option<Arc<crate::preface::EdgeFacts>>,
 }
 
 /// What a resumed connection starts with: its bytes and its permit.
 pub(crate) struct Replay {
     pub(crate) bytes: Vec<u8>,
     pub(crate) permit: Permit,
+    /// What the edge vouched for about the connection.
+    pub(crate) facts: Option<Arc<crate::preface::EdgeFacts>>,
 }

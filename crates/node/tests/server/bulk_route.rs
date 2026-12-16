@@ -49,6 +49,7 @@ fn info() -> IndexInfo {
         routing_shards: 1,
         routing_required: false,
         write_block: Default::default(),
+        read_block: false,
         split_max_bytes: None,
         min_copies: None,
         spare: None,
@@ -177,14 +178,20 @@ fn a_refused_item_fails_alone() {
 #[test]
 fn refresh_follows_the_parameter() {
     let r = rig(1 << 20);
-    for refresh in ["true", "", "wait_for"] {
+    for refresh in ["true", ""] {
         let text = post(&r, "POST", &format!("/docs/_bulk?refresh={refresh}"), TWO).text();
         assert!(
             text.contains(r#""forced_refresh":true"#),
             "{refresh}: {text}"
         );
     }
-    for target in ["/docs/_bulk?refresh=false", "/docs/_bulk"] {
+    // `wait_for` refreshes as `true` does but is not a forced refresh, as the
+    // server answers it (the response leaves `forced_refresh` out).
+    for target in [
+        "/docs/_bulk?refresh=wait_for",
+        "/docs/_bulk?refresh=false",
+        "/docs/_bulk",
+    ] {
         let text = post(&r, "POST", target, TWO).text();
         assert!(!text.contains("forced_refresh"), "{text}");
     }

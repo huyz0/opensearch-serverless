@@ -4,7 +4,9 @@ use oss_rest::{Exception, RestError};
 
 use oss_doc::mapping::json::write_str;
 
-use super::{RESPONSE_MAX, TEXT_MAX, Tasks};
+use super::{Entry, RESPONSE_MAX, TEXT_MAX, Tasks};
+use std::fmt::Write as _;
+use std::sync::atomic::Ordering;
 
 pub(super) fn matches_actions(filter: Option<&str>, action: &str) -> bool {
     filter.is_none_or(|list| {
@@ -62,6 +64,39 @@ impl Tasks {
         // ALLOC: one short fragment a listing.
         let mut out = String::from(r#""name":"#);
         write_str(&mut out, self.node());
+        out
+    }
+}
+
+impl Tasks {
+    pub(super) fn task_json(&self, entry: &Entry, now: u64, status: bool) -> String {
+        let end = if entry.outcome.is_some() {
+            entry.end
+        } else {
+            now
+        };
+        let nanos = end.saturating_sub(entry.start).saturating_mul(1_000_000);
+        let mut out = String::new();
+        out.push_str(r#"{"node":"#);
+        write_str(&mut out, &self.node);
+        let _ = write!(
+            out,
+            r#","id":{},"type":"transport","action":"{}","description":"#,
+            entry.id, entry.action
+        );
+        write_str(&mut out, &entry.description);
+        let _ = write!(
+            out,
+            r#","start_time_in_millis":{},"running_time_in_nanos":{nanos},"cancellable":true,"cancelled":{},"headers":{{}}}}"#,
+            entry.start,
+            entry.cancel.load(Ordering::Relaxed)
+        );
+        if let (true, Some(progress)) = (status, &entry.progress) {
+            out.pop();
+            out.push_str(r#","status":"#);
+            out.push_str(&progress.status_json(entry.cancel.load(Ordering::Relaxed)));
+            out.push('}');
+        }
         out
     }
 }

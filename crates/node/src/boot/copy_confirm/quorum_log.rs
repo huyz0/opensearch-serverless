@@ -78,7 +78,10 @@ fn warn_unless_fits(dir: &Path, copies: u64, journal: u64) {
         .and_then(|s| s.space())
         .map(|s| s.total);
     if let Some(warning) = fit_warning(total, copies, journal) {
-        eprintln!("{warning}");
+        oss_obs::warn!(
+            "the local copies and the quorum log journal may outgrow the filesystem",
+            warning = &warning
+        );
     }
 }
 

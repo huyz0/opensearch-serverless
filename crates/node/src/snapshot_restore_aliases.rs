@@ -109,7 +109,11 @@ impl SnapshotRestoreService {
             match mutations.add_restored(&alias.name, &alias.members) {
                 Ok(()) => report.restored = report.restored.saturating_add(1),
                 Err(e) => {
-                    eprintln!("snapshot restore could not add alias [{}]: {e}", alias.name);
+                    oss_obs::error!(
+                        "snapshot restore could not add an alias",
+                        alias = &alias.name,
+                        why = &e.to_string()
+                    );
                     report.failed.push(alias.name.clone());
                 }
             }

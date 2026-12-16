@@ -63,7 +63,7 @@ pub const PUBLISH_THREADS: LongSetting = LongSetting::new(
 /// `high` ahead and rotates its epoch, so a collector can track every pack.
 pub const COLLECT: BoolSetting = BoolSetting::new(
     "serverless.segments.node_pack.collect",
-    false,
+    true,
     Scope::Node,
     "With node packs on, the writer reserves its ledger's high ahead in blocks and starts a new \
      epoch every 1,024 packs, so a collector can name every pack without listing; about one \

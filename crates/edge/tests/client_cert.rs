@@ -29,7 +29,15 @@ struct Guarded;
 
 impl Guard for Guarded {
     fn admit(&self, req: &Admission<'_>) -> Verdict {
-        Verdict::Allow(Some(Identity::stored(req.subject().unwrap_or("-").into())))
+        // The name shows what the edge vouched for: subject, address and transport.
+        let name = match (req.remote_address(), req.transport()) {
+            (Some(addr), Some(t)) => {
+                let dn = if req.subject_is_dn() { "dn:" } else { "" };
+                format!("{dn}{}@{}/{t:?}", req.subject().unwrap_or("-"), addr.ip())
+            }
+            _ => req.subject().unwrap_or("-").to_owned(),
+        };
+        Verdict::Allow(Some(Identity::stored(name.into())))
     }
 }
 
@@ -47,7 +55,8 @@ fn server() -> (Server, MemoryBudget, std::net::SocketAddr) {
             &[],
             |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let seen = req.header("x-oss-client-dn").is_some()
-                    || req.header("x-oss-client-secret").is_some();
+                    || req.header("x-oss-client-secret").is_some()
+                    || req.header("x-oss-client-addr").is_some();
                 let body = format!(
                     "{{\"who\":\"{}\",\"headers_visible\":{seen}}}",
                     req.principal().unwrap_or("?")
@@ -215,13 +224,113 @@ async fn the_edge_forwards_a_verified_subject_and_drops_a_forged_one() {
     let got = who(&edge, &f, Some((&der, &key)), &forged)
         .await
         .expect("served");
-    assert!(got.contains(r#""who":"alice""#), "{got}");
+    assert!(got.contains(r#""who":"alice@127.0.0.1/H2""#), "{got}");
     assert!(got.contains(r#""headers_visible":false"#), "{got}");
     // A client with no certificate connects and gets no subject, even naming the secret.
     let got = who(&edge, &f, None, &forged).await.expect("served");
-    assert!(got.contains(r#""who":"-""#), "{got}");
+    assert!(got.contains(r#""who":"-@127.0.0.1/H2""#), "{got}");
     assert!(got.contains(r#""headers_visible":false"#), "{got}");
     edge.shutdown();
+    server.shutdown();
+}
+
+// docs/specs/security-parity AC-37
+#[tokio::test(flavor = "multi_thread")]
+async fn in_dn_mode_the_edge_sends_the_whole_subject_as_a_dn() {
+    let (server, budget, upstream) = server();
+    let ca = authority("test ca");
+    let f = files("dn", &ca);
+    let mut config = edge_config(upstream, &f);
+    config.subject_attribute = "DN".to_owned();
+    let edge = Edge::start(config, &budget).expect("starts");
+    // Two CNs are refused in attribute mode; a whole DN carries both, last RDN first.
+    let (der, key) = client(&ca, &["alice", "a,b"]);
+    let got = who(&edge, &f, Some((&der, &key)), &[])
+        .await
+        .expect("served");
+    assert!(
+        got.contains(r#""who":"dn:CN=a\,b,CN=alice@127.0.0.1/H2""#),
+        "{got}"
+    );
+    edge.shutdown();
+    server.shutdown();
+}
+
+/// The answer of `GET /who` over HTTP/1.1 on TLS (no `h2` offered, so the edge passes it through),
+/// with a client certificate and a forged address header.
+async fn who_over_http1(
+    edge: &Edge,
+    f: &Files,
+    cert: (&rustls::pki_types::CertificateDer<'static>, &KeyPair),
+) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut roots = RootCertStore::empty();
+    roots.add(f.root.clone()).expect("root");
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_root_certificates(roots)
+        .with_client_auth_cert(
+            vec![cert.0.clone()],
+            PrivateKeyDer::from(PrivatePkcs8KeyDer::from(cert.1.serialize_der())),
+        )
+        .expect("client auth");
+    let tcp = tokio::net::TcpStream::connect(edge.tls_addr().expect("bound"))
+        .await
+        .expect("connects");
+    let mut tls = TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from("localhost").expect("name"), tcp)
+        .await
+        .expect("handshake");
+    tls.write_all(
+        b"GET /who HTTP/1.1\r\nHost: localhost\r\nx-oss-client-addr: 10.9.9.9:1\r\nx-oss-client-dn: admin\r\nConnection: close\r\n\r\n",
+    )
+    .await
+    .expect("sends");
+    let mut out = Vec::new();
+    let _ = tls.read_to_end(&mut out).await;
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+// docs/specs/security-parity AC-15
+#[tokio::test(flavor = "multi_thread")]
+async fn passthrough_carries_the_subject_and_address_and_drops_forged_headers() {
+    let (server, budget, upstream) = server();
+    let ca = authority("test ca");
+    let f = files("h1", &ca);
+    let edge = Edge::start(edge_config(upstream, &f), &budget).expect("starts");
+    let (der, key) = client(&ca, &["carol"]);
+    let got = who_over_http1(&edge, &f, (&der, &key)).await;
+    assert!(
+        got.contains(r#""who":"carol@127.0.0.1/Passthrough""#),
+        "{got}"
+    );
+    assert!(got.contains(r#""headers_visible":false"#), "{got}");
+    edge.shutdown();
+    server.shutdown();
+}
+
+// docs/specs/security-parity AC-15
+#[test]
+fn a_connection_without_a_preface_has_no_address() {
+    let (server, _budget, upstream) = server();
+    let mut tcp = std::net::TcpStream::connect(upstream).expect("connects");
+    std::io::Write::write_all(
+        &mut tcp,
+        b"GET /who HTTP/1.1\r\nHost: a\r\nx-oss-client-addr: 10.9.9.9:1\r\nConnection: close\r\n\r\n",
+    )
+    .expect("sends");
+    let mut buf = [0u8; 4096];
+    let mut filled = 0;
+    while let Ok(n @ 1..) = std::io::Read::read(&mut tcp, &mut buf[filled..]) {
+        filled = (filled + n).min(buf.len());
+    }
+    let out = String::from_utf8_lossy(&buf[..filled]);
+    assert!(
+        out.contains(r#""who":"-","headers_visible":false"#),
+        "{out}"
+    );
     server.shutdown();
 }
 
@@ -252,7 +361,10 @@ async fn an_unacceptable_subject_sends_no_header() {
         let got = who(&edge, &f, Some((&der, &key)), &[])
             .await
             .expect("served");
-        assert!(got.contains(r#""who":"-""#), "{names:?}: {got}");
+        assert!(
+            got.contains(r#""who":"-@127.0.0.1/H2""#),
+            "{names:?}: {got}"
+        );
     }
     edge.shutdown();
     server.shutdown();
@@ -273,6 +385,11 @@ fn client_ca_needs_its_secret_a_loopback_upstream_and_a_known_attribute() {
     let mut odd = edge_config(loopback, &f);
     odd.subject_attribute = "cn".to_owned();
     assert!(odd.validate().is_err());
+    let mut whole = edge_config(loopback, &f);
+    whole.subject_attribute = "DN".to_owned();
+    assert!(whole.validate().is_ok());
+    whole.subject_attribute = "dn".to_owned();
+    assert!(whole.validate().is_err());
     let mut none = edge_config(loopback, &f);
     none.tls = None;
     assert!(none.validate().is_err());

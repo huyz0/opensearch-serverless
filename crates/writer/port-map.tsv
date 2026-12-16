@@ -118,6 +118,7 @@ src/pack/sync.rs	new		builds the collector sidecar from the writer ledger each p
 src/pack/retire.rs	new		lists a departed node's packs once and records them (ADR 0025, spec pack-retirement); Rust only
 src/bulk/target.rs	new		the target trait a node implements to apply a slice's groups, and the shapes it is handed; split out of run.rs
 src/index/shard/digest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/PruningDigest.java@31f9e070	compute and ShardPublishing.digestOf: BKD root bounds of the commit's segments over the mapping's digested types; a width the type does not use drops the digest
+src/index/shard/digest_geo.rs	new		geo_point boxes of the commit's segments for the pruning digest, from the BKD root bounds
 src/bulk/info.rs	new		what a bulk knows of an index; the routing through its layout ports DocumentRouting.shardFor
 src/split/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitBuilder.java@31f9e070	build and buildHalf: restore the unit, filtered addIndexes a half, the parent user data, publish at BUILD_TERM with no writer; the scratch is the caller's path read through the pager, the memory the build holds is granted by the node's merge gate, the digest is not written (empty rules nothing out)
 src/split/keep.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/HalfFilter.java@31f9e070	of and IdVisitor: hard-live, not soft-deleted, routed into the half, a block decided at its id holder; one pass decides both halves
@@ -149,3 +150,6 @@ tests/it/quorum_log/roll_take.rs	new		takeovers after and racing a roll, a roll'
 tests/it/quorum_log/faults.rs	new		faults inside one quorum log append: slow and failing peers, replaced replicas, catch-up runs
 tests/it/quorum_log/committer.rs	new		the committer on the quorum log: landing, pending slots, an ended epoch, nothing to the lease or S3
 src/log/quorum/forget.rs	new		this process's complete quorum epochs dropped from its register; no Java counterpart (the Java shell logs to S3 only)
+src/index/shard/partition.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@429b4cbc	the partition a write belongs to in a context-aware index: the grouping field value, else the default
+src/index/shard/builders.rs	new		the options a shard is built with that reach its indexer, split out of shard.rs
+src/admission/limiter/tests.rs	new		the limiter's admission, cuts, growth and refusals, tests only

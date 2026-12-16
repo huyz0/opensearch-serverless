@@ -1,0 +1,7 @@
+name,sum(age) over (order by age)
+dee,
+bob,25
+ann,55
+cy,90
+eve,131
+"Al's ""quoted"", name",181

@@ -27,6 +27,18 @@ pub(super) fn perform(
                 .set_read_only(index, false)
                 .map(|()| format!("Successfully set index to read-write [index={index}]")),
         ),
+        "close" => (
+            "attempt_close",
+            backend
+                .set_closed(index, true)
+                .map(|()| format!("Successfully closed index [index={index}]")),
+        ),
+        "open" => (
+            "attempt_open",
+            backend
+                .set_closed(index, false)
+                .map(|()| format!("Successfully opened index [index={index}]")),
+        ),
         "delete" => (
             "attempt_delete",
             backend
@@ -48,6 +60,25 @@ pub(super) fn perform(
             snapshot(action, index, record, backend),
         ),
         "alias" => ("attempt_alias", aliases(action, index, backend)),
+        // Tunes cost or recovery order only: skipped, with no backend call.
+        "force_merge" => (
+            "attempt_force_merge",
+            Ok(format!(
+                "Skipped force_merge: it has no effect on this node [index={index}]"
+            )),
+        ),
+        "index_priority" => (
+            "attempt_set_index_priority",
+            Ok(format!(
+                "Skipped index_priority: it has no effect on this node [index={index}]"
+            )),
+        ),
+        "allocation" => (
+            "attempt_allocation",
+            Ok(format!(
+                "Skipped allocation: it has no effect on this node [index={index}]"
+            )),
+        ),
         "notification" => ("attempt_notification", notification(action, index, backend)),
         _ => (
             "",

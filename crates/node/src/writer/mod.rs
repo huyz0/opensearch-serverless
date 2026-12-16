@@ -9,7 +9,7 @@
 mod apply_group;
 mod bounded;
 mod buckets;
-mod capacity;
+pub(crate) mod capacity;
 mod committers;
 #[cfg(feature = "reader")]
 mod configure;
@@ -20,9 +20,10 @@ mod fanout;
 mod gate;
 mod get;
 mod growth;
-mod hand_back;
+pub(crate) mod hand_back;
 mod heads;
-mod hibernate;
+pub(crate) mod hibernate;
+pub(crate) mod hold;
 mod incarnation;
 mod janitor_pass;
 mod janitor_timer;
@@ -40,15 +41,14 @@ mod count_watch;
 mod live_leases;
 mod newest_commit;
 mod open_logged;
-mod opener;
+pub(crate) mod opener;
 mod orphan_timer;
-pub(crate) mod owner_lost;
-mod packs;
+pub(crate) mod packs;
 mod pipeline;
 mod pipelined;
 mod predecessors;
 mod pressure;
-mod proactive;
+pub(crate) mod proactive;
 mod publish_age;
 mod publish_pass;
 mod publish_timer;
@@ -67,6 +67,7 @@ mod target;
 pub(crate) mod tenancy;
 mod tenant_hooks;
 mod tombstone_pass;
+mod validity;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -75,7 +76,7 @@ use std::time::Instant;
 
 use apply_group::{Applied, apply_group};
 use oss_format::WalRecord;
-use oss_writer::admission::WriteLimiter;
+use oss_writer::admission::{Permit, WriteLimiter};
 use oss_writer::bulk::{IndexInfo, Planned};
 use oss_writer::index::{Refused, Written};
 
@@ -165,10 +166,8 @@ pub const MAX_NEWEST_BYTES: usize = 4 << 20;
 /// The shards this node writes, and the log their writes are staged in.
 pub struct WriterRole {
     committer: committers::Committers,
-    /// What limits the writes waiting on the log; none, and every write is
-    /// admitted.
+    /// What limits the writes waiting on the log; none admits every write.
     limiter: OnceLock<WriteLimiter>,
-    /// What the limiter's times count from.
     epoch: Instant,
     routes: Arc<dyn Routes>,
     names: Arc<ShardNames>,
@@ -181,14 +180,12 @@ pub struct WriterRole {
     growth: OnceLock<oss_writer::mapping_growth::MappingGrowth>,
     /// Told the bucket group of each index a shard of is opened.
     tenant: tenant_hooks::TenantHooks,
-    /// Told of every commit a publish stages.
     commits: OnceLock<Arc<dyn CommitSink>>,
     /// The owner's count watches of the shards held here.
     count_watch: OnceLock<Arc<crate::ism_watch::CountWatch>>,
     /// Logs each staged commit in the node log, when on.
     logged: OnceLock<oss_writer::log_commit::LoggedCommits>,
-    /// How far a refresh is made visible before it returns; the code of a
-    /// [`RefreshVisibility`].
+    /// How far a refresh is made visible; the code of a [`RefreshVisibility`].
     visibility: AtomicU8,
     /// The node's resident k-NN models, when it serves model fields.
     models: OnceLock<Arc<dyn oss_doc::lucene::ModelLookup>>,
@@ -198,8 +195,8 @@ pub struct WriterRole {
     opening: opener::OpenLocks,
     /// The live node whose head holds a shard this node was asked to write.
     redirects: Mutex<Redirects>,
-    /// How long a group whose owner could not be reached waits, and the held ones.
-    owner_lost: owner_lost::OwnerLost,
+    hold: hold::WriteHold,
+    validity: validity::Validity,
     hibernation: hibernate::Hibernation,
     /// Shards handed back to the node placement names.
     hand_back: hand_back::HandBack,
@@ -208,10 +205,8 @@ pub struct WriterRole {
     /// Retired units whose writes go to their halves here, for a window.
     splits: split::Forwards,
     prepared: prepare::Prepared,
-    /// The most shards held, when set.
     cap: OnceLock<ShardCap>,
     counters: capacity::Counters,
-    /// How many groups of one shard may wait on the log together.
     pipeline_depth: AtomicUsize,
     /// The threads bulk slices have added to apply their groups together.
     fanout_threads: AtomicUsize,
@@ -256,7 +251,8 @@ impl WriterRole {
             opening: opener::OpenLocks::default(),
             // ALLOC: one entry a shard another node holds that this node was asked to write.
             redirects: Mutex::new(HashMap::new()),
-            owner_lost: owner_lost::OwnerLost::default(),
+            hold: hold::WriteHold::default(),
+            validity: validity::Validity::default(),
             hibernation: hibernate::Hibernation::default(),
             hand_back: hand_back::HandBack::default(),
             drain_moves: hand_back::DrainMoves::default(),
@@ -381,13 +377,12 @@ impl WriterRole {
         shard: u32,
         group: &[Planned<'_>],
     ) -> Vec<Result<Written, Failure>> {
-        // Held to the end: the slot is given back once the group's records
-        // have landed or failed.
-        let _admitted = match self.admit_shard_group(&slot, (index, shard), group.len()) {
+        // Held to the end: given back once the group's records landed or failed.
+        let admitted = match self.admit_shard_group(&slot, (index, shard), group.len()) {
             Ok(permit) => permit,
             Err(refused) => return refused,
         };
-        self.group_admitted(slot, index, shard, group)
+        self.group_admitted(slot, index, shard, group, admitted.as_ref())
     }
 
     /// Applies an admitted group to the opened `slot` of the shard.
@@ -397,6 +392,7 @@ impl WriterRole {
         index: &IndexInfo,
         shard: u32,
         group: &[Planned<'_>],
+        permit: Option<&Permit>,
     ) -> Vec<Result<Written, Failure>> {
         if let Some(fenced) = &self.incarnation {
             match fenced.ensure(&index.name, &index.uuid) {
@@ -430,7 +426,7 @@ impl WriterRole {
             }
         }
         if self.pipeline_depth.load(Ordering::Relaxed) > 1 {
-            return self.group_pipelined(&slot, index, shard, group);
+            return self.group_pipelined(&slot, index, shard, group, permit);
         }
         let held = Arc::clone(&slot);
         // A caller that wants the shard quiet (a move, a sleep, a refresh)

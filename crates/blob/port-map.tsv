@@ -1,4 +1,19 @@
 rust_path	kind	java_source	note
+src/branch/mod.rs	new		isolated deployment namespace over immutable published data
+src/branch/live/mod.rs	new		S3 live branch catalog
+src/branch/live/packs.rs	new		bounded reuse of recent pack uploads after live lookup
+src/branch/live/store.rs	new		immutable object publication at a catalog revision
+src/branch/live/gc.rs	new		fenced revision collection
+src/murmur3.rs	port	server/src/main/java/org/opensearch/cluster/routing/Murmur3HashFunction.java@3.3.0	shared UTF-16 hash for journal and cluster placement
+src/branch/live/lanes.rs	new		independent writer journals and consistent vector cuts
+src/branch/live/tree.rs	new		persistent publication paths
+src/branch/live/wide.rs	new		batched discovery of interleaved publication journals
+src/branch/live/control.rs	new		conditional branch control register and layout encoding
+src/branch/live/logical.rs	new		logical-time cuts and temporary collection ceilings
+src/branch/live/global.rs	new		clock-independent peer decision and journal receipts
+src/branch/live/checkpoint.rs	new		peer-assisted journal cut validation
+src/branch/registers.rs	new		first-write shadowing and conditional register retirement
+src/branch/listing.rs	new		bounded merge of local and inherited index names
 src/lib.rs	new		crate root
 src/op.rs	new		S3 request kinds and price classes; the shell's MeteredBlobStore counts requests but has no price model
 src/meter.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/MeteredBlobStore.java@bf347adb	request counting split by S3 request kind, with the Java's byte and error counters (bytes written counted on commit, not per attempt); its per-thread attribution (ObjectStores.ATTRIBUTION) is not ported yet
@@ -7,6 +22,7 @@ src/chunk.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store
 src/error.rs	new		S3 failure kinds as one enum; the Java throws IOException subclasses
 src/emulator/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/MeteredBlobStore.java@bf347adb	in-process stand-in for the shell test kit's metered stores (FsBlobStore under MeteredBlobStore), with S3 semantics
 src/emulator/faults.rs	new		seeded latency, failure and throttle injection; the Java test kit does this through system properties (tests.serverless.meter.latency)
+src/emulator/control.rs	new		the emulator's per-kind test controls: latency, stream rate, faults, and the next requests failed, throttled, lost or held
 src/pooled.rs	new		bodies through the node buffer pool, Busy when it is empty; the Java shell streams through Netty's pooled allocator with no per-node bound
 src/s3/mod.rs	port	plugins/repository-s3/src/main/java/org/opensearch/repositories/s3/S3BlobContainer.java@49f238ed	the S3 BlobStore: readBlob whole/ranged, writeBlob, writeBlobConditionally with If-None-Match: * (a refused retry checked by one HEAD of the writer token), blobExists, delete, one bounded listing page; over ureq with our own SigV4 and retries instead of the AWS SDK (ADR 0005), path-style only; S3RetryingInputStream's mid-body resume is not ported (no ETag to pin the version)
 src/s3/request.rs	port	plugins/repository-s3/src/main/java/org/opensearch/repositories/s3/S3BlobContainer.java@49f238ed	one attempt of each request; isConditionFailure's mapping (412 or 409 PreconditionFailed is a refused conditional write, any other 409 is retried, 404 to If-Match is refused); If-Match on PUT and DELETE, ETags from GET, HEAD and PUT
@@ -41,6 +57,8 @@ src/usage_store.rs	port	serverless/shell/src/main/java/org/opensearch/serverless
 src/guard/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/usage/Guardrails.java@feature/serverlessshell	levels from cost against a budget (tick, step, level, set levels); no clock, no settings, the caller names both
 src/guard/pace.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/usage/Guardrails.java@feature/serverlessshell	paceWrite: a token bucket of documents at the rate the budget allows; the caller sleeps
 src/cost.rs	new		the counters and thread scope of one request's store requests (ADR 0061); the shell has no per-request cost
+src/cost_peers.rs	new		the calls a request made to other nodes, by node, bounded
+src/cost_peers_tests.rs	new		unit tests of the peer legs
 src/read_only.rs	new		a store that answers every write, delete and listing with an error: the source of a stock snapshot restore; the shell reads a stock repository through its own BlobStoreRepository
 src/source_roots.rs	new		the operator allow-lists of directories and bucket/prefix roots a stock restore may read, and the refusal of this deployment's own bucket; no Java counterpart
 src/export_store.rs	new		a store that creates blobs under one prefix without overwriting, puts only index.latest, and refuses every delete, listing and register call: the target of a stock snapshot export; the shell writes a repository through its own BlobStoreRepository
@@ -71,3 +89,13 @@ src/copy/extent.rs	new		Extents: the unit of a local copy, one contiguous run of
 src/fs/disk.rs	new		counts the disk work of the filesystem store's objects for the EBS cost meter; no Java counterpart
 src/copy/local_only.rs	new		LocalOnly: ranged reads of held local extents only, no remote (EBS successor restore)
 src/copy/local_only_tests.rs	new		tests of LocalOnly
+src/branch/live/lifetime.rs	new		managed session admission and retirement
+src/branch/live/recovery.rs	new		durable logical requests and branch status
+src/branch/session.rs	new		managed mount admission and draining
+src/branch/live/sweep.rs	new		exact historical version reclamation under live checkpoint reservations
+src/branch/live/versioned.rs	new		conditional journal head addressing for live branches
+src/branch/live/security.rs	new		journal a source's security keys so forks carry them at the cut
+src/branch/live/gateway_era.rs	new		read what a source keeps from the branch gateways it ran before ADR 0216
+src/emulator/versions.rs	new		in-memory version history with fault injection
+src/s3/versions.rs	new		signed bucket versioning and exact object version operations
+src/versions.rs	new		optional versioned journal storage interface

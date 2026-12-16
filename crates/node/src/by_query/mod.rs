@@ -11,13 +11,16 @@ mod node_selectors;
 mod params;
 mod plan;
 mod reindex;
+pub mod reindex_settings;
 mod response;
+mod sliced;
 mod task_cancel_route;
 mod task_forward;
 mod tasks;
 mod tasks_all;
 mod tasks_route;
 mod tasks_wait;
+mod uri_query;
 pub use tasks_wait::set_wait_max_secs;
 
 use std::sync::Arc;
@@ -36,6 +39,7 @@ pub use task_forward::{TASK_TIMEOUT, TaskForwarder, TaskHandler, TaskSend};
 pub use tasks::Tasks;
 
 use crate::writer::WriterRole;
+pub use reindex_settings::ReindexSettings;
 
 /// How long a page waits for the write budget.
 const ADMIT_WAIT: Duration = Duration::from_secs(30);
@@ -90,6 +94,9 @@ pub(crate) fn now_millis() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// Reads the reindex settings as they stand.
+pub type ReindexSettingsFn = Arc<dyn Fn() -> ReindexSettings + Send + Sync>;
+
 /// Serves delete-by-query, update-by-query and reindex over a [`WriterRole`].
 pub struct ByQueryService {
     role: Arc<WriterRole>,
@@ -98,6 +105,7 @@ pub struct ByQueryService {
     address: [u8; 6],
     tasks: Arc<Tasks>,
     scripts: Option<Arc<dyn oss_types::stored_scripts::StoredScripts>>,
+    reindex_settings: ReindexSettingsFn,
 }
 
 impl ByQueryService {
@@ -118,7 +126,16 @@ impl ByQueryService {
             address,
             tasks,
             scripts: None,
+            reindex_settings: Arc::new(ReindexSettings::default),
         }
+    }
+
+    /// The same, reading the reindex settings through `read` each time a
+    /// reindex starts.
+    #[must_use]
+    pub fn with_reindex_settings(mut self, read: ReindexSettingsFn) -> Self {
+        self.reindex_settings = read;
+        self
     }
 
     /// The same, resolving a script named by `id` through `scripts`.
@@ -156,21 +173,26 @@ pub fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Router, Ro
         .route(
             Method::Post,
             "/{index}/_delete_by_query",
-            params::PARAMS,
+            uri_query::PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let plan = service.plan_delete(req)?;
                 let owner = req.principal().unwrap_or_default().to_owned(); // ALLOC: one name a request.
                 service.serve(plan, &owner, resp)
             },
         )?
-        .route(Method::Post, "/{index}/_update_by_query", params::PARAMS, {
-            let service = Arc::clone(&updates);
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
-                let plan = service.plan_update(req)?;
-                let owner = req.principal().unwrap_or_default().to_owned(); // ALLOC: one name a request.
-                service.serve(plan, &owner, resp)
-            }
-        })?
+        .route(
+            Method::Post,
+            "/{index}/_update_by_query",
+            uri_query::PARAMS,
+            {
+                let service = Arc::clone(&updates);
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                    let plan = service.plan_update(req)?;
+                    let owner = req.principal().unwrap_or_default().to_owned(); // ALLOC: one name a request.
+                    service.serve(plan, &owner, resp)
+                }
+            },
+        )?
         .route(Method::Post, "/_reindex", params::PARAMS, {
             let service = Arc::clone(&reindexes);
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {

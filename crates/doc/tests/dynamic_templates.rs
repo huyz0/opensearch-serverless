@@ -5,11 +5,14 @@ use oss_doc::document;
 use oss_doc::mapping::{Mapping, ParseOptions};
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: None,
     knn_models: false,
     nested: false,
     geo: true,
     percolator: false,
+    wildcard: false,
+    custom_analyzers: false,
 };
 
 const MAPPING: &str =

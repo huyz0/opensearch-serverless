@@ -24,20 +24,6 @@ pub const MAX_PER_PLUGIN: usize = 8;
 /// The shortest gap: a read a second for a topic changing without pause.
 pub const GAP_FLOOR: Duration = Duration::from_secs(1);
 
-/// The gap with nothing set: at most six reads a minute for one topic.
-pub const GAP_DEFAULT: Duration = Duration::from_secs(10);
-
-/// The environment variable holding the gap in milliseconds.
-pub const GAP_VARIABLE: &str = "OSS_PLUGIN_HINT_GAP_MS";
-
-/// The gap a setting names: the default when unset or not a number, never
-/// below [`GAP_FLOOR`].
-pub fn gap_from(setting: Option<&str>) -> Duration {
-    setting
-        .and_then(|text| text.trim().parse::<u64>().ok())
-        .map_or(GAP_DEFAULT, |ms| Duration::from_millis(ms).max(GAP_FLOOR))
-}
-
 /// Names a topic changed to the peers.
 pub type Announce = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -73,13 +59,17 @@ impl PluginTopics {
     }
 
     /// The node's own: change hints through the hook installed for `store`,
-    /// the node's store, the gap from `OSS_PLUGIN_HINT_GAP_MS`.
-    pub fn for_node(topics: Topics, bus: Bus, store: Arc<dyn oss_blob::BlobStore>) -> Self {
-        let setting = std::env::var(GAP_VARIABLE).ok();
+    /// the node's store, held to `gap` (`serverless.plugins.hint_gap_millis`).
+    pub fn for_node(
+        topics: Topics,
+        bus: Bus,
+        store: Arc<dyn oss_blob::BlobStore>,
+        gap: Duration,
+    ) -> Self {
         Self::new(
             topics,
             bus,
-            gap_from(setting.as_deref()),
+            gap,
             Arc::new(move |topic: &str| oss_meta::announce_change_in(&store, topic)),
             crate::clock::now_millis,
         )

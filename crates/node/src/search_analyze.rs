@@ -14,10 +14,18 @@ use std::sync::Arc;
 
 use lucene_analysis::{Analyzer, TokenStream};
 use oss_blob::BlobStore;
-use oss_reader::dsl::tokens::Kind;
 use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
 
+use oss_doc::lucene::custom::{Component, inline_analyzer};
+
 use super::{Answer, SearchService, record_body};
+
+#[path = "search_analyze_body.rs"]
+mod body;
+use body::asked;
+
+#[path = "search_analyze_explain.rs"]
+mod explain;
 
 /// `index.analyze.max_token_count`'s default.
 const MAX_TOKENS: usize = 10_000;
@@ -76,62 +84,37 @@ fn push_str(out: &mut String, s: &str) {
     oss_doc::mapping::json::write_str(out, s);
 }
 
-/// What `_analyze` asked for.
-struct Asked<'r> {
-    texts: Vec<&'r str>,
-    analyzer: Option<&'r str>,
-}
-
-fn asked(rec: &oss_reader::dsl::Recorder) -> Result<Asked<'_>, RestError> {
-    let mut asked = Asked {
-        texts: Vec::new(),
-        analyzer: None,
-    };
-    if rec.is_empty() {
-        return Ok(asked);
-    }
-    let mut p = rec.parser();
-    if p.next_token() != Some(Kind::StartObject) {
-        return Err(RestError::illegal_argument(
-            "an _analyze body must be a JSON object",
-        ));
-    }
-    while p.next_token() == Some(Kind::FieldName) {
-        let key = p.text();
-        match (key, p.next_token()) {
-            ("text", Some(Kind::String)) => asked.texts.push(p.text()),
-            ("text", Some(Kind::StartArray)) => {
-                while let Some(kind) = p.next_token() {
-                    match kind {
-                        Kind::String => asked.texts.push(p.text()),
-                        Kind::EndArray => break,
-                        _ => {
-                            return Err(RestError::illegal_argument(
-                                "[text] must be a string or an array of strings",
-                            ));
-                        }
-                    }
-                }
-            }
-            ("analyzer", Some(Kind::String)) => asked.analyzer = Some(p.text()),
-            ("text" | "analyzer", _) => {
-                return Err(RestError::illegal_argument(format!(
-                    "[{key}] has the wrong type"
-                )));
-            }
-            (other, _) => {
-                return Err(not_supported(&format!("the _analyze key [{other}]")));
-            }
-        }
-    }
-    Ok(asked)
-}
-
 /// Whether the open index pins an analyzer called `name`.
 fn pins<S: BlobStore + 'static>(held: &super::Held<S>, name: &str) -> bool {
     held.pinned
         .as_ref()
         .is_some_and(|p| p.modules().iter().any(|(n, _)| n == name))
+}
+
+/// What a `field` is analysed with.
+enum Target {
+    /// An analyzer by name; none is the standard one.
+    Analyzer(Option<String>),
+    /// A keyword field's normalizer.
+    Normalizer(String),
+}
+
+/// The analyzer or normalizer the mapping gives `field`: a text field's own,
+/// a keyword field's normalizer or the keyword analyzer, the standard
+/// analyzer for a field the mapping does not hold; any other type is refused.
+fn field_target(mapping: &oss_reader::mapping::Mapping, field: &str) -> Result<Target, RestError> {
+    use oss_reader::mapping::FieldType;
+    let Some(f) = mapping.get(field) else {
+        return Ok(Target::Analyzer(None));
+    };
+    match (&f.ty, f.normalizer.as_deref(), f.analyzer.as_deref()) {
+        (_, Some(n), _) => Ok(Target::Normalizer(n.to_owned())),
+        (FieldType::Keyword, None, _) => Ok(Target::Analyzer(Some("keyword".to_owned()))),
+        (FieldType::Text, None, a) => Ok(Target::Analyzer(a.map(str::to_owned))),
+        _ => Err(RestError::illegal_argument(format!(
+            "Can't process field [{field}], Analysis requests are only supported on tokenized fields"
+        ))),
+    }
 }
 
 /// A pin's refusal as a search answers it: retryable, never the built-in
@@ -147,6 +130,8 @@ struct Emitter {
     last_offset: i32,
     count: usize,
     gap: i32,
+    /// What an explained token lists beyond its position; none for a plain answer.
+    ext: Option<explain::Ext>,
 }
 
 impl Emitter {
@@ -182,7 +167,7 @@ impl Emitter {
                     ),
                 ));
             }
-            body.reserve(a.term().len().saturating_add(160))?;
+            body.reserve(a.term().len().saturating_add(360))?;
             if self.count > 1 {
                 self.out.push(',');
             }
@@ -196,7 +181,9 @@ impl Emitter {
             );
             push_str(&mut self.out, a.token_type());
             let _ = write!(self.out, ",\"position\":{}", self.last_position);
-            if a.position_length() > 1 {
+            if let Some(ext) = &self.ext {
+                ext.write(a, &mut self.out);
+            } else if a.position_length() > 1 {
                 let _ = write!(self.out, ",\"positionLength\":{}", a.position_length());
             }
             self.out.push('}');
@@ -225,13 +212,107 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Search(e)) => return resp.send(e.status, JSON, &e.to_body()),
         };
         let asked = asked(&rec)?;
+        if !asked.attributes.is_empty() && !asked.explain {
+            return Err(validation("explain must be true when attributes are given"));
+        }
         let index = req.path_param("index");
         if asked.texts.is_empty() {
             return Err(validation("text is missing"));
         }
         let max_text_bytes = asked.texts.iter().map(|s| s.len()).max().unwrap_or(0);
         let mut held = None;
-        let analyzer = match (asked.analyzer, index.is_some()) {
+        let inline = asked.tokenizer.is_some()
+            || !asked.filters.is_empty()
+            || !asked.char_filters.is_empty();
+        let mut custom = false;
+        if asked.normalizer.is_some() && (asked.analyzer.is_some() || inline) {
+            return Err(RestError::illegal_argument(
+                "[normalizer] cannot be given with [analyzer], [tokenizer], [filter] or [char_filter]",
+            ));
+        }
+        // The analyzer or normalizer a `field` names, when nothing else picks one.
+        let mut field_normalizer: Option<String> = None;
+        let field_analyzer: Option<String> =
+            if asked.analyzer.is_none() && !inline && asked.normalizer.is_none() {
+                match (asked.field, index.as_deref()) {
+                    (Some(field), Some(index)) => match self.open_shard(index, 0, false) {
+                        Ok(h) => match field_target(&h.shard.meta.mapping, field)? {
+                            Target::Analyzer(name) => name,
+                            Target::Normalizer(name) => {
+                                field_normalizer = Some(name);
+                                None
+                            }
+                        },
+                        Err(Answer::Rest(e)) => return Err(e),
+                        Err(Answer::Search(e)) => return resp.send(e.status, JSON, &e.to_body()),
+                    },
+                    (Some(_), None) => {
+                        return Err(RestError::illegal_argument(
+                            "[field] needs an index: use /{index}/_analyze",
+                        ));
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+        let normalizer = asked.normalizer.or(field_normalizer.as_deref());
+        let named = asked.analyzer.or(field_analyzer.as_deref());
+        if asked.explain && normalizer == Some("lowercase") {
+            return Err(not_supported(
+                "explain of the built-in [lowercase] normalizer",
+            ));
+        }
+        let analyzer = match (named, index.is_some()) {
+            (Some(_), _) if inline => {
+                return Err(RestError::illegal_argument(
+                    "[analyzer] cannot be given with [tokenizer], [filter] or [char_filter]",
+                ));
+            }
+            (None, _) if inline => Some(
+                inline_analyzer(
+                    asked.tokenizer.as_ref(),
+                    &asked.char_filters,
+                    &asked.filters,
+                )
+                .map_err(|e| RestError::illegal_argument(e.message().to_owned()))?,
+            ),
+            (None, _) if normalizer == Some("lowercase") => Some(
+                inline_analyzer(
+                    Some(&Component::Name("keyword".to_owned())),
+                    &[],
+                    &[Component::Name("lowercase".to_owned())],
+                )
+                .map_err(|e| RestError::illegal_argument(e.message().to_owned()))?,
+            ),
+            (None, _) if normalizer.is_some() => {
+                let name = normalizer.unwrap_or_default();
+                let Some(index) = index.as_deref() else {
+                    return Err(RestError::illegal_argument(format!(
+                        "failed to find normalizer [{name}]"
+                    )));
+                };
+                match self.open_shard(index, 0, false) {
+                    Ok(h)
+                        if h.shard
+                            .meta
+                            .analysis
+                            .registry()
+                            .is_some_and(|r| r.normalizer(name).is_some()) =>
+                    {
+                        held = Some(h);
+                        custom = true;
+                        None
+                    }
+                    Ok(_) => {
+                        return Err(RestError::illegal_argument(format!(
+                            "failed to find normalizer [{name}]"
+                        )));
+                    }
+                    Err(Answer::Rest(e)) => return Err(e),
+                    Err(Answer::Search(e)) => return resp.send(e.status, JSON, &e.to_body()),
+                }
+            }
             (None | Some("standard"), _) => Some(Analyzer::standard(None)),
             (Some("keyword"), _) => Some(Analyzer::keyword()),
             (Some("english"), false) => Some(crate::search_modules::native_english::make_with(
@@ -252,6 +333,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 match self.open_shard(index.as_deref().unwrap_or_default(), 0, false) {
                     Ok(h) if pins(&h, name) => {
                         held = Some(h);
+                        None
+                    }
+                    Ok(h)
+                        if h.shard
+                            .meta
+                            .analysis
+                            .registry()
+                            .is_some_and(|r| r.get(name).is_some()) =>
+                    {
+                        held = Some(h);
+                        custom = true;
                         None
                     }
                     Ok(h) if name == "english" => {
@@ -283,14 +375,56 @@ impl<S: BlobStore + 'static> SearchService<S> {
         } else {
             0
         };
+        if asked.explain {
+            let staged = if inline {
+                Some(
+                    oss_doc::lucene::custom::staged_inline(
+                        asked.tokenizer.as_ref(),
+                        &asked.char_filters,
+                        &asked.filters,
+                    )
+                    .map_err(|e| RestError::illegal_argument(e.message().to_owned()))?,
+                )
+            } else {
+                held.as_ref()
+                    .filter(|_| custom)
+                    .and_then(|h| h.shard.meta.analysis.registry())
+                    .zip(normalizer.or(named))
+                    .and_then(|(r, name)| {
+                        if normalizer.is_some() {
+                            r.staged_normalizer(name)
+                        } else {
+                            r.staged(name)
+                        }
+                    })
+            };
+            if let Some(staged) = staged {
+                let detail =
+                    explain::detail(&staged, &asked.texts, (gap, &asked.attributes), req.body())?;
+                return resp.send(200, JSON, detail.as_bytes());
+            }
+        }
         let body = req.body();
+        let label = named.unwrap_or("standard");
         // ALLOC: the response, each token's bytes reserved as it is added.
         let mut out = Emitter {
-            out: String::from("{\"tokens\":["),
+            out: if asked.explain {
+                let mut head =
+                    String::from("{\"detail\":{\"custom_analyzer\":false,\"analyzer\":{\"name\":");
+                push_str(&mut head, label);
+                head.push_str(",\"tokens\":[");
+                head
+            } else {
+                String::from("{\"tokens\":[")
+            },
             last_position: -1,
             last_offset: 0,
             count: 0,
             gap,
+            ext: asked.explain.then(|| explain::Ext {
+                attributes: asked.attributes.clone(),
+                keyword: label == "english",
+            }),
         };
         let failed = |e: lucene_analysis::AnalysisError| {
             RestError::exception(
@@ -298,13 +432,26 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 Exception::new("exception", format!("failed to analyze: {e}")),
             )
         };
+        let by_name = || {
+            held.as_ref()
+                .filter(|_| custom)
+                .and_then(|h| h.shard.meta.analysis.registry())
+                .zip(normalizer.or(named))
+                .and_then(|(r, name)| {
+                    if normalizer.is_some() {
+                        r.normalizer(name)
+                    } else {
+                        r.get(name)
+                    }
+                })
+        };
         for text in &asked.texts {
-            if let Some(analyzer) = &analyzer {
+            if let Some(analyzer) = analyzer.as_ref().or_else(by_name) {
                 let mut stream = analyzer.token_stream("", text).map_err(failed)?;
                 out.stream(&mut stream, body)?;
                 stream.close().map_err(failed)?;
                 out.last_offset = out.last_offset.saturating_add(analyzer.offset_gap());
-            } else if let (Some(held), Some(name)) = (&held, asked.analyzer) {
+            } else if let (Some(held), Some(name)) = (&held, named) {
                 // A pin never falls back: a refusal is the search's own.
                 let tokens = held
                     .pinned
@@ -323,7 +470,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             }
         }
         let mut out = out.out;
-        out.push_str("]}");
+        out.push_str(if asked.explain { "]}}}" } else { "]}" });
         resp.send(200, JSON, out.as_bytes())
     }
 }

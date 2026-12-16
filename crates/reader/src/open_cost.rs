@@ -197,6 +197,7 @@ mod tests {
                 .expect("mapping"),
             settings: oss_format::ClusterSettings::default(),
             on_disks: false,
+            analysis: crate::custom_analysis::Defined::default(),
         }
     }
 

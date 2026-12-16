@@ -1,0 +1,7 @@
+name,count(age) over (order by city)
+eve,1
+ann,4
+cy,4
+"Al's ""quoted"", name",4
+bob,5
+dee,5

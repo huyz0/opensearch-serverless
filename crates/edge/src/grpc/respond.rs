@@ -154,7 +154,10 @@ fn wrapped(message: &str, key: &str, json: &Json, path: &str) -> Result<Option<V
             number_field,
             match number_field {
                 "float" => Value::F32(n.as_f64().ok_or_else(|| gap(path, "a number"))? as f32),
-                "double" => Value::F64(n.as_f64().ok_or_else(|| gap(path, "a number"))?),
+                // Stock SearchHitProtoUtils widens SearchHit.getScore() from float to double.
+                "double" => Value::F64(f64::from(
+                    n.as_f64().ok_or_else(|| gap(path, "a number"))? as f32
+                )),
                 _ => Value::I64(n.as_i64().ok_or_else(|| gap(path, "a number"))?),
             },
         ),

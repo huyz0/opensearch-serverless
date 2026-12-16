@@ -7,16 +7,17 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use oss_coordinator::indices::admin::check_name;
-use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan_with_reservation};
+use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan_limited};
 use oss_mem::{MemoryBudget, Pool};
 use oss_meta::{MetaError, Target};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use oss_ext::pin::{Pin, ResolvedLimits};
 use oss_rest::Exception;
-use oss_writer::mapping::{Mapping, ParseOptions};
+use oss_writer::mapping::{Limits, Mapping, ParseOptions};
 
 use super::{IndexService, refusal};
 use crate::route_util::{read_body, refuse};
@@ -155,16 +156,20 @@ impl IndexService {
             let options = ParseOptions {
                 knn: index_knn,
                 knn_models: self.knn_on() && self.model_refs.is_some(),
+                faiss_hnsw: self.knn_faiss_hnsw.load(Ordering::Relaxed),
                 geo: self.geo,
+                wildcard: self.wildcard_on(),
                 percolator: cfg!(feature = "reader"),
+                custom_analyzers: true,
                 ..ParseOptions::default()
             };
             let mut comparison = None;
             let mut comparison_error = None;
-            let planned = plan_with_reservation(
+            let planned = plan_limited(
                 record.mapping.as_deref(),
                 Some(body),
                 options,
+                Limits::of_settings(record.settings),
                 &mut |bytes| {
                     // Each comparison has released its arrays before the next call.
                     drop(comparison.take());
@@ -198,9 +203,51 @@ impl IndexService {
             between(attempt);
             // The models the merged mapping names are recorded before the
             // descriptor that names them is written, as a create does.
-            let models = Mapping::from_descriptor(Some(&merged))
-                .map_err(|e| RestError::exception(400, mapping_failure(&e)))?
-                .model_ids();
+            let parsed = Mapping::from_descriptor(Some(&merged))
+                .map_err(|e| RestError::exception(400, mapping_failure(&e)))?;
+            // A field names only an analyzer the index defines.
+            let defined: Vec<String> = oss_doc::lucene::custom::from_descriptor(record.settings)
+                .map_err(|e| refuse(400, "illegal_argument_exception", e.message().to_owned()))?
+                .map(|r| {
+                    r.names()
+                        .map(str::to_owned)
+                        .chain(r.normalizer_names().map(|n| {
+                            // ALLOC: one name a normalizer, at most MAX_ANALYZERS.
+                            format!("{}{n}", oss_doc::mapping::analyzers::NORMALIZER_PREFIX)
+                        }))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(name) = parsed
+                .custom_analyzer_names()
+                .into_iter()
+                .find(|n| !defined.contains(n))
+            {
+                return Err(refuse(
+                    400,
+                    "mapper_parsing_exception",
+                    super::analysis::not_configured(&name),
+                ));
+            }
+            if parsed.context_aware_grouping().is_some()
+                && !crate::writer::opener::context_aware_enabled(record.settings)
+            {
+                return Err(refuse(
+                    400,
+                    "illegal_argument_exception",
+                    "[context_aware_grouping] requires the setting [index.context_aware.enabled] to be true",
+                ));
+            }
+            if let Some(source) = parsed.context_aware_grouping_script() {
+                crate::writer::opener::grouping_script::check(source).map_err(|m| {
+                    refuse(
+                        400,
+                        "mapper_parsing_exception",
+                        format!("[context_aware_grouping] script does not compile: {m}"),
+                    )
+                })?;
+            }
+            let models = parsed.model_ids();
             self.name_models(index, &models)?;
             let mut updated = record.clone();
             let slack = 8 << 10;
@@ -259,35 +306,39 @@ pub(super) fn routes(router: Router, service: &Arc<IndexService>) -> Result<Rout
 impl IndexService {
     /// Parses the mapping of a create as the node indexes, and returns it as
     /// `MapperService` keeps it, parameters in its order. `index_knn` is the
-    /// create's `index.knn`, if it gives one.
+    /// create's `index.knn`, if it gives one. A `context_aware_grouping` is
+    /// refused unless the create sets `index.context_aware.enabled`.
     pub(super) fn create_mapping(
         &self,
         text: &str,
         pins: &[(Pin, ResolvedLimits)],
         index_knn: Option<bool>,
+        read: &[(String, String)],
+        defined: &[String],
     ) -> Result<(String, Vec<String>), RestError> {
+        let limits = crate::create_settings::limits_of(read);
+        let context_aware = crate::create_settings::context_aware_of(read);
         // An index that does not set `index.knn` takes it as true where the
         // node accepts the type, so a create that omits it keeps working.
         let options = ParseOptions {
             knn: self.knn_on().then_some(index_knn.unwrap_or(true)),
             // A model field is accepted only where its references are kept.
             knn_models: self.knn_on() && self.model_refs.is_some(),
+            faiss_hnsw: self.knn_faiss_hnsw.load(Ordering::Relaxed),
             nested: self.nested_on(),
             geo: self.geo,
             percolator: cfg!(feature = "reader"),
+            wildcard: self.wildcard_on(),
+            custom_analyzers: true,
         };
-        let parsed = if pins.is_empty() {
-            Mapping::parse_with(text.as_bytes(), options)
-        } else {
-            Mapping::parse_pinned(text.as_bytes(), options)
-        }
-        .map_err(|e| {
-            if e.is_unsupported() {
-                return refuse(400, "mapper_parsing_exception", e.reason);
-            }
-            // A mapping the parse refused is already `Failed to parse mapping [_doc]`.
-            RestError::exception(400, mapping_failure(&e))
-        })?;
+        let parsed = Mapping::parse_limited(text.as_bytes(), options, !pins.is_empty(), limits)
+            .map_err(|e| {
+                if e.is_unsupported() {
+                    return refuse(400, "mapper_parsing_exception", e.reason);
+                }
+                // A mapping the parse refused is already `Failed to parse mapping [_doc]`.
+                RestError::exception(400, mapping_failure(&e))
+            })?;
         if let Some(name) = parsed
             .ext_analyzer_names()
             .into_iter()
@@ -300,6 +351,33 @@ impl IndexService {
                 format!("analyzer [{name}] has not been configured in mappings"),
             ));
         }
+        if let Some(name) = parsed
+            .custom_analyzer_names()
+            .into_iter()
+            .find(|n| !defined.contains(n))
+        {
+            return Err(refuse(
+                400,
+                "mapper_parsing_exception",
+                super::analysis::not_configured(&name),
+            ));
+        }
+        if parsed.context_aware_grouping().is_some() && !context_aware {
+            return Err(refuse(
+                400,
+                "mapper_parsing_exception",
+                "[context_aware_grouping] requires the setting [index.context_aware.enabled] to be true",
+            ));
+        }
+        if let Some(source) = parsed.context_aware_grouping_script() {
+            crate::writer::opener::grouping_script::check(source).map_err(|m| {
+                refuse(
+                    400,
+                    "mapper_parsing_exception",
+                    format!("[context_aware_grouping] script does not compile: {m}"),
+                )
+            })?;
+        }
         Ok((parsed.to_json(), parsed.model_ids()))
     }
 }
@@ -309,6 +387,9 @@ fn mapping_failure(e: &oss_doc::mapping::MappingError) -> Exception {
     // ALLOC: error path; the refusal's message.
     let mut out = if e.ty == oss_doc::mapping::JAVA_PARSE {
         Exception::new("parse_exception", e.reason.clone()).plain()
+    } else if e.ty == "validation_exception" {
+        // `ValidationException` is the plugin's own, not an `OpenSearchException`.
+        Exception::new(e.ty, e.reason.clone()).plain()
     } else {
         Exception::new(e.ty, e.reason.clone())
     };

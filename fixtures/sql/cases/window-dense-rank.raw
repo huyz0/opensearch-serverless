@@ -1,0 +1,7 @@
+name|dense_rank() over (order by age desc)
+"Al's ""quoted"", name"|1
+eve|2
+cy|3
+ann|4
+bob|5
+dee|6

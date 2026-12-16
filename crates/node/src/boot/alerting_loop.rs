@@ -48,7 +48,8 @@ pub(super) fn run_monitors(
         .with_matches(Arc::new(crate::shard_matches::SearchMatches::new(
             Arc::clone(&assembled.search),
         )))
-        .with_history(Arc::clone(&assembled.bulk) as _);
+        .with_history(Arc::clone(&assembled.bulk) as _)
+        .with_cluster_health(Arc::clone(&assembled.cluster_health));
     if let Some(notifier) = &assembled.notifier {
         service = service.with_sender(Arc::clone(notifier) as _);
     }

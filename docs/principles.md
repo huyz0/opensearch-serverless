@@ -52,14 +52,18 @@ Decision and detail: [ADR 0004](adr/0004-bounded-memory-and-streaming.md).
 - **Private by default.** `pub` only for what another crate needs; every public item has a doc comment. *Check:* `missing_docs = "deny"` in the workspace lints.
 - **`unsafe` only when guaranteed safe:** any crate, only the patterns in [unsafe.md](unsafe.md), each block private behind a safe API with a `// SAFETY:` comment; safe first, `unsafe` only where a profile shows it pays. *Check:* `unsafe_code = "deny"` plus clippy's unsafe lints and `scripts/check-unsafe.py`; the patterns and their tests by review.
 - **Arithmetic on values read from storage is checked.** *Check:* `clippy::arithmetic_side_effects`, and `scripts/check-arith-allows.py` for every allow.
+- **Logs are structured:** shipped code logs with `oss_obs::{error,warn,info,debug}!`, a fixed message and named fields (`index`, `shard`, `why`), never `println!`, `eprintln!` or text built by concatenation. Every line then carries the request's `trace_id`, `opaque_id` (`X-Opaque-Id`), `tenant` and the `node` as JSON fields, so a log is filtered by field instead of searched. Fields are evaluated only when the level is on. *Check:* `scripts/check-structured-logs.py`; the fixed message and the field names by review ([ADR 0206](adr/0206-request-context-tracing-and-structured-logs.md)).
 - **Names and comments describe what the code does,** with no milestone, phase or task references. *Check:* `scripts/check-dev-notes.py`.
 
 ## Settings
 
 - Settings are owned by the module that reads them and registered through a provider, not collected in one central list.
 - Precedence: **index settings win over cluster settings, which win over node settings.**
+- **Operational settings are OpenSearch-style persisted settings:** cluster or index settings set through the settings API, stored in the cluster register or the index descriptor, dynamic wherever the code can apply a change live. A moved knob has **no environment layer**: an old `OSS_*` variable for it is logged as deprecated, naming the setting, and ignored.
+- **Node-local values are node settings, read as stock reads `opensearch.yml`:** `-E key=value` over `opensearch.yml` (nested or flat dotted keys, `${VAR}` and `${VAR:default}` placeholders, `force.` keys) over the legacy `OSS_*` variable, which still works and is warned about. Environment variables named like settings (`serverless.node.fs_root=...`) act as `-E`, as in the stock Docker image. A node-local value is a row of `names.tsv` ([how-to](how-to/node-settings.md), [ADR 0217](adr/0217-node-settings-read-like-stock-opensearch.md)); a cluster or index setting in the file is refused, never read.
+- **Environment variables are for bootstrap and node-local values only,** the ones needed before the cluster state can be read (store endpoint and credentials, roles, ports, paths, node id, memory sizing, TLS). Do not add a new `OSS_*` knob for operational behaviour; when you touch an existing one, move it to a persisted setting.
 
-*Check:* `Registry::new` refuses a duplicate key, a key outside its scope's prefix, an empty doc or a default it would refuse, and `the_nodes_settings_form_a_valid_registry` holds the node's whole registry to it ([how-to](how-to/add-a-setting.md)).
+*Check:* `scripts/check-node-settings.py` holds the node-settings name table to the code. `Registry::new` refuses a duplicate key, a key outside its scope's prefix, an empty doc or a default it would refuse, and `the_nodes_settings_form_a_valid_registry` holds the node's whole registry to it ([how-to](how-to/add-a-setting.md)).
 
 ## Scale target
 

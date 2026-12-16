@@ -49,6 +49,14 @@ pub(super) struct ShardSlot {
     ebs: bool,
 }
 
+/// The analyzers a shard is opened with: its pins' modules, the models its
+/// mapping names and the analyzers its index defines.
+pub(super) type Analyzers<'a> = (
+    Option<&'a dyn super::takeover::PinnedModules>,
+    Option<Arc<dyn oss_doc::lucene::ModelLookup>>,
+    Option<Arc<oss_doc::lucene::custom::Registry>>,
+);
+
 impl ShardSlot {
     pub(super) fn set_native_flush(
         &mut self,
@@ -66,16 +74,14 @@ impl ShardSlot {
     pub(super) fn open(
         key: ShardKey,
         term: i64,
-        (mapping, unmapped_as_text, format, gc_deletes): (
+        (mapping, unmapped_as_text, format, gc_deletes, context_aware): (
             Arc<Mapping>,
             bool,
             oss_writer::index::knn::WriterFormat,
             Option<u64>,
+            Option<usize>,
         ),
-        (modules, models): (
-            Option<&dyn super::takeover::PinnedModules>,
-            Option<Arc<dyn oss_doc::lucene::ModelLookup>>,
-        ),
+        (modules, models, analysis): Analyzers<'_>,
         clock: fn() -> u64,
         merging: Option<(
             oss_writer::index::MergeSource,
@@ -90,8 +96,18 @@ impl ShardSlot {
         let cell = Cell::try_new(owner, |dir| {
             let (w, derived) =
                 oss_writer::index::knn::open_writer_with_format(dir, &mapping, format)?;
+            let grouping = mapping.context_aware_grouping().map(str::to_owned);
+            let script = mapping.context_aware_grouping_script().map(str::to_owned);
             Shard::new(dir, w, mapping, term, Box::new(clock)).map(|s| {
                 let mut s = s.with_derived_source(derived).with_gc_deletes(gc_deletes);
+                if let Some(max) = context_aware {
+                    s = s.with_context_aware(grouping.as_deref(), max);
+                    if let Some(script) = &script {
+                        s = s.with_grouping_script(Arc::new(
+                            super::opener::grouping_script::PainlessGrouping::new(script),
+                        ));
+                    }
+                }
                 if !format.index_knn {
                     s = s.with_exact_knn();
                 }
@@ -105,11 +121,15 @@ impl ShardSlot {
                     s = s.with_percolator(Arc::new(
                         super::percolator_check::QueryCheck::mapping_unmapped_as_text(
                             unmapped_as_text,
-                        ),
+                        )
+                        .with_analysis(analysis.clone()),
                     ));
                 }
                 if let Some((source, gate)) = merging {
                     s = s.with_merging_from(source, gate);
+                }
+                if let Some(analysis) = analysis {
+                    s = s.with_analysis(analysis);
                 }
                 // A pinned field is indexed by its module, never by the
                 // built-in analyzer.

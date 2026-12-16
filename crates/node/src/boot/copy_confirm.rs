@@ -276,7 +276,7 @@ fn holder(
     let Some(copies) = assembled.search.local_copies() else {
         // The holder switch is the cluster's: a node that keeps no copies
         // (it serves no reads) holds nothing and answers `Off`.
-        eprintln!(
+        oss_obs::warn!(
             "serverless.copies.holder.enabled is on, but this node keeps no local copies: it confirms nothing, and publishes no shard of an index on node disks"
         );
         slot.set(Arc::new(ConfirmHandler::new(None))).ok();
@@ -355,8 +355,9 @@ fn holder(
             if let Some(file) = relost {
                 let waiting = file.lines().len();
                 if waiting > 0 {
-                    eprintln!(
-                        "holdings record: {waiting} shard(s) recorded and not held any more wait to be copied up"
+                    oss_obs::info!(
+                        "holdings record: shards recorded and not held any more wait to be copied up",
+                        shards = waiting
                     );
                 }
                 if let Some(repair) = &repair {
@@ -420,16 +421,22 @@ fn reconciled(
         match holdings.reconcile_dropping(&names, keep) {
             Ok(done) => {
                 if done != Reconciled::default() {
-                    eprintln!("holdings record reconciled: {done:?}");
+                    oss_obs::info!("holdings record reconciled", done = &format!("{done:?}"));
                 }
                 return Some(holdings);
             }
             Err(HoldingsError::Fenced) => {
-                eprintln!("holdings record: another process owns it; this one confirms nothing");
+                oss_obs::warn!(
+                    "holdings record: another process owns it; this one confirms nothing"
+                );
                 return None;
             }
             Err(e) => {
-                eprintln!("holdings record: reconcile failed, trying again in {wait:?}: {e}");
+                oss_obs::warn!(
+                    "holdings record: reconcile failed, trying again",
+                    wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                    why = &e.to_string()
+                );
                 std::thread::sleep(wait);
                 wait = wait.saturating_mul(2).min(RETRY_MOST);
             }
@@ -443,6 +450,11 @@ fn reconciled(
 fn relost_file(config: &NodeConfig) -> Option<crate::ebs_repair::RelostFile> {
     let dir = &config.local_copy.as_ref()?.dir;
     crate::ebs_repair::RelostFile::open(dir)
-        .map_err(|e| eprintln!("relost lines: not read, the record keeps what it names: {e}"))
+        .map_err(|e| {
+            oss_obs::warn!(
+                "relost lines: not read, the record keeps what it names",
+                why = &e.to_string()
+            );
+        })
         .ok()
 }

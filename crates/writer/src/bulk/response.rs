@@ -275,8 +275,10 @@ pub fn write_doc(out: &mut dyn Write, item: &Item) -> io::Result<()> {
             write_json_str(out, &item.id)?;
             write!(
                 out,
-                ",\"_version\":{version},\"result\":\"noop\",\"_shards\":{{\"total\":0,\"successful\":0,\"failed\":0}},\"_seq_no\":{seq_no},\"_primary_term\":{primary_term}}}"
-            )
+                ",\"_version\":{version},\"result\":\"noop\",\"_shards\":{{\"total\":0,\"successful\":0,\"failed\":0}}"
+            )?;
+            write_seq(out, *seq_no, *primary_term)?;
+            out.write_all(b"}")
         }
         ItemResult::Failed { status, error } => {
             out.write_all(b"{\"error\":{\"root_cause\":[{")?;
@@ -286,6 +288,18 @@ pub fn write_doc(out: &mut dyn Write, item: &Item) -> io::Result<()> {
             write!(out, "}},\"status\":{status}}}")
         }
     }
+}
+
+/// `_seq_no` and `_primary_term`, which a response leaves out while the
+/// sequence number is unassigned (negative), as `DocWriteResponse` does.
+fn write_seq(out: &mut dyn Write, seq_no: i64, primary_term: i64) -> io::Result<()> {
+    if seq_no >= 0 {
+        write!(
+            out,
+            ",\"_seq_no\":{seq_no},\"_primary_term\":{primary_term}"
+        )?;
+    }
+    Ok(())
 }
 
 fn write_item(out: &mut dyn Write, item: &Item) -> io::Result<()> {
@@ -317,10 +331,14 @@ fn write_item(out: &mut dyn Write, item: &Item) -> io::Result<()> {
             version,
             seq_no,
             primary_term,
-        } => write!(
-            out,
-            ",\"_version\":{version},\"result\":\"noop\",\"_shards\":{{\"total\":0,\"successful\":0,\"failed\":0}},\"_seq_no\":{seq_no},\"_primary_term\":{primary_term},\"status\":200"
-        )?,
+        } => {
+            write!(
+                out,
+                ",\"_version\":{version},\"result\":\"noop\",\"_shards\":{{\"total\":0,\"successful\":0,\"failed\":0}}"
+            )?;
+            write_seq(out, *seq_no, *primary_term)?;
+            out.write_all(b",\"status\":200")?;
+        }
         ItemResult::Failed { status, error } => {
             write!(out, ",\"status\":{status},\"error\":{{")?;
             error.write_members(out, true)?;

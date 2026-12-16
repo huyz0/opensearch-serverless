@@ -13,6 +13,17 @@ use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 
 use crate::usage_route::UsageService;
 
+#[path = "process_metrics.rs"]
+mod process_metrics;
+#[path = "request_breakdown.rs"]
+mod request_breakdown;
+#[path = "request_stats.rs"]
+pub(crate) mod request_stats;
+#[path = "trace_route.rs"]
+pub mod trace_route;
+#[path = "tracing_setting.rs"]
+pub mod tracing_setting;
+
 /// The media type of the text format's version 0.0.4.
 const TEXT: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -125,6 +136,7 @@ impl UsageService {
             out,
             "oss_extension_open_refused_total{{reason=\"unavailable\"}} {unavailable}"
         )?;
+        tracing_setting::render_metrics(out)?;
         if let Some(slots) = &self.slots {
             let r = slots.report();
             for (name, kind, help, value) in [
@@ -228,7 +240,9 @@ impl UsageService {
                 writeln!(out, "oss_search_queue_{name} {value}")?;
             }
         }
-        Ok(())
+        let uptime = u64::try_from((self.clock)().saturating_sub(self.started_millis)).unwrap_or(0);
+        process_metrics::render(out, &self.sampler.sample(), uptime)?;
+        self.requests.render(out)
     }
 
     fn handle_metrics(&self, resp: &mut Response<'_>) -> Result<(), RestError> {

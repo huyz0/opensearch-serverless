@@ -12,12 +12,14 @@
 //! collectable.
 //! A listing here is one shard's, priced like a PUT.
 
+mod checkpoint;
 mod memory;
 mod pins;
 mod point_in_time;
 mod snapshot_pins;
 mod terms;
 
+pub use checkpoint::Checkpoint;
 pub use memory::Memory;
 use memory::{Scope, Seen};
 pub use pins::{Pinned, Pins};
@@ -86,8 +88,8 @@ pub struct Sweep {
 }
 
 /// Whether a blob first seen at `since` is old enough to delete at `now`.
-fn aged_since(since: Option<i64>, now: i64, config: &Config) -> bool {
-    since.is_some_and(|since| now.saturating_sub(since) >= config.minimum_unreferenced_millis)
+fn aged_since(since: i64, now: i64, config: &Config) -> bool {
+    now.saturating_sub(since) >= config.minimum_unreferenced_millis
 }
 
 impl Sweep {
@@ -112,6 +114,7 @@ pub struct Collector<'a> {
     config: Config,
     snapshot_seq: Option<u64>,
     compact_fence: Option<&'a dyn Fn() -> bool>,
+    checkpoints: bool,
 }
 
 impl<'a> Collector<'a> {
@@ -131,7 +134,15 @@ impl<'a> Collector<'a> {
             config,
             snapshot_seq: None,
             compact_fence: None,
+            checkpoints: false,
         }
+    }
+
+    /// Protect [Checkpoint] slots on every sweep of standalone shards.
+    #[must_use]
+    pub fn with_checkpoints(mut self) -> Self {
+        self.checkpoints = true;
+        self
     }
 
     /// Runs the sweeps under the pin snapshot numbered `seq`. A blob seen
@@ -209,13 +220,32 @@ impl<'a> Collector<'a> {
 
         let empty = BTreeMap::new();
         let before = memory.seen(&path).unwrap_or(&empty);
+        let seq = self.snapshot_seq;
+        let eligible = |seen: Seen| {
+            seq.is_none_or(|current| seen.under < current)
+                && aged_since(seen.since, now, &self.config)
+        };
+        let mut retirement = None;
+        if self.checkpoints
+            && before.iter().any(|(key, seen)| {
+                eligible(*seen) && !referenced.contains(key) && !pinned_keys.contains(key)
+            })
+        {
+            let slot = Checkpoint::new(self.store, self.base, shard)?;
+            if let Some(record) =
+                slot.inspect(buf, &mut pinned_keys, self.config.max_pinned, |key| {
+                    before.contains_key(key)
+                })?
+            {
+                retirement = Some((slot, record));
+            }
+        }
         // ALLOC: one entry a blob seen unreferenced and not yet deletable,
         // bounded by the shard's unreferenced blobs.
         let mut watching: BTreeMap<String, Seen> = BTreeMap::new();
         // ALLOC: one key a blob to delete this sweep, same bound.
         let mut due: Vec<String> = Vec::new();
         let mut pin_kept = 0usize;
-        let seq = self.snapshot_seq;
         let mut judge = |key: &str| {
             if !self.judged(key, &path, live_term) || referenced.contains(key) {
                 return;
@@ -225,14 +255,7 @@ impl<'a> Collector<'a> {
                 return;
             }
             let first = before.get(key).copied();
-            let since = first.map(|seen| seen.since);
-            // Deleted only under a later snapshot than the one the blob was
-            // first seen under.
-            let later = match (seq, first) {
-                (Some(now_seq), Some(seen)) => seen.under < now_seq,
-                _ => true,
-            };
-            let aged = later && aged_since(since, now, &self.config);
+            let aged = first.is_some_and(eligible);
             // The cap holds for every blob but one already due, so a
             // lowered cap shrinks the memory and an aged blob is never starved.
             if watching.len() >= self.config.max_watched && !aged {
@@ -301,6 +324,11 @@ impl<'a> Collector<'a> {
                 && !fresh()
             {
                 due.retain(|key| !terms::is_compact_blob(key, &path));
+            }
+            if !due.is_empty()
+                && let Some((slot, record)) = retirement
+            {
+                slot.retire(record, &due)?;
             }
             let keys: Vec<&str> = due.iter().map(String::as_str).collect();
             self.store.delete_many(&keys)?;

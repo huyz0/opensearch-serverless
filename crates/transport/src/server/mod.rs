@@ -15,26 +15,29 @@ use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use oss_mem::MemoryBudget;
 
-use crate::channel::{FrameReader, HeldFrame, Inbound};
+use crate::channel::{FrameReader, HeldFrame};
 use crate::exception::RemoteException;
-use crate::frame::{FixedHeader, PING, VariableHeader};
+use crate::frame::VariableHeader;
 use crate::handshake::{TRANSPORT_HANDSHAKE_ACTION, TransportHandshakeResponse};
 use crate::node::DiscoveryNode;
 use crate::stream::Output;
+use crate::traffic::Traffic;
 use crate::version::WireVersion;
 
+mod inbound;
 mod lanes;
 mod reply;
 
+use inbound::accept_loop;
 pub use reply::waited;
-use reply::{answer_tcp_handshake, respond, work, write_all};
+use reply::work;
 
 /// A request a handler answers.
 #[derive(Debug)]
@@ -102,9 +105,19 @@ pub struct ServerConfig {
     pub idle_timeout: Duration,
     /// How long a response write may block.
     pub write_timeout: Duration,
+    /// Where the frames this server reads and writes, and its open
+    /// channels, are counted.
+    pub traffic: Arc<Traffic>,
 }
 
 impl ServerConfig {
+    /// Counts this server's frames and channels in `traffic`.
+    #[must_use]
+    pub fn counting_in(mut self, traffic: &Arc<Traffic>) -> Self {
+        self.traffic = Arc::clone(traffic);
+        self
+    }
+
     /// The defaults ADR 0016 names, for `node` in `cluster_name`, with
     /// `max_members` peers of 16 channels each.
     pub fn new(node: DiscoveryNode, cluster_name: &str, max_members: usize) -> Self {
@@ -121,6 +134,7 @@ impl ServerConfig {
             handshake_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(300),
             write_timeout: Duration::from_secs(30),
+            traffic: Arc::new(Traffic::default()),
         }
     }
 }
@@ -303,172 +317,4 @@ impl Drop for Server {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
     }
-}
-
-fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, jobs: &[SyncSender<Job>]) {
-    for stream in listener.incoming() {
-        if shared.stopping.load(Ordering::Acquire) {
-            return;
-        }
-        let Ok(stream) = stream else { continue };
-        let open = shared.channels.fetch_add(1, Ordering::AcqRel);
-        if open >= shared.config.max_inbound_channels {
-            shared.channels.fetch_sub(1, Ordering::AcqRel);
-            continue;
-        }
-        let channel_shared = Arc::clone(shared);
-        // ALLOC: one sender a pool, a channel.
-        let jobs = jobs.to_vec();
-        let spawned = thread::Builder::new()
-            .name("transport-channel".into())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                let id = channel_shared.next_channel.fetch_add(1, Ordering::Relaxed);
-                if let Ok(handle) = stream.try_clone() {
-                    channel_shared
-                        .open
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(id, handle);
-                }
-                // A stop that began before the insert would miss this channel.
-                if !channel_shared.stopping.load(Ordering::Acquire) {
-                    serve_channel(stream, &channel_shared, &jobs);
-                }
-                channel_shared
-                    .open
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&id);
-                channel_shared.channels.fetch_sub(1, Ordering::AcqRel);
-            });
-        if spawned.is_err() {
-            // Out of threads: the closure never ran, so give its count back here.
-            shared.channels.fetch_sub(1, Ordering::AcqRel);
-        }
-    }
-}
-
-fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender<Job>]) {
-    let config = &shared.config;
-    let Ok(write_half) = stream.try_clone() else {
-        return;
-    };
-    let _ = write_half.set_write_timeout(Some(config.write_timeout));
-    let writer = Arc::new(Mutex::new(write_half));
-    let _ = stream.set_read_timeout(Some(config.handshake_timeout));
-    let mut seen = false;
-    loop {
-        let inbound = shared
-            .reader
-            .read(&mut stream, |header, _| precheck(header));
-        let inbound = match inbound {
-            Ok(Some(inbound)) => inbound,
-            Ok(None) | Err(_) => return,
-        };
-        if !seen {
-            // A Java peer makes the TCP handshake on its connection's first
-            // channel only; any whole frame shows the channel is the wire.
-            seen = true;
-            let _ = stream.set_read_timeout(Some(config.idle_timeout));
-        }
-        match inbound {
-            Inbound::Ping => {
-                if write_all(&writer, &PING).is_err() {
-                    return;
-                }
-            }
-            Inbound::Dropped {
-                request_id,
-                is_request,
-                error,
-            } => {
-                if is_request
-                    && respond(
-                        &writer,
-                        shared,
-                        request_id,
-                        "",
-                        WireVersion::SHELL,
-                        false,
-                        Err(error),
-                    )
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            Inbound::Frame(frame) if !frame.header.status.is_request() => {
-                // A response on a channel this node did not send a request on.
-                drop(frame);
-                return;
-            }
-            Inbound::Frame(frame) if frame.header.status.is_handshake() => {
-                if answer_tcp_handshake(&writer, shared, &frame).is_err() {
-                    return;
-                }
-            }
-            Inbound::Frame(frame) => {
-                let (request_id, version, compress) = (
-                    frame.header.request_id,
-                    frame.header.version,
-                    frame.header.status.is_compressed(),
-                );
-                // ALLOC: one action name per request refused for a full queue.
-                let action = frame.variable.action.clone();
-                let lane = shared.lanes.of(&action, &frame.variable);
-                let Some(queue) = jobs.get(lane) else {
-                    return;
-                };
-                let job = Job {
-                    frame,
-                    writer: Arc::clone(&writer),
-                    taken: std::time::Instant::now(),
-                };
-                // Counted before it can reach a worker, which uncounts it.
-                shared.in_flight.fetch_add(1, Ordering::AcqRel);
-                let sent = queue.try_send(job);
-                if sent.is_err() {
-                    shared.in_flight.fetch_sub(1, Ordering::AcqRel);
-                }
-                match sent {
-                    Ok(()) => {}
-                    Err(TrySendError::Full(job)) => {
-                        drop(job);
-                        let busy =
-                            RemoteException::rejected("transport workers are busy; retry later");
-                        if respond(
-                            &writer,
-                            shared,
-                            request_id,
-                            &action,
-                            version,
-                            compress,
-                            Err(busy),
-                        )
-                        .is_err()
-                        {
-                            return;
-                        }
-                    }
-                    Err(TrySendError::Disconnected(_)) => {
-                        return;
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// The checks a request's headers pass before its message is held: a
-/// version this node speaks. The TCP handshake is not required first: a
-/// Java peer makes it on one channel of its connection and sends requests
-/// on the others without one.
-fn precheck(header: &FixedHeader) -> Result<(), RemoteException> {
-    if header.status.is_handshake() || header.version.accepted() {
-        return Ok(());
-    }
-    // ALLOC: one message per refused request.
-    let message = format!("version {} is not supported", header.version.id());
-    Err(RemoteException::status(&message, "BAD_REQUEST"))
 }

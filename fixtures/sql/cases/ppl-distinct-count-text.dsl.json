@@ -1,0 +1,13 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "explain": {
+    "calcite": {
+      "logical": "LogicalSystemLimit(fetch=[10000], type=[QUERY_SIZE_LIMIT])\n  LogicalAggregate(group=[{}], distinct_count(bio)=[COUNT(DISTINCT $0)])\n    LogicalProject(bio=[$10])\n      LogicalFilter(condition=[IS NOT NULL($10)])\n        CalciteLogicalIndexScan(table=[[OpenSearch, compat-sql]])\n",
+      "physical": "CalciteEnumerableIndexScan(table=[[OpenSearch, compat-sql]], PushDownContext=[[FILTER->IS NOT NULL($0), AGGREGATION->rel#15647:LogicalAggregate.NONE.[](input=RelSubset#15646,group={},distinct_count(bio)=COUNT(DISTINCT $0)), LIMIT->10000], OpenSearchRequestBuilder(sourceBuilder={\"from\":0,\"size\":0,\"timeout\":\"1m\",\"query\":{\"exists\":{\"field\":\"bio\",\"boost\":1.0}},\"aggregations\":{\"distinct_count(bio)\":{\"cardinality\":{\"script\":{\"source\":\"{\\\"langType\\\":\\\"calcite\\\",\\\"script\\\":\\\"rO0ABXQAaXsKICAiZHluYW1pY1BhcmFtIjogMCwKICAidHlwZSI6IHsKICAgICJ0eXBlIjogIlZBUkNIQVIiLAogICAgIm51bGxhYmxlIjogdHJ1ZSwKICAgICJwcmVjaXNpb24iOiAtMQogIH0KfQ==\\\"}\",\"lang\":\"opensearch_compounded_script\",\"params\":{\"utcTimestamp\":1796760183343789692,\"SOURCES\":[1],\"DIGESTS\":[\"bio\"]}}}}}}, requestedTotalSize=2147483647, pageSize=null, startFrom=0)])\n"
+    }
+  }
+}

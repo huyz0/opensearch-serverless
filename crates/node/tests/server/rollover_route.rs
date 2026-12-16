@@ -186,6 +186,9 @@ pub(crate) fn indices_of(r: &Rig, stream: &str) -> Vec<String> {
         .collect()
 }
 
+#[path = "rollover_route/create_aliases.rs"]
+mod create_aliases;
+
 // AC-1
 #[test]
 fn a_stream_rolls_over_to_the_next_generation() {

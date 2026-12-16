@@ -24,6 +24,7 @@ impl Target for Accept {
             routing_shards: 1,
             routing_required: false,
             write_block: Default::default(),
+            read_block: false,
             split_max_bytes: None,
             min_copies: None,
             spare: None,
@@ -171,6 +172,7 @@ fn request_defaults_apply_to_every_line() {
         routing: Some("r".into()),
         pipeline: Some("p".into()),
         require_alias: false,
+        index_map: None,
     };
     // The request's pipeline names one that does not exist.
     assert_eq!(

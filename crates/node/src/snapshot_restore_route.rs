@@ -16,7 +16,7 @@ use oss_coordinator::snapshot_restore_admin::{
 };
 use oss_coordinator::snapshot_restore_settings::SettingsChange;
 use oss_coordinator::snapshot_take_admin::{ACCEPTED, check_shards};
-use oss_coordinator::system_indices::{SystemIndices, restore_refusal};
+use oss_coordinator::system_indices::{LiveSystemIndices, restore_refusal};
 use oss_format::{MAX_REPOSITORY_RECORD_BYTES, MAX_SNAPSHOT_RECORD_BYTES, RestoreIndex};
 use oss_meta::{
     CopyBuffers, DescriptorStore, MetaError, PitClock, RestoreError, RestoreRead,
@@ -48,7 +48,7 @@ pub struct SnapshotRestoreService {
     pub(crate) deletes: Arc<DeleteService>,
     pub(crate) clock: PitClock,
     pub(crate) chunk_bytes: usize,
-    pub(crate) system: Arc<SystemIndices>,
+    pub(crate) system: Arc<LiveSystemIndices>,
     pub(crate) stock: StockRestoreSettings,
     background: Option<Arc<BackgroundRestores>>,
     pub(crate) alias_buffer_bytes: usize,
@@ -95,7 +95,7 @@ impl SnapshotRestoreService {
             deletes,
             clock,
             chunk_bytes,
-            system: Arc::new(SystemIndices::none()),
+            system: Arc::new(LiveSystemIndices::default()),
             stock: StockRestoreSettings::off(),
             background: None,
             alias_buffer_bytes: crate::snapshot_restore_aliases::DEFAULT_BUFFER_BYTES,
@@ -132,7 +132,7 @@ impl SnapshotRestoreService {
 
     /// Refuses a restore of any index `system` names, or into one, 403.
     #[must_use]
-    pub fn with_system_indices(mut self, system: Arc<SystemIndices>) -> Self {
+    pub fn with_system_indices(mut self, system: Arc<LiveSystemIndices>) -> Self {
         self.system = system;
         self
     }

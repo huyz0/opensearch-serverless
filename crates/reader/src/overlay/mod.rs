@@ -27,8 +27,8 @@ use oss_format::WalRecord;
 
 pub use commit::{Copies, Copy, find_copies, local_checkpoint, mask_bytes};
 pub use source::{
-    CommitAccess, ExtensionRefusal, OverlaySource, Ready, build_ready, build_ready_for_index,
-    build_ready_with,
+    CommitAccess, ExtensionRefusal, OverlaySource, Ready, build_ready, build_ready_defined,
+    build_ready_for_index, build_ready_with,
 };
 pub use view::{Masks, combine};
 
@@ -177,6 +177,9 @@ impl std::fmt::Debug for Overlay {
     }
 }
 
+/// The analyzers an index defines in `index.analysis`, when it defines any.
+pub type DefinedAnalysis = Option<Arc<oss_doc::lucene::custom::Registry>>;
+
 impl Overlay {
     /// Builds the overlay of `records`, given in ordinal order, above
     /// `local_checkpoint`, read against `mapping`, taking no more than
@@ -243,7 +246,31 @@ impl Overlay {
             max_bytes,
             copies,
             modules,
-            true,
+            (true, None),
+        )
+    }
+
+    /// As [`Self::build_over_with`], with the analyzers the index defines.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::build`].
+    pub fn build_over_analyzed(
+        mapping: &Mapping,
+        records: &[WalRecord<'_>],
+        (local_checkpoint, max_bytes): (i64, usize),
+        copies: &Copies,
+        modules: &[(String, Arc<dyn Analyze>)],
+        analysis: DefinedAnalysis,
+    ) -> Result<Self, BuildError> {
+        Self::build_over_for_index(
+            mapping,
+            records,
+            local_checkpoint,
+            max_bytes,
+            copies,
+            modules,
+            (true, analysis),
         )
     }
 
@@ -254,7 +281,7 @@ impl Overlay {
         max_bytes: usize,
         copies: &Copies,
         modules: &[(String, Arc<dyn Analyze>)],
-        index_knn: bool,
+        (index_knn, analysis): (bool, Option<Arc<oss_doc::lucene::custom::Registry>>),
     ) -> Result<Self, BuildError> {
         // Nothing is allocated for the index until both caps have passed.
         let (kept, ids) = latest(records, local_checkpoint, copies)?;
@@ -279,6 +306,9 @@ impl Overlay {
             for (name, module) in modules {
                 indexer = indexer.with_module(name, Arc::clone(module));
             }
+            if let Some(analysis) = &analysis {
+                indexer = indexer.with_analysis(Arc::clone(analysis));
+            }
             let mut fast = FastIngest::new();
             // ALLOC: one document a kept index record, at most MAX_IDS.
             let mut docs = Vec::new();
@@ -301,7 +331,7 @@ impl Overlay {
                     Some(f) => f.finish(r.seq_no(), r.primary_term(), r.version()),
                     None => {
                         let parsed =
-                            document::parse_replayed_with_knn(current, r.id(), source, index_knn)
+                            document::parse_admitted_with_knn(current, r.id(), source, index_knn)
                                 // ALLOC: one message on a failed build.
                                 .map_err(|e| refuse(format!("{e:?}")))?;
                         let meta = Meta {

@@ -48,11 +48,17 @@ impl Record for HoldingsRecord {
             Err(
                 e @ (HoldingsError::Corrupt(_) | HoldingsError::Full | HoldingsError::Refused(_)),
             ) => {
-                eprintln!("drain: the holdings record keeps names it could drop: {e}");
+                oss_obs::warn!(
+                    "drain: the holdings record keeps names it could drop",
+                    why = &e.to_string()
+                );
                 true
             }
             Err(e) => {
-                eprintln!("drain: the holdings record not reconciled, trying again: {e}");
+                oss_obs::warn!(
+                    "drain: the holdings record not reconciled, trying again",
+                    why = &e.to_string()
+                );
                 false
             }
         }

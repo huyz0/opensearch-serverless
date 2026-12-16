@@ -66,6 +66,7 @@ fn info(name: &str) -> IndexInfo {
         routing_shards: 1,
         routing_required: false,
         write_block: Default::default(),
+        read_block: false,
         split_max_bytes: None,
         min_copies: None,
         spare: None,

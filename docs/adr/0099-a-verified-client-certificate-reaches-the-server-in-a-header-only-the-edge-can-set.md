@@ -1,6 +1,6 @@
 # 0099: a verified client certificate reaches the server in a header only the edge can set
 
-**Status:** Accepted after independent review, 2026-12-01 (the review's blocking findings are folded in above)
+**Status:** Accepted after independent review, 2026-12-01 (the review's blocking findings are folded in above). Its transport (two headers) is replaced by the edge preface of [ADR 0140](0140-a-trusted-proxy-proves-itself-over-the-edge-channel-never-by-address.md); its rules on the subject stand.
 
 ## Context
 

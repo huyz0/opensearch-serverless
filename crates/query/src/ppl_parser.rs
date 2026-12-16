@@ -21,7 +21,7 @@ pub fn parse_ppl(src: &str, limits: &Limits) -> Result<Select, Error> {
     if src.trim().is_empty() {
         return Err(Error::empty());
     }
-    let tokens = lex(src, limits)?;
+    let tokens = lex(src, limits, None)?;
     let mut p = Parser {
         tokens,
         at: 0,
@@ -90,7 +90,8 @@ impl Parser {
             filter: None,
             distinct: false,
             group: Vec::new(),
-            having: None,
+            having: Vec::new(),
+            having_or: Vec::new(),
             order: Vec::new(),
             limit: None,
             offset: 0,
@@ -99,6 +100,7 @@ impl Parser {
             flatten: Vec::new(),
             windows: Vec::new(),
             after: None,
+            reverse_page: false,
             join: None,
         };
         let mut renames: Vec<(String, String)> = Vec::new();
@@ -139,9 +141,14 @@ impl Parser {
                     "a where after dedup is not supported yet",
                 ));
             }
+            "where" if sel.items.iter().any(|i| matches!(i, Item::Agg(..))) => {
+                self.bump();
+                self.ppl_where_after_stats(sel)?;
+            }
             "where" => {
                 self.bump();
                 let p = self.or(None)?;
+                let p = crate::ppl_order::over_evals(p, evals)?;
                 sel.filter = Some(match sel.filter.take() {
                     None => p,
                     Some(Pred::And(mut v)) => {
@@ -151,7 +158,7 @@ impl Parser {
                     Some(old) => Pred::And(vec![old, p]),
                 });
             }
-            "fields" => {
+            "fields" | "table" => {
                 self.bump();
                 let minus = if self.eat_sym("-") {
                     true
@@ -203,6 +210,11 @@ impl Parser {
                         break;
                     }
                 }
+            }
+            "bin" => {
+                self.bump();
+                let item = self.ppl_bin(evals)?;
+                sel.items.push(item);
             }
             "parse" | "grok" => {
                 let grok =
@@ -281,46 +293,15 @@ impl Parser {
             }
             "sort" => {
                 self.bump();
-                loop {
-                    let desc = self.eat_sym("-");
-                    if !desc {
-                        self.eat_sym("+");
-                    }
-                    let field = self.path()?;
-                    let field = renames
-                        .iter()
-                        .find(|(_, to)| *to == field)
-                        .map_or(field, |(f, _)| f.clone());
-                    sel.order.push(Order {
-                        field,
-                        desc,
-                        nulls_first: None,
-                    });
-                    if !self.eat_sym(",") {
-                        break;
-                    }
-                }
+                self.ppl_sort(sel, renames)?;
+            }
+            "reverse" => {
+                self.bump();
+                Self::ppl_reverse(sel)?;
             }
             "head" => {
                 self.bump();
-                let n = if matches!(self.peek(), Some(Kind::Int(_))) {
-                    self.uint()?
-                } else {
-                    10
-                };
-                let from = if self.eat_word("from") {
-                    Some(self.uint()?)
-                } else {
-                    None
-                };
-                if sel.windows.is_empty() {
-                    sel.limit = Some(n);
-                    if let Some(f) = from {
-                        sel.offset = f;
-                    }
-                } else {
-                    sel.after = Some((from.unwrap_or(0), n));
-                }
+                self.ppl_head(sel)?;
             }
             "rename" => {
                 self.bump();
@@ -344,6 +325,15 @@ impl Parser {
                     let Some(agg) = self.agg_call_ppl()? else {
                         return Err(self.ppl_error("Expecting an aggregate"));
                     };
+                    if agg
+                        .field
+                        .as_ref()
+                        .is_some_and(|f| evals.iter().any(|(e, ..)| e == f))
+                    {
+                        return Err(Error::unsupported(
+                            "stats over a column made by eval or bin",
+                        ));
+                    }
                     let alias = self.alias_for_item()?;
                     items.push(Item::Agg(agg, alias));
                     if !self.eat_sym(",") {
@@ -351,8 +341,12 @@ impl Parser {
                     }
                 }
                 if self.eat_word("by") {
-                    sel.group = self.ppl_names()?;
-                    items.extend(sel.group.iter().map(|g| Item::Field(g.clone(), None)));
+                    let by = self.ppl_group_names()?;
+                    sel.group = by.iter().map(|(g, _)| g.clone()).collect();
+                    if sel.group.iter().any(|g| evals.iter().any(|(e, ..)| e == g)) {
+                        return Err(Error::unsupported("stats by a column made by eval or bin"));
+                    }
+                    items.extend(by.into_iter().map(|(g, a)| Item::Field(g, a)));
                 }
                 sel.items = items;
             }
@@ -370,6 +364,8 @@ impl Parser {
                         Agg {
                             func: "count".into(),
                             field: None,
+                            distinct: false,
+                            arg: None,
                         },
                         Some("count".into()),
                     ),
@@ -438,22 +434,11 @@ impl Parser {
     }
 
     pub(crate) fn ppl_names(&mut self) -> Result<Vec<String>, Error> {
-        let mut out = vec![self.path()?];
-        loop {
-            let comma = self.eat_sym(",");
-            if matches!(self.peek(), Some(Kind::Word(w)) if !comma && w.eq_ignore_ascii_case("by"))
-            {
-                break;
-            }
-            if matches!(self.peek(), Some(Kind::Word(_) | Kind::Quoted(_))) {
-                out.push(self.path()?);
-            } else if comma {
-                return self.fail();
-            } else {
-                break;
-            }
-        }
-        Ok(out)
+        Ok(self
+            .ppl_group_names()?
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect())
     }
 
     /// An aggregate call where `count()` is `count(*)`.
@@ -478,6 +463,8 @@ impl Parser {
             return Ok(Some(Agg {
                 func: "count".into(),
                 field: None,
+                distinct: false,
+                arg: None,
             }));
         }
         self.agg_call(None)

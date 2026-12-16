@@ -4,7 +4,8 @@
 //! Rust node's own field: the Java skips it as unknown
 //! (`fixtures/node-leases/newer.txt`). It is written only when set, so a
 //! lease without it is byte-identical to before. It is read leniently: a
-//! value that is not a positive whole number reads as not said.
+//! value that is not a positive whole number reads as not said; a repeated
+//! field is refused, as for every lease field.
 
 use crate::error::FormatError;
 use crate::json::out::Out;

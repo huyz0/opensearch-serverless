@@ -186,6 +186,11 @@ fn explanations_name_the_queries_as_opensearch_names_them() {
         "{filter}"
     );
     assert!(filter.contains(r#""description":"tag:t1""#), "{filter}");
+    // A `terms` filter of one value keeps the set's name; a keyword term's does not.
+    let one = explained(
+        r#"{"bool":{"must":[{"term":{"k0":"v1"}}],"filter":[{"terms":{"tag":["t1"]}}]}}"#,
+    );
+    assert!(one.contains(r#""description":"tag:(t1)""#), "{one}");
     // A boosted text query, and terms over a field other than `_id`, are
     // explained rather than refused.
     explained(r#"{"match":{"pad":{"query":"a","boost":2}}}"#);
@@ -206,6 +211,18 @@ fn a_filter_clause_that_does_not_match_is_named_by_its_term_query() {
     let named = as_opensearch_names_it(&clause);
     assert_eq!(named.description, "no match on required clause (tag:odd)");
     assert_eq!(named.details[0].description, "tag:odd doesn't match id 3");
+    // A keyword term in a filter, as the engine explains it once it is a set of one term.
+    let mut set = Explanation::no_match("no match on required clause (tag:(odd odd))");
+    set.details = vec![Explanation::no_match("tag:(odd odd) doesn't match id 3")];
+    let named = as_opensearch_names_it(&set);
+    assert_eq!(named.description, "no match on required clause (tag:odd)");
+    assert_eq!(named.details[0].description, "tag:odd doesn't match id 3");
+    // A `terms` query of one value is a real set and keeps its name.
+    let real = Explanation::no_match("no match on required clause (tag:(odd))");
+    assert_eq!(
+        as_opensearch_names_it(&real).description,
+        "no match on required clause (tag:(odd))"
+    );
     // A clause that is not a filter's keeps its name.
     let other = Explanation::no_match("no match on required clause (t:apple)");
     assert_eq!(

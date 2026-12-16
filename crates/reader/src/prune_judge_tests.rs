@@ -5,7 +5,9 @@ use crate::dsl::parse_chunks;
 
 const MAPPING: &str = r#"{"properties":{"tag":{"type":"keyword"},
     "year":{"type":"integer"},"n":{"type":"long"},"at":{"type":"date"},
-    "price":{"type":"double"},"ratio":{"type":"float"},"title":{"type":"text"}}}"#;
+    "price":{"type":"double"},"ratio":{"type":"float"},"title":{"type":"text"},
+    "legacy":{"type":"keyword"},"gone":{"type":"long"},"nodv":{"type":"keyword","doc_values":false},
+    "folded":{"type":"keyword","normalizer":"lowercase"}}}"#;
 
 fn field(name: &str, ty: DigestType, min: DigestBound, max: DigestBound) -> DigestField {
     DigestField {
@@ -201,4 +203,128 @@ fn a_search_whose_answer_needs_unmatched_documents_is_not_judged() {
     assert!(!judgeable(
         r#"{"query":{"match_all":{}},"suggest":{"s":{"text":"x","term":{"field":"tag"}}}}"#
     ));
+}
+
+/// `tag` holds `kiwi` to `mango`; `legacy`, `gone` and `nodv` are held by no segment.
+fn bounded() -> PruningDigest {
+    use oss_format::{FieldBounds, KeywordBound};
+    digest().with_bounds(FieldBounds::new(
+        vec![KeywordBound {
+            name: "tag".to_owned(),
+            min: "kiwi".to_owned(),
+            max: "mango".to_owned(),
+        }],
+        vec!["gone".to_owned(), "legacy".to_owned(), "nodv".to_owned()],
+    ))
+}
+
+fn judged_bounds(body: &str) -> bool {
+    let mapping = Mapping::from_json(MAPPING).expect("mapping");
+    let analyzer = Analyzer::standard(None);
+    let source = parse_chunks([body.as_bytes()]).expect("parses");
+    excludes(source.query.as_ref(), &mapping, &analyzer, None, &bounded())
+}
+
+fn q(query: &str) -> String {
+    format!(r#"{{"query":{query}}}"#)
+}
+
+#[test]
+fn a_keyword_term_outside_the_bounds_excludes_and_one_on_a_bound_does_not() {
+    assert!(judged_bounds(&q(r#"{"term":{"tag":"apple"}}"#)));
+    assert!(judged_bounds(&q(r#"{"term":{"tag":"zebra"}}"#)));
+    assert!(!judged_bounds(&q(r#"{"term":{"tag":"kiwi"}}"#)));
+    assert!(!judged_bounds(&q(r#"{"term":{"tag":"mango"}}"#)));
+    assert!(!judged_bounds(&q(r#"{"term":{"tag":"lime"}}"#)));
+    // The digest's own fields still judge, and a field with no bound is a maybe.
+    assert!(judged_bounds(&q(r#"{"range":{"year":{"gt":2010}}}"#)));
+    assert!(!judged_bounds(&q(r#"{"term":{"title":"zebra"}}"#)));
+}
+
+#[test]
+fn terms_exclude_only_when_every_term_is_outside() {
+    assert!(judged_bounds(&q(r#"{"terms":{"tag":["apple","zebra"]}}"#)));
+    assert!(!judged_bounds(&q(r#"{"terms":{"tag":["apple","lime"]}}"#)));
+    assert!(!judged_bounds(&q(r#"{"terms":{"tag":["mango"]}}"#)));
+}
+
+#[test]
+fn a_prefix_excludes_only_when_no_string_with_it_lies_in_the_bounds() {
+    assert!(judged_bounds(&q(r#"{"prefix":{"tag":"z"}}"#)), "above max");
+    assert!(judged_bounds(&q(r#"{"prefix":{"tag":"a"}}"#)), "below min");
+    assert!(
+        !judged_bounds(&q(r#"{"prefix":{"tag":"k"}}"#)),
+        "a prefix of min"
+    );
+    assert!(
+        !judged_bounds(&q(r#"{"prefix":{"tag":"kiwi"}}"#)),
+        "min itself"
+    );
+    assert!(
+        !judged_bounds(&q(r#"{"prefix":{"tag":"m"}}"#)),
+        "a prefix of max"
+    );
+    assert!(!judged_bounds(&q(r#"{"prefix":{"tag":"l"}}"#)), "between");
+    assert!(
+        judged_bounds(&q(r#"{"prefix":{"tag":"mangoes"}}"#)),
+        "longer than max, above it"
+    );
+    assert!(!judged_bounds(&q(r#"{"prefix":{"tag":"ki"}}"#)));
+}
+
+#[test]
+fn a_keyword_range_excludes_when_wholly_outside() {
+    let r = |b: &str| q(&format!(r#"{{"range":{{"tag":{b}}}}}"#));
+    assert!(judged_bounds(&r(r#"{"gt":"mango"}"#)));
+    assert!(!judged_bounds(&r(r#"{"gte":"mango"}"#)));
+    assert!(judged_bounds(&r(r#"{"lt":"kiwi"}"#)));
+    assert!(!judged_bounds(&r(r#"{"lte":"kiwi"}"#)));
+    assert!(!judged_bounds(&r(r#"{"gte":"a","lte":"z"}"#)));
+    assert!(judged_bounds(&r(r#"{"gte":"n","lte":"z"}"#)));
+}
+
+#[test]
+fn a_field_no_segment_holds_excludes_every_query_that_needs_it() {
+    assert!(judged_bounds(&q(r#"{"exists":{"field":"legacy"}}"#)));
+    assert!(judged_bounds(&q(r#"{"exists":{"field":"gone"}}"#)));
+    assert!(
+        judged_bounds(&q(r#"{"exists":{"field":"nodv"}}"#)),
+        "indexed-only keyword exists is a _field_names term"
+    );
+    assert!(judged_bounds(&q(r#"{"term":{"legacy":"x"}}"#)));
+    assert!(judged_bounds(&q(r#"{"terms":{"legacy":["x"]}}"#)));
+    assert!(judged_bounds(&q(r#"{"prefix":{"legacy":"x"}}"#)));
+    assert!(judged_bounds(&q(r#"{"range":{"gone":{"gte":1}}}"#)));
+    assert!(!judged_bounds(&q(r#"{"exists":{"field":"tag"}}"#)));
+    assert!(!judged_bounds(&q(r#"{"exists":{"field":"title"}}"#)));
+}
+
+#[test]
+fn bounds_follow_only_what_must_match_and_leave_automata_alone() {
+    let out = r#"{"term":{"tag":"apple"}}"#;
+    let inside = r#"{"term":{"tag":"lime"}}"#;
+    for occur in ["should", "must_not"] {
+        let body = q(&format!(
+            r#"{{"bool":{{"{occur}":[{out}],"must":[{inside}]}}}}"#
+        ));
+        assert!(!judged_bounds(&body), "{occur}");
+    }
+    assert!(judged_bounds(&q(&format!(
+        r#"{{"bool":{{"filter":[{out}]}}}}"#
+    ))));
+    assert!(!judged_bounds(&q(r#"{"wildcard":{"tag":"a*"}}"#)));
+    assert!(!judged_bounds(&q(r#"{"regexp":{"tag":"a.*"}}"#)));
+    assert!(!judged_bounds(&q(
+        r#"{"term":{"tag":{"value":"APPLE","case_insensitive":true}}}"#
+    )));
+    assert!(
+        !judged_bounds(&q(r#"{"term":{"folded":"apple"}}"#)),
+        "a normalizer field is not lowered as a term"
+    );
+}
+
+#[test]
+fn no_bounds_judge_nothing_new() {
+    assert!(!judged(&q(r#"{"term":{"tag":"apple"}}"#)));
+    assert!(!judged(&q(r#"{"exists":{"field":"legacy"}}"#)));
 }

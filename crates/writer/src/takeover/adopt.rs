@@ -161,7 +161,7 @@ pub fn adopt_from(
     // ALLOC: the writers a head names, at most MAX_WRITERS.
     let mut read: Vec<String> = Vec::new();
     for writer in &won.writers {
-        let Some(log) = predecessors.of_class(writer, class)? else {
+        let Some(log) = predecessors.current_of_class(writer, class)? else {
             continue;
         };
         // A quorum reader lives as long as its predecessor is remembered:

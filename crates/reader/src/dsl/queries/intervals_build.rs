@@ -150,6 +150,12 @@ fn match_source(
 /// `TextFieldType.intervals(text, maxGaps, mode, analyzer, false)`.
 fn analysed(cx: &QueryContext<'_>, m: &MatchRule, field: &str) -> Result<IntervalsSource, Failure> {
     let f = text_field(cx, field)?;
+    if f.diverges() {
+        // ALLOC: error path; one message.
+        return Err(unsupported(&format!(
+            "an [intervals] query on field [{field}], which reads a query apart from its index analyzer"
+        )));
+    }
     let engine = |e: lucene_search::Error| engine_refusal(&e);
     let pin = match m.analyzer.as_deref() {
         None => f.analyzer.as_deref(),

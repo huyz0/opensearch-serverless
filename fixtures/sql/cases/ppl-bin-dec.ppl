@@ -1,0 +1,1 @@
+source=compat-sql | bin score span=2.5 | fields score

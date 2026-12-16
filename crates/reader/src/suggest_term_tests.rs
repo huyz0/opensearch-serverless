@@ -171,6 +171,7 @@ fn the_reservation_covers_each_term_option_and_the_walk() {
             .expect("parses")
             .suggest
             .expect("given")
+            .terms
     };
     let bytes = reserved(&specs(r#""shard_size":7"#));
     // Five characters: at most five terms, each with seven options.

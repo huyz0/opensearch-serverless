@@ -2,14 +2,14 @@ use oss_doc::mapping::json::Json;
 
 use super::{COMMON, MAX_DEPTH, PROCESSORS, Processor, Step, TextOp, Type};
 
-fn text<'a>(config: &'a Json, key: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(config: &'a Json, key: &str) -> Option<&'a str> {
     match config.get(key) {
         Some(Json::Str(s)) => Some(s),
         _ => None,
     }
 }
 
-fn flag(config: &Json, key: &str, default: bool) -> Result<bool, String> {
+pub(super) fn flag(config: &Json, key: &str, default: bool) -> Result<bool, String> {
     match config.get(key) {
         None => Ok(default),
         Some(Json::Bool(b)) => Ok(*b),
@@ -18,14 +18,14 @@ fn flag(config: &Json, key: &str, default: bool) -> Result<bool, String> {
     }
 }
 
-fn required<'a>(kind: &str, config: &'a Json, key: &str) -> Result<&'a str, String> {
+pub(super) fn required<'a>(kind: &str, config: &'a Json, key: &str) -> Result<&'a str, String> {
     text(config, key)
         .filter(|s| !s.is_empty())
         // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
         .ok_or_else(|| format!("[{key}] required property is missing for processor [{kind}]"))
 }
 
-fn allow(kind: &str, config: &Json, own: &[&str]) -> Result<(), String> {
+pub(super) fn allow(kind: &str, config: &Json, own: &[&str]) -> Result<(), String> {
     let Json::Obj(members) = config else {
         // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
         return Err(format!("processor [{kind}] must be an object"));
@@ -42,7 +42,7 @@ fn allow(kind: &str, config: &Json, own: &[&str]) -> Result<(), String> {
     }
 }
 
-fn plain(kind: &str, value: &Json) -> Result<(), String> {
+pub(super) fn plain(kind: &str, value: &Json) -> Result<(), String> {
     match value {
         // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
         Json::Str(s) if s.contains("{{") => Err(format!(
@@ -63,7 +63,7 @@ pub(super) fn list(value: &Json, depth: usize) -> Result<Vec<Processor>, String>
     items.iter().map(|i| processor(i, depth)).collect()
 }
 
-fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
+pub(super) fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
     let Json::Obj(members) = item else {
         // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
         return Err("a processor must be an object of one type".to_owned());
@@ -142,6 +142,40 @@ fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
                 },
             }
         }
+        "urldecode" | "gsub" => {
+            let own: &[&str] = if kind == "gsub" {
+                &[
+                    "field",
+                    "target_field",
+                    "ignore_missing",
+                    "pattern",
+                    "replacement",
+                ]
+            } else {
+                &["field", "target_field", "ignore_missing"]
+            };
+            allow(kind, config, own)?;
+            // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+            let field = required(kind, config, "field")?.to_owned();
+            let op = if kind == "gsub" {
+                let pattern = required(kind, config, "pattern")?;
+                let Some(replacement) = text(config, "replacement") else {
+                    // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                    return Err(format!(
+                        "[replacement] required property is missing for processor [{kind}]"
+                    ));
+                };
+                TextOp::Gsub(super::gsub::compile(pattern, replacement)?)
+            } else {
+                TextOp::UrlDecode
+            };
+            Step::Text {
+                target: text(config, "target_field").map_or_else(|| field.clone(), str::to_owned),
+                field,
+                ignore_missing: flag(config, "ignore_missing", false)?,
+                op,
+            }
+        }
         "append" => {
             allow(kind, config, &["field", "value", "allow_duplicates"])?;
             let values = match config.get("value") {
@@ -192,6 +226,19 @@ fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
                 to,
             }
         }
+        "copy" | "sort" | "bytes" => Step::Shape(super::shape::compile(kind, config)?),
+        "drop" => {
+            allow(kind, config, &[])?;
+            Step::Drop
+        }
+        "pipeline" => Step::Pipeline(super::nested::compile(kind, config)?),
+        "foreach" => Step::Foreach(super::foreach::compile(kind, config, depth)?),
+        "dissect" => Step::Dissect(super::dissect::compile(kind, config)?),
+        "csv" => Step::Csv(super::csv::compile(kind, config)?),
+        "kv" => Step::Kv(super::kv::compile(kind, config)?),
+        "date" => Step::Date(super::date::compile(config)?),
+        "grok" => Step::Grok(super::grok::compile(config)?),
+        "split" | "join" | "json" | "fail" => Step::More(super::more::compile(kind, config)?),
         "ip2geo" => {
             allow(
                 kind,
@@ -267,7 +314,45 @@ fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
     };
     Ok(Processor {
         step,
+        cond: condition(config)?,
         ignore_failure: flag(config, "ignore_failure", false)?,
         on_failure,
     })
+}
+
+/// The `if` of a processor: Painless source (a string, or an object with
+/// `source`, `lang` and `params`), checked now; refused when scripts are off.
+fn condition(config: &Json) -> Result<Option<lucene_painless::ingest::Condition>, String> {
+    let Some(raw) = config.get("if") else {
+        return Ok(None);
+    };
+    if !oss_reader::painless_switch::native_compile() {
+        // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+        return Err("processor option [if] needs painless scripts, which are off".to_owned());
+    }
+    let (source, params) = match raw {
+        // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+        Json::Str(s) => (s.as_str(), Json::Obj(Vec::new())),
+        Json::Obj(_) => {
+            allow("if", raw, &["source", "lang", "params"])?;
+            if !matches!(text(raw, "lang"), None | Some("painless")) {
+                // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                return Err("[if] runs only lang [painless]".to_owned());
+            }
+            let params = match raw.get("params") {
+                // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                None => Json::Obj(Vec::new()),
+                Some(p @ Json::Obj(_)) => p.clone(),
+                // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                Some(_) => return Err("[if] [params] must be an object".to_owned()),
+            };
+            (required("if", raw, "source")?, params)
+        }
+        // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+        _ => return Err("[if] must be a script source or an object".to_owned()),
+    };
+    lucene_painless::ingest::Condition::compile(source, &super::script::to_constant(&params))
+        .map(Some)
+        // ALLOC: error path; one message.
+        .map_err(|e| format!("[if] script_exception: {e}"))
 }

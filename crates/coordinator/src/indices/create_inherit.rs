@@ -81,6 +81,26 @@ pub fn inherit(
     settings.sort_by(|a, b| a.0.cmp(&b.0));
     request.settings = settings;
     request.mapping = mapping_with(request.mapping.take(), inherited)?;
+    // The template's aliases come first; the request's own of a name replace them.
+    let mut aliases: Vec<(String, Vec<(String, Json)>)> = members(&inherited.aliases)
+        .iter()
+        .map(|(name, value)| {
+            let options = match value {
+                Json::Obj(options) => options.clone(),
+                // ALLOC: one entry an alias of the template and request, bounded by their bodies.
+                _ => Vec::new(),
+            };
+            (name.clone(), options)
+        })
+        // ALLOC: one entry an alias of the template and request, bounded by their bodies.
+        .collect();
+    for (name, options) in std::mem::take(&mut request.aliases) {
+        match aliases.iter_mut().find(|(n, _)| *n == name) {
+            Some(slot) => slot.1 = options,
+            None => aliases.push((name, options)),
+        }
+    }
+    request.aliases = aliases;
     Ok(request)
 }
 

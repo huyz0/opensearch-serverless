@@ -70,12 +70,20 @@ fn samples(body: &str) -> HashMap<String, f64> {
         } else if let Some(rest) = line.strip_prefix("# TYPE ") {
             let mut parts = rest.split(' ');
             let name = parts.next().expect("name").to_owned();
-            assert!(matches!(parts.next(), Some("counter" | "gauge")), "{line}");
+            assert!(
+                matches!(parts.next(), Some("counter" | "gauge" | "histogram")),
+                "{line}"
+            );
             assert!(helped.contains(&name), "TYPE before HELP: {line}");
             typed.push(name);
         } else if !line.is_empty() {
             let (series, value) = line.rsplit_once(' ').expect("name and value");
             let family = series.split('{').next().expect("family");
+            let family = ["_bucket", "_sum", "_count"]
+                .iter()
+                .find_map(|suffix| family.strip_suffix(suffix))
+                .filter(|base| typed.iter().any(|t| t == base))
+                .unwrap_or(family);
             assert!(typed.iter().any(|t| t == family), "no TYPE for {line}");
             let value: f64 = value.parse().expect("a number");
             assert!(value.is_finite(), "{line}");
@@ -253,4 +261,28 @@ fn the_extension_refusals_are_served_by_why() {
         after[r#"oss_extension_open_refused_total{reason="unavailable"}"#],
         unavailable + 1.0
     );
+}
+
+// AC-7
+#[test]
+fn the_process_and_host_gauges_come_from_this_node() {
+    let (reply, _) = scrape(0);
+    let samples = samples(&reply.text());
+    // The clock reads 9 and the node started at 5.
+    assert_eq!(samples["oss_node_uptime_seconds_total"], 0.004);
+    for name in [
+        "oss_process_cpu_seconds_total",
+        "oss_process_resident_memory_bytes",
+        "oss_process_open_fds",
+        "oss_process_max_fds",
+        "oss_process_threads",
+        "oss_os_memory_total_bytes",
+        "oss_os_load_average{window=\"1m\"}",
+    ] {
+        assert!(samples.contains_key(name), "{name}");
+    }
+    if cfg!(target_os = "linux") {
+        assert!(samples["oss_process_resident_memory_bytes"] > 0.0);
+        assert!(samples["oss_process_open_fds"] > 0.0);
+    }
 }

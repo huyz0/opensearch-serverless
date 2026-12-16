@@ -1,0 +1,1 @@
+<root xmlns:a="urn:a" xmlns:b="urn:b"><target ID="target" xmlns:c="urn:c"><a:x b:y="1" a:y="2" c="3"/><x xmlns="urn:a"/></target><sig/></root>

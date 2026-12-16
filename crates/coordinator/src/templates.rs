@@ -63,6 +63,8 @@ pub struct Inherited {
     pub settings: Json,
     /// The merged mappings, an object; empty when nothing matched.
     pub mappings: Json,
+    /// The merged `template.aliases`, an object; empty when nothing matched.
+    pub aliases: Json,
     /// The winning template's name, `None` when none matched.
     pub from: Option<String>,
     /// The winning template's `data_stream` object, when it has one.
@@ -271,6 +273,7 @@ where
             // ALLOC: empty, nothing held
             settings: Json::Obj(Vec::new()),
             mappings: Json::Obj(Vec::new()),
+            aliases: Json::Obj(Vec::new()),
             from: None,
             data_stream: None,
         });
@@ -278,6 +281,7 @@ where
     // ALLOC: empty until a member is merged
     let mut settings = Vec::new();
     let mut mappings = Vec::new();
+    let mut aliases = Vec::new();
     for named in list(winner.body.get("composed_of")) {
         let name = text_of(named);
         let Some(source) = component(&name) else {
@@ -286,12 +290,18 @@ where
                 component: name,
             });
         };
-        merge(&mut settings, &mut mappings, &read(&name, source)?);
+        merge(
+            &mut settings,
+            &mut mappings,
+            &mut aliases,
+            &read(&name, source)?,
+        );
     }
-    merge(&mut settings, &mut mappings, &winner.body);
+    merge(&mut settings, &mut mappings, &mut aliases, &winner.body);
     Ok(Inherited {
         settings: Json::Obj(settings),
         mappings: Json::Obj(mappings),
+        aliases: Json::Obj(named_for(aliases, index)),
         from: Some(winner.name.clone()),
         data_stream: match winner.body.get("data_stream") {
             Some(block @ Json::Obj(_)) => Some(block.clone()),
@@ -357,7 +367,12 @@ where
 
 /// Applies a template's `template.settings` and `template.mappings` over
 /// what has been merged so far.
-fn merge(settings: &mut Vec<(String, Json)>, mappings: &mut Vec<(String, Json)>, template: &Json) {
+fn merge(
+    settings: &mut Vec<(String, Json)>,
+    mappings: &mut Vec<(String, Json)>,
+    aliases: &mut Vec<(String, Json)>,
+    template: &Json,
+) {
     let Some(block) = template.get("template") else {
         return;
     };
@@ -366,6 +381,12 @@ fn merge(settings: &mut Vec<(String, Json)>, mappings: &mut Vec<(String, Json)>,
     }
     if let Some(Json::Obj(given)) = block.get("mappings") {
         merge_mappings(mappings, given);
+    }
+    // An alias of a later template replaces the earlier one of its name.
+    if let Some(Json::Obj(given)) = block.get("aliases") {
+        for (name, value) in given {
+            put(aliases, name, value.clone());
+        }
     }
 }
 
@@ -445,4 +466,15 @@ fn merge_properties(into: &mut Vec<(String, Json)>, from: &[(String, Json)]) {
             _ => put(into, field, value.clone()),
         }
     }
+}
+
+/// The aliases of a template as the index `index` gets them: `{index}` in a name
+/// is the index's name, and of two that come to one name the later stands.
+fn named_for(aliases: Vec<(String, Json)>, index: &str) -> Vec<(String, Json)> {
+    // ALLOC: one entry an alias of the template, at most the template's.
+    let mut named: Vec<(String, Json)> = Vec::with_capacity(aliases.len());
+    for (name, value) in aliases {
+        put(&mut named, &name.replace("{index}", index), value);
+    }
+    named
 }

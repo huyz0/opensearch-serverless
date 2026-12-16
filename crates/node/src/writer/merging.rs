@@ -1,6 +1,8 @@
 //! A shard's segment merging on this node: the setting that turns it on and
 //! the gate each shard asks before it merges.
 
+pub(crate) mod policy;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -224,9 +226,9 @@ impl WriterRole {
 }
 
 /// The settings a shard merges under: the node's, with each value the
-/// index's policy sets in its place, held to the node settings' bounds (a
-/// stock value past them, such as a 5gb `max_merged_segment`, merges at the
-/// bound; a merge reserves twice its cap).
+/// index's policy sets in its place, held to the node settings' bounds; a
+/// `max_merged_segment` is also held to the node's configured cap (a stock
+/// 5gb merges at the node's cap; a merge reserves twice its cap).
 pub(crate) fn resolved(node: &MergeSettings, index: IndexMergePolicy) -> MergeSettings {
     let bound = |value: Option<u64>, setting: &LongSetting, node: usize| {
         value.map_or(node, |v| {
@@ -246,6 +248,9 @@ pub(crate) fn resolved(node: &MergeSettings, index: IndexMergePolicy) -> MergeSe
             &MAX_MERGE_AT_ONCE,
             node.max_merge_at_once,
         ),
+        // At most the node's own cap, never above it: a merge reserves twice
+        // its cap from the node's pool, which the operator sized for the node
+        // setting; an index may only lower it.
         max_merged_segment_bytes: index.max_merged_segment_bytes.map_or(
             node.max_merged_segment_bytes,
             |b| {
@@ -253,6 +258,7 @@ pub(crate) fn resolved(node: &MergeSettings, index: IndexMergePolicy) -> MergeSe
                     low_mb.saturating_mul(1 << 20),
                     high_mb.saturating_mul(1 << 20),
                 )
+                .min(node.max_merged_segment_bytes)
             },
         ),
     }
@@ -404,7 +410,7 @@ mod tests {
         }
     }
 
-    // docs/specs/ebs-merge-copies AC-2
+    // docs/specs/index-merge-policy AC-1
     #[test]
     fn an_indexs_policy_takes_the_nodes_place_within_the_node_settings_bounds() {
         let node = MergeSettings {
@@ -426,7 +432,7 @@ mod tests {
             IndexMergePolicy {
                 segments_per_tier: Some(16),
                 max_merge_at_once: Some(12),
-                max_merged_segment_bytes: Some(256 << 20),
+                max_merged_segment_bytes: Some(16 << 20),
             },
         );
         assert_eq!(
@@ -435,10 +441,16 @@ mod tests {
                 own.max_merge_at_once,
                 own.max_merged_segment_bytes
             ),
-            (16, 12, 256 << 20)
+            (16, 12, 16 << 20)
         );
-        // Stock takes a 5gb cap, 100 tiers and an unbounded segment; the
-        // node merges at its settings' bounds.
+        // An index lowers the node's merged-segment cap, never raises it.
+        let above = IndexMergePolicy {
+            max_merged_segment_bytes: Some(256 << 20),
+            ..IndexMergePolicy::default()
+        };
+        assert_eq!(resolved(&node, above).max_merged_segment_bytes, 64 << 20);
+        // Stock takes a 5gb cap and 100 tiers; the node merges at its
+        // settings' bounds and its own merged-segment cap.
         let past = resolved(
             &node,
             IndexMergePolicy {
@@ -453,7 +465,7 @@ mod tests {
                 past.max_merge_at_once,
                 past.max_merged_segment_bytes
             ),
-            (64, 64, 1 << 30)
+            (64, 64, 64 << 20)
         );
         let zero = IndexMergePolicy {
             max_merged_segment_bytes: Some(0),

@@ -216,6 +216,8 @@ None must, and none is rewritten by this work. Only alerting has a spec today; t
 - **Anomaly detection:** `rest`, a runner, `search`, and a model checkpoint in `state` (large values). Missing: `schedule` and a state value ceiling above 256 KiB for a declared key class.
 - **ML Commons:** `rest` and `state`; local inference is CPU-heavy and benefits from being a library with its own allocator; remote-model connectors are the natural first `grpc` users, keeping credentials in the plugin's process. Missing: nothing new for the remote form.
 
+**Amended by [ADR 0197](0197-infrastructure-seams-are-in-process-providers-and-the-plugin-system-is-for-external-code.md) (2026-12-08):** the plugin system is for external plugins and the points that are live. The in-tree ports are not required to move onto it and stay wired directly; the paragraph below records what a move would give, and why it is not done.
+
 A port moves in its own change, by its owning thread, once it is stable; what it gains is a uniform status entry, a breaker, the plugin id on its meter lines and, as a library, its own release cadence; what it keeps is its request budgets under its own spec.
 
 This work edits none of those ports' files. New code is in `crates/ext` (contract, ABI types, breaker), `crates/ext-wasm`, new `crates/ext-native` (package `oss-ext-native`), `crates/ext-grpc` (`oss-ext-grpc`) and `crates/plugin-sdk` (`oss-plugin-sdk`), `crates/node/src/plugins/` and `plugins/` (example plugins); the only edits to shared files are an assembly hook in `crates/node` and rows in generated tables.

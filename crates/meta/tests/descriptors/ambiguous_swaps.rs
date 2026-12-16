@@ -1,4 +1,4 @@
-//! docs/specs/ebs-plugin-state/SPEC.md, AC-1: a marker swap whose answer
+//! docs/specs/doc-set-lost-swap/SPEC.md, AC-1 to AC-5: a marker swap whose answer
 //! was lost may have applied, so a change never deletes the content blob
 //! such a swap may have named, and one that finds its own swap landed is
 //! done.
@@ -137,4 +137,34 @@ fn a_monitor_put_whose_swap_failed_unapplied_drops_its_body_after_a_read() {
     assert!(got.is_err());
     assert_eq!(sent, [(Get, 2), (Put, 1), (Delete, 1)]);
     assert_eq!(read_monitor(&m).unwrap(), None);
+}
+
+#[test]
+fn a_landed_put_over_a_document_says_it_replaced_one() {
+    // The second swap (the replace) applied and answered Conflict(None).
+    let store = store(Quirk::LoseSwapAsConflict(2));
+    let set = doc_set(&store);
+    put_doc(&set, false).unwrap();
+    let put = set
+        .put_counted("logs", b"{}", false, &mut marker())
+        .unwrap();
+    assert!(put.replaced);
+    assert_eq!(read_doc(&set).unwrap().as_deref(), Some("{}"));
+}
+
+#[test]
+fn a_fenced_put_whose_swap_answer_was_lost_keeps_its_content() {
+    let store = store(Quirk::LoseSwap(2));
+    let set = doc_set(&store);
+    put_doc(&set, false).unwrap();
+    let mut body = vec![0u8; 4096];
+    let (_, token) = set
+        .get_versioned("logs", &mut marker(), &mut body)
+        .unwrap()
+        .unwrap();
+    assert!(
+        set.put_if_unchanged("logs", b"{}", &token, &mut marker())
+            .is_err()
+    );
+    assert_eq!(read_doc(&set).unwrap().as_deref(), Some("{}"));
 }

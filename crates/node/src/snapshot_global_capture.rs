@@ -84,7 +84,10 @@ impl StateReader {
                     state.settings.push((key.clone(), Scalar::Str(v.clone())));
                 }
                 Setting::List(_) => {
-                    eprintln!("snapshot global state skips the list-valued setting [{key}]");
+                    oss_obs::warn!(
+                        "snapshot global state skips a list-valued setting",
+                        setting = key
+                    );
                 }
             }
         }

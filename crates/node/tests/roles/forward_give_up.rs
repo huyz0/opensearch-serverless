@@ -1,4 +1,4 @@
-//! docs/specs/zone-loss-takeover Z5: a forward gives up on an owner this
+//! docs/specs/host-loss-writes AC-3, AC-5: a forward gives up on an owner this
 //! node's lease view says is gone. One waiting for its answer ends as a
 //! timeout once the owner's lease is revoked, replaced or run out, and a
 //! bulk is not sent at all to an owner whose lease ran out; a live owner,

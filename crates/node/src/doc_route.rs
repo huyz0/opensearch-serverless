@@ -2,6 +2,9 @@
 //! request is one item run through the bulk machinery, so planning, version
 //! rules, the write log and shard routing are the `_bulk` path's.
 
+pub mod auto_create;
+pub mod auto_create_gate;
+pub mod scratch;
 pub(crate) mod write_params;
 
 use std::io::Write;
@@ -12,7 +15,7 @@ use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, R
 use oss_writer::bulk::{Action, Bulk, Kind, Op, doc_status, write_doc};
 use oss_writer::index::{Expect, MATCH_ANY, VersionType};
 
-use crate::bulk_route::refresh;
+use crate::bulk_route::{refresh, waits};
 use crate::id_lanes::IdLanes;
 use crate::ingest_run::IngestPipelines;
 use crate::writer::{RoleTarget, WriterRole};
@@ -52,6 +55,8 @@ pub struct DocService {
     role: Arc<WriterRole>,
     ids: IdLanes,
     ingest: Option<Arc<IngestPipelines>>,
+    writes: crate::security_audit::writes::Slot,
+    auto_create: Option<Arc<crate::doc_route::auto_create::AutoCreate>>,
 }
 
 pub(crate) fn now_millis() -> u64 {
@@ -90,6 +95,21 @@ fn expect(req: &Request<'_>) -> Result<Expect, RestError> {
     })
 }
 
+/// The document write service of an assembled node: its audit sink and its
+/// auto-create setting are the node's.
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub(crate) fn assembled(
+    role: &Arc<WriterRole>,
+    config: &crate::assemble_config::Config,
+    ingest: Option<Arc<IngestPipelines>>,
+) -> Arc<DocService> {
+    let docs = DocService::new(Arc::clone(role), config.address).with_ingest(ingest);
+    Arc::new(
+        docs.with_audit(config.write_audit.clone())
+            .with_auto_create(Arc::clone(&config.live.auto_create)),
+    )
+}
+
 impl DocService {
     /// A service applying writes to `role`, ids generated from `address`.
     pub fn new(role: Arc<WriterRole>, address: [u8; 6]) -> Self {
@@ -97,6 +117,8 @@ impl DocService {
             role,
             ids: IdLanes::new(address),
             ingest: None,
+            writes: crate::security_audit::writes::Slot::default(),
+            auto_create: None,
         }
     }
 
@@ -105,6 +127,25 @@ impl DocService {
     #[must_use]
     pub fn with_ingest(mut self, ingest: Option<Arc<IngestPipelines>>) -> Self {
         self.ingest = ingest;
+        self
+    }
+
+    /// The same, making an index a write names that is not there, as the
+    /// setting `auto` follows allows.
+    #[must_use]
+    pub fn with_auto_create(
+        mut self,
+        auto: Arc<crate::doc_route::auto_create::AutoCreate>,
+    ) -> Self {
+        self.auto_create = Some(auto);
+        self
+    }
+
+    /// The same, recording the committed write through the audit log
+    /// `writes` holds once security is assembled (docs/adr/0193).
+    #[must_use]
+    pub fn with_audit(mut self, writes: crate::security_audit::writes::Slot) -> Self {
+        self.writes = writes;
         self
     }
 
@@ -138,6 +179,7 @@ impl DocService {
         resp: &mut Response<'_>,
         kind: Kind,
     ) -> Result<(), RestError> {
+        let wait_for = waits(req.param("refresh").as_deref());
         let refresh = refresh(req.param("refresh").as_deref())?;
         crate::doc_route::write_params::check_ack(req)?;
         let create = match kind {
@@ -159,7 +201,11 @@ impl DocService {
         } else {
             Self::source(req)?
         };
-        let mut target = RoleTarget::new(&self.role);
+        let plan = crate::security_audit::writes::Plan::of(&self.writes, req.principal());
+        // The document as sent: an ingest pipeline may change what is stored.
+        let kept = crate::security_audit::writes::kept(plan.as_ref(), &source);
+        let auto = self.auto_create.as_ref().and_then(|a| a.for_request(req));
+        let mut target = RoleTarget::new(&self.role).with_auto_create(auto.as_ref());
         let mut ids = self.ids.generator();
         // The index's own default or final pipeline may run whatever the
         // request names, so with pipelines on a write that is not a delete
@@ -168,12 +214,16 @@ impl DocService {
             (Some(set), true) => Some(set.run_in(req.body().budget())),
             _ => None,
         };
-        let mut run = Bulk::new(&mut target, &mut ids, now_millis(), refresh);
+        let mut run =
+            Bulk::new(&mut target, &mut ids, now_millis(), refresh).with_wait_for(wait_for);
         if let Some(pipelines) = pipelines.as_mut() {
             run = run.with_ingest(pipelines);
         }
         run.slice(&[Op { action, source }])?;
         let items = run.finish()?;
+        if let Some(plan) = &plan {
+            plan.record(&items, kept.as_deref());
+        }
         let Some(item) = items.first() else {
             return Err(RestError::simple(500, "the write produced no result"));
         };

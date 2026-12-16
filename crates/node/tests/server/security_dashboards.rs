@@ -10,15 +10,15 @@ const TENANCY: &str = "/_plugins/_security/api/tenancy/config";
 
 // AC-1
 #[test]
-fn dashboardsinfo_tells_dashboards_who_and_that_tenancy_is_off() {
+fn dashboardsinfo_tells_dashboards_who_and_that_tenancy_is_on() {
     let r = rig();
     let got = call(&r, Some(ADMIN), "GET", INFO, None);
     assert_eq!(got.0, 200, "{}", got.1);
     let body: Value = serde_json::from_str(&got.1).expect("json");
     assert_eq!(body["user_name"], "admin");
-    assert_eq!(body["multitenancy_enabled"], false);
-    assert_eq!(body["opensearch_dashboards_mt_enabled"], false);
-    assert_eq!(body["private_tenant_enabled"], false);
+    assert_eq!(body["multitenancy_enabled"], true);
+    assert_eq!(body["opensearch_dashboards_mt_enabled"], true);
+    assert_eq!(body["private_tenant_enabled"], true);
     assert_eq!(body["default_tenant"], "");
     assert_eq!(body["opensearch_dashboards_index"], ".kibana");
     assert_eq!(body["opensearch_dashboards_server_user"], "kibanaserver");
@@ -45,8 +45,8 @@ fn the_tenancy_config_is_read_by_an_administrator_and_not_changed() {
     let got = call(&r, Some(ADMIN), "GET", TENANCY, None);
     assert_eq!(got.0, 200, "{}", got.1);
     let body: Value = serde_json::from_str(&got.1).expect("json");
-    assert_eq!(body["multitenancy_enabled"], false);
-    assert_eq!(body["private_tenant_enabled"], false);
+    assert_eq!(body["multitenancy_enabled"], true);
+    assert_eq!(body["private_tenant_enabled"], true);
     assert_eq!(body["default_tenant"], "");
     let put = call(
         &r,

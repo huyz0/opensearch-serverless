@@ -33,6 +33,7 @@ pub(super) fn record_body(req: &mut Request<'_>) -> Result<Recorder, Answer> {
         let Some(chunk) = body.next_chunk().map_err(Answer::Rest)? else {
             break;
         };
+        super::insights::note_body(chunk);
         tokenizer.feed(chunk, &mut rec).map_err(bad_request)?;
     }
     tokenizer.finish(&mut rec).map_err(bad_request)?;
@@ -86,9 +87,10 @@ fn parse_recorded(
     docs: Docs<'_>,
     parse: BodyParser,
 ) -> Result<SearchSource, Answer> {
-    if let Some(view) = view {
-        view.check(rec, req)?;
-    }
+    let guard = match view {
+        Some(view) => view.check(rec, req)?,
+        None => None,
+    };
     let host = RefCell::new(SearchHost {
         body: req.body(),
         docs,
@@ -100,14 +102,16 @@ fn parse_recorded(
     if let Some(refused) = host.refused {
         return Err(Answer::Rest(refused));
     }
-    parsed.map_err(|e| match host.status {
+    let mut source = parsed.map_err(|e| match host.status {
         // ALLOC: error path; one box.
         Some(status) => Answer::Search(Box::new(oss_reader::failure::SearchError::request(
             status,
             e.into_failure(),
         ))),
         None => bad_request(e),
-    })
+    })?;
+    source.source.guard = guard;
+    Ok(source)
 }
 
 /// Where a search's `terms` lookups read their documents.

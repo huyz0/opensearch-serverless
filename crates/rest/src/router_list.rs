@@ -31,6 +31,11 @@ impl RouteRegistration {
 }
 
 impl Router {
+    /// Every route, ordinary and prefix.
+    pub(crate) fn all_routes(&self) -> impl Iterator<Item = &Route> {
+        self.routes.iter().chain(self.prefixes.iter())
+    }
+
     /// Every route registered, whatever its gate says.
     pub fn routes(&self) -> Vec<Listed> {
         self.listed(|_| true)

@@ -256,3 +256,26 @@ fn a_created_point_in_time_leaves_out_the_nodes_own_keys() {
     assert!(built("SearchResponse", &json!({"index": "d"})).is_err());
     assert!(built("SearchResponse", &json!({"keep_alive_millis": 6})).is_err());
 }
+
+#[test]
+fn hit_scores_are_stock_floats_widened_to_doubles() {
+    // Stock 3.10 SearchHitProtoUtils.processScore passes SearchHit.getScore() (float) to setDouble.
+    let hit = built(
+        "HitsMetadataHitsInner",
+        &json!({"_score":0.33333334,"_source":{"n":0.33333334}}),
+    )
+    .expect("hit");
+    let Value::Message(score) = field(&hit, "x_score") else {
+        panic!("score wrapper")
+    };
+    assert_eq!(field(&score, "double"), Value::F64(0.333_333_343_267_440_8));
+    let Value::Bytes(source) = field(&hit, "x_source") else {
+        panic!("source bytes")
+    };
+    let source: Json = serde_json::from_slice(&source).expect("source JSON");
+    assert_eq!(
+        source["n"],
+        json!(0.33333334),
+        "document numbers keep their original precision"
+    );
+}

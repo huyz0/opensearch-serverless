@@ -8,9 +8,46 @@ use oss_format::{NodeLease, java_order};
 use super::hash::{ShardKey, decimal, murmur3};
 use super::ramp::{RampConfig, admitted, ramp_permille};
 
+// NUL excludes user index names. Only the partitioned source uses this
+// namespace. All three writer ranking functions share this weight.
+const PUBLICATION: &str = "\0branch-partition-v1";
+
+/// Placement key shared by writer routing, hand-back and reader subscriptions.
+pub fn publication_key(index: &str, shard: u32) -> ShardKey<'static> {
+    ShardKey::new(
+        PUBLICATION,
+        i32::from(oss_blob::branch::live::partition(index, shard)),
+    )
+}
+
+const WIDE: &str = "\0branch-striped-v1";
+
+/// Use the same persisted layout for membership and journal selection.
+pub fn journal_key(
+    layout: oss_blob::branch::live::Partitions,
+    index: &str,
+    shard: u32,
+) -> ShardKey<'static> {
+    match layout {
+        oss_blob::branch::live::Partitions::Standard => publication_key(index, shard),
+        oss_blob::branch::live::Partitions::Wide => {
+            ShardKey::new(WIDE, i32::from(layout.partition(index, shard)))
+        }
+    }
+}
+
 /// The weight of `node_id` for `key` joined by `sep` (`/` for a writer,
 /// `#` for a reader), as the Java's `Murmur3HashFunction.hash(nodeId + "/" + key)`.
 fn weight(node_id: &str, key: ShardKey<'_>, sep: &str) -> i32 {
+    if key.index == PUBLICATION && sep == "/" {
+        return oss_blob::branch::live::publication_weight(node_id, key.shard);
+    }
+    if key.index == WIDE
+        && sep == "/"
+        && i32::from(oss_blob::branch::live::Partitions::Wide.partition(node_id, 0)) == key.shard
+    {
+        return i32::MAX;
+    }
     let mut digits = [0u8; 11];
     let shard = decimal(key.shard, &mut digits);
     murmur3(&[node_id, "/", key.index, sep, shard])

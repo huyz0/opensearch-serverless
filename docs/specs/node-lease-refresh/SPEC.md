@@ -7,7 +7,7 @@ Parity plan R9.4 and the lease view's correctness: a node reads the other nodes'
 ## Change
 
 - `OSS_LEASE_REFRESH_MS` sets how often the node reads the fleet's leases again. Unset, it is the renewal period (a third of `OSS_LEASE_TTL_MS`), so a node behaves as before. A value that is not a whole number of milliseconds, or is zero, is refused by name.
-- The lease thread ticks as often as the shorter of the two periods; the lease is renewed on its own period and the fleet read on its own (`boot::renew::Cadence`). A read that fails is tried again at the next tick; a renewal that fails waits for the next period, as before.
+- The lease thread ticks as often as the shorter of the two periods; the lease is renewed on its own period and the fleet read on its own (`boot::renew::Cadence`). A read that fails is tried again at the next tick; a renewal that fails waits for the next period, unless it failed for a cause a retry can clear ([renewal-retry](../renewal-retry/SPEC.md)).
 - A meter, `crates/node/tests/lease_poll_meter.rs`, counts an idle node's requests and times how long a join goes unseen under a chosen interval (`LEASE_POLL_MS`); the freshness meter takes `METER_REFRESH_MS`.
 
 ## Acceptance criteria

@@ -15,6 +15,7 @@ src/channel.rs	port	server/src/main/java/org/opensearch/transport/InboundPipelin
 src/server/mod.rs	port	server/src/main/java/org/opensearch/transport/InboundHandler.java@429b4cbc	with TcpTransport's server side and TransportService's handshake handler: blocking reader threads and a worker pool instead of Netty
 src/server/reply.rs	port	server/src/main/java/org/opensearch/transport/OutboundHandler.java@429b4cbc	sendResponse and sendErrorResponse with TcpTransportChannel's wrapping as RemoteTransportException, and the TCP handshake's answer; the workers that run handlers
 src/server/lanes.rs	new		which queue a request waits on: a lane by action and request header, by action, or the shared workers
+src/server/inbound.rs	port	server/src/main/java/org/opensearch/transport/InboundHandler.java@429b4cbc	the accept loop and a channel's reader thread: pings, the TCP handshake, refusals and queueing a request for its lane, split from server/mod.rs for size
 src/client/mod.rs	port	server/src/main/java/org/opensearch/transport/TcpTransport.java@429b4cbc	with TransportHandshaker and TransportService.connectToNode's validation: a small per-peer pool instead of the 13-channel profile
 src/client/socket.rs	port	server/src/main/java/org/opensearch/transport/TransportService.java@429b4cbc	ResponseHandlers' routing of answers by request id, and failures told apart for the caller
 src/actions/mod.rs	new		the forwarded actions, one module a family
@@ -42,6 +43,7 @@ src/actions/search_shard/aggs_multi.rs	port	server/src/main/java/org/opensearch/
 src/actions/search_shard/aggs_rare.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/InternalMappedRareTerms.java@429b4cbc	RareTermsAggregationBuilder.innerWriteTo and InternalMappedRareTerms.doWriteTo with SetBackedScalingCuckooFilter in set mode
 src/actions/tasks.rs	new		this project's own task read and cancel, forwarded to the node that runs the task; no Java peer sends or answers it
 src/actions/tasks/bulk_cancel.rs	new		node-local cancellation of matching registered tasks
+src/actions/security_certs.rs	new		this project's own call asking a node for its edge certificates, for the security plugin's certificates API; no Java peer sends or answers it
 src/actions/search_shard/aggs_pipeline.rs	port	server/src/main/java/org/opensearch/search/aggregations/pipeline/DerivativePipelineAggregationBuilder.java@429b4cbc	the pipeline builders doWriteTo (the bucket and derivative ones, cumulative_sum, bucket_sort) and FieldSortBuilder.writeTo
 src/actions/search_shard/aggs_answer.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregations.java@429b4cbc	InternalAggregations.writeTo, split out of aggs.rs
 src/actions/async_search.rs	new		this project's own asynchronous search read and delete, forwarded to the node that runs the search; no Java peer sends or answers it
@@ -66,3 +68,7 @@ src/actions/state_tests.rs	new		the state frame tests
 src/client/tap.rs	new		the client's exchange tap: request and answer frame bytes by peer zone and action, for the EBS cost meter
 src/client/peer.rs	new		PeerId and Call, split from client/mod.rs for its size
 src/client/pool.rs	new		choosing the socket a call goes on, split from client/mod.rs for its size
+src/client/close.rs	new		end the calls waiting on a process judged dead by closing its sockets; the Java has no such notion
+src/client/traced.rs	new		a call recorded as a span when its request is sampled
+src/actions/insights.rs	new		this project's own top queries call between nodes; no Java peer sends or answers it
+src/traffic.rs	new		frame and byte counters the server and client write once per frame; stock counts them in its TcpTransport stats

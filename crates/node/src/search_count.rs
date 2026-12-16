@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use lucene_analysis::Analyzer;
 use oss_blob::BlobStore;
+#[cfg(feature = "coordinator")]
 use oss_reader::dsl::SearchSource;
 use oss_reader::failure::{SearchError, ShardFailure};
 use oss_reader::search::{hits_bytes_at_effort, search_at_effort};
@@ -179,6 +180,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     fn count_answer(&self, req: &mut Request<'_>, read_cutoffs: bool) -> Result<Vec<u8>, Answer> {
+        self.narrow_forbidden(req)?;
+        let deferred = self.deferred(req);
         let rec = record_body(req)?;
         let url_query = uri_query::count_query(req)?;
         let global = match (req.path_param("index"), req.param("index")) {
@@ -218,7 +221,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let targets = if global {
             Targets::Nothing
         } else {
-            self.resolve_targets(req).map_err(Answer::Rest)?
+            self.resolve_for(req, deferred).map_err(Answer::Rest)?
         };
         #[cfg(feature = "coordinator")]
         let started = Instant::now();

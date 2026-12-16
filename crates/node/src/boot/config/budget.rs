@@ -9,11 +9,11 @@ use super::{NodeConfig, WRITE_BUFFER_PERCENT};
 pub struct PoolSizes {
     /// `OSS_EXTENSIONS_PERCENT`: the page cache's share the `extensions` pool takes; 0 reserves none.
     pub extensions_percent: usize,
-    /// `OSS_KNN_TRAINING_MB`: the bytes the `training` pool may hold, at most a quarter of the page cache; 0 reserves none.
+    /// `serverless.knn.training_mb` (was `OSS_KNN_TRAINING_MB`): the bytes the `training` pool may hold, at most a quarter of the page cache; 0 reserves none.
     pub knn_training_bytes: usize,
-    /// `OSS_KNN_MODELS_MB`: the bytes the `knn_models` pool may hold for trained k-NN models, at most a quarter of what the page cache has left after training; 0 reserves none.
+    /// `serverless.knn.models_mb` (was `OSS_KNN_MODELS_MB`): the bytes the `knn_models` pool may hold for trained k-NN models, at most a quarter of what the page cache has left after training; 0 reserves none.
     pub knn_models_bytes: usize,
-    /// `OSS_ML_MODELS_PERCENT`: the page cache's share the `models` pool takes for local ML models; 0 reserves none.
+    /// `serverless.ml.models_percent` (was `OSS_ML_MODELS_PERCENT`): the page cache's share the `models` pool takes for local ML models; 0 reserves none.
     pub ml_models_percent: usize,
 }
 

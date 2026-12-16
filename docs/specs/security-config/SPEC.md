@@ -21,7 +21,7 @@ Not in this change: authentication, authorization, the list form (`GET` with no 
 - AC-3: A role mapping for a role that does not exist is a 404 and writes nothing. Test: `a_mapping_for_an_absent_role_is_refused`.
 - AC-4: A put is 1 GET and 2 PUTs the first time, and a read within the refresh interval makes no request. Tests: `security_requests_per_operation`, `a_read_inside_the_interval_makes_no_request`.
 - AC-5: A management read is direct, so a change through any node is visible to the next read of any node (the snapshot and its interval belong to authentication, next). Test: `a_password_is_stored_only_as_its_hash` (update then read).
-- AC-6: The 1001st document of a kind is refused and the set is unchanged. Test: `the_1001st_document_of_a_kind_is_refused`.
+- AC-6: The 1001st document of a capped kind (roles, role mappings, action groups; users and tenants move to shards instead, [ADR 0190](../../adr/0190-sharded-security-directory-sets.md)) is refused and the set is unchanged. Test: `the_1001st_document_of_a_kind_is_refused`.
 - AC-7: With the switch off the routes are not registered and every request makes the requests it made before. Tests: the `security management` replay with the switch off in `crates/compat/tests/node_cluster.rs` (observed failing with `no handler found`), and `security_is_off_by_default_and_set_by_its_variable`.
 
 ## Test plan

@@ -1,4 +1,6 @@
-//! A document put.
+//! A document put. A marker swap whose answer was lost may have applied:
+//! the bytes it named are deleted only after a marker read shows them
+//! unnamed, and a put that finds its own swap landed is done.
 
 use super::{ATTEMPTS, DocSet, Put, Read, Swapped, Unnamed, validate_doc_name};
 use crate::error::MetaError;
@@ -29,6 +31,22 @@ impl DocSet {
             .map(|_| ())
     }
 
+    /// As [`DocSet::put_counted`], for a set that holds at most `cap` names.
+    ///
+    /// # Errors
+    ///
+    /// As [`DocSet::put_counted`].
+    pub fn put_capped(
+        &self,
+        name: &str,
+        source: &[u8],
+        require_absent: bool,
+        cap: usize,
+        marker_buf: &mut [u8],
+    ) -> Result<Put, MetaError> {
+        self.put_inner(name, source, require_absent, cap, marker_buf)
+    }
+
     /// As [`DocSet::put`], telling the change count after it and whether it
     /// replaced a document.
     ///
@@ -41,6 +59,23 @@ impl DocSet {
         name: &str,
         source: &[u8],
         require_absent: bool,
+        marker_buf: &mut [u8],
+    ) -> Result<Put, MetaError> {
+        self.put_inner(
+            name,
+            source,
+            require_absent,
+            self.kind.max_docs(),
+            marker_buf,
+        )
+    }
+
+    fn put_inner(
+        &self,
+        name: &str,
+        source: &[u8],
+        require_absent: bool,
+        cap: usize,
         marker_buf: &mut [u8],
     ) -> Result<Put, MetaError> {
         validate_doc_name(name, self.kind)?;
@@ -68,7 +103,7 @@ impl DocSet {
             let exists = marker.content(name).is_some();
             let refusal = if require_absent && exists {
                 Some(MetaError::AlreadyExists)
-            } else if !exists && marker.entries.len() >= self.kind.max_docs() {
+            } else if !exists && marker.entries.len() >= cap {
                 Some(MetaError::TooManyDocs)
             } else {
                 None

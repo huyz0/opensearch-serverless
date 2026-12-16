@@ -128,7 +128,8 @@ fn prefix_wildcard_and_regexp_short_and_long_forms() {
         More::Regexp {
             field: "tag".into(),
             value: "a.*".into(),
-            boost: 3.0
+            boost: 3.0,
+            flags: lucene_codecs::regexp::ALL,
         }
     );
     assert_eq!(
@@ -136,7 +137,8 @@ fn prefix_wildcard_and_regexp_short_and_long_forms() {
         More::Regexp {
             field: "tag".into(),
             value: "a.*".into(),
-            boost: 1.0
+            boost: 1.0,
+            flags: lucene_codecs::regexp::ALL,
         }
     );
 }
@@ -193,16 +195,59 @@ fn string_queries_refuse_bad_shapes_and_unserved_options() {
     );
     for unsupported in [
         r#"{"prefix":{"tag":{"value":"a","rewrite":"scoring_boolean"}}}"#,
-        r#"{"regexp":{"tag":{"value":"a","flags":"INTERSECTION"}}}"#,
-        r#"{"regexp":{"tag":{"value":"a","flags_value":1}}}"#,
-        r#"{"regexp":{"tag":{"value":"a","max_determinized_states":100}}}"#,
-        r#"{"regexp":{"tag":{"value":"a","max_determinized_states":0}}}"#,
+        r#"{"regexp":{"tag":{"value":"a","flags":"COMPLEMENT"}}}"#,
+        r#"{"regexp":{"tag":{"value":"a","flags_value":2}}}"#,
+        r#"{"regexp":{"tag":{"value":"a","flags_value":65536}}}"#,
+        r#"{"regexp":{"tag":{"value":"a","flags":"EMPTY","case_insensitive":true}}}"#,
     ] {
         assert!(
             reason(&q(unsupported)).contains("not supported"),
             "{unsupported}"
         );
     }
+}
+
+#[test]
+fn regexp_reads_its_flags_and_its_determinization_limit() {
+    use lucene_codecs::regexp::{ALL, ANYSTRING, EMPTY, INTERSECTION, INTERVAL};
+    let flags = |body: &str| match more(&q(body)) {
+        More::Regexp { flags, .. } => flags,
+        other => panic!("regexp: {other:?}"),
+    };
+    let named = |f: &str| {
+        flags(&format!(
+            r#"{{"regexp":{{"tag":{{"value":"a","flags":"{f}"}}}}}}"#
+        ))
+    };
+    assert_eq!(named("NONE"), 0);
+    assert_eq!(named("ALL"), ALL);
+    assert_eq!(named(""), ALL);
+    assert_eq!(named("INTERSECTION|EMPTY"), INTERSECTION | EMPTY);
+    assert_eq!(named("anystring|interval"), ANYSTRING | INTERVAL);
+    assert_eq!(named("INTERVAL||NONE"), INTERVAL);
+    // `ALL` wins wherever it stands; a later `flags_value` replaces the names.
+    assert_eq!(named("EMPTY|ALL"), ALL);
+    assert_eq!(
+        flags(r#"{"regexp":{"tag":{"value":"a","flags":"EMPTY","flags_value":1}}}"#),
+        INTERSECTION
+    );
+    assert_eq!(
+        flags(r#"{"regexp":{"tag":{"value":"a","flags_value":65535}}}"#),
+        ALL
+    );
+    assert_eq!(
+        flags(r#"{"regexp":{"tag":{"value":"a","flags_value":255}}}"#),
+        ALL
+    );
+    // Any non-negative limit is read; a pattern's cost is bounded here without it.
+    assert_eq!(
+        flags(r#"{"regexp":{"tag":{"value":"a","max_determinized_states":0}}}"#),
+        ALL
+    );
+    assert_eq!(
+        reason(&q(r#"{"regexp":{"tag":{"value":"a","flags":"BOGUS"}}}"#)),
+        "Unknown regexp flag [BOGUS]"
+    );
 }
 
 #[test]

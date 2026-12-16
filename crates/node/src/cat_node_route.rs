@@ -17,6 +17,9 @@ use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 use crate::health_route::HealthSource;
 use crate::route_util::{flag, send_table};
 
+#[path = "cat_nodeattrs.rs"]
+mod cat_nodeattrs;
+
 /// What both routes take: the cat table's options and the hints stock reads.
 const PARAMS: &[&str] = &[
     "format",
@@ -342,7 +345,7 @@ pub fn routes(
     for path in ["/_cat/recovery", "/_cat/recovery/{index}"] {
         router = router.route(Method::Get, path, PARAMS, CatNode::recovery)?;
     }
-    crate::cat_nodeattrs::routes(router, Arc::clone(&service.source), local)
+    cat_nodeattrs::routes(router, Arc::clone(&service.source), local)
 }
 
 #[cfg(test)]

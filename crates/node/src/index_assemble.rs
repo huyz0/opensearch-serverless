@@ -26,7 +26,8 @@ pub(crate) fn index_service(
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?
         .record_changes_in(stripes);
-    let mut indices = IndexService::new(descriptors, Arc::clone(clock), config.pit_buffer_bytes);
+    let mut indices = IndexService::new(descriptors, Arc::clone(clock), config.pit_buffer_bytes)
+        .with_alias_lease(ALIAS_LEASE_TTL_MILLIS);
     if let Some(buckets) = bucket_wiring {
         let (joiner, leaver) = (Arc::clone(buckets), Arc::clone(buckets));
         indices = indices.with_bucket_join(
@@ -51,9 +52,9 @@ pub(crate) fn index_service(
         let hook = Arc::new(ism).on_create();
         let on = Arc::clone(&config.live.ism);
         // A create attaches a matching policy only while ISM is on.
-        indices = indices.with_created(Arc::new(move |req, index, uuid, created| {
+        indices = indices.with_created(Arc::new(move |scratch, index, uuid, created| {
             if crate::plugin_gates::PluginGates::on(&on) {
-                hook(req, index, uuid, created);
+                hook(scratch, index, uuid, created);
             }
         }));
     }
@@ -68,11 +69,13 @@ pub(crate) fn index_service(
             add: Arc::new(move |model, index| refs.add(model, index)),
         });
     }
-    Ok(Arc::new(
+    let indices = Arc::new(
         indices
             .with_events(events.clone())
             .with_knn_gate(Arc::clone(&config.live.knn))
             .with_nested_gate(Arc::clone(&config.live.nested))
+            .with_wildcard_gate(Arc::clone(&config.live.wildcard))
+            .with_knn_faiss_hnsw_gate(Arc::clone(&config.live.knn_faiss_hnsw))
             .with_geo(config.geo)
             .with_pipelines(config.ingest_pipelines)
             .with_quorum_writes(config.quorum_writes)
@@ -81,7 +84,9 @@ pub(crate) fn index_service(
                 config.fleet.clone(),
             ))
             .with_search_pipelines_gate(Arc::clone(&config.live.search_pipelines)),
-    ))
+    );
+    config.live.auto_create.bind(Arc::clone(&indices) as _);
+    Ok(indices)
 }
 
 /// The policy a create's pins are checked by: the module store, the
@@ -134,6 +139,7 @@ pub(crate) fn pin_policy(
 }
 
 pub(crate) fn delete_service(
+    role: &Arc<crate::writer::WriterRole>,
     config: &crate::assemble::Config,
     store: &Arc<dyn BlobStore>,
     clock: &PitClock,
@@ -168,7 +174,10 @@ pub(crate) fn delete_service(
         }
         None => service,
     })
-    .map(|service| service.with_events(events.clone()))
+    .map(|mut service| {
+        service.writer = Arc::downgrade(role);
+        service.with_events(events.clone())
+    })
     .map(Arc::new)
     .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))
 }

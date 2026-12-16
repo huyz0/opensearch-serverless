@@ -80,7 +80,7 @@ fn a_user_holds_the_roles_its_mappings_name() {
     assert_eq!(c.roles_of("admin"), [ALL_ACCESS, "everyone"]);
     assert!(c.roles_of("nobody").is_empty());
     assert_eq!(
-        c.user("admin").map(|u| u.hash.as_str()),
+        c.user("admin").map(|u| u.hash.clone()).as_deref(),
         Some("$2b$04$adminhash")
     );
 }

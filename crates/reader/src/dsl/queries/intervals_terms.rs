@@ -320,6 +320,12 @@ fn normalized(
     text: &str,
 ) -> Result<Vec<u8>, Failure> {
     let pinned = cx.mapping.get(field).and_then(|f| f.analyzer.as_deref());
+    if analyzer.is_none() && cx.mapping.get(field).is_some_and(|f| f.diverges()) {
+        // ALLOC: error path; one message.
+        return Err(unsupported(&format!(
+            "a term-expanding [intervals] rule on field [{field}], which reads a query apart from its index analyzer"
+        )));
+    }
     match (analyzer, pinned) {
         (Some("standard"), _) | (None, None) => {}
         (Some(other), _) => {

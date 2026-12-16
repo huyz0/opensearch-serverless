@@ -105,6 +105,8 @@ pub struct Hits {
     pub terminated_early: Option<bool>,
     /// The `term` suggestions' answers, in request order.
     pub suggest: Vec<crate::suggest_term::TermSuggestion>,
+    /// The `phrase` suggestions' answers, in request order.
+    pub phrase: Vec<crate::suggest_phrase::PhraseSuggestion>,
 }
 
 impl Hits {
@@ -168,6 +170,10 @@ pub fn search_at_effort<S: BlobStore + 'static>(
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
     index_effort: crate::knn::SearchEffort,
 ) -> Result<Hits, ShardError> {
+    let _running = crate::search_slices::InFlight::enter();
+    if let Some(guard) = &source.source.guard {
+        guard.verify(&shard.meta.mapping)?;
+    }
     let source = crate::alias_resolve::resolve_source(source, &shard.meta.mapping)
         .map_err(ShardError::bad_request)?;
     crate::suggest_term::searched(shard, &source, analyzer, |s| {
@@ -210,6 +216,7 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         max_doc: shard.reader.max_doc(),
         knn: None,
         pinned,
+        custom: meta.analysis.registry(),
         now_millis: source.now_millis,
         shard: Some(shard_reference),
         volatile: None,
@@ -398,6 +405,8 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         inner: Vec::new(),
         terminated_early: top.terminated.or(size_zero_early),
         suggest: Vec::new(),
+        // ALLOC: empty, no allocation.
+        phrase: Vec::new(),
     };
     hits.inner =
         crate::search_inner_hits::fill(&inner_plans, shard, &segments, &hits.hits, &cx, index)?;
@@ -413,13 +422,16 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     }
     // The fetch phase resolves the fields only when it has a hit to fetch.
     if !hits.hits.is_empty() {
-        hits.fields = crate::fetch::script_fields::all(source, &meta.mapping)?;
+        hits.fields = crate::fetch::script_fields::all(source, (&meta.mapping, &meta.analysis))?;
         ltr_log.attach(shard, &segments, &mut hits)?;
         crate::percolate_slots::attach(shard, source.query.as_ref(), &cx, &mut hits)?;
     }
     if let Some(spec) = source.highlight.as_ref().filter(|_| !hits.hits.is_empty()) {
         hits.highlight =
             crate::percolate_highlight::plan(spec, shard, (source, &cx), &query, &hits)?;
+        if let Some(plan) = hits.highlight.as_mut() {
+            crate::fetch::highlight_query::attach(plan, &cx, &meta.mapping, (index, &meta.uuid))?;
+        }
     }
     if source.explain && !hits.hits.is_empty() {
         let searcher = IndexSearcher::new(&segments, &norms).map_err(ShardError::engine)?;

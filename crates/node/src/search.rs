@@ -65,6 +65,8 @@ pub(crate) struct Held<S: BlobStore + 'static> {
     /// landed: a search of it is answered only under a tail the writer
     /// confirmed as complete.
     pub(crate) unpublished: bool,
+    /// When, in milliseconds since the service started, the descriptor last allowed a read.
+    pub(crate) checked: std::sync::atomic::AtomicU64,
 }
 
 /// Serves searches of the indexes under one deployment base.
@@ -106,6 +108,15 @@ pub struct SearchService<S: BlobStore + 'static> {
     /// Where each search's time is noted for the warm copy's serve rate;
     /// none, and none is.
     pressure: OnceLock<Arc<crate::warm_pressure::Pressure>>,
+    /// The slowest recent searches, for `GET /_insights/top_queries`.
+    insights: insights::Insights,
+    /// The searches running now, for `GET /_insights/live_queries`.
+    live: Arc<insights_live::LiveTable>,
+    /// The other nodes' insights, asked by the cluster-wide top queries;
+    /// none, and the answer is this node's.
+    insight_peers: OnceLock<Arc<dyn insights_peers::InsightPeers>>,
+    /// Cluster-wide top queries answers being made now.
+    insight_gathers: std::sync::atomic::AtomicUsize,
     /// Loads the modules an index pins; none, and such an index is refused.
     modules: OnceLock<Arc<dyn crate::search_modules::ModuleOpener>>,
     /// Where each open's files are copied to local disk; none, and none is.
@@ -160,6 +171,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
             pits: OnceLock::new(),
             slots: OnceLock::new(),
             pressure: OnceLock::new(),
+            insights: insights::Insights::new(),
+            live: insights_live::LiveTable::new(),
+            insight_peers: OnceLock::new(),
+            insight_gathers: std::sync::atomic::AtomicUsize::new(0),
             modules: OnceLock::new(),
             copies: OnceLock::new(),
             pipelines: OnceLock::new(),
@@ -170,6 +185,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
             docs: OnceLock::new(),
             knn_effort_source: OnceLock::new(),
         }
+    }
+
+    /// What the search gate has done so far; none when no gate is installed.
+    #[must_use]
+    pub fn search_slots_report(&self) -> Option<crate::search_slots::Report> {
+        self.slots.get().map(|gated| gated.gate().report())
     }
 
     /// Installs the search gate. False when one is installed already.
@@ -259,6 +280,7 @@ pub fn routes<S: BlobStore + 'static>(
     let templating = Arc::clone(&service);
     let ranking = Arc::clone(&service);
     let scrolling = Arc::clone(&service);
+    let insights = Arc::clone(&service);
     router
         .route(
             Method::Get,
@@ -292,6 +314,7 @@ pub fn routes<S: BlobStore + 'static>(
         .and_then(|router| template::routes(router, templating))
         .and_then(|router| rank_eval::routes(router, ranking))
         .and_then(|router| scroll::routes(router, scrolling))
+        .and_then(|router| insights_route::routes(router, insights))
 }
 
 #[path = "search_handle.rs"]
@@ -367,18 +390,39 @@ mod coordinate;
 #[cfg(feature = "coordinator")]
 #[path = "search_fanout.rs"]
 pub mod fanout_cap;
+#[path = "insights.rs"]
+pub mod insights;
+#[path = "insights_cluster.rs"]
+mod insights_cluster;
+#[cfg(feature = "writer")]
+#[path = "insights_forward.rs"]
+pub mod insights_forward;
+#[path = "insights_live.rs"]
+pub mod insights_live;
+#[path = "insights_merge.rs"]
+pub mod insights_merge;
+#[path = "insights_peers.rs"]
+pub mod insights_peers;
+#[path = "insights_route.rs"]
+mod insights_route;
+#[path = "insights_setting.rs"]
+pub mod insights_setting;
 #[cfg(feature = "coordinator")]
 #[path = "search_plan.rs"]
 mod plan;
+#[path = "search_profile.rs"]
+mod profile;
 #[cfg(feature = "coordinator")]
 #[path = "search_prune.rs"]
 pub mod prune;
+#[path = "search_recheck.rs"]
+pub mod recheck;
 #[cfg(feature = "coordinator")]
 pub use {coordinate::ShardError, plan::LayoutSource};
 #[path = "open_prefetch.rs"]
 pub mod open_prefetch;
 #[path = "search_stop.rs"]
-mod stop;
+pub mod stop;
 pub use stop::Stop;
 use stop::cancelled;
 #[path = "search_overlay.rs"]

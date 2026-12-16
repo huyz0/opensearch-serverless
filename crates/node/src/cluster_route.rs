@@ -7,16 +7,17 @@
 //! it.
 
 mod describe;
+mod ebs_checks;
 #[path = "query_settings.rs"]
 mod query_settings;
+mod registry_check;
 
 use std::io::Write;
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_coordinator::cluster::settings::{
-    BUCKET_KEY, CHECKPOINT_KEY, REFRESH_VISIBILITY_KEY, REPLICATION_KEY, SEGMENT_PLACEMENT_KEY,
-    Setting, Shown, TAIL_OVERLAY_KEY, ack_body, parse_update_noted, settings_body_with,
+    Setting, Shown, ack_body, parse_update_noted, settings_body_with,
 };
 use oss_format::{ClusterSettings, MAX_CLUSTER_SETTINGS_BYTES, Setting as Held};
 use oss_meta::{ClusterConfig, MetaError};
@@ -24,6 +25,8 @@ use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, R
 use oss_types::settings::Registry;
 
 use crate::route_util::{flag, refuse, refused};
+use ebs_checks::{check_ebs_shape, ebs_switch_refusal, names_ebs_shape};
+use registry_check::registry_check;
 
 /// The buffer a request reads and writes the register through: written, a
 /// control character takes six bytes.
@@ -50,18 +53,29 @@ pub struct ClusterService {
     plugin_settings: Option<std::sync::Arc<crate::plugin_gates::settings::PluginSettings>>,
     gates: Option<crate::plugin_gates::PluginGates>,
     fleet: Option<std::sync::Arc<crate::writer::LiveLeases>>,
+    security_admin: std::sync::OnceLock<AdminGate>,
+    admin_check: std::sync::OnceLock<MergedCheck>,
 }
 
-/// The keys the register holds that the Java shell reads and this node's
-/// registry does not define: checked by the coordinator, never warned of.
-const SHELL_KEYS: &[&str] = &[
-    BUCKET_KEY,
-    SEGMENT_PLACEMENT_KEY,
-    TAIL_OVERLAY_KEY,
-    REFRESH_VISIBILITY_KEY,
-    REPLICATION_KEY,
-    CHECKPOINT_KEY,
-];
+/// A check of the whole register an update would leave, for the settings only the
+/// administrator writes: why it is refused, if it is.
+pub type MergedCheck = Box<dyn Fn(&ClusterSettings) -> Result<(), String> + Send + Sync>;
+
+/// The security plugin's refusal of a caller who is not its administrator: a status and a body.
+pub type AdminGate =
+    Box<dyn Fn(&Request<'_>) -> Result<Option<(u16, String)>, RestError> + Send + Sync>;
+
+/// The settings only the security administrator may write: the SAML domain's, which name the
+/// identity provider every node trusts (docs/adr/0146).
+fn admin_only_key(key: &str) -> bool {
+    crate::security_runtime::admin_only_setting(key)
+}
+
+/// The settings only the security administrator may read: the administrator-only settings
+/// less the repository roots, which are paths and not secrets.
+fn hidden_key(key: &str) -> bool {
+    admin_only_key(key) && !crate::settings::snapshots::ROOT_KEYS.contains(&key)
+}
 
 /// Whether `key` is an awareness setting EBS copies read: the attributes,
 /// or an attribute's forced values.
@@ -70,65 +84,6 @@ fn is_awareness(key: &str) -> bool {
         || key
             .strip_prefix("cluster.routing.allocation.awareness.force.")
             .is_some_and(|rest| rest.ends_with(".values"))
-}
-
-/// Whether `key` names a replication remote's store, which the remote check reads.
-fn is_remote_store(key: &str) -> bool {
-    key.strip_prefix("cluster.remote.")
-        .and_then(|rest| rest.split_once('.'))
-        .is_some_and(|(alias, field)| !alias.is_empty() && field.starts_with("store"))
-}
-
-/// Checks the settings an update sets against `registry`: a value a
-/// registered setting refuses, and any `index.serverless.` key, refuse the
-/// update; a key that nothing on this node reads is named in a warning.
-fn registry_check(
-    registry: &Registry,
-    plugin: Option<&crate::plugin_gates::settings::PluginSettings>,
-    settings: &[Setting],
-    warnings: &mut Vec<String>,
-) -> Result<(), RestError> {
-    for (key, value) in settings {
-        // Whether a setting may change while a node runs is not judged here:
-        // the register is read by Java nodes too, which follow keys this
-        // node reads once at boot.
-        let known = registry
-            .get(key)
-            .or_else(|| plugin.and_then(|p| p.get(key)));
-        let refused = match known {
-            Some(setting) => value
-                .as_deref()
-                .and_then(|v| setting.check(v).err())
-                .map(|e| e.message),
-            None if key.starts_with(oss_types::settings::INDEX_PREFIX) => registry
-                .check_update(key, value.as_deref())
-                .err()
-                .map(|e| e.message),
-            None => crate::cluster_plugin_keys::refusal(key, value.as_deref())
-                .or_else(|| crate::copy_tuning::refusal(key, value.as_deref()))
-                .or_else(|| crate::disk_class::refusal(key, value.as_deref())),
-        };
-        if let Some(message) = refused {
-            // ALLOC: error path; the refusal's words.
-            return Err(refuse(400, "illegal_argument_exception", message));
-        }
-        if known.is_some() || key.starts_with(oss_types::settings::INDEX_PREFIX) {
-            continue;
-        }
-        if value.is_some()
-            && !SHELL_KEYS.contains(&key.as_str())
-            && !crate::copy_tuning::KEYS.contains(&key.as_str())
-            && !crate::disk_class::KEYS.contains(&key.as_str())
-            && !is_awareness(key)
-            && !is_remote_store(key)
-        {
-            // ALLOC: one message a key nothing reads, bounded by the body.
-            warnings.push(format!(
-                "[{key}] is stored and not read by this node: it is not a setting this node defines"
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn shown(settings: &ClusterSettings) -> Vec<(String, Shown)> {
@@ -183,7 +138,16 @@ impl ClusterService {
             plugin_settings: None,
             gates: None,
             fleet: None,
+            security_admin: std::sync::OnceLock::new(),
+            admin_check: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Refuses an update naming a setting only the security administrator may write when
+    /// `gate` refuses its caller. The first gate set stays.
+    pub fn with_security_admin(&self, gate: AdminGate, check: MergedCheck) {
+        let _ = self.security_admin.set(gate);
+        let _ = self.admin_check.set(check);
     }
 
     /// Applies each update it writes to `gates` at once, not at the node's
@@ -236,20 +200,58 @@ impl ClusterService {
         Ok(vec![0u8; REGISTER_BUFFER])
     }
 
+    /// Persists `changes` to the register and puts them in force on this
+    /// node, as an update of `PUT /_cluster/settings` does for settings the
+    /// caller has already judged (a route that writes its own switches).
+    ///
+    /// # Errors
+    ///
+    /// The register's refusal or failure.
+    pub fn set(
+        &self,
+        req: &mut Request<'_>,
+        changes: &[(&str, Option<&str>)],
+    ) -> Result<(), RestError> {
+        let mut buf = Self::buffer(req)?;
+        let written = self
+            .config
+            .update(changes, &mut buf)
+            .map_err(|e| failed(&e))?;
+        if let Some(gates) = &self.gates {
+            gates.apply(&written);
+        }
+        Ok(())
+    }
+
     /// `GET /_cluster/settings`.
     pub fn read(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let flat = flag(req, "flat_settings", false);
         let defaults = flag(req, "include_defaults", false);
         let mut buf = Self::buffer(req)?;
         let value = self.config.read(&mut buf).map_err(|e| failed(&e))?;
-        let held = shown(&value.settings);
+        let mut held = shown(&value.settings);
+        // A caller who is not the security administrator is not shown the settings that name
+        // the node's identity providers and sinks.
+        if let Some(gate) = self.security_admin.get()
+            && held.iter().any(|(key, _)| hidden_key(key))
+            && gate(req)?.is_some()
+        {
+            held.retain(|(key, _)| !hidden_key(key));
+        }
         // A node with the plugin gates also declares the plugin's settings.
-        let plugin = if defaults && self.gates.is_some() {
-            crate::cluster_plugin_defaults::ism_defaults(&held)
+        let shown_defaults = if defaults {
+            let plugin = if self.gates.is_some() {
+                crate::cluster_plugin_defaults::ism_defaults(&held)
+            } else {
+                Vec::new()
+            };
+            let all = self.defaults(&held, plugin);
+            req.body().reserve(all.len().saturating_mul(160))?;
+            Some(all)
         } else {
-            Vec::new()
+            None
         };
-        let body = settings_body_with(&held, flat, defaults.then_some(plugin.as_slice()));
+        let body = settings_body_with(&held, flat, shown_defaults.as_deref());
         resp.send(200, JSON, body.as_bytes())
     }
 
@@ -309,6 +311,12 @@ impl ClusterService {
             &|flat: &[Setting]| remotes.check(flat),
         )
         .map_err(refused)?;
+        if let Some(gate) = self.security_admin.get()
+            && settings.iter().any(|(key, _)| admin_only_key(key))
+            && let Some((status, body)) = gate(req)?
+        {
+            return resp.send(status, JSON, body.as_bytes());
+        }
         if let Some(registry) = &self.registry {
             registry_check(
                 registry,
@@ -340,9 +348,16 @@ impl ClusterService {
             .iter()
             .any(|(key, _)| crate::disk_class::names_mark(key));
         let names_shape = changes.iter().any(|(key, _)| names_ebs_shape(key));
+        let admin_check = self
+            .admin_check
+            .get()
+            .filter(|_| changes.iter().any(|(key, _)| admin_only_key(key)));
         let written = self
             .config
             .update_checked(&changes, &mut buf, &|merged| {
+                if let Some(check) = admin_check {
+                    check(merged)?;
+                }
                 if names_switch {
                     oss_writer::publish::staging::check_switches(merged)?;
                 }
@@ -378,58 +393,6 @@ impl ClusterService {
         out.write_all(body.as_bytes())?;
         out.finish()
     }
-}
-
-/// Whether an update naming `key` is judged by [`check_ebs_shape`]: the
-/// switch, the copy cap, the zone count or an awareness setting the zones
-/// are read from.
-fn names_ebs_shape(key: &str) -> bool {
-    use crate::copies_setting::{MAX_COPIES, MIN_ZONES, STORAGE_EBS_ENABLED};
-    [STORAGE_EBS_ENABLED.key(), MAX_COPIES.key(), MIN_ZONES.key()].contains(&key)
-        || is_awareness(key)
-}
-
-/// Refuses a register, as an update leaves it, that has
-/// `serverless.storage.ebs.enabled` on under a shape (as the copy gates
-/// read it) whose cap or zones are under an `ebs` index's floor: the cap
-/// would cut its copies, and its copies could share a zone.
-fn check_ebs_shape(merged: &dyn oss_types::settings::Source) -> Result<(), String> {
-    use crate::copies_setting::{EBS_MIN_COPIES, MIN_ZONES, STORAGE_EBS_ENABLED};
-    if STORAGE_EBS_ENABLED.get(merged) != Ok(true) {
-        return Ok(());
-    }
-    let shape = crate::copy_gate::Shape::read(merged);
-    // A refused zone count leaves the gate at the setting's default.
-    let default_zones = usize::try_from(MIN_ZONES.default()).unwrap_or(0);
-    let zones = shape.zones.unwrap_or(default_zones);
-    if shape.cap < EBS_MIN_COPIES || zones < EBS_MIN_COPIES {
-        // ALLOC: refusal path; one message.
-        return Err(format!(
-            "copies are cut to [{}] in [{zones}] zones while {} is true: an ebs index keeps at \
-             least {EBS_MIN_COPIES} copies in {EBS_MIN_COPIES} zones (serverless.copies.max, \
-             serverless.copies.min_zones, cluster.routing.allocation.awareness.force)",
-            shape.cap,
-            STORAGE_EBS_ENABLED.key()
-        ));
-    }
-    Ok(())
-}
-
-/// Why an update turning `serverless.storage.ebs.enabled` on is refused:
-/// a member `fleet` last saw does not serve `ebs` indices. `None` for any
-/// other update.
-fn ebs_switch_refusal(settings: &[Setting], fleet: &crate::writer::LiveLeases) -> Option<String> {
-    let switch = &crate::copies_setting::STORAGE_EBS_ENABLED;
-    let on = settings
-        .iter()
-        .filter(|(k, _)| k == switch.key())
-        .any(|(_, v)| {
-            v.as_deref()
-                .is_some_and(|v| switch.parse(v.trim()) == Ok(true))
-        });
-    let why = on.then(|| fleet.lacking_ebs()).flatten()?;
-    // ALLOC: refusal path; one message.
-    Some(format!("{} cannot be turned on: {why}", switch.key()))
 }
 
 /// The routes of cluster settings and remote transport information.

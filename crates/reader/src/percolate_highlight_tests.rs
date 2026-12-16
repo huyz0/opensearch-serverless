@@ -78,7 +78,10 @@ fn plan_of(tag: &str) -> Plan {
                 html: false,
                 require_field_match: true,
                 word_boundary: false,
+                query: None,
             },
+            query: None,
+            custom: None,
         }],
         percolate: None,
     }

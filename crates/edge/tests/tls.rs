@@ -155,3 +155,185 @@ async fn a_missing_unreadable_or_mismatched_certificate_refuses_to_start() {
     }
     server.shutdown();
 }
+
+// docs/specs/security-parity AC-61
+#[tokio::test(flavor = "multi_thread")]
+async fn the_edge_lists_its_certificates_only_when_a_listener_serves_tls() {
+    let state = Arc::new(State::default());
+    let (server, budget, upstream) = start(&state);
+    let p = pair("certs");
+    let edge = Edge::start(config(upstream, &p), &budget).expect("starts");
+    let listed = edge.certificates().expect("a TLS listener");
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].has_private_key);
+    assert_eq!(listed[0].san, "[[2, localhost]]");
+    edge.shutdown();
+    let mut h3 = config(upstream, &p);
+    h3.tls = None;
+    h3.h3 = Some("127.0.0.1:0".parse().expect("addr"));
+    let edge = Edge::start(h3, &budget).expect("starts");
+    assert_eq!(
+        edge.certificates().map(|c| c.len()),
+        Some(1),
+        "HTTP/3 serves TLS too"
+    );
+    edge.shutdown();
+    let mut clear = config(upstream, &p);
+    clear.tls = None;
+    clear.h2c = Some("127.0.0.1:0".parse().expect("addr"));
+    let edge = Edge::start(clear, &budget).expect("starts");
+    assert!(
+        edge.certificates().is_none(),
+        "a certificate no listener serves is not listed"
+    );
+    edge.shutdown();
+    server.shutdown();
+}
+
+#[derive(Default)]
+struct Output {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    wakers: std::sync::Mutex<Vec<oss_edge::OutputWaker>>,
+    registered: Arc<()>,
+    /// A deadline every permit carries, in wall-clock milliseconds.
+    deadline: Option<u64>,
+}
+
+impl std::fmt::Debug for Output {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Output")
+    }
+}
+
+impl Output {
+    /// Revokes every registration and wakes their connections.
+    fn revoke(&self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        for wake in self.wakers.lock().unwrap().iter() {
+            wake();
+        }
+    }
+}
+
+struct Permit {
+    _registered: Arc<()>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    deadline: Option<u64>,
+}
+
+fn wall_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+impl oss_edge::OutputPermit for Permit {
+    fn active(&self) -> bool {
+        !self.stop.load(std::sync::atomic::Ordering::Acquire)
+            && self.deadline.is_none_or(|end| wall_millis() < end)
+    }
+    fn deadline_millis(&self) -> Option<u64> {
+        self.deadline
+    }
+}
+
+impl oss_edge::OutputGate for Output {
+    fn register(
+        &self,
+        _: std::net::SocketAddr,
+        wake: oss_edge::OutputWaker,
+    ) -> Option<Box<dyn oss_edge::OutputPermit>> {
+        self.wakers.lock().unwrap().push(wake);
+        Some(Box::new(Permit {
+            _registered: self.registered.clone(),
+            stop: self.stop.clone(),
+            deadline: self.deadline,
+        }))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_output_cancels_both_tls_drivers_and_releases_their_guards() {
+    use std::time::Duration;
+    let state = Arc::new(State::default());
+    let (_server, budget, upstream) = start(&state);
+    let p = pair("branch-output");
+    let mut cfg = config(upstream, &p);
+    let gate = Arc::new(Output::default());
+    cfg.output_gate = Some(gate.clone());
+    let edge = Edge::start(cfg, &budget).unwrap();
+    let addr = edge.tls_addr().unwrap();
+    let name = ServerName::try_from("localhost").unwrap();
+    let connect = |alpn| {
+        let client = connector(&p, &[alpn]);
+        let host = name.clone();
+        async move {
+            client
+                .connect(host, tokio::net::TcpStream::connect(addr).await.unwrap())
+                .await
+                .unwrap()
+        }
+    };
+    let mut http = connect(b"http/1.1").await;
+    http.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+    let tls = connect(b"h2").await;
+    let (mut send, conn) = h2::client::handshake(tls).await.unwrap();
+    let driver = tokio::spawn(conn);
+    assert_eq!(
+        h2_request(&mut send, "GET", "https://localhost/", None)
+            .await
+            .unwrap()
+            .status,
+        200
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while Arc::strong_count(&gate.registered) != 3 {
+            tokio::task::yield_now().await;
+        }
+        gate.revoke();
+        assert!(matches!(http.read(&mut [0; 1]).await, Ok(0) | Err(_)));
+        let _ = driver.await.unwrap();
+        while Arc::strong_count(&gate.registered) != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// A permit's own deadline closes its connection with nothing waking it:
+/// the edge sleeps until the deadline rather than polling the permit.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_output_deadline_closes_the_connection_unwoken() {
+    use std::time::Duration;
+    let state = Arc::new(State::default());
+    let (_server, budget, upstream) = start(&state);
+    let p = pair("branch-deadline");
+    let mut cfg = config(upstream, &p);
+    let gate = Arc::new(Output {
+        deadline: Some(wall_millis() + 300),
+        ..Output::default()
+    });
+    cfg.output_gate = Some(gate.clone());
+    let edge = Edge::start(cfg, &budget).unwrap();
+    let addr = edge.tls_addr().unwrap();
+    let name = ServerName::try_from("localhost").unwrap();
+    let client = connector(&p, &[b"http/1.1"]);
+    let mut http = client
+        .connect(name, tokio::net::TcpStream::connect(addr).await.unwrap())
+        .await
+        .unwrap();
+    http.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+    let started = std::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        assert!(matches!(http.read(&mut [0; 1]).await, Ok(0) | Err(_)));
+        while Arc::strong_count(&gate.registered) != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(4));
+    assert!(gate.wakers.lock().unwrap().len() == 1);
+}

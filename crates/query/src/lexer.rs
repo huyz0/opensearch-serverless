@@ -1,5 +1,6 @@
 //! Tokens of the plugin's SQL dialect, bounded in bytes, count and identifier length.
 
+use crate::bound::Bound;
 use crate::{Error, Limits};
 
 /// One token and where it starts.
@@ -44,7 +45,11 @@ fn word_part(c: u8) -> bool {
 /// # Errors
 ///
 /// A bound passed or a character the dialect has no token for.
-pub(crate) fn lex(sql: &str, limits: &Limits) -> Result<Vec<Token>, Error> {
+pub(crate) fn lex(
+    sql: &str,
+    limits: &Limits,
+    params: Option<&[Bound]>,
+) -> Result<Vec<Token>, Error> {
     if sql.len() > limits.max_statement_bytes {
         return Err(Error::bound("statement bytes", limits.max_statement_bytes));
     }
@@ -52,9 +57,27 @@ pub(crate) fn lex(sql: &str, limits: &Limits) -> Result<Vec<Token>, Error> {
     // ALLOC: at most `max_tokens` tokens, checked on every push.
     let mut out = Vec::new();
     let mut i = 0usize;
+    let mut used = 0usize;
     while i < b.len() {
         let c = b[i];
         let start = i;
+        if c == b'?'
+            && let Some(bound) = params
+        {
+            let one = bound
+                .get(used)
+                .ok_or_else(|| Error::placeholders(bound.len()))?;
+            used = used.saturating_add(1);
+            i = i.saturating_add(1);
+            if out.len() >= limits.max_tokens {
+                return Err(Error::bound("tokens", limits.max_tokens));
+            }
+            out.push(Token {
+                kind: bound_token(one),
+                pos: start,
+            });
+            continue;
+        }
         if c.is_ascii_whitespace() {
             i = i.saturating_add(1);
             continue;
@@ -122,6 +145,16 @@ pub(crate) fn lex(sql: &str, limits: &Limits) -> Result<Vec<Token>, Error> {
         out.push(Token { kind, pos: start });
     }
     Ok(out)
+}
+
+/// The token a bound value stands for: a number keeps its own sign.
+fn bound_token(bound: &Bound) -> Kind {
+    match bound {
+        Bound::Int(n) => Kind::Int(*n),
+        Bound::Float(f) => Kind::Float(*f),
+        Bound::Str(s) => Kind::Str(s.clone()),
+        Bound::Bool(b) => Kind::Word(b.to_string()),
+    }
 }
 
 /// Whether a `.` followed by a letter starts a name (`.kibana`) rather than a path step (`a.b`).

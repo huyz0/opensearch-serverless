@@ -4,12 +4,58 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::io::Write;
 
+use oss_coordinator::cluster::settings::Shown;
 use oss_rest::{Exception, JSON, Length, Request, Response, RestError, write_json_str};
 use oss_types::settings::{Kind, Scope, Setting};
 
 use super::ClusterService;
 
 impl ClusterService {
+    /// The node settings this node declares: its registry's and the plugins'.
+    pub(super) fn node_definitions(&self) -> impl Iterator<Item = &'static Setting> + '_ {
+        self.registry
+            .iter()
+            .flat_map(|registry| registry.all())
+            .chain(
+                self.plugin_settings
+                    .iter()
+                    .flat_map(|plugins| plugins.definitions()),
+            )
+            .filter(|setting| {
+                setting.scope == Scope::Node
+                    && valid_key(setting.key)
+                    && !setting.key.ends_with(".0")
+            })
+    }
+
+    /// What `include_defaults` shows: every declared node setting that
+    /// `held` does not set, with its default, and `extra` for the keys the
+    /// declarations do not carry. Declared metadata only: no store reads.
+    pub(super) fn defaults(
+        &self,
+        held: &[(String, Shown)],
+        extra: Vec<(String, Shown)>,
+    ) -> Vec<(String, Shown)> {
+        // ALLOC: one entry a declared setting, bounded by the registry (a few hundred).
+        let mut out: BTreeMap<String, Shown> = BTreeMap::new();
+        for setting in self.node_definitions() {
+            if held.iter().any(|(key, _)| key == setting.key) {
+                continue;
+            }
+            let value = match setting.kind {
+                Kind::Bool { default } => default.to_string(),
+                Kind::Int { default, .. } => default.to_string(),
+                Kind::Long { default, .. } => default.to_string(),
+                Kind::Str { default } | Kind::Choice { default, .. } => default.to_owned(),
+            };
+            out.insert(setting.key.to_owned(), Shown::Value(value));
+        }
+        for (key, value) in extra {
+            out.entry(key).or_insert(value);
+        }
+        out.into_iter().collect()
+    }
+
     pub(super) fn describe(
         &self,
         req: &mut Request<'_>,
@@ -20,21 +66,7 @@ impl ClusterService {
             .reserve(selector_bytes.saturating_mul(48).saturating_add(4 << 10))?;
         let selector = req.param("settings");
         let matches = Selection::parse(selector.as_deref().unwrap_or_default())?;
-        let definitions = || {
-            self.registry
-                .iter()
-                .flat_map(|registry| registry.all())
-                .chain(
-                    self.plugin_settings
-                        .iter()
-                        .flat_map(|plugins| plugins.definitions()),
-                )
-                .filter(|setting| {
-                    setting.scope == Scope::Node
-                        && valid_key(setting.key)
-                        && !setting.key.ends_with(".0")
-                })
-        };
+        let definitions = || self.node_definitions();
         let named = definitions().filter(|setting| matches.contains(setting.key));
         let selected = named.count();
         req.body().reserve(selected.saturating_mul(128))?;

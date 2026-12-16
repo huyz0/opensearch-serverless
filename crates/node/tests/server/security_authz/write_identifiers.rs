@@ -33,5 +33,5 @@ fn an_index_created_with_an_alias_is_not_made_for_a_user_who_may_only_create() {
         "/docsnew",
         Some(r#"{"aliases":{"payroll_alias":{}}}"#),
     );
-    assert!(reply.0 != 200 && reply.0 != 201, "{reply:?}");
+    assert_eq!(reply.0, 501, "{reply:?}");
 }

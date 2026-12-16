@@ -1,6 +1,5 @@
-//! Choosing the socket a call goes on: an idle one reused, a new one
-//! opened while the peer has room and the client's socket cap allows, or
-//! the least busy one shared.
+//! Which socket a call goes out on: an idle one reused, one opened while
+//! the peer has room, or the least busy shared at the cap.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
@@ -100,11 +99,13 @@ impl Client {
             self.sockets.fetch_sub(1, Ordering::AcqRel);
             return Ok(None);
         }
+        self.traffic.outbound.fetch_add(1, Ordering::Relaxed);
         self.open(peer, until)
             .map_err(before_send)
             .map(Some)
             .inspect_err(|_| {
                 self.sockets.fetch_sub(1, Ordering::AcqRel);
+                self.traffic.outbound.fetch_sub(1, Ordering::Relaxed);
             })
     }
 }

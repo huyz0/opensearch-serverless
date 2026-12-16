@@ -281,4 +281,10 @@ fn cluster_settings_are_a_source() {
     assert_eq!(s.value("serverless.t.missing"), None);
     let count = IntSetting::new("serverless.t.count", 1, 1, 9, Scope::Node, "d");
     assert_eq!(count.get(&s), Ok(5));
+    // Listed under a prefix: the scalars in key order, lists left out.
+    assert_eq!(
+        s.with_prefix("serverless.t."),
+        vec![("serverless.t.count", "5")]
+    );
+    assert!(s.with_prefix("nothing.").is_empty());
 }

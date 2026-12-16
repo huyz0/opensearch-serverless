@@ -120,9 +120,10 @@ impl SnapshotRestoreService {
         // came back empty: it logs them.
         for (target, source) in targets.iter().zip(&sources) {
             if !source.failed_shards.is_empty() {
-                eprintln!(
-                    "restore of [{}]: shards {:?} had no captured commit and are empty",
-                    target.target, source.failed_shards
+                oss_obs::warn!(
+                    "restore found shards with no captured commit; they are empty",
+                    index = &target.target,
+                    shards = &format!("{:?}", source.failed_shards)
                 );
             }
         }
@@ -232,7 +233,11 @@ impl SnapshotRestoreService {
                 &cancel,
             );
             if let Err(e) = done {
-                eprintln!("snapshot restore of [{}] failed: {e}", made.name);
+                oss_obs::error!(
+                    "snapshot restore of an index failed",
+                    index = &made.name,
+                    why = &e.to_string()
+                );
                 return;
             }
         }
@@ -242,9 +247,9 @@ impl SnapshotRestoreService {
         if let Some(truncated) = truncated {
             let report = self.add_aliases(&aliases, truncated, &cancel);
             if !report.failed.is_empty() {
-                eprintln!(
-                    "snapshot restore could not add aliases {:?}; the indices are restored",
-                    report.failed
+                oss_obs::error!(
+                    "snapshot restore could not add aliases; the indices are restored",
+                    aliases = &format!("{:?}", report.failed)
                 );
                 undo.restores.record_failure();
             }
@@ -252,9 +257,9 @@ impl SnapshotRestoreService {
         if let Some(state) = global {
             let report = self.apply_global(&state, &cancel);
             if !report.failed.is_empty() {
-                eprintln!(
-                    "snapshot restore could not apply global state {:?}; the indices are restored",
-                    report.failed
+                oss_obs::error!(
+                    "snapshot restore could not apply global state; the indices are restored",
+                    entries = &format!("{:?}", report.failed)
                 );
                 undo.restores.record_failure();
             }

@@ -33,7 +33,7 @@ pub(super) fn wire(
     let commits = match deleted_check(config, store) {
         Ok(commits) => commits,
         Err(e) => {
-            eprintln!("released log runs: not looked at: {e}");
+            oss_obs::warn!("released log runs: not looked at", why = &e.to_string());
             return Ok(None);
         }
     };

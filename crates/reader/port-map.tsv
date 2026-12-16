@@ -26,6 +26,7 @@ src/fetch/highlight_parse_tests.rs	new		tests of highlight_parse.rs
 src/fetch/highlight_tests.rs	new		tests of highlight.rs
 src/fetch/docvalue_fields.rs	port	server/src/main/java/org/opensearch/search/fetch/subphase/DocValueFieldsFetchSubPhase.java@3.10.0	FieldAndFormat.fromXContent, SearchService.parseSource's docvalue_fields limit, getProcessor's resolution and process's values
 src/fetch/docvalue_fields_tests.rs	new		tests of docvalue_fields.rs
+src/fetch/docvalue_terms.rs	new		the sorted-set and binary doc value readers of a hit's fields
 src/fetch/docvalue_format.rs	port	server/src/main/java/org/opensearch/common/time/DateFormatters.java@3.10.0	the date formats whose printer is STRICT_DATE_OPTIONAL_TIME_PRINTER's text, and the custom-format refusals of geo_point and boolean
 src/fetch/source_fields.rs	port	server/src/main/java/org/opensearch/search/fetch/subphase/FieldFetcher.java@3.10.0	FieldFetcher, FetchFieldsPhase, SourceValueFetcher, XContentMapValues.extractValue and the keyword, text, number and date valueFetcher
 src/fetch/stored_fields.rs	port	server/src/main/java/org/opensearch/search/fetch/subphase/StoredFieldsPhase.java@3.10.0	the refusal of a stored field name that is an object, and of a field with store true this node does not read
@@ -91,6 +92,7 @@ src/boolean_query.rs	port	server/src/main/java/org/opensearch/index/mapper/Boole
 src/boolean_query_tests.rs	new		tests of boolean_query.rs
 src/ip_query.rs	port	server/src/main/java/org/opensearch/index/mapper/IpFieldMapper.java@3.10.0	IpFieldType.termQuery, termsQuery and rangeQuery as point queries, with InetAddresses.parseCidr and InetAddressPoint.newPrefixQuery, nextUp and nextDown
 src/ip_query_tests.rs	new		tests of ip_query.rs
+src/lucene_normalized.rs	new		the term queries of a keyword field with a normalizer, split out of lucene_query.rs
 src/lucene_query.rs	port	server/src/main/java/org/opensearch/index/search/MatchQuery.java@3.10.0	each builder's doToQuery, AbstractQueryBuilder.toQuery's boost, Queries.calculateMinShouldMatch, applyMinimumShouldMatch and fixNegativeQueryIfNeeded, and the field types' termQuery and rangeQuery
 src/lucene_query_tests.rs	new		tests of lucene_query.rs
 src/mapping.rs	port	server/src/main/java/org/opensearch/index/mapper/MapperService.java@3.10.0	field types and dotted names from the descriptor's mapping, for the subset's types only; the Java builds full mappers; an object, typed or not, as ObjectMapper.TypeParser (server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@3.10.0) reads it
@@ -442,6 +444,7 @@ src/knn/sample.rs	new		a bounded uniform sample of a field's vectors over a shar
 src/knn/sample_tests.rs	new		tests of the vector sample; compiled only under cfg(test)
 src/aggs/metric/resolve_geo_tests.rs	new		tests of the geo_point field's resolution for metric aggregations; compiled only under cfg(test)
 src/fetch/source_geo.rs	port	server/src/main/java/org/opensearch/index/mapper/GeoPointFieldMapper.java@3.10.0	the fields API's reading of a geo_point from _source, as GeoJSON or WKT
+src/fetch/source_normalize.rs	port	server/src/main/java/org/opensearch/index/mapper/KeywordFieldMapper.java@3.10.0	the fields API's normalising of a keyword value read from _source
 src/fetch/source_values.rs	new		the values of a _source path for the fields API, shared by the field types
 src/response_tests.rs	new		tests of the response writer; compiled only under cfg(test)
 src/dsl/queries/knn/options.rs	new		the knn query's method_parameters and rescore, parsed to the answers the stock 3.10.0 node recorded (fixtures/compat/knn-options)
@@ -511,9 +514,12 @@ src/dsl/tokens_tests.rs	new		tests of the token recorder and its pull parser
 src/dsl/source_now.rs	port	server/src/main/java/org/opensearch/search/builder/SearchSourceBuilder.java@3.10.0	the instant now means in a search's date math, resolved into the aggregations' range bounds once for every shard
 src/index_layout.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/IndexDescriptor.java@31f9e070	unitIds(): the live units a search of a moded index visits
 src/shard_files/ahead.rs	new		the descriptor and commit register a search plan read once, handed to the shard opens that follow so each reads neither again
+src/shard_files/meta.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/DescriptorStore.java@49f238ed	the index a descriptor register holds and what a search needs of it: settings, analysis and mapping, split from shard_files.rs for size
 src/shard_files/tests.rs	new		tests of the commit register limit, an empty commit and pinned mappings
 src/prune_judge.rs	new		whether a commit digest rules a query out, judged on the query as the shard lowers it
 src/prune_judge_tests.rs	new		tests of prune_judge.rs
+src/prune_judge_geo.rs	new		geo_bounding_box and geo_distance clauses judged against a commit digest geo box
+src/prune_judge_geo_tests.rs	new		tests of prune_judge_geo.rs
 src/termvectors_api.rs	port	server/src/main/java/org/opensearch/index/termvectors/TermVectorsService.java@3.10.0	the document found by its _id term, its vectors generated from _source, and the shard field and term statistics
 src/dsl/queries/rank_feature.rs	port	modules/mapper-extras/src/main/java/org/opensearch/index/query/RankFeatureQueryBuilder.java@3.10.0	parser and doToQuery over the engine FeatureQuery; RankFeatureFieldType existsQuery
 src/dsl/queries/rank_feature_tests.rs	new		tests of the rank_feature query parser
@@ -535,6 +541,7 @@ src/percolate_highlight.rs	port	modules/percolator/src/main/java/org/opensearch/
 src/percolate_highlight_tests.rs	new		the names of a percolated document's highlighted fields
 src/percolate_candidates.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorFieldMapper.java@3.10.0	createCandidateQuery's matches as per-stored-query term counts against the minimum doc value, ORed with failed; every live document under a Java range field; the candidates holding complete split off for the verification shortcut
 src/percolate_candidates_tests.rs	new		the candidates over in-memory stored segments
+src/percolate_custom_tests.rs	new		the documents given to a percolate query indexed with the analyzers an index defines
 src/percolate_duel_tests.rs	new		CandidateQueryTests.testDuel: random stored queries and documents against verifying every one
 src/percolate_shortcut_tests.rs	new		the candidates holding complete split off for the verification shortcut
 src/aggs/metric/weighted.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/WeightedAvgAggregationBuilder.java@3.10.0	the body (MultiValuesSourceParseHelper, MultiValuesSourceFieldConfig), the fields' resolution, the node, and InternalWeightedAvg's value; the reduce is in partial.rs
@@ -561,6 +568,16 @@ src/suggest_term.rs	port	server/src/main/java/org/opensearch/search/suggest/term
 src/suggest_term_tests.rs	new		tests of suggest_term.rs
 src/suggest_reduce.rs	port	server/src/main/java/org/opensearch/search/suggest/Suggest.java@3.10.0	the shards' term suggestions merged by term, ordered, cut to size and written
 src/suggest_reduce_tests.rs	new		tests of suggest_reduce.rs
+src/suggest_phrase.rs	port	server/src/main/java/org/opensearch/search/suggest/phrase/PhraseSuggester.java@3.10.0	the phrase suggester on one shard: the text analysed, generators, noisy channel corrections
+src/suggest_phrase_tests.rs	new		tests of suggest_phrase.rs
+src/suggest_phrase_channel.rs	port	server/src/main/java/org/opensearch/search/suggest/phrase/NoisyChannelSpellChecker.java@3.10.0	the direct candidate generator, the word scorers (stupid backoff, Laplace), the candidate scorer and Correction
+src/suggest_phrase_channel_tests.rs	new		tests of suggest_phrase_channel.rs
+src/suggest_phrase_score.rs	port	server/src/main/java/org/opensearch/search/suggest/phrase/WordScorer.java@3.10.0	the word scorers: WordScorer, StupidBackoffScorer and LaplaceScorer with a frequency memo
+src/suggest_phrase_score_tests.rs	new		tests of suggest_phrase_score.rs
+src/suggest_phrase_reduce.rs	port	server/src/main/java/org/opensearch/search/suggest/phrase/PhraseSuggestion.java@3.10.0	the shards' phrase suggestions merged by option text, cut-off, ordered and written
+src/suggest_phrase_reduce_tests.rs	new		tests of suggest_phrase_reduce.rs
+src/dsl/suggest_phrase.rs	port	server/src/main/java/org/opensearch/search/suggest/phrase/PhraseSuggestionBuilder.java@3.10.0	the phrase suggestion's body: PhraseSuggestionBuilder, DirectCandidateGeneratorBuilder and SmoothingModel fromXContent with the setters' checks
+src/dsl/suggest_phrase_tests.rs	new		tests of dsl/suggest_phrase.rs
 src/hybrid_explain.rs	new		the explanation of every sub-query for each kept hit of a hybrid search, under a combined score
 src/knn/byte.rs	new		the query vector check and target of a data_type byte field (docs/specs/knn-byte-vectors)
 src/mapping_unescape.rs	new		the decoder of a descriptor's escaped mapping text, split out of mapping.rs
@@ -571,6 +588,32 @@ src/date_bound.rs	new		a range bound read in a date field's pattern format (docs
 src/lucene_text.rs	new		the analysed text of a query on one field, split out of lucene_query.rs
 tests/knn_explain_preflight.rs	new		unsupported document vector explanations preserve query counters and all warm object-store operations/bytes before and after lexical explanations
 src/ltr/xgboost/dump.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/ranker/parser/XGBoostJsonParser.java@3.10.0.0	named numeric tree dumps and missing feature routing
+src/ltr/xgboost/raw.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/ranker/parser/XGBoostRawJsonParser.java@3.10.0.0	saved XGBoost model with named features and base weights
+src/ltr/derived.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/query/DerivedExpressionQuery.java@3.10.0.0	expression over feature scores and numeric params
+src/ltr/script_feature.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/feature/store/ScriptFeature.java@3.10.0.0	Painless score script feature without term stats
+src/ltr/validation.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/query/ValidatingLtrQueryBuilder.java@3.10.0.0	template check of a put's validation block, no search
+src/search_ltr_query.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/query/RankerQuery.java@3.10.0.0	model as a query over every hit, bounded by max_window
 src/search_cutoff_tests.rs	new		stock-shaped cutoff checks over numeric, scored and composite query leaves
 src/query_cache_setting.rs	new		applies the index's static query-cache opt-out to shard segment cores
 src/knn/exact.rs	new		KNNScoreScript and KNNScoringSpace over binary doc values for an exact-only index (opensearch-project/k-NN 3.10.0.0)
+src/field_guard.rs	new		the check an include-list field view puts on a request against each index mapping
+src/field_guard_tests.rs	new		tests of the include-list field guard
+src/search_slices.rs	new		hands a long search's remaining segments to idle cores
+src/search_slices_tests.rs	new		reduce and idle-core checks for the segment slices
+src/aggs/bucket/engine_slices.rs	new		splits a reducible aggregation pass across idle cores
+src/ltr/ranklib_text.rs	port	opensearch-learning-to-rank-base/../RankyMcRankFace/src/main/java/ciir/umass/edu/learning/Ranker.java@0.4.0	RankLib text rankers (coordinate ascent, AdaRank, linear regression, RankBoost, RankNet, LambdaRank, ListNet)
+src/ltr/text_tests.rs	new		unit tests of the RankLib text rankers
+src/knn/native_params.rs	new		method_parameters over ivf and disk_hnsw fields (nprobes, ef_search)
+src/fetch/highlight_query.rs	port	server/src/main/java/org/opensearch/search/fetch/subphase/highlight/HighlightPhase.java@3.10.0	a field highlight_query built in place of the search query, rewritten as the search query is
+src/dsl/queries/wildcard_field.rs	port	server/src/main/java/org/opensearch/index/mapper/WildcardFieldMapper.java@3.10.0	term, terms, prefix, wildcard and regexp on a wildcard field as trigram substring queries (prefix is wildcard of value and a star)
+src/dsl/slice.rs	port	server/src/main/java/org/opensearch/search/slice/SliceBuilder.java@3.10.0	fromXContent and its setters checks; the filter as a bool of two random-score bounds
+src/dsl/slice_tests.rs	new		tests of slice.rs
+src/dsl/queries/function_score_random/slice.rs	port	server/src/main/java/org/opensearch/search/slice/SliceBuilder.java@3.10.0	toFilter field checks, answered with the unsalted random function
+src/dsl/queries/regexp_flags.rs	port	server/src/main/java/org/opensearch/index/query/RegexpFlag.java@3.10.0	RegexpFlag.resolveValue and the regexp clause of RegexpQueryBuilder.doToQuery
+src/custom_analysis.rs	new		the analyzers an index defines in index.analysis, held with its metadata
+src/stop.rs	new		the cancel flag and time limits one running search carries, entered on a shard's thread so the engine's loops read them; stock keeps them in the search task and its context
+src/stop_shard_tests.rs	new		tests of the limits inside a shard: timeout, cancel, cancel_after and a cancel from another thread
+src/stop_tests.rs	new		tests of the search control: its limits, installing it, the check-interval setting and the shard guard
+src/dsl/queries/string_terms.rs	port	server/src/main/java/org/opensearch/index/mapper/StringFieldType.java@3.10.0	prefixQuery, wildcardQuery and regexpQuery on string fields, normalising a normalized keyword's value
+src/mapping_served.rs	port	server/src/main/java/org/opensearch/index/mapper/KeywordFieldMapper.java@3.10.0	the reads that treat a normalised keyword's doc values as a keyword's
+src/fetch/highlight_custom_tests.rs	new		highlighting through the analyzers and normalizers an index defines

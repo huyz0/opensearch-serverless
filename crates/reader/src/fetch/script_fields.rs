@@ -82,7 +82,10 @@ pub fn parse(p: &mut Parser<'_>) -> Result<Vec<(String, ScriptScore)>, DslError>
 /// # Errors
 ///
 /// A shard failure from either.
-pub fn all(source: &SearchSource, mapping: &Mapping) -> Result<Vec<HitField>, ShardError> {
+pub fn all(
+    source: &SearchSource,
+    (mapping, analysis): (&Mapping, &crate::custom_analysis::Defined),
+) -> Result<Vec<HitField>, ShardError> {
     let (docvalues, scripts) = (&source.docvalue_fields, &source.script_fields);
     if let Some(names) = &source.stored_fields {
         crate::fetch::stored_fields::check(names, mapping)?;
@@ -91,7 +94,7 @@ pub fn all(source: &SearchSource, mapping: &Mapping) -> Result<Vec<HitField>, Sh
         crate::fetch::source_fields::check_alone(
             !docvalues.is_empty() || !scripts.is_empty() || source.collapse.is_some(),
         )?;
-        return crate::fetch::source_fields::resolve(&source.fields, mapping);
+        return crate::fetch::source_fields::resolve_with(&source.fields, mapping, analysis);
     }
     // ALLOC: one entry an asked doc value field, at most MAX_FIELDS.
     let mut asked = docvalues.clone();

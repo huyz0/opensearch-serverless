@@ -74,7 +74,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
             0 => Ok(Targets::One),
             1 => {
                 if let Some(index) = resolved.pop() {
-                    req.rename_path_param("index", index);
+                    // ALLOC: one name a request, the path's own text.
+                    let from = path.to_string();
+                    req.rename_path_param_from("index", index, from);
                 }
                 Ok(Targets::One)
             }

@@ -45,9 +45,9 @@ impl Cadence {
     /// failed for a cause a retry can clear is tried again sooner, by
     /// [`Cadence::retry_due`]). A renewal `asked` for is due now, one more
     /// in its period: the period keeps its phase, so renewals stay in the
-    /// tick of the refreshes they started with (a renewal asked for that
-    /// moved them, as a node's first with the heartbeat on did, had its
-    /// fleet re-read far more leases).
+    /// tick of the refreshes they started with (renewals moved off the
+    /// refreshes have the digest carry copies most of a period old, which
+    /// readers then re-read).
     pub(super) fn renew_due(&mut self, now: Instant, asked: bool) -> bool {
         let periodic = now.duration_since(self.renewed) >= self.renew_every;
         if periodic {
@@ -63,10 +63,12 @@ impl Cadence {
     /// Whether a renewal that is `failing` (it did not land, for a cause a
     /// retry can clear) is tried again at `now`: once a quarter of the
     /// period, or a tick when that is longer, has passed since the last
-    /// attempt. A retry keeps the period's phase, like a renewal asked
-    /// for; a node whose renewals land makes none.
+    /// attempt. A retry keeps the period's phase, like a renewal asked for;
+    /// a node whose renewals land makes none.
     pub(super) fn retry_due(&mut self, now: Instant, failing: bool) -> bool {
-        let every = (self.tick_every()).max(self.renew_every.checked_div(4).unwrap_or_default());
+        let every = self
+            .tick_every()
+            .max(self.renew_every.checked_div(4).unwrap_or_default());
         let due = failing && now.duration_since(self.tried) >= every;
         if due {
             self.tried = now;
@@ -162,7 +164,7 @@ impl Drop for Renewal {
 /// Whether the lease is due for renewal at `now`: a third of the lifetime
 /// the next renewal stamps after the last (the anchor's, when it is in
 /// force), at once when a renewal was asked for, or sooner after one that
-/// did not land (spec `docs/specs/zone-loss-takeover` Z14).
+/// did not land (spec `docs/specs/renewal-retry`).
 pub(super) fn due(
     cadence: &mut Cadence,
     now: Instant,
@@ -176,82 +178,50 @@ pub(super) fn due(
         || cadence.retry_due(now, membership.renewal_failing())
 }
 
-/// With `serverless.lease.peer_view` on, where a refresh asks a peer for its
-/// view first, and the oldest view it takes (the refresh period); and the
-/// cluster settings, for the digest's pace.
-pub(super) fn view_source(
-    config: &super::NodeConfig,
-    (client, auth): (
-        &Arc<oss_transport::client::Client>,
-        &Arc<oss_transport::auth::Authenticator>,
-    ),
-    membership: &Arc<oss_cluster::lease::Membership>,
-    settings: Arc<oss_types::settings::Live>,
-) -> ViewPlan {
-    let source = config.lease_peer_view.then(|| {
-        crate::lease_view::TransportViewSource::new(
-            Arc::clone(client),
-            Arc::clone(auth),
-            Arc::clone(membership),
-            &config.node_id,
-            config.renew_every().checked_div(8).unwrap_or_default(),
-        )
-    });
-    let max_age = i64::try_from(config.refresh_every().as_millis()).unwrap_or(i64::MAX);
-    (source, max_age, settings)
-}
-
-/// Where a refresh takes a peer's view from, the oldest it takes, and the
-/// cluster settings in force.
-pub(super) type ViewPlan = (
-    Option<crate::lease_view::TransportViewSource>,
-    i64,
-    Arc<oss_types::settings::Live>,
-);
-
-/// One refresh of the fleet's leases: from a peer's view when a source is set
-/// and one is young enough, else from the store; `None` when it failed. Also
-/// made between refresh periods when this node writes the digest and its
-/// next write is due (`serverless.lease.digest.fast_min_members`).
-pub(super) fn refresh(
-    membership: &oss_cluster::lease::Membership,
-    (source, max_age_millis, settings): &ViewPlan,
-    due: bool,
-) -> Option<oss_cluster::lease::Refreshed> {
-    pace(membership, &*settings.current());
-    if !due && !membership.digest_due() {
-        return None;
-    }
-    match source {
-        Some(source) => membership
-            .refresh_from_peer(source, *max_age_millis)
-            .ok()
-            .map(|(refreshed, _)| refreshed),
-        None => membership.refresh().ok(),
-    }
-}
-
-/// Puts the digest pace the cluster settings name in force; a value the
-/// setting refuses keeps the pace in force.
-pub(super) fn pace(
-    membership: &oss_cluster::lease::Membership,
-    source: &dyn oss_types::settings::Source,
-) {
-    match oss_cluster::lease::DIGEST_FAST_MIN_MEMBERS.get(source) {
-        Ok(min) => membership.set_digest_fast_min_members(usize::try_from(min).unwrap_or(0)),
-        Err(why) => eprintln!(
-            "cluster settings: {}; the lease digest pace in force is kept",
-            why.message
-        ),
-    }
-}
-
 /// Says why a renewal failed. A node whose lease is written but not listed
 /// (the members index is full) fails here every time, and nothing else
 /// shows it.
 pub(super) fn report<E: std::fmt::Display>(renewed: Result<(), E>) {
     if let Err(e) = renewed {
-        eprintln!("lease renewal failed: {e}");
+        oss_obs::error!("lease renewal failed", why = &e.to_string());
+    }
+}
+
+/// Tells the writer role how to ask whether this node's lease still stands:
+/// the lease's own expiry against the clock, no request.
+pub(super) fn stand_for_lease(
+    role: &crate::writer::WriterRole,
+    membership: &Arc<oss_cluster::lease::Membership>,
+    clock: &Arc<dyn oss_cluster::lease::LeaseClock>,
+) {
+    let (membership, clock) = (Arc::clone(membership), Arc::clone(clock));
+    role.set_lease_standing(Arc::new(move || {
+        membership.self_valid_at(clock.now_millis())
+    }));
+}
+
+/// Lets go of every shard the node holds once a renewal found its lease
+/// revoked: a peer judged the process dead and may hold the shards by now,
+/// so nothing is served from an engine the new owner has moved past. The
+/// log is durable; the next request reopens a shard or is sent where it
+/// lives. Costs no request.
+pub(super) fn fence(
+    membership: &oss_cluster::lease::Membership,
+    role: &Arc<crate::writer::WriterRole>,
+) {
+    if membership.take_revoked() {
+        // Its own thread: a slot lock held through a slow log append must
+        // not hold up the renewal that keeps this node's lease alive.
+        let role = Arc::clone(role);
+        let spawned = std::thread::Builder::new()
+            .name("lease-fence".into())
+            .spawn(move || {
+                let held = role.release_all();
+                oss_obs::warn!("lease revoked or lapsed: shards released", shards = held);
+            });
+        if let Err(e) = spawned {
+            oss_obs::error!("lease fence thread not started", why = &e.to_string());
+        }
     }
 }
 
@@ -262,6 +232,12 @@ mod tests;
 #[cfg(test)]
 #[path = "renew_retry_tests.rs"]
 mod retry_tests;
+
+#[path = "renew_view.rs"]
+mod view;
+#[cfg(test)]
+pub(super) use view::{ViewPlan, pace};
+pub(super) use view::{refresh, view_source};
 
 #[cfg(test)]
 #[path = "renew_pace_tests.rs"]

@@ -60,14 +60,21 @@ impl Following {
 /// the Painless limits. A value out of bounds keeps the one in force.
 fn apply(snapshot: &dyn Source, checkpoint: Option<&CheckpointAge>, get_hedge: &GetHedge) {
     if let Err(why) = get_hedge.apply(snapshot) {
-        eprintln!("cluster settings: {why}; the read hedging in force is kept");
+        oss_obs::warn!(
+            "cluster setting refused, the read hedging in force is kept",
+            why = &why.to_string()
+        );
     }
     if let Some(age) = checkpoint
         && let Err(why) = age.apply(snapshot)
     {
-        eprintln!("cluster settings: {why}; the staging setting in force is kept");
+        oss_obs::warn!(
+            "cluster setting refused, the checkpoint age in force is kept",
+            why = &why.to_string()
+        );
     }
     crate::painless_setting::apply_limits(snapshot);
+    crate::usage_metrics::tracing_setting::apply(snapshot);
 }
 
 /// Reads the register once now, so the node starts in the mode the cluster
@@ -113,6 +120,12 @@ pub(super) fn start(
                 let held = feed.live().current();
                 gates.apply(&*held);
                 apply(&*held, checkpoint.as_ref(), &get_hedge);
+                if let Err(why) = role.apply_hold(&*held) {
+                    oss_obs::warn!(
+                        "cluster setting refused, the write hold in force is kept",
+                        why = &why.to_string()
+                    );
+                }
                 if let Some(handle) = &handle {
                     handle.set(visibility(&*held, node));
                 }
@@ -138,9 +151,8 @@ pub(super) fn start(
             role.set_unpublished_bound(crate::quorum_log_setting::unpublished_bound(&*now));
             role.set_unpublished_bytes(crate::quorum_log_setting::unpublished_bytes(&*now));
             role.set_publish_on_roll(crate::quorum_log_setting::publish_on_roll(&*now));
-            role.set_owner_lost_wait(crate::writer::owner_lost::wait_of(&*now));
             #[cfg(feature = "writer")]
-            crate::forward_lapse::apply(&*now);
+            crate::forward::lapse::apply(&*now);
             // The lease says so while the open epoch's peers share a zone
             // (docs/specs/ebs-health D3).
             load.ebs()
@@ -149,7 +161,7 @@ pub(super) fn start(
                 && let Some(warning) =
                     crate::quorum_log_setting::epochs_held_warning(stats.epochs_held, &held_warned)
             {
-                eprintln!("{warning}");
+                oss_obs::warn!("quorum log replica holds many epochs", warning = &warning);
             }
             if let Some(gates) = role.copy_gates() {
                 gates.set_config(gates.config().followed(&*now));

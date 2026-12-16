@@ -8,9 +8,12 @@
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod routes;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod stop;
 
+use std::sync::Arc as Shared;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
-use std::sync::{Arc as Shared, OnceLock};
 use std::time::{Duration, Instant};
 
 use oss_cluster::placement::ROLE_SEARCH;
@@ -18,6 +21,8 @@ use oss_format::NodeLease;
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use routes::routes;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use stop::{StopDrain, stop_drain};
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 use std::sync::Arc;
@@ -48,6 +53,8 @@ pub trait Evacuate: Send + Sync {
 /// A node's readiness, shared by its endpoints and its lease writer.
 pub struct Readiness {
     draining: AtomicBool,
+    /// When the drain started; unset until it does.
+    drain_started: OnceLock<Instant>,
     warming: AtomicBool,
     /// When the lease first said `search`, epoch milliseconds; 0 until then.
     search_since: AtomicI64,
@@ -57,8 +64,6 @@ pub struct Readiness {
     stamps_ramp: bool,
     /// What a drain evacuates first, when the node holds copies.
     evacuation: OnceLock<Shared<dyn Evacuate>>,
-    /// When draining started.
-    draining_at: OnceLock<Instant>,
 }
 
 impl std::fmt::Debug for Readiness {
@@ -74,12 +79,12 @@ impl Default for Readiness {
     fn default() -> Self {
         Self {
             draining: AtomicBool::new(false),
+            drain_started: OnceLock::new(),
             warming: AtomicBool::new(false),
             search_since: AtomicI64::new(0),
             ramp: AtomicI32::new(-1),
             stamps_ramp: false,
             evacuation: OnceLock::new(),
-            draining_at: OnceLock::new(),
         }
     }
 }
@@ -137,19 +142,30 @@ impl Readiness {
 
     /// Starts draining; whether this call did (false when already draining).
     pub fn start_draining(&self) -> bool {
-        let first = !self.draining.swap(true, Ordering::AcqRel);
-        if first {
-            let _ = self.draining_at.set(Instant::now());
-        }
-        first
+        // The start is set before the flag, so a caller that sees the drain
+        // also sees when it started.
+        let _ = self.drain_started.get_or_init(Instant::now);
+        !self.draining.swap(true, Ordering::AcqRel)
     }
 
     /// Whether the node has drained for at least `settle`.
     #[must_use]
     pub fn settled(&self, settle: Duration) -> bool {
-        self.draining_at
+        self.drain_started
             .get()
             .is_some_and(|at| at.elapsed() >= settle)
+    }
+
+    /// Whether the node is still warming, so never yet ready, drained or not.
+    #[must_use]
+    pub fn is_warming(&self) -> bool {
+        self.warming.load(Ordering::Acquire)
+    }
+
+    /// How long the node has drained; `None` while it does not.
+    #[must_use]
+    pub fn draining_for(&self) -> Option<std::time::Duration> {
+        self.drain_started.get().map(Instant::elapsed)
     }
 
     /// A node whose lease says `search_since` and its ramp, for the slow start.

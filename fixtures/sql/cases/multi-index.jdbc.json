@@ -11,7 +11,7 @@
         "type": "keyword"
       }
     ],
-    "total": 8,
+    "total": 11,
     "datarows": [
       [
         "ann"
@@ -36,9 +36,18 @@
       ],
       [
         "zed"
+      ],
+      [
+        "bob"
+      ],
+      [
+        "bob"
+      ],
+      [
+        "cy"
       ]
     ],
-    "size": 8,
+    "size": 11,
     "status": 200
   }
 }

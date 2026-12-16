@@ -12,7 +12,7 @@ use crate::index::validation_failed;
 
 use super::action::{Action, Kind};
 use super::ids::IdGenerator;
-use super::ingest::{Ingest, IngestError};
+use super::ingest::{Ingest, IngestError, dropped};
 use super::reader::Op;
 use super::response::{Item, ItemResult};
 use super::target::{GroupJob, Owner, Planned, Target};
@@ -34,12 +34,16 @@ pub struct Bulk<'t, T: Target> {
     touched: Vec<(String, String)>,
     now_millis: u64,
     refresh: bool,
+    /// `refresh=wait_for`: refreshed as `true`, but no item says `forced_refresh`.
+    wait_for: bool,
     items: Vec<Item>,
     /// The heap bytes the items hold beyond the list itself.
     items_held: usize,
     indexes: HashMap<String, Result<Option<IndexInfo>, Exception>>,
     /// The heap bytes the remembered indexes hold beyond the map itself.
     indexes_held: usize,
+    /// What the target answered when asked to make each name, so a name is asked once.
+    made: HashMap<String, Result<bool, (u16, Exception)>>,
     written: Vec<(String, u32)>,
 }
 
@@ -61,12 +65,15 @@ impl<'t, T: Target> Bulk<'t, T> {
             touched: Vec::new(),
             now_millis,
             refresh,
+            wait_for: false,
             // ALLOC: one item an operation; a few dozen bytes each, bounded by the body.
             items: Vec::new(),
             items_held: 0,
             // ALLOC: one entry an index the request names.
             indexes: HashMap::new(),
             indexes_held: 0,
+            // ALLOC: one entry a name asked for, at most MAX_MADE.
+            made: HashMap::new(),
             // ALLOC: one entry a shard written.
             written: Vec::new(),
         }
@@ -77,6 +84,13 @@ impl<'t, T: Target> Bulk<'t, T> {
     #[must_use]
     pub fn with_ingest(mut self, ingest: &'t mut dyn Ingest) -> Self {
         self.ingest = Some(ingest);
+        self
+    }
+
+    /// Marks the refresh as `?refresh=wait_for`: no item says `forced_refresh`.
+    #[must_use]
+    pub fn with_wait_for(mut self, wait_for: bool) -> Self {
+        self.wait_for = wait_for;
         self
     }
 
@@ -265,7 +279,7 @@ impl<'t, T: Target> Bulk<'t, T> {
             }
             for item in &mut self.items {
                 if let ItemResult::Written { forced_refresh, .. } = &mut item.result {
-                    *forced_refresh = true;
+                    *forced_refresh = !self.wait_for;
                 }
             }
         }
@@ -335,8 +349,22 @@ impl<'t, T: Target> Bulk<'t, T> {
         let (info, via_alias) = match self.known(&item.index) {
             Ok(Some(found)) => found,
             Ok(None) => {
-                item.result = fail(404, lookup::missing(&item.index, a.require_alias));
-                return (item, None);
+                let made = if a.kind == Kind::Delete || a.require_alias {
+                    Ok(None)
+                } else {
+                    self.made(&item.index)
+                };
+                match made {
+                    Ok(Some(found)) => found,
+                    Ok(None) => {
+                        item.result = fail(404, lookup::missing(&item.index, a.require_alias));
+                        return (item, None);
+                    }
+                    Err((status, e)) => {
+                        item.result = fail(status, e);
+                        return (item, None);
+                    }
+                }
             }
             Err(e) => {
                 item.result = fail(400, e);
@@ -389,6 +417,7 @@ impl<'t, T: Target> Bulk<'t, T> {
                         IngestError::Rejected(reason) => {
                             fail(429, Exception::new("rejected_execution_exception", reason))
                         }
+                        IngestError::Dropped => dropped(&mut item, a.id.is_some()),
                     };
                     return (item, None);
                 }

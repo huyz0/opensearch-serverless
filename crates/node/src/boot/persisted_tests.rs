@@ -6,15 +6,17 @@ use oss_blob::{BlobStore, FsStore};
 use oss_meta::ClusterConfig;
 use oss_types::settings::Source;
 
-use super::{moved, node_config, over, refusals, warnings};
+use super::{moved, node_config, over, warnings};
 use crate::boot::config::NodeConfig;
 
 #[path = "persisted_bulk_tests.rs"]
 mod bulk;
+#[path = "persisted_copies_tests.rs"]
+mod copies;
 #[path = "persisted_merge_tests.rs"]
 mod merge;
 
-struct Held(BTreeMap<&'static str, &'static str>);
+pub(super) struct Held(BTreeMap<&'static str, &'static str>);
 
 impl Source for Held {
     fn value(&self, key: &str) -> Option<&str> {
@@ -22,11 +24,11 @@ impl Source for Held {
     }
 }
 
-fn held(pairs: &[(&'static str, &'static str)]) -> Held {
+pub(super) fn held(pairs: &[(&'static str, &'static str)]) -> Held {
     Held(pairs.iter().copied().collect())
 }
 
-fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+pub(super) fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
     move |key| {
         [
             ("OSS_NODE_ID", "n1"),
@@ -82,10 +84,20 @@ fn a_value_the_setting_refuses_takes_the_default_and_is_named() {
 
 #[test]
 fn what_did_not_move_is_still_read_from_the_environment() {
-    let pairs = [("OSS_NODE_ID", "n7"), ("OSS_SCHEDULER_REFRESH_MS", "2000")];
+    let pairs = [("OSS_NODE_ID", "n7")];
     let c = NodeConfig::from_lookup(over(env(&pairs), &held(&[]))).expect("valid");
     assert_eq!(c.node_id, "n7");
-    assert_eq!(c.plugins.scheduler_refresh_millis, 2_000);
+}
+
+#[test]
+fn partitioned_hand_back_distinguishes_an_explicit_opt_out_from_absence() {
+    let pairs = [("OSS_HAND_BACK", "true")];
+    let absent = NodeConfig::from_lookup(over(env(&pairs), &held(&[]))).expect("valid");
+    assert!(!absent.hand_back_explicit);
+    let off = held(&[("serverless.placement.hand_back.enabled", "false")]);
+    let config = NodeConfig::from_lookup(over(env(&pairs), &off)).expect("valid");
+    assert!(config.hand_back_explicit);
+    assert!(!config.hand_back);
 }
 
 #[test]
@@ -106,6 +118,121 @@ fn each_moved_knob_is_registered_and_its_default_is_the_environments() {
     );
 }
 
+#[test]
+fn the_register_sets_the_security_knobs_and_the_environment_cannot() {
+    let pairs = [
+        ("OSS_SECURITY_REFRESH_MS", "2000"),
+        ("OSS_SECURITY_AUDIT_QUEUE", "7"),
+    ];
+    let held = held(&[
+        ("serverless.security.refresh_millis", "5000"),
+        ("serverless.security.audit.queue_size", "64"),
+        (
+            "serverless.security.audit.categories",
+            "FAILED_LOGIN,BAD_HEADERS",
+        ),
+        ("serverless.security.authn.anonymous", "true"),
+        ("serverless.security.authn.proxy.user_header", "x-user"),
+        ("serverless.security.authn.proxy.subjects", "proxy.example"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert_eq!(c.security_refresh_millis, 5000);
+    assert_eq!(c.security_audit.queue, 64);
+    assert_eq!(c.security_audit.names(), ["FAILED_LOGIN", "BAD_HEADERS"]);
+    let warned = warnings(&env(&pairs), &held);
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert!(
+        warned
+            .iter()
+            .any(|w| w.contains("serverless.security.refresh_millis")),
+        "{warned:?}"
+    );
+}
+
+#[test]
+fn a_secret_or_a_node_local_path_stays_in_the_environment() {
+    let kept = [
+        "OSS_SECURITY_ADMIN_HASH",
+        "OSS_SECURITY_JWT_KEY",
+        "OSS_SECURITY_PROXY_SECRET",
+        "OSS_SECURITY_LDAP_BIND_PASSWORD",
+        "OSS_SECURITY_LDAP_CA_FILE",
+        "OSS_SECURITY_AUDIT_FILE",
+    ];
+    let names: Vec<_> = moved().into_iter().map(|(var, _)| var).collect();
+    for var in kept {
+        assert!(!names.contains(&var), "{var} is a secret or a path");
+    }
+}
+
+#[test]
+fn a_security_knob_is_written_by_the_security_administrator_only() {
+    for (var, setting) in crate::security_setting::knobs::moved() {
+        assert!(
+            crate::security_runtime::admin_only_setting(setting.key),
+            "{var}: {} is open to any cluster settings writer",
+            setting.key
+        );
+    }
+    assert!(!crate::security_runtime::admin_only_setting(
+        "serverless.security.enabled"
+    ));
+}
+
+#[test]
+fn a_refusal_names_the_setting_not_the_variable() {
+    let held = held(&[
+        ("serverless.security.authn.ldap.url", "ldaps://dir.example"),
+        ("serverless.security.authn.oidc.audience_any", "false"),
+    ]);
+    let e = NodeConfig::from_lookup(over(env(&[]), &held)).expect_err("a user base is required");
+    let named = crate::security_setting::knobs::name_settings(&e);
+    assert!(
+        named.contains("[serverless.security.authn.ldap.user_base]"),
+        "{named}"
+    );
+    assert!(!named.contains("OSS_SECURITY_LDAP_USER_BASE"), "{named}");
+}
+
+#[test]
+fn a_write_that_would_stop_every_node_is_refused() {
+    use crate::security_setting::knobs::{check_merged, stale_jwt_rules};
+    let ok = held(&[("serverless.security.audit.categories", "NONE")]);
+    assert!(check_merged(&ok).is_ok());
+    for (key, value) in [
+        ("serverless.security.authn.ldap.url", "ldaps://dir.example"),
+        ("serverless.security.authn.jwt.require_exp", "maybe"),
+        ("serverless.security.audit.categories", "NOPE"),
+        ("serverless.security.authn.anonymous", "true\u{0}"),
+    ] {
+        let bad = held(&[(key, value)]);
+        let e = check_merged(&bad);
+        assert!(
+            key == "serverless.security.authn.anonymous" || e.is_err(),
+            "{key}"
+        );
+    }
+    let e = check_merged(&held(&[(
+        "serverless.security.authn.ldap.url",
+        "ldaps://d.example",
+    )]))
+    .expect_err("a user base is required");
+    assert!(
+        e.contains("serverless.security.authn.ldap.user_base"),
+        "{e}"
+    );
+    let pairs = [
+        ("OSS_SECURITY_JWT_KEY", "k"),
+        ("OSS_SECURITY_JWT_ISSUER", "me"),
+    ];
+    let stale = stale_jwt_rules(&env(&pairs)).expect("refused");
+    assert!(
+        stale.contains("serverless.security.authn.jwt.issuer"),
+        "{stale}"
+    );
+    assert!(stale_jwt_rules(&env(&[("OSS_SECURITY_JWT_ISSUER", "me")])).is_none());
+}
+
 fn root(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("oss-persisted-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -120,11 +247,22 @@ fn a_node_reads_the_register_once_at_start() {
     let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
     ClusterConfig::new(store, "")
         .expect("config")
-        .update(&[("serverless.reports.enabled", Some("false"))], &mut buf)
+        .update(
+            &[
+                ("serverless.reports.enabled", Some("false")),
+                ("serverless.janitor.checkpoints", Some("true")),
+                ("serverless.janitor.branch_drain_seconds", Some("120")),
+                ("serverless.lifecycle.stop_drain_millis", Some("15000")),
+            ],
+            &mut buf,
+        )
         .expect("update");
     let path = dir.to_string_lossy().into_owned();
     let pairs = [("OSS_FS_ROOT", path.as_str()), ("OSS_REPORTS", "true")];
     let (c, warned) = node_config(env(&pairs)).expect("config");
+    assert!(c.janitor_checkpoints);
+    assert_eq!(c.branch_drain_seconds, 120);
+    assert_eq!(c.stop_drain_millis, 15_000);
     assert!(!c.plugins.reports);
     assert_eq!(warned.len(), 1, "{warned:?}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -136,6 +274,8 @@ fn a_node_with_no_register_takes_the_defaults() {
     let path = dir.to_string_lossy().into_owned();
     let (c, warned) = node_config(env(&[("OSS_FS_ROOT", path.as_str())])).expect("config");
     assert!(c.plugins.reports);
+    assert!(!c.janitor_checkpoints);
+    assert_eq!(c.stop_drain_millis, 0, "off unless set");
     assert!(warned.is_empty(), "{warned:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -312,187 +452,49 @@ fn search_pipelines_come_from_the_register_and_their_variable_is_ignored_and_nam
     assert!(c.authoring.search_pipelines);
 }
 
-// docs/specs/ebs-settings AC-1
+// docs/specs/page-cache-file-limits AC-5
 #[test]
-fn the_copy_settings_are_read_from_the_register_and_their_variables_ignored() {
-    let local = [
-        ("OSS_LOCAL_COPY_DIR", "/data/copies"),
-        ("OSS_LOCAL_COPY_BYTES", "1048576"),
-    ];
-    let pairs = [
-        local[0],
-        local[1],
-        ("OSS_EBS_COPY_CONFIRM", "true"),
-        ("OSS_EBS_COPY_CONFIRM_WORKERS", "9"),
-        ("OSS_EBS_PUBLISH_AFTER_COPIES", "observe"),
-        ("OSS_EBS_MIN_COPIES", "5"),
-    ];
-    let none = held(&[]);
-    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
-    let copies = c.local_copy.expect("copies");
-    assert_eq!(copies.confirm, None, "the holder is off by default");
-    assert_eq!(c.publish_after_copies, None, "the gate is off by default");
-    let warned = warnings(&env(&pairs), &none);
-    for key in [
-        "serverless.copies.holder.enabled",
-        "serverless.copies.confirm.workers",
-        "serverless.copies.publish_gate",
-        "serverless.copies.min",
-    ] {
-        // Each moved variable set is named with its setting.
-        assert!(warned.iter().any(|w| w.contains(key)), "{key}: {warned:?}");
-    }
-    let set = held(&[
-        ("serverless.copies.holder.enabled", "true"),
-        ("serverless.copies.confirm.workers", "9"),
-        ("serverless.copies.confirm.queue", "17"),
-        ("serverless.copies.publish_gate", "enforce"),
-        ("serverless.copies.min", "1"),
-        ("serverless.copies.confirm_timeout_millis", "2500"),
+fn the_page_cache_limits_come_from_the_register_and_their_variables_are_ignored_and_named() {
+    let register = held(&[
+        ("serverless.page_cache.heap_bytes", "67108864"),
+        ("serverless.page_cache.demand_paging", "false"),
     ]);
-    let c = NodeConfig::from_lookup(over(env(&local), &set)).expect("valid");
-    let lane = c.local_copy.expect("copies").confirm.expect("holder on");
-    assert_eq!((lane.workers, lane.queue), (9, 17));
-    let gate = c.publish_after_copies.expect("gate on");
-    assert!(gate.enforce);
+    let vars = [("OSS_PAGE_CACHE_HEAP_BYTES", "999999999")];
+    let e = env(&vars);
+    let said = warnings(&e, &register);
+    assert!(
+        said.iter().any(|w| w.contains("OSS_PAGE_CACHE_HEAP_BYTES")
+            && w.contains("serverless.page_cache.heap_bytes")),
+        "{said:?}"
+    );
+    let config = NodeConfig::from_lookup(over(&e, &register)).expect("valid");
+    assert_eq!(config.tuning.limits.heap_bytes, 64 << 20);
+    assert!(!config.tuning.limits.demand_paging);
+    let none = NodeConfig::from_lookup(over(&e, &held(&[]))).expect("valid");
     assert_eq!(
-        (gate.rule.min_copies(), gate.rule.min_zones()),
-        (1, 1),
-        "zones capped at the copies, not refused"
-    );
-    assert_eq!(gate.deadline_millis, 2500);
-}
-
-// docs/specs/ebs-settings AC-2
-#[test]
-fn an_enforcing_variable_the_register_does_not_match_refuses_the_start() {
-    let enforce = [("OSS_EBS_PUBLISH_AFTER_COPIES", "enforce")];
-    let err = refusals(&env(&enforce), &held(&[])).expect_err("refused");
-    assert!(err.contains("serverless.copies.publish_gate"), "{err}");
-    let observe = held(&[("serverless.copies.publish_gate", "observe")]);
-    assert!(
-        refusals(&env(&enforce), &observe).is_err(),
-        "observe is weaker"
-    );
-    let enforced = held(&[("serverless.copies.publish_gate", "enforce")]);
-    assert_eq!(refusals(&env(&enforce), &enforced), Ok(()));
-    let weaker = [("OSS_EBS_PUBLISH_AFTER_COPIES", "observe")];
-    assert_eq!(refusals(&env(&weaker), &held(&[])), Ok(()), "only warned");
-}
-
-// docs/specs/ebs-settings AC-4
-#[test]
-fn the_holder_switch_leaves_a_node_that_holds_for_nobody_starting_and_warned() {
-    let on = held(&[("serverless.copies.holder.enabled", "true")]);
-    let c = NodeConfig::from_lookup(over(env(&[]), &on)).expect("starts");
-    assert_eq!(c.local_copy, None, "no directory: no copies, nothing held");
-    let warned = warnings(&env(&[]), &on);
-    assert!(
-        warned.iter().any(|w| w.contains("OSS_LOCAL_COPY_DIR")),
-        "{warned:?}"
-    );
-    let buckets = [
-        ("OSS_LOCAL_COPY_DIR", "/data/copies"),
-        ("OSS_LOCAL_COPY_BYTES", "1048576"),
-        ("OSS_BUCKETS_ENABLED", "true"),
-    ];
-    let c = NodeConfig::from_lookup(over(env(&buckets), &on)).expect("starts");
-    assert_eq!(c.local_copy.expect("copies").confirm, None);
-    let warned = warnings(&env(&buckets), &on);
-    assert!(warned.iter().any(|w| w.contains("buckets")), "{warned:?}");
-    let holder = &buckets[..2];
-    let c = NodeConfig::from_lookup(over(env(holder), &on)).expect("starts");
-    assert!(c.local_copy.expect("copies").confirm.is_some());
-    assert!(
-        !warnings(&env(holder), &on)
-            .iter()
-            .any(|w| w.contains("confirms no copies")),
-        "a holder is not warned"
+        none.tuning.limits.heap_bytes, 0,
+        "default, not the variable"
     );
 }
 
-// docs/specs/ebs-peer-reads AC-8
+// docs/specs/page-cache-file-limits AC-5
 #[test]
-fn the_peer_read_lane_is_read_from_the_register_and_needs_local_copies() {
-    let copies = [
-        ("OSS_LOCAL_COPY_DIR", "/data/copies"),
-        ("OSS_LOCAL_COPY_BYTES", "1048576"),
-    ];
-    let none = held(&[]);
-    let off = NodeConfig::from_lookup(over(env(&[]), &none)).expect("valid");
-    assert_eq!(off.peer_reads, None, "no local copies, nothing to serve");
-    let lane = NodeConfig::from_lookup(over(env(&copies), &none)).expect("valid");
-    let lane = lane.peer_reads.expect("served");
-    assert_eq!((lane.workers, lane.queue), (2, 32));
-    let set = held(&[
-        ("serverless.copies.peer_reads.workers", "6"),
-        ("serverless.copies.peer_reads.queue", "200"),
-    ]);
-    let lane = NodeConfig::from_lookup(over(env(&copies), &set)).expect("valid");
-    let lane = lane.peer_reads.expect("served");
-    assert_eq!((lane.workers, lane.queue), (6, 200));
-    // A refused value takes the default; the environment never sets it.
-    let bad = held(&[("serverless.copies.peer_reads.workers", "0")]);
-    let mut pairs = copies.to_vec();
-    pairs.push(("serverless.copies.peer_reads.queue", "7"));
-    let lane = NodeConfig::from_lookup(over(env(&pairs), &bad)).expect("valid");
-    let lane = lane.peer_reads.expect("served");
-    assert_eq!((lane.workers, lane.queue), (2, 32));
-    let warned = warnings(&env(&copies), &bad);
-    assert!(
-        warned
-            .iter()
-            .any(|w| w.contains("serverless.copies.peer_reads.workers")),
-        "{warned:?}"
+fn a_heap_bound_under_the_floor_is_named_in_a_warning() {
+    let none = |_: &str| None;
+    let said = warnings(
+        &none,
+        &held(&[("serverless.page_cache.heap_bytes", "1048576")]),
     );
-    // Past the eight workers a lane may have.
-    let many = held(&[("serverless.copies.peer_reads.workers", "9")]);
-    let lane = NodeConfig::from_lookup(over(env(&copies), &many)).expect("valid");
-    assert_eq!(lane.peer_reads.expect("served").workers, 2);
-}
-
-// docs/specs/ebs-peer-reads AC-9
-#[test]
-fn the_zone_is_the_node_attribute_the_registers_awareness_names() {
-    let none = held(&[]);
-    let c = NodeConfig::from_lookup(over(env(&[]), &none)).expect("valid");
-    assert_eq!(c.zone, None, "no attribute, no zone");
-    let pairs = [("OSS_NODE_ATTR_ZONE", " us-east-1a ")];
-    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
-    assert_eq!(c.zone.as_deref(), Some("us-east-1a"));
-    let blank = [("OSS_NODE_ATTR_ZONE", "  ")];
-    let c = NodeConfig::from_lookup(over(env(&blank), &none)).expect("valid");
-    assert_eq!(c.zone, None);
-    // The register names another attribute: that one is the zone.
-    let rack = held(&[(
-        "cluster.routing.allocation.awareness.attributes",
-        " , rack_id,zone",
-    )]);
-    let pairs = [
-        ("OSS_NODE_ATTR_ZONE", "us-east-1a"),
-        ("OSS_NODE_ATTR_RACK_ID", "r7"),
-    ];
-    let c = NodeConfig::from_lookup(over(env(&pairs), &rack)).expect("valid");
-    assert_eq!(c.zone.as_deref(), Some("r7"));
-    // The array form, as stock writes a list.
-    let array = held(&[
-        ("cluster.routing.allocation.awareness.attributes.0", " "),
-        (
-            "cluster.routing.allocation.awareness.attributes.1",
-            "rack_id",
-        ),
-    ]);
-    let pairs = [
-        ("OSS_NODE_ATTR_ZONE", "us-east-1a"),
-        ("OSS_NODE_ATTR_RACK_ID", "r9"),
-    ];
-    let c = NodeConfig::from_lookup(over(env(&pairs), &array)).expect("valid");
-    assert_eq!(c.zone.as_deref(), Some("r9"));
-    // The environment never names the awareness attribute.
-    let pairs = [
-        ("cluster.routing.allocation.awareness.attributes", "rack_id"),
-        ("OSS_NODE_ATTR_ZONE", "us-east-1a"),
-    ];
-    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
-    assert_eq!(c.zone.as_deref(), Some("us-east-1a"));
+    assert!(
+        said.iter()
+            .any(|w| w.contains("serverless.page_cache.heap_bytes") && w.contains("16777216")),
+        "{said:?}"
+    );
+    for fine in ["0", "16777216", "33554432"] {
+        let quiet = warnings(&none, &held(&[("serverless.page_cache.heap_bytes", fine)]));
+        assert!(
+            quiet.iter().all(|w| !w.contains("heap_bytes")),
+            "{fine}: {quiet:?}"
+        );
+    }
 }

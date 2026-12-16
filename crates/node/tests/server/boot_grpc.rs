@@ -12,11 +12,8 @@
 
 use crate::support;
 
-use bytes::Bytes;
 use oss_node::boot::{Node, NodeConfig, start};
 use oss_testkit::TempDir;
-use prost::Message;
-use prost_reflect::DynamicMessage;
 use serde_json::{Value, json};
 
 pub(crate) const DOCUMENT: &str = "/org.opensearch.protobufs.services.DocumentService/Bulk";
@@ -48,93 +45,10 @@ pub(crate) fn rest(node: &Node, method: &str, target: &str, body: Option<&str>) 
     (reply.status, json)
 }
 
-/// One unary call: `request` is protojson of `request_type`; the answer is protojson, or the
-/// `grpc-status` and message.
-pub(crate) fn grpc(
-    node: &Node,
-    path: &str,
-    request_type: &str,
-    response_type: &str,
-    request: &Value,
-) -> Result<Value, (u8, String)> {
-    let mut all = grpc_all(node, path, request_type, response_type, request)?;
-    assert_eq!(all.len(), 1, "a unary call answers one message");
-    Ok(all.remove(0))
-}
-
-/// As `grpc`, for a call that answers any number of messages.
-fn grpc_all(
-    node: &Node,
-    path: &str,
-    request_type: &str,
-    response_type: &str,
-    request: &Value,
-) -> Result<Vec<Value>, (u8, String)> {
-    let desc = oss_edge::proto_message(request_type);
-    let msg = DynamicMessage::deserialize(desc, request).expect("protojson request");
-    let encoded = msg.encode_to_vec();
-    let mut framed = vec![0u8];
-    framed.extend_from_slice(&u32::try_from(encoded.len()).expect("fits").to_be_bytes());
-    framed.extend_from_slice(&encoded);
-    let addr = node.grpc_addr().expect("a grpc listener");
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
-    let (status, message, raw) = rt.block_on(async {
-        let tcp = tokio::net::TcpStream::connect(addr)
-            .await
-            .expect("connects");
-        let (mut send, conn) = h2::client::handshake(tcp).await.expect("handshake");
-        tokio::spawn(async move {
-            let _ = conn.await;
-        });
-        let request = http::Request::builder()
-            .method("POST")
-            .uri(format!("http://node{path}"))
-            .header("content-type", "application/grpc")
-            .header("te", "trailers")
-            .body(())
-            .expect("request");
-        let (response, mut stream) = send.send_request(request, false).expect("sent");
-        stream.send_data(Bytes::from(framed), true).expect("body");
-        let response = response.await.expect("response");
-        let text = |h: &http::HeaderMap, n: &str| {
-            h.get(n).and_then(|v| v.to_str().ok()).map(str::to_owned)
-        };
-        let mut status = text(response.headers(), "grpc-status");
-        let mut message = text(response.headers(), "grpc-message");
-        let mut body = response.into_body();
-        let mut raw = Vec::new();
-        while let Some(data) = body.data().await {
-            let data = data.expect("data");
-            body.flow_control()
-                .release_capacity(data.len())
-                .expect("credit");
-            raw.extend_from_slice(&data);
-        }
-        if let Some(t) = body.trailers().await.expect("trailers") {
-            status = text(&t, "grpc-status");
-            message = text(&t, "grpc-message");
-        }
-        (status, message, raw)
-    });
-    let code: u8 = status.expect("a grpc-status").parse().expect("number");
-    if code != 0 {
-        return Err((code, message.unwrap_or_default()));
-    }
-    let mut messages = Vec::new();
-    let mut rest = raw.as_slice();
-    while let Some((head, tail)) = rest.split_at_checked(5) {
-        let len = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
-        let (body, after) = tail.split_at(len);
-        let reply =
-            DynamicMessage::decode(oss_edge::proto_message(response_type), body).expect("decodes");
-        messages.push(serde_json::to_value(&reply).expect("protojson"));
-        rest = after;
-    }
-    Ok(messages)
-}
+#[path = "boot_grpc_client.rs"]
+mod client;
+use client::grpc_all;
+pub(crate) use client::{grpc, grpc_as};
 
 pub(crate) fn index(node: &Node, name: &str) {
     let (status, body) = rest(node, "PUT", &format!("/{name}"), None);
@@ -267,6 +181,11 @@ fn query_table() -> Vec<(&'static str, Value, Value)> {
     let term = |f: &str, v: &str| json!({"term": {"field": f, "value": {"string": v}}});
     vec![
         (
+            "knn",
+            json!({"knn":{"v":{"vector":[1,0],"k":2}}}),
+            json!({"knn":{"field":"v","vector":[1,0],"k":2}}),
+        ),
+        (
             "match_all",
             json!({"match_all": {}}),
             json!({"matchAll": {}}),
@@ -327,7 +246,11 @@ fn query_table() -> Vec<(&'static str, Value, Value)> {
 fn search_over_grpc_answers_the_same_hits_as_rest_search() {
     let dir = TempDir::new("grpc-search");
     let node = boot(dir.path());
-    index(&node, "docs");
+    let mapping = json!({"settings":{"index.knn":true},"mappings":{"properties":{"v":{"type":"knn_vector","dimension":2,"method":{"name":"hnsw","engine":"lucene"}}}}});
+    assert_eq!(
+        rest(&node, "PUT", "/docs", Some(&mapping.to_string())).0,
+        200
+    );
     let docs = [
         ("1", json!({"n": 1, "t": "alpha"})),
         ("2", json!({"n": 2, "t": "beta"})),
@@ -336,6 +259,8 @@ fn search_over_grpc_answers_the_same_hits_as_rest_search() {
         ("5", json!({"n": 5, "t": "alpha beta"})),
     ];
     for (id, doc) in &docs {
+        let mut doc = doc.clone();
+        doc["v"] = json!([1, 0]);
         let put = rest(
             &node,
             "PUT",
@@ -404,8 +329,15 @@ fn stream_search_over_grpc_delivers_the_hits_rest_search_returns() {
             "size": 10
         }
     });
-    let pages =
-        grpc_all(&node, STREAM, "SearchRequest", "SearchResponse", &request).expect("streams");
+    let pages = grpc_all(
+        &node,
+        STREAM,
+        "SearchRequest",
+        "SearchResponse",
+        &request,
+        None,
+    )
+    .expect("streams");
     assert_eq!(pages.len(), 3);
     let streamed: Vec<String> = pages.iter().flat_map(ids_of_grpc).collect();
     assert_eq!(streamed, ids_of_rest(&via_rest));

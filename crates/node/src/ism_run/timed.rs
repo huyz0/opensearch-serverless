@@ -101,6 +101,11 @@ impl Backend for TimedBackend {
         self.run("the block", move |b| b.set_read_only(&index, on))
     }
 
+    fn set_closed(&self, index: &str, closed: bool) -> Result<(), String> {
+        let index = index.to_owned();
+        self.run("the blocks", move |b| b.set_closed(&index, closed))
+    }
+
     fn set_replicas(&self, index: &str, n: u32) -> Result<(), String> {
         let index = index.to_owned();
         self.run("the replica count", move |b| b.set_replicas(&index, n))

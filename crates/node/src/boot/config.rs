@@ -16,6 +16,7 @@ pub(super) mod geo;
 pub(super) mod local_copy;
 pub(super) mod ltr;
 pub(super) mod membership;
+pub(super) mod ml;
 mod orphans;
 mod packs;
 pub(super) mod page_cache;
@@ -30,6 +31,7 @@ pub(super) mod snapshots;
 pub(super) mod sql;
 mod store;
 mod store_debug;
+mod tenant;
 pub(super) mod write_limit;
 
 pub use store::StoreChoice;
@@ -47,6 +49,10 @@ pub struct NodeConfig {
     pub cluster: String,
     /// The deployment's base in the store: empty, or ending in `/`.
     pub base: String,
+    /// Named writable deployment to mount instead of a direct base.
+    pub branch: Option<String>,
+    /// Object prefix of the live source deployment.
+    pub branch_catalog: Option<String>,
     /// Where blobs live.
     pub store: StoreChoice,
     /// Where the HTTP server listens.
@@ -69,7 +75,12 @@ pub struct NodeConfig {
     pub janitor_every_millis: u64,
     /// `serverless.janitor.dry_run`: count what the janitor would delete and delete nothing. Off by default.
     pub janitor_dry_run: bool,
-    /// `serverless.buckets.enabled`: publish a bucket-named index's shards through the bucket. Off by default.
+    /// Guard standalone shard checkpoint slots during reclamation.
+    pub janitor_checkpoints: bool,
+    /// Enforced upper bound for outstanding branch operations after grant expiry.
+    pub branch_drain_seconds: u64,
+    /// `serverless.buckets.enabled`: own and publish a shard whose index
+    /// descriptor names a bucket through the bucket. Off by default.
     pub buckets_enabled: bool,
     /// Whether a node serves index templates and ingest pipelines.
     pub authoring: authoring::AuthoringConfig,
@@ -85,6 +96,8 @@ pub struct NodeConfig {
     pub plugin_max_request_bytes: u64,
     /// `serverless.plugins.timeout`, in milliseconds.
     pub plugin_timeout_millis: u64,
+    /// `OSS_PLUGIN_HINT_GAP_MS`: the shortest time between two announcements of one plugin topic.
+    pub plugin_hint_gap_millis: u64,
     /// `serverless.search.drain.settle`, in milliseconds: how long a drain waits for the lease to lose the search role; two thirds of the lease TTL unless set.
     pub drain_settle_millis: u64,
     /// `serverless.activation.hibernate_after_millis`; 0 never hibernates.
@@ -95,6 +108,9 @@ pub struct NodeConfig {
     pub give_back_after_millis: u64,
     /// `OSS_RETIRE_TIMEOUT_MS`: how long a stopping node spends publishing shards and giving heads back; 0 skips it.
     pub retire_timeout_millis: u64,
+    /// `serverless.lifecycle.stop_drain_millis`: how long a node told to stop
+    /// drains before it retires; 0 retires at once.
+    pub stop_drain_millis: u64,
     /// `serverless.activation.max_shards`; 0 is no cap.
     pub max_shards: usize,
     /// `serverless.activation.evict_after_millis`; 0 never evicts.
@@ -109,6 +125,8 @@ pub struct NodeConfig {
     pub hand_off: bool,
     /// `serverless.placement.hand_back.enabled`.
     pub hand_back: bool,
+    /// Whether placement hand-back was explicitly configured.
+    pub hand_back_explicit: bool,
     /// `serverless.wal.node_log.commits.staging`: the starting checkpoint age (60,000 ms) when commits are staged, else none; the cluster register then sets it.
     pub commit_checkpoint_millis: Option<u64>,
     /// `OSS_NODE_PACKS` and its two sizes: how small segment blobs are packed, else none.
@@ -127,7 +145,7 @@ pub struct NodeConfig {
     pub plugins: plugins::Switches,
     /// The `sltr` window and model cache bounds.
     pub ltr_bounds: ltr::Bounds,
-    /// `OSS_SCRIPT_CACHE_TTL`: seconds a stored script is trusted before the set is checked.
+    /// `serverless.scripting.cache_ttl_seconds`: seconds a stored script is trusted before the set is checked.
     pub script_cache_ttl_secs: u64,
     /// `serverless.security.enabled`: serve the security configuration API. On when an administrator is configured, off otherwise.
     pub security: bool,
@@ -137,6 +155,10 @@ pub struct NodeConfig {
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
     /// The LDAP domain (`OSS_SECURITY_LDAP_*`), when a URL is set.
     pub security_ldap: Option<crate::security_ldap::LdapSettings>,
+    /// The SAML domain's node-local values: its exchange key and a metadata file.
+    pub security_saml: crate::security_setting::saml::SamlBoot,
+    /// The trusted-proxy and anonymous domains (`OSS_SECURITY_PROXY_*`, `OSS_SECURITY_ANONYMOUS_AUTH`).
+    pub security_front: crate::security_setting::FrontSettings,
     /// The audit log (`OSS_SECURITY_AUDIT_*`).
     pub security_audit: crate::security_setting::AuditSettings,
     /// `OSS_SECURITY_REFRESH_MS`: how long a snapshot of the security configuration is used.
@@ -147,6 +169,8 @@ pub struct NodeConfig {
     pub nested: bool,
     /// `serverless.geospatial.index_fields` and `.max_buckets_per_request`.
     pub geo: geo::Geo,
+    /// What one ML agent run is bounded by.
+    pub ml_agent: ml::AgentBounds,
     /// `serverless.reader.vector_warm.at_open`.
     pub vector_warm_at_open: bool,
     /// `OSS_LOG_WINDOW_MILLIS`: the write-log window, 100, 200 or 250.
@@ -159,7 +183,7 @@ pub struct NodeConfig {
     pub painless_native_compile: bool,
     /// What the `extensions` and `training` pools take from the page cache.
     pub pool_sizes: budget::PoolSizes,
-    /// `OSS_EXTENSIONS_REPLAY_FUEL_FACTOR`: a replayed call's fuel and memory, times its record's.
+    /// `serverless.extensions.replay_fuel_factor`: a replayed call's fuel and memory, times its record's.
     pub extensions_replay_factor: u64,
     /// `OSS_STORE_USAGE`: count the store's requests and bytes per index and serve them at `GET /_serverless/usage`.
     pub store_usage: bool,
@@ -199,10 +223,8 @@ pub struct NodeConfig {
     pub zone: Option<String>,
     /// `OSS_EBS_PUBLISH_AFTER_COPIES` and its rule: the writer's copy gate; none is off.
     pub publish_after_copies: Option<copy_gate::PublishAfterCopies>,
-    /// `OSS_RESIDENT_PAGE_BYTES`: most demand-filled page bytes kept resident; 0 is the default.
-    pub resident_page_bytes: u64,
-    /// `OSS_PAGE_CACHE_EVICTION_CHANCES`: eviction passes a re-read disk-tier page survives; 1 is the plain CLOCK.
-    pub page_cache_eviction_chances: u8,
+    /// The page cache's resident bound, eviction chances and file limits.
+    pub tuning: page_cache::Tuning,
     /// `OSS_ROLES`: the lease's roles, `ingest` and `search`; none is coordinating-only.
     pub roles: Vec<&'static str>,
     /// How often the one sweeping node removes expired tombstones; 0 is off.
@@ -241,260 +263,9 @@ pub struct NodeConfig {
     pub meta: meta_timing::MetaTiming,
 }
 
-impl NodeConfig {
-    /// The configuration `get` names; a variable it does not know is unset.
-    ///
-    /// # Errors
-    ///
-    /// A message naming the variable that is missing or unusable.
-    pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let required = |key: &str| {
-            get(key)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| format!("{key} is required"))
-        };
-        let or = |key: &str, default: &str| {
-            get(key)
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| default.to_owned())
-        };
-        let node_id = required("OSS_NODE_ID")?;
-        let state_role = local_copy::state_role::read(&or, &node_id)?;
-        let store = StoreChoice::read(&required)?;
-        let base = or("OSS_BASE", "");
-        if !base.is_empty() && !base.ends_with('/') {
-            return Err(format!("OSS_BASE [{base}] must be empty or end in /"));
-        }
-        let http = or("OSS_HTTP_ADDR", "127.0.0.1:9200")
-            .parse()
-            .map_err(|e| format!("OSS_HTTP_ADDR: {e}"))?;
-        let memory_bytes: usize = or("OSS_MEMORY_BYTES", &(1usize << 30).to_string())
-            .parse()
-            .map_err(|e| format!("OSS_MEMORY_BYTES: {e}"))?;
-        if memory_bytes < MIN_MEMORY_BYTES {
-            return Err(format!(
-                "OSS_MEMORY_BYTES [{memory_bytes}] is below the {MIN_MEMORY_BYTES} the pools need"
-            ));
-        }
-        let lease_ttl_millis = lease_timing::ttl_millis(&get)?;
-        let lease_refresh_millis = lease_timing::refresh_millis(&get)?;
-        let index_confirm_millis: u64 = or("OSS_INDEX_CONFIRM_MS", "5000")
-            .parse()
-            .map_err(|e| format!("OSS_INDEX_CONFIRM_MS: {e}"))?;
-        let bounded = |key: &str, default: &str, low: u64, high: u64| -> Result<u64, String> {
-            let value: u64 = or(key, default)
-                .parse()
-                .map_err(|e| format!("{key}: {e}"))?;
-            if (low..=high).contains(&value) {
-                Ok(value)
-            } else {
-                Err(format!("{key} [{value}] is not within {low} to {high}"))
-            }
-        };
-        let flag = |key: &str, default: &str| match or(key, default).as_str() {
-            "true" => Ok(true),
-            "false" => Ok(false),
-            other => Err(format!("{key} is [{other}], not true or false")),
-        };
-        let janitor_every_millis = bounded("OSS_JANITOR_EVERY_MS", "60000", 1, u64::MAX)?;
-        let lease_peer_view = flag("OSS_LEASE_PEER_VIEW", "false")?;
-        let janitor_dry_run = flag("OSS_JANITOR_DRY_RUN", "false")?;
-        let buckets_enabled = flag("OSS_BUCKETS_ENABLED", "false")?;
-        let snapshots = snapshots::read(&flag, &or)?;
-        let authoring = authoring::read(&flag)?;
-        let plugin_policy = plugin_policy::read(&or);
-        let plugin_upstreams = or("OSS_PLUGIN_UPSTREAMS", "")
-            .split(',')
-            .map(str::trim)
-            .filter(|u| !u.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let plugin_max_request_bytes =
-            bounded("OSS_PLUGIN_MAX_REQUEST_BYTES", "10485760", 1, 1 << 40)?;
-        let plugin_timeout_millis = bounded("OSS_PLUGIN_TIMEOUT_MS", "30000", 1, 3_600_000)?;
-        let drain_settle_millis = lease_timing::drain_settle(lease_ttl_millis, &bounded)?;
-        let tail_overlay = flag("OSS_TAIL_OVERLAY", "true")?;
-        let commit_push = flag(
-            "OSS_COMMIT_PUSH",
-            if tail_overlay { "false" } else { "true" },
-        )?;
-        let proactive_takeover = flag("OSS_PROACTIVE_TAKEOVER", "true")?;
-        let hibernate_after_millis = bounded("OSS_HIBERNATE_AFTER_MS", "0", 0, 604_800_000)?;
-        let give_back_after_millis = bounded("OSS_GIVE_BACK_AFTER_MS", "0", 0, 86_400_000)?;
-        let retire_timeout_millis = bounded("OSS_RETIRE_TIMEOUT_MS", "25000", 0, 3_600_000)?;
-        let max_shards = bounded("OSS_MAX_SHARDS", "0", 0, 1_000_000)?;
-        let evict_after_millis = bounded("OSS_EVICT_AFTER_MS", "60000", 0, 604_800_000)?;
-        let evict_headroom_percent = bounded("OSS_EVICT_HEADROOM_PCT", "0", 0, 100)?;
-        let pinned_indexes = activation::pinned(&or("OSS_PINNED_INDEXES", ""));
-        let hand_off = flag("OSS_HAND_OFF", "false")?;
-        let hand_back = flag("OSS_HAND_BACK", "false")?;
-        let (commit_checkpoint_millis, commit_logged) = commits::read(&flag)?;
-        let knn = flag("OSS_KNN", "true")?;
-        let pool_sizes = budget::read(&bounded)?;
-        let extensions_replay_factor = bounded("OSS_EXTENSIONS_REPLAY_FUEL_FACTOR", "16", 1, 1024)?;
-        let (ltr, ltr_bounds) = (flag("OSS_LTR", "true")?, ltr::read(&bounded)?);
-        let plugins = plugins::read(&flag, &bounded, &or)?;
-        let (sql, sql_bounds) = (flag("OSS_SQL", "true")?, sql::read(&bounded)?);
-        let script_cache_ttl_secs = bounded("OSS_SCRIPT_CACHE_TTL", "10", 1, 3_600)?;
-        let security_refresh_millis = bounded("OSS_SECURITY_REFRESH_MS", "10000", 1000, 3_600_000)?;
-        let (security_admin, security_jwt) = crate::security_setting::read(&get)?;
-        let security = flag("OSS_SECURITY", &security_admin.is_some().to_string())?;
-        let store_usage = flag("OSS_STORE_USAGE", "true")?;
-        let store_usage_max_indices = bounded("OSS_STORE_USAGE_MAX_INDICES", "1000", 1, 1_000_000)?;
-        let tenant_levels = match or("OSS_TENANT_LEVELS", "observe").as_str() {
-            "off" => "off",
-            "observe" => "observe",
-            "enforce" => "enforce",
-            other => {
-                return Err(format!(
-                    "OSS_TENANT_LEVELS is [{other}], not off, observe or enforce"
-                ));
-            }
-        };
-        let tenant_budget_per_minute =
-            bounded("OSS_TENANT_BUDGET_PER_MINUTE", "2000", 1, 100_000_000)?;
-        let tenant_budget_small = bounded("OSS_TENANT_BUDGET_SMALL", "20", 1, 100_000_000)?;
-        let tenant_budget_standard = bounded("OSS_TENANT_BUDGET_STANDARD", "200", 1, 100_000_000)?;
-        let tenant_default_tier = match or("OSS_TENANT_DEFAULT_TIER", "").as_str() {
-            "" => "",
-            "small" => "small",
-            "standard" => "standard",
-            "large" => "large",
-            other => {
-                return Err(format!(
-                    "OSS_TENANT_DEFAULT_TIER is [{other}], not small, standard or large"
-                ));
-            }
-        };
-        let tenant_tick_millis = bounded("OSS_TENANT_TICK_MS", "10000", 10, 3_600_000)?;
-        let write_limit = write_limit::read(&bounded)?;
-        let search_slots = search_slots::read(&bounded)?;
-        let page_cache = page_cache::read(&or("OSS_PAGE_CACHE_DIR", ""), &bounded, &flag)?;
-        let proactive_rust_reapers_only = flag("OSS_PROACTIVE_RUST_REAPERS_ONLY", "true")?;
-        let proactive_reapers = bounded("OSS_PROACTIVE_REAPERS", "2", 1, 16)?;
-        let proactive_max_concurrent = bounded("OSS_PROACTIVE_MAX_CONCURRENT", "16", 1, 64)?;
-        let tombstone_sweep_millis = bounded("OSS_TOMBSTONE_SWEEP_MS", "3600000", 0, 604_800_000)?;
-        let (orphan_slice_budget, orphan_slice_millis) = orphans::read(&or)?;
-        let search_shard_action = flag("OSS_SEARCH_SHARD_ACTION", "true")?;
-        let search_shard_max_lease_age_millis = bounded(
-            "OSS_SEARCH_SHARD_ACTION_MAX_LEASE_AGE_MILLIS",
-            "10000",
-            1,
-            3_600_000,
-        )?;
-        let search_shard_max_concurrent =
-            bounded("OSS_SEARCH_SHARD_ACTION_MAX_CONCURRENT", "2", 1, 256)?;
-        let meta = meta_timing::parse(&bounded)?;
-        let refresh_visibility = REFRESH_VISIBILITY
-            .parse(&or("OSS_REFRESH_VISIBILITY", REFRESH_VISIBILITY.default()))
-            .map_err(|e| format!("OSS_REFRESH_VISIBILITY: {e}"))?;
-        Ok(Self {
-            node_id,
-            cluster: or("OSS_CLUSTER", "opensearch-serverless"),
-            base,
-            store,
-            http,
-            transport: or("OSS_TRANSPORT_ADDR", "127.0.0.1:9300")
-                .parse()
-                .map_err(|e| format!("OSS_TRANSPORT_ADDR: {e}"))?,
-            advertise: get("OSS_ADVERTISE_ADDR").filter(|v| !v.is_empty()),
-            memory_bytes,
-            lease_ttl_millis,
-            lease_refresh_millis,
-            lease_peer_view,
-            index_confirm_millis,
-            janitor_every_millis,
-            tombstone_sweep_millis,
-            write_limit,
-            search_slots,
-            search_queue: search_queue::read(&bounded, search_slots.slots)?,
-            edge: edge::read(&get, &bounded)?,
-            page_cache,
-            local_copy: local_copy::read(&or, &bounded)?,
-            peer_reads: local_copy::serving(&or, &bounded)?,
-            quorum_log: local_copy::quorum(&or, &bounded)?,
-            state_role,
-            zone: roles::zone(&get),
-            publish_after_copies: copy_gate::read(&or, &bounded)?,
-            resident_page_bytes: page_cache::read_resident(&bounded)?,
-            page_cache_eviction_chances: page_cache::read_chances(&bounded)?,
-            roles: roles::read(get("OSS_ROLES"))?,
-            orphan_slice_budget,
-            orphan_slice_millis,
-            janitor_dry_run,
-            buckets_enabled,
-            snapshots,
-            replication: replication::read(&flag, &or)?,
-            authoring,
-            plugin_policy,
-            plugin_upstreams,
-            plugin_max_request_bytes,
-            plugin_timeout_millis,
-            drain_settle_millis,
-            hibernate_after_millis,
-            commit_push,
-            give_back_after_millis,
-            retire_timeout_millis,
-            max_shards: usize::try_from(max_shards).unwrap_or(0),
-            evict_after_millis,
-            evict_headroom_percent,
-            write_pipeline_depth: bounded("OSS_WRITE_PIPELINE_DEPTH", "8", 1, 64)?,
-            pinned_indexes,
-            hand_off,
-            hand_back,
-            commit_checkpoint_millis,
-            commit_logged,
-            node_packs: packs::read(&flag, &bounded)?,
-            ltr,
-            sql,
-            ppl: flag("OSS_PPL", "true")?,
-            sql_bounds,
-            plugins,
-            ltr_bounds,
-            script_cache_ttl_secs,
-            security,
-            security_admin,
-            security_jwt,
-            security_ldap: crate::security_setting::read_ldap(&get)?,
-            security_audit: crate::security_setting::read_audit(&get)?,
-            security_refresh_millis,
-            knn,
-            nested: flag("OSS_NESTED", "true")?,
-            geo: geo::read(&flag, &bounded)?,
-            vector_warm_at_open: flag("OSS_VECTOR_WARM_AT_OPEN", "false")?,
-            log_window: write_limit::log_window::read(&get)?,
-            reader_ramp: reader_ramp::read(&get)?,
-            membership: membership::read(&or, &flag, &bounded)?,
-            painless_native_compile: flag("OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE", "true")?,
-            pool_sizes,
-            extensions_replay_factor,
-            store_usage,
-            tenant_levels,
-            tenant_budget_per_minute,
-            tenant_budget_small,
-            tenant_budget_standard,
-            tenant_default_tier,
-            tenant_tick_millis,
-            store_usage_max_indices: usize::try_from(store_usage_max_indices).unwrap_or(1000),
-            proactive_takeover,
-            early_revoke: flag("OSS_LEASE_EARLY_REVOKE", "true")?,
-            dead_lease_backoff: flag("OSS_DEAD_LEASE_BACKOFF", "false")?,
-            proactive_reapers: usize::try_from(proactive_reapers).unwrap_or(2),
-            proactive_rust_reapers_only,
-            proactive_max_concurrent: usize::try_from(proactive_max_concurrent).unwrap_or(16),
-            proactive_pass_millis: bounded("OSS_PROACTIVE_PASS_MS", "60000", 1, 3_600_000)?,
-            merge: crate::writer::MergeConfig::read(&get)?,
-            search_shard_action,
-            search_shard_max_lease_age_millis,
-            search_shard_max_concurrent: usize::try_from(search_shard_max_concurrent).unwrap_or(2),
-            tail_overlay,
-            refresh_visibility,
-            meta,
-        })
-    }
-}
 mod budget;
 mod lease_timing;
+mod lookup;
 pub(crate) mod meta_timing;
 #[cfg(test)]
 mod tests;

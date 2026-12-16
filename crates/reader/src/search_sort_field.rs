@@ -73,7 +73,7 @@ fn unmapped_field(ty: &str) -> Result<FieldType, ShardError> {
         "double" => FieldType::Double,
         "float" => FieldType::Float,
         "half_float" => FieldType::HalfFloat,
-        "text" => FieldType::Text,
+        "text" | "match_only_text" => FieldType::Text,
         "geo_point" => FieldType::GeoPoint,
         "scaled_float" => {
             return Err(ShardError::bad_request(Failure::plain(
@@ -82,10 +82,10 @@ fn unmapped_field(ty: &str) -> Result<FieldType, ShardError> {
             )));
         }
         "ip" | "binary" | "wildcard" | "constant_keyword" | "flat_object" | "unsigned_long"
-        | "date_nanos" | "match_only_text" | "search_as_you_type" | "token_count"
-        | "completion" | "integer_range" | "long_range" | "float_range" | "double_range"
-        | "date_range" | "ip_range" | "geo_shape" | "object" | "nested" | "alias"
-        | "knn_vector" | "rank_feature" | "rank_features" | "join" | "percolator" => {
+        | "date_nanos" | "search_as_you_type" | "token_count" | "completion" | "integer_range"
+        | "long_range" | "float_range" | "double_range" | "date_range" | "ip_range"
+        | "geo_shape" | "object" | "nested" | "alias" | "knn_vector" | "rank_feature"
+        | "rank_features" | "join" | "percolator" => {
             // ALLOC: error path; one message.
             return Err(unsupported(&format!("an [unmapped_type] of [{ty}]")));
         }
@@ -147,6 +147,9 @@ pub(crate) fn field_sort_with<S: BlobStore + 'static>(
             unmapped = Field {
                 ty: unmapped_field(ty)?,
                 analyzer: None,
+                search_analyzer: None,
+                quote_analyzer: None,
+                normalizer: None,
                 indexed: true,
                 doc_values: true,
                 knn: None,
@@ -194,17 +197,12 @@ fn typed_sort<S: BlobStore + 'static>(
             "the field [{name}] without doc values"
         )));
     }
-    if matches!(field.ty, FieldType::Unsupported(_)) {
+    let ty = field.read_ty(crate::mapping_served::Served::Sort);
+    if matches!(ty, FieldType::Unsupported(_)) {
         // ALLOC: error path; one message.
-        return Err(unsupported(&format!(
-            "{} [{name}]",
-            field.ty.refusal_name()
-        )));
+        return Err(unsupported(&format!("{} [{name}]", ty.refusal_name())));
     }
-    let numeric = !matches!(
-        field.ty,
-        FieldType::Keyword | FieldType::GeoPoint | FieldType::Ip
-    );
+    let numeric = !matches!(ty, FieldType::Keyword | FieldType::GeoPoint | FieldType::Ip);
     if !numeric && options.mode.is_some_and(SortMode::numeric_only) {
         return Err(shard_exception(
             // ALLOC: error path; one message.
@@ -226,7 +224,7 @@ fn typed_sort<S: BlobStore + 'static>(
     }
     let selector = selector(options.mode, reverse);
     let missing = options.missing.as_ref();
-    match &field.ty {
+    match ty {
         FieldType::Keyword => keyword_sort(name, reverse, selector, missing),
         // `IpFieldType.fielddataBuilder`: the sorted-set bytes, ordered as a keyword's.
         FieldType::Ip => {
@@ -368,6 +366,7 @@ fn numeric_sort(
         | FieldType::GeoPoint
         | FieldType::Ip
         | FieldType::Text
+        | FieldType::Wildcard
         | FieldType::Unsupported(_) => Err(unsupported("this field")),
     }
 }

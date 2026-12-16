@@ -254,7 +254,7 @@ fn a_dls_identity_is_refused_the_routes_that_cannot_carry_the_filter() {
 
 // docs/specs/security-complete AC-41
 #[test]
-fn an_unrestricted_identity_is_unchanged_and_an_include_list_still_grants_nothing() {
+fn an_unrestricted_identity_is_unchanged_and_an_include_list_shows_only_its_fields() {
     let dir = TempDir::new("boot-dls-plain");
     let plain =
         r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"]}]}"#;
@@ -286,8 +286,10 @@ fn an_unrestricted_identity_is_unchanged_and_an_include_list_still_grants_nothin
         admin(&n, "PUT", &format!("{API}/roles/r"), Some(fls)).0,
         200
     );
+    // An include list shows its fields (security-parity slice 5), with the dls it carries.
     let r = send(&n, USER, "POST", "/docs/_search", Some("{}"));
-    assert_eq!(r.0, 403, "{r:?}");
+    assert_eq!(r.0, 200, "{r:?}");
+    assert!(!r.1.contains("owner") && !r.1.contains("secret"), "{r:?}");
 }
 
 // docs/specs/security-complete AC-40

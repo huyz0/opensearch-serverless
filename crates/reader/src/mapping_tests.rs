@@ -314,8 +314,8 @@ fn analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard() {
     // another search analyzer or quote analyzer leaves the pin: the field is then
     // named by its analyzer, the first option that is not the default
     for extra in [
-        r#","search_analyzer":"whitespace""#,
-        r#","search_quote_analyzer":"whitespace""#,
+        r#","search_analyzer":"nope""#,
+        r#","search_quote_analyzer":"nope""#,
     ] {
         let m = read(&format!(r#"{{"type":"text","analyzer":"french"{extra}}}"#));
         assert_eq!(
@@ -333,11 +333,28 @@ fn analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard() {
     // standard is the default: neither it nor a standard search analyzer is an option
     let m = read(r#"{"type":"text","analyzer":"standard","search_analyzer":"standard"}"#);
     assert_eq!(f(&m).ty, FieldType::Text);
-    let m = read(r#"{"type":"text","search_analyzer":"whitespace"}"#);
+    let m = read(r#"{"type":"text","search_analyzer":"nope"}"#);
     assert_eq!(
         f(&m).ty,
         FieldType::Unsupported("a [text] field with [search_analyzer]".into())
     );
+    // an analyzer the index defines or a built-in may differ at search time:
+    // `analyzer` stays the index analyzer, the others say how a query is read
+    let all = |m: &Mapping| (f(m).analyzer, f(m).search_analyzer, f(m).quote_analyzer);
+    let some = |s: &str| Some(s.to_owned());
+    let m = read(r#"{"type":"text","analyzer":"french","search_analyzer":"standard"}"#);
+    assert_eq!(f(&m).ty, FieldType::Text);
+    assert_eq!(all(&m), (some("french"), some("standard"), None));
+    assert!(f(&m).diverges());
+    let m = read(r#"{"type":"text","analyzer":"standard","search_analyzer":"french"}"#);
+    assert_eq!(all(&m), (None, some("french"), None));
+    let m = read(r#"{"type":"text","analyzer":"french","search_quote_analyzer":"standard"}"#);
+    assert_eq!(all(&m), (some("french"), some("french"), some("standard")));
+    let m = read(r#"{"type":"text","analyzer":"french","search_analyzer":"whitespace"}"#);
+    assert_eq!(all(&m), (some("french"), some("whitespace"), None));
+    let m = read(r#"{"type":"text","analyzer":"french","search_analyzer":"french"}"#);
+    assert_eq!(all(&m), (some("french"), None, None));
+    assert!(!f(&m).diverges());
     // a pin is only for text
     let m = read(r#"{"type":"keyword","analyzer":"french"}"#);
     assert!(matches!(f(&m).ty, FieldType::Unsupported(_)));

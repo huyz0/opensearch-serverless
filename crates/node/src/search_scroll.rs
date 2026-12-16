@@ -305,7 +305,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let view = self.security_view(req)?;
         if view
             .as_ref()
-            .is_some_and(|v| !v.hidden.is_empty() || !v.masked.is_empty())
+            .is_some_and(|v| !v.include.is_empty() || !v.hidden.is_empty() || !v.masked.is_empty())
         {
             return Err(Answer::Rest(RestError::simple(
                 403,
@@ -451,6 +451,7 @@ mod tests {
             mapping: Arc::new(mapping),
             settings: settings(32),
             on_disks: false,
+            analysis: Default::default(),
         };
         let mut state = ScrollState {
             view: "view".to_owned(),

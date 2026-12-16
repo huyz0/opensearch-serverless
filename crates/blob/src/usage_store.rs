@@ -58,11 +58,13 @@ impl<S: BlobStore> BlobStore for UsageStore<S> {
         sink: &mut dyn ChunkSink,
     ) -> BlobResult<GetOutcome> {
         let _owner = self.ledger.enter(self.classifier.index_of(key));
+        let _timed = crate::cost::timed(crate::cost::Part::Store);
         self.inner.get(key, range, buf, sink)
     }
 
     fn put(&self, key: &str, body: &mut dyn ChunkSource, buf: &mut [u8]) -> BlobResult<()> {
         let _owner = self.ledger.enter(self.classifier.index_of(key));
+        let _timed = crate::cost::timed(crate::cost::Part::Store);
         self.inner.put(key, body, buf)
     }
 
@@ -73,11 +75,13 @@ impl<S: BlobStore> BlobStore for UsageStore<S> {
         buf: &mut [u8],
     ) -> BlobResult<CreateOutcome> {
         let _owner = self.ledger.enter(self.classifier.index_of(key));
+        let _timed = crate::cost::timed(crate::cost::Part::Store);
         self.inner.create_if_absent(key, body, buf)
     }
 
     fn head(&self, key: &str) -> BlobResult<Option<ObjectMeta>> {
         let _owner = self.ledger.enter(self.classifier.index_of(key));
+        let _timed = crate::cost::timed(crate::cost::Part::Store);
         self.inner.head(key)
     }
 
@@ -113,12 +117,14 @@ impl<S: BlobStore> BlobStore for UsageStore<S> {
         visit: &mut dyn FnMut(&str, u64),
     ) -> BlobResult<ListPage> {
         let _owner = self.ledger.enter(self.classifier.index_of(prefix));
+        let _timed = crate::cost::timed(crate::cost::Part::Store);
         // LIST: the caller's one page, passed through.
         self.inner.list_prefix(prefix, start_after, max_keys, visit)
     }
 
     fn read_register(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
         let _owner = self.ledger.enter(self.classifier.index_of(key));
+        let _timed = crate::cost::timed(crate::cost::Part::Store);
         self.inner.read_register(key, buf)
     }
 

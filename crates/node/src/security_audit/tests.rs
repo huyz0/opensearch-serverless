@@ -23,10 +23,11 @@ fn event<'a>(category: Category) -> Event<'a> {
         pattern: Some("/x"),
         status: Some(403),
         source: None,
+        remote: None,
     }
 }
 
-fn wait_for(buf: &Arc<Mutex<Vec<u8>>>, lines: usize) -> String {
+pub(super) fn wait_for(buf: &Arc<Mutex<Vec<u8>>>, lines: usize) -> String {
     let until = Instant::now().checked_add(Duration::from_secs(5)).unwrap();
     loop {
         let text = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
@@ -56,6 +57,28 @@ fn a_line_is_json_with_the_event_and_no_more() {
 }
 
 // docs/specs/security-complete AC-48
+// docs/specs/security-parity AC-17
+#[test]
+fn the_remote_address_is_written_when_the_edge_vouched_for_one() {
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let audit = Audit::start(
+        settings(&[]),
+        Some(Box::new(Shared(Arc::clone(&buf)))),
+        Box::new(|| 7),
+    )
+    .unwrap();
+    let mut e = event(Category::FailedLogin);
+    e.remote = Some("2001:db8::7".parse().unwrap());
+    audit.record(&e);
+    let text = wait_for(&buf, 1);
+    assert!(
+        text.contains(
+            ",\"audit_request_remote_address\":\"2001:db8::7\",\"audit_request_status\":403}"
+        ),
+        "{text}"
+    );
+}
+
 #[test]
 fn only_the_enabled_categories_are_written() {
     let buf = Arc::new(Mutex::new(Vec::new()));
@@ -190,4 +213,54 @@ fn a_sink_that_refuses_a_line_counts_it_as_dropped() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(audit.dropped(), 1);
+}
+
+// The queue size in force is the register's, not the start's.
+#[test]
+fn the_queue_limit_follows_the_register() {
+    use crate::security_runtime::SecurityRuntime;
+    let blobs: Arc<dyn oss_blob::BlobStore> = Arc::new(oss_blob::Emulator::new(1 << 24, 0));
+    let budget = oss_mem::MemoryBudget::new(
+        &oss_mem::BudgetConfig::new(64 << 20)
+            .with_pool(oss_mem::Pool::RequestBodies, 32 << 20)
+            .expect("config"),
+    );
+    let runtime = Arc::new(SecurityRuntime::new());
+    let state = Arc::new(
+        SecurityState::new(
+            &blobs,
+            "",
+            1 << 12,
+            10_000,
+            ("admin".into(), "x".into()),
+            &budget,
+            Arc::new(|| 0),
+        )
+        .expect("state")
+        .with_runtime(Arc::clone(&runtime)),
+    );
+    let (release, gate) = sync_channel(1);
+    let audit = Audit::start_with(
+        settings(&[("OSS_SECURITY_AUDIT_QUEUE", "1")]),
+        Some(Box::new(Blocked(gate))),
+        Box::new(|| 0),
+        Some((state, Arc::clone(&runtime))),
+    )
+    .unwrap();
+    assert_eq!(
+        audit.limit(),
+        1,
+        "the start's value until the register sets one"
+    );
+    runtime.apply(&std::collections::BTreeMap::from([(
+        "serverless.security.audit.queue_size".to_owned(),
+        "500".to_owned(),
+    )]));
+    assert_eq!(audit.limit(), 500);
+    for _ in 0..20 {
+        audit.record(&event(Category::FailedLogin));
+    }
+    assert!(audit.dropped() < 5, "{}", audit.describe());
+    assert!(audit.describe().contains("\"queue\":500"));
+    drop(release);
 }

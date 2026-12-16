@@ -54,7 +54,7 @@ impl Parser {
         self.atom(alias)
     }
 
-    fn atom(&mut self, alias: Option<&str>) -> Result<Pred, Error> {
+    pub(crate) fn atom(&mut self, alias: Option<&str>) -> Result<Pred, Error> {
         if self.eat_sym("(") {
             if self.is_word("select") {
                 return Err(Error::unsupported("a subquery is not supported"));

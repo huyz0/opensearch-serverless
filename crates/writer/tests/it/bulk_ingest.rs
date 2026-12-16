@@ -15,6 +15,7 @@ use serde_json::Value;
 #[derive(Default)]
 struct Records {
     applied: Vec<(String, String)>,
+    refreshed: usize,
 }
 
 impl Target for Records {
@@ -28,6 +29,7 @@ impl Target for Records {
             routing_shards: 1,
             routing_required: false,
             write_block: Default::default(),
+            read_block: false,
             split_max_bytes: None,
             min_copies: None,
             spare: None,
@@ -58,6 +60,7 @@ impl Target for Records {
     }
 
     fn refresh(&mut self, _: &IndexInfo, _: u32) -> Result<(), String> {
+        self.refreshed = self.refreshed.saturating_add(1);
         Ok(())
     }
 
@@ -79,6 +82,7 @@ impl Ingest for Fake {
         match id {
             "up" => Ok(source.to_ascii_uppercase()),
             "bad" => Err(IngestError::Failed("it broke".into())),
+            "drop" => Err(IngestError::Dropped),
             "down" => Err(IngestError::Unavailable("store is down".into())),
             _ => Err(IngestError::Missing),
         }
@@ -179,4 +183,69 @@ fn a_delete_skips_its_pipeline_and_without_ingest_a_pipeline_is_missing() {
     let (response, applied, _) = run(&item("1", "up"), false);
     assert_eq!(response["items"][0]["index"]["status"], 400);
     assert!(applied.is_empty());
+}
+
+#[test]
+fn a_dropped_item_answers_noop_at_version_minus_three_and_is_not_applied() {
+    // one item with an id, one without (stock names it `auto-generated`), one kept
+    let body = format!(
+        "{}{{\"index\":{{\"pipeline\":\"drop\"}}}}\n{{\"a\":\"x\"}}\n{}",
+        item("1", "drop"),
+        item("3", "up")
+    );
+    let (response, applied, _) = run(&body, true);
+    assert_eq!(response["errors"], false);
+    assert_eq!(applied, vec![("3".to_owned(), "{\"A\":\"X\"}".to_owned())]);
+    let items = response["items"].as_array().unwrap();
+    for (at, id) in [(0, "1"), (1, "auto-generated")] {
+        let it = &items[at]["index"];
+        assert_eq!(it["_id"], id);
+        assert_eq!(it["result"], "noop");
+        assert_eq!(it["status"], 200);
+        assert_eq!(it["_version"], -3);
+        assert_eq!(it["_shards"]["total"], 0);
+        assert!(
+            it.get("_seq_no").is_none() && it.get("_primary_term").is_none(),
+            "{it}"
+        );
+    }
+    assert_eq!(items[2]["index"]["result"], "created");
+}
+
+#[test]
+fn wait_for_refreshes_the_shard_but_is_not_a_forced_refresh() {
+    for (wait_for, forced) in [(false, true), (true, false)] {
+        let budget = BulkBudget::new(1 << 20, 2);
+        let config = StreamConfig {
+            slice_bytes: 64,
+            max_wait: Duration::from_secs(5),
+        };
+        let mut target = Records::default();
+        let mut ids = IdGenerator::new(0, [0; 6]);
+        let mut buffer = [0u8; 16];
+        let items = {
+            let mut bulk = Bulk::new(&mut target, &mut ids, 1, true).with_wait_for(wait_for);
+            stream(
+                &mut "{\"index\":{\"_id\":\"1\"}}\n{\"a\":1}\n".as_bytes(),
+                &mut buffer,
+                &Defaults {
+                    index: Some("i".into()),
+                    ..Defaults::default()
+                },
+                &budget,
+                config,
+                &mut bulk,
+            )
+            .unwrap();
+            bulk.finish().unwrap()
+        };
+        assert_eq!(
+            target.refreshed, 1,
+            "wait_for={wait_for} refreshes the shard"
+        );
+        let ItemResult::Written { forced_refresh, .. } = &items[0].result else {
+            panic!("written");
+        };
+        assert_eq!(*forced_refresh, forced, "wait_for={wait_for}");
+    }
 }

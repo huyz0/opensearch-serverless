@@ -240,7 +240,7 @@ fn another_nodes_or_a_malformed_id_is_refused() {
     assert_eq!(own.status, 404, "{}", own.text());
     let bad = call(&r, "GET", "/_tasks/junk", None);
     assert_eq!(bad.status, 400, "{}", bad.text());
-    let param = call(&r, "GET", "/_tasks?group_by=parents", None);
+    let param = call(&r, "GET", "/_tasks?parent_task_id=node-1:1", None);
     assert_eq!(param.status, 400, "{}", param.text());
 }
 

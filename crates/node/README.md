@@ -1,9 +1,19 @@
 # oss-node
 
+Use [live branches](../../docs/how-to/live-branches.md) to fork a catalog-backed
+deployment or one index while writers run. New live sources place journal
+partitions over the current ingest leases and hand busy shards back after a join.
+[Offline branches](../../docs/how-to/branch.md)
+support sealed prefixes.
+
 The node binary. Wires the roles together; each role is compiled in only when its Cargo feature (build switch) is on.
 
 ## Owns
 Process start-up, configuration loading, role selection. No domain logic: `src/main.rs` is wiring only, and the library (`src/lib.rs`) holds what is tested.
+
+Writer nodes read `serverless.janitor.checkpoints` at startup. This enables
+the [standalone shard checkpoint guard](../../docs/adr/0214-disposable-shard-checkpoints.md)
+for term sweeps. It defaults off and exposes no client API.
 
 ## Depends on
 Every role crate, each optional behind its feature: `reader` (default), `writer`, `coordinator`; and `oss-types` for the settings registry.

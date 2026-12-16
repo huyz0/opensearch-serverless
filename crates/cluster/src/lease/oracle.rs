@@ -44,6 +44,19 @@ impl Flight {
 pub struct LivenessOracle {
     membership: Arc<Membership>,
     flights: Mutex<HashMap<String, Arc<Flight>>>,
+    /// The last [`Self::is_revoked`] answer for each process and when it was
+    /// read, so a stall that makes many nodes try many shards of one owner
+    /// reads its lease once a [`REVOKED_MEMO_MILLIS`].
+    revoked: Mutex<HashMap<String, (i64, bool)>>,
+}
+
+/// How long, on the lease clock, an `is_revoked` answer serves the takes that follow it. A node
+/// that un-revokes itself meanwhile costs a refused take that retries.
+const REVOKED_MEMO_MILLIS: i64 = 1_000;
+
+/// Whether an answer read at `at` still serves at `now`.
+fn fresh(at: i64, now: i64) -> bool {
+    now.saturating_sub(at) < REVOKED_MEMO_MILLIS
 }
 
 /// Ends a revocation when dropped, so one that panics answers no and never
@@ -69,6 +82,8 @@ impl LivenessOracle {
             membership,
             // ALLOC: one entry a revocation in flight, at most the takeovers running.
             flights: Mutex::new(HashMap::new()),
+            // ALLOC: one entry a process asked about in the last second.
+            revoked: Mutex::new(HashMap::new()),
         }
     }
 
@@ -86,6 +101,34 @@ impl LivenessOracle {
             Ok(None) => false,
             Err(_) => true,
         }
+    }
+
+    /// Whether `node_id`'s lease is already marked revoked, or belongs to a
+    /// later process than `ephemeral_id`: one read, no write. Unlike
+    /// [`Self::revoke`] it never judges a lease dead by its clock or by its
+    /// absence, so it answers yes only to a revocation somebody else made. A
+    /// lease that is absent or cannot be read is not revoked.
+    pub fn is_revoked(&self, node_id: &str, ephemeral_id: Option<&str>) -> bool {
+        // ALLOC: one key a question.
+        let key = format!("{node_id}#{}", ephemeral_id.unwrap_or(""));
+        let now = self.membership.clock.now_millis();
+        if let Some((at, answer)) = lock(&self.revoked).get(&key).copied()
+            && fresh(at, now)
+        {
+            return answer;
+        }
+        let answer = match self.membership.read(node_id) {
+            Ok(Some(lease)) => {
+                lease.revoked || ephemeral_id.is_some_and(|e| e != lease.ephemeral_id)
+            }
+            Ok(None) | Err(_) => false,
+        };
+        let mut memo = lock(&self.revoked);
+        // What is still served is all that is kept: at most one entry for each
+        // process asked about in the last second.
+        memo.retain(|_, (at, _)| fresh(*at, now));
+        memo.insert(key, (now, answer));
+        answer
     }
 
     /// [`Membership::revoke`], shared among the revocations of one process

@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 use oss_coordinator::cat::health::answer;
 use oss_coordinator::cluster::health::{
-    Ebs, Health, NodeCondition, Params, Short, Status, compute_with_ebs, refuse,
+    ActiveShards, Ebs, Health, NodeCondition, Params, Short, Status, compute_with_ebs, invalid,
+    refuse,
 };
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
 
@@ -56,6 +57,7 @@ struct Ask {
     indices: Vec<String>,
     wait_for_status: Option<String>,
     wait_for_nodes: Option<NodeCondition>,
+    wait_for_active: Option<ActiveShards>,
     per_shard: bool,
 }
 
@@ -67,6 +69,24 @@ impl HealthService {
             // ALLOC: the name, once a node.
             cluster: cluster.to_owned(),
         }
+    }
+
+    /// The health of the whole cluster, as `GET /_cluster/health` answers it
+    /// with no index: no store request, the node count from the membership.
+    pub(crate) fn cluster_body(&self) -> Option<serde_json::Value> {
+        let ask = Ask {
+            indices: Vec::new(),
+            wait_for_status: None,
+            wait_for_nodes: None,
+            wait_for_active: None,
+            per_shard: false,
+        };
+        let health = self.compute(&ask);
+        // ALLOC: the body, a few hundred bytes with no index.
+        let mut out = Vec::new();
+        self.render(&mut out, (&health.0, &health.1), &ask, true)
+            .ok()?;
+        serde_json::from_slice(&out).ok()
     }
 
     /// The health, and what leases say of indices on node disks: each
@@ -116,10 +136,11 @@ impl HealthService {
         let deadline = Instant::now().checked_add(timeout);
         let mut health = self.compute(ask);
         loop {
-            if health
-                .0
-                .satisfied(ask.wait_for_status.as_deref(), ask.wait_for_nodes.as_ref())
-            {
+            if health.0.satisfied(
+                ask.wait_for_status.as_deref(),
+                ask.wait_for_nodes.as_ref(),
+                ask.wait_for_active,
+            ) {
                 return health;
             }
             let left = deadline.map_or(Duration::MAX, |d| {
@@ -146,24 +167,15 @@ impl HealthService {
             wait_for_active_shards: active.as_deref(),
             wait_for_events: events.as_deref(),
             level: level.as_deref().unwrap_or("cluster"),
+            indexed: req.path_param("index").is_some(),
         };
+        if let Some(reason) = invalid(&params) {
+            return Err(error(400, "illegal_argument_exception", reason));
+        }
         if let Some(reason) = refuse(&params) {
             return Err(error(501, "unsupported_health_parameter", reason));
         }
-        let wait_for_nodes = match req.param("wait_for_nodes") {
-            None => None,
-            Some(text) => Some(NodeCondition::parse(&text).ok_or_else(|| {
-                // ALLOC: error path; one message.
-                error(
-                    400,
-                    "invalid_parameter",
-                    format!(
-                        "wait_for_nodes must be a number, or one of >=N, >N, <=N, <N, ge(N), gt(N), \
-                         le(N), lt(N); got [{text}]"
-                    ),
-                )
-            })?),
-        };
+        let wait_for_nodes = params::wait_for_nodes(req.param("wait_for_nodes").as_deref())?;
         // ALLOC: one entry a name in the request, bounded by its length.
         let indices: Vec<String> = req
             .path_param("index")
@@ -184,6 +196,7 @@ impl HealthService {
             indices,
             wait_for_status: status.map(|s| s.into_owned()),
             wait_for_nodes,
+            wait_for_active: active.and_then(|a| ActiveShards::parse(&a).ok()),
             per_shard: level.as_deref() == Some("shards"),
         };
         let format = req.param("format").map(|f| f.into_owned());
@@ -219,8 +232,11 @@ impl HealthService {
             .map_err(RestError::illegal_argument)?;
             return send_table(resp, &table);
         }
-        let satisfied =
-            health.satisfied(ask.wait_for_status.as_deref(), ask.wait_for_nodes.as_ref());
+        let satisfied = health.satisfied(
+            ask.wait_for_status.as_deref(),
+            ask.wait_for_nodes.as_ref(),
+            ask.wait_for_active,
+        );
         let status = if satisfied { 200 } else { 408 };
         // ALLOC: the body, bounded by the indices and shards asked about.
         let mut out = Vec::new();
@@ -348,6 +364,7 @@ impl crate::assemble::Assembled {
         mut self,
         source: Arc<dyn HealthSource>,
         (node, cluster, http): (&str, &str, std::net::SocketAddr),
+        io: crate::nodes_route::io::NodeIo,
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
         let (role, repair) = (Arc::clone(&self.role), Arc::clone(&self.repair));
@@ -357,6 +374,17 @@ impl crate::assemble::Assembled {
         let tail_writer = Arc::clone(&self.role);
         let nodes = Arc::new(
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
+                .with_page_cache(Arc::clone(self.search.page_cache()))
+                .with_connections(self.router.connection_counters())
+                .with_io(io)
+                .with_search_slots({
+                    let search = Arc::clone(&self.search);
+                    Arc::new(move || {
+                        search
+                            .search_slots_report()
+                            .map(|r| crate::nodes_route::gate_counts(&r))
+                    })
+                })
                 .with_quorum_log(Box::new(move || {
                     let replica = quorum.get().and_then(|s| s.stats_json());
                     crate::quorum_peer::section(replica, writer.quorum_log_section_stats())
@@ -383,11 +411,19 @@ impl crate::assemble::Assembled {
                 })),
         );
         let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
+        let for_monitors = Arc::clone(&health);
+        // A second node's set is not reached: the slot is set once.
+        let _ = self
+            .cluster_health
+            .set(Box::new(move || for_monitors.cluster_body()));
         self.router = routes(self.router, health)
             .and_then(|r| crate::info_route::routes(r, info))
-            .and_then(|r| crate::nodes_route::routes(r, nodes))
+            .and_then(|r| crate::nodes_route::routes(r, Arc::clone(&nodes)))
             .and_then(|r| crate::cat_node_route::routes(r, source, node))
-            .and_then(|r| crate::plugins::cat_routes(r, node))
+            .and_then(|r| {
+                nodes.set_routes(r.registrations().collect());
+                crate::plugins::cat_routes(r, node)
+            })
             .map_err(crate::assemble::AssembleError::Route)?;
         Ok(self)
     }
@@ -434,46 +470,4 @@ fn copies_section(gates: Option<String>, parts: &[(&str, Option<String>)]) -> Op
 }
 
 #[cfg(all(test, feature = "reader"))]
-mod copies_section_tests {
-    use super::copies_section;
-
-    // docs/specs/ebs-repair AC-6
-    #[test]
-    fn the_repair_joins_the_gates_section_or_stands_alone() {
-        let repair = || Some("{\"pending\":1}".to_owned());
-        let none = [("repair", None), ("peer_reads", None)];
-        assert_eq!(copies_section(None, &none), None);
-        let gates = Some("{\"mode\":\"off\"}".to_owned());
-        assert_eq!(copies_section(gates.clone(), &none), gates);
-        let one = [("repair", repair()), ("peer_reads", None)];
-        assert_eq!(
-            copies_section(Some("{\"mode\":\"off\",\"x\":{}}".to_owned()), &one).as_deref(),
-            Some("{\"mode\":\"off\",\"x\":{},\"repair\":{\"pending\":1}}")
-        );
-        assert_eq!(
-            copies_section(None, &one).as_deref(),
-            Some("{\"repair\":{\"pending\":1}}")
-        );
-        assert_eq!(
-            copies_section(Some("{}".to_owned()), &one).as_deref(),
-            Some("{\"repair\":{\"pending\":1}}")
-        );
-    }
-
-    // docs/specs/ebs-peer-reads AC-7
-    #[test]
-    fn the_peer_reads_join_the_section_beside_the_repair() {
-        let both = [
-            ("repair", Some("{\"pending\":1}".to_owned())),
-            ("peer_reads", Some("{\"calls\":2}".to_owned())),
-        ];
-        assert_eq!(
-            copies_section(Some("{\"mode\":\"off\"}".to_owned()), &both).as_deref(),
-            Some("{\"mode\":\"off\",\"repair\":{\"pending\":1},\"peer_reads\":{\"calls\":2}}")
-        );
-        assert_eq!(
-            copies_section(None, &both[1..]).as_deref(),
-            Some("{\"peer_reads\":{\"calls\":2}}")
-        );
-    }
-}
+mod copies_section_tests;

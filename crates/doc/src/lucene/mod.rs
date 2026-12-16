@@ -5,13 +5,14 @@
 //!
 //! Ported from the field mappers' `parseCreateField`, `IdFieldMapper`,
 //! `SeqNoFieldMapper`, `VersionFieldMapper`, `SourceFieldMapper`,
-//! `FieldNamesFieldMapper` and `IgnoredFieldMapper` (server, OpenSearch
-//! 3.10), `RankFeatureFieldMapper`, `ParentJoinFieldMapper`, and
-//! `IndexingChain.invert`'s postings.
+//! `FieldNamesFieldMapper` and `IgnoredFieldMapper` (server, OpenSearch 3.10),
+//! `RankFeatureFieldMapper`, `ParentJoinFieldMapper`, and `IndexingChain.invert`'s postings.
 
+mod analyzers;
 mod block;
 mod builder;
 pub mod builtin;
+pub mod custom;
 pub mod derived;
 mod encode;
 pub(crate) mod fields;
@@ -68,6 +69,8 @@ pub struct Indexer {
     exact_knn: bool,
     /// The pinned analyzers of this index by the name a mapping gives them.
     modules: HashMap<String, Arc<dyn Analyze>>,
+    /// The analyzers the index defines in `index.analysis`.
+    custom: Option<Arc<custom::Registry>>,
     /// Where a field's `model_id` becomes a model, when the node serves them.
     pub(super) models: Option<Arc<dyn ModelLookup>>,
     /// Whether positions come with offsets, for term vectors.
@@ -97,6 +100,7 @@ impl Indexer {
             exact_knn: false,
             // ALLOC: one entry a pin, at most four.
             modules: HashMap::new(),
+            custom: None,
             models: None,
             offsets: false,
         }
@@ -113,15 +117,6 @@ impl Indexer {
     #[must_use]
     pub fn with_models(mut self, models: Arc<dyn ModelLookup>) -> Self {
         self.models = Some(models);
-        self
-    }
-
-    /// Analyzes a field whose mapping names `name` with `analyzer`, the
-    /// module a pin loaded, in place of the built-in analyzer.
-    #[must_use]
-    pub fn with_module(mut self, name: &str, analyzer: Arc<dyn Analyze>) -> Self {
-        // ALLOC: one entry a pin.
-        self.modules.insert(name.to_owned(), analyzer);
         self
     }
 
@@ -394,7 +389,7 @@ impl Indexer {
             let mut spec = if leaf.uses_exact_knn_values(!self.exact_knn) {
                 Spec::exact_vector()
             } else {
-                Spec::of(leaf)
+                Spec::in_mapping(leaf, mapping)
             };
             let model = self.model_of(leaf, value, &mut spec)?;
             if !spec.adds_anything() {
@@ -405,15 +400,14 @@ impl Indexer {
             let module = named
                 .and_then(|a| self.modules.get(a))
                 .map(|m| Metered::new(m.as_ref(), &spent));
-            let analyzer = named
-                .and_then(|a| self.builtin.get(a))
-                .unwrap_or(&self.analyzer);
+            let analyzer = self.analyzer_named(named)?;
+            let normalized = self.normalized(leaf, value)?;
             self.value(
                 out,
                 number,
                 name,
                 &spec,
-                value,
+                normalized.as_ref().unwrap_or(value),
                 (analyzer, module.as_ref().map(|m| m as _)),
             )?;
             if spec.field_names() {
@@ -454,6 +448,7 @@ impl Indexer {
                 }
             }
             (Shape::Keyword, FieldValue::Keyword(term)) => out.keyword(number, spec, term),
+            (Shape::Wildcard { .. }, FieldValue::Keyword(v)) => out.wildcard(number, name, v)?,
             (Shape::Ip, FieldValue::Ip(bytes)) => out.ip(number, spec, bytes),
             (Shape::Bool, FieldValue::Bool(b)) => {
                 let text = if *b { "T" } else { "F" };

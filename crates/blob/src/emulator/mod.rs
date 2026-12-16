@@ -13,12 +13,14 @@
 
 mod body;
 mod clock;
+mod control;
 mod delete;
 pub mod faults;
 pub mod hold;
 pub mod http;
 mod keys;
 mod register;
+mod versions;
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -36,8 +38,8 @@ use crate::store::{
     check_list,
 };
 use body::{StreamRate, span, stream};
-use faults::{Decision, Faults, Latency, OpControl, SplitMix64};
-use hold::{Hold, Holds, Release};
+use faults::{Decision, OpControl, SplitMix64};
+use hold::{Holds, Release};
 
 /// The bytes a GET is about to send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +63,7 @@ pub(crate) fn etag(tag: u64) -> String {
 /// The stored objects and the bytes they, and PUTs in flight, hold.
 #[derive(Debug, Default)]
 struct Objects {
+    history: versions::History,
     map: BTreeMap<String, Arc<Vec<u8>>>,
     /// The writer token stored with an object, as S3 keeps the
     /// `x-amz-meta-writer` header a PUT carried; only the HTTP front end
@@ -118,60 +121,6 @@ impl Emulator {
             keys: keys::KeyCounts::default(),
             stream: StreamRate::default(),
         }
-    }
-
-    /// Sets how long each request of kind `op` takes.
-    pub fn set_latency(&self, op: S3Op, latency: Latency) {
-        if let Some(c) = lock(&self.control).get_mut(op.index()) {
-            c.latency = latency;
-        }
-    }
-
-    /// Sets the most bytes a second one GET's body streams at; 0 lifts it.
-    pub fn set_stream_rate(&self, bytes_per_second: u64) {
-        self.stream.set(bytes_per_second);
-    }
-
-    /// Sets the random failure and throttle rates of kind `op`.
-    pub fn set_faults(&self, op: S3Op, faults: Faults) {
-        if let Some(c) = lock(&self.control).get_mut(op.index()) {
-            c.faults = faults;
-        }
-    }
-
-    /// Fails the next `n` requests of kind `op` with
-    /// [`BlobError::Unavailable`].
-    pub fn fail_next(&self, op: S3Op, n: u32) {
-        if let Some(c) = lock(&self.control).get_mut(op.index()) {
-            c.fail_next = n;
-        }
-    }
-
-    /// Throttles the next `n` requests of kind `op` with
-    /// [`BlobError::Throttled`].
-    pub fn throttle_next(&self, op: S3Op, n: u32) {
-        if let Some(c) = lock(&self.control).get_mut(op.index()) {
-            c.throttle_next = n;
-        }
-    }
-
-    /// Lets the next `n` requests of kind `op` take effect and then answers
-    /// them [`BlobError::Unavailable`], as when S3 commits a write but the
-    /// response never reaches the client. A retried conditional create then
-    /// finds its own object and gets [`CreateOutcome::AlreadyExists`].
-    pub fn lose_response_next(&self, op: S3Op, n: u32) {
-        if let Some(c) = lock(&self.control).get_mut(op.index()) {
-            c.lose_next = n;
-        }
-    }
-
-    /// Holds the next `n` requests of kind `op`, each at its own hold in
-    /// the order they arrive, until the hold is released: a request is
-    /// counted when it arrives and does nothing while held. A hold decides
-    /// the request's end, so it overrides any fault or lost response already
-    /// set for it; one never released fails after 60 s.
-    pub fn hold_next(&self, op: S3Op, n: u32) -> Vec<Arc<Hold>> {
-        self.holds.queue(op, n)
     }
 
     /// Bytes of object bodies stored now.
@@ -353,6 +302,7 @@ impl Emulator {
         }
         // ALLOC: one key, at most MAX_KEY_BYTES, checked by the caller.
         let old = objects.map.insert(key.to_owned(), Arc::new(data));
+        let old = objects.archive(key, writer, old);
         let old_len = old.map_or(0, |o| u64::try_from(o.len()).unwrap_or(u64::MAX));
         objects.stored = objects.stored.saturating_sub(old_len).saturating_add(len);
         objects.next_tag = objects.next_tag.saturating_add(1);
@@ -407,6 +357,9 @@ fn holds(objects: &Objects, key: &str, pre: Precondition<'_>) -> bool {
 
 /// Removes the object at `key` and what is stored with it.
 impl BlobStore for Emulator {
+    fn versions(&self) -> Option<&dyn crate::versions::Versions> {
+        Some(self)
+    }
     fn meter(&self) -> &Meter {
         &self.meter
     }

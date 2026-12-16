@@ -57,6 +57,7 @@ pub struct Exception {
     cause: Option<Box<Exception>>,
     own_root: bool,
     plain: bool,
+    null_reason: bool,
 }
 
 impl Exception {
@@ -100,7 +101,15 @@ impl Exception {
             cause: None,
             own_root: false,
             plain: false,
+            null_reason: false,
         }
+    }
+
+    /// Writes `reason` as `null`: a Java exception thrown with no message.
+    #[must_use]
+    pub fn with_null_reason(mut self) -> Self {
+        self.null_reason = true;
+        self
     }
 
     /// Makes this exception its own `root_cause`, whatever its cause: the
@@ -163,7 +172,11 @@ impl Exception {
         out.write_all(b"\"type\":")?;
         write_str(out, &self.kind)?;
         out.write_all(b",\"reason\":")?;
-        write_str(out, &self.reason)?;
+        if self.null_reason {
+            out.write_all(b"null")?;
+        } else {
+            write_str(out, &self.reason)?;
+        }
         for (key, value) in &self.metadata {
             out.write_all(b",")?;
             write_str(out, key)?;

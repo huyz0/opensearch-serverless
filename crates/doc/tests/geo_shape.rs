@@ -24,11 +24,14 @@ const VERSION: LuceneVersion = LuceneVersion {
 };
 
 const ON: ParseOptions = ParseOptions {
+    faiss_hnsw: false,
     knn: None,
     knn_models: false,
     nested: false,
     geo: true,
     percolator: false,
+    wildcard: false,
+    custom_analyzers: false,
 };
 
 fn mapping(params: &str) -> Result<Mapping, MappingError> {

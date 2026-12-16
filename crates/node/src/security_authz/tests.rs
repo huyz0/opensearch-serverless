@@ -31,6 +31,16 @@ fn rule_scan(method: Option<Method>, pattern: &str) -> Option<Rule> {
         .map(|(_, _, r)| *r)
 }
 
+// docs/specs/query-insights AC-8
+#[test]
+fn an_insights_route_is_all_access() {
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/_insights/top_queries"),
+        Rule::AllAccess
+    );
+    assert!(ALL_ACCESS.contains(&"/_insights/top_queries"));
+}
+
 // docs/specs/security-authz AC-6
 #[test]
 fn a_route_with_no_row_and_a_prefix_route_need_all_access() {

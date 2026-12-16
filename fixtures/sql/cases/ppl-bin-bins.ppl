@@ -1,0 +1,1 @@
+source=compat-sql | bin age bins=3 | fields name, age

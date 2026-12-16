@@ -41,9 +41,46 @@ fn aliases_replicas_and_bad_shapes_are_refused_not_stored() {
     // The strict behaviour, with the switch off (process-wide; nextest runs each test alone).
     oss_coordinator::indices::replicas::set_accepted(false);
     let index = |t: &str| format!(r#"{{"index_patterns":["a"],{t}}}"#);
+    assert!(
+        validate(
+            Kind::Index,
+            index(r#""template":{"aliases":{"x":{}}}"#).as_bytes()
+        )
+        .is_ok()
+    );
+    for bad in [
+        r#""template":{"aliases":{"x":{"filter":{"term":{"a":1}}}}}"#,
+        r#""template":{"aliases":{"{other}-x":{}}}"#,
+        r#""template":{"aliases":{"x*":{}}}"#,
+    ] {
+        assert_eq!(
+            refused(Kind::Index, &index(bad)),
+            (501, "unsupported_template"),
+            "{bad}"
+        );
+    }
+    // `{index}` is the index's name at a create, so it is a literal name here.
+    assert!(
+        validate(
+            Kind::Index,
+            index(r#""template":{"aliases":{"{index}-x":{}}}"#).as_bytes()
+        )
+        .is_ok()
+    );
+    // Each alone makes an alias name invalid: a capital, a leading sign, a path character.
+    for name in ["Ab", "-ab", "+ab", "a/b", "a#b"] {
+        assert_eq!(
+            refused(
+                Kind::Index,
+                &index(&format!(r#""template":{{"aliases":{{"{name}":{{}}}}}}"#))
+            ),
+            (400, "invalid_alias_name_exception"),
+            "{name}"
+        );
+    }
     assert_eq!(
-        refused(Kind::Index, &index(r#""template":{"aliases":{"x":{}}}"#)),
-        (501, "unsupported_template")
+        refused(Kind::Index, &index(r#""template":{"aliases":{"x":1}}"#)),
+        (400, "illegal_argument_exception")
     );
     assert!(
         validate(

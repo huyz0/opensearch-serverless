@@ -12,4 +12,4 @@ None: no request is added and the value is not read.
 
 ## Not covered
 
-`stored_fields`, `version` and `version_type` stay refused: they change the answer.
+`stored_fields` stays refused (it changes the answer); `version` and `version_type` are served ([get-version](../get-version/SPEC.md)).

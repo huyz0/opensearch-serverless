@@ -15,7 +15,7 @@ pub(super) fn ttl_millis(get: &impl Fn(&str) -> Option<String>) -> Result<i64, S
     Ok(ttl)
 }
 
-/// `OSS_LEASE_REFRESH_MS`: how often the fleet's leases are read, when set; at least 1.
+/// `OSS_LEASE_REFRESH_MS`: how often the fleet's leases are read, when set and not 0.
 pub(super) fn refresh_millis(get: &impl Fn(&str) -> Option<String>) -> Result<Option<u64>, String> {
     let Some(v) = get("OSS_LEASE_REFRESH_MS").filter(|v| !v.is_empty()) else {
         return Ok(None);
@@ -23,19 +23,21 @@ pub(super) fn refresh_millis(get: &impl Fn(&str) -> Option<String>) -> Result<Op
     let millis: u64 = v
         .parse()
         .map_err(|e| format!("OSS_LEASE_REFRESH_MS: {e}"))?;
-    if millis == 0 {
-        return Err("OSS_LEASE_REFRESH_MS is below 1".to_owned());
-    }
-    Ok(Some(millis))
+    // 0 is "as often as the lease is renewed".
+    Ok((millis != 0).then_some(millis))
 }
 
-/// `OSS_DRAIN_SETTLE_MS`: two thirds of the lease lifetime unless set, 1 to 60,000.
+/// `OSS_DRAIN_SETTLE_MS`: two thirds of the lease lifetime unless set (0 is unset), up to 60,000.
 pub(super) fn drain_settle(
     ttl_millis: i64,
     bounded: &impl Fn(&str, &str, u64, u64) -> Result<u64, String>,
 ) -> Result<u64, String> {
     let default = (ttl_millis.saturating_mul(2) / 3).clamp(1, 60_000);
-    bounded("OSS_DRAIN_SETTLE_MS", &default.to_string(), 1, 60_000)
+    // 0 is the default.
+    match bounded("OSS_DRAIN_SETTLE_MS", &default.to_string(), 0, 60_000)? {
+        0 => Ok(u64::try_from(default).unwrap_or(1)),
+        set => Ok(set),
+    }
 }
 
 impl super::NodeConfig {

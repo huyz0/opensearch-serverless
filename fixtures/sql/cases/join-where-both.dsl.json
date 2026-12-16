@@ -1,0 +1,126 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "explain": {
+    "Physical Plan": {
+      "Project [ columns=[a.name, b.n] ]": {
+        "Top [ count=200 ]": {
+          "BlockHashJoin[ conditions=( a.name = b.name ), type=JOIN, blockSize=[FixedBlockSize with size=10000] ]": {
+            "PointInTime [ compat-sql-b as b, pageSize=10000 ]": {
+              "request": {
+                "size": 200,
+                "query": {
+                  "bool": {
+                    "filter": [
+                      {
+                        "bool": {
+                          "adjust_pure_negative": true,
+                          "must": [
+                            {
+                              "range": {
+                                "n": {
+                                  "include_lower": false,
+                                  "include_upper": true,
+                                  "from": 10,
+                                  "boost": 1,
+                                  "to": null
+                                }
+                              }
+                            }
+                          ],
+                          "boost": 1
+                        }
+                      }
+                    ],
+                    "adjust_pure_negative": true,
+                    "boost": 1
+                  }
+                },
+                "from": 0,
+                "_source": {
+                  "includes": [
+                    "n",
+                    "name"
+                  ]
+                }
+              }
+            },
+            "useTermsFilterOptimization": false,
+            "PointInTime [ compat-sql as a, pageSize=10000 ]": {
+              "request": {
+                "size": 200,
+                "query": {
+                  "bool": {
+                    "filter": [
+                      {
+                        "bool": {
+                          "adjust_pure_negative": true,
+                          "must": [
+                            {
+                              "range": {
+                                "age": {
+                                  "include_lower": false,
+                                  "include_upper": true,
+                                  "from": 30,
+                                  "boost": 1,
+                                  "to": null
+                                }
+                              }
+                            }
+                          ],
+                          "boost": 1
+                        }
+                      }
+                    ],
+                    "adjust_pure_negative": true,
+                    "boost": 1
+                  }
+                },
+                "from": 0,
+                "_source": {
+                  "includes": [
+                    "name"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "description": "Hash Join algorithm builds hash table based on result of first query, and then probes hash table to find matched rows for each row returned by second query",
+    "Logical Plan": {
+      "Project [ columns=[a.name, b.n] ]": {
+        "Top [ count=200 ]": {
+          "Join [ conditions=( a.name = b.name ) type=JOIN ]": {
+            "Group": [
+              {
+                "Project [ columns=[a.name] ]": {
+                  "Filter [ conditions=[AND age GT 30] ]": {
+                    "TableScan": {
+                      "tableAlias": "a",
+                      "tableName": "compat-sql"
+                    }
+                  }
+                }
+              },
+              {
+                "Project [ columns=[b.name, b.n] ]": {
+                  "Filter [ conditions=[AND n GT 10] ]": {
+                    "TableScan": {
+                      "tableAlias": "b",
+                      "tableName": "compat-sql-b"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

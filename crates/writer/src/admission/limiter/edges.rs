@@ -81,3 +81,60 @@ fn an_append_of_exactly_half_the_target_grows_by_the_additive_step() {
     l.on_append(SECOND, 50 * MS, true);
     assert_eq!(l.stats().limit, 666, "4 / 666 is a hundredth of a slot");
 }
+
+#[test]
+fn a_queue_exactly_the_budget_old_still_admits_and_one_nanosecond_more_refuses() {
+    let l = WriteLimiter::new(100, 500, 1, 10);
+    let a = l.admit(0).expect("admitted");
+    let b = l.admit(0).expect("admitted");
+    a.queued();
+    b.queued();
+    let _ok = l.admit(500 * MS).expect("exactly the budget");
+    let refused = l.admit(500 * MS + 1).expect_err("one nanosecond over");
+    assert!(
+        refused.reason.contains("queued behind"),
+        "{}",
+        refused.reason
+    );
+}
+
+#[test]
+fn an_old_queue_still_admits_up_to_the_minimum() {
+    let l = WriteLimiter::new(100, 500, 2, 10);
+    let a = l.admit(0).expect("admitted");
+    a.queued();
+    let _b = l
+        .admit(5 * SECOND)
+        .expect("one in flight, the second is the minimum");
+    assert!(l.admit(5 * SECOND).is_err(), "the third is beyond it");
+}
+
+#[test]
+fn staging_a_queued_write_makes_its_wait_the_stores_and_clears_the_queue() {
+    let l = WriteLimiter::new(100, 500, 1, 10);
+    let a = l.admit(0).expect("admitted");
+    let b = l.admit(0).expect("admitted");
+    a.queued();
+    b.queued();
+    a.staged(2 * SECOND);
+    b.staged(2 * SECOND);
+    let _c = l
+        .admit(2 * SECOND + MS)
+        .expect("staged a moment ago, no queue");
+    assert_eq!(l.stats().limit, 10);
+}
+
+#[test]
+fn marking_a_dropped_permit_changes_nothing() {
+    let l = WriteLimiter::new(100, 500, 1, 10);
+    let a = l.admit(0).expect("admitted");
+    let kept = a.inner.clone();
+    drop(a);
+    let late = Permit {
+        inner: kept,
+        key: 1,
+    };
+    late.queued();
+    late.staged(SECOND);
+    assert_eq!(l.stats().in_flight, 0);
+}

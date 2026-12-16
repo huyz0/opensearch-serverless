@@ -24,14 +24,17 @@ fn unscoped_health_is_yellow_with_the_writers_short_shards_unassigned() {
     };
     let h = compute_with_short(Ok(3), &[], false, short);
     assert_eq!((h.status, h.short_shards), (Status::Yellow, 5));
-    assert!(!h.satisfied(Some("green"), None), "a wait for green waits");
     assert!(
-        h.satisfied(Some("yellow"), None),
+        !h.satisfied(Some("green"), None, None),
+        "a wait for green waits"
+    );
+    assert!(
+        h.satisfied(Some("yellow"), None, None),
         "a wait for yellow is met"
     );
     let red = compute_with_short(Err(()), &[], false, short);
     assert_eq!(red.status, Status::Red, "red wins");
-    assert!(!red.satisfied(Some("yellow"), None));
+    assert!(!red.satisfied(Some("yellow"), None, None));
 }
 
 // docs/specs/ebs-settings AC-13
@@ -92,11 +95,13 @@ fn yellow_is_reported_as_its_word_and_a_wait_for_it_is_accepted() {
         wait_for_active_shards: None,
         wait_for_events: None,
         level: "cluster",
+        indexed: false,
     };
     assert_eq!(refuse(&params), None);
     let red = Params {
         wait_for_status: Some("red"),
         ..params
     };
-    assert!(refuse(&red).is_some_and(|m| m.contains("for want of copies")));
+    // Red is the lowest status: a wait for it is accepted and met at once.
+    assert_eq!(refuse(&red), None);
 }

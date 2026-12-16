@@ -21,7 +21,7 @@ fn untimed(text: &str) -> String {
 }
 
 #[test]
-fn a_body_timeout_changes_nothing_and_a_bad_one_is_refused() {
+fn a_body_timeout_that_is_not_spent_changes_nothing_and_a_bad_one_is_refused() {
     let (status, plain) = post(r#"{"query":{"match_all":{}}}"#);
     assert_eq!(status, 200, "{plain}");
     for timeout in [r#""30s""#, r#""1.5m""#, "-1", "0", r#""100ms""#] {
@@ -56,11 +56,9 @@ fn a_body_profile_false_and_stats_change_nothing() {
         assert_eq!(status, 200, "{extra}: {text}");
         assert_eq!(untimed(&text), untimed(&plain), "{extra}");
     }
-    for extra in [r#""profile":true"#, r#""stats":[1]"#] {
-        let (status, text) = post(&format!("{{{extra}}}"));
-        assert_eq!(status, 400, "{extra}: {text}");
-        assert!(text.contains("is not supported by this node yet"), "{text}");
-    }
+    let (status, text) = post(r#"{"stats":[1]}"#);
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("is not supported by this node yet"), "{text}");
 }
 
 #[test]

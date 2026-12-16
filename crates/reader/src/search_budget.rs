@@ -63,11 +63,9 @@ pub fn hits_bytes_at_effort<S: BlobStore + 'static>(
         .iter()
         .filter_map(|agg| agg.terms.as_deref().map(|spec| (agg, spec)))
         .fold(0usize, |total, (agg, _)| {
-            let keyword = shard
-                .meta
-                .mapping
-                .get(&agg.field)
-                .is_some_and(|f| f.ty == FieldType::Keyword);
+            let keyword = shard.meta.mapping.get(&agg.field).is_some_and(|f| {
+                *f.read_ty(crate::mapping_served::Served::TermsAgg) == FieldType::Keyword
+            });
             total.saturating_add(if keyword {
                 keyword_subs::reserved(shard, agg, keyword_collect::Parent::TOP, ranges)
             } else {
@@ -107,7 +105,13 @@ pub fn hits_bytes_at_effort<S: BlobStore + 'static>(
         ))
         .saturating_add(crate::search_collapse_inner::reserved(source, shard))
         .saturating_add(crate::suggest_term::reserved(
-            source.suggest.as_deref().unwrap_or_default(),
+            source.suggest.as_ref().map_or(&[], |s| s.terms.as_slice()),
+        ))
+        .saturating_add(crate::suggest_phrase::reserved(
+            source
+                .suggest
+                .as_ref()
+                .map_or(&[], |s| s.phrases.as_slice()),
         ))
 }
 

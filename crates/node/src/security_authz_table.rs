@@ -5,7 +5,8 @@
 use oss_rest::Method;
 
 use super::{
-    ALL_ACCESS, GET, HANDLER, NODES_INFO, NODES_STATS, RULES, Rule, doc_reads, knn, maintenance,
+    ALL_ACCESS, GET, HANDLER, NODES_INFO, NODES_STATS, RULES, Rule, doc_reads, ids, knn,
+    maintenance, notifications,
 };
 
 const CLUSTER_STATS: Rule = Rule::Cluster("cluster:monitor/stats");
@@ -17,6 +18,7 @@ const DISCOVERY: &[(&[Method], &str, Rule)] = &[
     (GET, "/_nodes/{node_id}/{metric}", NODES_INFO),
     (GET, "/_nodes/{node_id}/info/{metric}", NODES_INFO),
     (GET, "/_nodes/stats/info/{metric}", NODES_INFO),
+    (GET, "/_trace/{trace_id}", NODES_STATS),
     (GET, "/_nodes/stats", NODES_STATS),
     (GET, "/_nodes/stats/{metric}", NODES_STATS),
     (GET, "/_nodes/stats/stats/{metric}", NODES_STATS),
@@ -66,8 +68,11 @@ pub(super) fn table() -> &'static std::collections::HashMap<&'static str, Entry>
             .iter()
             .chain(DISCOVERY.iter())
             .chain(doc_reads::RULES.iter())
+            .chain(ids::RULES.iter())
             .chain(knn::RULES.iter())
             .chain(maintenance::RULES.iter())
+            .chain(notifications::RULES.iter())
+            .chain(super::handler::SSL.iter())
         {
             if let Entry::Rows(rows) = map
                 .entry(*pattern)

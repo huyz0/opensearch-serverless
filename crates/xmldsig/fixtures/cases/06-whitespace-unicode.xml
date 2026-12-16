@@ -1,0 +1,3 @@
+<root xmlns:s="urn:saml"><target ID="target">  <s:a>  </s:a>
+	<s:b>é ü 日本 😀</s:b>
+</target><sig/></root>

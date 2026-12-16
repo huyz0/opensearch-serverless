@@ -45,6 +45,7 @@ impl DocSink for BulkService {
             routing: None,
             pipeline: None,
             require_alias: false,
+            index_map: None,
         };
         let items = self
             .apply(&defaults, &body(index, docs)?)

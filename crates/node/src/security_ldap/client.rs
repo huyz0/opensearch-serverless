@@ -3,6 +3,8 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+
+pub use super::address::Address;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +24,10 @@ const SEARCH_REQUEST: u8 = 0x63;
 const SEARCH_ENTRY: u8 = 0x64;
 const SEARCH_DONE: u8 = 0x65;
 const SIZE_LIMIT_EXCEEDED: u32 = 4;
+const EXTENDED_REQUEST: u8 = 0x77;
+const EXTENDED_RESPONSE: u8 = 0x78;
+/// The StartTLS extended operation (RFC 4511, 4.14).
+const STARTTLS_OID: &[u8] = b"1.3.6.1.4.1.1466.20037";
 
 /// A TCP stream whose every read and write is bounded by one deadline, so a
 /// server that sends a byte at a time cannot outlast it.
@@ -60,11 +66,51 @@ impl Write for Timed {
     }
 }
 
-trait Wire: Read + Write {}
+/// The connection under a session: plain until TLS starts, then TLS over the same stream.
+enum Link {
+    Plain(Timed),
+    Tls(Box<StreamOwned<ClientConnection, Timed>>),
+    /// Only while the plain stream moves under TLS.
+    Moving,
+}
 
-impl Wire for Timed {}
+impl Link {
+    fn timed(&mut self) -> Option<&mut Timed> {
+        match self {
+            Link::Plain(t) => Some(t),
+            Link::Tls(s) => Some(&mut s.sock),
+            Link::Moving => None,
+        }
+    }
+}
 
-impl Wire for StreamOwned<ClientConnection, Timed> {}
+impl Read for Link {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Link::Plain(t) => t.read(buf),
+            Link::Tls(s) => s.read(buf),
+            Link::Moving => Err(std::io::ErrorKind::NotConnected.into()),
+        }
+    }
+}
+
+impl Write for Link {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Link::Plain(t) => t.write(buf),
+            Link::Tls(s) => s.write(buf),
+            Link::Moving => Err(std::io::ErrorKind::NotConnected.into()),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Link::Plain(t) => t.flush(),
+            Link::Tls(s) => s.flush(),
+            Link::Moving => Err(std::io::ErrorKind::NotConnected.into()),
+        }
+    }
+}
 
 /// An entry of a search: its DN and its attributes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,64 +131,13 @@ impl Entry {
             .and_then(|(_, v)| v.first())
             .map(String::as_str)
     }
-}
 
-/// A directory address: `ldap://` or `ldaps://`, a host and a port.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Address {
-    /// Whether the connection is TLS.
-    pub tls: bool,
-    /// The host.
-    pub host: String,
-    /// The port.
-    pub port: u16,
-}
-
-impl Address {
-    /// Reads `url`; `ldap://` is only for a loopback host.
-    ///
-    /// # Errors
-    ///
-    /// A message naming what is wrong.
-    pub fn parse(url: &str) -> Result<Self, String> {
-        let (tls, rest) = if let Some(rest) = url.strip_prefix("ldaps://") {
-            (true, rest)
-        } else if let Some(rest) = url.strip_prefix("ldap://") {
-            (false, rest)
-        } else {
-            return Err(
-                "OSS_SECURITY_LDAP_URL is ldaps://host[:port], or ldap:// to loopback".to_owned(),
-            );
-        };
-        let rest = rest.trim_end_matches('/');
-        let (host, port) = match rest.rsplit_once(':') {
-            Some((h, p)) if !h.ends_with(']') || h.starts_with('[') => (
-                h,
-                p.parse::<u16>().map_err(|_| {
-                    "OSS_SECURITY_LDAP_URL has a port that is not a number".to_owned()
-                })?,
-            ),
-            _ => (rest, if tls { 636 } else { 389 }),
-        };
-        let host = host.trim_matches(['[', ']']);
-        if host.is_empty() || host.contains(['/', '@', ' ']) {
-            return Err("OSS_SECURITY_LDAP_URL names no host".to_owned());
-        }
-        let loopback = host.eq_ignore_ascii_case("localhost")
-            || host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback());
-        if !tls && !loopback {
-            return Err(
-                "OSS_SECURITY_LDAP_URL: ldap:// is for loopback only; use ldaps://".to_owned(),
-            );
-        }
-        Ok(Self {
-            tls,
-            // ALLOC: one address, once, at start.
-            host: host.to_owned(),
-            port,
-        })
+    /// Every value of `name`, compared without regard to case.
+    pub fn all<'e>(&'e self, name: &'e str) -> impl Iterator<Item = &'e str> + 'e {
+        self.attributes
+            .iter()
+            .filter(move |(n, _)| n.eq_ignore_ascii_case(name))
+            .flat_map(|(_, v)| v.iter().map(String::as_str))
     }
 }
 
@@ -168,40 +163,75 @@ pub fn tls_config(
 
 /// A connection with a deadline and an answer budget.
 pub struct Session {
-    wire: Box<dyn Wire>,
+    wire: Link,
     read: usize,
     next_id: u32,
 }
 
 impl Session {
-    /// Connects to `address`, all within [`TIMEOUT`]: the name is resolved
-    /// off this thread and given what is left of the time, a plain
-    /// connection only to a loopback address, and every read and write
-    /// after it is bounded by the same deadline.
-    pub fn connect(address: &Address, tls: Option<&Arc<ClientConfig>>) -> Option<Self> {
-        let deadline = Instant::now().checked_add(TIMEOUT)?;
+    /// Connects to `address` by `deadline`: the name is resolved off this thread and given
+    /// what is left of the time, a plain connection only where [`Address::plain_allowed`]
+    /// lets it, TLS from the first byte for `ldaps://` or after StartTLS, and every read and
+    /// write bounded by the same deadline.
+    pub fn connect(
+        address: &Address,
+        tls: Option<&Arc<ClientConfig>>,
+        deadline: Instant,
+    ) -> Option<Self> {
         let left = || deadline.checked_duration_since(Instant::now());
         let targets = resolve(&address.host, address.port, left()?)?;
         let tcp = targets
             .iter()
-            .filter(|t| address.tls || t.ip().is_loopback())
+            .filter(|t| address.plain_allowed(t.ip()))
             .find_map(|t| {
                 TcpStream::connect_timeout(t, left()?.max(Duration::from_millis(1))).ok()
             })?;
         tcp.set_nodelay(true).ok()?;
-        let timed = Timed { tcp, deadline };
-        let wire: Box<dyn Wire> = if address.tls {
-            let name = ServerName::try_from(address.host.clone()).ok()?;
-            let conn = ClientConnection::new(Arc::clone(tls?), name).ok()?;
-            Box::new(StreamOwned::new(conn, timed))
-        } else {
-            Box::new(timed)
-        };
-        Some(Self {
-            wire,
+        let mut session = Self {
+            wire: Link::Plain(Timed { tcp, deadline }),
             read: 0,
             next_id: 1,
-        })
+        };
+        if address.starttls && !session.starttls() {
+            return None;
+        }
+        if address.tls || address.starttls {
+            let name = ServerName::try_from(address.host.clone()).ok()?;
+            let conn = ClientConnection::new(Arc::clone(tls?), name).ok()?;
+            let Link::Plain(timed) = std::mem::replace(&mut session.wire, Link::Moving) else {
+                return None;
+            };
+            session.wire = Link::Tls(Box::new(StreamOwned::new(conn, timed)));
+        }
+        Some(session)
+    }
+
+    /// Moves every later read and write to `deadline`.
+    pub fn set_deadline(&mut self, deadline: Instant) {
+        if let Some(t) = self.wire.timed() {
+            t.deadline = deadline;
+        }
+    }
+
+    /// The StartTLS exchange: one extended request, and exactly one message back that must
+    /// answer it with `success`. Messages are read by exact length, so nothing the server
+    /// sends after that answer is read before the TLS handshake, which refuses it.
+    fn starttls(&mut self) -> bool {
+        let Some(id) = self.send(&tlv(EXTENDED_REQUEST, &tlv(0x80, STARTTLS_OID))) else {
+            return false;
+        };
+        match self.message() {
+            Some((got, EXTENDED_RESPONSE, op)) if got == id => {
+                let named_right = children(&op).is_some_and(|parts| {
+                    parts
+                        .iter()
+                        .filter(|p| p.tag == 0x8a)
+                        .all(|p| p.body == STARTTLS_OID)
+                });
+                named_right && result_code(&op) == Some(0)
+            }
+            _ => false,
+        }
     }
 
     fn send(&mut self, op: &[u8]) -> Option<u32> {
@@ -254,17 +284,18 @@ impl Session {
 
     /// A simple bind; true only for result code `success`.
     pub fn bind(&mut self, dn: &str, password: &str) -> bool {
+        self.bind_code(dn, password) == Some(0)
+    }
+
+    /// A simple bind's result code; `None` when no well-formed answer came.
+    pub fn bind_code(&mut self, dn: &str, password: &str) -> Option<u32> {
         let mut body = int(INTEGER, 3);
         body.extend(octets(dn.as_bytes()));
         body.extend(tlv(0x80, password.as_bytes()));
-        let Some(id) = self.send(&tlv(BIND_REQUEST, &body)) else {
-            return false;
-        };
+        let id = self.send(&tlv(BIND_REQUEST, &body))?;
         match self.message() {
-            Some((got, BIND_RESPONSE, op)) if got == id => {
-                matches!(result_code(&op), Some(0))
-            }
-            _ => false,
+            Some((got, BIND_RESPONSE, op)) if got == id => result_code(&op),
+            _ => None,
         }
     }
 
@@ -376,39 +407,4 @@ fn resolve(host: &str, port: u16, within: Duration) -> Option<Vec<SocketAddr>> {
         })
         .ok()?;
     rx.recv_timeout(within).ok()?.ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // docs/specs/security-complete AC-37
-    #[test]
-    fn plain_ldap_is_loopback_only() {
-        for ok in [
-            "ldap://127.0.0.1:3389",
-            "ldap://localhost",
-            "ldap://[::1]:389/",
-            "ldaps://dir.example.org",
-        ] {
-            assert!(Address::parse(ok).is_ok(), "{ok}");
-        }
-        assert_eq!(
-            Address::parse("ldaps://dir.example.org").expect("ok").port,
-            636
-        );
-        assert_eq!(Address::parse("ldap://localhost").expect("ok").port, 389);
-        assert_eq!(Address::parse("ldaps://dir:1636").expect("ok").port, 1636);
-        for bad in [
-            "ldap://dir.example.org",
-            "ldap://10.0.0.5:389",
-            "http://localhost",
-            "ldaps://",
-            "ldaps://user@host",
-            "ldaps://host:port",
-            "dir.example.org",
-        ] {
-            assert!(Address::parse(bad).is_err(), "{bad}");
-        }
-    }
 }

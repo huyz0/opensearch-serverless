@@ -66,9 +66,8 @@ fn without_fields_every_field_comes_first_then_the_computed_columns() {
 
 // AC-4
 #[test]
-fn a_computed_name_in_where_or_sort_is_refused() {
+fn a_computed_name_in_sort_or_stats_is_refused() {
     for ppl in [
-        "source=t | eval x = age + 1 | where x > 3",
         "source=t | eval x = age + 1 | sort x",
         "source=t | eval x = age + 1 | stats count() by x",
         "source=t | eval x = reverse(name)",

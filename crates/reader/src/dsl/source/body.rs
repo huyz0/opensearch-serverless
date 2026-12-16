@@ -9,7 +9,14 @@ impl SearchSource {
     /// body; an empty body is the default source. A `wrapper` query and a
     /// `terms` lookup are refused: nothing would charge or read for them.
     pub fn parse(rec: &Recorder) -> Result<Self, DslError> {
-        Self::parse_from(rec, rec.parser(), false)
+        let source = Self::parse_from(rec, rec.parser(), false)?;
+        // A profile is answered only where the search handler writes it
+        // ([`SearchSource::parse_hosted`]); every other reader of a body
+        // refuses it rather than answer without one.
+        if source.profile {
+            return Err(super::unsupported("profile"));
+        }
+        Ok(source)
     }
 
     /// [`SearchSource::parse`], leaning on `host` for the memory a
@@ -79,6 +86,9 @@ impl SearchSource {
         // The tokenizer refuses anything after the root value, so nothing
         // follows the main object here.
         source.apply_stored_fields()?;
+        if let Some(slice) = &source.slice {
+            source.query = Some(slice.narrow(source.query.take()));
+        }
         Ok(source)
     }
 }

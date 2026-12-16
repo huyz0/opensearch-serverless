@@ -233,6 +233,9 @@ impl TailFresh {
             subscriber: self.subscriber.clone(),
             subscription,
         };
+        // The search waits on this call, on its own thread: it is the search's
+        // leg to the writer.
+        let _leg = oss_blob::cost::peer_call(writer);
         self.fetcher.fetch(writer, &request)
     }
 

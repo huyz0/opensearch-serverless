@@ -16,6 +16,8 @@ pub struct Opening {
 impl Opening {
     /// Waits until the open finishes, opened or failed.
     pub fn wait(&self) {
+        // Waiting out another request's cold open is a cold open's wait.
+        let _waiting = oss_blob::cost::timed(oss_blob::cost::Part::Open);
         let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
         while !*done {
             done = self

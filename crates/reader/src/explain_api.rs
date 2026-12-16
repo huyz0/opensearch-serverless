@@ -75,6 +75,7 @@ pub fn explain_id<S: BlobStore + 'static>(
         max_doc: shard.reader.max_doc(),
         knn: None,
         pinned,
+        custom: meta.analysis.registry(),
         now_millis: source.now_millis,
         shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
         volatile: None,

@@ -16,11 +16,12 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use serde_json::{Value as Json, json};
 use tokio::time::Instant;
 
+use super::call::Context;
 use super::rest::{Rest, encode, fetch};
 use super::search::StreamPlan;
 use super::status::{DEADLINE_EXCEEDED, FAILED_PRECONDITION, INTERNAL, Status};
 use super::{frame, schema, status, trailers_only};
-use crate::stream::{Shared, send_all};
+use crate::stream::send_all;
 
 /// Runs `work` until the call's deadline, if it has one.
 async fn within<T>(
@@ -67,11 +68,11 @@ struct Page {
 }
 
 async fn next_page(
-    shared: &Shared,
+    context: &Context<'_>,
     plan: &StreamPlan,
     after: Option<&Json>,
 ) -> Result<Page, Status> {
-    let mut answer = fetch(shared, &page_request(plan, after)?).await?;
+    let mut answer = fetch(context, &page_request(plan, after)?).await?;
     let hits = answer
         .get_mut("hits")
         .and_then(|h| h.get_mut("hits"))
@@ -123,7 +124,7 @@ fn end(send: &mut SendStream<Bytes>, status: &Status) {
 
 /// Serves the stream to its end: a message a page, then the status.
 pub(crate) async fn serve(
-    shared: &Shared,
+    context: &Context<'_>,
     respond: &mut SendResponse<Bytes>,
     plan: &StreamPlan,
     limit: Option<Duration>,
@@ -133,7 +134,7 @@ pub(crate) async fn serve(
     let mut send: Option<SendStream<Bytes>> = None;
     let mut after: Option<Json> = None;
     let outcome = loop {
-        let page = match within(deadline, next_page(shared, plan, after.as_ref())).await {
+        let page = match within(deadline, next_page(context, plan, after.as_ref())).await {
             Ok(Ok(page)) => page,
             Ok(Err(s)) | Err(s) => break s,
         };

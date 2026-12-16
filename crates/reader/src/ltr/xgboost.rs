@@ -1,6 +1,7 @@
 //! XGBoost numeric trees from stock LTR dumps and saved gbtree models.
 
 mod dump;
+mod raw;
 
 use super::json::{at, each_field, number, numbers, record};
 use super::{MAX_DEPTH, MAX_TREES, ModelError};
@@ -66,6 +67,14 @@ impl Xgboost {
             Ok(())
         })?;
         learner.map_or_else(|| dump::parse(&mut start, features), Ok)
+    }
+
+    /// Parses `model/xgboost+json+raw`, the file `save_model` writes.
+    pub(super) fn parse_raw(definition: &str, features: &[String]) -> Result<Self, ModelError> {
+        let rec = record(definition)?;
+        let mut p = rec.parser();
+        p.next_token();
+        raw::parse(&mut p, features)
     }
 
     pub(super) fn score(&self, vector: &[f32]) -> f32 {

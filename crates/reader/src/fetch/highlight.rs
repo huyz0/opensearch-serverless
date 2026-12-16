@@ -22,6 +22,7 @@ use lucene_search::{BooleanQuery, Clause};
 use oss_rest::write_json_str;
 
 use crate::aggs::metric::double::write_java_double;
+use crate::custom_analysis::Defined;
 use crate::dsl::queries::build::simple_match;
 use crate::dsl::source::tokenizer;
 use crate::dsl::tokens::{Kind, Recorder};
@@ -30,6 +31,7 @@ use crate::fetch::highlight_parse::{HighlightSpec, Options};
 use crate::fetch::source_filter::scratch_bytes;
 use crate::fetch::source_map::{Value, java_hash_order, read};
 use crate::mapping::{FieldType, Mapping};
+use crate::mapping_served::Served;
 use crate::search::ShardError;
 
 /// `index.highlight.max_analyzed_offset`'s default: the most characters of
@@ -49,6 +51,65 @@ pub struct FieldPlan {
     pub keyword: bool,
     /// Its options.
     pub options: Options,
+    /// Its `highlight_query` as the engine's query, set once the search's context builds it.
+    pub query: Option<Clause>,
+    /// The analyzer or normalizer the index defines for it, none for a field
+    /// the standard analyzer or the keyword analyzer reads.
+    pub custom: Option<Custom>,
+}
+
+/// An analyzer or keyword normalizer an index defines, by name.
+#[derive(Clone)]
+pub struct Custom {
+    name: String,
+    normalizer: bool,
+    registry: Arc<oss_doc::lucene::custom::Registry>,
+}
+
+impl std::fmt::Debug for Custom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Custom({}, normalizer: {})", self.name, self.normalizer)
+    }
+}
+
+impl PartialEq for Custom {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.normalizer == other.normalizer
+            && Arc::ptr_eq(&self.registry, &other.registry)
+    }
+}
+
+impl Custom {
+    /// The analyzer the engine re-analyses the field's source with.
+    fn analyzer(&self) -> Option<Arc<Analyzer>> {
+        if self.normalizer {
+            self.registry.normalizer_arc(&self.name)
+        } else {
+            self.registry.analyzer_arc(&self.name)
+        }
+    }
+}
+
+/// How `name` is read: the index's analyzer or normalizer for it, if it has one.
+fn custom_of(mapping: &Mapping, name: &str, analysis: &Defined) -> Option<Custom> {
+    let field = mapping.get(name)?;
+    let registry = analysis.0.as_ref()?;
+    if let Some(n) = field.normalizer.as_deref() {
+        return registry.normalizer(n).map(|_| Custom {
+            // ALLOC: one name a distinct field, as above.
+            name: n.to_owned(),
+            normalizer: true,
+            registry: Arc::clone(registry),
+        });
+    }
+    let n = field.analyzer.as_deref()?;
+    registry.get(n).map(|_| Custom {
+        // ALLOC: one name a distinct field, as above.
+        name: n.to_owned(),
+        normalizer: false,
+        registry: Arc::clone(registry),
+    })
 }
 
 /// What a search highlights: the query and the fields.
@@ -78,7 +139,7 @@ fn refused(reason: String) -> ShardError {
 /// A named field of a type that is neither text nor keyword.
 pub fn plan(
     spec: &HighlightSpec,
-    mapping: &Mapping,
+    (mapping, analysis): (&Mapping, &Defined),
     query: &BooleanQuery,
 ) -> Result<Option<Plan>, ShardError> {
     // ALLOC: one entry a distinct field, bounded by the mapping's fields.
@@ -97,7 +158,18 @@ pub fn plan(
                 .collect()
         };
         for name in names {
-            if mapping.get(name).is_some_and(|f| f.analyzer.is_some()) {
+            if mapping.get(name).is_some_and(|f| f.diverges()) {
+                if entry.contains('*') {
+                    continue;
+                }
+                // ALLOC: error path; one message.
+                return Err(refused(format!(
+                    "highlighting [{name}], which reads queries with another analyzer than it \
+                     indexes with, is not supported by this node yet"
+                )));
+            }
+            let custom = custom_of(mapping, name, analysis);
+            if custom.is_none() && mapping.get(name).is_some_and(|f| f.analyzer.is_some()) {
                 if entry.contains('*') {
                     continue;
                 }
@@ -106,7 +178,7 @@ pub fn plan(
                     "highlighting [{name}], which pins an analyzer, is not supported by this node yet"
                 )));
             }
-            let keyword = match mapping.get(name).map(|f| &f.ty) {
+            let keyword = match mapping.get(name).map(|f| f.read_ty(Served::Highlight)) {
                 Some(FieldType::Text) => false,
                 Some(FieldType::Keyword) => true,
                 _ if entry.contains('*') => continue,
@@ -124,6 +196,8 @@ pub fn plan(
                 keyword,
                 // ALLOC: one set of tags a distinct field, as above.
                 options: options.clone(),
+                query: None,
+                custom,
             };
             match fields.iter_mut().find(|f| f.name == name) {
                 Some(f) => *f = planned,
@@ -213,13 +287,21 @@ impl<'p> Highlighters<'p> {
                 field_matcher: matcher,
                 masked_fields: None,
             };
-            let analyzer = if f.keyword {
-                Analyzer::keyword()
+            let analyzer: Arc<Analyzer> = if let Some(custom) = &f.custom {
+                custom.analyzer().ok_or_else(|| {
+                    io::Error::other("a highlighted analyzer the index does not define")
+                })?
+            } else if f.keyword {
+                Arc::new(Analyzer::keyword())
             } else {
-                Analyzer::standard(None)
+                Arc::new(Analyzer::standard(None))
             };
-            let h = CustomUnifiedHighlighter::new(engine, query, Some(Arc::new(analyzer)))
-                .map_err(io::Error::other)?;
+            let h = CustomUnifiedHighlighter::new(
+                engine,
+                f.query.as_ref().unwrap_or(query),
+                Some(analyzer),
+            )
+            .map_err(io::Error::other)?;
             fields.push((f, h));
         }
         Ok(Self { fields })

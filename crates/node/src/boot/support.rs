@@ -1,11 +1,14 @@
 //! The small reads and conversions a node start leans on.
 
+mod fleet_tick;
 mod ramp_feed;
+
+pub(super) use fleet_tick::FleetTick;
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use oss_blob::{BlobStore, Credentials, FsStore, S3Config, S3Store};
+use oss_blob::BlobStore;
 use oss_cluster::lease::Membership;
 use oss_format::{NodeLease, NodeLogEpoch};
 
@@ -33,14 +36,18 @@ pub(super) fn health_routes(
     assembled: crate::assemble::Assembled,
     health: Arc<crate::health_route::StoreHealth>,
     (store, assembly): (&Arc<dyn BlobStore>, &crate::assemble::Config),
-    config: &NodeConfig,
+    (config, client): (&NodeConfig, &oss_transport::client::Client),
 ) -> Result<crate::assemble::Assembled, crate::assemble::AssembleError> {
     let node = (
         config.node_id.as_str(),
         config.cluster.as_str(),
         config.http,
     );
-    let assembled = assembled.with_health(Arc::clone(&health) as _, node)?;
+    let assembled = assembled.with_health(
+        Arc::clone(&health) as _,
+        node,
+        node_io(config, client.traffic()),
+    )?;
     #[cfg(feature = "coordinator")]
     return assembled.with_cluster_state((store, assembly), health, &config.cluster);
     #[cfg(not(feature = "coordinator"))]
@@ -52,25 +59,14 @@ pub(super) fn health_routes(
 
 /// The store `choice` names.
 pub(super) fn store_of(choice: &StoreChoice) -> Result<Arc<dyn BlobStore>, BootError> {
-    match choice {
-        StoreChoice::Fs { root } => FsStore::new(root)
-            .map(|s| Arc::new(s) as Arc<dyn BlobStore>)
-            .map_err(|e| BootError::Config(format!("store: {e}"))),
-        StoreChoice::S3 {
-            endpoint,
-            bucket,
-            region,
-            access_key,
-            secret_key,
-        } => S3Store::new(S3Config::new(
-            endpoint,
-            bucket,
-            region,
-            Credentials::new(access_key, secret_key),
-        ))
-        .map(|s| Arc::new(s) as Arc<dyn BlobStore>)
-        .map_err(|e| BootError::Config(format!("store: {e}"))),
-    }
+    super::seams::BLOB_STORE
+        .build(choice.name(), choice)
+        .map_err(|e| BootError::Config(format!("store: {e}")))
+}
+
+pub(super) fn next_epoch(epochs: &[NodeLogEpoch]) -> u64 {
+    let highest = epochs.iter().map(|e| e.epoch).max().unwrap_or(0);
+    u64::try_from(highest).unwrap_or(0).saturating_add(1)
 }
 
 /// The write-log epochs the lease register of `node_id` names; none when
@@ -211,6 +207,13 @@ pub(super) fn apply_janitor_and_hibernation(
     node.merge = config.merge.clone();
     node.geo = config.geo.fields;
     node.geo_max_buckets = config.geo.max_buckets;
+    node.geo_max_download_bytes = config.geo.max_download_bytes;
+    node.geo_tick_secs = config.geo.tick_secs;
+    node.ml_agent = crate::ml_route::AgentLimits {
+        max_steps: config.ml_agent.max_steps,
+        max_calls: config.ml_agent.max_calls,
+        max_tokens: config.ml_agent.max_tokens,
+    };
     node.live.start_from(config);
     node.sql_size_limit = config.sql_bounds.size_limit;
     node.sql_max_request_bytes = config.sql_bounds.max_request_bytes;
@@ -225,12 +228,16 @@ pub(super) fn apply_janitor_and_hibernation(
     node.security = config.security;
     node.security_admin.clone_from(&config.security_admin);
     node.security_jwt.clone_from(&config.security_jwt);
+    node.security_ldap.clone_from(&config.security_ldap);
+    node.security_saml.clone_from(&config.security_saml);
+    node.security_front.clone_from(&config.security_front);
     node.security_refresh_millis = config.security_refresh_millis;
     node.security_audit.clone_from(&config.security_audit);
     node.evict_headroom_percent = config.evict_headroom_percent;
     node.pinned_indexes.clone_from(&config.pinned_indexes);
     node.janitor_every = Duration::from_millis(config.janitor_every_millis);
     node.sweep.dry_run = config.janitor_dry_run;
+    node.janitor_checkpoints = config.janitor_checkpoints;
     super::config::snapshots::apply(config, node);
     super::config::replication::apply(config, node);
     super::config::authoring::apply(config, node);
@@ -238,6 +245,7 @@ pub(super) fn apply_janitor_and_hibernation(
     node.plugin_upstreams.clone_from(&config.plugin_upstreams);
     node.plugin_max_request_bytes = config.plugin_max_request_bytes;
     node.plugin_timeout = Duration::from_millis(config.plugin_timeout_millis);
+    node.plugin_hint_gap = Duration::from_millis(config.plugin_hint_gap_millis);
 }
 
 /// The writer of the node's lease: it says what the node holds and stops
@@ -253,72 +261,6 @@ pub(super) fn lease_writer(
             .with_load(Arc::clone(load))
             .with_readiness(Arc::clone(readiness)),
     )
-}
-
-/// What the renewal thread does for the fleet's sake: reports the node's
-/// load in the lease it renews, and hands idle shards off after a refresh.
-pub(super) struct FleetTick {
-    role: Arc<crate::writer::WriterRole>,
-    load: Arc<crate::writer::LoadReport>,
-    clock: Arc<dyn LeaseClock>,
-    ttl_millis: i64,
-    node_id: String,
-    ramp: Option<ramp_feed::RampFeed>,
-}
-
-impl FleetTick {
-    pub(super) fn new(
-        role: &Arc<crate::writer::WriterRole>,
-        load: Arc<crate::writer::LoadReport>,
-        clock: &Arc<dyn LeaseClock>,
-        config: &NodeConfig,
-    ) -> Self {
-        Self {
-            role: Arc::clone(role),
-            load,
-            clock: Arc::clone(clock),
-            ttl_millis: config.lease_ttl_millis,
-            // ALLOC: one id, once a node.
-            node_id: config.node_id.clone(),
-            ramp: None,
-        }
-    }
-
-    /// Lets the node judge its own slow start (see `ramp_feed`).
-    pub(super) fn with_ramp(
-        mut self,
-        readiness: &Arc<crate::lifecycle::Readiness>,
-        ledger: Option<&Arc<oss_blob::usage::Ledger>>,
-    ) -> Self {
-        self.ramp = ramp_feed::RampFeed::new(readiness, ledger);
-        self
-    }
-
-    /// Before a renewal: the load the lease is about to say.
-    pub(super) fn renewing(&self) {
-        let stats = self.role.shard_cap_stats();
-        self.load.set(stats.held, stats.max);
-        let short = self.role.copy_gates().and_then(|g| g.lease_short());
-        self.load.copies().set(short);
-        if let Some(feed) = &self.ramp {
-            feed.renewing();
-        }
-    }
-
-    /// After a refresh: hands idle shards to a member with room, and busy
-    /// shards to the node placement names once it has been a member for a
-    /// lease lifetime, each when set; while this node drains, its shards on
-    /// node disks to the node placement names.
-    pub(super) fn refreshed(&self, membership: &Membership) {
-        let members = membership.current();
-        let now = self.clock.now_millis();
-        self.role
-            .hand_off(&members, now, self.ttl_millis, &self.node_id);
-        self.role
-            .hand_back(&members, now, self.ttl_millis, &self.node_id);
-        self.role
-            .hand_over_draining(&members, now, self.ttl_millis, &self.node_id);
-    }
 }
 
 /// The lease this node first describes itself with.
@@ -486,3 +428,28 @@ pub(super) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness 
 }
 
 pub(super) use super::limits::{INCARNATION_WINDOW, REPLAY_BUFFER, REPLAY_CAPACITY};
+
+/// What `_nodes/stats` measures: the directory a file store keeps its blobs in
+/// and what `traffic` counts.
+fn node_io(
+    config: &NodeConfig,
+    traffic: &Arc<oss_transport::traffic::Traffic>,
+) -> crate::nodes_route::io::NodeIo {
+    use crate::nodes_route::io::{NodeIo, TransportCounts};
+    let io = match &config.store {
+        StoreChoice::Fs { root } => NodeIo::default().with_fs_path(root),
+        StoreChoice::S3 { .. } => NodeIo::default(),
+    };
+    let traffic = Arc::clone(traffic);
+    io.with_transport(Arc::new(move || {
+        let c = traffic.counts();
+        TransportCounts {
+            server_open: c.server_open as u64,
+            outbound: c.outbound as u64,
+            rx_count: c.rx_count,
+            rx_bytes: c.rx_bytes,
+            tx_count: c.tx_count,
+            tx_bytes: c.tx_bytes,
+        }
+    }))
+}

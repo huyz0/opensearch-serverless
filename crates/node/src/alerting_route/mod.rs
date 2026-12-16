@@ -10,6 +10,9 @@
 mod alert;
 mod alert_routes;
 mod bucket_path;
+mod comments;
+mod doc_trigger;
+mod errors;
 mod execute;
 mod execute_bucket;
 mod execute_docs;
@@ -20,17 +23,24 @@ mod notify;
 mod routes;
 mod search;
 mod search_query;
+mod workflow;
+mod workflow_chain;
+mod workflow_exec;
+mod workflow_expr;
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use oss_blob::{BlobError, BlobStore};
-use oss_format::{FormatError, MAX_MONITOR_BYTES};
-use oss_meta::{DescriptorStore, MetaError, Monitors, PutGuard, PutOutcome, PutRefusal, new_id};
+use oss_blob::BlobStore;
+use oss_format::MAX_MONITOR_BYTES;
+use oss_meta::{
+    DescriptorStore, MonitorDeleted, Monitors, PutGuard, PutOutcome, PutRefusal, new_id,
+};
 use oss_rest::{Exception, JSON, Request, Response, RestError};
 use serde_json::{Value, json};
 
 use crate::route_util::{read_body, refuse};
+use errors::{alerting, bad, failed, not_found, refused, status_cause};
 use monitor::{Checked, Refused};
 pub use notify::ActionSender;
 pub use routes::{install, routes};
@@ -50,14 +60,21 @@ impl AlertingService {
         monitor: &Value,
         period_end_ms: i64,
     ) -> Result<(), RestError> {
+        if monitor["type"] == "workflow" {
+            return self.run_scheduled_workflow(tenant, id, monitor, period_end_ms);
+        }
         let answer = if monitor["monitor_type"] == "doc_level_monitor" {
             self.run_doc_monitor((tenant, Some(id)), monitor, period_end_ms, false)?
         } else {
             self.run_monitor(monitor, period_end_ms, false)?
         };
         self.record(tenant, monitor, &answer, (id, version))
+            .map(|_| ())
     }
 }
+
+/// A stored monitor, its index entry and the `{id, name}` of the workflows naming it.
+type Loaded = (oss_format::MonitorEntry, Value, Vec<Value>);
 
 /// The tenant a request without a security tenant belongs to.
 const DEFAULT_TENANT: &str = "_default_";
@@ -77,70 +94,17 @@ pub struct AlertingService {
     sender: Option<Arc<dyn ActionSender>>,
     matches: Option<Arc<dyn crate::shard_matches::ShardMatches>>,
     history: Option<Arc<dyn oss_ext::doc_sink::DocSink>>,
+    health: Option<Arc<ClusterHealth>>,
 }
 
-fn bad(reason: impl Into<String>) -> RestError {
-    refuse(400, "illegal_argument_exception", reason)
-}
-
-/// The plugin's `alerting_exception`, with the Java exception it wraps as
-/// the cause.
-fn alerting(status: u16, reason: impl Into<String>, cause: Option<String>) -> RestError {
-    let mut exception = Exception::new("alerting_exception", reason).with_own_root();
-    if let Some(cause) = cause {
-        exception = exception.caused_by(Exception::new("exception", cause));
-    }
-    RestError::exception(status, exception)
-}
-
-/// A status exception of an OpenSearch action, as the plugin wraps it.
-fn status_cause(reason: &str) -> Option<String> {
-    // ALLOC: error path; one message.
-    Some(format!(
-        "org.opensearch.OpenSearchStatusException: {reason}"
-    ))
-}
-
-fn not_found() -> RestError {
-    alerting(
-        404,
-        "Monitor not found.",
-        status_cause("Monitor not found."),
-    )
-}
-
-fn refused(r: Refused) -> RestError {
-    alerting(r.status, r.reason, r.cause)
-}
+/// The cluster health a `CLUSTER_HEALTH` input reads: set once the node's
+/// health source exists, which is after the routes are mounted.
+pub type ClusterHealth = std::sync::OnceLock<Box<dyn Fn() -> Option<Value> + Send + Sync>>;
 
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
-
-/// What a failed store call answers.
-fn failed(e: &MetaError) -> RestError {
-    match e {
-        MetaError::Contended => refuse(503, "alerting_exception", e.to_string()),
-        // A full index or registry shard.
-        MetaError::Format(FormatError::TooLarge { .. }) => {
-            refuse(429, "too_many_requests_exception", e.to_string())
-        }
-        MetaError::Format(_) | MetaError::InvalidArgument(_) => bad(e.to_string()),
-        // A store that is full, shedding load or out of buffers: retry later.
-        MetaError::Blob(BlobError::CapacityExceeded | BlobError::Throttled | BlobError::Busy) => {
-            // ALLOC: error path; one message.
-            refuse(429, "too_many_requests_exception", e.to_string())
-        }
-        // Unavailable, or another conditional write in flight: retrying may succeed.
-        MetaError::Blob(BlobError::Unavailable | BlobError::Conflict) => {
-            // ALLOC: error path; one message.
-            refuse(503, "alerting_exception", e.to_string())
-        }
-        // ALLOC: error path; one message.
-        other => refuse(500, "alerting_exception", other.to_string()),
-    }
 }
 
 impl AlertingService {
@@ -157,6 +121,7 @@ impl AlertingService {
             sender: None,
             matches: None,
             history: None,
+            health: None,
         }
     }
 
@@ -171,6 +136,13 @@ impl AlertingService {
     #[must_use]
     pub fn with_sender(mut self, sender: Arc<dyn ActionSender>) -> Self {
         self.sender = Some(sender);
+        self
+    }
+
+    /// Reads a `CLUSTER_HEALTH` input from `slot` once it is set.
+    #[must_use]
+    pub fn with_cluster_health(mut self, slot: Arc<ClusterHealth>) -> Self {
+        self.health = Some(slot);
         self
     }
 
@@ -319,7 +291,7 @@ impl AlertingService {
                 let reason = format!("Document version conflict putting {id} in index {INDEX}");
                 Err(alerting(409, reason.clone(), status_cause(&reason)))
             }
-            PutOutcome::Refused(PutRefusal::AlreadyExists) => {
+            PutOutcome::Refused(PutRefusal::AlreadyExists | PutRefusal::BadDelegate) => {
                 Err(refuse(409, "alerting_exception", "the monitor id is taken"))
             }
         }
@@ -372,16 +344,30 @@ impl AlertingService {
         &self,
         req: &mut Request<'_>,
     ) -> Result<(String, Option<(oss_format::MonitorEntry, Value)>), RestError> {
+        let (id, found) = self.load_with(req)?;
+        Ok((id, found.map(|(entry, monitor, _)| (entry, monitor))))
+    }
+
+    /// The stored monitor and the workflows that name it, or `None` for an id
+    /// the tenant lacks (a workflow's id is not a monitor's).
+    fn load_with(&self, req: &mut Request<'_>) -> Result<(String, Option<Loaded>), RestError> {
         let (m, id) = (self.monitors(req)?, Self::id_of(req)?);
         req.body().reserve(MAX_MONITOR_BYTES)?;
         // ALLOC: one body buffer a request, MAX_MONITOR_BYTES, reserved above.
         let mut buf = vec![0u8; MAX_MONITOR_BYTES];
-        let Some((entry, n)) = m.get(&id, &mut buf).map_err(|e| failed(&e))? else {
+        let Some((entry, n, workflows)) = m
+            .get_with_workflows(&id, &mut buf)
+            .map_err(|e| failed(&e))?
+        else {
             return Ok((id, None));
         };
+        if entry.is_workflow() {
+            return Ok((id, None));
+        }
         let monitor: Value = serde_json::from_slice(buf.get(..n).unwrap_or_default())
             .map_err(|_| refuse(500, "alerting_exception", "a stored monitor is unreadable"))?;
-        Ok((id, Some((entry, monitor))))
+        let names = self.workflow_names(&m, &workflows, &mut buf)?;
+        Ok((id, Some((entry, monitor, names))))
     }
 
     /// The stored monitor, or the plugin's 404.
@@ -401,14 +387,17 @@ impl AlertingService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let (id, entry, monitor) = self.read(req)?;
+        let (id, found) = self.load_with(req)?;
+        let Some((entry, monitor, associated)) = found else {
+            return Err(not_found());
+        };
         let body = json!({
             "_id": id,
             "_version": entry.version,
             "_seq_no": entry.seq_no,
             "_primary_term": 1,
             "monitor": monitor,
-            "associated_workflows": [],
+            "associated_workflows": associated,
         });
         resp.send(200, JSON, body.to_string().as_bytes())
     }
@@ -431,13 +420,27 @@ impl AlertingService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let (m, id) = (self.monitors(req)?, Self::id_of(req)?);
-        let Some(old) = m.delete(&id).map_err(|e| failed(&e))? else {
-            // ALLOC: error path; one message.
-            let reason = format!("Monitor with {id} is not found");
-            return Err(RestError::exception(
-                404,
-                Exception::new("status_exception", reason),
-            ));
+        let old = match m.delete_kind(&id, false, false).map_err(|e| failed(&e))? {
+            MonitorDeleted::Removed(old, _) => old,
+            MonitorDeleted::InUse(_) => {
+                return Err(RestError::exception(
+                    403,
+                    Exception::new(
+                        "alerting_exception",
+                        "Monitor can't be deleted because it is a part of workflow(s)",
+                    )
+                    .with_own_root()
+                    .caused_by(Exception::new("illegal_state_exception", "").with_null_reason()),
+                ));
+            }
+            MonitorDeleted::Missing => {
+                // ALLOC: error path; one message.
+                let reason = format!("Monitor with {id} is not found");
+                return Err(RestError::exception(
+                    404,
+                    Exception::new("status_exception", reason),
+                ));
+            }
         };
         let body = json!({"_id": id, "_version": old.version.saturating_add(1)});
         resp.send(200, JSON, body.to_string().as_bytes())

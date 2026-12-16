@@ -100,6 +100,26 @@ pub struct Judge {
     counts: Arc<HeartbeatCounts>,
 }
 
+/// The most peers told at once.
+const TELL_WIDTH: usize = 8;
+
+/// Tells every live peer but this node and the dead one that `dead` was
+/// judged dead, `TELL_WIDTH` at a time: one small message each, once a
+/// verdict, and the verdicts are capped a minute.
+fn tell_peers(ping: &dyn Ping, live: &[NodeLease], me: &str, dead: &NodeLease) {
+    let peers: Vec<&NodeLease> = live // ALLOC: the live peers, at most max_members.
+        .iter()
+        .filter(|l| l.node_id != me && l.node_id != dead.node_id)
+        .collect();
+    for chunk in peers.chunks(TELL_WIDTH) {
+        std::thread::scope(|scope| {
+            for peer in chunk {
+                scope.spawn(move || ping.tell_dead_to(peer, dead));
+            }
+        });
+    }
+}
+
 impl Judge {
     /// A judge revoking through `membership`.
     pub fn new(membership: Arc<Membership>) -> Self {
@@ -239,6 +259,8 @@ impl Judge {
                 recorded.push(id.clone()); // ALLOC: one id a verdict.
                 // A node that is alive after all renews at once on this.
                 ping.notify_dead(suspect);
+                ping.end_calls_to(suspect);
+                tell_peers(ping, &live, me, suspect);
             }
         }
         recorded

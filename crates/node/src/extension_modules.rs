@@ -187,7 +187,7 @@ pub struct ModuleSource {
 impl ModuleSource {
     /// A source over `store` under `base`, compiling in `host` with memory
     /// charged to `budget`'s `extensions` pool; a replay runs under its
-    /// record times `factor` (`OSS_EXTENSIONS_REPLAY_FUEL_FACTOR`).
+    /// record times `factor` (`serverless.extensions.replay_fuel_factor`).
     pub fn new(
         store: Arc<dyn BlobStore>,
         base: &str,

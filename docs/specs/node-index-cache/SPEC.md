@@ -31,7 +31,7 @@ A lookup costs no request in the window; otherwise at most one stripe read a str
 
 ## Switch
 
-`OSS_INDEX_CONFIRM_MS` (default 5,000, 0 = off). The downside is bounded staleness: an update or delete another node makes reaches this node's writes within the window. The shell's resolver has the same trade. Requests fall from one a distinct index a bulk to at most 16 a window.
+`serverless.index_cache.confirm_millis` (was `OSS_INDEX_CONFIRM_MS`; default 5,000, 0 = off, at most 86,400,000; read at node start). The downside is bounded staleness: an update or delete another node makes reaches this node's writes within the window. The shell's resolver has the same trade. Requests fall from one a distinct index a bulk to at most 16 a window.
 
 ## Risks
 

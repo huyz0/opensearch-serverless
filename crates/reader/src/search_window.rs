@@ -26,11 +26,9 @@ pub(crate) fn window_bytes<S: BlobStore + 'static>(
     let terms = sort
         .iter()
         .filter(|key| match key {
-            SortKey::Field { field, .. } => shard
-                .meta
-                .mapping
-                .get(field)
-                .is_some_and(|f| f.ty == FieldType::Keyword),
+            SortKey::Field { field, .. } => shard.meta.mapping.get(field).is_some_and(|f| {
+                *f.read_ty(crate::mapping_served::Served::Sort) == FieldType::Keyword
+            }),
             SortKey::Score { .. } | SortKey::Script { .. } | SortKey::GeoDistance(_) => false,
         })
         .count();

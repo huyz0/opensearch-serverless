@@ -1,11 +1,15 @@
-//! What the writer role of an assembled node is built on.
+//! What the writer role of an assembled node is built on, and the role
+//! built from it.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use oss_blob::BlobStore;
+use oss_mem::MemoryBudget;
 use oss_writer::log::NodeLogCommitter;
 
-use crate::writer::{Incarnation, Routes, ShardNames, ShardOpener};
+use crate::assemble_config::Config;
+use crate::writer::{Incarnation, Routes, ShardNames, ShardOpener, WriterRole};
 
 /// The reclaim drain, present when the node serves index admin.
 #[cfg(feature = "coordinator")]
@@ -30,4 +34,38 @@ pub struct Writer {
     pub incarnation: Option<(Arc<dyn Incarnation>, Duration)>,
     /// Bucket members' heads and commits; none when buckets are off.
     pub buckets: Option<Arc<crate::writer::BucketWiring>>,
+}
+
+/// The writer role over `writer`, publishing to `store` and configured as
+/// `config` says: hibernation, give-back, commit logging, and the opener,
+/// names, incarnation check and buckets `writer` brings.
+pub(crate) fn role(
+    config: &Config,
+    store: &Arc<dyn BlobStore>,
+    budget: &MemoryBudget,
+    writer: Writer,
+) -> Arc<WriterRole> {
+    let mut publishing = config.publishing(Arc::clone(store));
+    if let Some(buckets) = writer.buckets {
+        publishing = publishing.with_buckets(buckets);
+    }
+    // ALLOC: startup only.
+    let mut role = WriterRole::new(writer.committer, writer.routes)
+        .with_publishing(publishing)
+        .with_hibernation(config.hibernate_after_millis)
+        .with_give_back(config.give_back_after_millis);
+    role.configure(config, budget);
+    if config.commit_logged.writes() {
+        let _ = role.log_commits(Duration::from_millis(config.publish_tick_millis));
+    }
+    if let Some(opener) = writer.opener {
+        role = role.with_opener(opener);
+    }
+    if let Some(names) = writer.names {
+        role = role.with_names(names);
+    }
+    if let Some((check, window)) = writer.incarnation {
+        role = role.with_incarnation(check, window);
+    }
+    Arc::new(role)
 }

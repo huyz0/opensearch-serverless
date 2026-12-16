@@ -92,7 +92,20 @@ pub struct LoadedLibrary {
     declares_host: bool,
     /// Calls that returned, in time.
     calls: AtomicUsize,
+    /// Zeroed response buffers handed back by finished calls, so a small
+    /// call does not allocate and clear its ceiling again.
+    bufs: Arc<BufPool>,
 }
+
+/// Response buffers up to [`POOLED_BYTES`], at most [`POOLED_BUFS`] kept.
+type BufPool = Mutex<Vec<Vec<u8>>>;
+
+/// The most bytes of idle response buffers a library keeps (one default
+/// ceiling): they sit outside the Extensions pool, so this is the bound.
+const POOLED_BYTES: usize = 4_194_304;
+
+/// The most buffers kept.
+const POOLED_BUFS: usize = 4;
 
 /// The deadline of a call when none is set.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(5);
@@ -213,6 +226,7 @@ impl LoadedLibrary {
             call,
             instance: instance as usize,
             gate: (manifest.threading() == Some(Threading::Serial)).then(|| Mutex::new(())),
+            bufs: Arc::new(Mutex::new(Vec::new())),
             state,
             deadline: DEFAULT_DEADLINE,
             stuck: AtomicUsize::new(0),
@@ -269,8 +283,9 @@ fn invoke(
     point: u32,
     input: &[u8],
     cap: usize,
+    pool: &BufPool,
 ) -> Result<Vec<u8>, CallError> {
-    let mut out = vec![0_u8; cap]; // ALLOC: the caller's reserved response ceiling.
+    let mut out = take_buf(pool, cap);
     let mut buf = OssBuf {
         ptr: out.as_mut_ptr(),
         cap,
@@ -289,18 +304,48 @@ fn invoke(
     #[allow(unsafe_code)]
     let code = unsafe { call(instance, point, slice, &raw mut buf) };
     let status = status_of(code).map_err(CallError::malformed)?;
-    if status != Status::Ok {
-        let n = buf.len.min(DETAIL_BYTES).min(out.len());
+    let result = if status != Status::Ok {
+        let n = buf.len.min(DETAIL_BYTES).min(cap);
         let detail = out.get(..n).unwrap_or_default();
-        return Err(CallError::from_status(status, detail));
-    }
-    if buf.len > cap {
-        return Err(CallError::malformed_because(
+        Err(CallError::from_status(status, detail))
+    } else if buf.len > cap {
+        Err(CallError::malformed_because(
             "output length past its buffer",
-        ));
+        ))
+    } else {
+        Ok(out.get(..buf.len).unwrap_or_default().to_vec()) // ALLOC: the library's answer, at most the reserved ceiling.
+    };
+    give_buf(pool, out);
+    result
+}
+
+/// A buffer of at least `cap` zero-or-library-written bytes: the smallest
+/// kept one that fits, else a new zeroed one.
+fn take_buf(pool: &BufPool, cap: usize) -> Vec<u8> {
+    let kept = {
+        let mut kept = pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let at = kept
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.len() >= cap)
+            .min_by_key(|(_, b)| b.len())
+            .map(|(i, _)| i);
+        at.map(|i| kept.swap_remove(i))
+    };
+    kept.unwrap_or_else(|| vec![0_u8; cap]) // ALLOC: the caller's reserved response ceiling.
+}
+
+/// Keeps `buf` for a later call when the pool has room under its byte cap.
+fn give_buf(pool: &BufPool, buf: Vec<u8>) {
+    let mut kept = pool
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let held: usize = kept.iter().map(Vec::len).sum();
+    if kept.len() < POOLED_BUFS && held.saturating_add(buf.len()) <= POOLED_BYTES {
+        kept.push(buf);
     }
-    out.truncate(buf.len);
-    Ok(out)
 }
 
 impl NativeInstance for LoadedLibrary {
@@ -349,8 +394,9 @@ impl NativeInstance for LoadedLibrary {
         // The call's thread may outlive this frame, so it owns its input.
         let owned = input.to_vec(); // ALLOC: the request body, already bounded and reserved by the route.
         let (call, instance) = (self.call, self.instance);
+        let pool = Arc::clone(&self.bufs);
         match bridge::run_bounded(host, self.deadline, move || {
-            invoke(call, instance, index, &owned, cap)
+            invoke(call, instance, index, &owned, cap, &pool)
         }) {
             Bounded::Done(result) => {
                 self.calls.fetch_add(1, Ordering::SeqCst);
@@ -364,5 +410,34 @@ impl NativeInstance for LoadedLibrary {
                 ))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod buffer_tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_buffer_serves_a_smaller_ceiling() {
+        let pool = Mutex::new(Vec::new());
+        let first = take_buf(&pool, 4096);
+        let at = first.as_ptr();
+        give_buf(&pool, first);
+        let again = take_buf(&pool, 128);
+        assert_eq!(again.as_ptr(), at);
+        assert!(take_buf(&pool, 128).len() == 128);
+    }
+
+    #[test]
+    fn idle_buffers_stay_under_their_byte_and_count_caps() {
+        let pool = Mutex::new(Vec::new());
+        give_buf(&pool, vec![0; POOLED_BYTES + 1]);
+        assert!(pool.lock().unwrap().is_empty());
+        for _ in 0..POOLED_BUFS + 4 {
+            give_buf(&pool, vec![0; 16]);
+        }
+        assert_eq!(pool.lock().unwrap().len(), POOLED_BUFS);
+        give_buf(&pool, vec![0; POOLED_BYTES]);
+        assert_eq!(pool.lock().unwrap().len(), POOLED_BUFS);
     }
 }

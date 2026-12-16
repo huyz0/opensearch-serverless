@@ -23,12 +23,18 @@ use crate::writer::WriterRole;
 #[path = "security_mget.rs"]
 pub(crate) mod security;
 
+#[path = "get_version.rs"]
+mod version;
+pub(crate) use version::VersionAsk;
+
 /// What a get takes.
 const DOC_PARAMS: &[&str] = &[
     "realtime",
     "refresh",
     "routing",
     "preference",
+    "version",
+    "version_type",
     "_source",
     "_source_includes",
     "_source_excludes",
@@ -40,6 +46,8 @@ const SOURCE_PARAMS: &[&str] = &[
     "refresh",
     "routing",
     "preference",
+    "version",
+    "version_type",
     "_source",
     "_source_includes",
     "_source_excludes",
@@ -320,6 +328,14 @@ impl GetService {
     /// 404 for no index or alias; 400 for an alias of several indexes.
     pub(crate) fn resolve(&self, name: &str) -> Result<IndexInfo, RestError> {
         match self.role.resolve_index(name, Purpose::Read) {
+            Ok(Some(index)) if index.read_block => Err(RestError::exception(
+                403,
+                // ALLOC: error path; one message.
+                Exception::new(
+                    "cluster_block_exception",
+                    format!("index [{name}] blocked by: [FORBIDDEN/7/index read (api)];"),
+                ),
+            )),
             Ok(Some(index)) => Ok(index),
             Ok(None) => Err(index_not_found(name)),
             Err(e) => Err(RestError::exception(400, e)),
@@ -369,8 +385,10 @@ impl GetService {
         let realtime = flag(req, "realtime", true)?;
         let refresh = refresh(req.param("refresh").as_deref())?;
         let source = source_ask(req)?;
+        let versioned = version::VersionAsk::parse(req)?;
         let routing = req.param("routing");
         let (index, found) = self.fetch(&name, &id, routing.as_deref(), realtime, refresh)?;
+        versioned.check(&index, &id, routing.as_deref(), found.as_ref())?;
         match (api, found) {
             (Api::Doc, found) => {
                 let status = if found.is_some() { 200 } else { 404 };

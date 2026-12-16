@@ -9,8 +9,14 @@
 //! Java shell's keys, types, defaults and messages, and the node collects
 //! them into one registry.
 //!
+//! [`provider`] is the seam type: a trait that differs by deployment, its
+//! setting, and its built-in providers by name.
+//!
 //! [`stored_scripts`] is the resolver a node installs for a script a request
 //! names by `id`, shared by the roles that parse a script.
 
+pub mod fields;
+pub mod mask;
+pub mod provider;
 pub mod settings;
 pub mod stored_scripts;

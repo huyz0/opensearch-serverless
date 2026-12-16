@@ -1,0 +1,1 @@
+source=compat-sql | stats percentile(balance, 25) as p

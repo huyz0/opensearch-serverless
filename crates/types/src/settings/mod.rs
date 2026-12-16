@@ -148,11 +148,26 @@ impl std::error::Error for SettingError {}
 pub trait Source {
     /// The value set for `key`, or `None` when it is not set.
     fn value(&self, key: &str) -> Option<&str>;
+
+    /// Every key under `prefix` with its value, in key order. A source that
+    /// cannot list its keys answers none.
+    fn with_prefix(&self, _prefix: &str) -> Vec<(&str, &str)> {
+        // ALLOC: empty; allocates nothing.
+        Vec::new()
+    }
 }
 
 impl Source for BTreeMap<String, String> {
     fn value(&self, key: &str) -> Option<&str> {
         self.get(key).map(String::as_str)
+    }
+
+    fn with_prefix(&self, prefix: &str) -> Vec<(&str, &str)> {
+        self.range(prefix.to_owned()..)
+            .take_while(|(k, _)| k.starts_with(prefix))
+            // ALLOC: one entry per key under the prefix, at most the register's size limit.
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect()
     }
 }
 

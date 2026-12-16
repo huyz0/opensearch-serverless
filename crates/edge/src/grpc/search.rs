@@ -86,6 +86,12 @@ pub(crate) struct StreamPlan {
 pub(crate) fn stream_request(message: &[u8]) -> Result<StreamPlan, Status> {
     let msg = decode(schema::message("SearchRequest"), message)?;
     let (target, mut body) = plan(&msg)?;
+    if body.get("query").is_some_and(super::knn::contains_knn) {
+        return Err(Status::new(
+            UNIMPLEMENTED,
+            "SearchRequest.search_request_body.query.knn is not supported by ServerStreamSearch",
+        ));
+    }
     if body.remove("from").is_some() {
         return Err(Status::new(
             UNIMPLEMENTED,
@@ -382,8 +388,8 @@ mod tests {
                 "SearchRequest.search_request_body.script_fields",
             ),
             (
-                json!({"searchRequestBody": {"query": {"knn": {}}}}),
-                "SearchRequest.search_request_body.query.knn",
+                json!({"searchRequestBody": {"query": {"knn": {"field":"v", "methodParameters":{}}}}}),
+                "SearchRequest.search_request_body.query.knn.method_parameters",
             ),
             (json!({"q": "x"}), "SearchRequest.q"),
             (

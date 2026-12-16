@@ -47,6 +47,7 @@ fn info() -> IndexInfo {
         routing_shards: 2,
         routing_required: false,
         write_block: Default::default(),
+        read_block: false,
         split_max_bytes: None,
         min_copies: None,
         spare: None,
@@ -65,6 +66,7 @@ impl Routes for Indexes {
     fn index(&self, name: &str) -> Option<IndexInfo> {
         (name == "docs").then(|| IndexInfo {
             write_block: self.0,
+            read_block: false,
             split_max_bytes: None,
             min_copies: None,
             spare: None,

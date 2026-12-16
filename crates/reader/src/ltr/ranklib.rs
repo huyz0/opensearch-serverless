@@ -141,7 +141,7 @@ impl Ranklib {
             Some(other) => {
                 // ALLOC: bounded by the definition, at most MAX_DEFINITION_BYTES (trees and depth are bounded too).
                 return Err(ModelError::new(format!(
-                    "the RankLib ranker [{other}] is not supported; use MART, LambdaMART or Random Forests"
+                    "the RankLib ranker [{other}] is not a RankLib ranker this node knows"
                 )));
             }
         };

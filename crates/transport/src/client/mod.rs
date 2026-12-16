@@ -30,12 +30,15 @@ use crate::handshake::{
 };
 use crate::node::DiscoveryNode;
 use crate::stream::{Input, Output, TaskId};
+use crate::traffic::Traffic;
 use crate::version::WireVersion;
 
+mod close;
 mod peer;
 mod pool;
 mod socket;
 mod tap;
+mod traced;
 
 pub use peer::{Call, PeerId};
 pub use socket::GIVE_UP_EVERY;
@@ -158,6 +161,7 @@ pub struct Client {
     sockets: Arc<AtomicUsize>,
     next_id: AtomicI64,
     tap: OnceLock<Arc<dyn ExchangeTap>>,
+    traffic: Arc<Traffic>,
 }
 
 impl Drop for Client {
@@ -190,6 +194,7 @@ impl Client {
             sockets: Arc::new(AtomicUsize::new(0)),
             next_id: AtomicI64::new(1),
             tap: OnceLock::new(),
+            traffic: Arc::new(Traffic::default()),
         }
     }
 
@@ -199,44 +204,20 @@ impl Client {
         self.tap.set(tap).is_ok()
     }
 
+    /// What this client counts, for a server that shares it.
+    pub fn traffic(&self) -> &Arc<Traffic> {
+        &self.traffic
+    }
+
     /// Sockets open now.
     pub fn sockets(&self) -> usize {
         self.sockets.load(Ordering::Acquire)
     }
 
-    /// Sends `call` to `peer` with the message `write_message` writes (the
-    /// whole request as its `writeTo` writes it, parent task id first), and
-    /// waits for the answer.
-    ///
-    /// # Errors
-    ///
-    /// [`CallError`], telling the failures apart.
-    pub fn call<F>(
+    fn call_untraced<F>(
         &self,
         peer: &PeerId,
-        call: Call<'_>,
-        write_message: F,
-    ) -> Result<Answer, CallError>
-    where
-        F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
-    {
-        self.call_until(peer, call, &|| false, write_message)
-    }
-
-    /// As [`Client::call`], but each wait also ends once `give_up` says
-    /// so, asked about every [`GIVE_UP_EVERY`]: for the answer, with
-    /// [`CallError::Timeout`] as at the deadline (an answer that comes after
-    /// is dropped); for a socket's handshake answer or room for a socket,
-    /// with [`CallError::Unreached`], since nothing was sent.
-    ///
-    /// # Errors
-    ///
-    /// [`CallError`], telling the failures apart.
-    pub fn call_until<F>(
-        &self,
-        peer: &PeerId,
-        call: Call<'_>,
-        give_up: &dyn Fn() -> bool,
+        (call, give_up): (Call<'_>, &dyn Fn() -> bool),
         write_message: F,
     ) -> Result<Answer, CallError>
     where
@@ -244,9 +225,12 @@ impl Client {
     {
         let connection = self.connection(peer, (call.deadline, give_up))?;
         let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        // ALLOC: the call's headers and up to three more, a handful.
+        let mut request_headers = call.headers.to_vec();
+        // The request's trace, opaque id and tenant, also in what `sign` covered.
+        request_headers.extend(oss_obs::context::outgoing_headers());
         let variable = VariableHeader {
-            // ALLOC: the call's headers, a handful.
-            request_headers: call.headers.to_vec(),
+            request_headers,
             // ALLOC: one action name per call.
             action: call.action.to_owned(),
             ..VariableHeader::default()
@@ -278,15 +262,22 @@ impl Client {
         connection.in_flight.fetch_add(1, Ordering::AcqRel);
         let tap = self.tap.get();
         let zone = peer.zone.as_deref();
-        let result = send_and_wait(&connection, &buf, &answer, (call.deadline, give_up), || {
-            if let Some(tap) = tap {
-                tap.sent(
-                    zone,
-                    call.action,
-                    u64::try_from(buf.len()).unwrap_or(u64::MAX),
-                );
-            }
-        });
+        let result = send_and_wait(
+            &connection,
+            &buf,
+            &answer,
+            (call.deadline, give_up),
+            &self.traffic,
+            || {
+                if let Some(tap) = tap {
+                    tap.sent(
+                        zone,
+                        call.action,
+                        u64::try_from(buf.len()).unwrap_or(u64::MAX),
+                    );
+                }
+            },
+        );
         connection.in_flight.fetch_sub(1, Ordering::AcqRel);
         connection
             .waiters
@@ -391,12 +382,14 @@ impl Client {
         let routed = Arc::clone(&connection);
         let reader = self.reader.clone();
         let sockets = Arc::clone(&self.sockets);
+        let traffic = Arc::clone(&self.traffic);
         thread::Builder::new()
             .name("transport-client".into())
             .stack_size(256 * 1024)
             .spawn(move || {
-                route(reader_stream, &reader, &routed);
+                route(reader_stream, &reader, &routed, &traffic);
                 sockets.fetch_sub(1, Ordering::AcqRel);
+                traffic.outbound.fetch_sub(1, Ordering::Relaxed);
             })
             .map_err(io_error)?;
         Ok(connection)
@@ -419,6 +412,7 @@ impl Client {
         frame::encode(&mut buf, self.config.max_frame_bytes, meta, variable, write)
             .map_err(|_| CallError::Io(io::ErrorKind::InvalidData))?;
         stream.write_all(&buf).map_err(io_error)?;
+        self.traffic.sent(buf.len());
         // A peer that accepts and never answers holds the handshake: each
         // frame's first byte is waited for in slices, so the caller can
         // give up.
@@ -426,6 +420,7 @@ impl Client {
             wait_readable(stream, until)?;
             match self.reader.read(stream, |_, _| Ok(())) {
                 Ok(Some(Inbound::Frame(frame))) if frame.header.request_id == meta.request_id => {
+                    self.traffic.received(frame.header.wire_bytes());
                     if frame.header.status.is_error() {
                         let failure = RemoteException::read(&mut Input::new(&frame.message))
                             .ok()

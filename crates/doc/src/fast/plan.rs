@@ -47,6 +47,10 @@ fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
 /// Whether `leaf` sets nothing the plan does not read: a type of the plan's kinds, and every
 /// parameter outside [`FREE`] at its default.
 fn plain(leaf: &Leaf) -> bool {
+    // A constant keyword checks every value against the mapping's and adds its own.
+    if leaf.constant().is_some() {
+        return false;
+    }
     if matches!(leaf.ty(), FieldType::Number(NumType::Byte | NumType::Short)) {
         return false;
     }
@@ -179,7 +183,8 @@ fn entry(name: &str, leaf: &Leaf, spec: Spec, number: i32) -> Option<Entry> {
         | Shape::Triangles
         | Shape::Feature
         | Shape::Join
-        | Shape::Numeric => {
+        | Shape::Numeric
+        | Shape::Wildcard { .. } => {
             return None;
         }
     }
@@ -225,7 +230,7 @@ pub(super) fn compile(indexer: &Indexer, mapping: &Mapping) -> Option<Arc<Plan>>
         let Some(&(number, Some(registered))) = numbered.get(name.as_str()) else {
             continue;
         };
-        let spec = Spec::of(leaf);
+        let spec = Spec::in_mapping(leaf, mapping);
         if spec != registered {
             continue;
         }

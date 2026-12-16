@@ -1,6 +1,7 @@
 //! Running a `composite` on one shard: the engine's `composite` node
 //! (`CompositeAggregator`) and its result as `InternalComposite` holds it.
 
+use crate::mapping_served::Served;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -109,7 +110,7 @@ pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -
             .meta
             .mapping
             .get(&source.field)
-            .is_some_and(|f| f.ty == FieldType::Keyword);
+            .is_some_and(|f| *f.read_ty(Served::Composite) == FieldType::Keyword);
         if !keyword {
             return total;
         }
@@ -162,12 +163,20 @@ fn reads<S: BlobStore + 'static>(
         return Ok(None);
     };
     // ALLOC: error path; one message.
-    let ty = type_name(&field.ty).to_owned();
-    let reads = match (&field.ty, source.kind) {
+    let served = field.read_ty(Served::Composite);
+    let ty = type_name(served).to_owned();
+    let reads = match (served, source.kind) {
         (FieldType::Text, _) => return Err(text_fielddata(&source.field)),
+        (FieldType::Wildcard, SourceKind::Terms) => {
+            // ALLOC: error path; one message.
+            return Err(bad_request(format!(
+                "Field [{}] of type [wildcard] is not supported for aggregation [terms]",
+                source.field
+            )));
+        }
         (FieldType::Keyword, SourceKind::Terms) => Reads::Keyword,
         (FieldType::Int { .. } | FieldType::Long | FieldType::Date, _) => Reads::Long,
-        (FieldType::Keyword, kind) => {
+        (FieldType::Keyword | FieldType::Wildcard, kind) => {
             let what = match kind {
                 SourceKind::DateHistogram { .. } => "date_histogram",
                 _ => "histogram",

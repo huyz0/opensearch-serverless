@@ -218,19 +218,14 @@ pub fn parse_regexp(p: &mut Parser<'_>) -> Result<More, DslError> {
     let mut boost = 1.0;
     let mut max_states = DEFAULT_DETERMINIZE_WORK_LIMIT;
     let mut ci = false;
+    let mut flags = lucene_codecs::regexp::ALL;
     let field = single_field::parse(p, "regexp", |p, param| {
         match param {
             None | Some("value") => value = text_or_null(p).map(owned),
             Some("max_determinized_states") => max_states = int_value(p)?,
             Some("case_insensitive") => ci = bool_value(p)?,
-            Some("flags") if matches!(text_or_null(p), None | Some("ALL")) => {}
-            Some("flags_value") if int_value(p)? == 0xffff => {}
-            Some(param @ ("flags" | "flags_value")) => {
-                // ALLOC: error path; one message.
-                return Err(DslError::unsupported(&format!(
-                    "[regexp] [{param}] other than ALL"
-                )));
-            }
+            Some("flags") => flags = super::regexp_flags::named(text_or_null(p))?,
+            Some("flags_value") => flags = super::regexp_flags::value(int_value(p)?)?,
             Some(param) => {
                 if !common(p, "regexp", param, &mut boost)? {
                     return Err(does_not_support(p, "regexp", param));
@@ -246,12 +241,15 @@ pub fn parse_regexp(p: &mut Parser<'_>) -> Result<More, DslError> {
             format!("[regexp] max_determinized_states cannot be negative but was [{max_states}]"),
         ));
     }
-    if max_states != DEFAULT_DETERMINIZE_WORK_LIMIT {
-        return Err(DslError::unsupported(
-            "[regexp] [max_determinized_states] other than the default",
-        ));
-    }
+    // `max_determinized_states` is read and bounded below by zero, not
+    // enforced: this matcher bounds its own work (a pattern length cap and a
+    // step budget), so a pattern stock refuses as too complex is served.
     if ci {
+        if flags != lucene_codecs::regexp::ALL {
+            return Err(DslError::unsupported(
+                "[regexp] [flags] other than ALL with [case_insensitive]",
+            ));
+        }
         return Ok(More::CaseInsensitive {
             kind: super::case_insensitive::Kind::Regexp,
             field,
@@ -263,6 +261,7 @@ pub fn parse_regexp(p: &mut Parser<'_>) -> Result<More, DslError> {
         field,
         value,
         boost,
+        flags,
     })
 }
 

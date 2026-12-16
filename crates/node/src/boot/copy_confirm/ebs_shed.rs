@@ -48,7 +48,10 @@ pub(super) fn start(
         let pass = drain.shed_pass(&*held, (idle, since), &Instant::now);
         backoff.after(&pass, Instant::now());
         if !pass.waiting.is_empty() || pass.touched > 0 {
-            eprintln!("ebs shed: past the high mark, kept: {pass:?}");
+            oss_obs::warn!(
+                "ebs shed: past the high mark, kept",
+                pass = &format!("{pass:?}")
+            );
         }
     })
 }

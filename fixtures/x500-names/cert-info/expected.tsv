@@ -1,0 +1,6 @@
+subject_dn	CN=node-1,O=Acme\, Inc.,C=US
+issuer_dn	CN=node-1,O=Acme\, Inc.,C=US
+san	[[1, ops@example.com], [2, a.example.com], [2, node-1.example.com], [6, https://x.example.com/p], [7, 127.0.0.1], [7, 2001:db8:0:0:0:0:0:1], [8, 1.2.3.4]]
+serial_number	17429726349691885448
+not_before	2026-12-07T16:06:21Z
+not_after	2028-01-11T16:06:21Z

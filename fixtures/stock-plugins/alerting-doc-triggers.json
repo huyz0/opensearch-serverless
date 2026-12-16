@@ -1,0 +1,2060 @@
+{
+  "name": "alerting doc triggers",
+  "description": "Stock Alerting: which documents a document-level trigger condition selects, the answer shape, and how a first run treats an empty or filled index.",
+  "setup": "index compat-dt-src: d1 (x,a: q1,q2) d2 (x,b: q1) d3 (y,a: q3,q2) d4 (z,b: none); index compat-dt-empty: empty",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "placeholders": "`{label}` in a request is the value the step that captured it received; `<label>` in a response is where that value appeared. `<volatile>` is a time, a counter or a generated value that differs on every run.",
+  "steps": [
+    {
+      "name": "create monitor with many triggers",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "dt-many",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-dt-src"
+                ],
+                "queries": [
+                  {
+                    "id": "q1",
+                    "name": "first",
+                    "query": "city:x",
+                    "tags": [
+                      "t"
+                    ]
+                  },
+                  {
+                    "id": "q2",
+                    "name": "second",
+                    "query": "kind:a",
+                    "tags": []
+                  },
+                  {
+                    "id": "q3",
+                    "name": "third",
+                    "query": "city:y",
+                    "tags": [
+                      "t",
+                      "u"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-0",
+                "name": "t0",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=t]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-1",
+                "name": "t1",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=u]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-2",
+                "name": "t2",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-3",
+                "name": "t3",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[name=second]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-4",
+                "name": "t4",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[id=q1] && query[tag=t]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-5",
+                "name": "t5",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[id=q1] || query[id=q2]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-6",
+                "name": "t6",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "!query[tag=t]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-7",
+                "name": "t7",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=t] && !query[name=second]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-8",
+                "name": "t8",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=t] && query[tag=u]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-9",
+                "name": "t9",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[name=first] && query[name=second]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<many>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "dt-many",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-dt-src"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "first",
+                      "fields": [],
+                      "query": "city:x",
+                      "tags": [
+                        "t"
+                      ],
+                      "query_field_names": []
+                    },
+                    {
+                      "id": "<volatile>",
+                      "name": "second",
+                      "fields": [],
+                      "query": "kind:a",
+                      "tags": [],
+                      "query_field_names": []
+                    },
+                    {
+                      "id": "<volatile>",
+                      "name": "third",
+                      "fields": [],
+                      "query": "city:y",
+                      "tags": [
+                        "t",
+                        "u"
+                      ],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t0",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=t]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t1",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=u]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t2",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t3",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[name=second]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t4",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[id=q1] && query[tag=t]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t5",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[id=q1] || query[id=q2]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t6",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "!query[tag=t]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t7",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=t] && !query[name=second]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t8",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=t] && query[tag=u]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t9",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[name=first] && query[name=second]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "dry run over the documents",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors/{many}/_execute",
+        "query": {
+          "dryrun": "true"
+        },
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "monitor_name": "dt-many",
+          "period_start": "<volatile>",
+          "period_end": "<volatile>",
+          "error": null,
+          "input_results": {
+            "results": [
+              {
+                "q1": [
+                  "d1|compat-dt-src",
+                  "d2|compat-dt-src"
+                ],
+                "q2": [
+                  "d1|compat-dt-src",
+                  "d3|compat-dt-src"
+                ],
+                "q3": [
+                  "d3|compat-dt-src"
+                ]
+              }
+            ],
+            "ppl_query_results": [],
+            "ppl_num_results": null,
+            "error": null
+          },
+          "trigger_results": {
+            "trig-0": {
+              "name": "t0",
+              "triggeredDocs": [
+                "d1|compat-dt-src",
+                "d2|compat-dt-src",
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-1": {
+              "name": "t1",
+              "triggeredDocs": [
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-2": {
+              "name": "t2",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": null
+            },
+            "trig-3": {
+              "name": "t3",
+              "triggeredDocs": [
+                "d1|compat-dt-src",
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-4": {
+              "name": "t4",
+              "triggeredDocs": [
+                "d1|compat-dt-src",
+                "d2|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-5": {
+              "name": "t5",
+              "triggeredDocs": [
+                "d1|compat-dt-src",
+                "d2|compat-dt-src",
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-6": {
+              "name": "t6",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": null
+            },
+            "trig-7": {
+              "name": "t7",
+              "triggeredDocs": [
+                "d2|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-8": {
+              "name": "t8",
+              "triggeredDocs": [
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-9": {
+              "name": "t9",
+              "triggeredDocs": [
+                "d1|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "create monitor with more triggers",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "dt-more",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-dt-src"
+                ],
+                "queries": [
+                  {
+                    "id": "q1",
+                    "name": "first",
+                    "query": "city:x",
+                    "tags": [
+                      "t"
+                    ]
+                  },
+                  {
+                    "id": "q2",
+                    "name": "second",
+                    "query": "kind:a",
+                    "tags": []
+                  },
+                  {
+                    "id": "q3",
+                    "name": "third",
+                    "query": "city:y",
+                    "tags": [
+                      "t",
+                      "u"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-0",
+                "name": "t0",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=\"\"]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-1",
+                "name": "t1",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=\"t\"]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-2",
+                "name": "t2",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=nope]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-3",
+                "name": "t3",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "true",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-4",
+                "name": "t4",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=t] || query[tag=u]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<more>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "dt-more",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-dt-src"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "first",
+                      "fields": [],
+                      "query": "city:x",
+                      "tags": [
+                        "t"
+                      ],
+                      "query_field_names": []
+                    },
+                    {
+                      "id": "<volatile>",
+                      "name": "second",
+                      "fields": [],
+                      "query": "kind:a",
+                      "tags": [],
+                      "query_field_names": []
+                    },
+                    {
+                      "id": "<volatile>",
+                      "name": "third",
+                      "fields": [],
+                      "query": "city:y",
+                      "tags": [
+                        "t",
+                        "u"
+                      ],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t0",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=\"\"]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t1",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=\"t\"]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t2",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=nope]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t3",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "true",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t4",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=t] || query[tag=u]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "dry run of the more triggers",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors/{more}/_execute",
+        "query": {
+          "dryrun": "true"
+        },
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "monitor_name": "dt-more",
+          "period_start": "<volatile>",
+          "period_end": "<volatile>",
+          "error": null,
+          "input_results": {
+            "results": [
+              {
+                "q1": [
+                  "d1|compat-dt-src",
+                  "d2|compat-dt-src"
+                ],
+                "q2": [
+                  "d1|compat-dt-src",
+                  "d3|compat-dt-src"
+                ],
+                "q3": [
+                  "d3|compat-dt-src"
+                ]
+              }
+            ],
+            "ppl_query_results": [],
+            "ppl_num_results": null,
+            "error": null
+          },
+          "trigger_results": {
+            "trig-0": {
+              "name": "t0",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": null
+            },
+            "trig-1": {
+              "name": "t1",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": null
+            },
+            "trig-2": {
+              "name": "t2",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": null
+            },
+            "trig-3": {
+              "name": "t3",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": "Error while processing the trigger expression 'true'"
+            },
+            "trig-4": {
+              "name": "t4",
+              "triggeredDocs": [
+                "d1|compat-dt-src",
+                "d2|compat-dt-src",
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "create monitor with syntax triggers",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "dt-syntax",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-dt-src"
+                ],
+                "queries": [
+                  {
+                    "id": "q1",
+                    "name": "first",
+                    "query": "city:x",
+                    "tags": [
+                      "t"
+                    ]
+                  },
+                  {
+                    "id": "q2",
+                    "name": "second",
+                    "query": "kind:a",
+                    "tags": []
+                  },
+                  {
+                    "id": "q3",
+                    "name": "third",
+                    "query": "city:y",
+                    "tags": [
+                      "t",
+                      "u"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-0",
+                "name": "t0",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "(query[tag=t] || query[tag=u]) && query[name=second]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-1",
+                "name": "t1",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=u] || query[tag=t] && query[name=second]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-2",
+                "name": "t2",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=t]&&query[name=second]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-3",
+                "name": "t3",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "!(query[tag=u] || query[name=second])",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-4",
+                "name": "t4",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "!!query[tag=u]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-5",
+                "name": "t5",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[ tag = u ]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-6",
+                "name": "t6",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=t] && (query[name=second]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-7",
+                "name": "t7",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "QUERY[tag=u]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-8",
+                "name": "t8",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=t] & query[name=second]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            },
+            {
+              "document_level_trigger": {
+                "id": "trig-9",
+                "name": "t9",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=u] query[name=second]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<syn>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "dt-syntax",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-dt-src"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "first",
+                      "fields": [],
+                      "query": "city:x",
+                      "tags": [
+                        "t"
+                      ],
+                      "query_field_names": []
+                    },
+                    {
+                      "id": "<volatile>",
+                      "name": "second",
+                      "fields": [],
+                      "query": "kind:a",
+                      "tags": [],
+                      "query_field_names": []
+                    },
+                    {
+                      "id": "<volatile>",
+                      "name": "third",
+                      "fields": [],
+                      "query": "city:y",
+                      "tags": [
+                        "t",
+                        "u"
+                      ],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t0",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "(query[tag=t] || query[tag=u]) && query[name=second]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t1",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=u] || query[tag=t] && query[name=second]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t2",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=t]&&query[name=second]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t3",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "!(query[tag=u] || query[name=second])",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t4",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "!!query[tag=u]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t5",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[ tag = u ]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t6",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=t] && (query[name=second]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t7",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "QUERY[tag=u]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t8",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=t] & query[name=second]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              },
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t9",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=u] query[name=second]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "dry run of the syntax triggers",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors/{syn}/_execute",
+        "query": {
+          "dryrun": "true"
+        },
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "monitor_name": "dt-syntax",
+          "period_start": "<volatile>",
+          "period_end": "<volatile>",
+          "error": null,
+          "input_results": {
+            "results": [
+              {
+                "q1": [
+                  "d1|compat-dt-src",
+                  "d2|compat-dt-src"
+                ],
+                "q2": [
+                  "d1|compat-dt-src",
+                  "d3|compat-dt-src"
+                ],
+                "q3": [
+                  "d3|compat-dt-src"
+                ]
+              }
+            ],
+            "ppl_query_results": [],
+            "ppl_num_results": null,
+            "error": null
+          },
+          "trigger_results": {
+            "trig-0": {
+              "name": "t0",
+              "triggeredDocs": [
+                "d1|compat-dt-src",
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-1": {
+              "name": "t1",
+              "triggeredDocs": [
+                "d3|compat-dt-src",
+                "d1|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-2": {
+              "name": "t2",
+              "triggeredDocs": [
+                "d1|compat-dt-src",
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-3": {
+              "name": "t3",
+              "triggeredDocs": [
+                "d2|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-4": {
+              "name": "t4",
+              "triggeredDocs": [
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-5": {
+              "name": "t5",
+              "triggeredDocs": [
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-6": {
+              "name": "t6",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": "No matching right parenthesis."
+            },
+            "trig-7": {
+              "name": "t7",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": "Error while processing the trigger expression 'QUERY[tag=u]'"
+            },
+            "trig-8": {
+              "name": "t8",
+              "triggeredDocs": [
+                "d1|compat-dt-src",
+                "d2|compat-dt-src",
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            },
+            "trig-9": {
+              "name": "t9",
+              "triggeredDocs": [
+                "d3|compat-dt-src"
+              ],
+              "action_results": {},
+              "error": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "create monitor over an empty index",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "dt-empty",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-dt-empty"
+                ],
+                "queries": [
+                  {
+                    "id": "q1",
+                    "name": "first",
+                    "query": "city:x",
+                    "tags": [
+                      "t"
+                    ]
+                  },
+                  {
+                    "id": "q2",
+                    "name": "second",
+                    "query": "kind:a",
+                    "tags": []
+                  },
+                  {
+                    "id": "q3",
+                    "name": "third",
+                    "query": "city:y",
+                    "tags": [
+                      "t",
+                      "u"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-0",
+                "name": "t0",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=\"t\"]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<emp>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "dt-empty",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-dt-empty"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "first",
+                      "fields": [],
+                      "query": "city:x",
+                      "tags": [
+                        "t"
+                      ],
+                      "query_field_names": []
+                    },
+                    {
+                      "id": "<volatile>",
+                      "name": "second",
+                      "fields": [],
+                      "query": "kind:a",
+                      "tags": [],
+                      "query_field_names": []
+                    },
+                    {
+                      "id": "<volatile>",
+                      "name": "third",
+                      "fields": [],
+                      "query": "city:y",
+                      "tags": [
+                        "t",
+                        "u"
+                      ],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t0",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=\"t\"]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "run over the empty index",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors/{emp}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "monitor_name": "dt-empty",
+          "period_start": "<volatile>",
+          "period_end": "<volatile>",
+          "error": null,
+          "input_results": {
+            "results": [
+              {}
+            ],
+            "ppl_query_results": [],
+            "ppl_num_results": null,
+            "error": null
+          },
+          "trigger_results": {
+            "trig-0": {
+              "name": "t0",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "index into the empty index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-dt-empty/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "raw": "{\"index\":{\"_id\":\"n1\"}}\n{\"city\":\"x\",\"kind\":\"a\"}\n{\"index\":{\"_id\":\"n2\"}}\n{\"city\":\"y\",\"kind\":\"b\"}\n"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-dt-empty",
+                "_id": "n1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-dt-empty",
+                "_id": "n2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "run again after the first documents",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors/{emp}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "monitor_name": "dt-empty",
+          "period_start": "<volatile>",
+          "period_end": "<volatile>",
+          "error": null,
+          "input_results": {
+            "results": [
+              {
+                "q1": [
+                  "n1|compat-dt-empty"
+                ],
+                "q2": [
+                  "n1|compat-dt-empty"
+                ],
+                "q3": [
+                  "n2|compat-dt-empty"
+                ]
+              }
+            ],
+            "ppl_query_results": [],
+            "ppl_num_results": null,
+            "error": null
+          },
+          "trigger_results": {
+            "trig-0": {
+              "name": "t0",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "run once more with nothing new",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors/{emp}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "monitor_name": "dt-empty",
+          "period_start": "<volatile>",
+          "period_end": "<volatile>",
+          "error": null,
+          "input_results": {
+            "results": [
+              {}
+            ],
+            "ppl_query_results": [],
+            "ppl_num_results": null,
+            "error": null
+          },
+          "trigger_results": {
+            "trig-0": {
+              "name": "t0",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "create monitor over a filled index",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors",
+        "body": {
+          "type": "monitor",
+          "name": "dt-filled",
+          "monitor_type": "doc_level_monitor",
+          "enabled": false,
+          "schedule": {
+            "period": {
+              "interval": 1,
+              "unit": "MINUTES"
+            }
+          },
+          "inputs": [
+            {
+              "doc_level_input": {
+                "description": "d",
+                "indices": [
+                  "compat-dt-src"
+                ],
+                "queries": [
+                  {
+                    "id": "q1",
+                    "name": "first",
+                    "query": "city:x",
+                    "tags": [
+                      "t"
+                    ]
+                  },
+                  {
+                    "id": "q2",
+                    "name": "second",
+                    "query": "kind:a",
+                    "tags": []
+                  },
+                  {
+                    "id": "q3",
+                    "name": "third",
+                    "query": "city:y",
+                    "tags": [
+                      "t",
+                      "u"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "triggers": [
+            {
+              "document_level_trigger": {
+                "id": "trig-0",
+                "name": "t0",
+                "severity": "1",
+                "condition": {
+                  "script": {
+                    "source": "query[tag=\"t\"]",
+                    "lang": "painless"
+                  }
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_id": "<fil>",
+          "_version": 1,
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "monitor": {
+            "type": "monitor",
+            "schema_version": 0,
+            "name": "dt-filled",
+            "monitor_type": "doc_level_monitor",
+            "enabled": false,
+            "enabled_time": "<volatile>",
+            "schedule": {
+              "period": {
+                "interval": 1,
+                "unit": "MINUTES"
+              }
+            },
+            "inputs": [
+              {
+                "doc_level_input": {
+                  "description": "d",
+                  "indices": [
+                    "compat-dt-src"
+                  ],
+                  "queries": [
+                    {
+                      "id": "<volatile>",
+                      "name": "first",
+                      "fields": [],
+                      "query": "city:x",
+                      "tags": [
+                        "t"
+                      ],
+                      "query_field_names": []
+                    },
+                    {
+                      "id": "<volatile>",
+                      "name": "second",
+                      "fields": [],
+                      "query": "kind:a",
+                      "tags": [],
+                      "query_field_names": []
+                    },
+                    {
+                      "id": "<volatile>",
+                      "name": "third",
+                      "fields": [],
+                      "query": "city:y",
+                      "tags": [
+                        "t",
+                        "u"
+                      ],
+                      "query_field_names": []
+                    }
+                  ],
+                  "fan_out_enabled": true
+                }
+              }
+            ],
+            "triggers": [
+              {
+                "document_level_trigger": {
+                  "id": "<volatile>",
+                  "name": "t0",
+                  "severity": "1",
+                  "condition": {
+                    "script": {
+                      "source": "query[tag=\"t\"]",
+                      "lang": "painless"
+                    }
+                  },
+                  "actions": []
+                }
+              }
+            ],
+            "last_update_time": "<volatile>",
+            "data_sources": {
+              "query_index": ".opensearch-alerting-queries",
+              "findings_index": ".opensearch-alerting-finding-history-write",
+              "findings_index_pattern": "<.opensearch-alerting-finding-history-{now/d}-1>",
+              "alerts_index": ".opendistro-alerting-alerts",
+              "alerts_history_index": ".opendistro-alerting-alert-history-write",
+              "alerts_history_index_pattern": "<.opendistro-alerting-alert-history-{now/d}-1>",
+              "comments_index": ".opensearch-alerting-comments-history-write",
+              "comments_index_pattern": "<.opensearch-alerting-comments-history-{now/d}-1>",
+              "query_index_mappings_by_type": {},
+              "findings_enabled": false
+            },
+            "delete_query_index_in_every_run": false,
+            "should_create_single_alert_for_findings": false,
+            "owner": "alerting"
+          }
+        }
+      }
+    },
+    {
+      "name": "run over the filled index",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors/{fil}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "monitor_name": "dt-filled",
+          "period_start": "<volatile>",
+          "period_end": "<volatile>",
+          "error": null,
+          "input_results": {
+            "results": [
+              {}
+            ],
+            "ppl_query_results": [],
+            "ppl_num_results": null,
+            "error": null
+          },
+          "trigger_results": {
+            "trig-0": {
+              "name": "t0",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "index into the filled index",
+      "request": {
+        "method": "POST",
+        "path": "/compat-dt-src/_bulk",
+        "query": {
+          "refresh": "true"
+        },
+        "raw": "{\"index\":{\"_id\":\"n3\"}}\n{\"city\":\"x\",\"kind\":\"a\"}\n"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-dt-src",
+                "_id": "n3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": "<volatile>",
+                "_primary_term": "<volatile>",
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "run again over the filled index",
+      "request": {
+        "method": "POST",
+        "path": "/_plugins/_alerting/monitors/{fil}/_execute",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "monitor_name": "dt-filled",
+          "period_start": "<volatile>",
+          "period_end": "<volatile>",
+          "error": null,
+          "input_results": {
+            "results": [
+              {
+                "q1": [
+                  "n3|compat-dt-src"
+                ],
+                "q2": [
+                  "n3|compat-dt-src"
+                ]
+              }
+            ],
+            "ppl_query_results": [],
+            "ppl_num_results": null,
+            "error": null
+          },
+          "trigger_results": {
+            "trig-0": {
+              "name": "t0",
+              "triggeredDocs": [],
+              "action_results": {},
+              "error": null
+            }
+          }
+        }
+      }
+    }
+  ]
+}

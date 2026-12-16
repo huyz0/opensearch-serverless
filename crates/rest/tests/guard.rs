@@ -30,7 +30,7 @@ impl Guard for Token {
                 status: 401,
                 content_type: "text/plain; charset=UTF-8",
                 body: "Unauthorized".to_owned(),
-                challenge: Some("Basic realm=\"test\""),
+                challenge: Some("Basic realm=\"test\"".into()),
             }),
         }
     }

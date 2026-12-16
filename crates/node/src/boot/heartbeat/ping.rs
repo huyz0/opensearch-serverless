@@ -180,16 +180,16 @@ impl ModeCell {
     pub(in crate::boot) fn apply(&self, source: &dyn Source) {
         match Mode::from_source(source) {
             Ok(mode) => self.0.store(mode as u8, Ordering::Relaxed),
-            Err(why) => eprintln!(
-                "cluster settings: {}; the heartbeat mode in force is kept",
-                why.message
+            Err(why) => oss_obs::warn!(
+                "cluster setting refused, the heartbeat mode in force is kept",
+                why = &why.message
             ),
         }
         match oss_cluster::lease::early_revoke::ZONE_VERDICT.get(source) {
             Ok(on) => self.1.store(on, Ordering::Relaxed),
-            Err(why) => eprintln!(
-                "cluster settings: {}; the zone verdict in force is kept",
-                why.message
+            Err(why) => oss_obs::warn!(
+                "cluster setting refused, the zone verdict in force is kept",
+                why = &why.message
             ),
         }
     }
@@ -208,7 +208,7 @@ pub(in crate::boot) fn start(
         &crate::assemble::Assembled,
     ),
 ) -> Result<Vec<Renewal>, crate::boot::BootError> {
-    let capacity = oss_cluster::lease::heartbeat::WATCHERS.saturating_mul(crate::boot::MAX_MEMBERS);
+    let capacity = oss_cluster::lease::heartbeat::WATCHERS.saturating_mul(membership.max_members());
     let pinger = Pinger::new(
         Wire::new(client, auth, &config.node_id),
         Arc::clone(membership),

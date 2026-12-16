@@ -55,6 +55,8 @@ impl Takeover {
         let me = node_id.to_owned();
         let heads = HeadWriters::new(Arc::clone(&store), &base);
         let make_store = Arc::clone(&store);
+        let peek_store = Arc::clone(&store);
+        let peek_base = base.clone();
         let predecessors = Predecessors::new(Box::new(move |writer| {
             let Some(epochs) =
                 lease_epochs(make_store.as_ref(), &base, writer).map_err(TakeoverError::Lease)?
@@ -76,6 +78,9 @@ impl Takeover {
                     Ok(lease_epochs(again.as_ref(), &again_base, &again_node)?.unwrap_or_default())
                 }),
             ))))
+        }))
+        .with_epochs(Box::new(move |writer| {
+            lease_epochs(peek_store.as_ref(), &peek_base, writer).map_err(TakeoverError::Lease)
         }));
         Self {
             predecessors: Arc::new(predecessors),

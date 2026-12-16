@@ -10,9 +10,10 @@ use oss_blob::BlobStore;
 use oss_coordinator::indices::create::CreateRequest;
 use oss_coordinator::indices::create_inherit::inherit;
 use oss_coordinator::route::resolve::Refusal;
-use oss_coordinator::templates::{Inherited, resolve};
-use oss_format::DocKind;
+use oss_coordinator::templates::{Inherited, matching_template_names, resolve};
+use oss_format::{DocKind, MAX_DOC_BYTES, MAX_DOC_SET_MARKER_BYTES};
 use oss_meta::{DocSet, DocSetCache, MetaError};
+use oss_rest::{Body, RestError};
 
 /// The two template sets and what the node keeps of them.
 pub struct TemplateSets {
@@ -96,6 +97,50 @@ impl TemplateSets {
         resolve(docs, |n| components.get(n), name)
             .map(Some)
             .map_err(|e| Refusal::new(400, "invalid_index_template_exception", e.to_string()))
+    }
+    pub(crate) fn inventory_names(
+        &self,
+        names: &[&str],
+        request: &mut Body<'_>,
+    ) -> Result<Vec<(String, String)>, RestError> {
+        request.reserve(
+            MAX_DOC_SET_MARKER_BYTES
+                .saturating_mul(4)
+                .saturating_add(MAX_DOC_BYTES),
+        )?;
+        // ALLOC: one template marker register and one document scratch, reserved above.
+        let mut marker = vec![0; MAX_DOC_SET_MARKER_BYTES];
+        let mut scratch = vec![0; MAX_DOC_BYTES];
+        let snapshot = self
+            .index
+            .snapshot_reserving(&self.index_cache, &mut marker, &mut scratch, |bytes| {
+                request.reserve(bytes).map_err(InventoryError)
+            })
+            .map_err(|e| e.0)?;
+        // The matcher holds one parsed template at a time. The input length
+        // bounds the number of JSON nodes and the total string bytes.
+        let largest = snapshot
+            .docs()
+            .map(|(_, source)| source.len())
+            .max()
+            .unwrap_or(0);
+        request.reserve(largest.saturating_mul(64))?;
+        matching_template_names(snapshot.docs(), names).map_err(|error| {
+            // ALLOC: one message describing a malformed composable template.
+            crate::route_util::refused(Refusal::new(
+                400,
+                "invalid_index_template_exception",
+                error.to_string(),
+            ))
+        })
+    }
+}
+
+struct InventoryError(RestError);
+
+impl From<MetaError> for InventoryError {
+    fn from(error: MetaError) -> Self {
+        Self(crate::route_util::refused(failed(error)))
     }
 }
 

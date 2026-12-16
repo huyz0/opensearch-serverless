@@ -2,15 +2,35 @@ use oss_doc::mapping::json::{Json, java_double};
 
 use super::{GeoAnswer, GeoLookup, Processor, Step, TextOp, Type};
 
-pub(super) fn run_all(
-    processors: &[Processor],
-    doc: &mut Json,
-    geo: &dyn GeoLookup,
-) -> Result<(), String> {
+/// What one document's run reads besides the document: address lookups, the
+/// stored pipelines a `pipeline` processor may name, and the pipelines being
+/// run (the one that called the others last).
+pub(super) struct Cx<'a> {
+    pub(super) geo: &'a dyn GeoLookup,
+    pub(super) pipelines: &'a dyn super::Pipelines,
+    pub(super) stack: std::cell::RefCell<Vec<String>>,
+    /// Set by a `drop` processor: every run in progress stops, and the
+    /// document is not indexed.
+    pub(super) dropped: std::cell::Cell<bool>,
+}
+
+pub(super) fn run_all(processors: &[Processor], doc: &mut Json, cx: &Cx<'_>) -> Result<(), String> {
     for p in processors {
-        if let Err(reason) = step(&p.step, doc, geo) {
+        let ran = match &p.cond {
+            // ALLOC: one document's working copy; bounded by the source (at most the body limit).
+            Some(cond) => cond
+                .eval(&super::script::to_constant(doc))
+                // ALLOC: error path; one message.
+                .map_err(|e| format!("script_exception: {e}"))
+                .and_then(|yes| if yes { step(&p.step, doc, cx) } else { Ok(()) }),
+            None => step(&p.step, doc, cx),
+        };
+        if cx.dropped.get() {
+            return Ok(());
+        }
+        if let Err(reason) = ran {
             if !p.on_failure.is_empty() {
-                run_all(&p.on_failure, doc, geo)?;
+                run_all(&p.on_failure, doc, cx)?;
             } else if !p.ignore_failure {
                 return Err(reason);
             }
@@ -23,18 +43,18 @@ fn path(field: &str) -> impl Iterator<Item = &str> {
     field.split('.')
 }
 
-fn find<'a>(doc: &'a Json, field: &str) -> Option<&'a Json> {
+pub(super) fn find<'a>(doc: &'a Json, field: &str) -> Option<&'a Json> {
     path(field).try_fold(doc, |at, key| at.get(key))
 }
 
-fn find_mut<'a>(doc: &'a mut Json, field: &str) -> Option<&'a mut Json> {
+pub(super) fn find_mut<'a>(doc: &'a mut Json, field: &str) -> Option<&'a mut Json> {
     path(field).try_fold(doc, |at, key| match at {
         Json::Obj(members) => members.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
         _ => None,
     })
 }
 
-fn put(doc: &mut Json, field: &str, value: Json) -> Result<(), String> {
+pub(super) fn put(doc: &mut Json, field: &str, value: Json) -> Result<(), String> {
     // ALLOC: one document's working copy or one message; bounded by the source (at most the body limit).
     let keys: Vec<&str> = path(field).collect();
     let Some((last, parents)) = keys.split_last() else {
@@ -73,7 +93,7 @@ fn put(doc: &mut Json, field: &str, value: Json) -> Result<(), String> {
     Ok(())
 }
 
-fn take(doc: &mut Json, field: &str) -> Option<Json> {
+pub(super) fn take(doc: &mut Json, field: &str) -> Option<Json> {
     let (parent, last) = match field.rsplit_once('.') {
         Some((parent, last)) => (find_mut(doc, parent)?, last),
         None => (doc, field),
@@ -85,12 +105,12 @@ fn take(doc: &mut Json, field: &str) -> Option<Json> {
     Some(members.remove(i).1)
 }
 
-fn missing(field: &str) -> String {
+pub(super) fn missing(field: &str) -> String {
     // ALLOC: one document's working copy or one message; bounded by the source (at most the body limit).
     format!("field [{field}] not present as part of path [{field}]")
 }
 
-fn kind(v: &Json) -> &'static str {
+pub(super) fn kind(v: &Json) -> &'static str {
     match v {
         Json::Null => "null",
         Json::Bool(_) => "java.lang.Boolean",
@@ -102,7 +122,7 @@ fn kind(v: &Json) -> &'static str {
     }
 }
 
-fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
+fn step(s: &Step, doc: &mut Json, cx: &Cx<'_>) -> Result<(), String> {
     match s {
         Step::Ip2Geo {
             field,
@@ -112,13 +132,26 @@ fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
             ignore_missing,
         } => ip2geo(
             doc,
-            geo,
+            cx.geo,
             field,
             target,
             datasource,
             properties.as_deref(),
             *ignore_missing,
         ),
+        Step::More(more) => super::more::run(more, doc),
+        Step::Shape(shape) => super::shape::run(shape, doc),
+        Step::Foreach(foreach) => super::foreach::run(foreach, doc, cx),
+        Step::Pipeline(nested) => super::nested::run(nested, doc, cx),
+        Step::Dissect(dissect) => super::dissect::run(dissect, doc),
+        Step::Csv(csv) => super::csv::run(csv, doc),
+        Step::Kv(kv) => super::kv::run(kv, doc),
+        Step::Date(date) => super::date::run(date, doc),
+        Step::Grok(grok) => super::grok::run(grok, doc),
+        Step::Drop => {
+            cx.dropped.set(true);
+            Ok(())
+        }
         Step::Script(script) => super::script::run_script(script, doc),
         Step::Set {
             field,
@@ -190,6 +223,8 @@ fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
                 TextOp::Upper => s.to_uppercase(),
                 // ALLOC: one document's working copy or one message; bounded by the source (at most the body limit).
                 TextOp::Trim => s.trim().to_owned(),
+                TextOp::UrlDecode => super::gsub::url_decode(s)?,
+                TextOp::Gsub(gsub) => gsub.apply(s)?,
             };
             put(doc, target, Json::Str(out))
         }

@@ -1,0 +1,47 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "response": {
+    "schema": [
+      {
+        "name": "count()",
+        "type": "bigint"
+      },
+      {
+        "name": "span(joined,1M)",
+        "type": "timestamp"
+      }
+    ],
+    "datarows": [
+      [
+        1,
+        "2021-01-01 00:00:00"
+      ],
+      [
+        1,
+        "2022-06-01 00:00:00"
+      ],
+      [
+        1,
+        "2023-12-01 00:00:00"
+      ],
+      [
+        1,
+        "2024-01-01 00:00:00"
+      ],
+      [
+        1,
+        "2024-02-01 00:00:00"
+      ],
+      [
+        1,
+        "2024-03-01 00:00:00"
+      ]
+    ],
+    "total": 6,
+    "size": 6
+  }
+}

@@ -36,10 +36,10 @@ impl JanitorTimer {
                 let mut last_logged: Option<String> = None;
                 loop {
                     let stopped = flag.lock().unwrap_or_else(PoisonError::into_inner);
-                    // A wake that is not the drop's (spurious) runs the pass a
-                    // little early, which the pass does not mind.
+                    // Drop can signal before the first wait or during a pass.
+                    // Check the flag under the lock before sleeping again.
                     let (stopped, _) = wake
-                        .wait_timeout(stopped, every)
+                        .wait_timeout_while(stopped, every, |stopped| !*stopped)
                         .unwrap_or_else(PoisonError::into_inner);
                     if *stopped {
                         return;
@@ -48,7 +48,7 @@ impl JanitorTimer {
                     let line = attention(&pass.run(sweep()));
                     if line != last_logged {
                         if let Some(line) = &line {
-                            eprintln!("{line}");
+                            oss_obs::warn!("janitor", detail = line);
                         }
                         last_logged = line;
                     }

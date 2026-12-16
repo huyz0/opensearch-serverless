@@ -1,4 +1,4 @@
-//! The `OSS_SNAPSHOTS_*` and `OSS_SYSTEM_INDEX_PATTERNS` variables: which
+//! The snapshot settings (`serverless.snapshots.*`) and `serverless.system_indices.patterns`: which
 //! snapshot routes a node serves, and which index names they refuse.
 
 use super::NodeConfig;
@@ -23,23 +23,23 @@ pub struct SnapshotConfig {
     pub system_index_patterns: String,
     /// `serverless.snapshots.stock.enabled`: restore from a stock OpenSearch repository. Off by default: reading another system's files is opt-in.
     pub stock: bool,
-    /// `OSS_STOCK_REPO_ROOTS`: comma-separated directories a stock `fs` repository may sit under; none by default, so none is readable.
+    /// `serverless.snapshots.stock.fs_roots`: comma-separated directories a stock `fs` repository may sit under; none by default, so none is readable.
     pub stock_fs_roots: String,
-    /// `OSS_STOCK_REPO_S3_ROOTS`: comma-separated `bucket` or `bucket/prefix` roots a stock `s3` repository may sit under; none by default.
+    /// `serverless.snapshots.stock.s3_roots`: comma-separated `bucket` or `bucket/prefix` roots a stock `s3` repository may sit under; none by default.
     pub stock_s3_roots: String,
-    /// `OSS_STOCK_RESTORE_FANOUT`: how many metadata blobs a stock restore reads at once, 1 to 64.
+    /// `serverless.snapshots.stock.restore_fanout`: how many metadata blobs a stock restore reads at once, 1 to 64.
     pub stock_fanout: usize,
     /// `serverless.snapshots.stock.export.enabled`: export a snapshot into a stock repository. Off by default: it copies the tenant's bytes out of the deployment.
     pub stock_export: bool,
-    /// `OSS_STOCK_EXPORT_FS_ROOTS`: comma-separated directories an export may write a stock `fs` repository under; none by default, so none is writable.
+    /// `serverless.snapshots.stock.export.fs_roots`: comma-separated directories an export may write a stock `fs` repository under; none by default, so none is writable.
     pub stock_export_fs_roots: String,
-    /// `OSS_STOCK_EXPORT_S3_ROOTS`: comma-separated `bucket` or `bucket/prefix` roots an export may write a stock `s3` repository under; none by default.
+    /// `serverless.snapshots.stock.export.s3_roots`: comma-separated `bucket` or `bucket/prefix` roots an export may write a stock `s3` repository under; none by default.
     pub stock_export_s3_roots: String,
     /// `serverless.snapshots.restore.background.enabled`: answer a restore that does not wait once its checks pass and copy on a thread. Off by default: a failure is no longer returned to the caller.
     pub restore_background: bool,
-    /// `OSS_SNAPSHOTS_RESTORE_BACKGROUND_MAX`: the most background restores copying at once, 1 to 16.
+    /// `serverless.snapshots.restore.background.max`: the most background restores copying at once, 1 to 16.
     pub restore_background_max: usize,
-    /// `OSS_SNAPSHOTS_RESTORE_BACKGROUND_GRACE_MILLIS`: how long a shutdown waits for a background copy to stop.
+    /// `serverless.snapshots.restore.background.grace_millis`: how long a shutdown waits for a background copy to stop.
     pub restore_background_grace_millis: u64,
 }
 
@@ -102,8 +102,6 @@ pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config
     to.snapshots_partial_shards = from.snapshots.take_partial_shards;
     to.snapshots_capture_global_state = from.snapshots.take_capture_global_state;
     to.snapshots_restore = from.snapshots.restore;
-    to.system_index_patterns
-        .clone_from(&from.snapshots.system_index_patterns);
     to.snapshots_stock = from.snapshots.stock;
     to.stock_roots = (
         from.snapshots.stock_fs_roots.clone(),
@@ -352,7 +350,6 @@ mod tests {
         let mut to = crate::assemble::Config::new("", "n1", [0; 6]);
         super::apply(&from, &mut to);
         assert!(to.snapshots && to.snapshots_take && to.snapshots_restore);
-        assert_eq!(to.system_index_patterns, ".kibana*");
         let from = NodeConfig::from_lookup(lookup(&with(&[
             ("OSS_SNAPSHOTS_STOCK_ENABLED", "true"),
             ("OSS_STOCK_REPO_ROOTS", "/srv"),

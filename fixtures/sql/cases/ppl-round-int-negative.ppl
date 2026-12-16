@@ -1,0 +1,1 @@
+source=compat-sql | eval r = round(age, -1) | fields name, r

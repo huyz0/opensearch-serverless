@@ -129,15 +129,13 @@ fn the_node_holds_no_more_topics_than_the_hint_registry_does() {
 }
 
 #[test]
-fn a_gap_below_the_floor_is_the_floor_and_an_unset_one_is_ten_seconds() {
-    assert_eq!(super::topics::gap_from(None), Duration::from_secs(10));
-    assert_eq!(super::topics::gap_from(Some("250")), GAP_FLOOR);
+fn the_gap_setting_has_the_floor_and_default_the_topics_hold() {
+    let setting = crate::settings::lifecycle::PLUGIN_HINT_GAP_MILLIS;
     assert_eq!(
-        super::topics::gap_from(Some("30000")),
-        Duration::from_secs(30)
+        setting.default(),
+        10_000,
+        "at most six reads a minute for one topic"
     );
-    assert_eq!(
-        super::topics::gap_from(Some("junk")),
-        Duration::from_secs(10)
-    );
+    assert_eq!(GAP_FLOOR, Duration::from_secs(1));
+    assert!(setting.parse("999").is_err(), "below the floor");
 }

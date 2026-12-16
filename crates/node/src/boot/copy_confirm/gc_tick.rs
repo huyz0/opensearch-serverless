@@ -37,7 +37,7 @@ pub(super) fn start(
                 }
             });
             if std::panic::catch_unwind(pass).is_err() {
-                eprintln!("ebs gc: a pass panicked; the next tick tries again");
+                oss_obs::error!("ebs gc: a pass panicked; the next tick tries again");
             }
         },
         move || {

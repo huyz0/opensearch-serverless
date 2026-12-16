@@ -1,0 +1,7 @@
+name,city,rank() over (partition by city order by age)
+eve,,1
+ann,x,1
+cy,x,2
+"Al's ""quoted"", name",x,3
+bob,y,1
+dee,z,1

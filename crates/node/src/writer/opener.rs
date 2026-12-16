@@ -17,6 +17,13 @@ use super::prepare::standby::{Standby, restore_standby};
 use oss_mem::MemoryBudget;
 
 mod adopt;
+mod context_aware;
+pub(crate) mod grouping_script;
+
+/// Whether a descriptor's settings turn context-aware segments on.
+pub(crate) fn context_aware_enabled(settings: &[u8]) -> bool {
+    context_aware::of(settings).is_some()
+}
 mod contract;
 mod ebs;
 mod handed;
@@ -266,6 +273,12 @@ impl HeadOpener {
             )
             .into());
         }
+        // The analyzers the index defines are built before the head is
+        // claimed too: a descriptor this node cannot build is refused, never
+        // indexed with the standard analyzer.
+        let analysis = oss_doc::lucene::custom::from_descriptor(record.settings)
+            .map_err(|e| format!("[{}] analysis settings: {e}", index.name))?
+            .map(Arc::new);
         let (ours, handed) = match handed {
             Some(handed) => (None, Some(handed)),
             None => {
@@ -371,6 +384,15 @@ impl HeadOpener {
             self.mappings.get(record.mapping.as_deref())
         }
         .map_err(|e| e.failed_to_parse().to_string())?;
+        // The interner shares a mapping by its text; an index with its own mapping limits
+        // gets a copy that keeps them.
+        let limits = oss_writer::mapping::Limits::of_settings(record.settings);
+        let mapping = if mapping.limits() == limits {
+            mapping
+        } else {
+            // ALLOC: one mapping copy a shard opened on an index that sets its own limits.
+            Arc::new(mapping.as_ref().clone().with_limits(limits))
+        };
         let age = publish_age_of(record.settings);
         let tenancy = super::tenancy::tenancy_of(record.settings);
         if !tenancy.is_empty() {
@@ -383,10 +405,20 @@ impl HeadOpener {
         let opening = Opening {
             mapping,
             modules: pinned.as_deref(),
+            analysis,
             unmapped_as_text,
             format: super::stored_codec::of(record.settings),
             gc_deletes: super::delete_retention::of(record.settings),
+            context_aware: context_aware::of(record.settings),
         };
+        // This node's own log, read for an earlier open, names the epochs it
+        // had then; the node has written into later ones since, and a shard it
+        // lets go of and opens again must replay them too.
+        if let Some(takeover) = &self.takeover
+            && head.writers.contains(&self.node_id)
+        {
+            takeover.predecessors.forget(&self.node_id);
+        }
         let adopting = self
             .takeover
             .as_ref()

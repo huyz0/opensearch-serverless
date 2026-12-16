@@ -18,6 +18,8 @@ use crate::route_util::{read_body, refuse};
 
 #[path = "script_route/discovery.rs"]
 mod discovery;
+#[path = "script_route/execute.rs"]
+mod execute;
 
 /// Mounts the stored scripts and discovery routes for the combined node.
 #[cfg(feature = "reader")]
@@ -308,6 +310,9 @@ fn failed(e: &MetaError) -> RestError {
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<ScriptService>) -> Result<Router, RouteError> {
     let mut router = discovery::routes(router, service.discovery)?;
+    for method in [Method::Post, Method::Get] {
+        router = router.route(method, "/_scripts/painless/_execute", &[], execute::handle)?;
+    }
     for method in [Method::Put, Method::Post, Method::Get, Method::Delete] {
         let service = Arc::clone(service);
         router = router.route(

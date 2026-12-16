@@ -1,7 +1,8 @@
 //! A shard's refresh and the files of its last commit.
 
 use super::{
-    HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, Shard, TRANSLOG_UUID_KEY, message,
+    HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY,
+    Shard, TRANSLOG_UUID_KEY, message,
 };
 
 impl Shard<'_> {
@@ -13,6 +14,7 @@ impl Shard<'_> {
     /// The commit or the new reader failing.
     pub fn refresh(&mut self) -> Result<(), String> {
         self.flush_native().map_err(|e| message(&e))?;
+        self.partitions.clear();
         // A primary's writes complete in order, so the local checkpoint is
         // the highest sequence number given.
         let mut data: Vec<(String, String)> = self
@@ -35,6 +37,15 @@ impl Shard<'_> {
                 data.push((key.to_owned(), id));
             }
         }
+        // This node takes no auto-generated ids, so a commit with none says -1,
+        // as `Store.createEmpty` does; a Java engine's own value is kept.
+        if !data
+            .iter()
+            .any(|(k, _)| k == MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY)
+        {
+            // ALLOC: a key's text and "-1", once on a shard's first commit.
+            data.push((MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY.to_owned(), "-1".to_owned()));
+        }
         // ALLOC: two entries of commit user data a refresh.
         data.push((LOCAL_CHECKPOINT_KEY.to_owned(), seq.clone()));
         data.push((MAX_SEQ_NO_KEY.to_owned(), seq));
@@ -46,7 +57,8 @@ impl Shard<'_> {
             || !same_entries(self.writer.live_commit_data(), &data)
         {
             self.writer.set_live_commit_data(data);
-            self.writer.commit().map_err(|e| message(&e))?;
+            oss_doc::substring_reserve::writing(|| self.writer.commit())
+                .map_err(|e| message(&e))?;
         }
         // Merging after the commit, under the node's guard, then a second
         // commit that names what the merge made.
@@ -54,7 +66,7 @@ impl Shard<'_> {
         // the next refresh's commit names whatever the writer holds then.
         match self.merge_small_segments() {
             Ok(true) => {
-                if self.writer.commit().is_err() {
+                if oss_doc::substring_reserve::writing(|| self.writer.commit()).is_err() {
                     self.merge_failures = self.merge_failures.saturating_add(1);
                 }
             }
