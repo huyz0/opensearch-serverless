@@ -134,6 +134,42 @@ binary no longer runs. So:
   child refuses to boot, which would need a per-fork marker the old cut
   does not have.)
 
+## As built (2026-12-16)
+
+The code review of the first build found four gaps; they are closed as
+follows, and where the build differs from the decision above, this
+section wins.
+
+- **Migration (Decision 1).** Not on first open: an operator runs
+  `oss-node branch journal-security` once. It LISTs the source's
+  `security/` prefix once, copies each object into the journal, and
+  swaps each copied register in the backing store to a fence value no
+  security document parses. A node still on the backing copy then fails
+  its next write (its generation is stale) and its next read (the fence
+  is no set), instead of losing a change behind the journal; restart the
+  source's nodes afterwards. A rerun skips fenced keys and copies what
+  changed. The copy is refused while any branch holds a pin, and a
+  branch whose pin predates the copy is refused at mount, so no branch
+  can read a cut without security or the source's live security. Cost:
+  one LIST page per 1,000 keys and a few requests per key, once. The
+  backing content blobs are left in place.
+- **Credentials (Decision 3).** An API token record carries the
+  deployment that issued it (`deployment`, absent on a source or plain
+  cluster); a node admits a token only when that matches the deployment
+  it serves, so a source token admits no one on a branch and the other
+  way round. An on-behalf-of token's audience is the issuer alone on a
+  source or plain cluster, so their tokens are unchanged, and the issuer
+  plus the deployment on a branch. The deployment of a branch is its
+  source prefix and branch name, which are never reused. Audit tagging of
+  branch events and the inherited audit sink confirmation are not built
+  yet.
+- **Unsecured children.** A managed child without security serves only
+  a local test (a filesystem store on a loopback address), as before.
+- **Upgrade and rollback.** A previous build cannot open a source whose
+  control register records journaled security, so there is no rollback
+  after the copy. Existing sealed-prefix branches (ADR 0215) gain their
+  base's security at the next start of a new build.
+
 ## Consequences
 
 - No store request is added for security on any path: none without

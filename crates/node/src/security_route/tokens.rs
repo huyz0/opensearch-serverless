@@ -147,6 +147,7 @@ impl SecurityService {
             hash: fresh.hash,
             permissions: request.permissions,
             role,
+            deployment: state.deployment().map(str::to_owned),
         };
         req.body().reserve(self.buffer_bytes)?;
         // ALLOC: one marker buffer a request, buffer_bytes, reserved above.

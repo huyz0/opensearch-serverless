@@ -230,3 +230,12 @@ fn pages_cover_every_name_once_by_whole_shards() {
     assert_eq!(all.len(), 1001);
     assert_eq!(seen.len(), 1001, "no name twice");
 }
+
+/// A security register a branch migration moved into the journal reads as
+/// no marker at all, so a node still on the backing copy fails loudly.
+#[test]
+fn a_register_moved_into_the_branch_journal_is_no_marker() {
+    let moved = oss_blob::branch::live::MOVED;
+    assert!(oss_format::DocSetMarker::parse(moved).is_err());
+    assert!(oss_format::Root::parse(moved).is_err());
+}

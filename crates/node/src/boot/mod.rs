@@ -88,6 +88,7 @@ pub use node_impl::Node;
 /// A [`BootError`] naming what could not be set up.
 pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     config.plugins.apply_registry_defaults();
+    branch_child::refuse_open(config)?;
     let mount = branch::mounted(config)?;
     let (store, usage) = usage_of(mount.store.clone(), config);
     let ramp_ledger = usage.clone();
@@ -320,7 +321,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             .map_err(cluster)?,
         Arc::clone(&clock),
     ));
-    branch_child::refuse_gateway_era(&mount)?;
+    branch_child::prepare(&mut node_config, &mount, config)?;
     let mut assembled = assemble::assemble(&node_config, Arc::clone(&store), &budget, writer)
         .and_then(|a| support::health_routes(a, health, (&store, &node_config), (config, &client)))
         .and_then(|a| a.with_lifecycle(Arc::clone(&readiness), config.drain_settle()))

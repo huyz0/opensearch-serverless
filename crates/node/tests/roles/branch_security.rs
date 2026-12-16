@@ -16,6 +16,24 @@ fn put(node: &Node, path: &str, body: &str) {
     );
 }
 
+/// A new API token on `node` that reads `logs`, as an authorization value.
+fn api_token(node: &Node) -> String {
+    let made = support::request_as(
+        node.addr(),
+        "POST",
+        "/_plugins/_security/api/apitokens",
+        Some(br#"{"name":"ci","roles":["ci-role"]}"#),
+        ADMIN,
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    let value: serde_json::Value = serde_json::from_str(&made.text()).unwrap();
+    format!("raw:Bearer {}", value["token"].as_str().unwrap())
+}
+
+fn token_status(node: &Node, auth: &str) -> u16 {
+    support::request_as(node.addr(), "GET", "/logs/_doc/1", None, Some(auth)).status
+}
+
 fn read_status(node: &Node) -> u16 {
     support::request_as(node.addr(), "GET", "/logs/_doc/1", None, USER).status
 }
@@ -60,14 +78,22 @@ fn a_branch_carries_security_at_the_fork_and_then_diverges() {
     put(
         &source,
         "/_plugins/_security/api/rolesmapping/r",
-        r#"{"users":["u"]}"#,
+        r#"{"users":["u"],"backend_roles":["ci-role"]}"#,
     );
     put(&source, "/logs/_doc/1?refresh=true", r#"{"v":1}"#);
     assert_eq!(read_status(&source), 200);
+    let source_token = api_token(&source);
+    assert_eq!(token_status(&source, &source_token), 200);
     command("create dev --live-base main/ --recoverable");
     let child = start(Some("dev"));
     // The fork carries the user, role and mapping as they were at the cut.
     assert_eq!(read_status(&child), 200);
+    // Credentials do not cross: a source API token admits no one on the
+    // branch, and a token made on the branch admits no one on the source.
+    assert_eq!(token_status(&child, &source_token), 401);
+    let child_token = api_token(&child);
+    assert_eq!(token_status(&child, &child_token), 200);
+    assert_eq!(token_status(&source, &child_token), 401);
     // A later revoke on the source stays on the source.
     put(
         &source,
@@ -75,23 +101,73 @@ fn a_branch_carries_security_at_the_fork_and_then_diverges() {
         r#"{"users":[]}"#,
     );
     assert_eq!(read_status(&source), 403);
+    // Restarted, the child reads its own configuration afresh: still its own.
+    drain(child);
+    let child = start(Some("dev"));
     assert_eq!(read_status(&child), 200);
-    // A change on the branch stays on the branch.
-    put(
-        &child,
-        "/_plugins/_security/api/rolesmapping/r",
-        r#"{"users":[]}"#,
-    );
-    assert_eq!(read_status(&child), 403);
+    // A change on the branch stays on the branch: the source grants again,
+    // the branch adds a user the source never had.
     put(
         &source,
         "/_plugins/_security/api/rolesmapping/r",
         r#"{"users":["u"]}"#,
     );
-    assert_eq!(read_status(&source), 200);
+    put(
+        &child,
+        "/_plugins/_security/api/internalusers/v",
+        r#"{"password":"Zz9!longEnough"}"#,
+    );
+    put(
+        &child,
+        "/_plugins/_security/api/rolesmapping/r",
+        r#"{"users":["v"]}"#,
+    );
+    let as_v = |node: &Node| {
+        support::request_as(
+            node.addr(),
+            "GET",
+            "/logs/_doc/1",
+            None,
+            Some("v:Zz9!longEnough"),
+        )
+        .status
+    };
+    assert_eq!(as_v(&child), 200);
     assert_eq!(read_status(&child), 403);
+    assert_eq!(as_v(&source), 401);
+    assert_eq!(read_status(&source), 200);
     drain(child);
     drain(source);
+}
+
+#[test]
+fn a_managed_child_without_security_serves_only_a_local_test() {
+    let dir = TempDir::new("open-child");
+    let root = dir.path().display().to_string();
+    let settings = |key: &str| match key {
+        "OSS_BRANCH_CATALOG" => Some("main/".into()),
+        _ => env(&root, key),
+    };
+    let command =
+        |s: &str| boot::branch::command(s.split_whitespace().map(str::to_owned), settings).unwrap();
+    command("init-live main/ --logical");
+    command("create dev --live-base main/ --recoverable");
+    let child = |http: &'static str| {
+        NodeConfig::from_lookup(|key| match key {
+            "OSS_BRANCH" => Some("dev".into()),
+            "OSS_HTTP_ADDR" => Some(http.into()),
+            _ => settings(key),
+        })
+        .unwrap()
+    };
+    let refused = boot::start(&child("0.0.0.0:0"))
+        .err()
+        .expect("open child served");
+    assert!(
+        refused.to_string().contains("require security"),
+        "{refused}"
+    );
+    drain(boot::start(&child("127.0.0.1:0")).unwrap());
 }
 
 #[test]

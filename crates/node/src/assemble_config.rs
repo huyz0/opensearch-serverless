@@ -64,6 +64,9 @@ pub struct Config {
     pub script_cache_ttl_secs: u64,
     /// `serverless.security.enabled`: serve the security configuration API.
     pub security: bool,
+    /// The branch deployment this node serves, `None` for a source or plain
+    /// cluster: API and on-behalf-of tokens admit only where issued (ADR 0216).
+    pub deployment: Option<std::sync::Arc<str>>,
     /// The static administrator's name and bcrypt hash, needed with security on.
     pub security_admin: Option<(String, String)>,
     /// The JSON Web Token domain, when a key is set.
@@ -240,6 +243,7 @@ impl Config {
             ltr_cache_bytes: 64 << 20,
             script_cache_ttl_secs: 10,
             security: false,
+            deployment: None,
             security_admin: None,
             security_jwt: None,
             security_ldap: None,

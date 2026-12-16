@@ -339,8 +339,17 @@ branch's security is its own ([ADR 0216](../adr/0216-detached-branch-security.md
   branch's copy of it, as of the fork. Revoke them on the branch with the
   ordinary security API, or retire the branch.
 - A change on the branch stays on the branch.
+- Credentials do not cross. An API token or on-behalf-of token works only
+  on the deployment that issued it: source tokens admit no one on a
+  branch, and branch tokens admit no one on the source. Issue new tokens
+  on the branch.
 - Whoever can write the source's storage prefix can fork it. Treat that
-  write access as the authority to copy the source and its security.
+  write access as the authority to copy the source and its security. A
+  branch administrator can loosen document and field rules on the data
+  copied at the fork and so expose what the source hid: granting fork
+  rights grants that.
+- A managed branch without security serves only a local test, a
+  filesystem store on a loopback address.
 - The source pays nothing for its branches: no store request, no wait on
   a security or `_cluster/settings` change, and no state per branch.
 
@@ -351,17 +360,23 @@ not part of the cut.
 ### Upgrade a source created before this
 
 A source provisioned by an earlier build keeps its security outside the
-journal, and a fork of it is refused until it is copied in. Run this once,
-with the source catalog and store configured; it copies the existing
-security keys into the journal and is safe to repeat or to rerun after an
-interruption:
+journal, and a fork of it is refused until it is copied in. Retire every
+existing branch of it first: a branch forked before the copy has no
+security in its cut, so it is refused at mount, and the copy is refused
+while any branch holds a pin. Then run this once, with the source catalog
+and store configured, and restart the source's nodes:
 
 ```powershell
 oss-node branch journal-security
 ```
 
-It lists the source's `security/` prefix once, then makes one write a
-key. A new source journals security from the start and needs no step.
+It lists the source's `security/` prefix once, copies each object, and
+leaves a fence value in place of each copied register, so a node still
+using the old copy fails its next security change rather than losing it.
+It is safe to rerun after an interruption. There is no rollback to an
+earlier build afterwards: it cannot open the source. A new source journals
+security from the start and needs no step. Sealed-prefix branches gain
+their base's security the same way when started by this build.
 
 A source whose access register still holds registrations or a policy
 fence from a build that ran branch gateways refuses to open. Retire those

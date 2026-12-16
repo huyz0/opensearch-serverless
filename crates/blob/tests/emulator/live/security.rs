@@ -1,6 +1,7 @@
 //! A fork carries the source's security as of its cut, and each side then
 //! changes its own copy (ADR 0216).
 use super::*;
+use oss_blob::branch::live::MOVED;
 
 const ROLES: &str = "main/security/roles/_version";
 const ROLE_DOC: &str = "main/security/roles/blob-abc";
@@ -83,6 +84,7 @@ fn a_legacy_source_journals_its_security_once_before_forking() {
     let (e, _) = catalog();
     legacy(&e);
     let s = LiveStore::open(e.clone(), "main/").unwrap();
+    let stale = LiveStore::open(e.clone(), "main/").unwrap();
     assert!(!s.security_journaled());
     create(&s, ROLES, b"roles-1");
     put(&s, ROLE_DOC, b"role body");
@@ -91,9 +93,21 @@ fn a_legacy_source_journals_its_security_once_before_forking() {
         s.fork("dev", None, |_| panic!()),
         Err(BlobError::InvalidArgument(_))
     ));
+    let before = stale.read_register(ROLES, &mut [0; 128]).unwrap().unwrap();
     assert_eq!(s.journal_security().unwrap(), 2);
     assert!(s.security_journaled());
     assert_eq!(s.journal_security().unwrap(), 0, "once");
+    assert_eq!(read(&*e, ROLES), MOVED, "the backing copy is fenced");
+    // A node opened before the copy still writes the backing store: its
+    // change fails instead of being lost behind the journal.
+    assert_ne!(
+        stale
+            .swap_register(ROLES, before.generation, b"revoked")
+            .unwrap(),
+        SwapOutcome::Applied(before.generation + 1),
+        "a stale writer may only meet the fence"
+    );
+    assert_eq!(read(&s, ROLES), b"roles-1");
     let reopened = LiveStore::open(e.clone(), "main/").unwrap();
     assert!(reopened.security_journaled());
     assert_eq!(read(&reopened, ROLES), b"roles-1");
@@ -118,10 +132,50 @@ fn an_interrupted_copy_converges_and_odd_keys_are_refused() {
     assert_eq!(s.journal_security().unwrap(), 1);
     assert_eq!(read(&s, ROLES), b"roles-1");
 
+    // Interrupted after one register moved: the rerun skips it and copies
+    // what changed since.
+    let (e, _) = catalog();
+    legacy(&e);
+    let s = LiveStore::open(e.clone(), "main/").unwrap();
+    create(&s, ROLES, b"roles-1");
+    let later = "main/security/tenants/_version";
+    create(&s, later, b"tenants-1");
+    put(&s, "main/security/roles/zz-stray", b"x");
+    assert!(s.journal_security().is_err());
+    assert_eq!(read(&*e, ROLES), MOVED);
+    assert_eq!(read(&*e, later), b"tenants-1", "not reached");
+    let g = e
+        .read_register(later, &mut [0; 64])
+        .unwrap()
+        .unwrap()
+        .generation;
+    e.swap_register(later, g, b"tenants-2").unwrap();
+    e.delete("main/security/roles/zz-stray").unwrap();
+    s.journal_security().unwrap();
+    assert_eq!(read(&s, ROLES), b"roles-1");
+    assert_eq!(read(&s, later), b"tenants-2");
+
     let (e, _) = catalog();
     legacy(&e);
     let s = LiveStore::open(e.clone(), "main/").unwrap();
     put(&s, "main/security/roles/stray", b"x");
     assert!(s.journal_security().is_err());
     assert!(!s.security_journaled());
+}
+
+#[test]
+fn a_branch_forked_before_security_was_journaled_is_refused() {
+    let (e, s) = catalog();
+    s.fork("old", None, |_| panic!()).unwrap();
+    legacy(&e);
+    let s = LiveStore::open(e.clone(), "main/").unwrap();
+    assert!(matches!(s.mount("old"), Err(BlobError::InvalidArgument(_))));
+    assert!(matches!(
+        s.journal_security(),
+        Err(BlobError::InvalidArgument(_))
+    ));
+    s.retire("old").unwrap();
+    s.journal_security().unwrap();
+    s.fork("new", None, |_| panic!()).unwrap();
+    s.mount("new").unwrap();
 }

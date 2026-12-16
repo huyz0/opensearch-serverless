@@ -46,6 +46,7 @@ mod recovery;
 pub use recovery::{BranchStatus, RegistryUsage};
 mod packs;
 mod security;
+pub use security::MOVED;
 mod store;
 mod tree;
 
@@ -429,6 +430,13 @@ impl LiveStore {
         let Some((Some(cut), scope)) = control.pins.remove(name) else {
             return Err(BlobError::NotFound);
         };
+        if !control.security {
+            // Forked before security was journaled: its cut has none, and a
+            // view of an unjournaled source would read the live policy.
+            return Err(BlobError::InvalidArgument(
+                "this branch predates detached security (ADR 0216): retire it",
+            ));
+        }
         let index = (!scope.is_empty()).then_some(scope);
         let local = control.local(name);
         // ALLOC: one view and two bounded prefixes.

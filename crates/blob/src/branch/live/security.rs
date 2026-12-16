@@ -19,6 +19,15 @@ const MAX_OBJECT: u64 = 16 << 20;
 /// Keys listed per page while copying.
 const PAGE: usize = 1000;
 
+/// What a copied register holds in the backing store afterwards: no
+/// security document parses it, so a node that still reads or writes the
+/// backing copy fails loudly instead of losing a change, and a rerun knows
+/// the key moved.
+pub const MOVED: &[u8] = b"\0oss: moved into the branch journal (ADR 0216)";
+
+/// How often one register is recopied when a writer keeps changing it.
+const MAX_ATTEMPTS: usize = 16;
+
 impl LiveStore {
     /// Whether `security/` keys are journaled, so forks carry them.
     #[must_use]
@@ -28,25 +37,44 @@ impl LiveStore {
 
     /// Copy a source's `security/` keys from the backing store into the
     /// journal once, then mark the control register so every later open
-    /// journals them. Run it with every source node stopped: a node still
-    /// running the old layout would keep writing the backing store. Returns
-    /// how many objects were copied; a source already journaled copies none.
+    /// journals them. Returns how many objects were copied; a source already
+    /// journaled copies none.
     ///
-    /// Registers (names starting `_`) are created in the journal with their
-    /// current value; content blobs (`blob-`) by conditional creation, so a
-    /// repeated or concurrent run converges. Any other name is refused.
+    /// Refused while any branch holds a pin: a branch forked before this has
+    /// no security in its cut, and must be retired first. Each register
+    /// (names starting `_`) is copied at its current generation and then
+    /// swapped to [`MOVED`] in the backing store; a writer that changed it
+    /// in between makes the swap fail and the key is copied again, and a
+    /// node that kept the old layout fails its next write instead of losing
+    /// it. Restart the source's nodes afterwards. Content blobs (`blob-`) are
+    /// immutable and created at most once. Any other name is refused. A rerun
+    /// after an interruption skips moved keys.
     ///
     /// # Errors
-    /// An unknown key shape, an object over the copy bound, a concurrent
-    /// control change, or a storage failure.
+    /// A pinned branch, an unknown key shape, an object over the copy bound,
+    /// a register that kept changing, a concurrent control change, or a
+    /// storage failure.
     pub fn journal_security(&self) -> BlobResult<usize> {
         if self.security_journaled() {
             return Ok(0);
+        }
+        if self
+            .catalog
+            .control()?
+            .pins
+            .values()
+            .any(|(cut, _)| cut.is_some())
+        {
+            return Err(BlobError::InvalidArgument(
+                "retire every branch before journaling security: their cuts have none",
+            ));
         }
         // ALLOC: one bounded prefix.
         let prefix = [self.base(), "security/"].concat();
         let backing = &*self.catalog.backing;
         let mut copied = 0usize;
+        // ALLOC: one scratch register buffer for the whole copy, MAX_OBJECT.
+        let mut scratch = vec![0; usize::try_from(MAX_OBJECT).map_err(|_| BAD)?];
         let mut after: Option<String> = None;
         loop {
             // ALLOC: one listed page of at most PAGE key names.
@@ -57,7 +85,7 @@ impl LiveStore {
                 keys.push(key.to_owned());
             })?;
             for key in &keys {
-                self.copy_one(key)?;
+                self.copy_one(key, &mut scratch)?;
                 copied = copied.saturating_add(1);
             }
             if !page.truncated {
@@ -75,7 +103,7 @@ impl LiveStore {
         Ok(copied)
     }
 
-    fn copy_one(&self, key: &str) -> BlobResult<()> {
+    fn copy_one(&self, key: &str, scratch: &mut [u8]) -> BlobResult<()> {
         let backing = &*self.catalog.backing;
         let name = key.rsplit('/').next().ok_or(BAD)?;
         let len = backing.head(key)?.map_or(0, |m| m.len);
@@ -87,11 +115,33 @@ impl LiveStore {
         let mut journal = self.clone();
         journal.security = Arc::new(AtomicBool::new(true));
         if name.starts_with('_') {
-            let Some(read) = backing.read_register(key, &mut value)? else {
-                return Ok(());
-            };
-            // A run interrupted after this key already created it.
-            journal.create_register(key, &value[..read.len])?;
+            // ALLOC: one register value, bounded by MAX_OBJECT.
+            value.resize(value.len().max(MOVED.len()), 0);
+            for _ in 0..MAX_ATTEMPTS {
+                let Some(read) = backing.read_register(key, &mut value)? else {
+                    return Ok(());
+                };
+                let current = &value[..read.len];
+                if current == MOVED {
+                    return Ok(());
+                }
+                let at = journal
+                    .read_register(key, scratch)?
+                    .map_or(0, |r| r.generation);
+                if !matches!(
+                    journal.swap_register(key, at, current)?,
+                    SwapOutcome::Applied(_)
+                ) {
+                    return Err(BlobError::Conflict);
+                }
+                if matches!(
+                    backing.swap_register(key, read.generation, MOVED)?,
+                    SwapOutcome::Applied(_)
+                ) {
+                    return Ok(());
+                }
+            }
+            return Err(BlobError::Conflict);
         } else if name.starts_with("blob-") {
             let mut filled = 0usize;
             backing.get(
