@@ -36,10 +36,12 @@ impl LiveStore {
         // ALLOC: one phase line, at most LIMIT.
         let phase = root.lines().next().ok_or(BAD)?.to_owned();
         let mut registrations = count(&root);
-        if let Some(row) = root.lines().find_map(|l| l.strip_prefix('@')) {
+        let mut rows = root.lines().filter_map(|l| l.strip_prefix('@'));
+        if let Some(row) = rows.next() {
             let (epoch, n) = row.split_once(':').ok_or(BAD)?;
             let pages: u64 = n.parse().map_err(|_| BAD)?;
-            if pages > MAX_PAGES || epoch.contains('/') {
+            let token = epoch.len() == 32 && epoch.bytes().all(|b| b.is_ascii_hexdigit());
+            if !token || rows.next().is_some() || pages > MAX_PAGES {
                 return Err(BAD);
             }
             for n in 1..=pages {
@@ -91,11 +93,22 @@ mod tests {
         assert_eq!(s.gateway_era().unwrap(), Some(("open".into(), 1)));
         set("wait\n");
         assert_eq!(s.gateway_era().unwrap(), Some(("wait".into(), 0)));
-        set("open\n@ab:2\n");
-        e.create_register(&format!("{key}-gate-ab-2"), b"+x:ab:2\n+y:ab:2\n")
-            .unwrap();
+        let epoch = "0123456789abcdef0123456789abcdef";
+        // Page 1 was never written; page 2 holds two paged registrations.
+        set(&format!("open\n@{epoch}:2\n"));
+        e.create_register(
+            &format!("{key}-gate-{epoch}-2"),
+            format!("open\n+x:{epoch}:2\n+y:{epoch}:2\n").as_bytes(),
+        )
+        .unwrap();
         assert_eq!(s.gateway_era().unwrap(), Some(("open".into(), 2)));
-        set("open\n@ab:99999\n");
-        assert!(s.gateway_era().is_err());
+        for bad in [
+            format!("open\n@{epoch}:99999\n"),
+            "open\n@ab:1\n".to_owned(),
+            format!("open\n@{epoch}:1\n@{epoch}:2\n"),
+        ] {
+            set(&bad);
+            assert!(s.gateway_era().is_err(), "{bad}");
+        }
     }
 }

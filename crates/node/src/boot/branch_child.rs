@@ -47,7 +47,7 @@ pub(super) fn prepare(
 /// gateways: such a child expects this source to wait for it before every
 /// policy change, which this build no longer does. Retire those children
 /// first with the previous build; its `oss-node branch access-status`
-/// lists them. Costs one register read at start, on a source only.
+/// lists them. Costs one register read at start, plus one an overflow page, on a source only.
 ///
 /// # Errors
 /// A gateway-era registration or fence, or an unreadable access register.
