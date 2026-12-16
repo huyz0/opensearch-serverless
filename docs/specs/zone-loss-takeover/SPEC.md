@@ -214,6 +214,10 @@ As built: `serverless.lease.digest.fast_min_members` (node scope, dynamic, 0 nev
 
 The switched-fleet part of blocker (3) of the Z13 decision: `switched_fleet` keeps one fleet of twelve processes under load and switches the heartbeat before each turn; two fleets ran six five-minute turns each (RESULTS.md Z22). Every request answered and no suspect in any turn, write p99 within the 5% rule (219.6 ms off, 201.6 ms on, means of six turns), search p99 by fleet, not by mode. With Z18 this closes blocker (3). Left: (4) a saturated-node run and a loaded host-loss run.
 
+## Z23. A starved node and a lost node under load (2026-12-16)
+
+Blocker (4) of the Z13 decision. One node of a loaded twelve-process fleet stopped by signal 2 s of every 3 s, or 4 s of every 5 s, for five minutes, or for good (RESULTS.md Z23). Starved: no suspect, store check or verdict in either mode, writes slowed alike. Lost: with the heartbeat on its lease was revoked 39.5 s after the stop against its expiry 53.2 s after with it off; 8 bulks a run had one 503 item each in both modes, forwards that waited out the forward timeout while the owner still looked live. With Z18 and Z22 every blocker of the Z13 decision is now measured; the default goes to a fourth review.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -241,3 +245,4 @@ The switched-fleet part of blocker (3) of the Z13 decision: `switched_fleet` kee
 - AC-23 (Z18): booted, provisional: five fleets a mode of twelve node processes, five minutes each, in a seeded random order; every request answered and no verdict taken; write and search p99 and reads by key printed.
 - AC-24 (Z21): from the set fleet size, the digest writer is due a sixth of a lifetime after its write (asking makes no request) and only it; it keeps a copy without a read until its owner is due a renewal, and drops a dead owner by its expiry; below the size, or at 0, the usual pace; on a simulated idle hour of spread phases no reader reads a lease and the writer reads each once a period, for one digest write more a period; the lease thread refreshes the writer between periods when its write is due; the setting sets the pace and a bad value keeps it.
 - AC-25 (Z22): booted, provisional: two fleets of twelve node processes, each switched between heartbeat modes before six five-minute turns under load in a seeded order; every request answered and no suspect, judgement or verdict in any turn.
+- AC-26 (Z23): booted, provisional: a loaded fleet of twelve node processes with one node starved (stopped 2 of every 3 s, and 4 of every 5 s) and one lost, heartbeat off and on: suspects, judgements, verdicts and the lost node's lease fate counted; a starved node takes no verdict.

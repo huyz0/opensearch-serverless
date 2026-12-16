@@ -16,19 +16,16 @@
 #![allow(clippy::print_stdout)]
 
 mod load_rig;
+#[path = "proc_rig/fleet.rs"]
+mod proc_fleet;
 mod proc_rig;
 mod suite_rig;
 
 use std::time::Duration;
 
-use load_rig::{INDEX, Taken, percentile, report, with_load};
-use oss_blob::S3Op;
-use proc_rig::{Proc, spawn};
-use suite_rig::{Cluster, wait_for};
-
-const FLEET: usize = 12;
-
-const TTL_MS: u64 = 60_000;
+use load_rig::{Taken, percentile, report, with_load};
+use proc_fleet::{FLEET, STEPS, TTL_MS, boot_fleet, heartbeat_counts, put_mode, under, wait_mode};
+use suite_rig::Cluster;
 
 /// How long each fleet is counted.
 const TURN: Duration = Duration::from_secs(60);
@@ -39,29 +36,6 @@ const FLEETS: [bool; 6] = [false, true, true, false, false, true];
 
 const WRITERS: usize = 4;
 const SEARCHERS: usize = 2;
-
-/// The heartbeat counts each node shows, in the order printed.
-const STEPS: [&str; 5] = [
-    "suspects",
-    "held_fresh",
-    "store_checks",
-    "not_missed",
-    "verdicts",
-];
-
-const OPS: [S3Op; 7] = [
-    S3Op::Get,
-    S3Op::GetRange,
-    S3Op::Head,
-    S3Op::Put,
-    S3Op::Copy,
-    S3Op::List,
-    S3Op::Delete,
-];
-
-fn under(cluster: &Cluster, prefix: &str) -> u64 {
-    OPS.iter().map(|op| cluster.sent_under(*op, prefix)).sum()
-}
 
 /// A key as the breakdown counts it: keys under `cluster/members/` (each
 /// lease, the members index, digest and verdict register) as they are,
@@ -115,83 +89,11 @@ fn print_shapes(
     }
 }
 
-fn number(text: &str, field: &str) -> Option<u64> {
-    let (_, rest) = text.split_once(&format!("\"{field}\":"))?;
-    rest.chars()
-        .take_while(char::is_ascii_digit)
-        .collect::<String>()
-        .parse()
-        .ok()
-}
-
-/// Each step's count on `node`, in [`STEPS`] order.
-fn heartbeat_counts(node: &Proc) -> [u64; 5] {
-    let stats = node.call("GET", "/_nodes/_local/stats/serverless_cost", None);
-    assert_eq!(stats.status, 200, "{}", stats.text());
-    let text = stats.text();
-    let (_, heartbeat) = text
-        .split_once("\"heartbeat\":")
-        .expect("the cost section has heartbeat counts");
-    STEPS.map(|step| number(heartbeat, step).expect("a count"))
-}
-
 /// One fleet started with the heartbeat `on` or off, counted for `turn`
 /// (with the reads by key shape when `shapes`): what it took, its latencies
 /// sorted, and each node's heartbeat counts over the turn printed.
 fn one_fleet(fleet: usize, on: bool, turn: Duration, shapes: bool) -> Taken {
     one_fleet_with(fleet, (on, false), turn, shapes)
-}
-
-/// A fleet of [`FLEET`] node processes in three zones over one emulated
-/// store, the heartbeat `on` or off and the peer view as `peer_view`, every
-/// node seeing the fleet, the index made and every lease showing the mode.
-fn boot_fleet(on: bool, peer_view: bool) -> (Cluster, Vec<String>, Vec<Proc>) {
-    let cluster = Cluster::new(TTL_MS, 4, false).expect("emulated");
-    cluster.put_setting("serverless.lease.ttl_millis", &TTL_MS.to_string());
-    cluster.put_setting("serverless.lease.peer_view", &peer_view.to_string());
-    put_mode(&cluster, on);
-    let ids: Vec<String> = (0..FLEET).map(|i| format!("p{i}")).collect();
-    let nodes: Vec<Proc> = ids
-        .iter()
-        .enumerate()
-        .map(|(i, id)| spawn(&cluster, id, ["a", "b", "c"][i % 3]))
-        .collect();
-    wait_for("every node sees the fleet", 90, || {
-        nodes.iter().all(|n| {
-            number(
-                &n.call("GET", "/_cluster/health", None).text(),
-                "number_of_nodes",
-            ) == Some(FLEET as u64)
-        })
-    });
-    let made = nodes[0].call("PUT", "/load", Some(INDEX));
-    assert_eq!(made.status, 200, "{}", made.text());
-    wait_mode(&cluster, &ids, on);
-    (cluster, ids, nodes)
-}
-
-/// Turns the heartbeat `verdict` and the zone verdict on, or both off.
-fn put_mode(cluster: &Cluster, on: bool) {
-    cluster.put_setting(
-        "serverless.lease.heartbeat",
-        if on { "verdict" } else { "off" },
-    );
-    cluster.put_setting(
-        "serverless.lease.heartbeat.zone_verdict",
-        if on { "true" } else { "false" },
-    );
-}
-
-/// Waits until every lease shows the mode: a node says it answers
-/// heartbeats at its first renewal after it reads the mode.
-fn wait_mode(cluster: &Cluster, ids: &[String], on: bool) {
-    wait_for("every lease shows the mode", 90, || {
-        ids.iter().all(|id| {
-            cluster
-                .register_text(&format!("cluster/members/lease-{id}"))
-                .is_some_and(|l| l.contains("\"heartbeat\"") == on)
-        })
-    });
 }
 
 /// [`one_fleet`] with the heartbeat `on` or off and the fleet view taken

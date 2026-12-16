@@ -235,3 +235,18 @@ Copies reach a peer view with as little as half a lifetime left (the store path'
 
 Every write and search answered in all twelve turns; no node counted a suspect, a held-lease judgement, a store check or a verdict in any turn. Write p99 meets the 5% rule (on lower). Search p99 follows the fleet and the index's growth within it (fleet 0 slowed turn by turn, fleet 1 stayed near 5 ms), not the mode. Reads under `cluster/members/` moved by turn in both modes (107 to 311 off, 103 to 470 on) with no consistent sign; the fleet is under the digest's fast pace size (12 < 20).
 
+## Z23: a starved node and a lost node under load (2026-12-16, provisional)
+
+`crates/node/tests/heartbeat_stall_procs.rs` (ignored): twelve node processes under the Z13 load, one node (p5, called by no client) stopped by signal; heartbeat `verdict` and the zone verdict on, or both off. Raw output: project files zone-loss/z23-stall.txt.
+
+| Run | Mode | Bulks | Write p99 | Failed bulks | Others' heartbeat steps (suspects, held fresh, store checks, not missed, verdicts) | Victim's lease |
+|---|---|---|---|---|---|---|
+| starved, stopped 2 s of every 3 s, 5 min | off | 3,557 | 2.07 s | 0 | 0, 0, 0, 0, 0 | kept |
+| same | on | 3,556 | 2.07 s | 0 | 0, 0, 0, 0, 0 | kept |
+| starved, stopped 4 s of every 5 s, 5 min | off | 2,106 | 4.11 s | 0 | 0, 0, 0, 0, 0 | kept |
+| same | on | 2,101 | 4.09 s | 0 | 0, 0, 0, 0, 0 | kept |
+| lost, stopped for good, 150 s | off | 3,062 | 235 ms | 8 | 0, 0, 0, 0, 0 | ran out 53.2 s after the stop |
+| same | on | 3,354 | 233 ms | 8 | 3, 0, 3, 0, 3 | revoked 39.5 s after the stop (one verdict slot) |
+
+A node starved this hard is never suspected: its pings are answered within the suspect window, its renewals land, and its slow writes (p99 the stop length) are the same in both modes. The lost node's lease is revoked about 14 s sooner with the heartbeat on; in both modes the 8 failed bulks carry one 503 item each, forwards to the stopped owner that waited out the 30 s forward timeout before its lease was revoked or ran out.
+
