@@ -167,50 +167,6 @@ pub(super) fn due(
         || cadence.retry_due(now, membership.renewal_failing())
 }
 
-/// With `serverless.lease.peer_view` on, where a refresh asks a peer for its
-/// view first, and the oldest view it takes (the refresh period).
-pub(super) fn view_source(
-    config: &super::NodeConfig,
-    client: &Arc<oss_transport::client::Client>,
-    auth: &Arc<oss_transport::auth::Authenticator>,
-    membership: &Arc<oss_cluster::lease::Membership>,
-) -> ViewPlan {
-    let source = config.lease_peer_view.then(|| {
-        crate::lease_view::TransportViewSource::new(
-            Arc::clone(client),
-            Arc::clone(auth),
-            Arc::clone(membership),
-            &config.node_id,
-            config.renew_every().checked_div(8).unwrap_or_default(),
-        )
-    });
-    let max_age = i64::try_from(config.refresh_every().as_millis()).unwrap_or(i64::MAX);
-    (source, max_age)
-}
-
-/// Where a refresh takes a peer's view from, and the oldest it takes.
-pub(super) type ViewPlan = (Option<crate::lease_view::TransportViewSource>, i64);
-
-/// One refresh of the fleet's leases: from a peer's view when a source is set
-/// and one is young enough, else from the store; `None` when it failed.
-pub(super) fn refresh(
-    membership: &oss_cluster::lease::Membership,
-    (source, max_age_millis): &ViewPlan,
-    due: bool,
-) -> Option<oss_cluster::lease::Refreshed> {
-    // A peer's dead notice asks for a refresh before the period is up.
-    if !(due || membership.take_refresh_request()) {
-        return None;
-    }
-    match source {
-        Some(source) => membership
-            .refresh_from_peer(source, *max_age_millis)
-            .ok()
-            .map(|(refreshed, _)| refreshed),
-        None => membership.refresh().ok(),
-    }
-}
-
 /// Says why a renewal failed. A node whose lease is written but not listed
 /// (the members index is full) fails here every time, and nothing else
 /// shows it.
@@ -487,6 +443,16 @@ mod tests {
     }
 }
 
+#[path = "renew_view.rs"]
+mod view;
+#[cfg(test)]
+pub(super) use view::{ViewPlan, pace};
+pub(super) use view::{refresh, view_source};
+
 #[cfg(test)]
 #[path = "renew_retry_tests.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "renew_pace_tests.rs"]
+mod pace_tests;
