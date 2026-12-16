@@ -370,11 +370,12 @@ impl EarlyRevoke {
         };
         // ALLOC: two lease buffers a revocation, MAX_LEASE_BYTES each.
         let (mut read, mut write) = (vec![0u8; MAX_LEASE_BYTES], vec![0u8; MAX_LEASE_BYTES]);
-        let (generation, lease) = match membership.read_lease(&lease_key, &mut read) {
-            Ok(Some(found)) => found,
-            Ok(None) => return Verdict::Gone,
-            Err(_) => return Verdict::Declined(Declined::Store),
-        };
+        let (generation, lease) =
+            match membership.read_lease(&lease_key, &mut read, super::LeaseRead::Revoke) {
+                Ok(Some(found)) => found,
+                Ok(None) => return Verdict::Gone,
+                Err(_) => return Verdict::Declined(Declined::Store),
+            };
         let now = membership.clock.now_millis();
         if lease.revoked || lease.ephemeral_id != ephemeral_id || lease.is_expired_at(now) {
             return Verdict::Gone;
@@ -412,13 +413,15 @@ impl EarlyRevoke {
         ) {
             Ok(SwapOutcome::Applied(_)) => Verdict::Revoked,
             // Renewed, or revoked by another node: one read tells which.
-            Ok(SwapOutcome::Conflict(_)) => match membership.read_lease(&lease_key, &mut read) {
-                Ok(Some((_, now_held))) if !now_held.revoked => {
-                    Verdict::Declined(Declined::Renewed)
+            Ok(SwapOutcome::Conflict(_)) => {
+                match membership.read_lease(&lease_key, &mut read, super::LeaseRead::Revoke) {
+                    Ok(Some((_, now_held))) if !now_held.revoked => {
+                        Verdict::Declined(Declined::Renewed)
+                    }
+                    Ok(_) => Verdict::Gone,
+                    Err(_) => Verdict::Declined(Declined::Store),
                 }
-                Ok(_) => Verdict::Gone,
-                Err(_) => Verdict::Declined(Declined::Store),
-            },
+            }
             Err(_) => Verdict::Declined(Declined::Store),
         }
     }

@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use oss_blob::register::ABSENT_GENERATION;
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{
-    MAX_LEASE_BYTES, MAX_NODE_ID_BYTES, NodeLease, decode_members, encode_members, java_order,
-    lease_digest_key, lease_key, members_index_key,
+    MAX_LEASE_BYTES, MAX_NODE_ID_BYTES, NodeLease, encode_members, java_order, lease_digest_key,
+    lease_key, members_index_key,
 };
 
 mod view;
@@ -53,6 +53,7 @@ pub struct Membership {
     skew_margin: AtomicI64,
     /// From how many live members the digest goes twice a period; 0 never.
     pub(super) digest_fast_min: AtomicUsize,
+    pub(super) reads: Arc<super::LeaseReadCounts>,
     /// Whether a refused connect to a same-id holder lets a restart take it over.
     takeover_probe: AtomicBool,
     own: Mutex<Own>,
@@ -70,6 +71,9 @@ pub struct Membership {
     /// Set while this node's last renewal did not land for a cause a retry
     /// can clear.
     pub(super) renew_failing: AtomicBool,
+    /// Set when a renewal landed after failing ones, until the lease thread
+    /// reads the fleet: its renewals have moved.
+    pub(super) refresh_soon: AtomicBool,
     /// The lifetime stamped on this node's lease when longer than the lease time, else 0.
     pub(super) stamp_millis: AtomicI64,
     /// The lifetime the last renewal stamped, 0 before the first.
@@ -121,6 +125,7 @@ impl Membership {
             digest_key: lease_digest_key(base)?,
             skew_margin: AtomicI64::new(config.ttl_millis / SKEW_MARGIN_DIVISOR),
             digest_fast_min: AtomicUsize::new(0),
+            reads: Arc::default(),
             takeover_probe: AtomicBool::new(true),
             own: Mutex::new(Own {
                 generation: ABSENT_GENERATION,
@@ -139,6 +144,7 @@ impl Membership {
             revoked_seen: AtomicBool::new(false),
             renew_soon: AtomicBool::new(false),
             renew_failing: AtomicBool::new(false),
+            refresh_soon: AtomicBool::new(false),
             stamp_millis: AtomicI64::new(0),
             stamped_millis: AtomicI64::new(0),
             advertise_heartbeat: AtomicBool::new(false),
@@ -195,31 +201,6 @@ impl Membership {
 
     pub(super) fn lease_key(&self, node_id: &str) -> Result<String, ClusterError> {
         Ok(lease_key(&self.base, node_id)?)
-    }
-
-    /// Reads the lease at `key` through `buf`: its generation and lease.
-    pub(super) fn read_lease(
-        &self,
-        key: &str,
-        buf: &mut [u8],
-    ) -> Result<Option<(u64, NodeLease)>, ClusterError> {
-        let Some(read) = self.store.read_register(key, buf)? else {
-            return Ok(None);
-        };
-        let lease = NodeLease::parse(buf.get(..read.len).unwrap_or_default())?;
-        Ok(Some((read.generation, lease)))
-    }
-
-    /// Reads the members index through `buf`: its generation and ids.
-    pub(super) fn read_index(
-        &self,
-        buf: &mut [u8],
-    ) -> Result<Option<(u64, Vec<String>)>, ClusterError> {
-        let Some(read) = self.store.read_register(&self.index_key, buf)? else {
-            return Ok(None);
-        };
-        let ids = decode_members(buf.get(..read.len).unwrap_or_default())?;
-        Ok(Some((read.generation, ids)))
     }
 
     /// Writes the members index naming `ids` through `buf`: swapped from
@@ -294,6 +275,7 @@ impl Membership {
                     node_id: lease.node_id.clone(),
                 });
             }
+            self.reads.note(super::LeaseRead::Own);
             let actual = match self.store.read_register(&key, &mut own.read)? {
                 Some(read) => {
                     // An unreadable lease is not a duplicate: retry against
@@ -354,7 +336,7 @@ impl Membership {
     /// unreadable one.
     fn revoked_underneath(&self, key: &str, lease: &NodeLease, buf: &mut [u8]) -> bool {
         matches!(
-            self.read_lease(key, buf),
+            self.read_lease(key, buf, super::LeaseRead::Own),
             Ok(Some((_, stored))) if stored.revoked && stored.ephemeral_id == lease.ephemeral_id
         )
     }
@@ -413,7 +395,9 @@ impl Membership {
         let own = &mut *own;
         let key = self.lease_key(node_id)?;
         let index = self.read_index(&mut own.index)?;
-        if let Some((generation, stored)) = self.read_lease(&key, &mut own.read)? {
+        if let Some((generation, stored)) =
+            self.read_lease(&key, &mut own.read, super::LeaseRead::Own)?
+        {
             let mine = lock(&self.own_lease).as_ref().is_none_or(|own_lease| {
                 own_lease.node_id != node_id || own_lease.ephemeral_id == stored.ephemeral_id
             });

@@ -254,3 +254,15 @@ A node starved this hard is never suspected: its pings are answered within the s
 
 A guess for Z24's extra reads: turning the heartbeat on asks each node for one renewal at once (`set_heartbeat_advertised`), which moves its renewals off the tick of its refreshes for good. `crates/cluster/tests/leases/phase.rs` (`measure_lease_reads_with_renewals_moved_off_the_refresh`, ignored) moves node i's renewals (i x 7 mod 4) ticks after its refreshes: 12 nodes 8,287 to 8,801 reads an hour (+6%), 20 nodes 17,331 to 19,948 (+15%); with the digest's fast pace 7,206 to 7,540 and 11,570 to 11,859. With phases 0.2 s or 1 s apart, as a fleet booted together has them: 6,447 to 6,447 and 6,459 to 6,809. The process fleets read about 50% more with the heartbeat on, uniformly across leases (19.6 a lease a minute against 3 to 18 graded by node id): moved renewals do not explain it. Next: count each node's lease reads by path.
 
+## Z26: lease reads by reason, and refreshes kept with renewals (2026-12-16, provisional)
+
+`crates/node/tests/lease_reads_procs.rs` (ignored): twelve node processes in three zones under the Z13 load, 60 s leases, four fleets (off, on, on, off), three minutes counted each; each node's `serverless_cost.lease_reads` and the store's reads of each members key. Raw output: project files zone-loss/z26-reads-by-reason-before.txt, z26-reads-by-reason-after.txt, z26-renewal-phases.txt. The nodes' counts equal the store's members reads in every fleet (no swap read its own register first and no role read a lease directly in these runs; either would show as the store serving more).
+
+| Build | Mode | Members reads a minute | Writer | Run-down | Index | Digest | Others |
+|---|---|---|---|---|---|---|---|
+| before | off | 179.3, 180.7 | 36 | 71.3, 72.7 | 36 | 36 | 0 |
+| before | on | 228.0, 220.0 | 36 | 120.0, 112.0 | 36 | 36 | 0 |
+| after | off | 188.3, 189.7 | 36 | 80.3, 81.7 | 36 | 36 | 0 |
+| after | on | 189.3, 185.3 | 36 | 81.3, 77.3 | 36 | 36 | 0 |
+
+Before, with the heartbeat off the run-down reads were graded by node (p1 26.7 a minute down to none from p6) and by lease (lease-p0 3 to lease-p6..p11 11.7); on, p1 re-read all twelve leases at every refresh and every lease was read alike (12.3 to 13 a minute). Renewal phases read from the store (idle fleets): within 2.4 s of one another in both modes, each node a fixed tick offset; the heartbeat's first renewal, asked for when the node first advertises, moves renewals a tick or more off the refresh. After the fix (an asked renewal brings the refresh into its tick) both modes read alike; off reads about 5% more than before, within what fleets differ by (Z18). Write p99 137 to 145 ms in every fleet; search p99 by fleet. Z25's simulation shifted each node by a different number of ticks; the fleet shifts every node alike, which it did not model.

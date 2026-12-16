@@ -73,3 +73,29 @@ fn the_digest_writer_refreshes_between_periods_when_its_write_is_due_and_no_othe
     assert!(refresh(&nodes[1], &plan, false).is_none(), "not the writer");
     assert!(refresh(&nodes[0], &plan, false).is_some());
 }
+
+#[test]
+fn a_renewal_landing_after_failing_ones_brings_a_refresh_into_its_tick() {
+    let emulator = Arc::new(Emulator::new(1 << 20, 1));
+    let store: Arc<dyn BlobStore> = Arc::clone(&emulator) as Arc<dyn BlobStore>;
+    let config = LeaseConfig {
+        ttl_millis: 60_000,
+        max_members: 8,
+        conditional_deletes: false,
+    };
+    let node = Membership::new(store, "d/", Arc::new(SystemClock), config).expect("membership");
+    let lease = oss_format::NodeLease::new("n0", "e", "127.0.0.1:1", 0);
+    node.renew(&lease).expect("renew");
+    node.refresh().expect("refresh");
+    let plan: ViewPlan = (None, 0, Arc::new(Live::new()));
+    assert!(refresh(&node, &plan, false).is_none(), "not due");
+    emulator.fail_next(oss_blob::S3Op::Put, 1);
+    assert!(node.renew(&lease).is_err());
+    assert!(refresh(&node, &plan, false).is_none(), "still failing");
+    node.renew(&lease).expect("renew");
+    assert!(
+        refresh(&node, &plan, false).is_some(),
+        "read with the renewal"
+    );
+    assert!(refresh(&node, &plan, false).is_none(), "once");
+}

@@ -59,6 +59,31 @@ pub fn heartbeat_counts(node: &Proc) -> [u64; 5] {
     STEPS.map(|step| number(heartbeat, step).expect("a count"))
 }
 
+/// The reasons a node counts its members register reads by, in the order
+/// printed.
+pub const REASONS: [&str; 13] = [
+    "writer", "run_down", "unheld", "named", "dead", "reap", "direct", "revoke", "own", "forget",
+    "index", "digest", "verdict",
+];
+
+/// Each reason's count of `node`'s members register reads, in [`REASONS`]
+/// order.
+pub fn lease_reads(node: &Proc) -> [u64; 13] {
+    let stats = node.call("GET", "/_nodes/_local/stats/serverless_cost", None);
+    assert_eq!(stats.status, 200, "{}", stats.text());
+    let text = stats.text();
+    let (_, reads) = text
+        .split_once("\"lease_reads\":")
+        .expect("the cost section has lease reads");
+    let object = reads.split_once('}').map_or(reads, |(o, _)| o);
+    assert_eq!(
+        object.matches("\":").count(),
+        REASONS.len(),
+        "every reason the node counts is printed: {object}"
+    );
+    REASONS.map(|why| number(reads, why).expect("a count"))
+}
+
 /// A fleet of [`FLEET`] node processes in three zones over one emulated
 /// store, the heartbeat `on` or off and the peer view as `peer_view`, every
 /// node seeing the fleet, the index made and every lease showing the mode.

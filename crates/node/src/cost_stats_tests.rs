@@ -110,3 +110,26 @@ fn state_groups_show_only_with_the_state_role_and_count_groups_down() {
     assert_eq!(j["state_groups"]["down"], 0);
     assert_eq!(j["state_groups"]["restarts"], 1);
 }
+
+// docs/specs/zone-loss-takeover AC-27
+#[test]
+fn members_reads_show_by_reason_once_set() {
+    use oss_blob::{BlobStore, Emulator};
+    use oss_cluster::lease::{LeaseConfig, Membership, SystemClock};
+    let parts = CostParts::new(Arc::new(CostTap::new(Some("a"))));
+    assert_eq!(parse(&zeros())["lease_reads"]["run_down"], 0);
+    assert_eq!(parse(&parts.json(None))["lease_reads"]["direct"], 0);
+    let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+    let config = LeaseConfig {
+        ttl_millis: 60_000,
+        max_members: 8,
+        conditional_deletes: false,
+    };
+    let membership = Membership::new(store, "d/", Arc::new(SystemClock), config).unwrap();
+    parts.set_lease_reads(&membership);
+    membership.read("n1").unwrap();
+    membership.read("n2").unwrap();
+    let j = parse(&parts.json(None));
+    assert_eq!(j["lease_reads"]["direct"], 2, "{j}");
+    assert_eq!(j["lease_reads"]["index"], 0, "{j}");
+}

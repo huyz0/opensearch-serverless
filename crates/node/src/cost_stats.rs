@@ -3,7 +3,8 @@
 //! spent of the costs EBS mode bills apart from S3 requests: state
 //! operations, transport bytes by zone path, and disk operations of the
 //! quorum log replica and the local copies; and what the lease
-//! heartbeat's judgements did, with the store reads they made.
+//! heartbeat's judgements did, with the store reads they made; and what
+//! this node's reads of the members registers were for.
 //!
 //! Each seam counts in its own crate; this module holds the node's
 //! counters and draws them together. The section is always shown, zeros
@@ -34,6 +35,7 @@ pub struct CostParts {
     replica: Arc<oss_quorum_log::DiskCounts>,
     groups: OnceLock<Arc<crate::state_role::Health>>,
     heartbeat: Arc<HeartbeatCounts>,
+    lease_reads: OnceLock<Arc<oss_cluster::LeaseReadCounts>>,
 }
 
 impl CostParts {
@@ -47,6 +49,7 @@ impl CostParts {
             replica: Arc::default(),
             groups: OnceLock::new(),
             heartbeat: Arc::default(),
+            lease_reads: OnceLock::new(),
         }
     }
 
@@ -79,6 +82,12 @@ impl CostParts {
         Arc::clone(&self.heartbeat)
     }
 
+    /// Shows `membership`'s members register reads in the section from now
+    /// on.
+    pub fn set_lease_reads(&self, membership: &oss_cluster::Membership) {
+        self.lease_reads.set(membership.lease_reads()).ok();
+    }
+
     /// The counts the quorum log replica's disk is counted into.
     #[must_use]
     pub fn replica_disk(&self) -> Arc<oss_quorum_log::DiskCounts> {
@@ -96,6 +105,7 @@ impl CostParts {
             &copies_json(copies.unwrap_or_default()),
             self.groups.get().map(|h| h.json()),
             &self.heartbeat.json(),
+            &lease_reads_json(&self.lease_reads.get().cloned().unwrap_or_default()),
         )
     }
 }
@@ -160,6 +170,7 @@ pub fn zeros() -> String {
         &copies_json(Default::default()),
         None,
         &HeartbeatCounts::default().json(),
+        &lease_reads_json(&Arc::default()),
     )
 }
 
@@ -170,14 +181,27 @@ fn draw(
     copies: &str,
     groups: Option<String>,
     heartbeat: &str,
+    lease_reads: &str,
 ) -> String {
     // A node without the state role has no such member.
     let groups = groups.map_or_else(String::new, |g| format!(",\"state_groups\":{g}"));
     // ALLOC: one stats line a read.
     format!(
-        "{{\"state_ops\":{},\"state_group_ops\":{}{groups},\"transport\":{transport},\"disk\":{{\"quorum_log\":{replica},\"local_copies\":{copies}}},\"heartbeat\":{heartbeat}}}",
+        "{{\"state_ops\":{},\"state_group_ops\":{}{groups},\"transport\":{transport},\"disk\":{{\"quorum_log\":{replica},\"local_copies\":{copies}}},\"heartbeat\":{heartbeat},\"lease_reads\":{lease_reads}}}",
         state[0], state[1]
     )
+}
+
+/// The members register reads by reason, one member a reason.
+fn lease_reads_json(counts: &oss_cluster::LeaseReadCounts) -> String {
+    let members: Vec<String> = counts
+        .named()
+        .iter()
+        // ALLOC: one member a reason, thirteen, a stats read.
+        .map(|(name, count)| format!("\"{name}\":{count}"))
+        .collect();
+    // ALLOC: as above.
+    format!("{{{}}}", members.join(","))
 }
 
 fn replica_json(c: &oss_quorum_log::DiskCount) -> String {

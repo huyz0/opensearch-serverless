@@ -35,6 +35,7 @@ mod nudge;
 mod oracle;
 mod peer_view;
 mod peers;
+mod reads;
 mod refresh;
 mod self_fence;
 mod stamp;
@@ -53,6 +54,7 @@ pub use early_revoke::{
 pub use membership::Membership;
 pub use oracle::LivenessOracle;
 pub use peer_view::{Origin, PULL_ATTEMPTS, PeerView, ViewSource};
+pub use reads::{LeaseRead, LeaseReadCounts};
 pub use refresh::Refreshed;
 
 /// The Java's default lease lifetime (`NodeSettings.DEFAULT_LEASE_TTL_MILLIS`).

@@ -62,11 +62,16 @@ fn a_renewal_the_store_failed_is_due_again_at_the_next_tick() {
     assert!(due(&mut cadence, start + ms(20_000), &membership));
     emulator.fail_next(S3Op::Put, 1);
     assert!(membership.renew(&lease).is_err());
+    assert!(!membership.take_refresh_request(), "nothing moved yet");
     assert!(
         due(&mut cadence, start + ms(25_000), &membership),
         "tried again at the next tick, not the next period"
     );
     membership.renew(&lease).expect("renew");
+    // The retry that landed moved the renewal period: the fleet is read
+    // in the same tick, once.
+    assert!(membership.take_refresh_request());
+    assert!(!membership.take_refresh_request());
     assert!(!due(&mut cadence, start + ms(30_000), &membership));
     assert!(!due(&mut cadence, start + ms(44_999), &membership));
     assert!(due(&mut cadence, start + ms(45_000), &membership));

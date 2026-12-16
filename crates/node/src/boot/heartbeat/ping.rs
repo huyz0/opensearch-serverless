@@ -218,11 +218,9 @@ pub(in crate::boot) fn start(
     let mode = following.heartbeat();
     let zones = Arc::clone(&mode);
     // Counted into the node's cost section, which boot sets before this.
-    let counts = assembled
-        .cost
-        .get()
-        .map(|c| c.heartbeat())
-        .unwrap_or_default();
+    let cost = assembled.cost.get();
+    cost.inspect(|c| c.set_lease_reads(membership));
+    let counts = cost.map(|c| c.heartbeat()).unwrap_or_default();
     let judge = super::decide::Judge::new(Arc::clone(membership)).with_counts(counts);
     let judging = Wire::new(client, auth, &config.node_id);
     let node_id = config.node_id.clone(); // ALLOC: this node's id, once.

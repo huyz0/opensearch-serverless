@@ -26,6 +26,7 @@ mod peer_view;
 mod phase;
 mod provider;
 mod quorum_log;
+mod read_paths;
 mod refresh;
 mod renew;
 mod revoke;

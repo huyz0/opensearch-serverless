@@ -47,7 +47,8 @@ impl Membership {
         read: &mut [u8],
         write: &mut [u8],
     ) -> Result<Option<bool>, ClusterError> {
-        let Some((generation, lease)) = self.read_lease(key, read)? else {
+        let Some((generation, lease)) = self.read_lease(key, read, super::LeaseRead::Revoke)?
+        else {
             return Ok(Some(true));
         };
         if lease.revoked || ephemeral_id.is_some_and(|e| e != lease.ephemeral_id) {
@@ -77,7 +78,11 @@ impl Membership {
         // ALLOC: one lease buffer a read, MAX_LEASE_BYTES.
         let mut buf = vec![0u8; MAX_LEASE_BYTES];
         Ok(self
-            .read_lease(&self.lease_key(node_id)?, &mut buf)?
+            .read_lease(
+                &self.lease_key(node_id)?,
+                &mut buf,
+                super::LeaseRead::Direct,
+            )?
             .map(|(_, lease)| lease))
     }
 
@@ -99,7 +104,9 @@ impl Membership {
         let key = self.lease_key(node_id)?;
         // ALLOC: one lease buffer, MAX_LEASE_BYTES.
         let mut buf = vec![0u8; MAX_LEASE_BYTES];
-        let Some((generation, mut lease)) = self.read_lease(&key, &mut buf)? else {
+        let Some((generation, mut lease)) =
+            self.read_lease(&key, &mut buf, super::LeaseRead::Forget)?
+        else {
             return Ok(true);
         };
         if lease.node_log.is_empty() {
@@ -137,7 +144,9 @@ impl Membership {
         let key = self.lease_key(node_id)?;
         // ALLOC: one lease buffer, MAX_LEASE_BYTES.
         let mut buf = vec![0u8; MAX_LEASE_BYTES];
-        let Some((generation, mut lease)) = self.read_lease(&key, &mut buf)? else {
+        let Some((generation, mut lease)) =
+            self.read_lease(&key, &mut buf, super::LeaseRead::Forget)?
+        else {
             return Ok(true);
         };
         if !lease.quorum_log {

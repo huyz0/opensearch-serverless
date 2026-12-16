@@ -103,7 +103,7 @@ impl Membership {
         let mut was_absent = false;
         let mut decided = false;
         for _ in 0..REVOKE_ATTEMPTS {
-            let Ok(found) = self.read_lease(&key, &mut read) else {
+            let Ok(found) = self.read_lease(&key, &mut read, super::LeaseRead::Revoke) else {
                 return DeadOutcome::Failed;
             };
             let Some((generation, lease)) = found else {

@@ -24,7 +24,7 @@ use oss_format::{MAX_LEASE_BYTES, NodeLease, decode_digest, encode_digest, java_
 
 use super::dead_hold::{DeadHeld, DeadLease, Found, Member};
 use super::membership::{Membership, index_bytes};
-use super::{DEAD_LEASE_PRUNE_TTLS, LeaseConfig, MembershipDelta, lock, same_member};
+use super::{DEAD_LEASE_PRUNE_TTLS, LeaseConfig, LeaseRead, MembershipDelta, lock, same_member};
 use crate::error::ClusterError;
 
 /// What refreshes keep between them, and their buffers.
@@ -133,6 +133,7 @@ impl Membership {
         }
         let probe = {
             let mut view = lock(&self.view);
+            self.reads.note(LeaseRead::Index);
             self.store.read_register(&self.index_key, &mut view.index)?
         };
         match probe {
@@ -216,7 +217,14 @@ impl Membership {
                 deferred.push(at);
                 continue;
             }
-            let read = self.read_member(view, id, now, index.is_some() && at < listed);
+            let why = match view.last_read.get(id) {
+                Some(_) if writing_digest => LeaseRead::Writer,
+                Some(_) => LeaseRead::RunDown,
+                None if at >= listed => LeaseRead::Named,
+                None if view.expired.iter().any(|d| &d.node_id == id) => LeaseRead::Dead,
+                None => LeaseRead::Unheld,
+            };
+            let read = self.read_member(view, id, now, (index.is_some() && at < listed, why));
             self.settle(view, id, read, now, policy.is_some(), &mut found);
         }
         // Each held copy is read again only by a node that may reap its
@@ -226,7 +234,8 @@ impl Membership {
             let Some(id) = ids.get(at) else { continue };
             let may_reap = policy.as_ref().is_some_and(|p| p(id, &found.live));
             let Some(held) = view.dead_held.get(id).filter(|_| !may_reap) else {
-                let read = self.read_member(view, id, now, index.is_some() && at < listed);
+                let indexed = index.is_some() && at < listed;
+                let read = self.read_member(view, id, now, (indexed, LeaseRead::Reap));
                 self.settle(view, id, read, now, true, &mut found);
                 continue;
             };
@@ -303,10 +312,10 @@ impl Membership {
         view: &mut View,
         id: &str,
         now: i64,
-        indexed: bool,
+        (indexed, why): (bool, LeaseRead),
     ) -> Result<Member, ClusterError> {
         let key = self.lease_key(id)?;
-        let Some((generation, lease)) = self.read_lease(&key, &mut view.lease)? else {
+        let Some((generation, lease)) = self.read_lease(&key, &mut view.lease, why)? else {
             // Listed and gone: a clean leave whose index swap was lost.
             // Claimed by a marker first, so a renewal racing the prune moves
             // the generation and re-enrols.
@@ -428,6 +437,7 @@ impl Membership {
         }
         view.digest_read_at = Some(now);
         view.digest_ids.clear();
+        self.reads.note(LeaseRead::Digest);
         let Ok(Some(read)) = self.store.read_register(&self.digest_key, &mut view.digest) else {
             return;
         };
@@ -460,6 +470,7 @@ impl Membership {
         view.digest_ids = live.iter().map(|l| l.node_id.clone()).collect();
         // The stored digest is read for its generation first, then the
         // buffer is reused for the new one.
+        self.reads.note(LeaseRead::Digest);
         let current = match self.store.read_register(&self.digest_key, &mut view.digest) {
             Ok(read) => read.map(|r| r.generation),
             Err(_) => return,

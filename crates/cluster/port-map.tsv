@@ -83,3 +83,4 @@ src/copies/ranking.rs	new		the ranking a shard's holders are picked from, shared
 src/log_ensemble.rs	new		the quorum write log's ensemble register over the state store: open with a nonce, close, one write an attempt (docs/specs/ebs-quorum-writer); no Java counterpart
 tests/log_ensemble.rs	new		the ensemble register: creates, conflicts, ambiguous errors, late landings, bounds
 src/lease/digest_pace.rs	new		the lease digest written twice a renewal period from a fleet size, its writer re-reading only leases due a renewal
+src/lease/reads.rs	new		each members register read (lease, index, digest) counted by the path that made it
