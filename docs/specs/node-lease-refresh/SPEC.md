@@ -7,7 +7,7 @@ Parity plan R9.4 and the lease view's correctness: a node reads the other nodes'
 ## Change
 
 - `OSS_LEASE_REFRESH_MS` sets how often the node reads the fleet's leases again. Unset, it is the renewal period (a third of `OSS_LEASE_TTL_MS`), so a node behaves as before. A value that is not a whole number of milliseconds, or is zero, is refused by name.
-- The lease thread ticks as often as the shorter of the two periods; the lease is renewed on its own period and the fleet read on its own (`boot::renew::Cadence`). A read that fails is tried again at the next tick; a renewal that fails waits for the next period, as before.
+- The lease thread ticks as often as the shorter of the two periods; the lease is renewed on its own period and the fleet read on its own (`boot::renew::Cadence`). A read that fails is tried again at the next tick; a renewal that fails waits for the next period, unless it failed for a cause a retry can clear ([renewal-retry](../renewal-retry/SPEC.md)).
 - A meter, `crates/node/tests/lease_poll_meter.rs`, counts an idle node's requests and times how long a join goes unseen under a chosen interval (`LEASE_POLL_MS`); the freshness meter takes `METER_REFRESH_MS`.
 
 ## Acceptance criteria
@@ -15,7 +15,7 @@ Parity plan R9.4 and the lease view's correctness: a node reads the other nodes'
 - AC-1: with the variable unset the refresh period is the renewal period; set, it is that many milliseconds and the renewal period is unchanged.
 - AC-2: a zero or unparsable value is refused naming `OSS_LEASE_REFRESH_MS`.
 - AC-3: with equal periods every tick renews and reads; a shorter read period ticks at it and renews on its own period; a longer one ticks at the renewal and reads at the first tick past its period.
-- AC-4: a read that failed is due again at the next tick; a renewal is due once a period whether or not it succeeded.
+- AC-4: a read that failed is due again at the next tick; a renewal is due once a period whether or not it succeeded, unless it did not land for a cause a retry can clear (then it is tried again sooner: docs/specs/renewal-retry).
 - AC-5: the default does not change: the meter at the default and the node's idle requests are what they were before this change.
 - AC-6: the announce message (`internal:serverless/lease/announce`, the joiner's node id) round-trips and a truncated or empty one is refused.
 - AC-7: a node that receives an announce for a node it does not know reads the fleet's leases once and answers that it did; for a node it already holds live, it reads nothing and answers that it did not.

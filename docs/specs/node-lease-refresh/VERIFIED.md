@@ -3,7 +3,7 @@
 - AC-1: `the_lease_refresh_interval_is_set_apart_from_the_renewal` and `a_file_store_node_takes_the_defaults` in crates/node/src/boot/config.rs
 - AC-2: `what_cannot_be_used_is_refused_by_name` in crates/node/src/boot/config.rs
 - AC-3: `with_equal_periods_each_tick_renews_and_reads`, `a_faster_read_ticks_at_its_period_and_renews_on_its_own` and `a_slower_read_ticks_at_the_renewal_and_reads_on_its_own` in crates/node/src/boot/renew.rs
-- AC-4: `a_read_that_failed_is_due_again_at_the_next_tick` and `a_renewal_is_due_once_a_period_even_when_it_failed` in crates/node/src/boot/renew.rs
+- AC-4: `a_read_that_failed_is_due_again_at_the_next_tick` and `a_renewal_not_failing_is_due_once_a_period_even_when_it_failed` in crates/node/src/boot/renew.rs (the sooner retry: renewal-retry AC-2)
 - AC-5: `a_file_store_node_takes_the_defaults` in crates/node/src/boot/config.rs, and the meter lines below at the default
 - AC-6: `an_announce_round_trips` and `a_truncated_or_empty_announce_is_refused` in crates/transport/src/actions/lease.rs
 - AC-7: `an_unknown_joiner_makes_the_node_read_the_fleet_once`, `a_joiner_already_held_reads_nothing` and `a_restarted_joiner_is_not_the_one_held` in crates/node/src/lease_announce.rs

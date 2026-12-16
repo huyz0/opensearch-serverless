@@ -63,6 +63,9 @@ pub struct Membership {
     /// Set when a renewal found the lease revoked, until the node has let go
     /// of what it held.
     pub(super) revoked_seen: AtomicBool,
+    /// Set while this node's last renewal did not land for a cause a retry
+    /// can clear.
+    pub(super) renew_failing: AtomicBool,
     /// The lifetime stamped on this node's lease when longer than the lease time, else 0.
     pub(super) stamp_millis: AtomicI64,
     /// The lifetime the last renewal stamped, 0 before the first.
@@ -130,6 +133,7 @@ impl Membership {
             renew_soon: AtomicBool::new(false),
             refresh_soon: AtomicBool::new(false),
             revoked_seen: AtomicBool::new(false),
+            renew_failing: AtomicBool::new(false),
             stamp_millis: AtomicI64::new(0),
             stamped_millis: AtomicI64::new(0),
             advertise_heartbeat: AtomicBool::new(false),
@@ -230,25 +234,7 @@ impl Membership {
         })
     }
 
-    /// Writes or renews this node's lease, stamping its expiry at
-    /// `now + ttl`, and returns the lease as written. A swap from the
-    /// generation this node last wrote: one request once enrolled.
-    ///
-    /// This does not check whether the lease had lapsed: a node whose lease
-    /// lapsed has lost every shard it held, and must let go of them before
-    /// it renews ([`Membership::self_lapsed_at`] is the question to ask
-    /// first).
-    ///
-    /// # Errors
-    ///
-    /// [`ClusterError::Revoked`] when a successor revoked this process's
-    /// lease, which is not written over: the next renewal starts afresh.
-    /// [`ClusterError::Duplicate`] when another live process at another
-    /// address holds the id. [`ClusterError::Contended`] when the register
-    /// moved again under the retry. [`ClusterError::Blob`] when the store
-    /// fails, and [`ClusterError::Format`] for a lease or index that does
-    /// not fit its bound.
-    pub fn renew(&self, lease: &NodeLease) -> Result<NodeLease, ClusterError> {
+    pub(super) fn renew_once(&self, lease: &NodeLease) -> Result<NodeLease, ClusterError> {
         let mut own = lock(&self.own);
         let own = &mut *own;
         let now = self.clock.now_millis();

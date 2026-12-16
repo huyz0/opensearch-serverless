@@ -1089,3 +1089,4 @@ src/boot/persisted/node_settings/names.tsv	new		the name table the node settings
 src/cluster_owner/not_sent.rs	new		docs/specs/host-loss-writes: a forward that sent nothing to an owner that did not answer
 src/forward_lapse.rs	new		docs/specs/host-loss-writes: a forward gives up on an owner whose lease this node sees gone
 src/forward_lapse_tests.rs	new		unit tests for when a forward gives up on its owner
+src/boot/renew_retry_tests.rs	new		tests of the early retry of a lease renewal that did not land; no Java counterpart
