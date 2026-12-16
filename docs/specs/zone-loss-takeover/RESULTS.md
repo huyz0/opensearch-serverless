@@ -294,3 +294,17 @@ Every request answered; every read counted came from the refresh (writer, run-do
 | 35 s | on | 570 | 0.2 s | 0 | 0, 0, 0, 0, 0 | none |
 
 Writes stop within half a second of the outage in both modes (every write needs the store here) and come back within seconds of it; the failed bulks follow the outage's length, not the mode. With the heartbeat on no node was suspected and no lease revoked, though renewals failed for up to 35 s (past two missed renewals for some nodes): every node kept answering pings, so no judgement started. Not covered: an EBS-mode fleet, where the shorter self-fence (Z17) stops copy confirmation sooner with the heartbeat on; the booted EBS rig runs over the file store, which cannot be taken down.
+
+## Z30. A store outage under an ebs index (2026-12-16, provisional)
+
+`cargo test -p oss-node --all-features --test ebs_outage_measure -- --ignored --nocapture` (`EBS_OUTAGE_ONE=1`: 35 s, heartbeat off), six in-process nodes over the emulator, 60 s leases, one `ebs` index written every 250 ms and refreshed every 2 s through node 1.
+
+| Run | Heartbeat | Writes acked before / during / after | First write after the store returned | Refreshes after | `not_valid` refusals |
+|---|---|---|---|---|---|
+| 1 | off | 78/78, 19/67, 0/141 | never | 0/28 | 0 |
+| 1 | on | 78/78, 19/66, 0/141 | never | 0/28 | 0 |
+| 2 (lease-read fix) | off | 78/78, 19/65, 151/154 | 5.3 s | 15/29 (first 30.0 s) | 0 |
+| 3 (lease-read fix) | off | 78/78, 18/66, 0/141 | never | 0/28 | 0 |
+| 4 (lease-read fix) | off | 78/78, 19/66, 0/139 | never | 0/28 | 0 |
+
+Writes stop about 5 s into the outage (the coordinator's descriptor cache lapses and the lookup answers 404). Where they never come back, writes answer 503 `NO_EBS_TAKEOVER`: the writer let go of the shard after a quorum append failed for want of a live peer lease in its view, and cannot reopen it (docs/specs/ebs-own-reopen). Raw lines: `/mnt/project-files/zone-loss/z30-ebs-store-outage.txt` (not in the repository).

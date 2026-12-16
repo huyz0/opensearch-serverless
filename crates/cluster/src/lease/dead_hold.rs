@@ -98,7 +98,15 @@ impl Membership {
                     found.expired.push(DeadLease::of(&lease));
                 }
             }
-            Ok(Member::Kept) | Err(_) => {
+            // A read the store failed proves nothing: a copy still live
+            // stays, as if not yet due, until it expires.
+            Err(_) => match view.last_read.get(id).filter(|l| !l.is_expired_at(now)) {
+                Some(held) => found.live.push(held.clone()),
+                None => {
+                    view.last_read.remove(id);
+                }
+            },
+            Ok(Member::Kept) => {
                 view.last_read.remove(id);
             }
         }

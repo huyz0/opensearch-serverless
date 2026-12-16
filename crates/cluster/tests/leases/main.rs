@@ -16,6 +16,7 @@ mod digest_pace;
 mod early;
 mod early_bounds;
 mod election;
+mod failed_reads;
 mod head_registers;
 mod heads;
 mod java;
@@ -183,6 +184,8 @@ pub(crate) struct Racing {
     /// Runs before each register read, outside any lock.
     #[allow(clippy::type_complexity)]
     pub(crate) read_hook: std::sync::Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
+    /// Register reads of keys ending in one of these answer unavailable.
+    pub(crate) failing: std::sync::Mutex<Vec<String>>,
 }
 
 impl Racing {
@@ -191,6 +194,7 @@ impl Racing {
             inner,
             hook: std::sync::Mutex::new(None),
             read_hook: std::sync::Mutex::new(None),
+            failing: std::sync::Mutex::new(Vec::new()),
         })
     }
 
@@ -265,6 +269,15 @@ impl BlobStore for Racing {
         let hook = self.read_hook.lock().unwrap().clone();
         if let Some(hook) = hook {
             hook(key);
+        }
+        if self
+            .failing
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|end| key.ends_with(end.as_str()))
+        {
+            return Err(oss_blob::BlobError::Unavailable);
         }
         self.inner.read_register(key, buf)
     }

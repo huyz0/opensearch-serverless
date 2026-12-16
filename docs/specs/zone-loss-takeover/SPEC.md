@@ -244,6 +244,10 @@ The flip's review found the default would not have reached a cluster that never 
 
 Follow-ups, not blocking: an EBS outage rig (a store the EBS rig can take down) before the copy gate's default turns on; a booted partition test; a retry of a verdict whose index step failed; the switches can go once a release runs with them on.
 
+## Z30. A store outage under an ebs index (2026-12-16)
+
+The EBS outage rig Z29 left open: `crates/node/tests/ebs_outage_measure.rs` boots six in-process nodes over the S3 emulator with local copies, copy confirmation and the quorum write log, and takes the store down under an `ebs` index's writes and refreshes. A 35 s outage wedged the shard in both modes before cause (1) was fixed (one run each, heartbeat off and on), and in 2 of 3 runs with the heartbeat off after it: the heartbeat's shorter self-fence played no part (no `not_valid` refusal in any run). The 50 s outage and the heartbeat-on runs after the fix wait for the reopen fix. Causes found: (1) a lease refresh whose re-read of a run-down copy failed dropped that still-live member from the view; fixed: a failed read keeps a held copy until it expires (`lease/dead_hold.rs` `settle`, test `tests/leases/failed_reads.rs`); (2) after the store returns, peers' leases that ran out during it stay in the writer's view until its next refresh, a quorum append fails ("no live lease"), the writer lets go of the shard, and reopening a shard with runs in its own live quorum log is refused until restart. (2) is decided in [ebs-own-reopen](../ebs-own-reopen/SPEC.md) (roll on reopen, and a one-shot view refresh after "no live lease"). Also seen: while the store is down, a write to an index whose descriptor cache entry lapsed answers 404 `index_not_found_exception` instead of 503.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -278,3 +282,4 @@ Follow-ups, not blocking: an EBS outage rig (a store the EBS rig can take down) 
 - AC-30 (Z28): booted, provisional: hybrid twelve-process fleets under load through a 20 s and a 35 s store outage, heartbeat off and on: failed bulks, the probe's recovery, heartbeat steps and revoked leases printed.
 - AC-31 (Z29): a verdict slot lost to a moving register is tried three times, one register read and one swap a try, then refused, and taken once the register stands still; slots taken under a cap of three count against a cap of two that follows (150 members, then 149), so a third is refused while the held one stays held.
 - AC-32 (Z29): `serverless.lease.heartbeat` defaults to `verdict` and `serverless.lease.heartbeat.zone_verdict` to `true`; with them the gate and every suite pass, including crash, takeover, zone loss and the EBS zone-verdict boot test.
+- AC-33 (Z30): a refresh whose read of a member fails keeps the copy it holds while that copy is live, and drops it once expired. Booted, provisional: an `ebs` index through a 35 s store outage, writes and refreshes printed by phase with the first refusals (heartbeat off and on before the fix, off after it).

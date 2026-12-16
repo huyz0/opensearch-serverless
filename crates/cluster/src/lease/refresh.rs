@@ -145,8 +145,9 @@ impl Membership {
     /// Reads who is live: the index, the digest when it saves reads, and
     /// each listed lease whose held copy has run out. Prunes a lease the
     /// index lists that is gone, or expired for ten lifetimes and naming no
-    /// write-log epoch. An unreadable lease is skipped: it can only make
-    /// this view smaller, and nothing about safety depends on it.
+    /// write-log epoch. A lease whose read fails keeps the copy this view
+    /// holds while that copy is live, else is skipped; nothing about safety
+    /// depends on it.
     ///
     /// # Errors
     ///
@@ -325,9 +326,10 @@ impl Membership {
             let marker = NodeLease::new(id, "", "", 0);
             let len = marker.write(&mut view.write)?;
             let value = view.write.get(..len).unwrap_or_default();
-            return Ok(match self.store.create_register(&key, value)? {
-                SwapOutcome::Applied(generation) => Member::Prunable(generation),
-                SwapOutcome::Conflict(_) => Member::Kept,
+            // The read found it gone: a failed marker write keeps nothing.
+            return Ok(match self.store.create_register(&key, value) {
+                Ok(SwapOutcome::Applied(generation)) => Member::Prunable(generation),
+                Ok(SwapOutcome::Conflict(_)) | Err(_) => Member::Kept,
             });
         };
         if !lease.is_expired_at(now) {
@@ -350,9 +352,10 @@ impl Membership {
         // racing this prune finds it moved and enrols again.
         let len = lease.write(&mut view.write)?;
         let value = view.write.get(..len).unwrap_or_default();
-        Ok(match self.store.swap_register(&key, generation, value)? {
-            SwapOutcome::Applied(generation) => Member::Prunable(generation),
-            SwapOutcome::Conflict(_) => Member::Kept,
+        // The read found it long dead: a failed swap keeps nothing.
+        Ok(match self.store.swap_register(&key, generation, value) {
+            Ok(SwapOutcome::Applied(generation)) => Member::Prunable(generation),
+            Ok(SwapOutcome::Conflict(_)) | Err(_) => Member::Kept,
         })
     }
 
