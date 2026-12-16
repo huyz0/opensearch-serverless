@@ -224,3 +224,14 @@ Copies reach a peer view with as little as half a lifetime left (the store path'
 
 180 PUTs are about 2,250 GETs at a PUT's price, so the break-even falls between 14 and 16 nodes; the default is 20, leaving room while the numbers are simulated. Floor (index and digest each refresh, the writer reading each lease once a period): 100 nodes about 53,800. Readers holding copies to 27 s instead (option A, not built): 7,563 / 13,533 / 51,911 / 156,961 at 12 / 20 / 50 / 100 nodes. The writer's due time leaned early by the skew margin: 7,563 / 11,927 / 60,183 at 12 / 20 / 100; leaned late: 11,372 at 20 and 69,464 at 100.
 
+## Z22: fleets switched between heartbeat modes under load (2026-12-16, provisional)
+
+`crates/node/tests/heartbeat_load_procs.rs` (`measure_process_fleets_switched_between_modes`, ignored): two fleets of twelve node processes, each kept up under the Z13 load while the heartbeat (`verdict` and the zone verdict) is switched before each of six five-minute turns, three a mode, in an order drawn from seed 1797398564039763099; each turn counted a renewal period after every lease shows the mode. Raw output: project files zone-loss/z22-switched.txt.
+
+| Mode | Write p99 by turn (ms) | Mean | Search p99 by turn (ms) | Reads under `cluster/members/` a minute |
+|---|---|---|---|---|
+| off | 232.8, 152.9, 227.0, 234.6, 234.1, 236.2 | 219.6 | 445, 113, 217, 5.3, 5.2, 5.7 | 187, 161, 134, 311, 305, 107 |
+| on | 231.1, 137.8, 138.9, 234.3, 233.4, 234.1 | 201.6 | 69, 207, 235, 5.6, 4.8, 5.1 | 103, 106, 105, 280, 470, 470 |
+
+Every write and search answered in all twelve turns; no node counted a suspect, a held-lease judgement, a store check or a verdict in any turn. Write p99 meets the 5% rule (on lower). Search p99 follows the fleet and the index's growth within it (fleet 0 slowed turn by turn, fleet 1 stayed near 5 ms), not the mode. Reads under `cluster/members/` moved by turn in both modes (107 to 311 off, 103 to 470 on) with no consistent sign; the fleet is under the digest's fast pace size (12 < 20).
+

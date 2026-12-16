@@ -142,25 +142,14 @@ fn one_fleet(fleet: usize, on: bool, turn: Duration, shapes: bool) -> Taken {
     one_fleet_with(fleet, (on, false), turn, shapes)
 }
 
-/// [`one_fleet`] with the heartbeat `on` or off and the fleet view taken
-/// from peers (`serverless.lease.peer_view`) when `peer_view`.
-fn one_fleet_with(
-    fleet: usize,
-    (on, peer_view): (bool, bool),
-    turn: Duration,
-    shapes: bool,
-) -> Taken {
+/// A fleet of [`FLEET`] node processes in three zones over one emulated
+/// store, the heartbeat `on` or off and the peer view as `peer_view`, every
+/// node seeing the fleet, the index made and every lease showing the mode.
+fn boot_fleet(on: bool, peer_view: bool) -> (Cluster, Vec<String>, Vec<Proc>) {
     let cluster = Cluster::new(TTL_MS, 4, false).expect("emulated");
     cluster.put_setting("serverless.lease.ttl_millis", &TTL_MS.to_string());
     cluster.put_setting("serverless.lease.peer_view", &peer_view.to_string());
-    cluster.put_setting(
-        "serverless.lease.heartbeat",
-        if on { "verdict" } else { "off" },
-    );
-    cluster.put_setting(
-        "serverless.lease.heartbeat.zone_verdict",
-        if on { "true" } else { "false" },
-    );
+    put_mode(&cluster, on);
     let ids: Vec<String> = (0..FLEET).map(|i| format!("p{i}")).collect();
     let nodes: Vec<Proc> = ids
         .iter()
@@ -177,8 +166,25 @@ fn one_fleet_with(
     });
     let made = nodes[0].call("PUT", "/load", Some(INDEX));
     assert_eq!(made.status, 200, "{}", made.text());
-    // A node says it answers heartbeats at its first renewal after it reads
-    // the mode; then a refresh and two ping rounds.
+    wait_mode(&cluster, &ids, on);
+    (cluster, ids, nodes)
+}
+
+/// Turns the heartbeat `verdict` and the zone verdict on, or both off.
+fn put_mode(cluster: &Cluster, on: bool) {
+    cluster.put_setting(
+        "serverless.lease.heartbeat",
+        if on { "verdict" } else { "off" },
+    );
+    cluster.put_setting(
+        "serverless.lease.heartbeat.zone_verdict",
+        if on { "true" } else { "false" },
+    );
+}
+
+/// Waits until every lease shows the mode: a node says it answers
+/// heartbeats at its first renewal after it reads the mode.
+fn wait_mode(cluster: &Cluster, ids: &[String], on: bool) {
     wait_for("every lease shows the mode", 90, || {
         ids.iter().all(|id| {
             cluster
@@ -186,6 +192,17 @@ fn one_fleet_with(
                 .is_some_and(|l| l.contains("\"heartbeat\"") == on)
         })
     });
+}
+
+/// [`one_fleet`] with the heartbeat `on` or off and the fleet view taken
+/// from peers (`serverless.lease.peer_view`) when `peer_view`.
+fn one_fleet_with(
+    fleet: usize,
+    (on, peer_view): (bool, bool),
+    turn: Duration,
+    shapes: bool,
+) -> Taken {
+    let (cluster, ids, nodes) = boot_fleet(on, peer_view);
     let caller = |i: usize| {
         let node = &nodes[i % FLEET];
         move |m: &str, t: &str, b: Option<&str>| node.call(m, t, b)
@@ -249,7 +266,12 @@ const LONG_TURN: Duration = Duration::from_secs(300);
 
 /// `LONG_FLEETS` off and as many on, in an order drawn from `seed`.
 fn long_order(seed: u64) -> Vec<bool> {
-    let mut order: Vec<bool> = (0..LONG_FLEETS * 2).map(|i| i % 2 == 1).collect();
+    order_of(LONG_FLEETS, seed)
+}
+
+/// `each` off and as many on, in an order drawn from `seed`.
+fn order_of(each: usize, seed: u64) -> Vec<bool> {
+    let mut order: Vec<bool> = (0..each * 2).map(|i| i % 2 == 1).collect();
     let mut x = seed | 1;
     for i in (1..order.len()).rev() {
         // xorshift: enough to shuffle a measurement's order.
@@ -272,10 +294,7 @@ fn the_long_order_has_as_many_fleets_of_each_mode_and_depends_on_the_seed() {
 #[test]
 #[ignore = "a measurement: about seventy minutes; run with --ignored --nocapture"]
 fn measure_long_process_fleets_in_a_random_order() {
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("after the epoch")
-        .as_nanos() as u64;
+    let seed = seed();
     let order = long_order(seed);
     println!("seed {seed}: order {order:?}");
     let mut p99s: [Vec<(Duration, Duration)>; 2] = [Vec::new(), Vec::new()];
@@ -306,5 +325,85 @@ const PEER_VIEW_FLEETS: [bool; 6] = [false, true, true, false, false, true];
 fn measure_process_fleets_with_the_peer_view_off_and_on() {
     for (fleet, peer_view) in PEER_VIEW_FLEETS.into_iter().enumerate() {
         one_fleet_with(fleet, (false, peer_view), LONG_TURN, true);
+    }
+}
+
+/// Fleets switched between modes in the switched measurement.
+const SWITCHED_FLEETS: usize = 2;
+
+/// Turns a mode in each switched fleet.
+const SWITCHED_TURNS: usize = 3;
+
+/// The seed the measurements draw their order from: the time, printed.
+fn seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_nanos() as u64
+}
+
+/// One fleet kept up under load while its heartbeat mode switches before
+/// each turn of `turns` (`true` on): each turn counted for [`LONG_TURN`]
+/// after the leases show the mode and a renewal period passes.
+fn switched_fleet(fleet: usize, turns: &[bool]) -> Vec<(bool, Taken)> {
+    let (cluster, ids, nodes) = boot_fleet(turns[0], false);
+    let caller = |i: usize| {
+        let node = &nodes[i % FLEET];
+        move |m: &str, t: &str, b: Option<&str>| node.call(m, t, b)
+    };
+    let writers: Vec<_> = (0..WRITERS).map(|w| caller(w * 3 + 1)).collect();
+    let searchers: Vec<_> = (0..SEARCHERS).map(|s| caller(s * 5 + 2)).collect();
+    with_load(&writers, &searchers, |load| {
+        let mut taken = Vec::new();
+        for (k, on) in turns.iter().copied().enumerate() {
+            if k > 0 {
+                put_mode(&cluster, on);
+                wait_mode(&cluster, &ids, on);
+            }
+            std::thread::sleep(Duration::from_millis(TTL_MS / 3) + Duration::from_secs(5));
+            let before: Vec<[u64; 5]> = nodes.iter().map(heartbeat_counts).collect();
+            let (all, members) = (under(&cluster, ""), under(&cluster, "cluster/members/"));
+            let mut t = load.count(LONG_TURN);
+            t.reads = under(&cluster, "") - all;
+            t.members_reads = under(&cluster, "cluster/members/") - members;
+            let after: Vec<[u64; 5]> = nodes.iter().map(heartbeat_counts).collect();
+            report(&format!("fleet {fleet} turn {k} on={on}"), &mut t);
+            let spent: Vec<u64> = (0..STEPS.len())
+                .map(|i| after.iter().zip(&before).map(|(a, b)| a[i] - b[i]).sum())
+                .collect();
+            println!("  heartbeat over the turn: {STEPS:?} {spent:?}");
+            t.assert_answered();
+            assert!(
+                spent.iter().all(|n| *n == 0),
+                "no suspect in a healthy fleet"
+            );
+            taken.push((on, t));
+        }
+        taken
+    })
+}
+
+#[test]
+#[ignore = "a measurement: about seventy minutes; run with --ignored --nocapture"]
+fn measure_process_fleets_switched_between_modes() {
+    let seed = seed();
+    let mut p99s: [Vec<(Duration, Duration, u64)>; 2] = [Vec::new(), Vec::new()];
+    for fleet in 0..SWITCHED_FLEETS {
+        let turns = order_of(SWITCHED_TURNS, seed.wrapping_add(fleet as u64));
+        println!("seed {seed} fleet {fleet}: turns {turns:?}");
+        for (on, t) in switched_fleet(fleet, &turns) {
+            let minutes = t.counted.as_secs_f64() / 60.0;
+            p99s[usize::from(on)].push((
+                percentile(&t.writes, 99),
+                percentile(&t.searches, 99),
+                (t.members_reads as f64 / minutes) as u64,
+            ));
+        }
+    }
+    for (on, seen) in p99s.iter().enumerate() {
+        println!(
+            "on={}: (write p99, search p99, members/ reads a minute) {seen:?}",
+            on == 1
+        );
     }
 }
