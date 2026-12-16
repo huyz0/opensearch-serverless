@@ -1,4 +1,4 @@
-//! Cluster lifecycle timings and bounds: the settings poll, the retire wait,
+//! Cluster lifecycle timings and bounds: the settings poll, the retire wait and the stop drain,
 //! background job limits, the scheduler and registry switches, the resident
 //! page size and the tombstone sweep. Each is read once, at node start.
 
@@ -32,6 +32,16 @@ pub const RETIRE_TIMEOUT_MILLIS: IntSetting = IntSetting::new(
     3_600_000,
     Scope::Node,
     "How long a retiring node waits for in-flight work, in milliseconds. Read at node start.",
+);
+
+/// `serverless.lifecycle.stop_drain_millis`: no environment variable.
+pub const STOP_DRAIN_MILLIS: IntSetting = IntSetting::new(
+    "serverless.lifecycle.stop_drain_millis",
+    0,
+    0,
+    60_000,
+    Scope::Node,
+    "How long a node told to stop (SIGTERM) answers not ready and keeps serving before it retires, in milliseconds, so a load balancer that steers by GET /_serverless/ready stops sending to it first; counted from an earlier drain. 0 retires at once. Read at node start.",
 );
 
 /// `serverless.lease.dead_backoff` (`OSS_DEAD_LEASE_BACKOFF`).
@@ -205,6 +215,7 @@ pub static SETTINGS: &[&Setting] = &[
     SETTINGS_POLL_MILLIS.setting(),
     META_PROBE_MILLIS.setting(),
     RETIRE_TIMEOUT_MILLIS.setting(),
+    STOP_DRAIN_MILLIS.setting(),
     DEAD_LEASE_BACKOFF.setting(),
     JOBS_WORKERS.setting(),
     JOBS_PER_TENANT.setting(),

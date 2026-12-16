@@ -24,6 +24,10 @@ pub struct Node {
     pub(super) ephemeral: String,
     /// Whether dropping the node leaves its lease to lapse, as a kill does.
     pub(super) crashed: bool,
+    /// The node's readiness, which a stop drains before it retires.
+    pub(super) readiness: Arc<crate::lifecycle::Readiness>,
+    /// The plugins' event bus, told `node.stopping` when a stop drains.
+    pub(super) events: crate::lifecycle_bus::Bus,
 }
 
 impl Node {

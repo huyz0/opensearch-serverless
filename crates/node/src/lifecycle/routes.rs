@@ -78,7 +78,7 @@ fn now_ms() -> u64 {
 
 /// Starts the drain and, the first time, tells the plugins the node is
 /// stopping; whether this call started it.
-fn begin(readiness: &Readiness, events: &Bus) -> bool {
+pub(super) fn begin(readiness: &Readiness, events: &Bus) -> bool {
     let first = readiness.start_draining();
     if first {
         events.publish("node.stopping", "", "", now_ms());

@@ -184,6 +184,7 @@ impl NodeConfig {
             commit_push,
             give_back_after_millis,
             retire_timeout_millis,
+            stop_drain_millis: 0,
             max_shards: usize::try_from(max_shards).unwrap_or(0),
             evict_after_millis,
             evict_headroom_percent,

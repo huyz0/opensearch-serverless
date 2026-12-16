@@ -245,6 +245,7 @@ fn a_node_reads_the_register_once_at_start() {
                 ("serverless.reports.enabled", Some("false")),
                 ("serverless.janitor.checkpoints", Some("true")),
                 ("serverless.janitor.branch_drain_seconds", Some("120")),
+                ("serverless.lifecycle.stop_drain_millis", Some("15000")),
             ],
             &mut buf,
         )
@@ -254,6 +255,7 @@ fn a_node_reads_the_register_once_at_start() {
     let (c, warned) = node_config(env(&pairs)).expect("config");
     assert!(c.janitor_checkpoints);
     assert_eq!(c.branch_drain_seconds, 120);
+    assert_eq!(c.stop_drain_millis, 15_000);
     assert!(!c.plugins.reports);
     assert_eq!(warned.len(), 1, "{warned:?}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -266,6 +268,7 @@ fn a_node_with_no_register_takes_the_defaults() {
     let (c, warned) = node_config(env(&[("OSS_FS_ROOT", path.as_str())])).expect("config");
     assert!(c.plugins.reports);
     assert!(!c.janitor_checkpoints);
+    assert_eq!(c.stop_drain_millis, 0, "off unless set");
     assert!(warned.is_empty(), "{warned:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

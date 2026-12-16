@@ -158,13 +158,28 @@ pub fn node_config(
     if let Some(refusal) = crate::security_setting::knobs::stale_jwt_rules(&env) {
         return Err(refusal);
     }
-    let warned = warnings(&env, &held);
+    let mut warned = warnings(&env, &held);
     let mut config = NodeConfig::from_lookup(over(&env, &held))
         .map_err(|e| crate::security_setting::knobs::name_settings(&e))?;
     config.branch_drain_seconds = oss_janitor::settings::BRANCH_DRAIN_SECONDS
         .get(&held)
         .map_err(|e| e.message)?
         .unsigned_abs();
+    // A bad value turns the stop drain off rather than stop the start: off
+    // is how a node always stopped, and it costs no shard.
+    let stop_drain = &crate::settings::lifecycle::STOP_DRAIN_MILLIS;
+    config.stop_drain_millis = stop_drain
+        .get(&held)
+        .unwrap_or_else(|e| {
+            warned.push(format!(
+                "the cluster setting [{}] is ignored and its default used: {}",
+                stop_drain.setting().key,
+                e.message
+            ));
+            stop_drain.default()
+        })
+        .unsigned_abs()
+        .into();
     config.janitor_checkpoints = oss_janitor::settings::CHECKPOINTS
         .get(&held)
         .map_err(|e| e.message)?;

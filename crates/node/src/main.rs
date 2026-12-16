@@ -66,9 +66,16 @@ fn main() -> std::process::ExitCode {
         config.node_id,
         node.addr()
     );
-    if let Err(why) = wait_for_stop() {
-        eprintln!("opensearch-serverless node: {why}");
-        return std::process::ExitCode::FAILURE;
+    match wait_for_stop() {
+        // A supervisor's stop drains first; Ctrl-C at a terminal does not.
+        Ok(Stop::Terminate) => {
+            node.drain_for_stop(config.stop_drain_millis);
+        }
+        Ok(Stop::Interrupt) => {}
+        Err(why) => {
+            eprintln!("opensearch-serverless node: {why}");
+            return std::process::ExitCode::FAILURE;
+        }
     }
     let retired = oss_node::boot::retire_within(node, config.retire_timeout_millis);
     // A stop we were asked for is not a crash: the native plugins active in
@@ -110,21 +117,35 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+/// How the process was told to stop.
+#[cfg(all(feature = "reader", feature = "writer"))]
+#[cfg_attr(not(unix), allow(dead_code))]
+enum Stop {
+    /// `SIGTERM`, a supervisor's stop.
+    Terminate,
+    /// `SIGINT`, Ctrl-C.
+    Interrupt,
+}
+
 /// Blocks until the process is told to stop (`SIGTERM`, `SIGINT`); a second
-/// signal while the node retires ends the process at once with status 130,
-/// and a killed process leaves its lease to lapse in one lifetime.
+/// signal while the node drains or retires ends the process at once with
+/// status 130, and a killed process leaves its lease to lapse in one lifetime.
 #[cfg(all(unix, feature = "reader", feature = "writer"))]
-fn wait_for_stop() -> Result<(), String> {
+fn wait_for_stop() -> Result<Stop, String> {
     use signal_hook::consts::{SIGINT, SIGTERM};
     let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGINT])
         .map_err(|e| format!("no signal handler: {e}"))?;
     let (first, wait) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut seen = 0usize;
-        for _ in signals.forever() {
+        for signal in signals.forever() {
             seen = seen.saturating_add(1);
             if seen == 1 {
-                let _ = first.try_send(());
+                let _ = first.try_send(if signal == SIGINT {
+                    Stop::Interrupt
+                } else {
+                    Stop::Terminate
+                });
             } else {
                 std::process::exit(130);
             }
@@ -135,7 +156,7 @@ fn wait_for_stop() -> Result<(), String> {
 
 /// Without signals to wait for, runs until the process is killed.
 #[cfg(all(not(unix), feature = "reader", feature = "writer"))]
-fn wait_for_stop() -> Result<(), String> {
+fn wait_for_stop() -> Result<Stop, String> {
     loop {
         std::thread::park();
     }

@@ -490,5 +490,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         node_id: config.node_id.clone(),
         ephemeral,
         crashed: false,
+        readiness,
+        events,
     })
 }

@@ -110,6 +110,9 @@ pub struct NodeConfig {
     /// `OSS_RETIRE_TIMEOUT_MS`: how long a node told to stop spends publishing
     /// its shards and giving their heads back; 0 skips it (the lease takes them).
     pub retire_timeout_millis: u64,
+    /// `serverless.lifecycle.stop_drain_millis`: how long a node told to stop
+    /// drains before it retires; 0 retires at once.
+    pub stop_drain_millis: u64,
     /// `serverless.activation.max_shards`; 0 is no cap.
     pub max_shards: usize,
     /// `serverless.activation.evict_after_millis`; 0 never evicts.
