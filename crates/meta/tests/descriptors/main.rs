@@ -12,6 +12,7 @@ mod alias_mutations;
 mod alias_races;
 mod alias_restore;
 mod aliases;
+mod ambiguous_swaps;
 mod budgets;
 mod changes;
 mod cluster_config;

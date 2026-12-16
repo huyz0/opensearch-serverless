@@ -13,30 +13,26 @@
 use std::sync::Arc;
 
 use oss_blob::register::ABSENT_GENERATION;
-use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource, SwapOutcome};
+use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource};
 use oss_format::{
     MAX_MONITOR_BYTES, MAX_MONITOR_INDEX_BYTES, MonitorEntry, MonitorIndex, check_tenant_id,
     monitor_content_key, monitor_index_key,
 };
 
+use crate::doc_set::Swapped;
 use crate::error::MetaError;
 use crate::pit::new_id;
 use crate::schedule_registry::AlertRegistry;
 
+mod sent;
 mod types;
+
+use sent::{Changed, Sent};
 
 pub use types::{MonitorDeleted, MonitorPut, PutGuard, PutOutcome, PutRefusal, WithWorkflows};
 
 /// How many times a change reads the index and swaps before giving up.
 const ATTEMPTS: u32 = 10;
-
-/// How a change of the index ended.
-enum Changed {
-    /// Swapped: the new change count, the replaced entry, and whether any
-    /// monitor is enabled now.
-    Done(i64, Option<MonitorEntry>, bool),
-    Refused(PutRefusal),
-}
 
 /// One tenant's monitors.
 pub struct Monitors {
@@ -87,6 +83,11 @@ impl Monitors {
     }
 
     fn swap(&self, index: &MonitorIndex, generation: u64) -> Result<bool, MetaError> {
+        Ok(self.swap_outcome(index, generation)? == Swapped::Applied)
+    }
+
+    /// Swaps the index in; [`Swapped::Unknown`] and an `Err` may have applied.
+    fn swap_outcome(&self, index: &MonitorIndex, generation: u64) -> Result<Swapped, MetaError> {
         // ALLOC: one index's worth, the most a register here holds, per swap.
         let mut buf = vec![0u8; MAX_MONITOR_INDEX_BYTES];
         let len = index.write(&mut buf)?;
@@ -97,7 +98,7 @@ impl Monitors {
             self.store
                 .swap_register(&self.index_key, generation, value)?
         };
-        Ok(matches!(outcome, SwapOutcome::Applied(_)))
+        Ok(outcome.into())
     }
 
     /// Reads a monitor's body into the front of `body_buf` and returns its
@@ -239,7 +240,8 @@ impl Monitors {
         }
         let content = new_id()?;
         self.write_body(&content, body)?;
-        let outcome = self.change_index(id, guard, delegates, |index| {
+        let mut sent = Sent::default();
+        let outcome = self.change_index(id, guard, delegates, (&content, &mut sent), |index| {
             let seq_no = index.version.saturating_add(1);
             let version = index.get(id).map_or(1, |old| old.version.saturating_add(1));
             index
@@ -260,6 +262,17 @@ impl Monitors {
                 )
                 .map_err(MetaError::from)
         });
+        let outcome = match outcome {
+            Err(e) if sent.maybe_named => {
+                // A swap whose answer was lost may have applied: the index,
+                // read again, tells; a failed read keeps the body.
+                match self.read() {
+                    Ok((index, _)) => sent.landed(&index, id, &content).ok_or(e),
+                    Err(_) => return Err(e),
+                }
+            }
+            other => other,
+        };
         let (seq_no, replaced, any_enabled) = match outcome {
             Ok(Changed::Done(seq_no, replaced, any_enabled)) => (seq_no, replaced, any_enabled),
             Ok(Changed::Refused(why)) => {
@@ -414,10 +427,14 @@ impl Monitors {
         id: &str,
         guard: PutGuard,
         delegates: &[String],
+        (content, sent): (&str, &mut Sent),
         mut edit: impl FnMut(&mut MonitorIndex) -> Result<Option<MonitorEntry>, MetaError>,
     ) -> Result<Changed, MetaError> {
         for _ in 0..ATTEMPTS {
             let (mut index, generation) = self.read()?;
+            if let Some(done) = sent.landed(&index, id, content) {
+                return Ok(done);
+            }
             let current = index.get(id);
             // A put of one kind never replaces the other: the id is not found.
             let current = current.filter(|e| e.is_workflow() == !delegates.is_empty());
@@ -441,10 +458,18 @@ impl Monitors {
             {
                 return Ok(Changed::Refused(PutRefusal::BadDelegate));
             }
-            let replaced = edit(&mut index)?;
+            sent.replaced = edit(&mut index)?;
             index.version = index.version.saturating_add(1);
-            if self.swap(&index, generation)? {
-                return Ok(Changed::Done(index.version, replaced, index.any_enabled()));
+            let swapped = self
+                .swap_outcome(&index, generation)
+                .inspect_err(|_| sent.maybe_named = true)?;
+            match swapped {
+                Swapped::Applied => {
+                    let replaced = sent.replaced.take();
+                    return Ok(Changed::Done(index.version, replaced, index.any_enabled()));
+                }
+                Swapped::Unknown => sent.maybe_named = true,
+                Swapped::Refused => {}
             }
         }
         Err(MetaError::Contended)
