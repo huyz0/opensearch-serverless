@@ -58,7 +58,12 @@ impl Control {
         let mut pins = std::collections::BTreeMap::new();
         let mut lifetimes = lifetime::Lifetimes::new();
         let mut requests = recovery::Requests::new();
+        let mut security = false;
         for line in lines {
+            if line == security::LINE {
+                security = true;
+                continue;
+            }
             if logical && let Some(record) = line.strip_prefix("!:") {
                 lifetime::Life::parse(record, &mut lifetimes)?;
                 continue;
@@ -113,6 +118,7 @@ impl Control {
             partitioned,
             writers,
             pins,
+            security,
         })
     }
     pub(super) fn save(&mut self, c: &Catalog) -> BlobResult<()> {
@@ -186,6 +192,9 @@ impl Control {
         }
         lanes::write_positions(&mut body, &self.cursor)?;
         body.push('\n');
+        if self.security {
+            writeln!(body, "{}", security::LINE).map_err(|_| BAD)?;
+        }
         for (name, life) in &self.lifetimes {
             life.write(&mut body, name)?;
         }

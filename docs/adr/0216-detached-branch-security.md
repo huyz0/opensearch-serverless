@@ -108,24 +108,31 @@ A branch owns its security from the fork onwards.
      `index_check_reuse_millis`.
 
    Source security and settings writes no longer consult the access
-   register. Persisted values of the removed settings load with a warning
-   and are ignored.
+   register. Persisted values of the removed settings are ignored.
 6. **Keep the data protections.** Pins, the collector's fencing of racing
    pins, journal cuts, retirement and the branch registry are unchanged.
-   Sealed-prefix branches (ADR 0215) have no gateway and are unaffected.
+   Sealed-prefix branches (ADR 0215) had no gateway; they now inherit
+   their sealed base's security the same way, since the scope rule is
+   shared.
 
 ## Upgrade
 
 A gateway-era child depends on the source fence, which a new source
 binary no longer runs. So:
 
-- A new source refuses to open while its access register lists any
-  registration or grant.
-- The operator first retires every gateway-era child.
-- `oss-node branch access-status` shows what remains.
-- A gateway-era child started by a new binary has no inherited `security/`
-  keys in its cut, so it refuses to boot. It does not come up with only
-  the static administrator.
+- A new source refuses to open while its access register holds a
+  registration or an unfinished policy fence. Grants alone are inert and
+  do not block it.
+- The operator first retires every gateway-era child, with the previous
+  build; its `oss-node branch access-status` shows what remains.
+- An existing source runs `oss-node branch journal-security` once before
+  its first new fork; a fork before that is refused.
+- A gateway-era child started by a new binary finds no `security/` keys
+  in its cut, so it serves with an empty security configuration: only the
+  static administrator gets in. That fails closed; retire such children
+  rather than run them. (Amended at build: the first draft said such a
+  child refuses to boot, which would need a per-fork marker the old cut
+  does not have.)
 
 ## Consequences
 

@@ -7,13 +7,13 @@ mod ad_loop;
 mod alerting_loop;
 mod async_search;
 pub mod branch;
+mod branch_child;
 mod certs;
 mod checkpoint;
 mod config;
 mod edge;
 mod error;
 mod follow;
-pub(crate) mod gateway;
 pub mod heartbeat;
 mod hints;
 mod ip2geo_loop;
@@ -320,14 +320,14 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             .map_err(cluster)?,
         Arc::clone(&clock),
     ));
-    let gate = gateway::prepare(&mut node_config, &mount, config, &budget)?;
+    branch_child::refuse_gateway_era(&mount)?;
     let mut assembled = assemble::assemble(&node_config, Arc::clone(&store), &budget, writer)
         .and_then(|a| support::health_routes(a, health, (&store, &node_config), (config, &client)))
         .and_then(|a| a.with_lifecycle(Arc::clone(&readiness), config.drain_settle()))
         .map(|a| crate::search_queue::install(a, config))
         .and_then(|a| usage_route::attach(a, usage, config, &clock, &budget))
         .map_err(BootError::Assemble)?;
-    gateway::install(&mut assembled.router, &mount, config, gate.clone(), &budget);
+    branch_child::install(&mut assembled.router, &mount);
     if let Some(buckets) = &buckets {
         buckets.register_open(&config.node_id, Arc::clone(&assembled.role));
     }
@@ -397,14 +397,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let running = assembled
         .start(listener, config.rest_config(), &budget)
         .map_err(BootError::Assemble)?;
-    let edge = edge::start(
-        config,
-        &running,
-        &budget,
-        edge_secret.as_deref(),
-        &certs,
-        gate,
-    )?;
+    let edge = edge::start(config, &running, &budget, edge_secret.as_deref(), &certs)?;
     // Dead nodes naming log epochs come from each renewal's refresh; a thread of its own collects them.
     let mailbox = Arc::new(DeadMailbox::default());
     let posting = Arc::clone(&mailbox);

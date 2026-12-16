@@ -19,7 +19,6 @@ use oss_transport::{
     server::{Handler, Request},
     stream::{Input, Output},
 };
-pub(super) use relay::Relay;
 use std::{sync::Arc, time::Duration};
 
 const ACTION: &str = "internal:serverless/branch/passive_checkpoint_v2";
@@ -48,7 +47,6 @@ pub(super) fn register(
             .add(
                 ACTION,
                 Peer {
-                    poll: source.access().budgeted(budget),
                     source: source.clone(),
                     // ALLOC: one server-side decision and pooled peer client per mount.
                     decision: Arc::default(),
@@ -67,7 +65,6 @@ pub(super) fn register(
 }
 
 struct Peer {
-    poll: oss_blob::branch::live::Access,
     decision: Arc<global::Decision>,
     wire: Arc<Channel>,
     budget: oss_mem::MemoryBudget,
@@ -116,13 +113,6 @@ impl Handler for Peer {
             .map_err(|_| unavailable())?;
         let body = if request.message.is_empty() {
             self.roster()?
-        } else if request.message[0] == relay::POLL {
-            let mut response = self
-                .poll
-                .answer_poll(&request.message[1..])
-                .map_err(|_| unavailable())?;
-            response.insert(0, relay::POLL);
-            response
         } else if request.message[0] >= global::BEGIN {
             self.global(request.message)?
         } else {
@@ -182,13 +172,11 @@ impl Channel {
             headers: &headers,
             compress: false,
             deadline: std::time::Instant::now()
-                .checked_add(
-                    if matches!(msg.first(), Some(&global::READ | &relay::POLL)) {
-                        Duration::from_millis(50)
-                    } else {
-                        TIMEOUT
-                    },
-                )
+                .checked_add(if matches!(msg.first(), Some(&global::READ)) {
+                    Duration::from_millis(50)
+                } else {
+                    TIMEOUT
+                })
                 .ok_or("invalid deadline")?,
         };
         let reply = self
@@ -207,7 +195,6 @@ impl Channel {
             .map_err(|e| e.to_string())?;
         if input.remaining() != 0
             || sender_of(&mac) != Some(&recipient)
-            || (msg.first() == Some(&relay::POLL) && body.len() != msg.len().saturating_add(1))
             || (!msg.is_empty()
                 && (!body.starts_with(msg) || body.len() > MAX_LEASE_BYTES + 49 + WIDE * 18))
         {
@@ -384,23 +371,6 @@ mod tests {
         assert!(Fleet::connect(&coordinator, "absent", &env).is_err());
         let fleet = Fleet::connect(&coordinator, "one", &env).unwrap();
         assert_eq!(fleet.peers.len(), 2);
-        let access = coordinator.access();
-        let held = access.output().unwrap();
-        let check = || {
-            access
-                .poll_via(|challenge| {
-                    Some(relay::send(&fleet.wire, &fleet.peers[0], challenge).unwrap())
-                })
-                .unwrap()
-        };
-        assert!(check());
-        assert!(
-            a.access()
-                .set("dev", "logs", "sam", None, Duration::ZERO)
-                .is_err()
-        );
-        assert!(!check());
-        drop(held);
         let writers = [a, b];
         let keys = ["main/indices/logs", "main/indices/orders"];
         let mut gens = [0; 2];

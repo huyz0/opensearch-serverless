@@ -341,13 +341,14 @@ impl Access {
             return Err(BAD);
         }
         let source;
-        let store: &dyn BlobStore =
-            if relative.starts_with("cluster/") || relative.starts_with("shards/") {
-                source = LiveStore::open(self.store.clone(), base)?;
-                &source
-            } else {
-                self.store.as_ref()
-            };
+        // Policy keys go through the live store, which journals what its
+        // layout journals; grants live beside the access register.
+        let store: &dyn BlobStore = if !grant {
+            source = LiveStore::open(self.store.clone(), base)?;
+            &source
+        } else {
+            self.store.as_ref()
+        };
         // Resolve a lost acknowledgement without repeating a completed
         // mutation. If another CAS wins during recovery, recheck on retry.
         // ALLOC: one bounded confirmation read under the redo reservation.

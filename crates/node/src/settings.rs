@@ -39,8 +39,6 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::search::open_prefetch::SETTINGS,
         #[cfg(feature = "reader")]
         crate::vector_warm_setting::SETTINGS,
-        #[cfg(all(feature = "reader", feature = "writer"))]
-        crate::boot::gateway::setting::SETTINGS,
         #[cfg(feature = "reader")]
         crate::reader_ramp_setting::SETTINGS,
         #[cfg(feature = "reader")]

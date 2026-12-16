@@ -227,10 +227,6 @@ pub(super) fn security(
     } else {
         router
     };
-    let state = config
-        .branch_reads
-        .as_ref()
-        .map_or(state, |source| source.0.clone());
     Ok((router, Security { state, audit }))
 }
 

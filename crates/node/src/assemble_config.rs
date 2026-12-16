@@ -64,8 +64,6 @@ pub struct Config {
     pub script_cache_ttl_secs: u64,
     /// `serverless.security.enabled`: serve the security configuration API.
     pub security: bool,
-    /// Live source policy used by search and get on secured child deployments.
-    pub branch_reads: Option<crate::security_state::BranchReads>,
     /// The static administrator's name and bcrypt hash, needed with security on.
     pub security_admin: Option<(String, String)>,
     /// The JSON Web Token domain, when a key is set.
@@ -242,7 +240,6 @@ impl Config {
             ltr_cache_bytes: 64 << 20,
             script_cache_ttl_secs: 10,
             security: false,
-            branch_reads: None,
             security_admin: None,
             security_jwt: None,
             security_ldap: None,

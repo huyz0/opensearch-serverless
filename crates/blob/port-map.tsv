@@ -83,6 +83,7 @@ src/branch/live/access/policy_tests.rs	new		policy keys, cleanup arming and redo
 src/branch/live/access/takeover.rs	new		generation-fenced source policy completion
 src/branch/live/sweep.rs	new		exact historical version reclamation under live checkpoint reservations
 src/branch/live/versioned.rs	new		conditional journal head addressing for live branches
+src/branch/live/security.rs	new		journal a source's security keys so forks carry them at the cut
 src/emulator/versions.rs	new		in-memory version history with fault injection
 src/s3/versions.rs	new		signed bucket versioning and exact object version operations
 src/versions.rs	new		optional versioned journal storage interface

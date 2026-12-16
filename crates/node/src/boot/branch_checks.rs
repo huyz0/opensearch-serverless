@@ -70,21 +70,17 @@ fn branch_administration_survives_a_lost_seed_and_rejects_scope_changes() {
         "create dev --live-base main/ --recoverable --via missing --global",
         "create dev --live-base main/ --index logs --recoverable --via missing",
         "create other --live-base main/ --via missing",
-        "recover-policy 1 extra",
-        "recover-host missing extra",
+        "recover-policy 1",
         "recover-host missing",
-        "recover-policy 0",
-        "access-status extra",
-        "finish-drain 1",
+        "access-status",
+        "access dev logs sam read",
+        "journal-security extra",
         "expire dev 0",
         "purge dev",
     ] {
         assert!(run(line).is_err(), "{line}");
     }
-    run("access dev logs sam read").unwrap();
-    run("access dev logs sam write").unwrap();
-    run("access dev logs sam revoke").unwrap();
-    run("access-status").unwrap();
+    run("journal-security").unwrap();
     run("status --after aaa").unwrap();
     run("expire dev 1").unwrap();
     run("purge dev").unwrap();

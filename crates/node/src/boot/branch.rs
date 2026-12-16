@@ -8,8 +8,6 @@ use oss_blob::{
 };
 use oss_format::{DescriptorRecord, ShardHead};
 use std::sync::Arc;
-#[path = "branch_supervisor.rs"]
-mod supervisor;
 
 // The old term fences the first writer, but no owner or WAL from the
 // source deployment participates in the new membership.
@@ -148,9 +146,7 @@ pub(super) fn mounted(config: &NodeConfig) -> Result<Mount, BootError> {
         } else {
             LiveStore::open
         };
-        let catalog = open(store, path)
-            .and_then(LiveStore::supervised)
-            .map_err(|e| BootError::Config(e.to_string()))?;
+        let catalog = open(store, path).map_err(|e| BootError::Config(e.to_string()))?;
         return match config.branch.as_deref() {
             None if config.base == catalog.base() => Ok(Mount {
                 child: None,
@@ -211,7 +207,7 @@ fn dispatch(
     args: &mut dyn Iterator<Item = String>,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), String> {
-    let usage = "branch recover-policy GENERATION | branch recover-host HOST | branch supervise [--host HOST] [access NAME INDEX USER (read | write | revoke)] | branch access-status | branch finish-drain GENERATION --all-gateways-fenced | branch access NAME INDEX USER (read | write | revoke) | branch init-live PREFIX/ [--versioned | --logical | --logical-retain-small | --wide | --writers ID,ID,...] | branch expire NAME UNIX_SECONDS | branch status [--after NAME] | branch gc [--reclaim-metadata] | branch seal PREFIX/ --drained | branch create NAME (--live-base | --sealed-base) PREFIX/ [--index INDEX] [--recoverable] [--via SEED [--global]] | branch drop NAME | branch purge NAME";
+    let usage = "branch journal-security | branch init-live PREFIX/ [--versioned | --logical | --logical-retain-small | --wide | --writers ID,ID,...] | branch expire NAME UNIX_SECONDS | branch status [--after NAME] | branch gc [--reclaim-metadata] | branch seal PREFIX/ --drained | branch create NAME (--live-base | --sealed-base) PREFIX/ [--index INDEX] [--recoverable] [--via SEED [--global]] | branch drop NAME | branch purge NAME";
     let action = args.next().ok_or(usage)?;
     let choice = super::StoreChoice::read(&|key| {
         env(key)
@@ -220,27 +216,6 @@ fn dispatch(
     })?;
     let store = store_of(&choice).map_err(|e| e.to_string())?;
     if let Some(path) = env("OSS_BRANCH_CATALOG").filter(|s| !s.is_empty()) {
-        if action == "recover-policy" {
-            let observed = args.next().ok_or(usage)?.parse().map_err(|_| usage)?;
-            if args.next().is_some() {
-                return Err(usage.into());
-            }
-            return LiveStore::access_at(store, &path)
-                .and_then(|a| a.recover_policy(observed))
-                .map_err(|e| e.to_string());
-        }
-        if action == "recover-host" {
-            let host = args.next().ok_or(usage)?;
-            if args.next().is_some() {
-                return Err(usage.into());
-            }
-            return LiveStore::access_at(store, &path)
-                .and_then(|a| a.recover_host(&host))
-                .map_err(|e| e.to_string());
-        }
-        if action == "supervise" {
-            return supervisor::run(store, &path, args, usage);
-        }
         if action == "init-live" {
             let base = args.next().ok_or(usage)?;
             let flag = args.next();
@@ -294,57 +269,25 @@ fn dispatch(
                     "more branches available using --after with the last displayed name"
                 );
             }
-            return supervisor::registry(store.as_ref(), &path);
-        }
-        if action == "finish-drain" {
-            let generation = args.next().ok_or(usage)?.parse().map_err(|_| usage)?;
-            if args.next().as_deref() != Some("--all-gateways-fenced") || args.next().is_some() {
-                return Err(usage.into());
-            }
-            return LiveStore::access_at(store, &path)
-                .and_then(|access| access.finish_offline_drain(generation))
-                .map_err(|e| e.to_string());
-        }
-        if action == "access-status" {
-            if args.next().is_some() {
-                return Err(usage.into());
-            }
-            let access = LiveStore::access_at(store, &path).map_err(|e| e.to_string())?;
-            let state = access.status().map_err(|e| e.to_string())?;
+            let registry =
+                LiveStore::registry_usage_at(store.as_ref(), &path).map_err(|e| e.to_string())?;
             oss_obs::info!(
-                "branch access",
-                deployment = access.deployment_id(),
-                phase = state.phase,
-                generation = &state.generation.to_string(),
-                registrations = state.registrations,
-                overflow = state.overflow
+                "branch registry",
+                used_bytes = registry.used,
+                limit_bytes = registry.limit,
+                retired = registry.retired
             );
             return Ok(());
         }
-        if action == "access" {
-            let name = args.next().ok_or(usage)?;
-            let index = args.next().ok_or(usage)?;
-            let user = args.next().ok_or(usage)?;
-            let permission = match args.next().as_deref() {
-                Some("read") => Some(false),
-                Some("write") => Some(true),
-                Some("revoke") => None,
-                _ => return Err(usage.into()),
-            };
+        if action == "journal-security" {
             if args.next().is_some() {
                 return Err(usage.into());
             }
-            return LiveStore::access_at(store, &path)
-                .and_then(|a| a.supervised())
-                .map_err(|e| e.to_string())?
-                .set(
-                    &name,
-                    &index,
-                    &user,
-                    permission,
-                    std::time::Duration::from_secs(10),
-                )
-                .map_err(|e| e.to_string());
+            let copied = LiveStore::open(store, &path)
+                .and_then(|source| source.journal_security())
+                .map_err(|e| e.to_string())?;
+            oss_obs::info!("branch security journaled", copied = copied);
+            return Ok(());
         }
         if action == "gc" {
             let (examined, deleted) = match args.next().as_deref() {
