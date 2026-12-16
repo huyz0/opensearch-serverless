@@ -372,7 +372,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     membership.renew(&lease_for_enrolment).map_err(cluster)?;
     shard_action.age.mark();
     let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
-    let view = renew::view_source(config, &client, &auth, &membership);
+    let view = renew::view_source(config, (&client, &auth), &membership, following.live());
     let pinging = heartbeat::ping::start(&membership, &client, &auth, config, &following)?;
     let farewell = join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
     let listener = TcpListener::bind(config.http)

@@ -1090,3 +1090,5 @@ src/cluster_owner/not_sent.rs	new		docs/specs/host-loss-writes: a forward that s
 src/forward_lapse.rs	new		docs/specs/host-loss-writes: a forward gives up on an owner whose lease this node sees gone
 src/forward_lapse_tests.rs	new		unit tests for when a forward gives up on its owner
 src/boot/renew_retry_tests.rs	new		tests of the early retry of a lease renewal that did not land; no Java counterpart
+src/boot/renew_pace_tests.rs	new		tests of the lease digest pace on the lease thread; no Java counterpart
+src/boot/renew_view.rs	new		how the lease thread refreshes the fleet's leases (peer view or store) at the digest pace, split from renew.rs for size
