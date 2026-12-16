@@ -200,6 +200,10 @@ Z18 found lease reads far above what the digest should leave. `serverless.lease.
 
 Preconditions for a fourth look: (1) in `adopt`, re-read from the store each adopted live copy that would lapse before the next refresh (less than a refresh period, a tick and the skew margin left), one GET each, as the store path's run-down does; (2) a test, seen failing first, that a view adopted at its largest age leaves no live owner gone before the next refresh; (3) the crash, zone-loss and takeover suites booted with it on, and the adopted-view ages and forward give-ups counted off and on; (4) the read saving measured again after (1). The digest's own phase problem (leases renewed after the writer's read are read again by many nodes) is its own follow-up.
 
+## Z20. The peer view's re-read precondition (decided 2026-12-16)
+
+Precondition (1) of Z19 was built and measured (RESULTS.md Z20): re-reading every adopted copy that would run out before the next refresh made the idle hour's reads about twice those without the peer view (12,659 against about 6,800, ticks spread), and a cap with a store fallback saved at most about a quarter at 20 nodes, a saving that shrinks as the fleet grows. Two independent reviews both chose to **park the peer view**: it stays off, the re-read stays unmerged (patch in project files), and the digest's phase problem is fixed first, since copy age is the cause on both paths; then (1) is measured again. Both reviews ruled out lengthening the view's liveness instead (it breaks AC-9's bound for a dead owner). Review findings to carry into a rebuild: keep the later of the pulled and held copy, re-read copies that lapsed since the peer read, and on a failed re-read go to the store at once instead of pulling again.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.

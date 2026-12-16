@@ -191,3 +191,20 @@ Heartbeat counts over each turn, summed over the twelve nodes: every step zero i
 - The lease reads off reproduce on a simulated clock (twelve memberships, one refresh and renewal a period each, phases 0, 0.3, 1.6 and 5 s apart): from 3 a lease a minute when every node ticks together to 15 for the leases renewed just after the digest writer's read. The digest holds a lease as old as a renewal period, and a reader re-reads any copy with less than half a lifetime left.
 - Write p99 within 3.2%; search p99 not worse (the slow off fleets answered far fewer searches: run noise, not a gain).
 
+## Z20: re-reading running-out copies when a peer view is taken (2026-12-16, provisional)
+
+The peer-view idle hour (`crates/cluster/tests/leases/peer_view.rs`, 20 nodes, the other 19 nodes' GETs together; emulator) with the Z19 precondition (1) built: every adopted live copy with less than a refresh period, a 5 s tick and the skew margin left read again, one GET each.
+
+| Variant | Nodes ticking at once | Ticks spread 1 s apart |
+|---|---|---|
+| No peer view (table note) | about 6,800 | about 6,800 |
+| Peer view, no re-read (today) | 876 | 2,697 |
+| Re-read every running-out copy | 15,482 | 12,659 |
+| Same, keeping the later of the pulled and held copy, and re-reading copies lapsed since the peer read | 14,708 | 12,173 |
+| Re-read at most k, else a store refresh: k=0 | 2,110 | 7,790 |
+| k=1 | 2,110 | 7,137 |
+| k=2 | 2,110 | 6,467 |
+| k=4 | 2,110 | 5,193 |
+
+Copies reach a peer view with as little as half a lifetime left (the store path's run-down), the view is up to a period old, and the horizon is about 27 s, so most copies run out within it every period. The re-read costs more than no peer view at all. The patch is kept at /mnt/project-files/zone-loss/peer-view-reread.patch, unmerged.
+
