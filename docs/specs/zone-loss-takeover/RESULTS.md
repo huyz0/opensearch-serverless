@@ -281,3 +281,16 @@ Before, with the heartbeat off the run-down reads were graded by node (p1 26.7 a
 | 20 nodes | on | 189.0 | 0 | 63.0 | 141.1 |
 
 Every request answered; every read counted came from the refresh (writer, run-down, index, digest): no node read a lease to revoke, judge or take a verdict slot. At 20 nodes the digest's fast pace (Z21) is on: no reader re-reads a run-down copy, and the fleet reads fewer members registers than the twelve-node one. Search p99 varies by fleet (9 ms to 630 ms in either mode), not by mode.
+
+## Z28: a store outage under load (2026-12-16, provisional)
+
+`crates/node/tests/heartbeat_outage_procs.rs` (ignored): twelve node processes (hybrid storage: the object store keeps every commit, no copy confirmation) under the Z13 load, 60 s leases; 30 s into the count every request of every kind is answered unavailable for 20 s or 35 s, then the store comes back and the load runs 120 s more. A probe writes one document a half second through one node. Raw output: project files zone-loss/z28-store-outage.txt.
+
+| Outage | Mode | Failed bulks | Probe's first ack after the store came back | Probe refusals after | Heartbeat steps (suspects, held fresh, store checks, not missed, verdicts) | Leases revoked |
+|---|---|---|---|---|---|---|
+| 20 s | off | 325 | 4.4 s | 1 | 0, 0, 0, 0, 0 | none |
+| 20 s | on | 331 | 4.5 s | 0 | 0, 0, 0, 0, 0 | none |
+| 35 s | off | 596 | 5.5 s | 3 | 0, 0, 0, 0, 0 | none |
+| 35 s | on | 570 | 0.2 s | 0 | 0, 0, 0, 0, 0 | none |
+
+Writes stop within half a second of the outage in both modes (every write needs the store here) and come back within seconds of it; the failed bulks follow the outage's length, not the mode. With the heartbeat on no node was suspected and no lease revoked, though renewals failed for up to 35 s (past two missed renewals for some nodes): every node kept answering pings, so no judgement started. Not covered: an EBS-mode fleet, where the shorter self-fence (Z17) stops copy confirmation sooner with the heartbeat on; the booted EBS rig runs over the file store, which cannot be taken down.

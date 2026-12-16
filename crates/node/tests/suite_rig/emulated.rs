@@ -14,6 +14,21 @@ impl Cluster {
         server.store().set_stream_rate(bytes_per_second);
     }
 
+    /// Takes the emulated store down (every request of every kind answered
+    /// unavailable) or brings it back.
+    pub fn set_store_down(&self, down: bool) {
+        let Backing::Emulated(server) = &self._backing else {
+            panic!("the outage is the emulator's");
+        };
+        let faults = oss_blob::emulator::faults::Faults {
+            fail_ppm: if down { 1_000_000 } else { 0 },
+            throttle_ppm: 0,
+        };
+        for op in oss_blob::S3Op::ALL {
+            server.store().set_faults(op, faults);
+        }
+    }
+
     /// The register at `key` read from the emulated store as text (one
     /// metered GET), or `None` while it is absent.
     pub fn register_text(&self, key: &str) -> Option<String> {

@@ -230,6 +230,10 @@ Condition (1) of Z24. Each node now counts its reads of the members registers by
 
 The rest of condition (1) of Z24, with the Z26 fix (RESULTS.md Z27): five kept five-minute twelve-node fleets a mode read 192.6 members registers a minute off and 191.5 on (means; each fleet within 190 to 194); one 20-node fleet a mode, with the digest's fast pace running, read 187.6 off and 189.0 on and no run-down re-read in either. Write p99 within 5% (135.9 to 144.2 ms in all). Condition (1) is met. Left of Z24: condition (2), a store outage of 18 to 38 s with the heartbeat on; then a fifth review.
 
+## Z28. A store outage under load (2026-12-16)
+
+Condition (2) of Z24, on hybrid fleets (RESULTS.md Z28): a 20 s and a 35 s store outage under load, heartbeat off and on. Failed bulks follow the outage (325 and 331 for 20 s, 596 and 570 for 35 s), writes come back within about 5 s of the store in both modes, and with the heartbeat on no node was suspected and no lease revoked. The EBS-mode effect (the self-fence stopping copy confirmation about 20 s sooner, by the lease times of Z17) is not booted: the EBS rig runs over the file store, which has no outage. Both conditions of Z24 are measured as far as the rigs allow; the default goes to a fifth review.
+
 ## Acceptance criteria
 
 - AC-1: the booted zone-loss test (refused connects) sees no 503 for writes after the kill with the hold on, and today's refusals with it at 0.
@@ -261,3 +265,4 @@ The rest of condition (1) of Z24, with the Z26 fix (RESULTS.md Z27): five kept f
 - AC-27 (Z26): every read the cluster crate makes of a members register (a lease, the index, the digest, the verdict register) is counted once, by the path that made it: a refresh's writer, run-down, unheld, named, dead and reap reads, a lease asked for by name, a revocation, its own lease, a reaper's forget, the index, the digest and a verdict slot; a swap's own read of a generation the store has not seen, and a role's lease read straight from the store, are not; the counts show in the node's `serverless_cost` stats as `lease_reads` once the heartbeat starts, zeros before.
 - AC-28 (Z26): a renewal asked for, or a retry of a failed one, is due at once and leaves the renewal period its phase: the next renewal due by the period comes when it would have without it. Booted, provisional: loaded twelve-process fleets read the members registers as often with the heartbeat on as off.
 - AC-29 (Z27): booted, provisional: five kept five-minute twelve-node fleets a mode and one 20-node fleet a mode under load; every request answered; members reads a minute and write p99 printed by mode.
+- AC-30 (Z28): booted, provisional: hybrid twelve-process fleets under load through a 20 s and a 35 s store outage, heartbeat off and on: failed bulks, the probe's recovery, heartbeat steps and revoked leases printed.
