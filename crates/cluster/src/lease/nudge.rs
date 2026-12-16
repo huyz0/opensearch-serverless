@@ -116,3 +116,18 @@ impl Membership {
         self.revoked_seen.swap(false, Ordering::AcqRel)
     }
 }
+
+/// Whether `stored`, read from this node's lease register after a renewal
+/// conflicted, is this very process's own live, unrevoked lease: a renewal
+/// of ours that landed after its answer was lost. Every peer that takes a
+/// node's shards over first swaps its lease to a revoked copy at the
+/// generation it read, or finds the register absent; a revoked copy is
+/// caught before this, and an absent register (or another process's lease,
+/// or a lapse since this process's last answered renewal, which
+/// `Membership::self_lapsed_at` flags) still marks the node. So with this
+/// copy in place no peer can hold the shards, and the node keeps them.
+pub(super) fn own_copy<E>(stored: &Result<NodeLease, E>, lease: &NodeLease, now: i64) -> bool {
+    matches!(stored, Ok(stored) if stored.ephemeral_id == lease.ephemeral_id
+        && !stored.revoked
+        && stored.expires_at_millis > now)
+}
