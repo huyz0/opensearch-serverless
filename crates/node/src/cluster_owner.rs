@@ -31,7 +31,9 @@ use crate::forward::{BulkForwarder, ForwardError};
 use crate::push_link::Leases;
 use crate::read_forward::GetSend;
 use crate::writer::{PrepareOutcome, RefreshFailure, Routes};
-pub(crate) use not_sent::{REFUSED_MARK, UNREACHED_MARK};
+pub(crate) use not_sent::{
+    REFUSED_MARK, UNAVAILABLE_MARK, UNREACHED_MARK, wire_reason, without_marks,
+};
 use wire::failed_all;
 use wire::{operation, result_of};
 
