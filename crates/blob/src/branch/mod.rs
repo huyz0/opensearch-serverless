@@ -307,7 +307,11 @@ impl BranchStore {
                     })
             });
         }
+        // A fork carries the source's security as of its cut, whatever its
+        // scope (ADR 0216); the child's changes stay in its own prefix.
         pack_data(key)
+            || key.starts_with("security/")
+            || key.starts_with("shards/security/")
             || (index.is_none()
                 && (key.starts_with("buckets/")
                     || key.starts_with("bucket-open/")

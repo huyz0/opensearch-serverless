@@ -92,16 +92,24 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Who an API `token` is at `now` (milliseconds since the epoch), or `None`.
-/// A miss and a wrong secret cost the same hash and comparison.
+/// Who an API `token` is at `now` (milliseconds since the epoch) on
+/// `deployment`, or `None`. A token issued on another deployment, such as a
+/// source token a fork carried, admits no one (ADR 0216). A miss and a wrong
+/// secret cost the same hash and comparison.
 #[must_use]
-pub fn admit(config: &Config, token: &str, now: u64) -> Option<Arc<Identity>> {
+pub fn admit(
+    config: &Config,
+    token: &str,
+    now: u64,
+    deployment: Option<&str>,
+) -> Option<Arc<Identity>> {
     let (id, secret) = split(token)?;
     let stored = config.api_token(id);
     let decoy = "0".repeat(64);
     let want = stored.map_or(decoy.as_str(), |t| t.hash.as_str());
     let same = same_bytes(sha256_hex(secret).as_bytes(), want.as_bytes());
-    let t: &ApiToken = stored.filter(|t| same && t.live(now))?;
+    let t: &ApiToken =
+        stored.filter(|t| same && t.live(now) && t.deployment.as_deref() == deployment)?;
     let name = Arc::from(format!("api_token:{}", t.id));
     Some(match &t.role {
         // ALLOC: one copy of the token's role a request, at most its 4 KiB request's lists.
@@ -136,15 +144,23 @@ fn encode(bytes: &[u8]) -> String {
 /// The on-behalf-of key and the verifiers for it.
 pub struct Obo {
     key: Vec<u8>,
+    audience: String,
     verifiers: Vec<Jwt>,
 }
 
-fn rules() -> Rules {
+/// The audience of tokens minted and accepted on `deployment`: the issuer
+/// for a source or plain cluster, the issuer and the deployment for a branch,
+/// so a token never crosses between a source and its forks (ADR 0216).
+fn audience(deployment: Option<&str>) -> String {
+    deployment.map_or_else(|| OBO_ISSUER.to_owned(), |d| format!("{OBO_ISSUER}:{d}"))
+}
+
+fn rules(audience: &str) -> Rules {
     Rules {
         subject_key: "sub".to_owned(),
         roles_key: Some("er".to_owned()),
         issuer: Some(OBO_ISSUER.to_owned()),
-        audience: Some(OBO_ISSUER.to_owned()),
+        audience: Some(audience.to_owned()),
         skew: 5,
         max_lifetime: Some(OBO_MAX_SECS),
         require_exp: true,
@@ -153,12 +169,19 @@ fn rules() -> Rules {
 
 impl Obo {
     /// The key (base64, at least 64 bytes) and an optional previous key that
-    /// is still accepted, so a rolling restart can rotate.
+    /// is still accepted, so a rolling restart can rotate, for tokens of
+    /// `deployment` (see [`admit`]).
     ///
     /// # Errors
     ///
     /// A message naming the key that is not base64 or is too short.
-    pub fn new(current: &str, previous: Option<&str>, now: WallClock) -> Result<Self, String> {
+    pub fn new(
+        current: &str,
+        previous: Option<&str>,
+        now: WallClock,
+        deployment: Option<&str>,
+    ) -> Result<Self, String> {
+        let audience = audience(deployment);
         let read = |name: &str, text: &str| {
             decode(text.trim().as_bytes())
                 .filter(|k| k.len() >= MIN_KEY_BYTES)
@@ -167,14 +190,18 @@ impl Obo {
         let key = read("OSS_SECURITY_OBO_KEY", current)?;
         let mut verifiers = vec![Jwt::new(
             Key::Secret(key.clone()),
-            rules(),
+            rules(&audience),
             Arc::clone(&now),
         )];
         if let Some(p) = previous {
             let old = read("OSS_SECURITY_OBO_KEY_PREVIOUS", p)?;
-            verifiers.push(Jwt::new(Key::Secret(old), rules(), now));
+            verifiers.push(Jwt::new(Key::Secret(old), rules(&audience), now));
         }
-        Ok(Self { key, verifiers })
+        Ok(Self {
+            key,
+            audience,
+            verifiers,
+        })
     }
 
     /// The user and backend roles `token` vouches for, or `None`.
@@ -196,9 +223,11 @@ impl Obo {
             oss_doc::mapping::json::write_str(&mut list, r);
         }
         let header = encode(br#"{"alg":"HS512","typ":"JWT"}"#);
+        let mut aud = String::new();
+        oss_doc::mapping::json::write_str(&mut aud, &self.audience);
         let payload = encode(
             format!(
-                r#"{{"iss":"{OBO_ISSUER}","aud":"{OBO_ISSUER}","sub":{sub},"er":[{list}],"iat":{now},"nbf":{now},"exp":{}}}"#,
+                r#"{{"iss":"{OBO_ISSUER}","aud":{aud},"sub":{sub},"er":[{list}],"iat":{now},"nbf":{now},"exp":{}}}"#,
                 now.saturating_add(secs)
             )
             .as_bytes(),

@@ -57,16 +57,6 @@ struct Settings {
     _reserved: Reservation,
 }
 
-/// Shared read authority for a managed child. Formatting must not expose users.
-#[derive(Clone)]
-pub struct BranchReads(pub(crate) Arc<SecurityState>);
-
-impl std::fmt::Debug for BranchReads {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("BranchReads")
-    }
-}
-
 /// The snapshot and what it takes to refresh it.
 pub struct SecurityState {
     sets: [(Kind, DocSet, DocSetCache); 3],
@@ -91,6 +81,9 @@ pub struct SecurityState {
     admin: (String, String),
     clock: Clock,
     tenancy: crate::security_tenant::Tenancy,
+    /// The branch deployment this node serves, `None` for a source or plain
+    /// cluster: tokens admit only on the deployment that issued them.
+    deployment: Option<Arc<str>>,
     _reserved: Reservation,
 }
 
@@ -168,8 +161,22 @@ impl SecurityState {
             admin,
             clock,
             tenancy: crate::security_tenant::Tenancy::default(),
+            deployment: None,
             _reserved: reserved,
         })
+    }
+
+    /// Serves the branch deployment `deployment` (ADR 0216).
+    #[must_use]
+    pub fn with_deployment(mut self, deployment: Option<Arc<str>>) -> Self {
+        self.deployment = deployment;
+        self
+    }
+
+    /// The branch deployment this node serves, if it serves one.
+    #[must_use]
+    pub fn deployment(&self) -> Option<&str> {
+        self.deployment.as_deref()
     }
 
     /// Follows `tenancy`, the switches the cluster register sets.

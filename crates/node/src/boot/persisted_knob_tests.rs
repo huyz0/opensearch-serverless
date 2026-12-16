@@ -292,31 +292,3 @@ fn the_template_and_pipeline_switches_come_from_the_register_and_their_variables
     let warned = warnings(&env(&pairs), &held);
     assert_eq!(warned.len(), 2, "{warned:?}");
 }
-
-#[test]
-fn the_branch_gateway_knobs_come_from_the_register_and_the_peer_variable_is_ignored_and_named() {
-    let pairs = [("OSS_BRANCH_CHECK_PEER", "from-env")];
-    let held = held(&[
-        ("serverless.branch.cancellation_peer", "seed"),
-        ("serverless.branch.cancellation_poll_millis", "400"),
-        ("serverless.branch.gateway_max_operations", "32"),
-        ("serverless.branch.index_check_reuse_millis", "0"),
-    ]);
-    let mut c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
-    crate::boot::gateway::setting::read(&mut c, &held).expect("valid");
-    assert_eq!(c.branch_check_peer.as_deref(), Some("seed"));
-    assert_eq!(c.branch_poll_millis, 400);
-    assert_eq!(c.branch_max_operations, 32);
-    assert_eq!(c.branch_index_reuse_millis, 0);
-    let mut none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
-    crate::boot::gateway::setting::read(&mut none, &held_none()).expect("valid");
-    assert_eq!(none.branch_check_peer, None);
-    assert_eq!(none.branch_poll_millis, 1000);
-    assert_eq!(none.branch_max_operations, 256);
-    assert_eq!(none.branch_index_reuse_millis, 1000);
-    let warned = warnings(&env(&pairs), &held);
-    assert_eq!(warned.len(), 1, "{warned:?}");
-    assert!(warned[0].contains("serverless.branch.cancellation_peer"));
-    let bad = super::tests::held(&[("serverless.branch.cancellation_poll_millis", "5")]);
-    assert!(crate::boot::gateway::setting::read(&mut none, &bad).is_err());
-}

@@ -274,11 +274,13 @@ fn branch_inheritance_and_cleanup_are_scoped() {
         "shards/templates/index/_root",
         "buckets/one/manifest",
         "cluster/config/settings",
+        // A branch carries its source's security (ADR 0216).
+        "shards/security/internalusers/_root",
+        "security/roles/_version",
     ];
     let control = [
         "packs/old/ledger",
         "packs/index/seeded",
-        "shards/security/internalusers/_root",
         "shards/00-logs#invalid",
     ];
     for k in data.into_iter().chain(control) {

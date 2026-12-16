@@ -327,255 +327,70 @@ Scheduled
 detector, monitor, policy, data refresh and plugin job loops are disabled
 on managed children. No production enablement is implied.
 
-## Authorize a disposable branch
+## Security on a branch
 
-Enable security on the source and every managed gateway. Use a stored
-source account with read permission for the concrete index. A static
-child administrator cannot stand in for that identity. Run the following
-from an operator host with the source catalog configured. The account
-rita is an example. Grants do not change the source account.
+A branch starts with its source's security as it was at the fork: stored
+users, roles, role mappings, tenants, action groups and the rest of the
+security configuration ride the same cut as the data. After the fork the
+branch's security is its own ([ADR 0216](../adr/0216-detached-branch-security.md)).
 
-~~~powershell
-oss-node branch access stage logs rita read
-oss-node branch access stage logs rita write
-oss-node branch access stage logs rita revoke
-~~~
+- A change on the source, a revoke included, does not reach existing
+  branches. A user who could read an index at the fork can still read the
+  branch's copy of it, as of the fork. Revoke them on the branch with the
+  ordinary security API, or retire the branch.
+- A change on the branch stays on the branch.
+- Credentials do not cross. An API token or on-behalf-of token works only
+  on the deployment that issued it: source tokens admit no one on a
+  branch, and branch tokens admit no one on the source. Issue new tokens
+  on the branch.
+- Whoever can write the source's storage prefix can fork it. Treat that
+  write access as the authority to copy the source and its security. A
+  branch administrator can loosen document and field rules on the data
+  copied at the fork and so expose what the source hid: granting fork
+  rights grants that.
+- A managed branch without security serves only a local test, a
+  filesystem store on a loopback address.
+- The source pays nothing for its branches: no store request, no wait on
+  a security or `_cluster/settings` change, and no state per branch.
 
-Write includes read. Each grant names one permanent branch name, index
-and stored user or source API token. Access starts denied. The gateway checks the current
-source identity and policy, then matches the concrete index UUID in the
-source and child. Single-index and whole-cluster branches use the same
-checks. Search and count apply source document and field restrictions.
-Filtered identities cannot modify documents or use direct document reads.
-An unrestricted source reader with an explicit write grant can edit child
-documents. The gateway refuses aliases, wildcard targets, system indices,
-bulk requests, management routes and unsupported identity methods.
+Start a branch node with the same static administrator settings as the
+source, or with its own; the static administrator is node configuration,
+not part of the cut.
 
-For a source API token use its public 16-digit hexadecimal ID in the
-grant, for example `oss-node branch access stage logs api_token:0123456789abcdef read`.
-Tokens require their own grant. Never supply a token secret to this command.
+### Upgrade a source created before this
 
-Use the built-in TLS listener for HTTP/1.1 or HTTP/2 with a loopback
-HTTP upstream. Cleartext HTTP/2, HTTP/3 and gRPC are refused on managed
-branches. Isolate direct HTTP/1.1 on a trusted encrypted network. The unsecured loopback filesystem test fixture has no access
-enforcement. Use dedicated service identities and prevent users from
-reading the backing store or invoking the operator CLI directly.
+A source provisioned by an earlier build keeps its security outside the
+journal, and a fork of it is refused until it is copied in. Retire every
+existing branch of it first: a branch forked before the copy has no
+security in its cut, so it is refused at mount, and the copy is refused
+while any branch holds a pin. Then run this once, with the source catalog
+and store configured, and restart the source's nodes:
 
-A policy change closes admission across all secured branches of this
-source. Gateways check before sending results and interrupt blocked
-sockets. A client cannot retract bytes already delivered or undo an
-acknowledged write. HTTP security updates wait up to ten seconds for
-previous operations to finish before applying a change. Retry a failed
-update. Grant edits close admission before or alongside publication. A timeout
-leaves admission closed until the final acknowledgement. Check the source
-and all affected gateways before retrying. A crashed process can strand
-an operation or policy fence. Never clear a register on a timeout alone.
+```powershell
+oss-node branch journal-security
+```
 
-A TLS handshake reserves local capacity. Until the first authorized
-request, it causes no gateway registration or storage polling. Once
-authorized, keepalive holds a ticket and keeps the watcher reading once
-per poll period (1 s by default). Close unused clients. The separate limits are 256 TLS
-connections and 256 active HTTP operations per gateway, also subject
-to listener and worker limits.
+It lists the source's `security/` prefix (twice when nothing writes), copies each object, and
+leaves a fence value in place of each copied register, so a node still
+using the old copy fails its next security change rather than losing it.
+Until they restart, the source's nodes read the fence and answer secured
+requests as unavailable once their last good read ages out, and an
+interrupted copy leaves fenced sets unreadable until it is rerun. After
+restarting the source's nodes, run the command once more: it copies any
+set a node created on the old layout meanwhile. It is safe to rerun after
+an interruption. There is no rollback to an
+earlier build afterwards: it cannot open the source. A new source journals
+security from the start and needs no step.
 
-The trusted edge address and port bind each request to its TLS output.
-The earliest token expiry on a connection closes that connection,
-including multiplexed streams. Other TLS connections stay open.
-A source policy change still interrupts all registered output.
-The gateway closes such a connection as soon as cancellation or the
-token's expiry is signalled; it does not poll.
+Sealed-prefix branches gain their base's security the same way when
+started by this build. A sealed branch that never changed its own users
+or role mappings then admits the base's users under the base's mappings:
+check each such branch's security before starting it on this build.
 
-Overlapping requests share registration. An inline grant check adds one
-GET per overlap, and overflow grants add one more GET. Identity, index,
-policy and output checks cost additional reads: an admission under a new
-registration measured 9 store requests on the emulator. The identity and
-policy configuration is read again on every admission, because deleting
-an API token takes no policy fence. The check that the source index still
-exists is reused for one second by requests joining the same registration,
-which brings a joining admission to 6. The first inline registration
-and final inline release each cost one GET and one conditional PUT without retries.
-Transient release errors retry locally with backoff up to five seconds.
-A crash loses this queue. Do not rely on retries after a process restart.
-
-Run `oss-node branch access-status` with OSS_BRANCH_CATALOG set to the
-source prefix. It reads the marker, root and each registration page. The command
-reports open, grant, draining or exclusive, outstanding registrations and
-whether grants have overflowed. A registration can cover many requests.
-An exclusive owner may be changing source policy. A grant phase indicates an unfinished permission edit.
-A persistent count after traffic stops calls for checking gateway health,
-store connectivity and retry progress. This command never clears a fence.
-
-### Recover a branch grant through another peer
-
-Inline permission changes commit in one conditional root update. For an
-overflow permission the root records the exact grant key digest, prior
-generation and new permission while closing admission. If the writer
-disappears, the next admission or administrative edit can finish that
-change using only the shared store. No receipt or host timeout is needed.
-A lost response can mean the change committed. Check the resulting
-permission before issuing a different change. An uncontended external
-edit without registration pages uses six store requests. Idle deployments
-do no background work. Status and output checks never help pending writes.
-
-This recovers a permission change independently of the writer. It leaves
-every active output registration and mount intact. A disconnected host
-can still be paused between its final permission check and a socket write.
-A quorum of peers observing silence cannot prove the socket stopped.
-Keep output fenced until acknowledgement or positive exit evidence.
-Run the same release on every peer before using the new grant state.
-
-### Recover a stranded gateway registration
-
-Prefer restoring connectivity and allowing automatic release. If a process
-has permanently exited, a pending revocation can remain in `draining`.
-The following procedure requires deployment administrator access and
-independent evidence that every gateway for the source has stopped.
-
-1. Disable gateway restarts and new instances. Stop or externally fence
-   every branch gateway for this source. Verify termination through the
-   deployment platform. Loss of heartbeat, elapsed time and storage lease
-   expiry are insufficient. If any process could still emit output, stop here.
-2. Run `oss-node branch access-status` again. For a draining barrier record
-   the displayed generation. An exclusive policy writer needs separate
-   investigation and cannot be cleared by this procedure.
-3. Run `oss-node branch finish-drain GENERATION --all-gateways-fenced`
-   with that generation. The flag is an operator attestation. The CLI
-   cannot verify external fencing. The operation uses one marker read,
-   one access read and one conditional write. It preserves all permissions.
-   A changed generation requires a new inspection. Never retry blindly.
-4. Check status again. Reapply the intended policy change before allowing
-   traffic. A failed source update may have stopped before publication.
-   Restore gateway service only after verifying the policy.
-
-### Supervise gateway and policy processes
-
-Use a fresh deployment running the same version everywhere. Set the usual
-node environment including OSS_BRANCH_CATALOG and shared S3 storage.
-For each gateway and source node run `oss-node branch supervise` as the
-foreground parent. For grant changes use
-`oss-node branch supervise access dev logs sam revoke` and substitute
-the desired branch, index, principal and action. The child inherits the
-environment. Reserve OSS_BRANCH_CHILD_INCARNATION for the launcher.
-Never copy it between processes or let a descendant serve independently.
-Manage the child and parent separately. Stop the child first and allow
-the supervisor to finish. The parent returns failure after recovering
-a failed child. Use your service manager for restart.
-
-The parent waits on the exact child handle and makes no idle polls.
-After exit it advances the root and registration page generations,
-removes this child's registrations and mount sessions, and resolves
-any exclusive policy change before reopening. Store outages can prolong
-recovery. Keep the supervisor alive through retries. A failed policy
-request may have committed. Check the resulting policy before retrying.
-A multi-step administrative request can complete only a prefix of its
-changes. Recovery covers each conditional publication individually.
-
-### Recover a lost supervised source policy writer
-
-A peer can finish an exclusive policy change even if the original host
-never returns. Use matching releases everywhere and launch every source
-writer under `oss-node branch supervise`. A new admission or policy edit
-can interrupt the writer after both the access record and its last
-proposal have been quiet for 60 seconds. An absent proposal is eligible.
-This can interrupt a slow writer too. Idle deployments do no polling.
-
-To intervene sooner or when object ages are unavailable, run
-`oss-node branch access-status` and then
-`oss-node branch recover-policy GENERATION` with the observed generation.
-Restrict this command to administrators. Inspect status again on conflict
-or lost acknowledgement. Another admission can resume `recovering`
-immediately. Legacy and unsupervised exclusive owners require separate
-investigation.
-
-The peer closes the writer's authority, finishes any recorded conditional
-write and seals the proposal slot before reopening. Check the resulting
-policy and reapply any unfinished changes. Ambiguous writes may leave
-unreferenced data. This procedure never retires gateway registrations.
-If status remains `draining`, restore connectivity or use the gateway
-recovery procedures with verified termination.
-
-### Recover a rebooted Linux host
-
-Give every host an immutable ID from the deployment platform. Use 1 to 96
-lowercase letters, digits or hyphens. The ID must be unique to one machine
-for its lifetime and stable across its reboots. Never use a reusable node
-name, address, replica number or autoscaling slot. Restrict launcher
-arguments to trusted provisioning. Assigning another machine's ID can
-incorrectly retire a live gateway.
-
-Run these commands with the usual catalog and storage configuration.
-The second example uses a policy command on the same host.
-
-~~~sh
-oss-node branch supervise --host worker-0123
-oss-node branch supervise --host worker-0123 access dev logs sam revoke
-~~~
-
-Use this for every launch that needs host recovery. Arrange for the
-supervisor to start after reboot. It reads /proc/sys/kernel/random/boot_id
-directly. The kernel identity must stay constant across all processes and
-containers on that host and change only after all processes have stopped.
-Exclude virtualized per-container boot IDs, cloned running images and
-snapshots that can resume an old kernel. If this guarantee is unavailable,
-use process supervision without --host.
-
-A different boot finishes the previous boot's cleanup before starting
-the child. A same-boot launch leaves other children alone. A lost parent
-with an unconfirmed child on the same boot can still strand a drain.
-An intervening reboot or verified final host termination can recover it.
-No local database or permanently running coordinator is needed. A process
-started without --host cannot be linked to the host retroactively.
-
-### Recover permanent host loss in serverless deployments
-
-Connect the infrastructure controller to a durable event consumer for
-each affected deployment. The repository provides the recovery command.
-Provision the event delivery, identity binding and receipt permissions in
-your platform before enabling this path.
-
-1. Record the deployment ID from `oss-node branch access-status` and the
-   immutable host ID at provisioning. Retain this pair in the lifecycle event.
-2. After the platform confirms irreversible termination of that exact host
-   and its output processes, have the trusted controller conditionally create
-   an immutable **zero-byte** S3 object at
-   `<source-prefix>branch-live-v1-terminated/<deployment-id>/<host-id>`.
-   For a source named `main/` the key starts with `main/branch-live-v1-terminated/`.
-   Never accept a missed heartbeat, an eviction request or a shutdown in progress.
-3. Allow only the trusted termination controller to create receipts. Deny
-   writes and deletions by nodes, supervisors, application users and recovery
-   workers. Permit the supervisor to check existence, including distinguishing
-   absence from an authorization failure. Keep receipts and host registers
-   outside lifecycle deletion. Do not reuse catalog prefixes or host IDs.
-4. On receipt creation invoke `oss-node branch recover-host worker-0123`
-   against the matching catalog. Retry failed deliveries until success
-   and alert on persistent failures. Duplicate deliveries are safe.
-   When all nodes are offline the platform can launch a short-lived worker
-   or deliver the event after startup. The supervisor never polls for loss.
-
-The command refuses missing or malformed evidence. A successful recovery
-blocks future launches under that host ID. A permanent network partition
-without positive evidence can leave revocation pending indefinitely.
-
-### Registration cost
-
-Inline registrations use 24 bytes plus 33 bytes when supervised and another 32 bytes with host tracking. Grants
-start spilling around 4 KiB. When the 64 KiB root fills, registrations
-use additional 64 KiB pages. Each paged join checks the root again after
-publication. An active paged gateway checks its page as well as the root.
-Overlapping checks can share a fresh read. Status, revocation and exit
-recovery can touch every page allocated at peak concurrency. A join may
-probe full pages before growing the directory. Counts are observational
-while the fleet changes. Admission can fail under contention or memory
-pressure. The branch catalog, mount sessions and per-node request pools
-have separate capacity limits. These operations never enumerate indices.
-
-Host tracking adds one host register GET and one receipt HEAD at same-boot
-startup, plus a conditional PUT on first enrollment. A changed boot and a
-confirmed termination also scan registration pages and check the bounded
-branch catalog. Pending policy recovery can add journal reads and a
-conditional write. These costs are independent of index count. The
-termination event also costs one external receipt creation. No ordinary
-data write or search checks host membership.
+A source whose access register still holds registrations or a policy
+fence from a build that ran branch gateways refuses to open. Retire those
+branches with the previous build first; its `oss-node branch
+access-status` shows what remains. Grants left in the register are inert.
 
 ## Estimating live catalog requests
 
@@ -600,63 +415,6 @@ fresh tip check. Measure searches separately from writes and include
 background calls in capacity estimates. Run `branch_loopback_latency`
 serially to compare searches after refresh and repeated searches on
 the same version. These are local emulator measurements.
-
-### Share cancellation reads across busy gateways
-
-Set the cluster setting `serverless.branch.cancellation_peer` to a
-trusted wide source node ID. A managed child serves only document routes,
-so set it on the source with `PUT /_cluster/settings` before creating the
-child; a child reads the register it inherits from its source when it
-starts. Leave it empty, the default, for direct checks. The old
-`OSS_BRANCH_CHECK_PEER` variable is ignored with a warning. Use matching builds
-and the existing signed source transport. Use a small group of gateways
-per peer and measure overlap before expanding. Avoid this option if
-cross-host calls plus a fresh S3 GET regularly take 25 ms or longer.
-
-The gateway reads the peer lease once at startup. Signing credentials
-use the transport cache and its ordinary refresh interval. Only active
-inline registrations can use a relay. The peer shares the next root
-GET among queued callers. Twelve overlapping polls shared one GET in
-the emulator. Serial polls still cost one GET each plus transport.
-A timeout can cost both the attempted peer GET and a direct GET.
-On peer failure the worker exits and the gateway continues with direct
-checks. Restart the gateway to select a replacement. No idle polling
-is needed. Paged registrations and final output checks use S3 directly.
-
-### Gateway poll period and capacity
-
-A gateway with requests or TLS connections in flight reads the access
-register every `serverless.branch.cancellation_poll_millis` (default
-1000) to learn of a revocation, so a busy gateway host issues one GET a
-second at the default, 3,600 an hour, or two for a paged registration.
-An idle keepalive TLS connection counts as busy; a gateway with nothing
-tracked issues none. A finished response is always checked against the
-register directly, so the period only bounds how fast running work and
-TLS output are interrupted. A longer period cuts
-that cost in proportion and lengthens, by the same amount, the time a
-revocation takes to interrupt running requests and to let a source
-policy fence finish. Set it on the source before creating the child, as
-above.
-
-A gateway tracks at most `serverless.branch.gateway_max_operations`
-(default 256) requests, and separately as many TLS connections, for
-cancellation. Past either bound a new request gets 503 and a new TLS
-connection is refused. A TLS connection waiting on its registration
-costs no wake-ups: the edge sleeps until the gateway cancels it or its
-token deadline passes.
-
-The poll period is capped at 5,000 ms. A source policy change waits at
-most 10 s for gateways to release their registrations, and a gateway
-releases one only after a poll cancels its work, so a longer period
-would make every source security or cluster settings change fail.
-
-The security configuration is read on every admission: deleting an API
-token takes no policy fence. Only the check that the child index is the
-branch of the current source index is reused, by requests that join the
-same registration, for `serverless.branch.index_check_reuse_millis`
-(default 1000; 0 checks every request). While it is reused, a source
-index deleted and recreated under the same name stays reachable through
-the child for up to that long.
 
 ### Reduce post-refresh reads
 

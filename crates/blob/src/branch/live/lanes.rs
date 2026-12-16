@@ -230,6 +230,7 @@ impl LiveStore {
 
             cut: None,
             local: None,
+            security: Arc::new(AtomicBool::new(state.security)),
         })
     }
 

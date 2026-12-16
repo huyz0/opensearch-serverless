@@ -5,6 +5,7 @@ mod global;
 mod logical;
 mod reclaim;
 mod recovery;
+mod security;
 mod versions;
 mod wide;
 mod writers;

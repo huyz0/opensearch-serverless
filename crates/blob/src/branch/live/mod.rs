@@ -45,6 +45,8 @@ pub(super) use lifetime::Session;
 mod recovery;
 pub use recovery::{BranchStatus, RegistryUsage};
 mod packs;
+mod security;
+pub use security::MOVED;
 mod store;
 mod tree;
 
@@ -116,6 +118,8 @@ pub struct LiveStore {
     partitioned: bool,
     cut: Option<Arc<[u64]>>,
     local: Option<String>,
+    // Whether `security/` keys are journaled (ADR 0216).
+    security: Arc<AtomicBool>,
 }
 
 struct Control {
@@ -132,6 +136,7 @@ struct Control {
     cursor: Vec<u64>,
     next_lane: usize,
     pins: std::collections::BTreeMap<String, (Option<Vec<u64>>, String)>,
+    security: bool,
 }
 
 impl Catalog {
@@ -287,6 +292,7 @@ impl LiveStore {
             partitioned: partitions != 0,
             writers,
             pins: Default::default(),
+            security: true,
         };
         state.persist(backing, &marker)
     }
@@ -345,6 +351,11 @@ impl LiveStore {
         index: Option<&str>,
         check: impl FnOnce(&[u8]) -> BlobResult<()>,
     ) -> BlobResult<()> {
+        if !self.security_journaled() {
+            return Err(BlobError::InvalidArgument(
+                "journal the source's security first: oss-node branch journal-security",
+            ));
+        }
         if self.catalog.logical {
             return self.logical_fork(name, index, check, false, |_, _| {});
         }
@@ -419,6 +430,13 @@ impl LiveStore {
         let Some((Some(cut), scope)) = control.pins.remove(name) else {
             return Err(BlobError::NotFound);
         };
+        if !control.security {
+            // Forked before security was journaled: its cut has none, and a
+            // view of an unjournaled source would read the live policy.
+            return Err(BlobError::InvalidArgument(
+                "this branch predates detached security (ADR 0216): retire it",
+            ));
+        }
         let index = (!scope.is_empty()).then_some(scope);
         let local = control.local(name);
         // ALLOC: one view and two bounded prefixes.
@@ -475,6 +493,7 @@ impl LiveStore {
             "cluster/config/",
         ]
         .iter()
-        .any(|p| k.starts_with(p)))
+        .any(|p| k.starts_with(p))
+            || (k.starts_with("security/") && self.security.load(Ordering::Acquire)))
     }
 }

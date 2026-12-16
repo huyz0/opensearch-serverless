@@ -13,7 +13,21 @@ fn token() -> ApiToken {
         hash: "a".repeat(64),
         permissions: Lists::default(),
         role: None,
+        deployment: None,
     }
+}
+
+#[test]
+fn a_stored_token_keeps_the_deployment_that_issued_it() {
+    let t = ApiToken {
+        deployment: Some("main/dev".to_owned()),
+        ..token()
+    };
+    let stored = t.to_stored();
+    assert!(stored.contains(r#""deployment":"main/dev""#), "{stored}");
+    assert_eq!(ApiToken::from_stored(stored.as_bytes()), Some(t));
+    let odd = stored.replace(r#""deployment":"main/dev""#, r#""deployment":7"#);
+    assert_eq!(ApiToken::from_stored(odd.as_bytes()), None);
 }
 
 #[test]

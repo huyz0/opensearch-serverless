@@ -52,14 +52,6 @@ pub struct NodeConfig {
     pub branch: Option<String>,
     /// Object prefix of the live source deployment.
     pub branch_catalog: Option<String>,
-    /// `serverless.branch.cancellation_peer`: source peer that answers gateway cancellation polls.
-    pub branch_check_peer: Option<String>,
-    /// `serverless.branch.cancellation_poll_millis`: how often a busy gateway checks for revocation.
-    pub branch_poll_millis: u64,
-    /// `serverless.branch.gateway_max_operations`: requests, and TLS connections, a gateway tracks.
-    pub branch_max_operations: usize,
-    /// `serverless.branch.index_check_reuse_millis`: reuse of a gateway's source index check.
-    pub branch_index_reuse_millis: u64,
     /// Where blobs live.
     pub store: StoreChoice,
     /// Where the HTTP server listens.

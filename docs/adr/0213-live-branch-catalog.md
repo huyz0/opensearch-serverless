@@ -1,6 +1,6 @@
 # 0213. Live branches from a persistent object index
 
-Status: Proposed
+Status: Proposed. Its branch authorization, gateway and supervision sections are superseded by [ADR 0216](0216-detached-branch-security.md).
 
 ## Context
 
@@ -371,6 +371,10 @@ does not establish identity or replace cross-deployment authorization.
 
 ## Proposed source authorization barrier
 
+> Superseded by [ADR 0216](0216-detached-branch-security.md): branches carry
+> their own security from the cut; the gateway, its fence, supervision,
+> receipts and recovery described here are removed.
+
 Use a separate bounded conditional register beside the source marker for
 exact grants, unique per-request tickets and a policy fence. Reuse the
 existing metered object store. This keeps both normal source publication
@@ -599,6 +603,10 @@ returned by a fresh lookup. Eviction or a different record forces a miss.
 A cached value never authorizes a request or replaces the tip check.
 
 ## Optional peer polling for cancellation
+
+> Superseded by [ADR 0216](0216-detached-branch-security.md): branches carry
+> their own security from the cut; the gateway, its fence, supervision,
+> receipts and recovery described here are removed.
 
 Use the existing signed checkpoint channel and source deployment
 identity. Each poll binds a fresh random challenge to the exact inline

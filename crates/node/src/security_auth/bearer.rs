@@ -62,6 +62,7 @@ impl Authenticator {
                 config,
                 token,
                 crate::security_audit::wall_millis(),
+                self.state.deployment(),
             );
         }
         if let Some((obo, runtime)) = &self.obo

@@ -12,6 +12,10 @@ pub(super) fn setup() -> (Arc<crate::Emulator>, LiveStore, String) {
     }));
     (e, live, id)
 }
+/// The source as a node sees it: security keys are journaled.
+fn journaled(e: &Arc<crate::Emulator>) -> LiveStore {
+    LiveStore::open(e.clone(), "main/").unwrap()
+}
 #[test]
 fn recovery_orders_a_delayed_policy_cas_before_reopening() {
     let (e, live, id) = setup();
@@ -177,7 +181,7 @@ fn termination_requires_evidence_and_recovers_a_pending_policy() {
     assert!(a.enroll("gone", &token().unwrap()).is_err());
     a.recover_host("gone").unwrap();
     let mut buf = [0; 7];
-    e.read_register(key, &mut buf).unwrap().unwrap();
+    journaled(&e).read_register(key, &mut buf).unwrap().unwrap();
     assert_eq!(&buf, b"pending");
     assert!(a.accepting().unwrap());
     let later = a.fence(Duration::ZERO).unwrap();
@@ -265,9 +269,10 @@ fn peer_replays_recorded_policy_and_fences_late_target_and_cleanup() {
     assert!(!owner.policy_current());
     assert!(live.delete(blob).is_err());
     assert!(live.delete_many(&[blob]).is_err());
-    assert!(e.head(blob).unwrap().is_some());
+    let journal = journaled(&e);
+    assert!(journal.head(blob).unwrap().is_some());
     let mut bytes = [0; 16];
-    let read = e.read_register(key, &mut bytes).unwrap().unwrap();
+    let read = journal.read_register(key, &mut bytes).unwrap().unwrap();
     assert_eq!(&bytes[..read.len], b"abc");
     let replacement = peer.fence(Duration::ZERO).unwrap();
     assert!(peer.recover_policy(observed).is_err());
@@ -288,7 +293,7 @@ fn peer_replays_recorded_policy_and_fences_late_target_and_cleanup() {
     assert!(replacement.policy_current());
     drop(replacement);
     assert!(peer.accepting().unwrap());
-    let read = e.read_register(key, &mut bytes).unwrap().unwrap();
+    let read = journal.read_register(key, &mut bytes).unwrap().unwrap();
     assert_eq!(&bytes[..read.len], b"revoked");
 }
 
@@ -406,8 +411,8 @@ fn takeover_waits_for_both_quiet_periods() {
     assert!(a.stalled().unwrap());
     let before = e.meter().total();
     a.recover_policy(a.status().unwrap().generation).unwrap();
-    // Status and takeover plus the pending target confirmation.
-    assert_eq!(e.meter().total() - before, 8);
+    // Status, takeover, target confirmation, and the journal's control and tip reads.
+    assert_eq!(e.meter().total() - before, 12);
     assert!(!owner.policy_current());
 }
 

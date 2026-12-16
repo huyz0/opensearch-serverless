@@ -53,6 +53,7 @@ pub(super) fn security(
     )
     .map_err(AssembleError::Security)?
     .with_runtime(Arc::clone(&live))
+    .with_deployment(config.deployment.clone())
     .with_tenancy(crate::security_tenant::Tenancy {
         enabled: Arc::clone(&config.live.tenancy),
         private: Arc::clone(&config.live.private_tenant),
@@ -120,8 +121,13 @@ pub(super) fn security(
             let previous = std::env::var("OSS_SECURITY_OBO_KEY_PREVIOUS").ok();
             let now: crate::security_jwt::WallClock = Arc::new(crate::security_jwt::wall_secs);
             Some(Arc::new(
-                crate::security_tokens::Obo::new(&key, previous.as_deref(), now)
-                    .map_err(AssembleError::Security)?,
+                crate::security_tokens::Obo::new(
+                    &key,
+                    previous.as_deref(),
+                    now,
+                    config.deployment.as_deref(),
+                )
+                .map_err(AssembleError::Security)?,
             ))
         }
         Err(_) => None,
@@ -227,10 +233,6 @@ pub(super) fn security(
     } else {
         router
     };
-    let state = config
-        .branch_reads
-        .as_ref()
-        .map_or(state, |source| source.0.clone());
     Ok((router, Security { state, audit }))
 }
 

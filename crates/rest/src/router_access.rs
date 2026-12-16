@@ -6,17 +6,6 @@ impl Router {
         self.request_gate = Some(gate);
     }
 
-    /// Use the deployment policy in place of the inherited route policy.
-    /// Authenticate against the same deployment that issued the permit.
-    ///
-    /// This drops the route authorizer, so only a managed branch child may
-    /// call it: `scripts/check-deployment-policy.py` refuses any other caller.
-    pub fn set_deployment_policy<T: Guard + crate::RequestGate + 'static>(&mut self, gate: Arc<T>) {
-        self.guard = Some(gate.clone());
-        self.authorizer = None;
-        self.set_request_gate(gate);
-    }
-
     /// Install a deployment availability check for request admission and
     /// each buffered HTTP response write. The normal router has no callback.
     pub fn set_serving_check(&mut self, check: Arc<dyn Fn() -> bool + Send + Sync>) {

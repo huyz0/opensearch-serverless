@@ -49,6 +49,10 @@ pub struct ApiToken {
     pub permissions: Lists,
     /// The role [`ApiToken::permissions`] grant, read once when the token is; none when empty.
     pub role: Option<Role>,
+    /// The branch deployment that issued it, `None` for a source or plain
+    /// cluster: a token admits only on the deployment that issued it, so a
+    /// fork does not carry working credentials (ADR 0216).
+    pub deployment: Option<String>,
 }
 
 /// What a request to create a token asks for.
@@ -197,9 +201,15 @@ impl ApiToken {
             text.replace_range(..1, ",");
             text
         };
+        let deployment = self.deployment.as_ref().map_or_else(String::new, |d| {
+            // ALLOC: one document, under 8 KiB (a deployment id is a short prefix).
+            let mut text = String::from(r#","deployment":"#);
+            write_str(&mut text, d);
+            text
+        });
         // ALLOC: one document, at most 8 KiB.
         format!(
-            r#"{{"id":"{}","name":{name},"creator":{creator},"roles":[{roles}],"created":{},"expires":{expires},"hash":"{}"{lists}}}"#,
+            r#"{{"id":"{}","name":{name},"creator":{creator},"roles":[{roles}],"created":{},"expires":{expires},"hash":"{}"{deployment}{lists}}}"#,
             self.id, self.created, self.hash
         )
     }
@@ -241,6 +251,11 @@ impl ApiToken {
             permissions.read_index(value).ok()?;
         }
         let role = (!permissions.is_empty()).then(|| permissions.role());
+        let deployment = match doc.get("deployment") {
+            None => None,
+            Some(Json::Str(d)) => Some(d.clone()),
+            Some(_) => return None,
+        };
         Some(Self {
             id,
             name: text("name")?,
@@ -251,6 +266,7 @@ impl ApiToken {
             hash,
             permissions,
             role,
+            deployment,
         })
     }
 

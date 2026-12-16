@@ -31,7 +31,6 @@ check-test-binaries.py
 check-pack-references.py
 check-dev-notes.py
 check-notifications-no-proxy.py
-check-deployment-policy.py
 check-structured-logs.py
 check-port-map.py
 check-invariants.py

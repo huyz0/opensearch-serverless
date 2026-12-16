@@ -18,7 +18,7 @@ const USER: &str = "alice:Zz9!longEnough";
 
 fn obo(previous: Option<&str>) -> Arc<Obo> {
     let now: WallClock = Arc::new(wall_secs);
-    Arc::new(Obo::new(KEY, previous, now).expect("key"))
+    Arc::new(Obo::new(KEY, previous, now, None).expect("key"))
 }
 
 fn rig() -> Rig {
@@ -93,7 +93,7 @@ fn a_token_signed_with_another_key_or_altered_is_refused_and_a_previous_key_stil
     altered.push('x');
     assert_eq!(call(&r, &bearer(&altered), "GET", "/account", None).0, 401);
     let now: WallClock = Arc::new(wall_secs);
-    let stranger = Obo::new(OTHER, None, now).expect("key");
+    let stranger = Obo::new(OTHER, None, now, None).expect("key");
     let forged = stranger.mint("alice", &["ops".to_owned()], 60, wall_secs());
     assert_eq!(call(&r, &bearer(&forged), "GET", "/account", None).0, 401);
     // A node rotated to a new key still accepts the old one while it is named.
@@ -105,18 +105,35 @@ fn a_token_signed_with_another_key_or_altered_is_refused_and_a_previous_key_stil
     );
 }
 
+// docs/specs/live-branches AC-48
+#[test]
+fn an_on_behalf_of_token_admits_only_on_the_deployment_that_minted_it() {
+    let now: WallClock = Arc::new(wall_secs);
+    let source = Obo::new(KEY, None, Arc::clone(&now), None).expect("key");
+    let dev = Obo::new(KEY, None, Arc::clone(&now), Some("main/dev")).expect("key");
+    let other = Obo::new(KEY, None, now, Some("main/other")).expect("key");
+    let roles = ["ops".to_owned()];
+    let from_source = source.mint("alice", &roles, 60, wall_secs());
+    let from_dev = dev.mint("alice", &roles, 60, wall_secs());
+    assert!(source.verify(&from_source).is_some());
+    assert!(dev.verify(&from_dev).is_some());
+    assert!(dev.verify(&from_source).is_none());
+    assert!(source.verify(&from_dev).is_none());
+    assert!(other.verify(&from_dev).is_none());
+}
+
 fn obo_with(current: &str, previous: Option<&str>) -> Arc<Obo> {
     let now: WallClock = Arc::new(wall_secs);
-    Arc::new(Obo::new(current, previous, now).expect("key"))
+    Arc::new(Obo::new(current, previous, now, None).expect("key"))
 }
 
 // docs/specs/security-parity AC-46
 #[test]
 fn a_key_that_is_too_short_or_not_base64_is_refused_at_start() {
     let now: WallClock = Arc::new(wall_secs);
-    assert!(Obo::new("c2hvcnQ=", None, Arc::clone(&now)).is_err());
-    assert!(Obo::new("!!!", None, Arc::clone(&now)).is_err());
-    assert!(Obo::new(KEY, Some("c2hvcnQ="), now).is_err());
+    assert!(Obo::new("c2hvcnQ=", None, Arc::clone(&now), None).is_err());
+    assert!(Obo::new("!!!", None, Arc::clone(&now), None).is_err());
+    assert!(Obo::new(KEY, Some("c2hvcnQ="), now, None).is_err());
 }
 
 // docs/specs/security-parity AC-47
