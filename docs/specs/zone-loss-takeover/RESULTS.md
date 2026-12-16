@@ -174,3 +174,20 @@ Heartbeat counts over each turn, summed over the twelve nodes: every step zero i
 - Every heartbeat count stayed zero: no suspect in any fleet.
 - Reads under `cluster/members/`: about 190 a minute off and 283 to 307 on. By key (B0 on, B1 off): the members index and digest 36 a minute each in both; with it on every lease was read 19.6 times a minute, with it off 3.0 (the digest writer, p0) rising with the node id to 18.0 (p9 to p11). Over one minute (Z15) the same fleets read each lease 3 to 7 times a minute, so the reads grow after the first minute in both modes. A fleet whose lease digest worked as designed would read each lease about 3 times a minute (the digest writer's reads) plus few others: the digest is not saving most of the reads it should, in either mode, and the heartbeat's renewals make it worse. Followed up as Z19.
 
+## Z19: process fleets with the peer view off and on (2026-12-16, provisional)
+
+`measure_process_fleets_with_the_peer_view_off_and_on` (ignored): the Z18 fleet and load, heartbeat off, six fleets of five minutes with `serverless.lease.peer_view` off, on, on, off, off, on. Raw output kept at `/mnt/project-files/zone-loss/z19-peer-view.txt`.
+
+| fleet | peer view | bulk writes | write p99 | searches | search p99 | reads/min | under members/ /min |
+|---|---|---|---|---|---|---|---|
+| 0 | off | 9,699 | 228.7 ms | 7,115 | 509.0 ms | 501 | 191.2 |
+| 1 | on | 9,786 | 235.4 ms | 18,123 | 205.3 ms | 509 | 101.2 |
+| 2 | on | 9,771 | 236.0 ms | 18,029 | 215.1 ms | 403 | 98.8 |
+| 3 | off | 9,752 | 234.4 ms | 8,754 | 426.9 ms | 550 | 187.8 |
+| 4 | off | 9,792 | 235.6 ms | 26,827 | 5.4 ms | 493 | 189.8 |
+| 5 | on | 9,775 | 236.1 ms | 26,843 | 5.5 ms | 389 | 85.4 |
+
+- By key, off: the members index and digest 36 a minute each, each lease 3 (the digest writer) to 18 a minute, rising with the node id. On: index and digest about 14 each, leases 3 to 10.
+- The lease reads off reproduce on a simulated clock (twelve memberships, one refresh and renewal a period each, phases 0, 0.3, 1.6 and 5 s apart): from 3 a lease a minute when every node ticks together to 15 for the leases renewed just after the digest writer's read. The digest holds a lease as old as a renewal period, and a reader re-reads any copy with less than half a lifetime left.
+- Write p99 within 3.2%; search p99 not worse (the slow off fleets answered far fewer searches: run noise, not a gain).
+
