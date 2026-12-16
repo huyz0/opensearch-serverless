@@ -1115,3 +1115,4 @@ src/state_role/platform.rs	new		no Java counterpart (the Java shell keeps regist
 src/state_role/settings/platform_source.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/heartbeat_counts.rs	new		what the lease heartbeat judged and the store reads judging made, for the serverless_cost node stats section; the Java has no heartbeat
 src/boot/renew_retry_tests.rs	new		tests of the early retry of a lease renewal that did not land; no Java counterpart
+src/boot/renew_pace_tests.rs	new		tests of the lease digest pace on the lease thread; no Java counterpart

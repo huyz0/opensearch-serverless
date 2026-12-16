@@ -26,6 +26,7 @@
 
 mod dead;
 mod dead_hold;
+mod digest_pace;
 pub mod early_revoke;
 pub mod heartbeat;
 mod ledger;
@@ -46,6 +47,7 @@ use oss_format::NodeLease;
 
 pub use dead::DeadOutcome;
 pub use dead_hold::{DeadLease, DeadReadPolicy};
+pub use digest_pace::DIGEST_FAST_MIN_MEMBERS;
 pub use early_revoke::{ConnectProbe, EarlyRevoke, PEER_VIEW, TcpProbe, Verdict};
 pub use membership::Membership;
 pub use oracle::LivenessOracle;

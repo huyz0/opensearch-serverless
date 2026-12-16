@@ -6,7 +6,9 @@
 //! fleet is one read of the index: a lease copy whose own stamp is still in
 //! the future cannot have become false, because an expiry only moves
 //! forward. One node, the live member with the lowest id, reads every lease
-//! each third of a lifetime and writes what it read to the digest; the rest
+//! each third of a lifetime and writes what it read to the digest (in a
+//! large fleet every sixth, reading only leases due a renewal: see
+//! `digest_pace`); the rest
 //! take leases from the digest instead of reading each one. Nothing that
 //! decides ownership consults this view: a takeover reads the lease itself
 //! ([`super::LivenessOracle`]), so being wrong here costs a retry, never a
@@ -194,10 +196,14 @@ impl Membership {
         let mut found = Found::default();
         // ALLOC: the ids a held dead copy stands in for, at most max_members.
         let mut deferred: Vec<usize> = Vec::new();
+        let fast = writing_digest && self.digest_fast();
         for (at, id) in ids.iter().enumerate() {
-            if !writing_digest
-                && let Some(known) = view.last_read.get(id)
-                && !self.run_down(known, now)
+            if let Some(known) = view.last_read.get(id)
+                && if writing_digest {
+                    fast && self.digest_keeps(known, own.as_deref(), now)
+                } else {
+                    !self.run_down(known, now)
+                }
             {
                 found.live.push(known.clone());
                 continue;
@@ -367,7 +373,8 @@ impl Membership {
 
     /// Whether this node writes the digest on this refresh: it holds a live
     /// lease, no member live at the last refresh has a lower id, and a third
-    /// of a lifetime has passed since it last wrote. Two nodes that both
+    /// of a lifetime has passed since it last wrote (a sixth from
+    /// `serverless.lease.digest.fast_min_members` live members). Two nodes that both
     /// think so for a moment each write a correct digest. With `listed`, the
     /// ids the index names as just read, a member the index no longer names
     /// does not count: a verdict removed it, so the next-lowest id writes at
@@ -378,10 +385,11 @@ impl Membership {
             return false;
         };
         let ttl = self.config.ttl_millis;
+        let every = self.digest_every(self.digest_fast());
         if own.is_expired_at(now)
             || view
                 .digest_written_at
-                .is_some_and(|at| now.saturating_sub(at) < ttl / 3)
+                .is_some_and(|at| now.saturating_sub(at) < every)
         {
             return false;
         }

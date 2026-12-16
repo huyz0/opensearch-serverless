@@ -116,6 +116,7 @@ pub static SETTINGS: &[&Setting] = &[
     PEER_VIEW.setting(),
     HEARTBEAT.setting(),
     ZONE_VERDICT.setting(),
+    super::digest_pace::DIGEST_FAST_MIN_MEMBERS.setting(),
 ];
 
 /// Whether the process a lease names is gone: its transport port, bound

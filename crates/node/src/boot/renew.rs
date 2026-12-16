@@ -166,12 +166,16 @@ pub(super) fn due(
 }
 
 /// With `serverless.lease.peer_view` on, where a refresh asks a peer for its
-/// view first, and the oldest view it takes (the refresh period).
+/// view first, and the oldest view it takes (the refresh period); and the
+/// cluster settings, for the digest's pace.
 pub(super) fn view_source(
     config: &super::NodeConfig,
-    client: &Arc<oss_transport::client::Client>,
-    auth: &Arc<oss_transport::auth::Authenticator>,
+    (client, auth): (
+        &Arc<oss_transport::client::Client>,
+        &Arc<oss_transport::auth::Authenticator>,
+    ),
     membership: &Arc<oss_cluster::lease::Membership>,
+    settings: Arc<oss_types::settings::Live>,
 ) -> ViewPlan {
     let source = config.lease_peer_view.then(|| {
         crate::lease_view::TransportViewSource::new(
@@ -183,20 +187,28 @@ pub(super) fn view_source(
         )
     });
     let max_age = i64::try_from(config.refresh_every().as_millis()).unwrap_or(i64::MAX);
-    (source, max_age)
+    (source, max_age, settings)
 }
 
-/// Where a refresh takes a peer's view from, and the oldest it takes.
-pub(super) type ViewPlan = (Option<crate::lease_view::TransportViewSource>, i64);
+/// Where a refresh takes a peer's view from, the oldest it takes, and the
+/// cluster settings in force.
+pub(super) type ViewPlan = (
+    Option<crate::lease_view::TransportViewSource>,
+    i64,
+    Arc<oss_types::settings::Live>,
+);
 
 /// One refresh of the fleet's leases: from a peer's view when a source is set
-/// and one is young enough, else from the store; `None` when it failed.
+/// and one is young enough, else from the store; `None` when it failed. Also
+/// made between refresh periods when this node writes the digest and its
+/// next write is due (`serverless.lease.digest.fast_min_members`).
 pub(super) fn refresh(
     membership: &oss_cluster::lease::Membership,
-    (source, max_age_millis): &ViewPlan,
+    (source, max_age_millis, settings): &ViewPlan,
     due: bool,
 ) -> Option<oss_cluster::lease::Refreshed> {
-    if !due {
+    pace(membership, &*settings.current());
+    if !due && !membership.digest_due() {
         return None;
     }
     match source {
@@ -205,6 +217,21 @@ pub(super) fn refresh(
             .ok()
             .map(|(refreshed, _)| refreshed),
         None => membership.refresh().ok(),
+    }
+}
+
+/// Puts the digest pace the cluster settings name in force; a value the
+/// setting refuses keeps the pace in force.
+pub(super) fn pace(
+    membership: &oss_cluster::lease::Membership,
+    source: &dyn oss_types::settings::Source,
+) {
+    match oss_cluster::lease::DIGEST_FAST_MIN_MEMBERS.get(source) {
+        Ok(min) => membership.set_digest_fast_min_members(usize::try_from(min).unwrap_or(0)),
+        Err(why) => eprintln!(
+            "cluster settings: {}; the lease digest pace in force is kept",
+            why.message
+        ),
     }
 }
 
@@ -449,3 +476,7 @@ mod tests {
 #[cfg(test)]
 #[path = "renew_retry_tests.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "renew_pace_tests.rs"]
+mod pace_tests;

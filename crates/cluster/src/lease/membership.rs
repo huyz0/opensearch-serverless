@@ -6,7 +6,7 @@
 //! `selfLeaseValidAt`, `selfLeaseLapsedAt`, `current`).
 
 mod count;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,8 @@ pub struct Membership {
     pub(super) index_key: String,
     pub(super) digest_key: String,
     skew_margin: AtomicI64,
+    /// From how many live members the digest goes twice a period; 0 never.
+    pub(super) digest_fast_min: AtomicUsize,
     /// Whether a refused connect to a same-id holder lets a restart take it over.
     takeover_probe: AtomicBool,
     own: Mutex<Own>,
@@ -118,6 +120,7 @@ impl Membership {
             index_key: members_index_key(base)?,
             digest_key: lease_digest_key(base)?,
             skew_margin: AtomicI64::new(config.ttl_millis / SKEW_MARGIN_DIVISOR),
+            digest_fast_min: AtomicUsize::new(0),
             takeover_probe: AtomicBool::new(true),
             own: Mutex::new(Own {
                 generation: ABSENT_GENERATION,

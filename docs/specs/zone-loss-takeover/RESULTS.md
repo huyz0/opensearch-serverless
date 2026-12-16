@@ -208,3 +208,19 @@ The peer-view idle hour (`crates/cluster/tests/leases/peer_view.rs`, 20 nodes, t
 
 Copies reach a peer view with as little as half a lifetime left (the store path's run-down), the view is up to a period old, and the horizon is about 27 s, so most copies run out within it every period. The re-read costs more than no peer view at all. The patch is kept at /mnt/project-files/zone-loss/peer-view-reread.patch, unmerged.
 
+## Z21: the digest twice a period (2026-12-16, simulated clock, provisional)
+
+`crates/cluster/tests/leases/phase.rs` (`measure_lease_reads_with_spread_phases`, ignored): an idle hour, 60 s leases, node i ticking every 5 s at phase i x 20 s / n, renewing and refreshing once a period; reads under `cluster/members/` and PUTs.
+
+| Nodes | Usual pace reads | Fast reads | Extra PUTs | GETs saved |
+|---|---|---|---|---|
+| 12 | 8,287 | 7,206 | 180 | 1,081 |
+| 14 | 10,275 | 8,294 | 180 | 1,981 |
+| 16 | 12,445 | 9,384 | 180 | 3,061 |
+| 20 | 17,331 | 11,570 | 180 | 5,761 |
+| 24 | 22,945 | 13,764 | 180 | 9,181 |
+| 50 | 77,181 | 28,220 | 180 | 48,961 |
+| 100 | 267,931 | 56,970 | 180 | 210,961 |
+
+180 PUTs are about 2,250 GETs at a PUT's price, so the break-even falls between 14 and 16 nodes; the default is 20, leaving room while the numbers are simulated. Floor (index and digest each refresh, the writer reading each lease once a period): 100 nodes about 53,800. Readers holding copies to 27 s instead (option A, not built): 7,563 / 13,533 / 51,911 / 156,961 at 12 / 20 / 50 / 100 nodes. The writer's due time leaned early by the skew margin: 7,563 / 11,927 / 60,183 at 12 / 20 / 100; leaned late: 11,372 at 20 and 69,464 at 100.
+

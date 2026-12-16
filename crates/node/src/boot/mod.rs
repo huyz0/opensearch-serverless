@@ -396,7 +396,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let repairing = copy_confirm::wire(&confirm, &assembled, held, at)?;
     shard_action.age.mark();
     let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
-    let view = renew::view_source(config, &client, &auth, &membership);
+    let view = renew::view_source(config, (&client, &auth), &membership, following.live());
     let beat = (config, &following, &assembled);
     let pinging = heartbeat::start(&membership, &client, &auth, beat)?;
     let farewell = join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
