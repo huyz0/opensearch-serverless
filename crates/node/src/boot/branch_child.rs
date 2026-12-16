@@ -47,8 +47,7 @@ pub(super) fn prepare(
 /// gateways: such a child expects this source to wait for it before every
 /// policy change, which this build no longer does. Retire those children
 /// first with the previous build; its `oss-node branch access-status`
-/// lists them. Costs one register read at
-/// start, on a source only.
+/// lists them. Costs one register read at start, plus one an overflow page, on a source only.
 ///
 /// # Errors
 /// A gateway-era registration or fence, or an unreadable access register.
@@ -56,20 +55,18 @@ fn refuse_gateway_era(mount: &Mount) -> Result<(), super::BootError> {
     let Some(source) = mount.collector.as_ref() else {
         return Ok(());
     };
-    let status = match source.access().status() {
-        Ok(status) => status,
-        Err(oss_blob::BlobError::NotFound) => return Ok(()),
+    match source.gateway_era() {
+        Ok(None) => {}
+        Ok(Some((phase, registrations))) => {
+            return Err(super::BootError::Config(format!(
+                "this source has {registrations} branch gateway registrations in phase {phase}: retire its gateway-era branches with the previous build first (ADR 0216)"
+            )));
+        }
         Err(e) => {
             return Err(super::BootError::Config(format!(
                 "branch access register: {e}"
             )));
         }
-    };
-    if status.registrations != 0 || status.phase != "open" {
-        return Err(super::BootError::Config(format!(
-            "this source has {} branch gateway registrations in phase {}: retire its gateway-era branches with the previous build first (ADR 0216)",
-            status.registrations, status.phase
-        )));
     }
     Ok(())
 }

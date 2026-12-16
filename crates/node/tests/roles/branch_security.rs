@@ -172,8 +172,7 @@ fn a_managed_child_without_security_serves_only_a_local_test() {
 
 #[test]
 fn a_source_with_gateway_era_registrations_refuses_to_open() {
-    use oss_blob::{FsStore, branch::live::LiveStore};
-    use std::{sync::Arc, time::Duration};
+    use oss_blob::{BlobStore, FsStore};
     let dir = TempDir::new("gateway-era");
     let root = dir.path().display().to_string();
     let settings = |key: &str| match key {
@@ -187,15 +186,25 @@ fn a_source_with_gateway_era_registrations_refuses_to_open() {
         settings,
     )
     .unwrap();
-    let store = Arc::new(FsStore::new(dir.path()).unwrap());
-    let access = LiveStore::access_at(store, "main/").unwrap();
-    access
-        .set("dev", "logs", "u", Some(false), Duration::ZERO)
-        .unwrap();
-    // A grant alone is inert; a registration left by a gateway that died is not.
+    let store = FsStore::new(dir.path()).unwrap();
+    let key = "main/branch-live-v1-access";
+    // A grant alone, as a gateway-era source left it, is inert.
+    store.create_register(key, b"open\nr:dev:logs:u\n").unwrap();
     let config = NodeConfig::from_lookup(settings).unwrap();
     drain(boot::start(&config).unwrap());
-    std::mem::forget(access.enter("dev", "logs", "u", false).unwrap());
+    // A registration a gateway that died left behind is not.
+    let g = store
+        .read_register(key, &mut [0; 256])
+        .unwrap()
+        .unwrap()
+        .generation;
+    store
+        .swap_register(
+            key,
+            g,
+            b"open\n+0123456789abcdef0123456789abcdef\nr:dev:logs:u\n",
+        )
+        .unwrap();
     let refused = boot::start(&config)
         .err()
         .expect("gateway-era source opened");

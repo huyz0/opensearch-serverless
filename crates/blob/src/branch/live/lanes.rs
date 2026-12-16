@@ -214,10 +214,7 @@ impl LiveStore {
             sweep: Arc::default(),
             recovery_due: Arc::new(AtomicU64::new(state.recovery_time())),
             recoverable: false,
-            // ALLOC: one 32-byte deployment identifier per open source.
             values: Arc::default(),
-            deployment: state.id.into(),
-            process: None,
             opened_generation: if deferred { 0 } else { state.generation },
             catalog: lanes[0].clone(),
             // ALLOC: one passive observer shared by source clones.
