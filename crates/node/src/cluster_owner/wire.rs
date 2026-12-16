@@ -53,16 +53,21 @@ pub(super) fn operation<'i>(item: &'i Planned<'_>) -> Result<BulkOperation<'i>, 
 
 pub(super) fn result_of(outcome: &BulkOutcome, index: &IndexInfo, shard: u32) -> ItemResult {
     if let Some(reason) = &outcome.failure {
+        let unavailable = reason.ends_with(super::UNAVAILABLE_MARK);
         let (status, kind) = if outcome.conflict {
             (409, "version_conflict_engine_exception")
         } else if outcome.retryable {
             (429, "es_rejected_execution_exception")
+        } else if unavailable {
+            (503, "unavailable_shards_exception")
         } else {
             (500, "forwarded_write_exception")
         };
         return ItemResult::Failed {
             status,
-            error: Exception::new(kind, reason.clone())
+            // The mark is this cluster's own; the client reads the reason.
+            // ALLOC: one reason an item that failed.
+            error: Exception::new(kind, super::without_marks(reason).to_owned())
                 // ALLOC: three short fields an item that failed.
                 .with_meta("index", Meta::Str(index.name.clone()))
                 .with_meta("shard", Meta::Str(shard.to_string()))
@@ -83,5 +88,60 @@ pub(super) fn result_of(outcome: &BulkOutcome, index: &IndexInfo, shard: u32) ->
             primary_term: outcome.primary_term,
         },
         forced_refresh: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(failure: &str) -> (u16, String) {
+        answer_with(failure, false, false)
+    }
+
+    fn answer_with(failure: &str, conflict: bool, retryable: bool) -> (u16, String) {
+        let info = IndexInfo {
+            name: "logs".to_owned(),
+            uuid: "logs-uuid".to_owned(),
+            shards: 1,
+            layout: None,
+            partition_size: 1,
+            routing_shards: 1,
+            routing_required: false,
+            write_block: Default::default(),
+            read_block: false,
+            split_max_bytes: None,
+            default_pipeline: None,
+            final_pipeline: None,
+        };
+        let outcome = BulkOutcome {
+            failure: Some(failure.to_owned()),
+            conflict,
+            retryable,
+            ..BulkOutcome::default()
+        };
+        match result_of(&outcome, &info, 0) {
+            ItemResult::Failed { status, error } => {
+                assert_eq!(error.reason(), "no epoch", "the mark is not shown");
+                (status, error.kind().to_owned())
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // Spec: docs/specs/forward-status/SPEC.md AC-1
+    #[test]
+    fn an_owners_unavailable_answer_stays_a_503_through_the_forward() {
+        let marked = format!("no epoch {}", super::super::UNAVAILABLE_MARK);
+        assert_eq!(
+            answer(&marked),
+            (503, "unavailable_shards_exception".to_owned())
+        );
+        assert_eq!(
+            answer("no epoch"),
+            (500, "forwarded_write_exception".to_owned())
+        );
+        assert_eq!(answer_with(&marked, true, false).0, 409);
+        assert_eq!(answer_with(&marked, false, true).0, 429);
     }
 }

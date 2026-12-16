@@ -19,6 +19,39 @@ pub(crate) const REFUSED_MARK: &str = "[serverless:refused]";
 /// reached no one, so it may be sent again.
 pub(crate) const UNREACHED_MARK: &str = "[serverless:unreached]";
 
+/// What a forwarded item's failure ends with when its owner refused it with
+/// 503: the wire carries no status, so the sender answers 503 too and a
+/// client retries, rather than a 500.
+pub(crate) const UNAVAILABLE_MARK: &str = "[serverless:unavailable]";
+
+/// The reason an owner sends back for an item it failed with `status`: a
+/// 503, and only a 503, ends with the unavailable mark. Any mark the reason
+/// already ends with is dropped first: an onward forward's own (a refused or
+/// unreached mark, or an unavailable one from the next owner), or text a
+/// client's document put there, so a 400 never reads as a 503.
+pub(crate) fn wire_reason(status: u16, reason: &str) -> String {
+    let kept = without_marks(reason);
+    if status == 503 {
+        // ALLOC: one reason an item that failed.
+        format!("{kept} {UNAVAILABLE_MARK}")
+    } else {
+        // ALLOC: one reason an item that failed.
+        kept.to_owned()
+    }
+}
+
+/// `reason` without the marks it ends with.
+pub(crate) fn without_marks(reason: &str) -> &str {
+    let mut kept = reason.trim_end();
+    while let Some(rest) = [REFUSED_MARK, UNREACHED_MARK, UNAVAILABLE_MARK]
+        .iter()
+        .find_map(|mark| kept.strip_suffix(mark))
+    {
+        kept = rest.trim_end();
+    }
+    kept
+}
+
 /// The group's answer for a forward that sent nothing: an owner whose lease
 /// ran out by this node's clock, or whose host did not answer. A lost host
 /// gives no refusal to revoke on, and a lapsed owner is not marked departed
