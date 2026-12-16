@@ -451,37 +451,3 @@ fn live_paginated_cold_tree_matches_sorted_map_under_churn() {
         assert_eq!(get_all(&cold, &k, ByteRange::Full).unwrap(), v)
     }
 }
-
-#[test]
-fn termination_without_receipt_is_read_only_and_bounded() {
-    let s = Arc::new(oss_blob::Rounds::new(emulator()));
-    LiveStore::initialize(&*s, "main/").unwrap();
-    let a = LiveStore::access_at(s.clone(), "main/").unwrap();
-    s.reset(std::time::Duration::from_millis(20));
-    let before = s.meter().total();
-    assert_eq!(a.recover_host("missing"), Err(BlobError::Denied));
-    let requests = s.meter().total() - before;
-    oss_testkit::budget::check("branch.termination.missing.requests", requests, &s.detail());
-    assert_eq!(s.depth(), 2);
-}
-
-#[test]
-fn peer_takeover_without_pending_writes_is_bounded() {
-    let s = Arc::new(oss_blob::Rounds::new(emulator()));
-    LiveStore::initialize(&*s, "main/").unwrap();
-    let a = LiveStore::access_at(s.clone(), "main/").unwrap();
-    let header = format!("!p{:032x}.{:032x}\n", 1, 2);
-    s.create_register("main/branch-live-v1-access", header.as_bytes())
-        .unwrap();
-    let observed = a.status().unwrap().generation;
-    s.reset(std::time::Duration::from_millis(20));
-    let before = s.meter().total();
-    a.recover_policy(observed).unwrap();
-    oss_testkit::budget::check(
-        "branch.policy.takeover.requests",
-        s.meter().total() - before,
-        &s.detail(),
-    );
-    assert_eq!(s.depth(), 6);
-    assert!(a.accepting().unwrap());
-}

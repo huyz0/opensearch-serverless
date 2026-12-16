@@ -53,14 +53,7 @@ pub(super) fn exercise_cycle(e: &dyn BlobStore, source: &LiveStore, key: &str) {
     assert_eq!(source.collect_observed().unwrap(), (8, 7));
     assert_eq!(delta(e, gc), [1, 0, 9, 0]);
     assert!(!source.take_dirty());
-    let access = source.access();
-    access
-        .set("dev", "logs", "sam", Some(false), std::time::Duration::ZERO)
-        .unwrap();
-    let held = access.enter("dev", "logs", "sam", false).unwrap();
-    assert!(access.accepting().unwrap());
-    drop(held);
-    assert_eq!(delta(e, start), [6, 1, 20, 0]);
+    assert_eq!(delta(e, start), [2, 1, 17, 0]);
 }
 
 #[test]

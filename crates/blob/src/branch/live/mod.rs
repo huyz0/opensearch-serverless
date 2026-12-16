@@ -1,9 +1,7 @@
 //! Live branches over independently ordered publication journals.
-mod access;
-pub use access::{Access, Ticket};
-pub use recovery::AccessStatus;
 mod checkpoint;
 mod control;
+mod gateway_era;
 mod gc;
 mod global;
 pub use global::CutStep;
@@ -98,8 +96,6 @@ struct Catalog {
 #[derive(Clone)]
 pub struct LiveStore {
     values: Arc<std::sync::OnceLock<store::Values>>,
-    deployment: Arc<str>,
-    process: Option<Arc<access::Process>>,
     drains: Arc<Mutex<lifetime::Drains>>,
     expiry_due: Arc<AtomicU64>,
     recovery_due: Arc<AtomicU64>,
@@ -421,12 +417,7 @@ impl LiveStore {
     pub fn mount(&self, name: &str) -> BlobResult<BranchStore> {
         root(name)?;
         let mut control = self.catalog.control()?;
-        let session = lifetime::Session::enter(
-            &self.catalog,
-            &mut control,
-            name,
-            self.process.as_ref().map(|p| p.id.as_str()),
-        )?;
+        let session = lifetime::Session::enter(&self.catalog, &mut control, name)?;
         let Some((Some(cut), scope)) = control.pins.remove(name) else {
             return Err(BlobError::NotFound);
         };

@@ -168,6 +168,11 @@ section wins.
   source prefix and branch name, which are never reused. Audit tagging of
   branch events and the inherited audit sink confirmation are not built
   yet.
+- **Removal.** The blob `access` module (grants, registrations, drain
+  fence, supervision, host receipts, recovery) is deleted. A source reads
+  the gateway-era access register only at start
+  (`LiveStore::gateway_era`): one register read, more only for overflow
+  pages.
 - **Unsecured children.** A managed child without security serves only
   a local test (a filesystem store on a loopback address), as before.
 - **Upgrade and rollback.** A previous build cannot open a source whose

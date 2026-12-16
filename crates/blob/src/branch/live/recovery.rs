@@ -235,33 +235,6 @@ impl LiveStore {
     }
 }
 
-/// Bounded summary of the source's access barrier.
-pub struct AccessStatus {
-    /// Generation observed by the administrator. Changes invalidate offline recovery.
-    pub generation: u64,
-    /// Open, draining outstanding registrations, or held by an exclusive writer.
-    pub phase: &'static str,
-    /// Outstanding registration IDs, including delayed releases.
-    pub registrations: usize,
-    /// Whether new grants use individual derived keys.
-    pub overflow: bool,
-}
-
-impl LiveStore {
-    /// Open the administrative access register without discovering writer journals.
-    ///
-    /// # Errors
-    /// Invalid prefix or unavailable deployment marker.
-    pub fn access_at(store: Arc<dyn BlobStore>, base: &str) -> BlobResult<Access> {
-        validate(base, None)?;
-        // ALLOC: one validated deployment prefix plus a fixed suffix.
-        let marker = [base, "branch-live-v1"].concat();
-        let state = Control::load(store.as_ref(), &marker)?;
-        // ALLOC: one 32-byte deployment identifier per administrative handle.
-        Ok(Access::new(store, &marker, state.id.into()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

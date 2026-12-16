@@ -119,7 +119,6 @@ impl Session {
         c: &Arc<Catalog>,
         state: &mut Control,
         name: &str,
-        process: Option<&str>,
     ) -> BlobResult<Option<Arc<Self>>> {
         let Some(life) = state.lifetimes.get_mut(name) else {
             return Ok(None);
@@ -130,10 +129,7 @@ impl Session {
             return Err(BlobError::NotFound);
         }
         let until = life.until;
-        let mut id = token()?;
-        if let Some(child) = process {
-            id.push_str(child);
-        }
+        let id = token()?;
         // ALLOC: one random session ID and bounded name per mounted view.
         if !life.sessions.insert(id.clone()) {
             return Err(BlobError::Conflict);
@@ -341,7 +337,7 @@ mod checks {
         let source = LiveStore::open(e.clone(), "main/").unwrap().recoverable();
         source.fork("dev", None, |_| panic!()).unwrap();
         let mut state = source.catalog.control().unwrap();
-        let session = Session::enter(&source.catalog, &mut state, "dev", None)
+        let session = Session::enter(&source.catalog, &mut state, "dev")
             .unwrap()
             .unwrap();
         let renew = || {

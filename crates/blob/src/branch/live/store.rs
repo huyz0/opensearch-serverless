@@ -343,7 +343,6 @@ impl BlobStore for LiveStore {
         Err(BlobError::Unavailable)
     }
     fn put(&self, key: &str, body: &mut dyn ChunkSource, buf: &mut [u8]) -> BlobResult<()> {
-        self.check_unconditional(key)?;
         if !self.indexed(key)? {
             return self.catalog.backing.put(key, body, buf);
         }
@@ -355,7 +354,6 @@ impl BlobStore for LiveStore {
         body: &mut dyn ChunkSource,
         buf: &mut [u8],
     ) -> BlobResult<CreateOutcome> {
-        self.check_unconditional(key)?;
         if !self.indexed(key)? {
             return self.catalog.backing.create_if_absent(key, body, buf);
         }
@@ -383,7 +381,6 @@ impl BlobStore for LiveStore {
         self.catalog.backing.age_millis(&slot)
     }
     fn delete(&self, key: &str) -> BlobResult<()> {
-        self.check_cleanup(key)?;
         if !self.indexed(key)? {
             return self.catalog.backing.delete(key);
         }
@@ -398,7 +395,6 @@ impl BlobStore for LiveStore {
     }
     fn delete_many(&self, keys: &[&str]) -> BlobResult<()> {
         for key in keys {
-            self.check_cleanup(key)?;
             self.indexed(key)?;
         }
         if keys.iter().all(|k| self.indexed(k) == Ok(false)) {
@@ -441,33 +437,26 @@ impl BlobStore for LiveStore {
         }
     }
     fn swap_register(&self, key: &str, expected: u64, value: &[u8]) -> BlobResult<SwapOutcome> {
-        let apply = || {
-            if !self.indexed(key)? {
-                return self.catalog.backing.swap_register(key, expected, value);
-            }
-            check_value(value)?;
-            let generation = next_generation(expected)?;
-            self.publish(
-                key,
-                &mut RegisterSource::new(generation, value),
-                &mut [0; 8192],
-                Some(expected),
-                generation,
-            )
-        };
-        if self.process.is_some() && self.policy_key(key) {
-            return self.access().policy_swap(key, self, expected, value, apply);
+        if !self.indexed(key)? {
+            return self.catalog.backing.swap_register(key, expected, value);
         }
-        apply()
+        check_value(value)?;
+        let generation = next_generation(expected)?;
+        self.publish(
+            key,
+            &mut RegisterSource::new(generation, value),
+            &mut [0; 8192],
+            Some(expected),
+            generation,
+        )
     }
     fn create_register(&self, key: &str, value: &[u8]) -> BlobResult<SwapOutcome> {
-        if !(self.process.is_some() && self.policy_key(key)) && !self.indexed(key)? {
+        if !self.indexed(key)? {
             return self.catalog.backing.create_register(key, value);
         }
         self.swap_register(key, 0, value)
     }
     fn delete_register(&self, key: &str, expected: u64) -> BlobResult<bool> {
-        self.check_unconditional(key)?;
         if !self.indexed(key)? {
             return self.catalog.backing.delete_register(key, expected);
         }

@@ -71,19 +71,10 @@ src/emulator/keys.rs	new		requests counted by key prefix, so a test can tell one
 src/branch/live/lifetime.rs	new		managed session admission and retirement
 src/branch/live/recovery.rs	new		durable logical requests and branch status
 src/branch/session.rs	new		managed mount admission and draining
-src/branch/live/access.rs	new		conditional admission and policy change barrier for managed branches
-src/branch/live/access/release.rs	new		bounded gateway release retries
-src/branch/live/access/pages.rs	new		paged gateway membership and drain checks
-src/branch/live/access/checks.rs	new		gateway admission concurrency tests
-src/branch/live/access/policy.rs	new		grant changes and exclusive policy fences
-src/branch/live/access/supervision.rs	new		confirmed child exit and conditional policy recovery
-src/branch/live/access/hosts.rs	new		durable boot and platform termination recovery
-src/branch/live/access/recovery_tests.rs	new		failure and restart tests for supervised processes
-src/branch/live/access/policy_tests.rs	new		policy keys, cleanup arming and redo entry validation tests
-src/branch/live/access/takeover.rs	new		generation-fenced source policy completion
 src/branch/live/sweep.rs	new		exact historical version reclamation under live checkpoint reservations
 src/branch/live/versioned.rs	new		conditional journal head addressing for live branches
 src/branch/live/security.rs	new		journal a source's security keys so forks carry them at the cut
+src/branch/live/gateway_era.rs	new		read what a source keeps from the branch gateways it ran before ADR 0216
 src/emulator/versions.rs	new		in-memory version history with fault injection
 src/s3/versions.rs	new		signed bucket versioning and exact object version operations
 src/versions.rs	new		optional versioned journal storage interface
