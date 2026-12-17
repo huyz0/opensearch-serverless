@@ -12,10 +12,15 @@ mod support;
 
 #[path = "freeze.rs"]
 mod freeze;
+#[path = "listening.rs"]
+mod listening;
 #[path = "sent.rs"]
 mod sent;
 
 pub use freeze::Freezer;
+// Each test file uses part of the rig.
+#[allow(unused_imports)]
+pub use listening::spawn_listening;
 
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
