@@ -41,6 +41,7 @@ check-links.py
 ci-changes.py --self-test
 mutants-plan.py --self-test
 ci-code-run.py --self-test
+strip-pr-footer.py --self-test
 "
 
 quiet=false
