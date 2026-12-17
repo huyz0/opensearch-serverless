@@ -1,7 +1,8 @@
 //! docs/specs/ebs-quorum-writer: a writer stages the shards of
 //! `ebs` indices in its quorum log committer and every other shard in its
 //! S3 log; an `ebs` shard does not open on a node writing no quorum log,
-//! nor taken back with entries of this process unpublished, and does not
+//! is taken back with entries of this process unpublished only naming this
+//! node, and does not
 //! split (its takeover: writer_ebs_takeover.rs).
 
 use std::collections::HashMap;
@@ -293,11 +294,12 @@ fn a_shard_with_unpublished_entries_is_not_taken_back_unnamed() {
     assert_eq!(status, 503, "{reason}");
     let before = r.heads.read("durable", 0).expect("reads").expect("a head");
     answering.store(true, Ordering::SeqCst);
+    // Taken naming this node to replay it (docs/specs/ebs-own-reopen); this rig cannot.
     let (status, reason) = failed(&write_doc(&r.role, "durable", "3", r#"{"n":3}"#));
     assert_eq!(status, 503, "{reason}");
-    assert!(reason.contains("not yet published"), "{reason}");
     let after = r.heads.read("durable", 0).expect("reads").expect("a head");
-    assert_eq!(after, before, "the head is left as it was");
+    assert_eq!(after.term, before.term.saturating_add(1), "{after:?}");
+    assert_eq!(after.writers, ["node-1"], "never unnamed: {after:?}");
 }
 
 #[test]

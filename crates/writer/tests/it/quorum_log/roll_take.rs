@@ -133,7 +133,9 @@ fn a_take_after_a_roll_passes_over_the_failing_peers_short_prefix() {
 #[test]
 fn a_take_racing_a_roll_replays_every_record_acked_before_it() {
     let mut rolled_at_take = Vec::new();
-    for offset_ms in [0u64, 60, 120, 150, 180, 240] {
+    // A take at a fifth of `roll_after` comes before any roll, also when a
+    // loaded runner oversleeps the others past theirs.
+    for offset_ms in [-120i64, 0, 60, 120, 150, 180, 240] {
         let r = crig(rolling(), window(0));
         let committer = Arc::new(r.committer);
         committer.commit(&shard(1), 1, &[rec("d0", 1)]).unwrap();
@@ -163,7 +165,8 @@ fn a_take_racing_a_roll_replays_every_record_acked_before_it() {
                 }
             })
         };
-        std::thread::sleep(ROLL_AFTER.saturating_add(Duration::from_millis(offset_ms)));
+        let at = ROLL_AFTER.as_millis() as i64 + offset_ms;
+        std::thread::sleep(Duration::from_millis(u64::try_from(at).unwrap()));
         let before: Vec<String> = acked.lock().unwrap().clone();
         rolled_at_take.push(committer.quorum_stats().unwrap().rolled);
         let take = NodeLogTakeover::quorum(QuorumSource::new(
@@ -188,7 +191,7 @@ fn a_take_racing_a_roll_replays_every_record_acked_before_it() {
         assert_eq!(
             got.get(..before.len()),
             Some(&before[..]),
-            "at +{offset_ms} ms"
+            "at {offset_ms:+} ms"
         );
         let sent = acked.lock().unwrap().len().saturating_add(64);
         assert!(got.len() <= sent);

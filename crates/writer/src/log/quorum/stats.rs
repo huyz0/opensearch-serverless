@@ -37,6 +37,9 @@ pub struct QuorumStats {
     pub peers_lost: u64,
     /// Peers left out of a window: a run still out, or lost.
     pub peers_skipped: u64,
+    /// Runs out to the fragment's replicas now, not yet answered: a gauge,
+    /// zero once every run sent has its answer.
+    pub runs_out: u64,
     /// Appends acked with one peer, and with both.
     pub acks_one: u64,
     /// See [`QuorumStats::acks_one`].
@@ -52,6 +55,9 @@ pub struct QuorumStats {
     /// Idle epochs rolled past a failing peer by the upkeep (counted in
     /// `rolled` too).
     pub rolled_idle: u64,
+    /// Epochs rolled so a shard of this process could reopen from its own
+    /// log (counted in `rolled` too).
+    pub rolled_reopen: u64,
     /// Epochs opened with both peers in one zone, fewer than two other
     /// zones answering (docs/specs/ebs-zone-loss-writes).
     pub degraded_opens: u64,
@@ -88,6 +94,7 @@ pub(super) struct Counters {
     pub(super) roll_skipped_bound: AtomicU64,
     pub(super) rolled_held: AtomicU64,
     pub(super) rolled_idle: AtomicU64,
+    pub(super) rolled_reopen: AtomicU64,
     pub(super) degraded_opens: AtomicU64,
     pub(super) degraded_rolls: AtomicU64,
     pub(super) degraded_returns: AtomicU64,
@@ -121,6 +128,8 @@ impl Counters {
             resent: 0,
             peers_lost: 0,
             peers_skipped: g(&self.peers_skipped),
+            // Read from the slots; filled in by `QuorumLog::stats`.
+            runs_out: 0,
             acks_one: g(&self.acks_one),
             acks_two: g(&self.acks_two),
             rolled: g(&self.rolled),
@@ -128,6 +137,7 @@ impl Counters {
             roll_skipped_bound: g(&self.roll_skipped_bound),
             rolled_held: g(&self.rolled_held),
             rolled_idle: g(&self.rolled_idle),
+            rolled_reopen: g(&self.rolled_reopen),
             degraded_opens: g(&self.degraded_opens),
             degraded_rolls: g(&self.degraded_rolls),
             degraded_returns: g(&self.degraded_returns),

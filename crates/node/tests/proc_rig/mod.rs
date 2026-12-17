@@ -16,6 +16,8 @@ pub struct Proc {
     child: Child,
     /// The node's HTTP address.
     pub http: SocketAddr,
+    /// The node's transport port, on 127.0.0.1.
+    pub transport: u16,
 }
 
 impl Proc {
@@ -57,9 +59,28 @@ pub fn free_port() -> u16 {
 
 /// Starts node `id` in `zone` over `cluster`'s store; waits until it answers.
 pub fn spawn(cluster: &Cluster, id: &str, zone: &str) -> Proc {
+    spawn_in(cluster, id, zone, None)
+}
+
+/// [`spawn`], the process placed first in the cgroup whose `cgroup.procs`
+/// file is `procs`, when given, so every socket it opens belongs to it.
+pub fn spawn_in(cluster: &Cluster, id: &str, zone: &str, procs: Option<&std::path::Path>) -> Proc {
     let (endpoint, bucket, region, access, secret) = cluster.store();
     let http: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().expect("addr");
-    let child = Command::new(env!("CARGO_BIN_EXE_oss-node"))
+    let transport = free_port();
+    let binary = env!("CARGO_BIN_EXE_oss-node");
+    let mut command = match procs {
+        None => Command::new(binary),
+        Some(procs) => {
+            let mut c = Command::new("sh");
+            c.arg("-c")
+                .arg("echo $$ > \"$0\" && exec \"$1\"")
+                .arg(procs)
+                .arg(binary);
+            c
+        }
+    };
+    let child = command
         .env("OSS_NODE_ID", id)
         .env("OSS_STORE", "s3")
         .env("OSS_S3_ENDPOINT", endpoint)
@@ -68,14 +89,18 @@ pub fn spawn(cluster: &Cluster, id: &str, zone: &str) -> Proc {
         .env("OSS_S3_ACCESS_KEY", access)
         .env("OSS_S3_SECRET_KEY", secret)
         .env("OSS_HTTP_ADDR", http.to_string())
-        .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{}", free_port()))
+        .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{transport}"))
         .env("OSS_MEMORY_BYTES", "8589934592")
         .env("OSS_NODE_ATTR_ZONE", zone)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .expect("the node binary starts");
-    let proc = Proc { child, http };
+    let proc = Proc {
+        child,
+        http,
+        transport,
+    };
     wait_for("the process answers", 30, || {
         std::net::TcpStream::connect(http).is_ok()
             && proc.call("GET", "/_cluster/health", None).status == 200

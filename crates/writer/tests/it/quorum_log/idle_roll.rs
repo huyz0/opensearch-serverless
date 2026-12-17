@@ -119,7 +119,12 @@ fn an_idle_epoch_whose_peer_is_gone_for_roll_after_is_rolled_and_closed() {
 #[test]
 fn a_peer_that_stayed_short_with_its_lease_live_rolls_the_idle_epoch() {
     let c = crig(rolling(), window(0));
-    commit(&c, 0, 2);
+    commit(&c, 0, 1);
+    c.settle();
+    commit(&c, 1, 1);
+    // Both peers have read their runs: a peer whose run its thread has not
+    // read yet is not judged short at the next append.
+    c.settle();
     let failing = peer_in(&c, 'b');
     // Hung or refusing, its lease still live: the next append lands on
     // the other peer and leaves this one short of it.
@@ -161,11 +166,15 @@ fn with_no_replacement_answering_the_idle_epoch_stays_and_writes_go_on() {
 fn healthy_peers_a_flapping_lease_or_roll_after_zero_roll_nothing_and_ask_nothing() {
     let c = crig(rolling(), window(0));
     commit(&c, 0, 1);
+    c.settle();
     // A slow peer answers after the append lands: its watch starts, and
-    // it catches up while the writer is idle.
+    // it catches up while the writer is idle. One append: a second one
+    // sent while its run is still out would leave it short of that entry
+    // for good, a peer the upkeep must roll past.
     let slow = peer_in(&c, 'b');
     c.rig.link.set(&slow, Mode::Slow(Duration::from_millis(50)));
-    commit(&c, 1, 2);
+    commit(&c, 1, 1);
+    c.settle();
     c.rig.link.set(&slow, Mode::Up);
     let before = requests(&c);
     for _ in 0..3 {

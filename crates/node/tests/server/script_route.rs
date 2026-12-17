@@ -4,6 +4,7 @@ use crate::support;
 
 use std::net::TcpListener;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_format::DocKind;
@@ -196,23 +197,32 @@ fn script_discovery_reports_the_enabled_languages_and_context_methods() {
     let _switch = support::PAINLESS
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    use oss_reader::painless_switch::{native_compile, set_native_compile};
+    use oss_reader::painless_switch::set_native_compile;
     let r = rig();
     let before = S3Op::ALL.map(|op| total(&r, op));
-    // Native compile off. The switch is global, and a node booting in another
-    // test sets it from its config (on by default) without this lock, so the
-    // two answers count only when it stayed off while they were taken.
-    let mut fetched = None;
-    for _ in 0..50 {
-        set_native_compile(false);
-        let languages = call(&r, "GET", "/_script_language?human=true", None);
-        let contexts = call(&r, "GET", "/_script_context", None);
-        if !native_compile() {
-            fetched = Some((languages, contexts));
-            break;
+    // Native compile off. The switch is process-wide, and a node booting in
+    // another test of this binary sets it from its config without this lock
+    // (on by default, off in some), so the switch read before or after a
+    // request does not say which answer the route gave. Each answer says so
+    // itself: only the one for native compile on names `on_only`.
+    let off = |target: &str, on_only: &str| {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            set_native_compile(false);
+            let reply = call(&r, "GET", target, None);
+            if reply.status != 200 || !reply.text().contains(on_only) {
+                return reply;
+            }
+            assert!(
+                Instant::now() < until,
+                "{target}: the switch never stayed off"
+            );
+            std::thread::sleep(Duration::from_millis(5));
         }
-    }
-    let (languages, contexts) = fetched.expect("the switch stayed off for one try");
+    };
+    let languages = off("/_script_language?human=true", "\"painless\"");
+    // A context only Painless runs.
+    let contexts = off("/_script_context", "\"aggs_init\"");
     assert_eq!(languages.status, 200, "{}", languages.text());
     let languages: serde_json::Value =
         serde_json::from_slice(&languages.body).expect("language description");

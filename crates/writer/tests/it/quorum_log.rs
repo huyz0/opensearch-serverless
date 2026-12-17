@@ -20,6 +20,7 @@ mod opens;
 mod own;
 mod read;
 mod reap;
+mod reopen;
 mod rig;
 mod roll;
 mod roll_take;
@@ -81,6 +82,9 @@ fn with_both_peers_down_an_append_is_unknown_and_is_resent_with_its_bytes() {
         expected(1),
         "the own copy holds it"
     );
+    // The runs sent while they were down have failed: one still waiting
+    // for its thread would carry entry 1 to them for the first time.
+    settle(|| r.log.stats());
     // Peers back: the pending entry goes first, with the same bytes.
     r.link.set(&peers[1], Mode::Up);
     r.link.set(&peers[2], Mode::Up);
@@ -161,12 +165,18 @@ fn a_fence_or_mismatch_before_a_quorum_ends_the_epoch() {
     let epoch = r.log.open_epoch().unwrap();
     let peers = peers_of(&r, epoch);
     assert_eq!(r.log.append(epoch, 0, 0, &frame(0)), Appended::Landed);
+    // Every replica holds entry 0 before the faults: a run still out
+    // would reach the sealed peer after its seal and be refused.
+    settle(|| r.log.stats());
     r.link.set(&peers[1], Mode::Down);
     r.link.replica(&peers[2]).seal("w", epoch).unwrap();
     let Appended::Unknown { end: true, reason } = r.log.append(epoch, 1, 0, &frame(1)) else {
         panic!("a fence ends the epoch");
     };
     assert!(reason.contains("fenced"), "{reason}");
+    // The fence ends the append before the own copy may have written
+    // entry 1; it holds it once its run is answered.
+    settle(|| r.log.stats());
     // The successor's seal and the own copy are a seal quorum: the next
     // open closes the epoch; with that peer down (and passed over for a
     // while) too few zones answer to open above it, but the log goes on.
@@ -267,12 +277,11 @@ fn a_trim_past_what_a_quorum_holds_is_cut_to_it() {
         assert_eq!(r.log.append(epoch, n, 1_000, &frame(n)), Appended::Landed);
         // Both peers take each entry before the next: a peer left behind
         // the trim could no longer be caught up, which is another loss.
+        // Holding it is not enough: a peer whose answer the log has not
+        // read yet is still busy, and the next append passes it over.
+        settle(|| r.log.stats());
         for peer in &peers[1..] {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !holds(&r, peer, epoch, n) {
-                assert!(Instant::now() < deadline, "{peer} never took {n}");
-                std::thread::sleep(Duration::from_millis(2));
-            }
+            assert!(holds(&r, peer, epoch, n), "{peer} never took {n}");
         }
     }
     let sealed = r.link.replica("w").seal("w", epoch).unwrap();
@@ -321,5 +330,49 @@ fn an_epoch_open_costs_its_register_operations_and_an_append_none() {
         "ebs.quorum_log.append.state_ops",
         r.counts.total() - opened,
         "eight appends acknowledged one at a time in an open epoch",
+    );
+}
+
+// docs/specs/ebs-zone-loss-writes AC-5
+#[test]
+fn with_no_zone_lost_degraded_zones_and_its_return_check_cost_nothing() {
+    let r = rig(degraded::returning());
+    let epoch = r.log.open_epoch().unwrap();
+    let opened = r.counts.total();
+    for n in 0..8 {
+        assert_eq!(r.log.append(epoch, n, 0, &frame(n)), Appended::Landed);
+        assert_eq!(r.log.degraded_return_due(), None);
+    }
+    std::thread::sleep(degraded::ROLL_AFTER.saturating_mul(2));
+    assert_eq!(r.log.degraded_return_due(), None);
+    oss_testkit::budget::check(
+        "ebs.zone_loss.no_loss.state_ops",
+        r.counts.total() - opened,
+        "eight appends and nine return checks in a three-zone epoch",
+    );
+    assert!(!r.log.stats().degraded);
+}
+
+// docs/specs/ebs-zone-loss-writes AC-5
+#[test]
+fn a_return_costs_the_close_of_the_degraded_epoch_and_one_open() {
+    let r = rig(degraded::returning());
+    degraded::lose_c(&r);
+    let epoch = r.log.open_epoch().unwrap();
+    assert_eq!(r.log.append(epoch, 0, 0, &frame(0)), Appended::Landed);
+    degraded::restore_c(&r);
+    let before = r.counts.total();
+    // The first check sees the zone back and starts the wait.
+    assert_eq!(r.log.degraded_return_due(), None);
+    std::thread::sleep(degraded::ROLL_AFTER.mul_f32(1.2));
+    assert_eq!(r.log.degraded_return_due(), Some(epoch));
+    assert!(r.log.end_degraded(epoch));
+    assert!(r.log.close_ended());
+    let next = r.log.open_epoch().unwrap();
+    assert!(peers_of(&r, next).iter().any(|p| p.starts_with('c')));
+    oss_testkit::budget::check(
+        "ebs.zone_loss.return.state_ops",
+        r.counts.total() - before,
+        "an idle degraded epoch ended, closed and the next opened on three zones",
     );
 }

@@ -53,13 +53,17 @@ fn landed(r: &Rig, to: u64) -> (u64, String, String) {
     let epoch = r.log.open_epoch().unwrap();
     for n in 0..=to {
         assert_eq!(r.log.append(epoch, n, 0, &frame(n)), Appended::Landed);
+        // No replica is busy at the next append, so every one holds it.
+        super::rig::settle(|| r.log.stats());
     }
     let peers = peers_of(r, epoch);
     (epoch, peers[1].clone(), peers[2].clone())
 }
 
 /// Waits until `node` holds entry `to`, which an ack already proves when
-/// the other peer is down: the ack's own run may answer just after.
+/// the other peer is down: the ack's own run may answer just after. Then
+/// until no run is out, so none sent to a peer that was down reaches it
+/// once it is back.
 fn settle(r: &Rig, node: &str, epoch: u64, to: u64) {
     let until = std::time::Instant::now()
         .checked_add(Duration::from_secs(10))
@@ -68,6 +72,7 @@ fn settle(r: &Rig, node: &str, epoch: u64, to: u64) {
         assert!(std::time::Instant::now() < until, "{node} never held {to}");
         std::thread::sleep(Duration::from_millis(5));
     }
+    super::rig::settle(|| r.log.stats());
 }
 
 #[test]

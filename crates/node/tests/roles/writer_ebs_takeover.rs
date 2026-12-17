@@ -51,11 +51,11 @@ impl Replicas {
         self.replicas.get(node).map(|r| &**r).ok_or(PeerError::Off)
     }
 
-    fn kill(&self, node: &str) {
+    pub(super) fn kill(&self, node: &str) {
         self.down.lock().expect("lock").insert(node.to_owned());
     }
 
-    fn revive(&self, node: &str) {
+    pub(super) fn revive(&self, node: &str) {
         self.down.lock().expect("lock").remove(node);
     }
 }

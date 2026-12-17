@@ -23,6 +23,7 @@ Not here: copying, a follower index, any `/_plugins/_replication` route, the pol
 - AC-4: reading a leader shard manifest makes exactly 1 GET ; reading a descriptor makes 1 GET; neither lists, asserted by the request meter. An idle node with remotes configured makes zero requests.
 - AC-5: `cluster.remote.<alias>.seeds` is accepted and ignored with a warning in the response; a `store` body with an unknown `type`, a missing `bucket`, an alias that is not a valid name, or more than 16 remotes is 400.
 - AC-6: with `serverless.replication.enabled` off the remote settings still validate and persist, and nothing else changes: the existing suite passes unchanged, and both settings values run in CI.
+- AC-7 (for slice 2, from [ebs-accept](../ebs-accept/SPEC.md) AC-3): starting to follow a leader whose descriptor's settings or format name `ebs` (`RemoteError::OnNodeDisks`) answers 501 `unsupported_operation_exception`, mapped in the node's route layer with an exhaustive match over `RemoteError`, and reads nothing of the leader but its descriptor; an error-contract test, seen failing at 500, holds it. Not built in slice 1: there is no follow route.
 
 ## Test plan
 

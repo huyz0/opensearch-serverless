@@ -253,25 +253,39 @@ fn nested<'a>(settings: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
 impl DescriptorRoutes {
     /// What `name` stands for, in one register read when no cache holds
     /// it: an index, or with a `purpose`, the member of an alias it picks.
-    fn lookup(&self, name: &str, purpose: Option<Purpose>) -> Result<Option<IndexInfo>, Exception> {
+    /// With `strict`, a read the store did not answer is an error, never none.
+    fn lookup(
+        &self,
+        name: &str,
+        purpose: Option<Purpose>,
+        strict: bool,
+    ) -> Result<Option<IndexInfo>, Exception> {
         let stamp = match self.cache.as_deref().map(|c| c.lookup(name)) {
             Some(Lookup::Hit(info)) => return Ok(Some(info)),
             Some(Lookup::Miss(stamp)) => Some(stamp),
             Some(Lookup::Uncached) | None => None,
         };
-        self.read_index(name, purpose, stamp)
+        self.read_index(name, purpose, strict, stamp)
     }
 
     fn read_index(
         &self,
         name: &str,
         purpose: Option<Purpose>,
+        strict: bool,
         stamp: Option<Stamp>,
     ) -> Result<Option<IndexInfo>, Exception> {
         // ALLOC: one buffer a lookup, buffer_bytes.
         let mut buf = vec![0u8; self.buffer_bytes];
-        let Ok(held) = self.descriptors.resolve(name, &mut buf) else {
-            return Ok(None);
+        let held = match self.descriptors.resolve(name, &mut buf) {
+            Ok(held) => held,
+            // A write never takes a store that did not answer for a missing
+            // index, which it would try to create (docs/specs/ebs-own-reopen).
+            Err(oss_meta::MetaError::Blob(e)) if strict => {
+                // ALLOC: error path; one message.
+                return Err(oss_writer::bulk::lookup_unavailable(name, &e.to_string()));
+            }
+            Err(_) => return Ok(None),
         };
         match held.target {
             Target::Index(record) => {
@@ -297,7 +311,7 @@ impl DescriptorRoutes {
                     return Ok(None);
                 };
                 let member = doc_alias::member(&alias, purpose)?;
-                self.lookup(member, None)
+                self.lookup(member, None, true)
             }
             Target::Alias(_) | Target::Absent => Ok(None),
         }
@@ -306,11 +320,11 @@ impl DescriptorRoutes {
 
 impl Routes for DescriptorRoutes {
     fn index(&self, name: &str) -> Option<IndexInfo> {
-        self.lookup(name, None).ok().flatten()
+        self.lookup(name, None, false).ok().flatten()
     }
 
     fn resolve(&self, name: &str, purpose: Purpose) -> Result<Option<IndexInfo>, Exception> {
-        self.lookup(name, Some(purpose))
+        self.lookup(name, Some(purpose), true)
     }
 
     fn cached(&self, name: &str) -> Option<IndexInfo> {

@@ -158,6 +158,9 @@ impl QuorumLog {
         bump(&self.counters.ended);
         if live.return_asked.take() == Some(asked) {
             bump(&self.counters.degraded_returns);
+        } else if live.reopen_asked.take() == Some(asked) {
+            bump(&self.counters.rolled);
+            bump(&self.counters.rolled_reopen);
         } else {
             bump(&self.counters.rolled_held);
         }

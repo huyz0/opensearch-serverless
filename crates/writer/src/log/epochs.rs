@@ -19,6 +19,9 @@ pub(crate) struct EpochState {
     pub(crate) next: u64,
     /// Whether this node still writes it.
     pub(crate) writing: bool,
+    /// Whether it is closed on the register: its entries are read as a
+    /// successor reads them, never unsealed (docs/specs/ebs-own-reopen).
+    pub(crate) closed: bool,
     /// The bytes of its entries, for the bytes its trim point holds.
     pub(crate) span: super::span::Span,
 }
@@ -34,6 +37,7 @@ impl Default for EpochState {
             admitted: BTreeMap::new(),
             next: 0,
             writing: true,
+            closed: false,
             span: super::span::Span::default(),
         }
     }

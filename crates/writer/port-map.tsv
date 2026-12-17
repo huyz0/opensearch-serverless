@@ -153,3 +153,5 @@ src/log/quorum/forget.rs	new		this process's complete quorum epochs dropped from
 src/index/shard/partition.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@429b4cbc	the partition a write belongs to in a context-aware index: the grouping field value, else the default
 src/index/shard/builders.rs	new		the options a shard is built with that reach its indexer, split out of shard.rs
 src/admission/limiter/tests.rs	new		the limiter's admission, cuts, growth and refusals, tests only
+src/log/quorum/reopen.rs	new		ending the epoch being written, or asking the append path to, and pacing its close, so a shard of this process reopens from its own log
+src/log/committer/reopen.rs	new		whether a shard this process let go of may reopen from its own log, closing the epochs that hold its entries first

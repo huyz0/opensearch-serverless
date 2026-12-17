@@ -17,6 +17,7 @@ use super::scrub::{Counted, KEY, Rig, rig, rig_with};
 use crate::copy_confirm::{CopyFailure, CopyFiles};
 use crate::local_copy::{RETRY_FIRST, RETRY_MAX, Repair, Step};
 
+mod missing;
 mod peers;
 
 impl Rig {

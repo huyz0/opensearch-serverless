@@ -230,7 +230,7 @@ fn refuse(outcomes: &mut [Result<Written, Failure>], staged: &[usize], why: &str
         if let Some(o) = outcomes.get_mut(*at) {
             // ALLOC: error path; one message an item.
             *o = Err(Failure::Unavailable(format!(
-                "the write could not be made durable: {why}"
+                "the write could not be made durable, its outcome is unknown: {why}"
             )));
         }
     }

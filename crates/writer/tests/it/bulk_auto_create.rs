@@ -44,6 +44,16 @@ impl Target for Making {
         })
     }
 
+    fn resolve(&mut self, name: &str) -> Result<Option<IndexInfo>, Exception> {
+        if name == "unreadable" {
+            return Err(oss_writer::bulk::lookup_unavailable(
+                name,
+                "store unavailable",
+            ));
+        }
+        Ok(self.index(name))
+    }
+
     fn auto_create(&mut self, name: &str) -> Result<bool, (u16, Exception)> {
         self.asked.push(name.to_owned());
         if name == self.refused {
@@ -178,4 +188,16 @@ fn one_request_makes_at_most_a_hundred_indexes() {
     assert_eq!(got.iter().filter(|s| **s == 201).count(), 100, "{response}");
     assert_eq!(got.last(), Some(&400), "{response}");
     assert_eq!(target.asked.len(), 100);
+}
+
+// docs/specs/ebs-own-reopen AC-7
+#[test]
+fn a_name_the_store_could_not_look_up_fails_503_and_is_never_made() {
+    let (response, target) = run(
+        "{\"index\":{\"_index\":\"unreadable\"}}\n{}\n{\"index\":{\"_index\":\"fresh\"}}\n{}\n",
+    );
+    assert_eq!(statuses(&response), [503, 201], "{response}");
+    assert_eq!(target.asked, ["fresh"], "the unreadable name is not made");
+    let error = &response["items"][0]["index"]["error"];
+    assert_eq!(error["type"], "store_unavailable_exception", "{error}");
 }

@@ -36,13 +36,32 @@ impl LeasePeers {
     /// expired or revoked lease names none.
     #[must_use]
     pub fn process_of(leases: Arc<dyn Leases>, clock: LeaseClock) -> Box<LeaseOf> {
+        Self::process_of_asking(leases, clock, Box::new(|| {}))
+    }
+
+    /// As [`Self::process_of`], calling `ask` each time this view holds a
+    /// node's lease but none live (docs/specs/ebs-own-reopen D): the copies
+    /// may have lapsed only in this view while the store was out, so the
+    /// node asks for a membership refresh at its next lease tick, one flag
+    /// however often. A node the view does not list asks nothing.
+    #[must_use]
+    pub fn process_of_asking(
+        leases: Arc<dyn Leases>,
+        clock: LeaseClock,
+        ask: Box<dyn Fn() + Send + Sync>,
+    ) -> Box<LeaseOf> {
         Box::new(move |node: &str| {
             let now = clock();
-            leases
-                .current()
-                .iter()
-                .find(|l| l.node_id == node && !l.is_expired_at(now))
-                .and_then(PeerProcess::of)
+            let view = leases.current();
+            let mut copies = view.iter().filter(|l| l.node_id == node);
+            let found = copies
+                .clone()
+                .find(|l| !l.is_expired_at(now))
+                .and_then(PeerProcess::of);
+            if found.is_none() && copies.next().is_some() {
+                ask();
+            }
+            found
         })
     }
 }

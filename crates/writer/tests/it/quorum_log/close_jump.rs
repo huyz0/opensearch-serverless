@@ -74,6 +74,8 @@ fn spread(r: &Rig) -> (u64, String, String) {
     let epoch = r.log.open_epoch().unwrap();
     for n in 0..=4 {
         assert_eq!(r.log.append(epoch, n, 0, &frame(n)), Appended::Landed);
+        // No replica is busy at the next append, so every one holds 0 to 4.
+        settle(|| r.log.stats());
     }
     let peers = peers_of(r, epoch);
     let (b, c) = (peers[1].clone(), peers[2].clone());

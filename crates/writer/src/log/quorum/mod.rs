@@ -21,6 +21,7 @@ mod open;
 mod own;
 mod pick;
 mod plan;
+mod reopen;
 mod roll;
 mod send;
 mod stats;
@@ -328,6 +329,12 @@ struct Live {
     /// The degraded epoch asked to go back to three zones, so its roll is
     /// counted as a return, not a held-bytes roll.
     return_asked: Option<u64>,
+    /// The epoch asked to roll so a shard of this process can reopen from
+    /// its own log, so its roll is counted as one.
+    reopen_asked: Option<u64>,
+    /// Before when a close for a reopen is not tried again after one
+    /// failed: the retries of a client's writes make no register request.
+    reopen_close_after: Option<Instant>,
     /// Since when two other zones have had live candidates while the epoch
     /// being written is degraded.
     zones_back_since: Option<Instant>,
@@ -418,6 +425,8 @@ impl QuorumLog {
             .resent
             .load(std::sync::atomic::Ordering::Relaxed);
         stats.resent = resent;
+        let out = self.workers.shared.lock().iter().filter(|s| s.busy).count();
+        stats.runs_out = u64::try_from(out).unwrap_or(u64::MAX);
         stats
     }
 }

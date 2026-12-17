@@ -114,11 +114,7 @@ impl NodeLogCommitter {
         let opened = log.open_epoch();
         let closed = log.take_closed();
         let mut inner = self.lock();
-        for (epoch, last) in closed {
-            if let Some(state) = inner.epochs.get_mut(&epoch) {
-                cut_above(&mut state.unpublished, last);
-            }
-        }
+        apply_closed(&mut inner, closed);
         let epoch = opened.map_err(|e| Arc::new(e) as Refusal)?;
         if let std::collections::btree_map::Entry::Vacant(slot) = inner.epochs.entry(epoch) {
             slot.insert(crate::log::epochs::EpochState::default());
@@ -281,6 +277,17 @@ impl NodeLogCommitter {
             inner.epochs.remove(epoch);
         }
         gone.len()
+    }
+}
+
+/// Marks each of `closed`, the epochs this process ended that closed since
+/// with their last entries, closed, and cuts what it tracks above them.
+pub(super) fn apply_closed(inner: &mut Inner, closed: Vec<(u64, Option<u64>)>) {
+    for (epoch, last) in closed {
+        if let Some(state) = inner.epochs.get_mut(&epoch) {
+            state.closed = true;
+            cut_above(&mut state.unpublished, last);
+        }
     }
 }
 

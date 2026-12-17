@@ -1,6 +1,6 @@
 # Reopening an ebs shard from this process's own quorum log
 
-Status: decided 2026-12-16 after two design reviews and a tie-break (see Decision); not built.
+Status: decided 2026-12-16 after two design reviews and a tie-break (see Decision); built 2026-12-17 (see As built).
 
 ## Problem
 
@@ -31,6 +31,14 @@ Must handle: end only at a safe point (no window flushing or queued, `current ==
 
 D (all three reviews): the failed refresh is already retried at the next tick; the gap is a refresh that succeeds stale. Built as a one-shot: a quorum peer call failing with "no live lease" asks for a membership refresh at the next lease tick, at most one a tick (no reads otherwise).
 
+## As built
+
+- `QuorumLog::end_for_reopen` (`crates/writer/src/log/quorum/reopen.rs`): ends the epoch being written as a roll, as `end_degraded` does: no open backoff, refused once the log has ended, for another epoch, or at `ROLL_BOUND` register epochs (counted in `roll_skipped_bound`); counted in `ended`, `rolled` and the new `rolled_reopen` (shown in node stats under `serverless_quorum_log.writer`).
+- `NodeLogCommitter::reopen_own` (`crates/writer/src/log/committer/reopen.rs`) answers `Clean` (nothing tracked: no request), `Ready` or `Busy`. When the epoch being written holds the shard's runs, it ends it while no window is queued or being written, under the committer lock; while windows are queued it asks the append path to roll it after its next landed append (`QuorumLog::request_reopen_roll`, counted as `rolled_reopen` too) and answers `Busy`, so a node writing other shards without pause reopens within a few tries. It then closes ended epochs (`QuorumLog::close_for_reopen`: a failed close is not tried again for the open backoff, at least a second, so client retries make no register request meanwhile) and applies `take_closed`: each closed epoch is marked `closed` (`EpochState::closed`) and its runs cut above its last entry. `Ready` once no epoch that is not closed holds the shard's runs; `Busy` otherwise (a later write retries). Cost of a reopen that ends and closes: two register reads and one swap (measured in `reopen.rs` tests), plus the seal calls to the peers; `Busy` and `Ready` with nothing to close make no request.
+- The opener (`crates/node/src/writer/opener/ebs.rs`): `Clean` takes the head unnamed as before; `Ready` tries unnamed with `own_clean` false, then takes the head naming this node, whose quorum reader replays the closed epochs; `Busy` refuses with 503 (`NO_EBS_TAKEOVER`, now worded "could not be closed now: try again").
+- D: `LeasePeers::process_of_asking` (`crates/node/src/quorum_peer/fleet.rs`): a quorum peer lookup finding only lapsed copies of a node's lease in the view (a node the view does not list asks nothing) calls `Membership::request_refresh`, the one flag the next lease tick consumes (at most one refresh a tick; no read otherwise).
+- A write that failed with its outcome unknown may be present after the reopen: it is kept where the close's seal quorum held it (`writer_ebs_reopen.rs` accepts either). Its refusal now says so: "the write could not be made durable, its outcome is unknown: ..." (`writer/pipelined.rs`).
+
 ## Acceptance criteria
 
 - AC-1: an `ebs` shard whose quorum append was refused reopens on its writer at the next write once the quorum log acks again, with every write acknowledged before the refusal present and none lost (booted, in-process fleet).
@@ -39,3 +47,4 @@ D (all three reviews): the failed refresh is already retried at the next tick; t
 - AC-4: the reopen's roll sets no open backoff: another `ebs` shard writing on the node throughout gets no refusal; at the roll bound the reopen refuses and is retried.
 - AC-5: a reopen never seals the epoch being written; a successor on another node racing it leaves one head holder and no acknowledged write lost.
 - AC-6: after a quorum peer call fails with "no live lease", the membership refreshes at the next lease tick, at most once a tick; no failure, no extra read.
+- AC-7: a write, get or update whose index lookup the store could not answer (a failed descriptor read) answers 503 and never auto-creates the index; a plain lookup of a missing index still answers none.

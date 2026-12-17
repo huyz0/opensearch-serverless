@@ -90,6 +90,16 @@ impl LocalCopies {
                 return Repair::Raced;
             }
         }
+        if *file == (*offset, *len) {
+            // The run is the bad file itself: its copy goes to the run's
+            // own key, so the run is removed first. A run gone meanwhile
+            // is let go, not copied.
+            if !self.swap_out(run, None) {
+                stats.skipped.fetch_add(1, Relaxed);
+                return Repair::Skipped;
+            }
+            return self.copied_or_later(key, *file, now, buf);
+        }
         let files = self.pinned_in(key, *offset, *len);
         let mut refused = false;
         // ALLOC: the run's bad files, at most its pinned files.
@@ -103,6 +113,17 @@ impl LocalCopies {
                 }
                 // Bad too: copied alone like the first.
                 Err(BlobError::Corrupt(_)) => bad.push(*good),
+                // The run's file is gone or short. A run let go or evicted
+                // meanwhile (released before its file is deleted) is
+                // skipped; one still held lost its bytes on disk, and the
+                // file is copied alone like the first.
+                Err(BlobError::NotFound | BlobError::InvalidRange) => {
+                    if !self.extents.runs_of(key).contains(&(*offset, *len)) {
+                        stats.skipped.fetch_add(1, Relaxed);
+                        return Repair::Skipped;
+                    }
+                    bad.push(*good);
+                }
                 // Any other failure keeps the run: the next cycle tries again.
                 Err(_) => {
                     stats.skipped.fetch_add(1, Relaxed);
@@ -291,6 +312,14 @@ impl LocalCopies {
         // ALLOC: one extent a repair copy.
         let file: Owned = (key.to_owned(), at, len);
         let _claim = self.shared.claim(&file);
+        // A file left at its own key that is not held is not trusted: the
+        // copier would take one of the right length as present.
+        if !self.extents.runs_of(key).contains(&(at, len))
+            && self.local.delete(&local_key(key, at, len)).is_err()
+        {
+            self.shared.failed.fetch_add(1, Relaxed);
+            return false;
+        }
         let lens = [len];
         let blob = [self.shared.blob(&file, &lens)];
         let stats = &self.shared.scrub;

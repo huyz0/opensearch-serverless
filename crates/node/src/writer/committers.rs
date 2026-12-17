@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use oss_writer::bulk::IndexInfo;
-use oss_writer::log::NodeLogCommitter;
 use oss_writer::log::quorum::QuorumStats;
+use oss_writer::log::{NodeLogCommitter, OwnReopen};
 
 use super::WriterRole;
 
@@ -25,7 +25,7 @@ pub(super) const NO_QUORUM_LOG: &str = "logs to the quorum write log (the ebs st
 
 /// Why an `ebs` shard of which this process logged entries it has not
 /// published does not open again here.
-pub(super) const NO_EBS_TAKEOVER: &str = "logs to the quorum write log and this node's quorum write log holds entries of it not yet published: replaying this process's own live log is not built yet";
+pub(super) const NO_EBS_TAKEOVER: &str = "logs to the quorum write log and this node's quorum write log holds entries of it not yet published in an epoch that could not be closed now: try again";
 
 /// Why an `ebs` unit does not split.
 pub(super) const NO_EBS_SPLIT: &str = "logs to the quorum write log: its units do not split yet";
@@ -257,18 +257,21 @@ impl WriterRole {
         self.committer.of(ebs).ok().map(Arc::clone)
     }
 
-    /// Whether the quorum log holds nothing unpublished of shard `shard` of
-    /// `index`: then this process may take its own head back without
-    /// naming itself, since no replay could find anything of it. Sound only
+    /// What the quorum log lets a reopen of shard `shard` of `index` on
+    /// this process do ([`NodeLogCommitter::reopen_own`]): clean, it takes
+    /// its own head back without naming itself, since no replay could find
+    /// anything of it; ready, every epoch holding its entries is closed
+    /// and it is taken naming this node, replaying them. Sound only
     /// because a slot is released after its last window settled and opens
     /// of a shard are serialised: no window of the shard is in flight here,
-    /// and every window that landed or may have landed is tracked.
-    pub(super) fn quorum_log_clean(&self, index: &IndexInfo, shard: u32) -> bool {
+    /// and every window that landed or may have landed is tracked. Busy
+    /// with no quorum log.
+    pub(super) fn quorum_log_reopen(&self, index: &IndexInfo, shard: u32) -> OwnReopen {
         let key = oss_format::ShardKey::new(index.uuid.as_str(), shard, Some(index.name.as_str()));
         self.committer
             .quorum
             .get()
-            .is_some_and(|q| q.last_position(&key).is_none())
+            .map_or(OwnReopen::Busy, |q| q.reopen_own(&key))
     }
 
     /// Notes that index `uuid` is `ebs`, as a shard of it opens.

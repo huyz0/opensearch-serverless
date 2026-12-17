@@ -1,7 +1,9 @@
 //! Finishing a verdict that a node is dead (spec `docs/specs/lease-heartbeat`).
 //!
 //! The lease is the evidence, so it is revoked first, even while it has not
-//! expired, and only then is the node taken off the members index. A crash
+//! expired, and only then is the node taken off the members index, unless
+//! its lease names log epochs: such a node stays listed, as the refresh
+//! keeps every dead writer, for the reapers to find its log. A crash
 //! between the two leaves a revoked lease, and the next call with the same
 //! process finishes the index. The reverse order would leave an index entry
 //! gone with the lease still live and nothing to show why.
@@ -20,9 +22,11 @@ use crate::error::ClusterError;
 /// What [`Membership::revoke_dead`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeadOutcome {
-    /// The lease was revoked here and the node is off the index.
+    /// The lease was revoked here and the node is off the index (still on
+    /// it when the lease names log epochs).
     Revoked,
-    /// The lease was already revoked; the index is now finished.
+    /// The lease was already revoked; the index is now finished (left as
+    /// it is when the lease names log epochs).
     Finished,
     /// The lease is gone; the node is off the index.
     Absent,
@@ -44,8 +48,10 @@ pub enum DeadOutcome {
 impl Membership {
     /// Records that process `ephemeral_id` of `node_id` is dead: its lease
     /// swapped to a revoked copy at the generation read (an unexpired lease
-    /// too), then the node removed from the members index. Two reads and
-    /// two swaps; each repeats a lost swap at most `REVOKE_ATTEMPTS` times.
+    /// too), then the node removed from the members index unless its lease
+    /// names log epochs (the reapers find a dead node's log through the
+    /// index). Two reads and two swaps, one of each with epochs; each
+    /// repeats a lost swap at most `REVOKE_ATTEMPTS` times.
     pub fn revoke_dead(&self, node_id: &str, ephemeral_id: &str) -> DeadOutcome {
         self.revoke_with(node_id, ephemeral_id, None)
     }
@@ -102,6 +108,9 @@ impl Membership {
         let mut revoked_here = false;
         let mut was_absent = false;
         let mut decided = false;
+        // A lease naming log epochs stays listed: the dead-log pass and the
+        // proactive takeover find a dead node's log through the index only.
+        let mut names_epochs = false;
         for _ in 0..REVOKE_ATTEMPTS {
             let Ok(found) = self.read_lease(&key, &mut read, super::LeaseRead::Revoke) else {
                 return DeadOutcome::Failed;
@@ -115,6 +124,7 @@ impl Membership {
                 return DeadOutcome::Superseded;
             }
             if lease.revoked {
+                names_epochs = lease.names_epochs();
                 decided = true;
                 break;
             }
@@ -132,6 +142,7 @@ impl Membership {
                 }
             }
             first_seen_expiry = Some(lease.expires_at_millis);
+            names_epochs = lease.names_epochs();
             let mut revoked = lease;
             revoked.revoked = true;
             let Ok(len) = revoked.write(&mut write) else {
@@ -148,7 +159,7 @@ impl Membership {
                 Err(_) => return DeadOutcome::Failed,
             }
         }
-        if !decided || self.drop_from_index(node_id).is_err() {
+        if !decided || (!names_epochs && self.drop_from_index(node_id).is_err()) {
             return DeadOutcome::Failed;
         }
         // This node's own view takes the revoke at once rather than at its

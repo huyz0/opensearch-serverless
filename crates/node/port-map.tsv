@@ -942,6 +942,7 @@ src/local_copy/evict.rs	new		lets go of held extents no open shard names, and ma
 src/local_copy/tests/evict.rs	new		the local copy tests of letting go of extents and making room
 src/local_copy/tests/scrub_repair.rs	new		tests of the scrub's copy-first repair of a bad pinned file
 src/local_copy/tests/scrub_repair/peers.rs	new		tests of the scrub's repair of a shard on node disks from holders, never the object store
+src/local_copy/tests/scrub_repair/missing.rs	new		tests of the scrub copying a missing or short pinned file again, and of a run that is one file
 src/local_copy/tests/scrub.rs	new		tests of the scrub's walk over a holder's pinned files
 src/local_copy/tests/scrub_run.rs	new		tests of the scrub's pace and cursor file
 src/local_copy/tests/checksums.rs	new		tests of copies checked against each file's own footer

@@ -41,6 +41,30 @@ threads-required = 'num-test-threads'
 filter = 'package(oss-edge) and (binary(h3_memory) or binary(h3_idle))'
 threads-required = 'num-test-threads'
 
+# Two oss-node unit tests time a transport or a paced copy against a bound:
+# the state role's conformance kit over three voters on the real transport
+# (answers Unavailable when its calls time out) and a writer's copy that must
+# beat the recovery rate (611 ms against a 300 ms bound). Each failed twice
+# under a full pool on the CI runner (run 49986565345) and passes alone, so
+# each runs with the whole pool to itself (about 6 s together).
+[[profile.default.overrides]]
+filter = 'package(oss-node) and kind(lib) and (test(=state_role::tests::the_register_seam_conformance_kit_passes_over_the_real_transport) or test(=local_copy::tests::classes::a_bulk_copy_is_held_to_the_recovery_rate_and_a_writers_copy_is_not))'
+threads-required = 'num-test-threads'
+
+# The ebs fleet tests start six to twelve nodes in one process, about 205
+# threads a node (128 of them REST workers): 1,650 threads for eight nodes,
+# 2,500 for twelve. The CI runner's service caps its cgroup at 17,436 tasks
+# (pids.max, probed on ubuntu-24.04), so these binaries' tests started
+# together beside the rest of the pool failed to spawn a thread at node
+# start (EAGAIN; CI runs 49986565345, 50001421705), at any memory cap. Two
+# at a time keep them near 5,000 threads.
+[test-groups.fleet]
+max-threads = 2
+
+[[profile.default.overrides]]
+filter = 'package(oss-node) and (binary(ebs_zone_loss_boot) or binary(ebs_zone_verdict_boot) or binary(ebs_store_outage_boot))'
+test-group = 'fleet'
+
 [profile.ci]
 slow-timeout = { period = "60s", terminate-after = 10 }
 failure-output = "immediate-final"

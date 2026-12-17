@@ -304,7 +304,8 @@ impl ShardHeadStore {
     /// names this process at `term` for incarnation `index_uuid`, keeping
     /// the term, the uuid and the writers: the caller has published
     /// everything it acknowledged, so no successor needs its log, and one
-    /// naming it would make the same process fence its own epoch. The swap
+    /// naming it would make the same process replay its own log for
+    /// nothing. The swap
     /// is conditional on the generation read, so a head that moved is left. Answers whether it released: 2
     /// requests.
     ///

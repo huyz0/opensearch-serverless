@@ -32,6 +32,7 @@ mod held;
 mod join;
 mod outcome;
 mod pin;
+mod reopen;
 mod staged;
 mod timings;
 mod track;
@@ -41,6 +42,7 @@ mod write;
 mod write_tests;
 
 pub use pin::{PinId, PinLapsed};
+pub use reopen::OwnReopen;
 pub use staged::Staged;
 pub use timings::AckTimings;
 pub(crate) use types::epoch_entry;

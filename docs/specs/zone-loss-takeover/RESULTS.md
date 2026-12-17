@@ -308,3 +308,52 @@ Writes stop within half a second of the outage in both modes (every write needs 
 | 4 (lease-read fix) | off | 78/78, 19/66, 0/139 | never | 0/28 | 0 |
 
 Writes stop about 5 s into the outage (the coordinator's descriptor cache lapses and the lookup answers 404). Where they never come back, writes answer 503 `NO_EBS_TAKEOVER`: the writer let go of the shard after a quorum append failed for want of a live peer lease in its view, and cannot reopen it (docs/specs/ebs-own-reopen). Raw lines: `/mnt/project-files/zone-loss/z30-ebs-store-outage.txt` (not in the repository).
+
+## Z31. The store outage again, with the own-log reopen (2026-12-17, provisional)
+
+Same rig and command as Z30 (full run: 35 s and 50 s, heartbeat off and on), after docs/specs/ebs-own-reopen was built: a refused quorum append no longer wedges the shard; the next write closes the writer's own epoch and reopens the shard from it, and a lookup finding no live peer lease asks for a membership refresh at the next lease tick.
+
+| Outage | Heartbeat | Writes acked before / during / after | First write after the store returned | Refreshes after (first) |
+|---|---|---|---|---|
+| 35 s | off | 78/78, 19/48, 156/163 | 4.9 s | 18/28 (5.8 s) |
+| 35 s | on | 78/78, 19/48, 158/177 | 4.9 s | 16/29 (28.0 s) |
+| 50 s | off | 78/78, 19/63, 210/213 | 5.6 s | 25/28 (6.9 s) |
+| 50 s | on | 78/78, 19/62, 208/212 | 5.9 s | 25/28 (7.2 s) |
+
+Before (Z30) writes never came back in 3 of 4 runs. The refusals just after the store returns are the first append failing for want of a live peer lease (`no live lease`), one `NO_EBS_TAKEOVER` "try again" while the epoch closes, and, heartbeat on, the writer's own lapsed lease ("holds no shard until it renews"). Writes during the outage answer 500 `index_create_failure` "templates: store unavailable" once the descriptor cache lapses (about 5 s in): the coordinator takes the failed lookup for a missing index and tries to create it; a store outage should answer 503 (follow-up). Raw output: `/mnt/project-files/zone-loss/z31-ebs-own-reopen-outage.txt` (not in the repository).
+
+## Z32. When holders stop confirming copies in a store outage (2026-12-17, provisional)
+
+`cargo test -p oss-node --all-features --test ebs_store_outage_boot -- --ignored --nocapture`: six in-process nodes in three zones over the emulator, one `ebs` index, 60 s leases, the store down 65 s. A probe asks each of the shard's two holders every 200 ms to confirm a copy it refuses before copying: `stale` or `need_whole` means the holder holds its own lease good (it would confirm a real ask), `not_valid` means its self-fence stopped it. Times are after the holder's last renewal that landed before the outage. Expected (Z17): 38.1 s under `verdict` (two thirds of the lifetime less the 1.9 s skew margin), 58.1 s off (expiry less the margin).
+
+| Run | Heartbeat | Holder | Last renewal before the outage | Last lease-good answer | First `not_valid` | Lease good again after the store returned |
+|---|---|---|---|---|---|---|
+| 1 | verdict | n1 | 13.3 s | 38.0 s | 38.2 s | 1.5 s |
+| 1 | verdict | n6 | 12.6 s | 38.1 s | 38.3 s | 7.3 s |
+| 1 | off | n1 | 13.4 s | 58.1 s | 58.3 s | 1.5 s |
+| 1 | off | n6 | 12.7 s | 57.6 s | 58.1 s | 1.7 s |
+| 2 | verdict | n1 | 1.1 s | 38.1 s | 38.5 s | 3.0 s |
+| 2 | verdict | n6 | 19.0 s | 37.8 s | 38.0 s | 0.7 s |
+| 2 | off | n1 | 1.1 s | 58.0 s | 58.2 s | 3.1 s |
+| 2 | off | n6 | 19.1 s | 57.9 s | 58.1 s | 0.9 s |
+
+Under `verdict` holders stop holding their leases good, and so stop confirming copies, 20 s sooner than with the heartbeat off, within 0.4 s of the time Z17 gives. Into the outage that is 19 to 37.5 s under `verdict` and 39 to 57 s off, depending on where the renewal phase stood when the store went down. In both modes every holder holds its lease good again 0.7 to 7.3 s after the store's return, although the 65 s outage outlasted every lease. Run 1's probe had no base, and n1 answered it 251 times with something other than `stale` or `not_valid` (the run printed only the count; the confirmations that the next booted run printed, on a holder with empty pins, are the likely kind; Z32 in SPEC.md); its fence times are unaffected. Run 2 used a base of term 1, generation 0; the probe now asks over a term no writer reaches. Raw output, with the booted test's runs and its planted failure: `/mnt/project-files/zone-loss/z32-ebs-holder-fence-outage.txt` (not in the repository).
+
+The booted test (15 s leases, 17 s outage) saw, in its three green runs with a base in the probe, 9.6 to 9.7 s under `verdict` (expected 9.5 s) and 14.5 to 14.7 s off (expected 14.5 s), and holders held their leases good again 0.3 to 6.6 s after the store returned.
+
+## Z33. A booted partition (2026-12-17, provisional: one sandbox)
+
+Nine node processes, zones a, b, c; zone c cut from a and b on the transport for 90.1 s, the store reachable from all. Heartbeat counts at the end of the cut (suspects, held fresh, store checks, not missed, verdicts): p0 5/2/2/2/0, p1 0/0/0/0/0, p2 4/0/0/0/0, p3 4/2/1/1/0, p4 4/2/1/1/0, p5 3/0/0/0/0, p6 3/1/1/1/0, p7 3/2/1/1/0, p8 5/0/0/0/0. No lease revoked; every lease renewed. Single writes through the cut, one every 100 ms round the nodes: 2 acknowledged and 2 refused, since a write forwarded across the cut waits for the forward timeout (30 s) before its refusal. Every node wrote a 24-document bulk 1.3 s after the heal. A second run after the review's fixes (cut checked from both sides, a store check required): the same shape, held fresh 9 and store checks 5, all not missed, 0 verdicts, writes back 1.4 s after the heal. Zone c's nodes suspected a and b but never read a stored lease.
+
+## Z35. The peer view again, after the digest pace (2026-12-17, simulated)
+
+The idle hour of `crates/cluster/tests/leases/phase.rs` (60 s leases, 5 s ticks, nodes at spread phases, `measure_lease_reads_with_peer_views`), reads an hour by all nodes. "Store" is the default path; "peer view" takes a peer's view up to a period old, as `serverless.lease.peer_view` does today; "peer view + re-read" adds Z19 precondition (1), the parked patch rebuilt on this code (re-read each adopted copy that runs out within a period, a tick and the skew margin), not merged.
+
+| nodes | digest pace | store | peer view | peer view + re-read |
+|---|---|---|---|---|
+| 12 | usual | 8,287 | 3,639 | 6,608 |
+| 20 | fast (default 20) | 11,570 | 6,178 | 13,100 |
+| 50 | fast | 28,220 | 14,358 | 72,040 |
+| 100 | fast | 56,970 | 27,592 | 273,400 |
+
+PUTs are equal on every row. The fast digest halved the store path's reads from 20 nodes, but the re-read still reads every copy near its end on every adopting node, so it grows with nodes squared: from 20 nodes the peer view with its safety precondition costs more than no peer view, 4.8 times as much at 100.

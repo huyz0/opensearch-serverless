@@ -9,7 +9,7 @@
 #![allow(dead_code)]
 
 #[path = "../support/seed.rs"]
-mod seed;
+pub mod seed;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -279,10 +279,12 @@ pub fn ebs_fleet(fleet: usize) -> Fleet {
         nodes.iter().flatten().map(stats).collect::<Vec<_>>()
     );
     let (writer, holder) = (writer.expect("a writer"), holder.expect("a holder"));
+    let mut uploaded = support::segment_objects(&root, "kept");
+    uploaded.extend(pack_objects(&root));
     assert_eq!(
-        support::segment_objects(&root, "kept"),
+        uploaded,
         Vec::<String>::new(),
-        "an ebs publish uploads no segment object"
+        "an ebs publish uploads no segment object and no node pack"
     );
     Fleet {
         dir,
@@ -293,4 +295,58 @@ pub fn ebs_fleet(fleet: usize) -> Fleet {
         writer,
         holder,
     }
+}
+
+/// Every node pack blob in the store at `root` (`packs/<node>/e=<epoch>/`):
+/// segment bytes of small shards of any index, which an `ebs` shard never
+/// writes.
+pub fn pack_objects(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let Ok(nodes) = std::fs::read_dir(root.join("packs")) else {
+        return found;
+    };
+    for node in nodes.flatten() {
+        let Ok(epochs) = std::fs::read_dir(node.path()) else {
+            continue;
+        };
+        for epoch in epochs.flatten() {
+            if epoch.file_type().is_ok_and(|t| t.is_dir())
+                && epoch.file_name().to_string_lossy().starts_with("e=")
+            {
+                for blob in std::fs::read_dir(epoch.path())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    found.push(blob.path().display().to_string());
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether a lease under the store's `cluster/members/` says its writer's
+/// open quorum epoch is degraded (docs/specs/ebs-health D5).
+// A lease is a few hundred bytes.
+#[allow(clippy::disallowed_methods)]
+pub fn a_lease_says_degraded(root: &std::path::Path) -> bool {
+    const DEGRADED: &[u8] = b"\"degraded\":true";
+    fn walk(dir: &std::path::Path, members: bool) -> bool {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        entries.flatten().any(|e| {
+            let path = e.path();
+            let members = members || path.to_string_lossy().contains("members");
+            if path.is_dir() {
+                walk(&path, members)
+            } else {
+                members
+                    && std::fs::read(&path)
+                        .is_ok_and(|b| b.windows(DEGRADED.len()).any(|w| w == DEGRADED))
+            }
+        })
+    }
+    walk(&root.join("cluster"), false)
 }

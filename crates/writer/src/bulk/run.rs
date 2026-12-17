@@ -19,7 +19,7 @@ use super::target::{GroupJob, Owner, Planned, Target};
 use super::update::Updates;
 use super::validate;
 
-mod lookup;
+pub(super) mod lookup;
 mod update_item;
 
 pub use super::info::IndexInfo;
@@ -367,7 +367,7 @@ impl<'t, T: Target> Bulk<'t, T> {
                 }
             }
             Err(e) => {
-                item.result = fail(400, e);
+                item.result = fail(lookup::lookup_status(&e), e);
                 return (item, None);
             }
         };

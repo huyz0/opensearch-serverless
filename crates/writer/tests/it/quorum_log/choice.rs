@@ -29,8 +29,9 @@ fn successor(r: &CRig) -> NodeLogTakeover {
         Arc::clone(&r.rig.state) as Arc<dyn StateStore>,
         "t/",
         Arc::clone(&r.rig.link) as Arc<dyn LogPeer>,
+        // Past the slow replica's wait: its seal is part of the quorum.
         CloseConfig {
-            seal_timeout: Duration::from_millis(500),
+            seal_timeout: Duration::from_secs(5),
         },
     ))
 }
@@ -64,6 +65,8 @@ fn regions(r: &CRig, shards: u32, per: i64) {
             r.committer
                 .commit(&shard(n), 1, &[rec(&format!("s{n}-{i}"), i)])
                 .unwrap();
+            // Both peers hold every entry before the writer stops.
+            r.settle();
         }
     }
     r.rig.link.set("w", Mode::Down);
@@ -75,20 +78,23 @@ fn a_slow_replica_is_asked_once_measured_and_serves_when_the_fast_one_fails() {
     regions(&r, 4, 20);
     let peers = peers_of(&r.rig, 1);
     let (slow, fast) = (peers[1].clone(), peers[2].clone());
-    r.rig
-        .link
-        .set(&slow, Mode::Slow(Duration::from_millis(250)));
+    // Two seconds: far past any in-process read, also one held up by a
+    // loaded runner (at 250 ms a fast read that waited for its thread was
+    // measured slower, and the slow replica was asked again).
+    r.rig.link.set(&slow, Mode::Slow(Duration::from_secs(2)));
     let t = successor(&r);
     for n in 1..=4 {
         assert_eq!(count(&t, n), 20);
         t.release();
     }
-    // Each replica is measured once at most before the fastest serves
-    // (a 250 ms wait: far past any in-process read).
+    // Each replica is measured once at most before the fastest serves.
     let slow_reads = reads_to(&r, &slow);
     assert!(slow_reads <= 1, "{slow_reads} reads from the slow replica");
     assert!(reads_to(&r, &fast) >= 4);
     // The fast one failing, the slow one serves and replay completes.
+    r.rig
+        .link
+        .set(&slow, Mode::Slow(Duration::from_millis(250)));
     r.rig
         .link
         .failing_reads

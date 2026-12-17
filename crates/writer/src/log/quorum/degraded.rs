@@ -64,18 +64,7 @@ impl QuorumLog {
             bump(&self.counters.roll_skipped_bound);
             return false;
         }
-        let Some(ended) = live.epoch.take() else {
-            return false;
-        };
-        // ALLOC: one number an ended epoch, until the next open closes it.
-        live.ended.push(ended.epoch);
-        live.next_open = None;
-        live.prepared = None;
-        live.zones_back_since = None;
-        self.counters.degraded.store(false, Ordering::Relaxed);
-        bump(&self.counters.ended);
-        bump(&self.counters.degraded_returns);
-        true
+        end_now(self, &mut live, &[&self.counters.degraded_returns])
     }
 
     /// Closes the epochs this process ended while none is open, as the next
@@ -108,6 +97,30 @@ impl QuorumLog {
             Err(_) => false,
         }
     }
+}
+
+/// Ends the epoch being written now, as a roll: no open backoff, the next
+/// open choosing its set afresh. Counted as ended and in `counted`.
+/// Whether there was one to end.
+pub(super) fn end_now(
+    log: &QuorumLog,
+    live: &mut Live,
+    counted: &[&std::sync::atomic::AtomicU64],
+) -> bool {
+    let Some(ended) = live.epoch.take() else {
+        return false;
+    };
+    // ALLOC: one number an ended epoch, until the next open closes it.
+    live.ended.push(ended.epoch);
+    live.next_open = None;
+    live.prepared = None;
+    live.zones_back_since = None;
+    log.counters.degraded.store(false, Ordering::Relaxed);
+    bump(&log.counters.ended);
+    for counter in counted {
+        bump(counter);
+    }
+    true
 }
 
 /// Register epochs as last read, else the count the last open stored.

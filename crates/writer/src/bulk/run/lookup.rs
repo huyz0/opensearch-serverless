@@ -61,7 +61,7 @@ impl<T: Target> Bulk<'_, T> {
         if let Some(Ok(None)) = self.indexes.remove(name) {
             self.indexes_held = self.indexes_held.saturating_sub(name.len());
         }
-        self.known(name).map_err(|e| (400, e))
+        self.known(name).map_err(|e| (lookup_status(&e), e))
     }
 
     fn remember(&mut self, name: &str, found: &Result<Option<IndexInfo>, Exception>) {
@@ -75,6 +75,31 @@ impl<T: Target> Bulk<'_, T> {
             .saturating_add(held);
         // ALLOC: one entry a distinct name the request gives, and one an index an alias stands for.
         self.indexes.insert(name.to_owned(), found.clone());
+    }
+}
+
+/// The type of an item's error when the store could not say whether its
+/// index exists (not a stock type): answered 503, never taken for a
+/// missing index, so no write makes one then.
+pub const STORE_UNAVAILABLE: &str = "store_unavailable_exception";
+
+/// The error of a lookup of `index` the store could not answer, for `why`.
+#[must_use]
+pub fn lookup_unavailable(index: &str, why: &str) -> Exception {
+    // ALLOC: error path; one message.
+    let reason = format!("index [{index}] could not be looked up: {why}");
+    // ALLOC: error path; the name once.
+    Exception::new(STORE_UNAVAILABLE, reason).with_meta("index", Meta::Str(index.to_owned()))
+}
+
+/// The status of a request or item whose index lookup failed with `error`:
+/// 503 when the store did not answer, else 400.
+#[must_use]
+pub fn lookup_status(error: &Exception) -> u16 {
+    if error.kind() == STORE_UNAVAILABLE {
+        503
+    } else {
+        400
     }
 }
 

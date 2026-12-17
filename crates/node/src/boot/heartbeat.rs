@@ -87,7 +87,10 @@ impl Handler for DeadHandler {
         } else {
             // Another process was judged dead: the view that lists it is
             // out of date, so it is read again at the next tick, and the
-            // calls this node has waiting on it end now.
+            // calls this node has waiting on it end now. The copy held of
+            // it is dropped, so that read is not skipped: a dead writer
+            // stays on the index for the reapers.
+            self.0.forget_held_copy(&notice.ephemeral_id);
             self.0.request_refresh();
             if let Some(client) = &self.1
                 && let Some(lease) = self
