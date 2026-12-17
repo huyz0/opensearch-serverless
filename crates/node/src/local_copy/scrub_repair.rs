@@ -169,6 +169,10 @@ impl LocalCopies {
         if self.copy_alone(key, file, buf) {
             stats.repaired.fetch_add(1, Relaxed);
             Repair::Repaired
+        } else if !self.pinned_in(key, file.0, file.1).contains(&file) {
+            // Its shard let go meanwhile: nothing to copy again.
+            stats.skipped.fetch_add(1, Relaxed);
+            Repair::Skipped
         } else {
             stats.unrepaired.fetch_add(1, Relaxed);
             // ALLOC: one key a failed repair.

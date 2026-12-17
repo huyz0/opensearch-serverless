@@ -200,3 +200,44 @@ fn a_confirmation_racing_the_repair_counts_only_files_held_alone() {
     assert!(r.held_alone(r.at, r.lens[0]) && r.held_alone(r.at + r.lens[0], r.lens[1]));
     assert!(clean(&r.walk(&Counted::default()), r.lens));
 }
+
+// docs/specs/ebs-scrub AC-7: the shard lets go while its repair copies:
+// the split file, the run and the copied file all go, and nothing waits
+// to be copied again.
+#[test]
+fn a_shard_let_go_during_its_repair_leaves_nothing_held() {
+    let r = rig();
+    let step = r.flip_second();
+    let hold = r.s3.hold_next(oss_blob::S3Op::GetRange, 1).remove(0);
+    let repair = std::thread::scope(|s| {
+        let repair = s.spawn(|| {
+            r.copies
+                .scrub_repair(&step, Instant::now(), &mut [0u8; 4096])
+        });
+        assert!(hold.wait_arrived(std::time::Duration::from_secs(10)));
+        assert!(r.held_alone(r.at, r.lens[0]), "the good file split out");
+        r.copies.release_held("i/0");
+        hold.release(oss_blob::emulator::hold::Release::Land);
+        repair.join().unwrap()
+    });
+    assert_ne!(repair, Repair::Repaired, "{repair:?}");
+    let store = FsStore::new(extents_dir(&r.dir)).unwrap();
+    for (offset, len) in [
+        (r.at, r.lens[0]),
+        (r.at + r.lens[0], r.lens[1]),
+        (r.at, r.total()),
+    ] {
+        assert!(!r.copies.extents.runs_of("pack/q").contains(&(offset, len)));
+        assert!(
+            store
+                .head(&local_key("pack/q", offset, len))
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(
+        r.copies.scrub_stats().unrepaired_now(),
+        0,
+        "nothing to copy again"
+    );
+}
