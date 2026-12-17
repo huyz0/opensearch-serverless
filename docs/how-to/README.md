@@ -12,4 +12,5 @@ Recipes for the changes people make most often. Each names the files to touch, t
 - [Add an extension point](add-an-extension-point.md)
 - [Port a stock plugin](port-a-stock-plugin.md)
 - [Move stock k-NN templates to Lucene HNSW](migrate-knn-templates.md)
+- [Run `ebs` indices: node disks instead of the object store](ebs-mode.md)
 - [Build and load a native Rust plugin](../../plugins/preferences/README.md)
