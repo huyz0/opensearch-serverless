@@ -3,9 +3,11 @@
 //! Z21).
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use oss_blob::S3Op;
-use oss_cluster::LeaseConfig;
+use oss_cluster::lease::{PeerView, ViewSource};
+use oss_cluster::{LeaseConfig, Membership};
 
 use oss_testkit::budget;
 
@@ -56,11 +58,34 @@ fn hour(n: usize, fast_min: usize) -> Hour {
     hour_shifted(n, fast_min, &|_| 0)
 }
 
+/// Pulls from a peer in a fixed shuffle, as a node would from a random one.
+struct Peers {
+    nodes: Vec<Arc<Membership>>,
+    me: usize,
+    next: Mutex<usize>,
+}
+
+impl ViewSource for Peers {
+    fn pull(&self) -> Option<PeerView> {
+        let mut next = self.next.lock().unwrap();
+        *next = (*next * 7 + 13) % 1_000_003;
+        let others = self.nodes.len() - 1;
+        let at = (self.me + 1 + *next % others) % self.nodes.len();
+        self.nodes[at].export_view()
+    }
+}
+
 /// [`hour`] with node `i` renewing `shift(i)` ticks after its refresh in
 /// each period (0 to 3), as a node does once a renewal it asked for
 /// between periods (a change of heartbeat mode) has moved its renewals off
 /// the tick of its refreshes.
 fn hour_shifted(n: usize, fast_min: usize, shift: &dyn Fn(usize) -> i64) -> Hour {
+    hour_with(n, fast_min, shift, false)
+}
+
+/// [`hour_shifted`], each refresh first asking a peer for its view no older
+/// than a period when `peer_view` is set (`serverless.lease.peer_view`).
+fn hour_with(n: usize, fast_min: usize, shift: &dyn Fn(usize) -> i64, peer_view: bool) -> Hour {
     let f = Fleet::new();
     let cfg = LeaseConfig {
         ttl_millis: 60_000,
@@ -68,7 +93,14 @@ fn hour_shifted(n: usize, fast_min: usize, shift: &dyn Fn(usize) -> i64) -> Hour
         conditional_deletes: false,
     };
     let names: Vec<String> = (0..n).map(|i| format!("n{i:04}")).collect();
-    let nodes: Vec<_> = names.iter().map(|_| f.node_with(cfg)).collect();
+    let nodes: Vec<Arc<Membership>> = names.iter().map(|_| Arc::new(f.node_with(cfg))).collect();
+    let sources: Vec<Peers> = (0..n)
+        .map(|me| Peers {
+            nodes: nodes.clone(),
+            me,
+            next: Mutex::new(me + 1),
+        })
+        .collect();
     for node in &nodes {
         node.set_digest_fast_min_members(fast_min);
     }
@@ -99,7 +131,11 @@ fn hour_shifted(n: usize, fast_min: usize, shift: &dyn Fn(usize) -> i64) -> Hour
             nodes[i].renew(&lease(&names[i])).unwrap();
         }
         if periodic || nodes[i].digest_due() {
-            nodes[i].refresh().unwrap();
+            if peer_view {
+                nodes[i].refresh_from_peer(&sources[i], PERIOD).unwrap();
+            } else {
+                nodes[i].refresh().unwrap();
+            }
         }
     }
     let mut reads = reads_by_key(&f);
@@ -187,6 +223,26 @@ fn measure_lease_reads_with_renewals_moved_off_the_refresh() {
                 "n={n} fast_min={fast_min}: renewals on the refresh tick {} reads, moved {} reads",
                 same.reads(),
                 off.reads()
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "a measurement: prints reads an hour with and without peer views (no re-read of adopted copies)"]
+fn measure_lease_reads_with_peer_views() {
+    for n in [12, 20, 50, 100] {
+        for fast_min in [0, 20] {
+            let (store, peer) = (
+                hour_with(n, fast_min, &|_| 0, false),
+                hour_with(n, fast_min, &|_| 0, true),
+            );
+            println!(
+                "n={n} fast_min={fast_min}: store reads {} puts {} | peer view reads {} puts {}",
+                store.reads(),
+                store.puts,
+                peer.reads(),
+                peer.puts
             );
         }
     }

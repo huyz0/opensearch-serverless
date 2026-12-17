@@ -344,3 +344,16 @@ The booted test (15 s leases, 17 s outage) saw, in its three green runs with a b
 ## Z33. A booted partition (2026-12-17, provisional: one sandbox)
 
 Nine node processes, zones a, b, c; zone c cut from a and b on the transport for 90.1 s, the store reachable from all. Heartbeat counts at the end of the cut (suspects, held fresh, store checks, not missed, verdicts): p0 5/2/2/2/0, p1 0/0/0/0/0, p2 4/0/0/0/0, p3 4/2/1/1/0, p4 4/2/1/1/0, p5 3/0/0/0/0, p6 3/1/1/1/0, p7 3/2/1/1/0, p8 5/0/0/0/0. No lease revoked; every lease renewed. Single writes through the cut, one every 100 ms round the nodes: 2 acknowledged and 2 refused, since a write forwarded across the cut waits for the forward timeout (30 s) before its refusal. Every node wrote a 24-document bulk 1.3 s after the heal. A second run after the review's fixes (cut checked from both sides, a store check required): the same shape, held fresh 9 and store checks 5, all not missed, 0 verdicts, writes back 1.4 s after the heal. Zone c's nodes suspected a and b but never read a stored lease.
+
+## Z35. The peer view again, after the digest pace (2026-12-17, simulated)
+
+The idle hour of `crates/cluster/tests/leases/phase.rs` (60 s leases, 5 s ticks, nodes at spread phases, `measure_lease_reads_with_peer_views`), reads an hour by all nodes. "Store" is the default path; "peer view" takes a peer's view up to a period old, as `serverless.lease.peer_view` does today; "peer view + re-read" adds Z19 precondition (1), the parked patch rebuilt on this code (re-read each adopted copy that runs out within a period, a tick and the skew margin), not merged.
+
+| nodes | digest pace | store | peer view | peer view + re-read |
+|---|---|---|---|---|
+| 12 | usual | 8,287 | 3,639 | 6,608 |
+| 20 | fast (default 20) | 11,570 | 6,178 | 13,100 |
+| 50 | fast | 28,220 | 14,358 | 72,040 |
+| 100 | fast | 56,970 | 27,592 | 273,400 |
+
+PUTs are equal on every row. The fast digest halved the store path's reads from 20 nodes, but the re-read still reads every copy near its end on every adopting node, so it grows with nodes squared: from 20 nodes the peer view with its safety precondition costs more than no peer view, 4.8 times as much at 100.
