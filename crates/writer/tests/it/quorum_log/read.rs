@@ -57,9 +57,11 @@ fn state_of(r: &CRig, epoch: u64) -> EnsembleState {
 
 /// Three windows: shard 1 `a`, shard 2 `b`, shard 1 `c`, at 0, 1 and 2.
 fn three(r: &CRig) {
-    r.committer.commit(&shard(1), 1, &[rec("a", 1)]).unwrap();
-    r.committer.commit(&shard(2), 1, &[rec("b", 1)]).unwrap();
-    r.committer.commit(&shard(1), 1, &[rec("c", 2)]).unwrap();
+    for (n, id, seq) in [(1, "a", 1), (2, "b", 1), (1, "c", 2)] {
+        r.committer.commit(&shard(n), 1, &[rec(id, seq)]).unwrap();
+        // Every replica holds every entry, so a close recovers nothing.
+        r.settle();
+    }
 }
 
 #[test]
@@ -91,6 +93,9 @@ fn reads_go_to_the_next_replica_and_seal_one_not_yet_sealed() {
     r.rig.link.set("w", Mode::Down);
     let t = successor(&r);
     t.fence_all().unwrap();
+    // The fence's seal to the writer's copy, past its quorum, is counted
+    // before the one below.
+    seals_reach(&r.rig.link, u64::try_from(peers.len()).unwrap());
     r.rig.link.set("w", Mode::Up);
     r.rig.link.set(&b, Mode::Down);
     r.rig.link.set(&c, Mode::Down);
@@ -205,6 +210,8 @@ fn crig_on(r: &CRig) -> oss_writer::log::NodeLogCommitter {
 fn an_entry_below_a_replicas_trim_is_published_and_skipped() {
     let r = crig(roomy(), window(0));
     r.committer.commit(&shard(1), 1, &[rec("a", 1)]).unwrap();
+    // Every replica takes the next append, and the trim it carries.
+    r.settle();
     r.committer.on_published(
         &shard(1),
         oss_writer::log::Position {
@@ -215,6 +222,7 @@ fn an_entry_below_a_replicas_trim_is_published_and_skipped() {
     // The trim point rides the next append to every replica it reaches,
     // the writer's own copy first.
     r.committer.commit(&shard(2), 1, &[rec("b", 1)]).unwrap();
+    r.settle();
     let t = successor(&r);
     assert_eq!(ids(&t, 1).unwrap(), Vec::<String>::new(), "no longer named");
     let run = [oss_format::OrdinalRange { from: 0, to: 0 }];

@@ -19,10 +19,12 @@ use oss_writer::log::quorum::{
 };
 
 mod jitter;
+mod settle;
 mod stalling;
 mod wire;
 
 pub(super) use jitter::{exponential as jitter_exponential, uniform as jitter_uniform};
+pub(super) use settle::{seals_reach, settle};
 use stalling::Stalling;
 pub(super) use wire::{Kind, Wire};
 

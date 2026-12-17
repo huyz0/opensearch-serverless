@@ -61,6 +61,9 @@ fn a_restarted_process_closes_its_predecessors_epoch_and_the_old_one_is_deposed(
     let Appended::Unknown { end: true, .. } = r.log.append(epoch, 2, 0, &frame(2)) else {
         panic!("the old epoch is sealed");
     };
+    // The close sealed every replica of epoch 1; the seals past its quorum
+    // may still be on their way, and are not the old process's.
+    seals_reach(&r.link, u64::try_from(peers_of(&r, epoch).len()).unwrap());
     let seals = r.link.calls[0].load(Relaxed);
     let Err(OpenRefusal::Terminal(why)) = r.log.open_epoch() else {
         panic!("deposed");

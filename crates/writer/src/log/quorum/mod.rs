@@ -425,6 +425,8 @@ impl QuorumLog {
             .resent
             .load(std::sync::atomic::Ordering::Relaxed);
         stats.resent = resent;
+        let out = self.workers.shared.lock().iter().filter(|s| s.busy).count();
+        stats.runs_out = u64::try_from(out).unwrap_or(u64::MAX);
         stats
     }
 }

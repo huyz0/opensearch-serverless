@@ -199,6 +199,9 @@ fn a_peer_behind_the_own_trim_is_lost_to_the_fragment() {
     for n in 0..4 {
         assert_eq!(r.log.append(epoch, n, 1_000, &frame(n)), Appended::Landed);
     }
+    // A run sent while it was down, still waiting for its thread, would
+    // otherwise reach it once it is back.
+    settle(|| r.log.stats());
     r.link.set(&peers[2], Mode::Up);
     r.link.set(&peers[1], Mode::Down);
     let Appended::Unknown { end: false, .. } = r.log.append(epoch, 4, 1_000, &frame(4)) else {
@@ -234,4 +237,21 @@ fn a_closed_own_replica_is_let_go_and_its_epoch_ends() {
         panic!("a closed own copy ends the epoch");
     };
     assert!(reason.contains("closed"), "{reason}");
+}
+
+#[test]
+fn a_run_out_to_a_slow_peer_is_counted_until_it_answers() {
+    let r = rig(config());
+    let epoch = r.log.open_epoch().unwrap();
+    let peers = peers_of(&r, epoch);
+    assert_eq!(r.log.append(epoch, 0, 0, &frame(0)), Appended::Landed);
+    settle(|| r.log.stats());
+    assert_eq!(r.log.stats().runs_out, 0, "every run answered");
+    r.link.set(&peers[2], Mode::Slow(Duration::from_secs(2)));
+    // The own copy and the other peer make the quorum; the slow peer's run
+    // is still out when the append returns.
+    assert_eq!(r.log.append(epoch, 1, 0, &frame(1)), Appended::Landed);
+    assert_eq!(r.log.stats().runs_out, 1, "the slow peer's run");
+    settle(|| r.log.stats());
+    assert_eq!(held(&r, &peers[2], epoch, 1), expected(1));
 }

@@ -37,6 +37,9 @@ pub struct QuorumStats {
     pub peers_lost: u64,
     /// Peers left out of a window: a run still out, or lost.
     pub peers_skipped: u64,
+    /// Runs out to the fragment's replicas now, not yet answered: a gauge,
+    /// zero once every run sent has its answer.
+    pub runs_out: u64,
     /// Appends acked with one peer, and with both.
     pub acks_one: u64,
     /// See [`QuorumStats::acks_one`].
@@ -125,6 +128,8 @@ impl Counters {
             resent: 0,
             peers_lost: 0,
             peers_skipped: g(&self.peers_skipped),
+            // Read from the slots; filled in by `QuorumLog::stats`.
+            runs_out: 0,
             acks_one: g(&self.acks_one),
             acks_two: g(&self.acks_two),
             rolled: g(&self.rolled),

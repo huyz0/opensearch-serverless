@@ -61,6 +61,15 @@ pub(super) fn crig(q: oss_writer::log::quorum::QuorumConfig, c: CommitterConfig)
     }
 }
 
+impl CRig {
+    /// Waits until every run the committer's log sent has its answer. Done
+    /// after each commit of a test's setup, no replica is busy at the next
+    /// append, so none is skipped: every replica up holds every entry.
+    pub(super) fn settle(&self) {
+        settle(|| self.committer.quorum_stats().unwrap());
+    }
+}
+
 fn at(epoch: u64, ordinal: u64) -> Position {
     Position { epoch, ordinal }
 }

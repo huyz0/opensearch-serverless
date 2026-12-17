@@ -281,6 +281,8 @@ fn a_fence_reads_only_the_headers_of_the_span() {
     for i in 0..30u32 {
         let doc = WalRecord::index(format!("d{i}"), body.as_str(), i64::from(i) + 1, 1, 1);
         r.committer.commit(&shard(i % 3), 1, &[doc]).unwrap();
+        // The peer read below then holds every entry.
+        r.settle();
     }
     r.rig.link.set("w", Mode::Down);
     let peer = peers_of(&r.rig, 1)[1].clone();

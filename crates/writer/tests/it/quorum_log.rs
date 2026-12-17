@@ -82,6 +82,9 @@ fn with_both_peers_down_an_append_is_unknown_and_is_resent_with_its_bytes() {
         expected(1),
         "the own copy holds it"
     );
+    // The runs sent while they were down have failed: one still waiting
+    // for its thread would carry entry 1 to them for the first time.
+    settle(|| r.log.stats());
     // Peers back: the pending entry goes first, with the same bytes.
     r.link.set(&peers[1], Mode::Up);
     r.link.set(&peers[2], Mode::Up);
@@ -162,12 +165,18 @@ fn a_fence_or_mismatch_before_a_quorum_ends_the_epoch() {
     let epoch = r.log.open_epoch().unwrap();
     let peers = peers_of(&r, epoch);
     assert_eq!(r.log.append(epoch, 0, 0, &frame(0)), Appended::Landed);
+    // Every replica holds entry 0 before the faults: a run still out
+    // would reach the sealed peer after its seal and be refused.
+    settle(|| r.log.stats());
     r.link.set(&peers[1], Mode::Down);
     r.link.replica(&peers[2]).seal("w", epoch).unwrap();
     let Appended::Unknown { end: true, reason } = r.log.append(epoch, 1, 0, &frame(1)) else {
         panic!("a fence ends the epoch");
     };
     assert!(reason.contains("fenced"), "{reason}");
+    // The fence ends the append before the own copy may have written
+    // entry 1; it holds it once its run is answered.
+    settle(|| r.log.stats());
     // The successor's seal and the own copy are a seal quorum: the next
     // open closes the epoch; with that peer down (and passed over for a
     // while) too few zones answer to open above it, but the log goes on.
@@ -268,12 +277,11 @@ fn a_trim_past_what_a_quorum_holds_is_cut_to_it() {
         assert_eq!(r.log.append(epoch, n, 1_000, &frame(n)), Appended::Landed);
         // Both peers take each entry before the next: a peer left behind
         // the trim could no longer be caught up, which is another loss.
+        // Holding it is not enough: a peer whose answer the log has not
+        // read yet is still busy, and the next append passes it over.
+        settle(|| r.log.stats());
         for peer in &peers[1..] {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !holds(&r, peer, epoch, n) {
-                assert!(Instant::now() < deadline, "{peer} never took {n}");
-                std::thread::sleep(Duration::from_millis(2));
-            }
+            assert!(holds(&r, peer, epoch, n), "{peer} never took {n}");
         }
     }
     let sealed = r.link.replica("w").seal("w", epoch).unwrap();
