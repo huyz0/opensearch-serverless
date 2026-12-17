@@ -25,6 +25,7 @@ mod ledger;
 mod missed;
 mod nudge;
 mod peer_view;
+mod peer_view_refusals;
 mod phase;
 mod provider;
 mod quorum_log;

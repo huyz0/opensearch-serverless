@@ -357,3 +357,18 @@ The idle hour of `crates/cluster/tests/leases/phase.rs` (60 s leases, 5 s ticks,
 | 100 | fast | 56,970 | 27,592 | 273,400 |
 
 PUTs are equal on every row. The fast digest halved the store path's reads from 20 nodes, but the re-read still reads every copy near its end on every adopting node, so it grows with nodes squared: from 20 nodes the peer view with its safety precondition costs more than no peer view, 4.8 times as much at 100.
+
+## Z36. The peer view without re-reads, asking the digest writer first (2026-12-17, simulated)
+
+The idle hour of Z35, reads an hour by all nodes. Instead of re-reading short copies, a view that would leave a live member looking gone by the next refresh is refused whole and the store read (peer-view SPEC AC-17 to 19, horizon at least half a lifetime); "writer first" pulls the digest writer's view first, whose copies are the freshest (`measure_peer_views_asking_the_digest_writer_first`).
+
+| nodes | store | refuse, random peer | refuse, digest writer first |
+|---|---|---|---|
+| 12 | 8,287 | 6,823 | 5,738 |
+| 20 | 11,570 | 8,312 | 4,796 |
+| 50 | 28,220 | 20,624 | 10,751 |
+| 100 | 56,970 | 41,880 | 21,676 |
+
+In the peer-view test rig without the digest pace (`peer_view.rs` idle hour, nodes one second apart, so the row `lease.peer_view.idle.spread_others_gets_per_hour`), the other 19 nodes read 9,296 an hour with the setting against 13,256 reading the store each time (measured once with a throwaway variant of the same rig); the row was 2,697 while unsafe views were taken.
+
+A refusal costs exactly a store refresh, so no row costs more than the store path, and the reads grow with nodes, not their square. Two design reviews agreed on the design with changes, all made: a refresh after a dead notice reads the store, a view leaving out or showing dead a member held live is refused, the horizon is at least half a lifetime, the writer is asked first only in its own zone. Transport bytes, a crash (every view refused while its copy runs down) and the writer's pull load are measured on booted fleets before any default changes; the setting stays off.

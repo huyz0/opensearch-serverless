@@ -9,35 +9,50 @@ use oss_testkit::budget;
 
 use crate::{Fleet, ids, lease};
 
-const MAX_AGE: i64 = 10_000;
+pub(super) const MAX_AGE: i64 = 10_000;
 
 /// Pulls from the next peer in a fixed shuffle, as a node would from a random one.
-struct Peers {
-    nodes: Vec<Arc<Membership>>,
-    me: usize,
-    next: Mutex<usize>,
+pub(super) struct Peers {
+    pub(super) nodes: Vec<Arc<Membership>>,
+    pub(super) me: usize,
+    pub(super) next: Mutex<usize>,
+    /// Ask the digest writer first, as the node's transport source does.
+    pub(super) names: Option<Vec<String>>,
+    /// The index of each node asked, in order.
+    pub(super) asked: Mutex<Vec<usize>>,
 }
 
 impl ViewSource for Peers {
-    fn pull(&self) -> Option<PeerView> {
+    fn pull(&self, attempt: usize) -> Option<PeerView> {
+        if let (Some(names), 0) = (&self.names, attempt) {
+            // As the node's source: with no writer named, or this node
+            // the writer, a random peer is asked.
+            let writer = self.nodes[self.me].digest_writer();
+            let at = writer.and_then(|w| names.iter().position(|n| *n == w));
+            if let Some(at) = at.filter(|at| *at != self.me) {
+                self.asked.lock().unwrap().push(at);
+                return self.nodes[at].export_view();
+            }
+        }
         let mut next = self.next.lock().unwrap();
         *next = (*next * 7 + 13) % 1_000_003;
         let others = self.nodes.len() - 1;
         let at = (self.me + 1 + *next % others) % self.nodes.len();
+        self.asked.lock().unwrap().push(at);
         self.nodes[at].export_view()
     }
 }
 
 /// A source with one fixed answer.
-struct Fixed(Mutex<Option<PeerView>>);
+pub(super) struct Fixed(pub(super) Mutex<Option<PeerView>>);
 
 impl ViewSource for Fixed {
-    fn pull(&self) -> Option<PeerView> {
+    fn pull(&self, _attempt: usize) -> Option<PeerView> {
         self.0.lock().unwrap().take()
     }
 }
 
-fn cfg(max_members: usize) -> LeaseConfig {
+pub(super) fn cfg(max_members: usize) -> LeaseConfig {
     LeaseConfig {
         ttl_millis: 60_000,
         max_members,
@@ -46,7 +61,7 @@ fn cfg(max_members: usize) -> LeaseConfig {
 }
 
 /// `n` enrolled nodes that have each read the store once.
-fn fleet_of(n: usize, f: &Fleet) -> (Vec<String>, Vec<Arc<Membership>>) {
+pub(super) fn fleet_of(n: usize, f: &Fleet) -> (Vec<String>, Vec<Arc<Membership>>) {
     let names: Vec<String> = (0..n).map(|i| format!("n{i:04}")).collect();
     let nodes: Vec<Arc<Membership>> = names
         .iter()
@@ -59,6 +74,15 @@ fn fleet_of(n: usize, f: &Fleet) -> (Vec<String>, Vec<Arc<Membership>>) {
         node.refresh().unwrap();
     }
     (names, nodes)
+}
+
+/// `taker` with its copies of the members of `view` but itself dropped,
+/// as a dead notice drops them, so the view's word on them is taken.
+fn forgetting<'a>(taker: &'a Membership, view: &PeerView) -> &'a Membership {
+    for l in view.live.iter().chain(&view.dead) {
+        taker.forget_held_copy(&l.ephemeral_id);
+    }
+    taker
 }
 
 #[test]
@@ -78,6 +102,7 @@ fn a_young_peer_view_is_taken_and_costs_no_request() {
                 age_millis: 5_000,
                 ..view
             }))),
+            MAX_AGE,
             MAX_AGE,
         )
         .unwrap();
@@ -99,6 +124,7 @@ fn a_view_older_than_the_bound_is_not_taken() {
                 age_millis: MAX_AGE + 1,
                 ..view
             }))),
+            MAX_AGE,
             MAX_AGE,
         )
         .unwrap();
@@ -131,6 +157,7 @@ fn the_digest_writer_always_reads_the_store() {
                 ..view
             }))),
             MAX_AGE,
+            MAX_AGE,
         )
         .unwrap();
     assert_eq!(origin, Origin::Store);
@@ -154,6 +181,7 @@ fn a_pulled_view_keeps_the_age_of_its_store_read() {
                 ..view
             }))),
             MAX_AGE,
+            MAX_AGE,
         )
         .unwrap();
     f.clock.advance(3_000);
@@ -171,7 +199,7 @@ fn an_index_generation_older_than_the_one_held_is_refused() {
     let mut view = nodes[0].export_view().unwrap();
     view.index_generation -= 1;
     let (_, origin) = nodes[2]
-        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE, MAX_AGE)
         .unwrap();
     assert_eq!(origin, Origin::Store);
 }
@@ -182,12 +210,39 @@ fn an_expired_or_revoked_lease_in_a_pulled_view_is_dropped_and_a_long_list_refus
     let (_, nodes) = fleet_of(3, &f);
     let mut view = nodes[0].export_view().unwrap();
     view.live[0].revoked = true;
-    view.live[1].expires_at_millis = 1;
-    let (refreshed, origin) = nodes[2]
-        .refresh_from_peer(&Fixed(Mutex::new(Some(view.clone()))), MAX_AGE)
+    view.live[1].revoked = true;
+    let (refreshed, origin) = forgetting(&nodes[1], &view)
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view.clone()))), MAX_AGE, MAX_AGE)
         .unwrap();
     assert_eq!(origin, Origin::Peer);
-    assert_eq!(ids(&refreshed.live), vec!["n0002"]);
+    assert_eq!(
+        ids(&refreshed.live),
+        vec!["n0001", "n0002"],
+        "the revoked n0000 dropped, its own revoked copy replaced by its lease"
+    );
+    let (refreshed, origin) = nodes[2]
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view.clone()))), MAX_AGE, MAX_AGE)
+        .unwrap();
+    assert_eq!(
+        origin,
+        Origin::Store,
+        "a member this node holds a lasting copy of is left out: the store is read"
+    );
+    assert_eq!(ids(&refreshed.live), vec!["n0000", "n0001", "n0002"]);
+    let mut lapsed = nodes[0].export_view().unwrap();
+    lapsed.live[1].expires_at_millis = 1;
+    // Without its own copy of n0001, only the lapsed copy refuses the view.
+    let before = f.total();
+    let (refreshed, origin) = forgetting(&nodes[2], &lapsed)
+        .refresh_from_peer(&Fixed(Mutex::new(Some(lapsed))), MAX_AGE, MAX_AGE)
+        .unwrap();
+    assert_eq!(
+        origin,
+        Origin::Store,
+        "a copy live when the peer read it and run out since is refused"
+    );
+    assert!(f.total() > before, "it read the store");
+    assert_eq!(ids(&refreshed.live), vec!["n0000", "n0001", "n0002"]);
     let small = Fleet::new();
     let node = small.node_with(cfg(2));
     node.renew(&lease("n0000")).unwrap();
@@ -200,7 +255,7 @@ fn an_expired_or_revoked_lease_in_a_pulled_view_is_dropped_and_a_long_list_refus
     long.age_millis = 0;
     long.index_generation = 0;
     let (_, origin) = node
-        .refresh_from_peer(&Fixed(Mutex::new(Some(long))), MAX_AGE)
+        .refresh_from_peer(&Fixed(Mutex::new(Some(long))), MAX_AGE, MAX_AGE)
         .unwrap();
     assert_eq!(origin, Origin::Store, "more members than the bound");
 }
@@ -212,7 +267,7 @@ fn this_nodes_own_lease_is_in_the_adopted_view_and_it_is_not_reported_as_having_
     let mut view = nodes[0].export_view().unwrap();
     view.live.retain(|l| l.node_id != "n0002");
     let (refreshed, origin) = nodes[2]
-        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE, MAX_AGE)
         .unwrap();
     assert_eq!(origin, Origin::Peer);
     assert!(
@@ -235,13 +290,14 @@ fn a_member_that_died_naming_epochs_is_dead_in_the_adopted_view_not_missing() {
         landed: 0,
     }];
     let dying_id = dying.node_id.clone();
-    view.live[1] = dying;
+    view.live.remove(1);
+    view.dead.push(dying);
     let mut quiet = view.live[0].clone();
     quiet.expires_at_millis = 1;
     quiet.node_id = "n0009".to_owned();
-    view.live.push(quiet);
-    let (refreshed, _) = nodes[2]
-        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+    view.dead.push(quiet);
+    let (refreshed, _) = forgetting(&nodes[2], &view)
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE, MAX_AGE)
         .unwrap();
     assert_eq!(
         refreshed
@@ -264,9 +320,10 @@ fn a_member_that_died_marked_for_quorum_epochs_is_dead_in_the_adopted_view() {
     dying.expires_at_millis = 1;
     dying.quorum_log = true;
     let dying_id = dying.node_id.clone();
-    view.live[1] = dying;
-    let (refreshed, _) = nodes[2]
-        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+    view.live.remove(1);
+    view.dead.push(dying);
+    let (refreshed, _) = forgetting(&nodes[2], &view)
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE, MAX_AGE)
         .unwrap();
     assert_eq!(ids(&refreshed.dead_with_epochs), [dying_id.as_str()]);
 }
@@ -284,6 +341,7 @@ fn a_view_that_is_not_newer_than_the_one_held_is_refused() {
                     age_millis: age,
                     ..view.clone()
                 }))),
+                20_000,
                 20_000,
             )
             .unwrap()
@@ -316,7 +374,7 @@ fn a_repeated_or_malformed_id_in_a_pulled_view_is_dropped() {
     bad.node_id = "a/b".to_owned();
     view.live.push(bad);
     let (refreshed, _) = nodes[2]
-        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE, MAX_AGE)
         .unwrap();
     assert_eq!(ids(&refreshed.live), ["n0000", "n0001", "n0002"]);
 }
@@ -343,7 +401,7 @@ fn bounded(max: usize, live: usize, dead: usize) -> (Origin, Vec<String>) {
         .for_each(|l| l.expires_at_millis = i64::MAX);
     view.dead = (0..dead).map(|i| lease(&format!("d{i:04}"))).collect();
     let (refreshed, origin) = node
-        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE, MAX_AGE)
         .unwrap();
     (
         origin,
@@ -369,46 +427,6 @@ fn a_view_with_exactly_the_most_members_is_taken_and_one_more_in_either_list_is_
     );
 }
 
-#[test]
-fn of_a_node_listed_twice_the_later_expiry_wins_whatever_the_order_and_a_tie_keeps_the_first() {
-    let f = Fleet::new();
-    let (_, nodes) = fleet_of(3, &f);
-    let base = nodes[0].export_view().unwrap();
-    let pick = |first: (i64, &str), second: (i64, &str)| {
-        let mut view = base.clone();
-        view.live.retain(|l| l.node_id != "n0001");
-        for (expiry, address) in [first, second] {
-            let mut l = lease("n0001");
-            l.expires_at_millis = expiry;
-            l.address = address.to_owned();
-            view.live.push(l);
-        }
-        let (refreshed, _) = nodes[2]
-            .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
-            .unwrap();
-        let held = refreshed
-            .live
-            .iter()
-            .find(|l| l.node_id == "n0001")
-            .unwrap();
-        (held.expires_at_millis, held.address.clone())
-    };
-    let soon = f.clock.now() + 50_000;
-    assert_eq!(
-        pick((soon, "a"), (soon + 5, "b")),
-        (soon + 5, "b".to_owned())
-    );
-    assert_eq!(
-        pick((soon + 5, "a"), (soon, "b")),
-        (soon + 5, "a".to_owned())
-    );
-    assert_eq!(
-        pick((soon, "a"), (soon, "b")),
-        (soon, "a".to_owned()),
-        "a tie keeps the first"
-    );
-}
-
 /// The GETs of an idle hour of 20 nodes, each advancing the clock by
 /// `step` millis before its turn so that, with `step` of 1,000, the nodes
 /// tick spread over the refresh period as real ones do: the writer's and
@@ -422,6 +440,8 @@ fn idle_hour(step: i64) -> (u64, u64, u64) {
             nodes: nodes.clone(),
             me,
             next: Mutex::new(me + 1),
+            names: Some(names.clone()),
+            asked: Mutex::default(),
         })
         .collect();
     let (mut writer, mut others, mut puts, mut lists) = (0u64, 0u64, 0u64, 0u64);
@@ -433,7 +453,14 @@ fn idle_hour(step: i64) -> (u64, u64, u64) {
             f.clock.advance(step);
             let (g, p, l) = (f.count(S3Op::Get), f.count(S3Op::Put), f.count(S3Op::List));
             nodes[i].renew(&lease(&names[i])).unwrap();
-            nodes[i].refresh_from_peer(&sources[i], 20_000).unwrap();
+            let (refreshed, _) = nodes[i]
+                .refresh_from_peer(&sources[i], 20_000, 25_000)
+                .unwrap();
+            assert_eq!(
+                refreshed.live.len(),
+                n,
+                "every node of the idle fleet is live in every view taken"
+            );
             let gets = f.count(S3Op::Get) - g;
             if i == 0 {
                 writer += gets;

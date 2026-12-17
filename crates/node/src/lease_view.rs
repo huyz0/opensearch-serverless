@@ -59,8 +59,9 @@ impl Handler for ViewHandler {
     }
 }
 
-/// Pulls a view from a random live peer, one in the node's own zone when
-/// there is one.
+/// Pulls a view from the digest writer first when it is in this node's
+/// zone, its copies being the freshest, then from a random live peer, one in
+/// the node's own zone when there is one.
 pub struct TransportViewSource {
     client: Arc<Client>,
     auth: Arc<Authenticator>,
@@ -115,15 +116,45 @@ pub(crate) fn choose<'a>(leases: &'a [NodeLease], me: &str, roll: u64) -> Option
     candidates.get(at).copied()
 }
 
+/// The digest writer's lease when it is another live node in this node's
+/// zone: a pull from another zone is billed by the byte, so a writer
+/// elsewhere is not asked first.
+pub(crate) fn near_writer<'a>(
+    leases: &'a [NodeLease],
+    me: &str,
+    writer: &str,
+) -> Option<&'a NodeLease> {
+    let zone = leases.iter().find(|l| l.node_id == me)?.zone();
+    leases
+        .iter()
+        .find(|l| l.node_id == writer && l.node_id != me && !l.revoked && l.zone() == zone)
+}
+
+/// The peer a pull asks: the digest writer when one is named and
+/// [`near_writer`] allows it, else [`choose`]'s pick.
+pub(crate) fn target<'a>(
+    leases: &'a [NodeLease],
+    me: &str,
+    writer: Option<&str>,
+    roll: u64,
+) -> Option<&'a NodeLease> {
+    writer
+        .and_then(|w| near_writer(leases, me, w))
+        .or_else(|| choose(leases, me, roll))
+}
+
 fn roll() -> u64 {
     use std::hash::BuildHasher;
     std::collections::hash_map::RandomState::new().hash_one(Instant::now())
 }
 
 impl ViewSource for TransportViewSource {
-    fn pull(&self) -> Option<PeerView> {
+    fn pull(&self, attempt: usize) -> Option<PeerView> {
         let leases = self.membership.current();
-        let lease = choose(&leases, &self.node_id, roll())?;
+        let writer = (attempt == 0)
+            .then(|| self.membership.digest_writer())
+            .flatten();
+        let lease = target(&leases, &self.node_id, writer.as_deref(), roll())?;
         let address: SocketAddr = lease.address.parse().ok()?;
         let mac = self.auth.sign(
             VIEW_ACTION,
@@ -210,6 +241,52 @@ mod tests {
             Some("b")
         );
         assert!(choose(&[lease("me", None)], "me", 0).is_none(), "alone");
+    }
+
+    #[test]
+    fn the_digest_writer_is_asked_first_only_from_its_own_zone() {
+        let mut revoked = lease("w", Some("a"));
+        revoked.revoked = true;
+        let near = |leases: &[NodeLease], me: &str| {
+            near_writer(leases, me, "w").map(|l| l.node_id.clone())
+        };
+        let zoned = [
+            lease("w", Some("a")),
+            lease("me", Some("a")),
+            lease("far", Some("b")),
+        ];
+        assert_eq!(near(&zoned, "me").as_deref(), Some("w"));
+        assert_eq!(near(&zoned, "far"), None, "another zone");
+        assert_eq!(near(&zoned, "w"), None, "this node writes it");
+        assert_eq!(
+            near(&[revoked, lease("me", Some("a"))], "me"),
+            None,
+            "revoked"
+        );
+        assert_eq!(near(&[lease("me", Some("a"))], "me"), None, "not listed");
+        let unzoned = [lease("w", None), lease("me", None)];
+        assert_eq!(near(&unzoned, "me").as_deref(), Some("w"), "one zone");
+        let with_peer = [
+            lease("w", Some("a")),
+            lease("me", Some("a")),
+            lease("c", Some("a")),
+            lease("far", Some("b")),
+            lease("far2", Some("b")),
+        ];
+        let id = |l: Option<&NodeLease>| l.map(|l| l.node_id.clone());
+        for roll in 0..16 {
+            assert_eq!(
+                id(target(&with_peer, "me", Some("w"), roll)).as_deref(),
+                Some("w")
+            );
+            assert_ne!(
+                id(target(&with_peer, "far", Some("w"), roll)).as_deref(),
+                Some("w"),
+                "another zone's writer is not asked: a peer of the own zone is"
+            );
+            assert!(target(&with_peer, "far", Some("w"), roll).is_some());
+            assert!(target(&with_peer, "me", None, roll).is_some(), "none named");
+        }
     }
 
     #[test]

@@ -53,6 +53,10 @@ pub(crate) struct View {
     pub(super) dead_held: HashMap<String, DeadHeld>,
     /// Every listed dead lease not yet pruned, as the last refresh found it.
     pub(super) expired: Vec<DeadLease>,
+    /// When this node last dropped a held copy for news of a dead or
+    /// revoked process, by the lease clock: a peer's view read before then
+    /// may still show that process live, so it is refused.
+    pub(super) peer_views_from: i64,
 }
 
 impl View {
@@ -85,6 +89,7 @@ impl View {
             dead_held: HashMap::new(),
             // ALLOC: none until a refresh finds a dead lease.
             expired: Vec::new(),
+            peer_views_from: i64::MIN,
         }
     }
 }

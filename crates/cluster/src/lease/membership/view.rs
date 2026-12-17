@@ -54,7 +54,9 @@ impl Membership {
     /// read again, one GET, and reported dead rather than live from the
     /// copy held. No request.
     pub fn forget_held_copy(&self, ephemeral_id: &str) {
+        let now = self.clock.now_millis();
         let mut view = lock(&self.view);
+        view.peer_views_from = view.peer_views_from.max(now);
         let held: Vec<String> = view
             .last_read
             .iter()

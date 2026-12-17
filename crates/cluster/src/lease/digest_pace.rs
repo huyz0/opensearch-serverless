@@ -19,7 +19,7 @@ use std::sync::atomic::Ordering;
 use super::early_revoke::DIGEST_FAST_MIN_MEMBERS;
 use super::lock;
 use super::membership::Membership;
-use oss_format::NodeLease;
+use oss_format::{NodeLease, java_order};
 
 impl Membership {
     /// Writes the digest twice a renewal period from `members` live members
@@ -68,5 +68,23 @@ impl Membership {
         let lifetime = held.lifetime_millis.unwrap_or(ttl);
         let due = held.renewed_at_millis(ttl).saturating_add(lifetime / 3);
         own != Some(held.node_id.as_str()) && !held.revoked && !held.is_expired_at(now) && now < due
+    }
+
+    /// The node most likely writing the digest as this node last observed
+    /// the fleet: the first member by id whose copy is live now (neither
+    /// revoked nor run out). A peer view asks it first: its copies are the
+    /// freshest. Unlike the rule that decides whether this node writes it,
+    /// which counts a member for a lifetime after its copy ran out, a
+    /// member whose copy ran out is skipped: it is likely gone, and asking
+    /// it would spend a pull's deadline. No request.
+    #[must_use]
+    pub fn digest_writer(&self) -> Option<String> {
+        let now = self.clock.now_millis();
+        lock(&self.observed)
+            .iter()
+            .filter(|m| !m.is_expired_at(now))
+            .min_by(|a, b| java_order(&a.node_id, &b.node_id))
+            // ALLOC: one node id a refresh.
+            .map(|m| m.node_id.clone())
     }
 }

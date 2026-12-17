@@ -63,10 +63,22 @@ struct Peers {
     nodes: Vec<Arc<Membership>>,
     me: usize,
     next: Mutex<usize>,
+    names: Vec<String>,
+    /// Ask the digest writer first, as the node's transport source does.
+    writer_first: bool,
 }
 
 impl ViewSource for Peers {
-    fn pull(&self) -> Option<PeerView> {
+    fn pull(&self, attempt: usize) -> Option<PeerView> {
+        if self.writer_first && attempt == 0 {
+            // As the node's source: with no writer named, or this node
+            // the writer, a random peer is asked.
+            let writer = self.nodes[self.me].digest_writer();
+            let at = writer.and_then(|w| self.names.iter().position(|n| *n == w));
+            if let Some(at) = at.filter(|at| *at != self.me) {
+                return self.nodes[at].export_view();
+            }
+        }
         let mut next = self.next.lock().unwrap();
         *next = (*next * 7 + 13) % 1_000_003;
         let others = self.nodes.len() - 1;
@@ -86,6 +98,16 @@ fn hour_shifted(n: usize, fast_min: usize, shift: &dyn Fn(usize) -> i64) -> Hour
 /// [`hour_shifted`], each refresh first asking a peer for its view no older
 /// than a period when `peer_view` is set (`serverless.lease.peer_view`).
 fn hour_with(n: usize, fast_min: usize, shift: &dyn Fn(usize) -> i64, peer_view: bool) -> Hour {
+    hour_peer(n, fast_min, shift, peer_view, false)
+}
+
+fn hour_peer(
+    n: usize,
+    fast_min: usize,
+    shift: &dyn Fn(usize) -> i64,
+    peer_view: bool,
+    writer_first: bool,
+) -> Hour {
     let f = Fleet::new();
     let cfg = LeaseConfig {
         ttl_millis: 60_000,
@@ -99,6 +121,8 @@ fn hour_with(n: usize, fast_min: usize, shift: &dyn Fn(usize) -> i64, peer_view:
             nodes: nodes.clone(),
             me,
             next: Mutex::new(me + 1),
+            names: names.clone(),
+            writer_first,
         })
         .collect();
     for node in &nodes {
@@ -132,7 +156,9 @@ fn hour_with(n: usize, fast_min: usize, shift: &dyn Fn(usize) -> i64, peer_view:
         }
         if periodic || nodes[i].digest_due() {
             if peer_view {
-                nodes[i].refresh_from_peer(&sources[i], PERIOD).unwrap();
+                nodes[i]
+                    .refresh_from_peer(&sources[i], PERIOD, PERIOD + TICK)
+                    .unwrap();
             } else {
                 nodes[i].refresh().unwrap();
             }
@@ -245,5 +271,21 @@ fn measure_lease_reads_with_peer_views() {
                 peer.puts
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "a measurement: prints reads an hour from the store, from random peers and from the digest writer first"]
+fn measure_peer_views_asking_the_digest_writer_first() {
+    for n in [12, 20, 50, 100] {
+        let store = hour(n, 20);
+        let random = hour_peer(n, 20, &|_| 0, true, false);
+        let writer = hour_peer(n, 20, &|_| 0, true, true);
+        println!(
+            "n={n}: store {} | random peer {} | digest writer first {}",
+            store.reads(),
+            random.reads(),
+            writer.reads()
+        );
     }
 }

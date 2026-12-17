@@ -10,6 +10,8 @@
 - `oss-transport` gains the action `internal:serverless/lease/view`: no request body; the answer carries the age, the generation and the two lease lists as their own bytes, each list bounded by `MAX_VIEW_LEASES`.
 - `oss-node` answers it (`ViewHandler`) and pulls it (`TransportViewSource`): a random live peer of the node's own zone first, else any, never itself or a revoked one, a 500 ms deadline, signed like the other lease actions. A Java node has no handler; that is no answer and costs a store read.
 - Setting `serverless.lease.peer_view` (`OSS_LEASE_PEER_VIEW`), default off, read when a node starts. With it on the lease thread calls `refresh_from_peer` with `max_age` equal to the refresh period (a third of the lifetime).
+- A view is refused whole, and the store read, when it would leave a live member looking gone at this node's next refresh (Z36 of [zone-loss-takeover](../zone-loss-takeover/RESULTS.md)): a copy in it runs out within `next_refresh_millis` (the refresh period and the lease thread's longest tick) plus the skew margin, or within half a lifetime, which a store refresh would re-read; a copy live when the peer read it has run out since; it leaves out, or shows dead, a member of which this node holds a copy lasting that long; or it was read before this node last dropped a held copy for a dead notice (`forget_held_copy`). Of a live member the later of the pulled and the held copy is kept. Re-reading each short copy instead grows with nodes squared (Z35) and was dropped.
+- The first of the two pulls goes to the digest writer (`Membership::digest_writer`, the first member by id whose copy is live), whose copies are the freshest, when it is in this node's zone; otherwise, and on the second pull, a random peer as before.
 - Not changed: the lease, its renewal and cadence, the digest and who writes it, `revoke`, `is_live`, every `lease.*` row, the formats, any liveness rule. A pulled view is advisory exactly as the refreshed view is.
 
 ## Acceptance criteria
@@ -29,6 +31,11 @@
 - AC-14: a view whose store read is older than the one held is refused; a clock that went back withholds the exported view until a store read replaces it.
 - AC-15: repeated and malformed node ids in a pulled view are dropped.
 - AC-16: with nodes ticking spread over the refresh period the others' reads stay at the row `lease.peer_view.idle.spread_others_gets_per_hour`.
+- AC-17: a view with a copy that runs out before the next refresh and the skew margin, or within half a lifetime, is refused and the store read; one whose copies outlast both is taken with no request.
+- AC-18: a view holding a copy that was live when the peer read it and has run out since, or leaving out a member this node holds a lasting copy of, is refused and the store read.
+- AC-19: a view read before this node dropped a held copy for a dead notice, or showing dead a member this node holds a lasting live copy of, is refused.
+- AC-20: in the idle hours of 20 nodes every view taken keeps every node live.
+- AC-21: the first pull asks the digest writer when it is another live node of this node's zone (one zone when none are named), never itself, a revoked node or one of another zone.
 - AC-11: the setting is off unless set, and a value that is not a boolean refuses boot.
 
 ## Test plan
@@ -37,7 +44,7 @@
 
 ## S3 request budget
 
-Rows `lease.peer_view.idle.writer_gets_per_hour`, `others_gets_per_hour` and `lists_per_hour` in [request-budgets](../../request-budgets.md). Renewal PUTs are unchanged. Transport cost: one call a refresh period a node, the answer about 300 bytes a member; a zone-local peer is asked first because cross-zone transfer is billed.
+Rows `lease.peer_view.idle.writer_gets_per_hour`, `others_gets_per_hour` and `lists_per_hour` in [request-budgets](../../request-budgets.md). Renewal PUTs are unchanged. Transport cost: up to two calls a refresh period a node, the answer about 300 bytes a member; the digest writer, then a random peer, both of the own zone when there is one, because cross-zone transfer is billed. The digest writer answers about N/20 pulls a second from its own zone (about 2 a second at 100 nodes in 3 zones). Simulated reads an hour (`phase.rs::measure_peer_views_asking_the_digest_writer_first`, provisional): 20 nodes 11,570 from the store against 4,796; 100 nodes 56,970 against 21,676.
 
 ## Switch
 
@@ -46,4 +53,6 @@ Rows `lease.peer_view.idle.writer_gets_per_hour`, `others_gets_per_hour` and `li
 ## Risks
 
 - A pulled view is up to one refresh period older than a store read, so a view can be up to about two periods old where it was one. Nothing that decides ownership reads it; a join is announced; a death shows at expiry, a lifetime away.
+- One node that crashes makes every taker refuse every view while its last copy runs down (about 30 to 40 s): the fleet reads the store as it would without the setting for that window.
+- The digest writer answers more pulls than other nodes; a slow or gone writer costs one 500 ms deadline before the second pull.
 - Views pass between peers but their age never resets, so no loop of stale views can outlive the bound.
