@@ -372,3 +372,14 @@ The idle hour of Z35, reads an hour by all nodes. Instead of re-reading short co
 In the peer-view test rig without the digest pace (`peer_view.rs` idle hour, nodes one second apart, so the row `lease.peer_view.idle.spread_others_gets_per_hour`), the other 19 nodes read 9,296 an hour with the setting against 13,256 reading the store each time (measured once with a throwaway variant of the same rig); the row was 2,697 while unsafe views were taken.
 
 A refusal costs exactly a store refresh, so no row costs more than the store path, and the reads grow with nodes, not their square. Two design reviews agreed on the design with changes, all made: a refresh after a dead notice reads the store, a view leaving out or showing dead a member held live is refused, the horizon is at least half a lifetime, the writer is asked first only in its own zone. Transport bytes, a crash (every view refused while its copy runs down) and the writer's pull load are measured on booted fleets before any default changes; the setting stays off.
+
+Booted (provisional: one sandbox), `crates/node/tests/peer_view_procs.rs` (ignored): node processes in three zones over the S3 emulator, 60 s leases, the shipped heartbeat mode, idle; three minutes counted, then 90 s after one node is killed. Members reads are the store's; transport is what all running nodes sent. Raw output: project files zone-loss/z36-peer-view-procs-12.txt, z36-peer-view-procs-20.txt.
+
+| nodes | peer view | members reads a minute, idle | one killed | transport KB a minute, idle |
+|---|---|---|---|---|
+| 12 | off | 185.7, 183.7 | 160.0, 156.7 | 171.7, 170.7 |
+| 12 | on | 138.3, 135.3 | 124.0, 125.3 | 346.6, 337.5 |
+| 20 | off | 189.0 | 224.0 | 291.2 |
+| 20 | on | 102.3 | 141.3 | 729.7 |
+
+With the setting, members reads fall 26% at 12 nodes and 46% at 20, and stay lower while a killed node's lease runs down. The views add about 170 KB a minute at 12 nodes and 440 KB at 20, all asked of peers in the asker's own zone when it has one.

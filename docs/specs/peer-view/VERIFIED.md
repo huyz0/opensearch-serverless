@@ -22,3 +22,4 @@
 - AC-20: `an_idle_hour_with_peer_views_costs_what_the_table_says` and `an_idle_hour_with_nodes_ticking_spread_over_the_period_costs_what_the_table_says` assert it on every refresh (cluster).
 - AC-21: `the_first_pull_of_a_refresh_asks_the_digest_writer` (cluster, `tests/leases/peer_view_refusals.rs`) and `the_digest_writer_is_asked_first_only_from_its_own_zone` (node, `src/lease_view.rs`).
 - Planted 2026-12-17: dropping the lapsed-copy check, the left-out/dead check, the dead-notice check or the half-lifetime floor each turned a test above red.
+- Booted fleets (not an AC, provisional): `crates/node/tests/peer_view_procs.rs` (ignored, run by hand 2026-12-17; zone-loss-takeover RESULTS Z36): members reads a minute 185 off against 137 on at 12 nodes, 189 against 102 at 20, transport +170 KB and +440 KB a minute.
