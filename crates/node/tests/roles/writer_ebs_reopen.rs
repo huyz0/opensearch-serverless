@@ -5,7 +5,7 @@
 
 use oss_writer::bulk::ItemResult;
 
-use super::writer_ebs_takeover::{create_ebs, give_quorum_log, quorum, takeover};
+use super::writer_ebs_takeover::{create_ebs, give_quorum_log, head_of, quorum, takeover};
 use super::writer_takeover::{cluster, node_with, seq, write};
 
 #[test]
@@ -46,5 +46,65 @@ fn version(result: &ItemResult) -> i64 {
     match result {
         ItemResult::Written { written, .. } => written.version,
         other => panic!("{other:?}"),
+    }
+}
+
+// docs/specs/ebs-own-reopen AC-5 at the node: a successor on another node
+// takes the shard at the same moment its writer reopens it. The shard
+// head's swap leaves one holder, and every acknowledged write is on it.
+#[test]
+fn a_successor_racing_the_reopen_leaves_one_head_holder_and_loses_nothing() {
+    let c = cluster();
+    let q = quorum();
+    create_ebs(&c, "logs", "u1");
+    let (taking, predecessors) = takeover(&c);
+    // node-1 judges heads by the clock; node-2 an hour on, so it may take
+    // node-1's head at any moment.
+    let one = node_with(&c, "node-1", 1, false, Some(taking), None);
+    give_quorum_log(&c, &q, "node-1", &one, Some(&predecessors));
+    let (taking_two, predecessors_two) = takeover(&c);
+    let two = node_with(&c, "node-2", 2, true, Some(taking_two), None);
+    give_quorum_log(&c, &q, "node-2", &two, Some(&predecessors_two));
+    assert_eq!(seq(&write(&one.role, "a")), 0);
+    assert_eq!(seq(&write(&one.role, "b")), 1);
+    q.replicas.kill("node-2");
+    q.replicas.kill("p-c");
+    assert!(matches!(
+        write(&one.role, "c"),
+        ItemResult::Failed { status: 503, .. }
+    ));
+    q.replicas.revive("node-2");
+    q.replicas.revive("p-c");
+    // The reopen on node-1 and the takeover on node-2 at once.
+    let barrier = std::sync::Barrier::new(2);
+    let (d, e) = std::thread::scope(|s| {
+        let d = s.spawn(|| {
+            barrier.wait();
+            write(&one.role, "d")
+        });
+        let e = s.spawn(|| {
+            barrier.wait();
+            write(&two.role, "e")
+        });
+        (d.join().unwrap(), e.join().unwrap())
+    });
+    // After the race the head names one holder.
+    let holder = head_of(&c).owner_node_id.expect("a holder");
+    let winner = if holder == "node-2" { &two } else { &one };
+    // Every acknowledged write is on the holder: writing it again makes
+    // its second version.
+    let mut acked = vec!["a", "b"];
+    if matches!(d, ItemResult::Written { .. }) {
+        acked.push("d");
+    }
+    if matches!(e, ItemResult::Written { .. }) {
+        acked.push("e");
+    }
+    for id in acked {
+        assert_eq!(
+            version(&write(&winner.role, id)),
+            2,
+            "{id} kept: {d:?} {e:?}"
+        );
     }
 }
