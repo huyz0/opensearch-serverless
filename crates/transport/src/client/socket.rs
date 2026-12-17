@@ -19,6 +19,7 @@ pub(super) fn send_and_wait(
     answer: &Receiver<Result<HeldFrame, CallError>>,
     (deadline, give_up): (Instant, &dyn Fn() -> bool),
     traffic: &Traffic,
+    written: impl FnOnce(),
 ) -> Result<HeldFrame, CallError> {
     {
         let mut writer = connection
@@ -34,6 +35,7 @@ pub(super) fn send_and_wait(
         }
         traffic.sent(frame.len());
     }
+    written();
     loop {
         let left = remaining(deadline)?;
         match answer.recv_timeout(left.min(GIVE_UP_EVERY)) {

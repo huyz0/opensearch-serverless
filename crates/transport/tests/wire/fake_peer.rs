@@ -38,19 +38,19 @@ fn fake(script: impl FnOnce(TcpStream) + Send + 'static) -> PeerId {
 
 /// Keeps the socket open until the client closes it (or the read timeout
 /// passes), instead of guessing how long the client needs it.
-fn hold_until_closed(stream: &mut TcpStream) {
+pub(crate) fn hold_until_closed(stream: &mut TcpStream) {
     let mut byte = [0u8; 64];
     while matches!(stream.read(&mut byte), Ok(n) if n > 0) {}
 }
 
-fn request_id(stream: &mut TcpStream) -> i64 {
+pub(crate) fn request_id(stream: &mut TcpStream) -> i64 {
     frame::decode(&receive(stream), MIB)
         .unwrap()
         .header
         .request_id
 }
 
-fn answer(
+pub(crate) fn answer(
     stream: &mut TcpStream,
     id: i64,
     handshake: bool,
@@ -76,7 +76,7 @@ fn fail(stream: &mut TcpStream, id: i64, failure: &RemoteException) {
 }
 
 /// Reads a request, checking its action, and returns its id.
-fn expect(stream: &mut TcpStream, action: &str) -> i64 {
+pub(crate) fn expect(stream: &mut TcpStream, action: &str) -> i64 {
     let bytes = receive(stream);
     let frame = frame::decode(&bytes, MIB).unwrap();
     assert_eq!(frame.variable.action, action);
@@ -85,7 +85,7 @@ fn expect(stream: &mut TcpStream, action: &str) -> i64 {
 
 /// Answers both handshakes as a node at 3.10.0, after a stray response
 /// the client must skip.
-fn handshakes(stream: &mut TcpStream) {
+pub(crate) fn handshakes(stream: &mut TcpStream) {
     let id = expect(stream, TCP_HANDSHAKE_ACTION);
     answer(stream, id + 7, true, |o| o.bytes(b"stray"));
     answer(stream, id, true, |o| {
@@ -105,7 +105,7 @@ fn handshakes(stream: &mut TcpStream) {
     });
 }
 
-fn client() -> Client {
+pub(crate) fn client() -> Client {
     Client::new(
         ClientConfig {
             max_frame_bytes: 4096,

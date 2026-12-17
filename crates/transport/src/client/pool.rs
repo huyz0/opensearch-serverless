@@ -6,21 +6,26 @@ use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::close::Joined;
 use super::socket::{GIVE_UP_EVERY, before_send};
 use super::{CallError, Client, Connection, PeerId};
 
 impl Client {
-    /// A socket to `peer` with room for another request, opened if none has.
+    /// A socket to `peer` with room for another request, opened if none
+    /// has, with this call counted on it under the pool's lock, so a retire
+    /// never closes a socket a call was just handed.
     ///
     /// An idle socket is reused; otherwise a socket is opened while the
     /// peer has fewer than `connections_per_peer` open or opening; at the
-    /// cap the least busy is shared. A socket to another process at the
-    /// address (another ephemeral id) is closed, never reused.
+    /// cap the least busy is shared. A retired socket counts against the
+    /// cap until it closes but takes no new call. A socket to another
+    /// process at the address (another ephemeral id) is closed, never
+    /// reused.
     pub(super) fn connection(
         &self,
         peer: &PeerId,
         (deadline, give_up): (Instant, &dyn Fn() -> bool),
-    ) -> Result<Arc<Connection>, CallError> {
+    ) -> Result<Joined, CallError> {
         // A wait for room asks `give_up` once a slice, not once a spin:
         // nothing has been sent while it waits.
         let mut asked = Slices(Instant::now());
@@ -43,10 +48,11 @@ impl Client {
                 let least_busy = slot
                     .connections
                     .iter()
+                    .filter(|c| !c.retired.load(Ordering::Acquire))
                     .min_by_key(|c| c.in_flight.load(Ordering::Acquire))
                     .filter(|c| !room || c.in_flight.load(Ordering::Acquire) == 0);
                 if let Some(c) = least_busy {
-                    return Ok(Arc::clone(c));
+                    return Ok(Joined::new(Arc::clone(c)));
                 }
                 if room {
                     slot.opening = slot.opening.saturating_add(1);
@@ -71,7 +77,7 @@ impl Client {
             match opened {
                 Ok(Some(connection)) => {
                     slot.connections.push(Arc::clone(&connection));
-                    return Ok(connection);
+                    return Ok(Joined::new(connection));
                 }
                 Ok(None) => {
                     drop(peers);
