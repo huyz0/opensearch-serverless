@@ -9,7 +9,9 @@
 //! Six nodes, two in each of three zones, one shard of two copies in two
 //! zones, written through a node outside the zone that is lost: once the
 //! zone of the shard's writer (a takeover from holders) and once a zone
-//! holding a holder only.
+//! holding a holder only. A fourth case starts eight nodes in four zones
+//! with degraded epochs off and loses the writer's zone. Each case ends by
+//! showing the no-upload check sees a hybrid index's publish.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 // ARITH: test offsets, counts and deadlines are small; an overflow panics the test.
@@ -107,6 +109,32 @@ fn serves_all(addr: std::net::SocketAddr, ids: &[u32]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Writes a document to a hybrid index `control` through `addr` and waits
+/// until its segment bytes show in a node pack in the bucket at `root` (a
+/// small hybrid shard packs), so `pack_objects` is shown to see them.
+fn hybrid_uploads(addr: std::net::SocketAddr, root: &std::path::Path) {
+    assert!(
+        until(30, || support::request(addr, "PUT", "/control", None)
+            .status
+            == 200),
+        "control created"
+    );
+    assert!(
+        until(30, || {
+            let put = support::request(addr, "PUT", "/control/_doc/1", Some(br#"{"n":1}"#));
+            (200..300).contains(&put.status)
+        }),
+        "control written"
+    );
+    assert!(
+        until(30, || {
+            let _ = support::request(addr, "POST", "/control/_refresh", None);
+            !ebs_rig::pack_objects(root).is_empty()
+        }),
+        "a small hybrid shard's publish shows no node pack: the no-upload check is blind to packs"
+    );
 }
 
 /// Both tests start six nodes with leases of 3 s: one at a time.
@@ -210,6 +238,11 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
     stop.store(true, Ordering::Relaxed);
     let outage = writer.join().expect("writer thread");
     let after_loss = outage.acked.iter().filter(|(_, at)| *at > dead_at).count();
+    let first_after_loss = outage
+        .acked
+        .iter()
+        .find(|(_, at)| *at > dead_at)
+        .map(|(_, at)| at.saturating_duration_since(dead_at));
     assert!(
         outage.acked.iter().any(|(_, at)| *at < killed),
         "no document acknowledged before the loss"
@@ -261,15 +294,10 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
             outage.refused,
             outage.last_refusal
         );
-        let first = outage
-            .acked
-            .iter()
-            .find(|(_, at)| *at > dead_at)
-            .map(|(_, at)| at.saturating_duration_since(dead_at));
         // A provisional bound: leases of 3 s and a takeover, on one sandbox.
         assert!(
-            first.is_some_and(|d| d < Duration::from_secs(30)),
-            "writes resumed within 30 s of the loss: {first:?}"
+            first_after_loss.is_some_and(|d| d < Duration::from_secs(30)),
+            "writes resumed within 30 s of the loss: {first_after_loss:?}"
         );
     }
     let ids: Vec<u32> = outage.acked.iter().map(|(id, _)| *id).collect();
@@ -280,9 +308,24 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
             "a survivor opened a degraded epoch: {all:?}"
         );
     }
+    if writer_zone && zone_count == 4 {
+        // Degraded epochs are off: the successor's epoch has a peer in each
+        // of two zones besides its own, which only the fourth zone leaves.
+        let all: Vec<String> = f.live().iter().map(|n| quorum_stats(n)).collect();
+        assert!(
+            all.iter()
+                .any(|t| t.contains("\"degraded\":{") && t.contains("\"opens\":")),
+            "the degraded counts are shown: {all:?}"
+        );
+        assert!(
+            all.iter().all(|t| degraded_count(t, "opens") == 0),
+            "no survivor opened a degraded epoch: {all:?}"
+        );
+    }
     // Reads of every acknowledged document, from holders alone.
     let _ = support::request(addr, "POST", "/kept/_refresh", None);
-    let objects_during = support::segment_objects(&f.root, "kept");
+    let mut objects_during = support::segment_objects(&f.root, "kept");
+    objects_during.extend(ebs_rig::pack_objects(&f.root));
     assert!(
         objects_during.is_empty(),
         "segment objects after writes through a zone loss: {objects_during:?}"
@@ -362,11 +405,15 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
         );
     }
     let _ = support::request(addr, "POST", "/kept/_refresh", None);
-    let objects_after = support::segment_objects(&f.root, "kept");
+    let mut objects_after = support::segment_objects(&f.root, "kept");
+    objects_after.extend(ebs_rig::pack_objects(&f.root));
     assert!(
         objects_after.is_empty(),
         "segment objects after the zone returned: {objects_after:?}"
     );
+    // The check can fail: a hybrid index's publish in the same bucket puts
+    // segment bytes where it looks (a small shard's in a node pack).
+    hybrid_uploads(addr, &f.root);
     for (name, at) in [("survivor", addr), ("returned", back)] {
         let mut seen = serves_all(at, &ids);
         if seen.is_err() {
@@ -383,8 +430,8 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
         );
     }
     println!(
-        "EA-viii zone loss ({}): {} documents acknowledged, {after_loss} after the loss, {} refused; \
-         kill returned {:.1}s, lost zone's lines copied up {:.1}s after the kill, first write \
+        "EA-viii zone loss ({}): {} documents acknowledged, {after_loss} after the loss, {} refused, first \
+         {:.1}s after the kill; kill returned {:.1}s, lost zone's lines copied up {:.1}s after the kill, first write \
          {:.1}s and settled {:.1}s after the zone returned; segment objects in the bucket: \
          {} then {}",
         if writer_zone && zone_count == 4 {
@@ -398,6 +445,7 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
         },
         ids.len(),
         outage.refused,
+        first_after_loss.map_or(f64::NAN, |d| d.as_secs_f64()),
         kill_returned.as_secs_f64(),
         repaired.as_secs_f64(),
         resumed.as_secs_f64(),
@@ -426,8 +474,9 @@ fn a_lost_holder_zone_loses_no_acknowledged_document() {
 }
 
 // docs/specs/ebs-accept AC-9 (EA-viii): a fourth zone lets a takeover open
-// an epoch on the two zones besides the successor's, so writes resume.
+// an epoch on the two zones besides the successor's, so writes resume with
+// degraded epochs off.
 #[test]
 fn a_lost_writer_zone_with_a_fourth_zone_resumes_writes() {
-    lose_zone(true, 4, true);
+    lose_zone(true, 4, false);
 }
