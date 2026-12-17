@@ -10,9 +10,9 @@
 #   scripts/mutants.sh --all      every mutant in the workspace (nightly; slow)
 #   scripts/mutants.sh -- ARGS    extra arguments for cargo mutants
 #
-# In --pr mode a missed mutant fails; running out of time only warns, because
-# the nightly sweep tests every mutant and the PR's Evidence names the local
-# diff run. See docs/ci.md.
+# In --pr mode a missed mutant fails, including beside the time cap. Running
+# out of time with no observed miss only warns, because the nightly sweep
+# tests every mutant and the PR's Evidence names the local diff run. See docs/ci.md.
 #
 # Caveat (from pstore): the diff mode mutates the code under test only, so a
 # change to tests alone yields no mutants. The full run covers that.
@@ -90,9 +90,10 @@ fi
 # (mutants.out/missed.txt is not empty), and exits 2.
 settle() {
   local rc=$1
+  local outcomes=${2:-mutants.out}
   if [ "$rc" -eq 3 ]; then
     echo "::warning::mutants: some mutants timed out; a mutant that hangs the tests is detected"
-    if [ -s mutants.out/missed.txt ]; then
+    if [ -s "$outcomes/missed.txt" ]; then
       echo "::error::mutants: missed mutants (see MISSED above) beside the timeouts"
       return 2
     fi
@@ -134,19 +135,29 @@ if [ -z "$shard" ]; then
   exit 0
 fi
 echo "mutants: $count in the diff; testing shard $shard (budget ${MUTANTS_BUDGET:-40})"
+# A cap can interrupt cargo-mutants before it rotates its old output. Own a
+# fresh output directory so neither the summary nor the verdict reads stale
+# results, including when CARGO_MUTANTS_OUTPUT names a previous run.
+output=$(mktemp -d "${TMPDIR:-/tmp}/oss-mutants.XXXXXX")
+outcomes="$output/mutants.out"
+echo "mutants: this run's outcomes: $outcomes"
 rc=0
-timeout "${MUTANTS_TIME:-7m}" cargo mutants "${common[@]}" --in-diff "$diff_file" --shard "$shard" "$@" || rc=$?
+timeout "${MUTANTS_TIME:-7m}" cargo mutants "${common[@]}" --in-diff "$diff_file" --shard "$shard" --output "$output" "$@" || rc=$?
 # How far the shard got, so a run that hit its time limit says how much of the
 # diff it tested (cargo-mutants lists each outcome as it finishes).
 tested=0
 for outcome in caught missed timeout unviable; do
-  n=$(grep -c . "mutants.out/$outcome.txt" 2>/dev/null || true)
+  n=$(grep -c . "$outcomes/$outcome.txt" 2>/dev/null || true)
   echo "mutants: $outcome ${n:-0}"
   tested=$((tested + ${n:-0}))
 done
 echo "mutants: tested $tested of $count in the diff (shard $shard)"
-if [ "$rc" -eq 3 ]; then settle 3 && rc=0 || rc=$?; fi
+if [ "$rc" -eq 3 ]; then settle 3 "$outcomes" && rc=0 || rc=$?; fi
 if [ "$rc" -eq 124 ]; then
+  if [ -s "$outcomes/missed.txt" ]; then
+    echo "::error::mutants: missed mutants (see MISSED above) before the shard's time cap"
+    exit 2
+  fi
   echo "::warning::mutants: shard $shard ran out of time; the nightly sweep covers every mutant"
   exit 0
 fi
