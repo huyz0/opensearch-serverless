@@ -25,6 +25,7 @@ mod push;
 mod raw;
 mod read;
 mod reader;
+mod stale_socket;
 mod stream;
 mod support;
 mod tail;

@@ -9,6 +9,7 @@
 //! one that matters: a refused connection (nothing listens on the peer's
 //! port) is not a timeout. Retrying is the caller's choice.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -82,7 +83,8 @@ pub enum CallError {
 pub struct ClientConfig {
     /// The largest frame sent or read.
     pub max_frame_bytes: usize,
-    /// Sockets to one peer.
+    /// Sockets to one peer, open or opening, retired ones included until
+    /// they close.
     pub connections_per_peer: usize,
     /// Sockets to all peers.
     pub max_outbound_sockets: usize,
@@ -123,6 +125,9 @@ struct Connection {
     waiters: Mutex<HashMap<i64, Waiter>>,
     in_flight: AtomicUsize,
     dead: AtomicBool,
+    /// Out of the pool after a call on it timed out: closed once its last
+    /// call ends.
+    retired: AtomicBool,
     version: WireVersion,
     /// The ephemeral id of the process that answered the handshake.
     ephemeral_id: String,
@@ -259,9 +264,9 @@ impl Client {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(request_id, waiter);
-        connection.in_flight.fetch_add(1, Ordering::AcqRel);
         let tap = self.tap.get();
         let zone = peer.zone.as_deref();
+        let sent = Cell::new(false);
         let result = send_and_wait(
             &connection,
             &buf,
@@ -269,6 +274,7 @@ impl Client {
             (call.deadline, give_up),
             &self.traffic,
             || {
+                sent.set(true);
                 if let Some(tap) = tap {
                     tap.sent(
                         zone,
@@ -278,12 +284,17 @@ impl Client {
                 }
             },
         );
-        connection.in_flight.fetch_sub(1, Ordering::AcqRel);
         connection
             .waiters
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&request_id);
+        if sent.get() && matches!(result, Err(CallError::Timeout)) {
+            // The peer may be gone with the socket still open (a lost
+            // host sends no reset): the next call must not wait on it too.
+            self.retire(&connection);
+        }
+        drop(connection);
         let frame = result?;
         if let Some(tap) = tap {
             tap.received(zone, call.action, wire_bytes(&frame.header));
@@ -376,6 +387,7 @@ impl Client {
             waiters: Mutex::new(HashMap::new()),
             in_flight: AtomicUsize::new(0),
             dead: AtomicBool::new(false),
+            retired: AtomicBool::new(false),
             version,
             ephemeral_id,
         });
