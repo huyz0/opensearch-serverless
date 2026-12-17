@@ -88,6 +88,16 @@ impl Routes for Names {
             _ => None,
         }
     }
+    fn resolve(
+        &self,
+        name: &str,
+        _: oss_writer::bulk::Purpose,
+    ) -> Result<Option<IndexInfo>, oss_rest::Exception> {
+        if name == "down" {
+            return Err(oss_writer::bulk::lookup_unavailable(name, "store down"));
+        }
+        Ok(self.index(name))
+    }
     fn owner(&self, _: &IndexInfo, _: u32) -> Owner {
         Owner::Local
     }

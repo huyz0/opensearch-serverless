@@ -238,12 +238,14 @@ fn handle(
     for name in &names {
         resolved.insert(*name, service.resolve(name));
     }
-    if resolved
-        .values()
-        .any(|index| index.as_ref().is_err_and(|error| error.status() != 404))
-    {
+    if resolved.values().any(|index| {
+        index
+            .as_ref()
+            .is_err_and(|error| error.status() != 404 && error.status() != 503)
+    }) {
         // Resolution errors can contain ungranted alias member names. The
-        // 404 from GetService::resolve names only the caller's requested name.
+        // 404 from GetService::resolve, and its 503 for a store that did not
+        // answer, name only the caller's requested name.
         service.authorize_mget_resolution_error(req)?;
     }
     names.extend(

@@ -344,3 +344,22 @@ fn policy_unavailability_is_not_a_missing_privileges_audit_event() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
+
+// docs/specs/ebs-own-reopen AC-7
+#[test]
+fn a_name_the_store_could_not_look_up_is_a_503_item_never_a_refusal() {
+    let r = Rig::new(&["view", "docs", "down"], false, true);
+    let (status, body) = request(
+        r.secured.local_addr(),
+        Some(USER),
+        "/_mget",
+        &json!({"docs":[{"_index":"down","_id":"1"},{"_index":"view","_id":"1"}]}),
+        false,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["docs"][0]["error"]["type"], "store_unavailable_exception",
+        "{body}"
+    );
+    assert_eq!(body["docs"][1]["_source"]["n"], 1, "{body}");
+}

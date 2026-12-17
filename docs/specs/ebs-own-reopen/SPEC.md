@@ -47,3 +47,4 @@ D (all three reviews): the failed refresh is already retried at the next tick; t
 - AC-4: the reopen's roll sets no open backoff: another `ebs` shard writing on the node throughout gets no refusal; at the roll bound the reopen refuses and is retried.
 - AC-5: a reopen never seals the epoch being written; a successor on another node racing it leaves one head holder and no acknowledged write lost.
 - AC-6: after a quorum peer call fails with "no live lease", the membership refreshes at the next lease tick, at most once a tick; no failure, no extra read.
+- AC-7: a write, get or update whose index lookup the store could not answer (a failed descriptor read) answers 503 and never auto-creates the index; a plain lookup of a missing index still answers none.
