@@ -8,6 +8,9 @@
 #![allow(clippy::arithmetic_side_effects)]
 #![allow(dead_code)]
 
+#[path = "../support/seed.rs"]
+mod seed;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -102,7 +105,7 @@ pub fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> N
         "OSS_DRAIN_SETTLE_MS" => Some("500".to_owned()),
         _ => None,
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     start(&config).expect("starts")
 }
 

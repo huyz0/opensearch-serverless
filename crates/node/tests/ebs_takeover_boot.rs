@@ -9,6 +9,9 @@
 // ARITH: test offsets, counts and deadlines are small; an overflow panics the test.
 #![allow(clippy::arithmetic_side_effects)]
 
+#[path = "support/seed.rs"]
+mod seed;
+
 #[path = "support/mod.rs"]
 mod support;
 
@@ -84,7 +87,7 @@ fn zoned_with(
             .find(|(k, _)| *k == other)
             .map(|(_, v)| (*v).to_owned()),
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     start(&config).expect("starts")
 }
 

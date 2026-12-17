@@ -12,6 +12,9 @@
 // A measurement prints what it saw.
 #![allow(clippy::print_stdout)]
 
+#[path = "support/seed.rs"]
+mod seed;
+
 #[path = "support/mod.rs"]
 mod support;
 
@@ -64,7 +67,7 @@ fn node(root: &Path, copies: &Path, group: bool) -> Node {
         "serverless.state.backend" if group => Some("group".to_owned()),
         _ => None,
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     start(&config).expect("starts")
 }
 

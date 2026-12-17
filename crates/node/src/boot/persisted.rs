@@ -160,7 +160,7 @@ fn holder_off(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Option
     }
     let why = if env("OSS_LOCAL_COPY_DIR").is_none_or(|d| d.is_empty()) {
         "it keeps no local copies (OSS_LOCAL_COPY_DIR)"
-    } else if env("OSS_BUCKETS_ENABLED").as_deref() == Some("true") {
+    } else if buckets_on(held) {
         "it serves buckets, whose copies a drain cannot evacuate yet"
     } else {
         return None;
@@ -170,6 +170,20 @@ fn holder_off(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Option
         "[{}] is on, but this node confirms no copies: {why}",
         key.setting().key
     ))
+}
+
+/// Whether the register turns buckets on (a node without the writer role
+/// serves none).
+#[cfg(feature = "writer")]
+fn buckets_on(held: &dyn Source) -> bool {
+    oss_writer::bucket::settings::ENABLED.get(held) == Ok(true)
+}
+
+/// Whether the register turns buckets on (a node without the writer role
+/// serves none).
+#[cfg(not(feature = "writer"))]
+fn buckets_on(_held: &dyn Source) -> bool {
+    false
 }
 
 /// A warning when the register turns the quorum log replica on and this

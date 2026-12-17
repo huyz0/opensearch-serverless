@@ -11,6 +11,8 @@
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 #![allow(clippy::disallowed_methods)]
 
+#[path = "support/seed.rs"]
+mod seed;
 #[path = "support/mod.rs"]
 mod support;
 
@@ -45,7 +47,7 @@ fn node(id: &str, zone: &str, root: &Path, copies: &Path) -> Node {
             .to_owned(),
         )
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     start(&config).expect("starts")
 }
 
@@ -270,7 +272,7 @@ fn with_the_quorum_log_off_a_node_reads_no_ensemble_and_names_no_replica() {
             .to_owned(),
         )
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     let n2 = start(&config).expect("starts");
     assert_eq!(
         support::request(n1.addr(), "PUT", "/plain", None).status,

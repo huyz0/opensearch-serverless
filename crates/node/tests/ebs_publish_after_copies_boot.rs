@@ -5,6 +5,9 @@
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 #![allow(clippy::disallowed_methods)]
 
+#[path = "support/seed.rs"]
+mod seed;
+
 #[path = "support/mod.rs"]
 mod support;
 
@@ -108,7 +111,7 @@ fn a_running_writer_follows_the_copy_settings_of_the_cluster_register() {
         "OSS_LEASE_TTL_MS" => Some("3000".to_owned()),
         _ => None,
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     let node = start(&config).expect("starts");
     let addr = node.addr();
     assert_eq!(support::request(addr, "PUT", "/logs", None).status, 200);
@@ -250,7 +253,7 @@ fn an_index_sets_its_own_copies_under_the_cluster_cap() {
         "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("100".to_owned()),
         _ => None,
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     let node = start(&config).expect("starts");
     let addr = node.addr();
     let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;

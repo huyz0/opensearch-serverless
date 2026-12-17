@@ -8,6 +8,9 @@
 // ARITH: test offsets, counts and deadlines are small; an overflow panics the test.
 #![allow(clippy::arithmetic_side_effects)]
 
+#[path = "support/seed.rs"]
+mod seed;
+
 #[path = "support/mod.rs"]
 mod support;
 
@@ -57,7 +60,7 @@ fn node(store: &Arc<dyn BlobStore>, root: &Path) -> Node {
         "OSS_JANITOR_EVERY_MS" => Some("200".to_owned()),
         _ => None,
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     start(&config).expect("starts")
 }
 
@@ -273,7 +276,7 @@ fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> Node 
         "OSS_JANITOR_EVERY_MS" => Some("200".to_owned()),
         _ => None,
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     start(&config).expect("starts")
 }
 

@@ -16,6 +16,9 @@
     clippy::cast_sign_loss
 )]
 
+#[path = "support/seed.rs"]
+mod seed;
+
 #[path = "support/mod.rs"]
 mod support;
 
@@ -49,7 +52,7 @@ fn node(id: &str, root: &Path, copies: &Path, packs: bool) -> Node {
             .to_owned(),
         )
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     start(&config).expect("starts")
 }
 

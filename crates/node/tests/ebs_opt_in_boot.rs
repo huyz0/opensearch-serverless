@@ -5,6 +5,9 @@
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 #![allow(clippy::disallowed_methods)]
 
+#[path = "support/seed.rs"]
+mod seed;
+
 #[path = "support/mod.rs"]
 mod support;
 
@@ -51,7 +54,7 @@ fn an_index_gates_itself_on_a_writer_started_with_the_cluster_gate_off() {
         "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("100".to_owned()),
         _ => None,
     };
-    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    let config = seed::node_config(lookup);
     let node = start(&config).expect("starts");
     let addr = node.addr();
     let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;

@@ -85,20 +85,22 @@ fn the_holder_switch_leaves_a_node_that_holds_for_nobody_starting_and_warned() {
         warned.iter().any(|w| w.contains("OSS_LOCAL_COPY_DIR")),
         "{warned:?}"
     );
-    let buckets = [
+    let holder = [
         ("OSS_LOCAL_COPY_DIR", "/data/copies"),
         ("OSS_LOCAL_COPY_BYTES", "1048576"),
-        ("OSS_BUCKETS_ENABLED", "true"),
     ];
-    let c = NodeConfig::from_lookup(over(env(&buckets), &on)).expect("starts");
+    let buckets = held(&[
+        ("serverless.copies.holder.enabled", "true"),
+        ("serverless.buckets.enabled", "true"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&holder), &buckets)).expect("starts");
     assert_eq!(c.local_copy.expect("copies").confirm, None);
-    let warned = warnings(&env(&buckets), &on);
+    let warned = warnings(&env(&holder), &buckets);
     assert!(warned.iter().any(|w| w.contains("buckets")), "{warned:?}");
-    let holder = &buckets[..2];
-    let c = NodeConfig::from_lookup(over(env(holder), &on)).expect("starts");
+    let c = NodeConfig::from_lookup(over(env(&holder), &on)).expect("starts");
     assert!(c.local_copy.expect("copies").confirm.is_some());
     assert!(
-        !warnings(&env(holder), &on)
+        !warnings(&env(&holder), &on)
             .iter()
             .any(|w| w.contains("confirms no copies")),
         "a holder is not warned"
