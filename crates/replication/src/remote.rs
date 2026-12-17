@@ -15,7 +15,8 @@ pub enum RemoteError {
     Store(String),
     /// The leader index keeps its segments on node disks (an `ebs` index):
     /// a follower copying from the leader's object store would miss them,
-    /// so a follow of it answers 501 until followers copy from holders.
+    /// so a follow route must answer 501 for it until followers copy from
+    /// holders (docs/specs/replication AC-7).
     OnNodeDisks,
 }
 

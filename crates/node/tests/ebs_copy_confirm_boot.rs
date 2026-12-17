@@ -118,29 +118,31 @@ fn confirm_tapped(
     request
         .write(&mut Output::new(&mut message, 1 << 20))
         .unwrap();
-    let mac = auth
-        .sign(
-            COPY_CONFIRM_ACTION,
-            &message,
-            &node.transport_identity(),
-            &[],
-        )
-        .unwrap();
-    let headers = [(MAC_HEADER.to_owned(), mac)];
     let peer = PeerId {
         address: node.transport_addr(),
         ephemeral_id: Some(node.ephemeral_id().to_owned()),
         zone,
     };
-    let call = Call {
-        action: COPY_CONFIRM_ACTION,
-        headers: &headers,
-        compress: false,
-        deadline: Instant::now().checked_add(Duration::from_secs(10)).unwrap(),
-    };
-    // Refused as starting until the holder has reconciled its record.
+    // Refused as starting until the holder has reconciled its record. Each
+    // try is signed anew: the node refuses a signature it has seen as a
+    // replay, so resending the first one could never be answered.
     let until = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
     loop {
+        let mac = auth
+            .sign(
+                COPY_CONFIRM_ACTION,
+                &message,
+                &node.transport_identity(),
+                &[],
+            )
+            .unwrap();
+        let headers = [(MAC_HEADER.to_owned(), mac)];
+        let call = Call {
+            action: COPY_CONFIRM_ACTION,
+            headers: &headers,
+            compress: false,
+            deadline: Instant::now().checked_add(Duration::from_secs(10)).unwrap(),
+        };
         match client.call(&peer, call, |out| out.bytes(&message)) {
             Ok(answer) => {
                 return CopyConfirmResponse::read(&mut Input::new(answer.message())).unwrap();
