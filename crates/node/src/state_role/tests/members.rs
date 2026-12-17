@@ -393,6 +393,7 @@ fn a_platform_listing_grows_the_root_group_after_it_held_still_and_never_removes
         .expect("starter")
         .start_as(1, &[], None, true)
         .expect("root joiner");
+    let listing: Arc<std::sync::Mutex<Option<Vec<String>>>> = Arc::new(std::sync::Mutex::new(None));
     // The platform lists the three voters and a fourth pod; the node ids
     // are the ordinals (first id 0) and the target is four voters.
     let platform = super::super::Platform {
@@ -400,9 +401,17 @@ fn a_platform_listing_grows_the_root_group_after_it_held_still_and_never_removes
         prefix: "n".to_owned(),
         first_id: 0,
         stable: Duration::from_millis(300),
-        view: Arc::new(|| Some(["n0", "n1", "n2", "n3"].map(str::to_owned).to_vec())),
+        view: Arc::new({
+            let listing = Arc::clone(&listing);
+            move || listing.lock().expect("listing").clone()
+        }),
     };
     let drivers = member_drivers_from(&cluster, 3, Some(platform));
+    // No listing (older than the view's age) changes nothing, however long.
+    std::thread::sleep(Duration::from_millis(1_200));
+    let before = members_of(&cluster, 1).expect("members");
+    assert_eq!((before.voters.len(), before.learners.len()), (3, 0));
+    *listing.lock().expect("listing") = Some(["n0", "n1", "n2", "n3"].map(str::to_owned).to_vec());
     retry("the root group to hold the fourth voter", || {
         members_of(&cluster, 1)
             .filter(|m| m.voters.contains(&3) && m.voters.len() == 4)
