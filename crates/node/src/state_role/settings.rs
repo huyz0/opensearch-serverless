@@ -288,6 +288,16 @@ pub static SETTINGS: &[&Setting] = &[
     ID.setting(),
 ];
 
+#[cfg(test)]
+mod node_local_tests {
+    #[test]
+    fn no_state_setting_is_dynamic_so_only_the_file_sets_it() {
+        for setting in super::SETTINGS {
+            assert!(!setting.dynamic, "{}", setting.key);
+        }
+    }
+}
+
 /// The voters of `text` (`id=node_id,...`).
 ///
 /// # Errors

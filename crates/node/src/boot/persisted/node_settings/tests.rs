@@ -17,6 +17,7 @@ fn load(args: &[&str], env: &[(&str, &str)], file: Option<&str>) -> Result<NodeS
         env: pairs(env),
         file: file.map(|text| ("opensearch.yml".to_owned(), text.to_owned())),
         is_persisted: &none,
+        is_node_local: &none,
     })
 }
 
@@ -150,6 +151,7 @@ fn a_persisted_or_unknown_serverless_key_is_refused_and_a_foreign_one_ignored() 
             env: Vec::new(),
             file: Some(("opensearch.yml".to_owned(), file.to_owned())),
             is_persisted: &persisted,
+            is_node_local: &none,
         })
     };
     let err = run("serverless.search.refresh_visibility: true\n").unwrap_err();
@@ -200,4 +202,35 @@ fn a_node_starts_from_a_file_and_an_argument_alone() {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert!(s.unread().is_empty(), "{:?}", s.unread());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_node_local_key_is_set_by_the_file_or_an_argument_under_its_own_key() {
+    // The registry lists the key too, so it is also "persisted": node-local wins.
+    let local = |k: &str| k == "serverless.state.enabled" || k == "serverless.state.voters";
+    let run = |args: &[String], file: &str, is_node_local: &dyn Fn(&str) -> bool| {
+        NodeSettings::load(&Inputs {
+            args,
+            env: Vec::new(),
+            file: Some(("opensearch.yml".to_owned(), file.to_owned())),
+            is_persisted: &local,
+            is_node_local,
+        })
+    };
+    let args = ["-Eserverless.state.voters=1=a,2=b,3=c".to_owned()];
+    let file = "serverless:\n  state:\n    enabled: true\n";
+    let s = run(&args, file, &local).unwrap();
+    assert_eq!(
+        s.unread(),
+        ["serverless.state.enabled", "serverless.state.voters"]
+    );
+    assert_eq!(s.get("serverless.state.enabled").as_deref(), Some("true"));
+    assert_eq!(
+        s.get("serverless.state.voters").as_deref(),
+        Some("1=a,2=b,3=c")
+    );
+    assert!(s.unread().is_empty());
+    // A key that is not node-local is still refused as a cluster setting.
+    let err = run(&args, file, &none).unwrap_err();
+    assert!(err.contains("PUT /_cluster/settings"), "{err}");
 }

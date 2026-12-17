@@ -48,6 +48,8 @@ Unchanged: the file is read once at start from local disk; no store request.
 
 None: with no file and no `-E`, the lookup is the legacy variable lookup unchanged, so there is no downside to switch off.
 
+- AC-15: the state role's `serverless.state.*` keys (registered, not dynamic) are node-local boot values read under their own key (no `OSS_*` name, no table row): `opensearch.yml` and `-E` set them, the cluster register does not, and the same keys are no longer refused as cluster settings in the file.
+
 ## Risks
 
 A key in the table that is read lazily cannot be known unread at start, so an unread key is reported, not refused. A YAML dependency (`saphyr`, pure safe Rust, MIT OR Apache-2.0) joins the node's build. The Kubernetes provider's `label_selector` row is added where that value is read (`feature/ebs-mode`); the table holds only names the code on `main` reads.
