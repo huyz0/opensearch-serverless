@@ -332,3 +332,47 @@ fn an_epoch_open_costs_its_register_operations_and_an_append_none() {
         "eight appends acknowledged one at a time in an open epoch",
     );
 }
+
+// docs/specs/ebs-zone-loss-writes AC-5
+#[test]
+fn with_no_zone_lost_degraded_zones_and_its_return_check_cost_nothing() {
+    let r = rig(degraded::returning());
+    let epoch = r.log.open_epoch().unwrap();
+    let opened = r.counts.total();
+    for n in 0..8 {
+        assert_eq!(r.log.append(epoch, n, 0, &frame(n)), Appended::Landed);
+        assert_eq!(r.log.degraded_return_due(), None);
+    }
+    std::thread::sleep(degraded::ROLL_AFTER.saturating_mul(2));
+    assert_eq!(r.log.degraded_return_due(), None);
+    oss_testkit::budget::check(
+        "ebs.zone_loss.no_loss.state_ops",
+        r.counts.total() - opened,
+        "eight appends and nine return checks in a three-zone epoch",
+    );
+    assert!(!r.log.stats().degraded);
+}
+
+// docs/specs/ebs-zone-loss-writes AC-5
+#[test]
+fn a_return_costs_the_close_of_the_degraded_epoch_and_one_open() {
+    let r = rig(degraded::returning());
+    degraded::lose_c(&r);
+    let epoch = r.log.open_epoch().unwrap();
+    assert_eq!(r.log.append(epoch, 0, 0, &frame(0)), Appended::Landed);
+    degraded::restore_c(&r);
+    let before = r.counts.total();
+    // The first check sees the zone back and starts the wait.
+    assert_eq!(r.log.degraded_return_due(), None);
+    std::thread::sleep(degraded::ROLL_AFTER.mul_f32(1.2));
+    assert_eq!(r.log.degraded_return_due(), Some(epoch));
+    assert!(r.log.end_degraded(epoch));
+    assert!(r.log.close_ended());
+    let next = r.log.open_epoch().unwrap();
+    assert!(peers_of(&r, next).iter().any(|p| p.starts_with('c')));
+    oss_testkit::budget::check(
+        "ebs.zone_loss.return.state_ops",
+        r.counts.total() - before,
+        "an idle degraded epoch ended, closed and the next opened on three zones",
+    );
+}

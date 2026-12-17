@@ -15,7 +15,7 @@ use crate::common::committer::{rec, shard, window};
 
 use super::rig::*;
 
-const ROLL_AFTER: Duration = Duration::from_millis(300);
+pub(super) const ROLL_AFTER: Duration = Duration::from_millis(300);
 
 fn degraded() -> QuorumConfig {
     QuorumConfig {
@@ -25,7 +25,7 @@ fn degraded() -> QuorumConfig {
 }
 
 /// Zone c lost: its candidate gone and its replica down.
-fn lose_c(r: &Rig) {
+pub(super) fn lose_c(r: &Rig) {
     r.fleet.lock().unwrap().candidates.retain(|c| c.zone != "c");
     r.link.set("c1", Mode::Down);
 }
@@ -108,7 +108,7 @@ fn a_peer_lost_with_its_zone_is_rolled_to_the_other_zone() {
 }
 
 /// Zone c back: its candidate live and its replica up.
-fn restore_c(r: &Rig) {
+pub(super) fn restore_c(r: &Rig) {
     r.fleet.lock().unwrap().candidates.push(Candidate {
         node_id: "c1".into(),
         zone: "c".into(),
@@ -127,7 +127,7 @@ fn state_of(r: &Rig, epoch: u64) -> EnsembleState {
         .state
 }
 
-fn returning() -> QuorumConfig {
+pub(super) fn returning() -> QuorumConfig {
     QuorumConfig {
         roll_after: ROLL_AFTER,
         ..degraded()
