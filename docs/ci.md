@@ -23,6 +23,10 @@ AI writes code faster than a shared, free CI can build it, so CI is designed aro
 11. **If 20 slots are not enough:** move the repo to a free GitHub organisation for its own pool (unverified), then a third-party free tier. Never self-hosted.
 12. **Measure:** `ci-report.yml` writes a weekly summary of queue wait, minutes per run and the slowest jobs (`scripts/ci-report.py`).
 
+## Slow tier selection
+
+`scripts/slow-tests.sh` runs only the exact test names attached to `#[ignore = "slow"]`, grouped by package and integration-test target. `--list` prints all three fields. Conventional standalone test files and modules under `tests/<target>/` are supported; compiled ignored-test discovery must contain every selected name, so an unsupported layout or stale name fails instead of silently running zero tests. Files that mix slow and other ignore reasons remain rejected. Manual ignored tests in other modules stay outside the tier and retain their explicit Cargo commands and required inputs. Every failing target is reported.
+
 ## Local edit loop
 
 Start with `scripts/bootstrap.sh --no-gate` on a fresh checkout. The optional edit runner needs `cargo install cargo-nextest --locked` once; the required gate retains its existing runner selection. Use Python 3.9+ (`python3`, or `python` where that is the working interpreter).
