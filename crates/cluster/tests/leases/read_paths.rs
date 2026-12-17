@@ -202,8 +202,8 @@ fn a_reaper_a_dead_revocation_and_a_verdict_slot_count_as_theirs() {
     let revoke = step(&f, &nodes[1], || {
         nodes[1].revoke_dead("n2", "en2");
     });
-    // Revoked, then taken off the index.
-    assert_eq!(revoke, [("revoke", 1), ("index", 1)]);
+    // Revoked; its lease names epochs, so it stays listed: no index read.
+    assert_eq!(revoke, [("revoke", 1)]);
     let forget = step(&f, &nodes[1], || {
         assert!(nodes[1].forget_node_log("n2", &[EPOCH]).unwrap());
     });

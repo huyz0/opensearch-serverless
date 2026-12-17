@@ -390,7 +390,9 @@ impl Membership {
     /// think so for a moment each write a correct digest. With `listed`, the
     /// ids the index names as just read, a member the index no longer names
     /// does not count: a verdict removed it, so the next-lowest id writes at
-    /// this refresh instead of one refresh later.
+    /// this refresh instead of one refresh later. A dead writer a verdict
+    /// left listed counts until the copy held reads revoked: the verdict
+    /// taker and a node told of it read that lease again at once.
     pub(super) fn writes_digest(&self, view: &View, now: i64, listed: Option<&[String]>) -> bool {
         let own = lock(&self.own_lease);
         let Some(own) = own.as_ref() else {

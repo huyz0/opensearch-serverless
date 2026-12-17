@@ -27,6 +27,7 @@ impl Membership {
     /// lease live, as every view did before the verdict, and so may a store
     /// refresh that read the lease before the revoke and lands after this.
     pub(in crate::lease) fn note_revoked(&self, node_id: &str, ephemeral_id: &str) {
+        self.forget_held_copy(ephemeral_id);
         let mut seen = lock(&self.observed);
         if !seen
             .iter()
@@ -45,6 +46,25 @@ impl Membership {
                 l
             })
             .collect(); // ALLOC: the members once, a verdict this node recorded.
+    }
+
+    /// Forgets the copy of process `ephemeral_id`'s lease that the next
+    /// refresh would otherwise keep without reading, as after a verdict on
+    /// it: a node left on the index (its lease names log epochs) is then
+    /// read again, one GET, and reported dead rather than live from the
+    /// copy held. No request.
+    pub fn forget_held_copy(&self, ephemeral_id: &str) {
+        let mut view = lock(&self.view);
+        let held: Vec<String> = view
+            .last_read
+            .iter()
+            .filter(|(_, l)| l.ephemeral_id == ephemeral_id)
+            .map(|(id, _)| id.clone())
+            .collect(); // ALLOC: the ids of one process, one at most.
+        for id in held {
+            view.last_read.remove(&id);
+            view.dead_held.remove(&id);
+        }
     }
 
     /// Reads the observed snapshot and any live local lease absent from it.
