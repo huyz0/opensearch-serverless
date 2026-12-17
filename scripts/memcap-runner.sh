@@ -22,7 +22,9 @@
 # spawn a thread or a 16 MiB buffer under 3 GiB (EAGAIN at node start, CI run
 # 49986565345); each passes at 6 GiB. Their resident peak is far lower (about
 # 470 MB for eight nodes in ebs_zone_loss_boot): the cap counts thread stacks
-# reserved, not touched, so they share the runner with other tests.
+# reserved, not touched, so they share the runner with other tests. Their
+# threads count against the runner's task limit too, so they run two at a
+# time (test group `fleet` in .config/nextest.toml).
 set -eu
 cap=3145728
 case "$(basename "${1:-}")" in
