@@ -322,3 +322,21 @@ Same rig and command as Z30 (full run: 35 s and 50 s, heartbeat off and on), aft
 
 Before (Z30) writes never came back in 3 of 4 runs. The refusals just after the store returns are the first append failing for want of a live peer lease (`no live lease`), one `NO_EBS_TAKEOVER` "try again" while the epoch closes, and, heartbeat on, the writer's own lapsed lease ("holds no shard until it renews"). Writes during the outage answer 500 `index_create_failure` "templates: store unavailable" once the descriptor cache lapses (about 5 s in): the coordinator takes the failed lookup for a missing index and tries to create it; a store outage should answer 503 (follow-up). Raw output: `/mnt/project-files/zone-loss/z31-ebs-own-reopen-outage.txt` (not in the repository).
 
+## Z32. When holders stop confirming copies in a store outage (2026-12-17, provisional)
+
+`cargo test -p oss-node --all-features --test ebs_store_outage_boot -- --ignored --nocapture`: six in-process nodes in three zones over the emulator, one `ebs` index, 60 s leases, the store down 65 s. A probe asks each of the shard's two holders every 200 ms to confirm a copy it refuses before copying: `stale` or `need_whole` means the holder holds its own lease good (it would confirm a real ask), `not_valid` means its self-fence stopped it. Times are after the holder's last renewal that landed before the outage. Expected (Z17): 38.1 s under `verdict` (two thirds of the lifetime less the 1.9 s skew margin), 58.1 s off (expiry less the margin).
+
+| Run | Heartbeat | Holder | Last renewal before the outage | Last lease-good answer | First `not_valid` | Lease good again after the store returned |
+|---|---|---|---|---|---|---|
+| 1 | verdict | n1 | 13.3 s | 38.0 s | 38.2 s | 1.5 s |
+| 1 | verdict | n6 | 12.6 s | 38.1 s | 38.3 s | 7.3 s |
+| 1 | off | n1 | 13.4 s | 58.1 s | 58.3 s | 1.5 s |
+| 1 | off | n6 | 12.7 s | 57.6 s | 58.1 s | 1.7 s |
+| 2 | verdict | n1 | 1.1 s | 38.1 s | 38.5 s | 3.0 s |
+| 2 | verdict | n6 | 19.0 s | 37.8 s | 38.0 s | 0.7 s |
+| 2 | off | n1 | 1.1 s | 58.0 s | 58.2 s | 3.1 s |
+| 2 | off | n6 | 19.1 s | 57.9 s | 58.1 s | 0.9 s |
+
+Under `verdict` holders stop holding their leases good, and so stop confirming copies, 20 s sooner than with the heartbeat off, within 0.4 s of the time Z17 gives. Into the outage that is 19 to 37.5 s under `verdict` and 39 to 57 s off, depending on where the renewal phase stood when the store went down. In both modes every holder holds its lease good again 0.7 to 7.3 s after the store's return, although the 65 s outage outlasted every lease. Run 1's probe had no base, and n1 answered it 251 times with something other than `stale` or `not_valid` (the run printed only the count; the confirmations that the next booted run printed, on a holder with empty pins, are the likely kind; Z32 in SPEC.md); its fence times are unaffected. Run 2 used a base of term 1, generation 0; the probe now asks over a term no writer reaches. Raw output, with the booted test's runs and its planted failure: `/mnt/project-files/zone-loss/z32-ebs-holder-fence-outage.txt` (not in the repository).
+
+The booted test (15 s leases, 17 s outage) saw, in its three green runs with a base in the probe, 9.6 to 9.7 s under `verdict` (expected 9.5 s) and 14.5 to 14.7 s off (expected 14.5 s), and holders held their leases good again 0.3 to 6.6 s after the store returned.
