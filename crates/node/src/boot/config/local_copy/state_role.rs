@@ -192,6 +192,26 @@ mod tests {
     }
 
     #[test]
+    fn a_settings_file_and_an_argument_turn_the_role_on() {
+        use crate::boot::persisted::node_settings::{Inputs, NodeSettings};
+        let local = |k: &str| settings::SETTINGS.iter().any(|s| s.key == k);
+        let args = ["-Eserverless.state.voters=1=a,2=b,3=c".to_owned()];
+        let file = "serverless:\n  state:\n    enabled: true\n    dir: /tmp/s\n";
+        let loaded = NodeSettings::load(&Inputs {
+            args: &args,
+            env: Vec::new(),
+            file: Some(("opensearch.yml".to_owned(), file.to_owned())),
+            is_persisted: &local,
+            is_node_local: &local,
+        })
+        .unwrap();
+        let or = |key: &str, default: &str| loaded.get(key).unwrap_or_else(|| default.to_owned());
+        let config = read_role(&or, "b").unwrap().unwrap();
+        assert_eq!((config.me, config.voters.len()), (2, 3));
+        assert_eq!(config.dir, PathBuf::from("/tmp/s"));
+    }
+
+    #[test]
     fn the_platform_source_needs_the_kubernetes_provider_with_pod_names() {
         let mut v: Vec<(&str, &str)> = ON.to_vec();
         v.push(("serverless.state.membership.source", "platform"));
