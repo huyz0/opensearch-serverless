@@ -170,3 +170,33 @@ fn a_bad_run_that_is_one_pinned_file_is_held_good_after_its_repair() {
     assert!(clean(&r.walk(&Counted::default()), r.lens));
     assert_eq!(r.confirm(), Ok(()));
 }
+
+// docs/specs/ebs-scrub AC-6: a confirmation of the same pins while the
+// repair's copy of the bad file is in flight waits for it or copies, and
+// never counts the run the repair removes.
+#[test]
+fn a_confirmation_racing_the_repair_counts_only_files_held_alone() {
+    let r = rig();
+    let step = r.flip_second();
+    let hold = r.s3.hold_next(oss_blob::S3Op::GetRange, 1).remove(0);
+    let gets = r.gets();
+    std::thread::scope(|s| {
+        let repair = s.spawn(|| {
+            r.copies
+                .scrub_repair(&step, Instant::now(), &mut [0u8; 4096])
+        });
+        assert!(hold.wait_arrived(std::time::Duration::from_secs(10)));
+        // The good file is split out; the bad one's copy is held.
+        assert!(r.held_alone(r.at, r.lens[0]));
+        let confirm = s.spawn(|| r.confirm());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!confirm.is_finished(), "it waits on the file's claim");
+        hold.release(oss_blob::emulator::hold::Release::Land);
+        assert_eq!(repair.join().unwrap(), Repair::Repaired);
+        assert_eq!(confirm.join().unwrap(), Ok(()));
+    });
+    assert_eq!(r.gets() - gets, 1, "the bad file fetched once");
+    assert!(r.run_gone());
+    assert!(r.held_alone(r.at, r.lens[0]) && r.held_alone(r.at + r.lens[0], r.lens[1]));
+    assert!(clean(&r.walk(&Counted::default()), r.lens));
+}
