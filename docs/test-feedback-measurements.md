@@ -1,6 +1,6 @@
 # Test feedback measurements
 
-Measured 2026-12-05, starting at `39086648e95dd8446b0b5ed67c4aed49577fec66`. This is an initial bounded sweep, not a complete test-value audit. The shipped change supports focused feedback and records gate timings; it does not remove tests or accelerate required qualification by selecting less of it. Commands and evidence requirements live in [the local edit loop](ci.md#local-edit-loop).
+Measured 2026-12-05, starting at `39086648e95dd8446b0b5ed67c4aed49577fec66`. This is a bounded sweep, not a complete test-value audit. The first change supports focused feedback and records gate timings. The later checkpoint experiment below reduces repeated input construction in an existing required test. Neither selects less qualification. Commands and evidence requirements live in [the local edit loop](ci.md#local-edit-loop).
 
 ## Hosted observations
 
@@ -79,3 +79,42 @@ A controlled fresh-profile `oss-types` probe compared the default PID layout aga
 A qualification attempt on `dcaed5c2` was deliberately stopped after the pre-coverage steps to fix another selection fixture: Git's rename detection omitted the source of committed/staged moves. The new fixture failed first, then passed with rename detection disabled for path collection. The cancellation also exposed that an EXIT-only timing trap could print the last command's zero status on SIGTERM even though Git rejected the push; explicit HUP/INT/TERM exits now retain 129/130/143 in the timing summary, and a planted signal fixture verifies it. That canceled attempt was not a passing gate and published no branch. Failed/canceled logs are retained alongside the successful edit samples.
 
 No product test was replaced in this slice. A fresh dependency/toolchain download, hosted cold-cache build, execution on Windows/macOS, CPU attribution inside individual Rust functions, a repeat incremental source-edit comparison and independent-review service time remain unverified. A fixture replacement or incremental/cache change needs its own before/after evidence and preserved regression oracle.
+
+## Checkpoint corruption input reuse
+
+The second experiment starts from `c4441a81c0fc3438977b84976235e86623d9e6fb` on an independent branch. It changes only the anomaly checkpoint test's input construction and adds a small byte-equivalence test. Production model training, restore, checksum validation and feeding are unchanged. The k-NN fixture candidate remains outside this branch to avoid overlap with active work.
+
+Temporary phase instrumentation ruled out a trained-model fixture: setup took 0.224/0.258 s, while the structural corruption cases took 19.974/20.239/20.000 s. The two detailed phase runs spent 2.893/2.893 s constructing checksums, 6.278/6.259 s restoring models, and 10.927/10.700 s feeding surviving models. A prebuilt checkpoint would save little and add a format-dependent artifact. The distinct restore and feed work remains required.
+
+Instead, the test reuses one mutation buffer, resets its changed byte after each case, and resumes FNV-1a from the unchanged prefix as mutation offsets advance. Every offset, flip, checksum, restore and twenty-point survival probe remains. On the measured 502,428-byte checkpoint, the test helper hashes 1,234,410,686 bytes instead of 2,467,384,620; production restore still checks the full body for every input. These byte counts describe test-input construction, not S3 traffic or predicted elapsed savings.
+
+The same Linux host, Rust 1.97.1, nextest 0.9.152, x86-64-v3 flags and normal test profile were used before and after. `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_INCREMENTAL=0`, and one separate warm `CARGO_TARGET_DIR` were identical. The crate has no production dependencies; Cargo's existing profile settings were unchanged. Compilation was completed before timing. Runs were sequential, with no concurrent local build or test workload. Shared-host variability remains.
+
+| Sample | Before test wall | After test wall | Before command wall / CPU | After command wall / CPU |
+|---|---:|---:|---:|---:|
+| 1 | 19.967 s | 19.786 s | 20.580 / 20.604 s | 20.255 / 20.315 s |
+| 2 | 20.240 s | 18.492 s | 20.829 / 20.843 s | 19.089 / 19.087 s |
+| 3 | 20.644 s | 18.575 s | 21.292 / 21.300 s | 19.189 / 19.198 s |
+
+Test wall is nextest's observed case duration. Command wall and combined user/system CPU are Bash `time` around the actual nextest command, including runner startup and warm Cargo checks. Median test wall fell 1.665 s (8.2%); median command CPU fell 1.645 s (7.9%). This is a per-test result. It does not establish a full-suite critical-path gain, cold-build improvement, or effect on other platforms or instrumented coverage runs.
+
+Reproduce in separate before/after checkouts with the same target/profile inputs, completing the build before the three timed runs:
+
+```bash
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+export CARGO_TARGET_DIR=/tmp/anomaly-timing-target
+cargo nextest run --profile ci --locked --all-features -p oss-anomaly --lib \
+  -E 'test(a_checkpoint_that_is_wrong_in_any_way)' --no-run
+for sample in 1 2 3; do
+  time cargo nextest run --profile ci --locked --all-features -p oss-anomaly --lib \
+    -E 'test(a_checkpoint_that_is_wrong_in_any_way)'
+done
+```
+
+The permanent equivalence test compares complete generated bytes against an independent full-body checksum and fresh-buffer reference, including a separate literal offset basis. Lengths straddle the first mutation and subsequent stride boundaries, including empty ranges. Resetting the resumed hash to the initial offset basis was planted as a regression: this test failed at length 356, offset 347, flip 255, exit 100. A wrong generator basis also failed at length 49, offset 40, flip 255, exit 100; restored code passed in 0.005 s.
+
+A temporary diagnostic on the real trained checkpoint also compared every complete generated blob to the original full-hash algorithm: all 4,911 cases matched byte for byte. The real caller rejected 3,503, restored 1,408, and executed all 28,160 follow-up feeds. This diagnostic's extra reference hashing is excluded from the timing samples. No prefix cache or model state crosses tests or runs.
+
+Production regressions were planted and restored separately on the original and changed test implementations, through `cargo nextest run --profile ci --locked --all-features -p oss-anomaly --lib -E ...`. Disabling checkpoint checksum validation failed the original corruption test and the changed corruption test at the same `bit flip at 997` assertion, both exit 100. Disabling leaf-mass validation failed the retained `a_leaf_whose_mass_disagrees_with_the_points_held_under_it_is_refused` assertion on both implementations, both exit 100. With both guards restored, all seven checkpoint-related tests passed (including the new equivalence test). No planted product change or phase instrumentation remains.
+
+Required full qualification and independent review are recorded on the final PR revision. No test, corruption stride, survival window, budget, coverage floor, timeout, runner capability or mutation scope is reduced by this experiment. Further work should measure the remaining restore/feed cost before replacing any of its oracles; the anomaly allocation grid and distributed/cost cases remain unchanged.
