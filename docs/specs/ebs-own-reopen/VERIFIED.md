@@ -1,8 +1,8 @@
 # Verified: reopening an ebs shard from this process's own quorum log
 
-- AC-1: NOT MET (not built). The wedge it removes is measured by `crates/node/tests/ebs_outage_measure.rs` (`measure_a_store_outage_under_an_ebs_index_with_the_heartbeat_off_and_on`, ignored, run by hand): 3 of 4 runs of a 35 s outage, writes answered `NO_EBS_TAKEOVER` 503 after the store came back.
-- AC-2: NOT MET, NOT-RUN: not built yet.
-- AC-3: NOT MET, NOT-RUN: not built yet.
-- AC-4: NOT MET, NOT-RUN: not built yet.
-- AC-5: NOT MET, NOT-RUN: not built yet.
-- AC-6: NOT MET, NOT-RUN: not built yet.
+- AC-1: MET at the role: `crates/node/tests/roles/writer_ebs_reopen.rs` `a_shard_whose_append_was_refused_reopens_from_its_own_log` (seen failing with `NO_EBS_TAKEOVER` before the build; checks the reopen closed its own epoch (rolled_reopen 1) and that documents a and b were replayed: writing them again gives version 2, a planted extra id fails it); booted, the outage runs of AC-2 reopen the shard on its writer.
+- AC-2: MET, provisional: `crates/node/tests/ebs_outage_measure.rs` `measure_a_store_outage_under_an_ebs_index_with_the_heartbeat_off_and_on` (ignored, run by hand 2026-12-17): first write 4.9 s to 5.9 s after a 35 s or 50 s outage, heartbeat off and on (docs/specs/zone-loss-takeover RESULTS Z31).
+- AC-3: NOT MET, NOT-RUN: no test yet plants an entry on the own copy only and closes from the two peers; the reopen reads the closed epoch through the same quorum reader a successor uses (`a_shard_whose_append_was_refused_reopens_from_its_own_log` accepts the unknown write either way).
+- AC-4: MET: `crates/writer/tests/it/quorum_log/reopen.rs` `the_epoch_holding_the_shard_is_rolled_and_closed_and_others_write_on` (30 s open backoff configured, the other shard writes at once; the reopen costs exactly two register reads and one swap), `a_queued_window_rolls_the_epoch_after_it_lands_and_the_next_try_is_ready` (busy: no request), `a_node_writing_other_shards_without_pause_reopens_within_a_few_tries`, `a_failed_close_is_not_tried_again_before_a_wait`, `at_the_roll_bound_the_reopen_is_busy_and_nothing_ends` (exactly 47 readied); planted faults (backoff set, bound skipped, bound off by one, idle check dropped, closed never marked, no roll asked when busy, no close wait) each caught.
+- AC-5: NOT MET, NOT-RUN: the epoch is ended only under the committer lock with no window queued (AC-4 tests), but no test races a successor on another node against the reopen.
+- AC-6: MET: `crates/node/src/quorum_peer/tests.rs` `a_peer_with_no_live_lease_asks_for_a_refresh_and_a_live_one_does_not` (a lapsed copy asks, a live one and an unlisted node do not; planted fault caught); the ask is `Membership::request_refresh`, one flag the next lease tick consumes.

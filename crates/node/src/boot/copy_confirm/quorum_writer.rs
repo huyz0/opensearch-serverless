@@ -103,7 +103,10 @@ pub(super) fn install(
     let link: Arc<dyn LogPeer> = Arc::new(TransportLogPeer::new(
         Arc::clone(client),
         Arc::clone(auth),
-        LeasePeers::process_of(Arc::clone(&leases), Arc::clone(&millis)),
+        LeasePeers::process_of_asking(Arc::clone(&leases), Arc::clone(&millis), {
+            let membership = Arc::clone(membership);
+            Box::new(move || membership.request_refresh())
+        }),
         PEER_CALL_TIMEOUT,
         budget.clone(),
     ));

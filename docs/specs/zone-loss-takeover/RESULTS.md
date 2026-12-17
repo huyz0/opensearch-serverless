@@ -308,3 +308,17 @@ Writes stop within half a second of the outage in both modes (every write needs 
 | 4 (lease-read fix) | off | 78/78, 19/66, 0/139 | never | 0/28 | 0 |
 
 Writes stop about 5 s into the outage (the coordinator's descriptor cache lapses and the lookup answers 404). Where they never come back, writes answer 503 `NO_EBS_TAKEOVER`: the writer let go of the shard after a quorum append failed for want of a live peer lease in its view, and cannot reopen it (docs/specs/ebs-own-reopen). Raw lines: `/mnt/project-files/zone-loss/z30-ebs-store-outage.txt` (not in the repository).
+
+## Z31. The store outage again, with the own-log reopen (2026-12-17, provisional)
+
+Same rig and command as Z30 (full run: 35 s and 50 s, heartbeat off and on), after docs/specs/ebs-own-reopen was built: a refused quorum append no longer wedges the shard; the next write closes the writer's own epoch and reopens the shard from it, and a lookup finding no live peer lease asks for a membership refresh at the next lease tick.
+
+| Outage | Heartbeat | Writes acked before / during / after | First write after the store returned | Refreshes after (first) |
+|---|---|---|---|---|
+| 35 s | off | 78/78, 19/48, 156/163 | 4.9 s | 18/28 (5.8 s) |
+| 35 s | on | 78/78, 19/48, 158/177 | 4.9 s | 16/29 (28.0 s) |
+| 50 s | off | 78/78, 19/63, 210/213 | 5.6 s | 25/28 (6.9 s) |
+| 50 s | on | 78/78, 19/62, 208/212 | 5.9 s | 25/28 (7.2 s) |
+
+Before (Z30) writes never came back in 3 of 4 runs. The refusals just after the store returns are the first append failing for want of a live peer lease (`no live lease`), one `NO_EBS_TAKEOVER` "try again" while the epoch closes, and, heartbeat on, the writer's own lapsed lease ("holds no shard until it renews"). Writes during the outage answer 500 `index_create_failure` "templates: store unavailable" once the descriptor cache lapses (about 5 s in): the coordinator takes the failed lookup for a missing index and tries to create it; a store outage should answer 503 (follow-up). Raw output: `/mnt/project-files/zone-loss/z31-ebs-own-reopen-outage.txt` (not in the repository).
+

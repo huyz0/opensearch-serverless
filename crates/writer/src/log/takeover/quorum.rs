@@ -185,8 +185,9 @@ impl QuorumSource {
     }
 
     /// This reader, for this node's own log: epochs `own` answers true for
-    /// are this process's, never closed, and left unread while open. Only for a shard this
-    /// process holds nothing unpublished of, in any epoch it wrote.
+    /// are this process's, never closed, and left unread while open. A
+    /// shard of this process is read only once every epoch holding its
+    /// unpublished entries is closed (docs/specs/ebs-own-reopen).
     #[must_use]
     pub fn with_own(mut self, own: OwnEpochs) -> Self {
         self.own = Some(own);

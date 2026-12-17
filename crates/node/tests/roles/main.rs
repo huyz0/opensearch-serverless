@@ -30,6 +30,7 @@ mod writer_ebs;
 mod writer_ebs_bound;
 mod writer_ebs_own;
 mod writer_ebs_reap;
+mod writer_ebs_reopen;
 mod writer_ebs_roll;
 mod writer_ebs_takeover;
 mod writer_first;

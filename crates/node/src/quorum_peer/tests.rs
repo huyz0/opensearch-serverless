@@ -146,6 +146,33 @@ fn peers_are_live_flagged_zoned_replicas_other_than_this_node() {
     assert_eq!(process_of("zz"), None);
 }
 
+// docs/specs/ebs-own-reopen AC-6
+#[test]
+fn a_peer_with_no_live_lease_asks_for_a_refresh_and_a_live_one_does_not() {
+    let leases = Arc::new(Fixed(std::sync::Mutex::new(vec![
+        replica("b1", Some("b"), true, 100),
+        replica("c1", Some("c"), true, 10),
+    ])));
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ask = {
+        let asked = Arc::clone(&asked);
+        move || {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    };
+    let process_of = LeasePeers::process_of_asking(leases, Arc::new(|| 50), Box::new(ask));
+    assert!(process_of("b1").is_some());
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "live");
+    assert_eq!(process_of("c1"), None, "expired in this view");
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(process_of("zz"), None, "not in this view");
+    assert_eq!(
+        asked.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a node the view does not list asks nothing"
+    );
+}
+
 mod reads {
     use super::super::sealing::{replica_refusal, take_read};
     use super::*;
