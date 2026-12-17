@@ -9,7 +9,7 @@
 #![allow(dead_code)]
 
 #[path = "../support/seed.rs"]
-mod seed;
+pub mod seed;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -324,4 +324,29 @@ pub fn pack_objects(root: &Path) -> Vec<String> {
         }
     }
     found
+}
+
+/// Whether a lease under the store's `cluster/members/` says its writer's
+/// open quorum epoch is degraded (docs/specs/ebs-health D5).
+// A lease is a few hundred bytes.
+#[allow(clippy::disallowed_methods)]
+pub fn a_lease_says_degraded(root: &std::path::Path) -> bool {
+    const DEGRADED: &[u8] = b"\"degraded\":true";
+    fn walk(dir: &std::path::Path, members: bool) -> bool {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        entries.flatten().any(|e| {
+            let path = e.path();
+            let members = members || path.to_string_lossy().contains("members");
+            if path.is_dir() {
+                walk(&path, members)
+            } else {
+                members
+                    && std::fs::read(&path)
+                        .is_ok_and(|b| b.windows(DEGRADED.len()).any(|w| w == DEGRADED))
+            }
+        })
+    }
+    walk(&root.join("cluster"), false)
 }

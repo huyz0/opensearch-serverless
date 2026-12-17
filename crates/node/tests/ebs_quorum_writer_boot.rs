@@ -1,7 +1,8 @@
 //! docs/specs/ebs-quorum-writer AC-8, AC-9: booted nodes write the shards
 //! of an `ebs` index to the quorum write log, on the writer's replica and
 //! its peers' in two other zones, and none of it to the S3 log; with one
-//! peer stopped writes still ack, with both they fail. With the quorum log
+//! peer stopped writes still ack, with both they fail, also under `async`
+//! durability (docs/specs/ebs-quorum-upkeep AC-5). With the quorum log
 //! off a node reads no ensemble register and its lease names no replica.
 //! docs/specs/ebs-quorum-takeover AC-8: a writer killed with acked,
 //! unpublished `ebs` writes is taken over by a survivor, which replays
@@ -11,14 +12,13 @@
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 #![allow(clippy::disallowed_methods)]
 
-#[path = "support/seed.rs"]
-mod seed;
 #[path = "support/mod.rs"]
 mod support;
 
+mod ebs_rig;
+
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use oss_blob::{BlobStore, FsStore};
 use oss_format::IndexRecord;
@@ -26,6 +26,11 @@ use oss_meta::{DeleteMode, DescriptorStore};
 use oss_node::boot::{Node, start};
 use oss_testkit::TempDir;
 
+use ebs_rig::{seed, until};
+
+/// An `ebs` index with `async` translog durability.
+const ASYNC: &[u8] =
+    br#"{"index.serverless.storage.mode":"ebs","index.translog.durability":"async"}"#;
 const MAPPING: &str = r#"{"properties":{"n":{"type":"integer"}}}"#;
 
 fn node(id: &str, zone: &str, root: &Path, copies: &Path) -> Node {
@@ -82,22 +87,6 @@ fn seed(root: &Path, writes: &str) {
         .unwrap()
         .update(&pairs, &mut buf)
         .unwrap();
-}
-
-/// Asks `what` until it answers true, for at most `secs` seconds.
-fn until(secs: u64, mut what: impl FnMut() -> bool) -> bool {
-    let end = Instant::now()
-        .checked_add(Duration::from_secs(secs))
-        .expect("a near instant");
-    loop {
-        if what() {
-            return true;
-        }
-        if Instant::now() > end {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }
 
 /// The node's `serverless_quorum_log` stats section, as text.
@@ -188,7 +177,8 @@ fn an_ebs_bulk_lands_on_the_writers_replica_and_a_peer_and_never_on_s3() {
     let root = dir.path().join("store");
     std::fs::create_dir_all(&root).unwrap();
     seed(&root, "true");
-    seed_ebs(&root, "durable");
+    // docs/specs/ebs-quorum-upkeep AC-5: `async` acks only after the quorum.
+    seed_ebs_with(&root, "durable", ASYNC);
     let mut nodes: Vec<Option<Node>> = (1..=3)
         .map(|i| {
             let copies = dir.path().join(format!("copies-{i}"));

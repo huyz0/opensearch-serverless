@@ -307,6 +307,18 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
             all.iter().any(|t| degraded_count(t, "opens") >= 1),
             "a survivor opened a degraded epoch: {all:?}"
         );
+        // docs/specs/ebs-health AC-7, AC-3: the settings poll puts the
+        // degraded epoch in the writer's lease, and health turns yellow.
+        assert!(
+            until(60, || ebs_rig::a_lease_says_degraded(&f.root)),
+            "a lease says degraded: {}",
+            f.all_stats()
+        );
+        let health = support::request(addr, "GET", "/_cluster/health", None).text();
+        assert!(
+            health.contains("\"status\":\"yellow\""),
+            "yellow while degraded: {health}"
+        );
     }
     if writer_zone && zone_count == 4 {
         // Degraded epochs are off: the successor's epoch has a peer in each
@@ -402,6 +414,12 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
         assert!(
             text.contains("\"last_open\":false"),
             "next epoch on three zones: {text}"
+        );
+        // docs/specs/ebs-health AC-7: back on three zones, no lease says so.
+        assert!(
+            until(60, || !ebs_rig::a_lease_says_degraded(&f.root)),
+            "no lease says degraded after the return: {}",
+            f.all_stats()
         );
     }
     let _ = support::request(addr, "POST", "/kept/_refresh", None);

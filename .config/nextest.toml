@@ -41,6 +41,16 @@ threads-required = 'num-test-threads'
 filter = 'package(oss-edge) and (binary(h3_memory) or binary(h3_idle))'
 threads-required = 'num-test-threads'
 
+# Two oss-node unit tests time a transport or a paced copy against a bound:
+# the state role's conformance kit over three voters on the real transport
+# (answers Unavailable when its calls time out) and a writer's copy that must
+# beat the recovery rate (611 ms against a 300 ms bound). Each failed twice
+# under a full pool on the CI runner (run 49986565345) and passes alone, so
+# each runs with the whole pool to itself (about 6 s together).
+[[profile.default.overrides]]
+filter = 'package(oss-node) and kind(lib) and (test(=state_role::tests::the_register_seam_conformance_kit_passes_over_the_real_transport) or test(=local_copy::tests::classes::a_bulk_copy_is_held_to_the_recovery_rate_and_a_writers_copy_is_not))'
+threads-required = 'num-test-threads'
+
 [profile.ci]
 slow-timeout = { period = "60s", terminate-after = 10 }
 failure-output = "immediate-final"
