@@ -391,9 +391,8 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
     );
     let settled = returned.elapsed();
     if writer_zone && zone_count == 3 && degraded {
-        // Back on three zones: the writer's degraded epoch ends (idle, by
-        // its upkeep) once the zone has been back for roll_after (2 s
-        // here), and the next write opens one with a peer in each zone.
+        // Back on three zones: the writer's degraded epoch ends (idle, by its
+        // upkeep) once the zone has been back for roll_after (2 s here).
         assert!(
             until(60, || f
                 .live()
@@ -402,18 +401,19 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
             "a degraded epoch went back to three zones: {:?}",
             f.live().iter().map(|n| quorum_stats(n)).collect::<Vec<_>>()
         );
-        let put = support::request(addr, "PUT", "/kept/_doc/back", Some(br#"{"n":0}"#));
-        assert!((200..300).contains(&put.status), "{}", put.text());
-        // The writer that returned opened its next epoch on three zones.
-        let returned_writer = f
-            .live()
-            .into_iter()
-            .find(|n| degraded_count(&quorum_stats(n), "returns") >= 1)
-            .expect("the writer that returned");
-        let text = quorum_stats(returned_writer);
+        // The writer that returned opens its next epoch on three zones (an
+        // open before a returned replica answers is degraded and returns again).
         assert!(
-            text.contains("\"last_open\":false"),
-            "next epoch on three zones: {text}"
+            until(60, || {
+                let put = support::request(addr, "PUT", "/kept/_doc/back", Some(br#"{"n":0}"#));
+                last = format!("{} {}", put.status, put.text());
+                let three = |t: String| {
+                    degraded_count(&t, "returns") >= 1 && t.contains("\"last_open\":false")
+                };
+                (200..300).contains(&put.status) && f.live().iter().any(|n| three(quorum_stats(n)))
+            }),
+            "next epoch on three zones: last write {last}; {:?}",
+            f.live().iter().map(|n| quorum_stats(n)).collect::<Vec<_>>()
         );
         // docs/specs/ebs-health AC-7: back on three zones, no lease says so.
         assert!(
