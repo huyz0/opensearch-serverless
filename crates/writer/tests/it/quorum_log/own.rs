@@ -171,3 +171,50 @@ fn a_process_opening_past_the_register_bound_still_knows_its_own_epochs() {
     assert_eq!(state_of(&r, kept), Some(EnsembleState::Closed(Some(0))));
     assert!(!r.log.stats().terminal);
 }
+
+// docs/specs/ebs-quorum-roll AC-7
+#[test]
+fn a_deposed_log_never_rolls_however_long_its_peer_is_gone() {
+    let roll_after = Duration::from_millis(150);
+    let rolling = QuorumConfig {
+        roll_after,
+        ..config()
+    };
+    let r = rig(rolling);
+    let epoch = r.log.open_epoch().unwrap();
+    assert_eq!(r.log.append(epoch, 0, 0, &frame(0)), Appended::Landed);
+    // A peer leaves the live members and stays down past roll_after: an
+    // idle upkeep would roll now.
+    let peer = peers_of(&r, epoch)
+        .into_iter()
+        .find(|p| p.starts_with('b'))
+        .unwrap();
+    r.fleet
+        .lock()
+        .unwrap()
+        .candidates
+        .retain(|c| c.node_id != peer);
+    r.link.set(&peer, Mode::Down);
+    // Restarted in place: the new process closes this epoch.
+    let again = restarted(&r, rolling);
+    assert_eq!(again.open_epoch(), Ok(2));
+    let Appended::Unknown { end: true, .. } = r.log.append(epoch, 1, 0, &frame(1)) else {
+        panic!("the old epoch is sealed");
+    };
+    let Err(OpenRefusal::Terminal(_)) = r.log.open_epoch() else {
+        panic!("deposed");
+    };
+    std::thread::sleep(roll_after.saturating_mul(2));
+    assert_eq!(r.log.idle_roll_ready(), None);
+    assert!(!r.log.end_idle(epoch));
+    r.log.request_roll(epoch);
+    let Appended::Unknown { end: true, .. } = r.log.append(epoch, 1, 0, &frame(1)) else {
+        panic!("a terminal log appends nothing");
+    };
+    let stats = r.log.stats();
+    assert_eq!(
+        (stats.rolled, stats.rolled_idle, stats.rolled_held),
+        (0, 0, 0)
+    );
+    assert!(stats.terminal);
+}
