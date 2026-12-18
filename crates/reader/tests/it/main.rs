@@ -29,6 +29,7 @@ mod overlay_search;
 mod overlay_segment;
 mod overlay_view;
 mod push;
+mod registers_held;
 mod rescore;
 mod search_pipeline;
 mod sort_geo;
@@ -71,12 +72,21 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
 /// An emulator holding every fixture blob at its key, behind a buffer pool.
 /// Loading them counts as PUTs; tests compare counts before and after.
 pub fn store_with_fixtures() -> Arc<PooledStore<Emulator>> {
+    Arc::new(loaded(pooled()))
+}
+
+/// An empty emulator behind a small buffer pool.
+pub fn pooled() -> PooledStore<Emulator> {
     let config = BudgetConfig::new(4 << 20)
         .with_pool(Pool::Transport, 4 << 20)
         .expect("fits");
     let budget = MemoryBudget::new(&config);
     let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
+    PooledStore::new(Emulator::new(64 << 20, 1), buffers)
+}
+
+/// `store` with the fixtures in it.
+pub fn loaded(store: PooledStore<Emulator>) -> PooledStore<Emulator> {
     let mut blobs = Vec::new();
     let root = fixtures();
     walk(&root, &root, &mut blobs);
@@ -86,7 +96,7 @@ pub fn store_with_fixtures() -> Arc<PooledStore<Emulator>> {
             .put(key, &mut SliceSource::new(bytes))
             .expect("load fixture");
     }
-    Arc::new(store)
+    store
 }
 
 /// A memory-only page cache.

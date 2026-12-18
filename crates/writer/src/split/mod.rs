@@ -20,6 +20,7 @@ use lucene_index::segment_infos;
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::{Directory, PagedFsDirectory};
 use oss_blob::BlobStore;
+use oss_blob::state::StateStore;
 use oss_cluster::routing::{Split, UnitLayout};
 use oss_format::ShardRef;
 
@@ -183,8 +184,10 @@ pub fn build_with_codec(
     now_millis: u64,
     admit: &mut dyn FnMut(u64, u64) -> Result<(), String>,
 ) -> Result<Built, SplitError> {
+    // The object store's own registers.
+    let registers = oss_blob::state::BlobState::new(Arc::clone(store));
     build_with_format(
-        store,
+        (store, &registers),
         base,
         index,
         layout,
@@ -204,14 +207,16 @@ pub fn build_with_codec(
     )
 }
 
-/// Builds a split with the index's stored-field and vector settings.
+/// Builds a split with the index's stored-field and vector settings,
+/// restoring the source's commit from `registers`, the deployment's
+/// register store.
 ///
 /// # Errors
 ///
 /// The same as [`build`].
 #[allow(clippy::too_many_arguments)]
 pub fn build_with_format(
-    store: &Arc<dyn BlobStore>,
+    (store, registers): (&Arc<dyn BlobStore>, &dyn StateStore),
     base: &str,
     index: SplitIndex<'_>,
     layout: &UnitLayout,
@@ -233,10 +238,7 @@ pub fn build_with_format(
         uuid: index.uuid,
         shard: old,
     };
-    // The source's commit register on the object store: a split is not yet
-    // given the deployment's register store (docs/specs/metadata-on-state).
-    let registers = oss_blob::state::BlobState::new(Arc::clone(store));
-    let source = restore(&registers, store.as_ref(), base, &shard, &source_dir, buf)
+    let source = restore(registers, store.as_ref(), base, &shard, &source_dir, buf)
         .map_err(SplitError::Restore)?
         .ok_or(SplitError::NothingPublished(old))?;
     let infos = segment_infos::read_latest(&source_dir).map_err(|e| engine(&e))?;

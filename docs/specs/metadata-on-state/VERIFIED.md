@@ -15,3 +15,7 @@
 - AC-13: `registers_held_elsewhere_are_read_there` in crates/writer/tests/it/pack_commit_refs.rs; the file's request-count test (`2` whole GETs, `2` ranged) passes unchanged
 - AC-14: `an_orphans_commit_register_held_elsewhere_goes_with_its_blobs`, `a_dry_run_leaves_a_commit_register_held_elsewhere` in crates/janitor/tests/orphans/registers.rs; failed with the removal planted on dry runs only
 - AC-15: `deleting_an_index_removes_its_commits_from_the_register_store` in crates/meta/tests/descriptors/registers_on_state.rs; failed with the descriptor store's flag for registers held elsewhere planted false
+- AC-16: `a_shard_opens_from_registers_held_elsewhere` in crates/reader/tests/it/registers_held.rs (failed with the register store planted as ignored); `a_register_held_elsewhere_is_read_whole_past_the_first_read_and_framed`, `a_failing_register_store_is_the_readers_error` in crates/reader/src/shard_files/tests.rs
+- AC-17: `a_split_restores_its_source_from_the_register_store_it_is_given` in crates/writer/tests/it/split_build/limits.rs
+- AC-18: `the_count_reads_the_catalogs_register_store` in crates/node/src/ism_counts/tests.rs
+- AC-19: `the_hold_check_reads_the_head_from_the_catalogs_register_store` in crates/node/src/writer/split/context.rs

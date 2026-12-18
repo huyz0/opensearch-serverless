@@ -133,8 +133,9 @@ impl SplitContext {
         // ALLOC: one head read a split, a head's bytes.
         let mut buf = vec![0u8; 1 << 16];
         let Some(read) = self
-            .store
-            .read_register(&key, &mut buf)
+            .descriptors
+            .registers()
+            .read(&key, &mut buf)
             .map_err(|e| e.to_string())?
         else {
             return Ok(false);
@@ -171,5 +172,61 @@ pub(super) struct Unbounded;
 impl MergeGate for Unbounded {
     fn try_start(&self, _bytes: u64) -> Option<Box<dyn MergeGuard>> {
         Some(Box::new(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use oss_blob::Emulator;
+    use oss_blob::state::{MemState, StateStore};
+    use oss_format::ShardHead;
+
+    use super::*;
+
+    /// docs/specs/metadata-on-state/SPEC.md AC-19: the hold check reads the
+    /// head from the catalog's register store.
+    #[test]
+    fn the_hold_check_reads_the_head_from_the_catalogs_register_store() {
+        let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+        let state: Arc<dyn StateStore> = Arc::new(MemState::new(1 << 20));
+        let mut ctx = SplitContext::new(Arc::clone(&store), "", DeleteMode::Conditional, "n1", 0)
+            .expect("context");
+        let head = ShardHead {
+            index: "i".to_owned(),
+            shard: 0,
+            term: 3,
+            owner_node_id: Some("n1".to_owned()),
+            owner_ephemeral_id: Some("e1".to_owned()),
+            lease_expires_at_millis: 1,
+            index_uuid: Some("u".to_owned()),
+            writers: Vec::new(),
+        };
+        let key = oss_cluster::heads::shard_head_key("", "i", 0);
+        state
+            .create(&key, &head.to_bytes().expect("head"))
+            .expect("held");
+        let index = IndexInfo {
+            name: "i".into(),
+            uuid: "u".into(),
+            shards: 1,
+            layout: None,
+            partition_size: 1,
+            routing_shards: 1,
+            routing_required: false,
+            default_pipeline: None,
+            final_pipeline: None,
+            write_block: Default::default(),
+            read_block: false,
+            split_max_bytes: None,
+            merge: Default::default(),
+        };
+        assert!(
+            !ctx.holds(&index, 0, 3).expect("reads"),
+            "the bucket holds none"
+        );
+        ctx.descriptors = DescriptorStore::new(store, "", DeleteMode::Conditional)
+            .expect("catalog")
+            .with_state(state);
+        assert!(ctx.holds(&index, 0, 3).expect("reads"));
     }
 }

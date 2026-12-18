@@ -126,3 +126,45 @@ fn a_split_its_caller_declines_writes_nothing_and_was_told_each_half_s_documents
     assert_eq!(told, Some((built.left.docs, built.right.docs)));
     assert!(built.left.docs > 0 && built.right.docs > 0);
 }
+
+/// docs/specs/metadata-on-state/SPEC.md AC-17: a split restores its source
+/// from the register store it is given, not the object store's registers.
+#[test]
+fn a_split_restores_its_source_from_the_register_store_it_is_given() {
+    use oss_blob::state::{MemState, StateStore};
+    use oss_writer::index::knn::WriterFormat;
+    let st = store();
+    let (_, writes, _) = parent_writes();
+    publish_parent(&st, plain(), &writes);
+    // The parent's commit moves into another register store.
+    let key = unit(0).manifest_key("").expect("key");
+    let mut buf = vec![0u8; 1 << 20];
+    let read = st
+        .read_register(&key, &mut buf)
+        .expect("reads")
+        .expect("held");
+    let state = MemState::new(1 << 24);
+    state.create(&key, &buf[..read.len]).expect("moved");
+    assert!(st.delete_register(&key, read.generation).expect("deleted"));
+    let (layout, split) = plan();
+    let scratch = TempDir::new("split-held");
+    let built = oss_writer::split::build_with_format(
+        (&st, &state),
+        "",
+        INDEX,
+        &layout,
+        split,
+        (&plain(), WriterFormat::default()),
+        scratch.path(),
+        &mut vec![0u8; 1 << 16],
+        &Gate(u64::MAX),
+        100,
+        &mut |_, _| Ok(()),
+    );
+    assert!(built.is_ok(), "{built:?}");
+    // Over the object store's registers alone there is nothing to split.
+    assert!(matches!(
+        run(&st, &plain()),
+        Err(SplitError::NothingPublished(0))
+    ));
+}
