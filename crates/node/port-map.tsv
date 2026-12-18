@@ -1387,3 +1387,4 @@ src/state_role/children/sink.rs	new		no Java counterpart (the Java shell keeps r
 src/state_role/placement/tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/reconcile/verify.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/members_driver/tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/pool.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
