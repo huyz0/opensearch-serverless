@@ -1388,3 +1388,5 @@ src/state_role/placement/tests.rs	new		no Java counterpart (the Java shell keeps
 src/state_role/reconcile/verify.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/members_driver/tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/pool.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/index_cache/watch.rs	new		the stripe watcher: a held watch on the change stripes' feed confirms cached stripes without reading them; stock has no counterpart
+src/index_cache/watch_tests.rs	new		tests of the index cache with a stripe watcher
