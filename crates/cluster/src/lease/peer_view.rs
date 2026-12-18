@@ -98,6 +98,8 @@ impl Membership {
     /// Refreshes from a peer's view when one is no older than
     /// `max_age_millis`, else as [`Membership::refresh`]. The node that
     /// writes the digest always reads the store: the digest is what it read.
+    /// A node that has never read the fleet cannot know it writes the digest,
+    /// so a joiner takes its first view from a peer or a seed.
     ///
     /// # Errors
     ///
@@ -109,7 +111,7 @@ impl Membership {
     ) -> Result<(Refreshed, Origin), ClusterError> {
         let writing = {
             let view = lock(&self.view);
-            self.writes_digest(&view, self.clock.now_millis(), None)
+            view.refreshed_at.is_some() && self.writes_digest(&view, self.clock.now_millis(), None)
         };
         if !writing {
             for _ in 0..PULL_ATTEMPTS {

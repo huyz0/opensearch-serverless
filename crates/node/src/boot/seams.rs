@@ -113,7 +113,7 @@ mod tests {
             Some(oss_types::provider::Scope::ClusterAtStart)
         );
         let membership = rows.iter().find(|r| r.id == "membership").unwrap();
-        assert_eq!(membership.valid, vec!["s3-lease", "kubernetes"]);
+        assert_eq!(membership.valid, vec!["s3-lease", "seeds", "kubernetes"]);
         let store = rows.iter().find(|r| r.id == "blob_store").unwrap();
         assert_eq!(store.valid, vec!["fs", "s3"]);
         assert_eq!(store.setting_key, "OSS_STORE");
@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                "seam membership runs s3-lease (serverless.membership.provider cluster-at-start; this build has s3-lease, kubernetes)",
+                "seam membership runs s3-lease (serverless.membership.provider cluster-at-start; this build has s3-lease, seeds, kubernetes)",
                 "seam blob_store runs fs (OSS_STORE bootstrap; this build has fs, s3)",
             ]
         );

@@ -227,3 +227,28 @@ fn the_lease_peer_view_is_off_unless_set_and_a_bad_value_is_refused() {
     assert!(on.lease_peer_view);
     assert!(NodeConfig::from_lookup(lookup(&with(&[("OSS_LEASE_PEER_VIEW", "maybe")]))).is_err());
 }
+
+#[test]
+fn the_seeds_provider_is_chosen_by_name_and_its_seed_hosts_read_and_bad_ones_refused() {
+    let plain = NodeConfig::from_lookup(lookup(FS)).expect("valid");
+    assert_eq!(
+        plain.membership.provider, "s3-lease",
+        "the leases stay the default"
+    );
+    assert!(plain.membership.seeds.is_empty());
+    let seeded = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_MEMBERSHIP_PROVIDER", "seeds"),
+        ("OSS_DISCOVERY_SEED_HOSTS", "a.example, 10.0.0.2:9400"),
+    ])))
+    .expect("valid");
+    assert_eq!(seeded.membership.provider, "seeds");
+    assert_eq!(seeded.membership.seeds, ["a.example:9300", "10.0.0.2:9400"]);
+    let refused = NodeConfig::from_lookup(lookup(&with(&[(
+        "OSS_DISCOVERY_SEED_HOSTS",
+        "a.example:x",
+    )])));
+    assert!(
+        refused.is_err_and(|e| e.contains("OSS_DISCOVERY_SEED_HOSTS")),
+        "a bootstrap value that is not an address refuses the start"
+    );
+}

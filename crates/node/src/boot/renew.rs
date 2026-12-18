@@ -460,8 +460,8 @@ mod tests {
 #[path = "renew_view.rs"]
 mod view;
 #[cfg(test)]
-pub(super) use view::{ViewPlan, pace};
-pub(super) use view::{refresh, view_source};
+pub(super) use view::pace;
+pub(super) use view::{ViewPlan, refresh, view_source};
 
 #[cfg(test)]
 #[path = "renew_retry_tests.rs"]

@@ -7,12 +7,14 @@
 //! the [`Trigger`]'s gate.
 
 mod s3_lease;
+mod seeds;
 mod trigger;
 
 use std::fmt;
 use std::time::Duration;
 
 pub use s3_lease::S3LeaseProvider;
+pub use seeds::{SEEDS, SeedsProvider};
 pub use trigger::{Pending, Trigger};
 
 /// The shortest period a provider is polled at.
@@ -96,12 +98,13 @@ pub trait MembershipProvider: Send + Sync {
 }
 
 /// The names `serverless.membership.provider` takes in this build.
-pub const PROVIDER_NAMES: &[&str] = &["s3-lease"];
+pub const PROVIDER_NAMES: &[&str] = &["s3-lease", SEEDS];
 
 /// The provider `name` stands for, or `None` for a name this build lacks.
 pub fn by_name(name: &str) -> Option<std::sync::Arc<dyn MembershipProvider>> {
     match name {
         "s3-lease" => Some(std::sync::Arc::new(S3LeaseProvider)),
+        SEEDS => Some(std::sync::Arc::new(SeedsProvider)),
         _ => None,
     }
 }

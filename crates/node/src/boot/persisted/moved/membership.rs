@@ -45,7 +45,7 @@ fn provider_ok(held: &dyn Source) -> bool {
     use crate::settings::membership as m;
     let provider = held.value(m::PROVIDER.setting().key).unwrap_or("s3-lease");
     match provider {
-        "s3-lease" => true,
+        "s3-lease" | oss_cluster::provider::SEEDS => true,
         "kubernetes" => held
             .value(m::K8S_SERVICE.setting().key)
             .is_some_and(dns_label),

@@ -4,7 +4,8 @@
 `crates/node/src/boot/persisted/node_settings/names.tsv` has one row per node-local
 boot value: the `OSS_*` name the code reads and the key that sets it in `opensearch.yml`
 or `-E`. Fails on: a malformed row, a name or key listed twice, a key outside
-`serverless.node.`, `serverless.membership.k8s.`, `node.name` and `cluster.name`, a name
+`serverless.node.`, `serverless.membership.k8s.`, `node.name`, `cluster.name` and
+`discovery.seed_hosts`, a name
 no source under crates/ reads as a string literal (a stale row), and a name the moved-knob
 table answers from the cluster register (a row would let a file set what is ignored).
 
@@ -18,7 +19,7 @@ from checklib import read, report, tracked
 
 TABLE = "crates/node/src/boot/persisted/node_settings/names.tsv"
 MOVED = "crates/node/src/boot/persisted/"
-KEY_OK = re.compile(r"^(serverless\.node\.[a-z0-9_]+|serverless\.membership\.k8s\.[a-z0-9_]+|node\.name|cluster\.name)$")
+KEY_OK = re.compile(r"^(serverless\.node\.[a-z0-9_]+|serverless\.membership\.k8s\.[a-z0-9_]+|node\.name|cluster\.name|discovery\.seed_hosts)$")
 
 
 def main():

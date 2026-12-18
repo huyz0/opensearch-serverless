@@ -374,7 +374,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
     let view = renew::view_source(config, (&client, &auth), &membership, following.live());
     let pinging = heartbeat::ping::start(&membership, &client, &auth, config, &following)?;
-    let farewell = join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
+    let farewell = join::announce((&membership, &view), client, &auth, config, &ephemeral)?;
     let listener = TcpListener::bind(config.http)
         .map_err(|e| BootError::Bind(format!("{}: {e}", config.http)))?;
     let role = Arc::clone(&assembled.role);
