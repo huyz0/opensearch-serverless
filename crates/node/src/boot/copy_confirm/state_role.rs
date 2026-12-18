@@ -103,6 +103,7 @@ struct Running {
     starter: Arc<ChildStarter>,
     splitter: Option<Splitter>,
     members: Option<crate::state_role::MemberDriver>,
+    backup: Option<crate::state_role::Backup>,
 }
 
 /// Opens the replica's directory and starts its driver and senders, then
@@ -131,7 +132,10 @@ pub(super) fn wire(
         .ok_or_else(|| BootError::Cluster("the state group is not registered".to_owned()))?
         .slot;
     let fail = |what: &str, e: &dyn std::fmt::Display| BootError::Cluster(format!("{what}: {e}"));
-    let first_boot = !marker_of(&state.dir).exists();
+    restore_first(state, config).map_err(|e| fail("the state restore", &e))?;
+    // A restored voter starts from the set's groups, never empty ones.
+    let first_boot =
+        !marker_of(&state.dir).exists() && !crate::state_role::restored_marker(&state.dir).exists();
     let disk = open_dir(state).map_err(|e| fail("the state directory", &e))?;
     // A joiner starts with no configuration; its leader sends it.
     let voters: Vec<NodeId> = if state.joiner {
@@ -271,12 +275,30 @@ pub(super) fn wire(
     } else {
         None
     };
+    // The leader of the root group backs every group up, when asked to.
+    let backup = match (&state.resolved.backup, backup_target(state, config)) {
+        (b, Ok(Some(target))) if b.enabled => Some(
+            crate::state_role::Backup::start(
+                crate::state_role::Runner::new(
+                    Arc::clone(groups),
+                    target,
+                    b.keep,
+                    state.resolved.config.max_bytes,
+                ),
+                b.interval,
+            )
+            .map_err(|e| fail("the state backup", &e))?,
+        ),
+        (_, Err(e)) => return Err(fail("the state backup store", &e)),
+        _ => None,
+    };
     let running = Running {
         service,
         out,
         starter,
         splitter,
         members,
+        backup,
     };
     let slot = Arc::clone(slot);
     // A guard that does nothing until the node stops: then the slot is
@@ -286,6 +308,9 @@ pub(super) fn wire(
         Duration::from_secs(3600),
         || {},
         move || {
+            if let Some(backup) = &running.backup {
+                backup.stop();
+            }
             slot.clear();
             if let Some(splitter) = &running.splitter {
                 splitter.stop();
@@ -299,6 +324,65 @@ pub(super) fn wire(
         },
     )
     .map_err(|e| fail("the state closer", &e))
+}
+
+/// The backup store the settings name, with the backup's own credentials or
+/// else the node's S3 ones.
+fn backup_target(
+    state: &StateConfig,
+    config: &NodeConfig,
+) -> Result<Option<crate::state_role::BackupTarget>, String> {
+    let Some(target) = &state.resolved.backup.target else {
+        return Ok(None);
+    };
+    let credentials = match (&state.resolved.backup.credentials, &config.store) {
+        (Some(c), _) => c.clone(),
+        (
+            None,
+            crate::boot::StoreChoice::S3 {
+                access_key,
+                secret_key,
+                ..
+            },
+        ) => oss_blob::Credentials::new(access_key, secret_key),
+        (None, _) => oss_blob::Credentials::new("", ""),
+    };
+    crate::state_role::BackupTarget::open(target, credentials).map(Some)
+}
+
+/// Restores the state role from the named backup set when this voter has
+/// neither completed a boot nor a restore (ADR 0910 B4); a voter that has
+/// ignores the setting, and a joiner refuses it.
+fn restore_first(state: &StateConfig, config: &NodeConfig) -> Result<(), String> {
+    let Some(set) = state.resolved.backup.restore_set else {
+        return Ok(());
+    };
+    if state.joiner {
+        return Err("a joiner does not restore: it takes its groups from the members".to_owned());
+    }
+    if marker_of(&state.dir).exists() || crate::state_role::restored_marker(&state.dir).exists() {
+        oss_obs::info!(
+            "state restore setting ignored: this voter has booted before",
+            set = set
+        );
+        return Ok(());
+    }
+    let target = backup_target(state, config)?.ok_or("a restore needs a backup store")?;
+    let voters: Vec<NodeId> = state.voters.iter().map(|(id, _)| *id).collect();
+    let done = crate::state_role::restore(
+        &target,
+        set,
+        &state.dir,
+        state.me,
+        &voters,
+        state.resolved.config.max_bytes,
+    )?;
+    oss_obs::info!(
+        "state role restored from a backup set",
+        set = done.set,
+        groups = done.groups.len()
+    );
+    Ok(())
 }
 
 /// Stops what a failed boot started, so its directory is free again.

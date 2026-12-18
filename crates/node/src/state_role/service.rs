@@ -88,6 +88,8 @@ struct Queues {
     call_bytes: usize,
     // The driver is gone: nothing queued now would ever be answered.
     closed: bool,
+    // Snapshots asked for a backup.
+    exports: Vec<Arc<export::Ask>>,
 }
 
 /// What a replica reports about itself, for health and metrics.
@@ -326,6 +328,7 @@ impl Drop for Exit {
             q.peers.clear();
             q.peer_bytes = 0;
             q.call_bytes = 0;
+            export::refuse(std::mem::take(&mut q.exports));
             std::mem::take(&mut q.calls)
         };
         for call in rest {
@@ -344,9 +347,9 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
     let own = host.raft().id();
     report(shared, out, host.raft().members(), own);
     while !shared.stop.load(Ordering::SeqCst) {
-        let (peers, calls) = {
+        let (peers, calls, exports) = {
             let mut q = shared.queues.lock().unwrap_or_else(PoisonError::into_inner);
-            if q.peers.is_empty() && q.calls.is_empty() {
+            if q.peers.is_empty() && q.calls.is_empty() && q.exports.is_empty() {
                 let wait = next_tick.saturating_duration_since(Instant::now());
                 if !wait.is_zero() {
                     q = shared
@@ -358,7 +361,11 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
             }
             q.peer_bytes = 0;
             q.call_bytes = 0;
-            (std::mem::take(&mut q.peers), std::mem::take(&mut q.calls))
+            (
+                std::mem::take(&mut q.peers),
+                std::mem::take(&mut q.calls),
+                std::mem::take(&mut q.exports),
+            )
         };
         let now = Instant::now();
         let mut inputs =
@@ -420,13 +427,19 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                 }
                 Err(_) => {
                     shared.failed.store(true, Ordering::SeqCst);
+                    export::refuse(exports);
                     break;
                 }
             }
             if removed {
                 // This replica applied its own removal: it stops.
+                export::refuse(exports);
                 break;
             }
+        }
+        if !exports.is_empty() && export::answer(&mut host, exports) {
+            shared.failed.store(true, Ordering::SeqCst);
+            break;
         }
         let raft = host.raft();
         let values = [
@@ -459,6 +472,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
         q.peers.clear();
         q.peer_bytes = 0;
         q.call_bytes = 0;
+        export::refuse(std::mem::take(&mut q.exports));
         std::mem::take(&mut q.calls)
     };
     for call in rest {
@@ -470,6 +484,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
 }
 
 mod bounds;
+mod export;
 use bounds::{admits, call_bytes};
 
 #[cfg(test)]

@@ -48,6 +48,10 @@ pub enum Bug {
     /// A leader commits an entry of an earlier term once a quorum holds it
     /// (the case the paper's figure 8 shows losing a committed entry).
     CommitOldTerm,
+    /// A replica started from a snapshot keeps a lower term than the
+    /// snapshot's (a restored group's first leader then appends entries of
+    /// a lower term after it).
+    TermBelowSnapshot,
 }
 
 /// Timers, bounds and the seed of one replica.

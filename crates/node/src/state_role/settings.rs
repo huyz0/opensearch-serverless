@@ -10,6 +10,7 @@ use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting, SettingError
 
 use super::ServiceSettings;
 
+pub mod backup;
 mod platform_source;
 
 /// `serverless.state.enabled`: run the state role on this node.
@@ -286,6 +287,16 @@ pub static SETTINGS: &[&Setting] = &[
     VOTERS.setting(),
     JOIN.setting(),
     ID.setting(),
+    backup::ENABLED.setting(),
+    backup::INTERVAL_MILLIS.setting(),
+    backup::KEEP.setting(),
+    backup::STORE.setting(),
+    backup::FS_LOCATION.setting(),
+    backup::S3_ENDPOINT.setting(),
+    backup::S3_BUCKET.setting(),
+    backup::S3_REGION.setting(),
+    backup::S3_BASE_PATH.setting(),
+    backup::RESTORE_SET.setting(),
 ];
 
 #[cfg(test)]
@@ -365,6 +376,8 @@ pub struct Resolved {
     pub split: super::splitter::SplitSettings,
     /// Whether data groups follow the root's members.
     pub member: super::members_driver::MemberSettings,
+    /// Backups of the groups and the restore at a first boot.
+    pub backup: backup::BackupConfig,
 }
 
 /// Reads the settings from `source`.
@@ -419,6 +432,7 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
             ),
             platform: platform_source::platform(source)?,
         },
+        backup: backup::read(source)?,
     })
 }
 

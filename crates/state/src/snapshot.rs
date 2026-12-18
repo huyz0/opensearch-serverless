@@ -170,10 +170,29 @@ fn read_frame(file: &dyn DiskFile, at: &mut u64, total: u64) -> Option<(u8, Vec<
 }
 
 fn parse(file: &dyn DiskFile, max_bytes: usize, check_trailer: bool) -> Option<Loaded> {
+    parse_shifted(file, max_bytes, check_trailer, 0)
+}
+
+/// A whole snapshot file read back with every generation raised by
+/// `shift`: `None` if the file is torn, damaged, larger than `max_bytes`
+/// of registers, or a raised generation would leave the signed range.
+#[must_use]
+pub fn load_file(file: &dyn DiskFile, max_bytes: usize, shift: u64) -> Option<Loaded> {
+    parse_shifted(file, max_bytes, true, shift)
+}
+
+/// What a snapshot file's header records, and its bounds, without reading
+/// its registers.
+#[must_use]
+pub fn read_head(file: &dyn DiskFile) -> Option<(Meta, crate::range::RangeState)> {
     let total = file.len().ok()?;
     let mut at = 0;
     let (kind, head) = read_frame(file, &mut at, total)?;
-    let mut c = Cur(&head);
+    head_of(kind, &head)
+}
+
+fn head_of(kind: u8, head: &[u8]) -> Option<(Meta, crate::range::RangeState)> {
+    let mut c = Cur(head);
     if kind != KIND_HEADER || c.take(4)? != MAGIC {
         return None;
     }
@@ -187,6 +206,19 @@ fn parse(file: &dyn DiskFile, max_bytes: usize, check_trailer: bool) -> Option<L
     };
     let range_len = c.u32()?;
     let range = crate::range::RangeState::decode(c.take(range_len)?)?;
+    Some((meta, range))
+}
+
+fn parse_shifted(
+    file: &dyn DiskFile,
+    max_bytes: usize,
+    check_trailer: bool,
+    shift: u64,
+) -> Option<Loaded> {
+    let total = file.len().ok()?;
+    let mut at = 0;
+    let (kind, head) = read_frame(file, &mut at, total)?;
+    let (meta, range) = head_of(kind, &head)?;
     let mut kv = Kv::new(max_bytes);
     kv.set_range(range);
     let mut count = 0u64;
@@ -202,7 +234,7 @@ fn parse(file: &dyn DiskFile, max_bytes: usize, check_trailer: bool) -> Option<L
                 while !c.0.is_empty() {
                     let klen = c.u32()?;
                     let key = std::str::from_utf8(c.take(klen)?).ok()?;
-                    let generation = c.u64()?;
+                    let generation = shifted(c.u64()?, shift)?;
                     let vlen = c.u32()?;
                     let value = c.take(vlen)?;
                     if !kv.load(key, generation, value) {
@@ -219,6 +251,17 @@ fn parse(file: &dyn DiskFile, max_bytes: usize, check_trailer: bool) -> Option<L
         }
     }
     Some(Loaded { meta, kv })
+}
+
+// A generation raised by `shift`, kept inside the signed 64-bit range
+// registers use.
+fn shifted(generation: u64, shift: u64) -> Option<u64> {
+    if shift == 0 {
+        return Some(generation);
+    }
+    generation
+        .checked_add(shift)
+        .filter(|g| *g < i64::MAX as u64)
 }
 
 /// The newest snapshot with a valid trailer, if any; others are ignored.

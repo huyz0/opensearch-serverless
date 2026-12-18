@@ -5,6 +5,7 @@
 //!
 //! [ADR 0902]: ../../../docs/adr/0902-the-state-role-is-a-raft-group-of-registers.md
 
+pub mod backup;
 pub mod command;
 pub mod disk;
 pub mod fsdisk;

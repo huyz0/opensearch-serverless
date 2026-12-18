@@ -6,7 +6,7 @@ use super::{Raft, Role, inc};
 use crate::command::NodeId;
 use crate::kv::Kv;
 use crate::members::Members;
-use crate::raft::types::{Action, Msg, SnapWrite};
+use crate::raft::types::{Action, Bug, Msg, SnapWrite};
 
 /// Heartbeats without an answer before a piece is sent again.
 const SNAP_RESEND: u32 = 5;
@@ -51,6 +51,15 @@ impl Raft {
     pub fn restore(mut self, index: u64, term: u64, digest: u64, kv: Kv, members: Members) -> Self {
         self.base = members;
         self.cfg_at.retain(|i| *i > index);
+        // A snapshot covers entries of its term, so the replica has seen
+        // that term. A restored group is seeded at a term above anything
+        // the lost cluster reached: starting below it, the first leader
+        // would append entries of a lower term after the snapshot's, and a
+        // surviving old voter would count as more up to date.
+        if term > self.term && !self.cfg.bug(Bug::TermBelowSnapshot) {
+            self.term = term;
+            self.vote = None;
+        }
         self.snap_index = index;
         self.snap_term = term;
         self.commit = index;
@@ -254,3 +263,7 @@ impl Raft {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "restore_term_tests.rs"]
+mod restore_term_tests;

@@ -7,6 +7,7 @@
 
 mod admin;
 mod backend;
+mod backup;
 mod children;
 mod client;
 mod desired;
@@ -18,6 +19,7 @@ mod members_driver;
 mod node_groups;
 mod platform;
 mod reconcile;
+mod restore;
 mod roster;
 mod service;
 pub mod settings;
@@ -26,6 +28,7 @@ mod supervise;
 
 pub use admin::{AdminError, StateAdmin};
 pub use backend::{BOOT_GROUP, FIRST_RANGE, group_backend, group_store, transport_link};
+pub use backup::{Backup, Round, Runner, Target as BackupTarget};
 pub use children::{ChildSettings, ChildStarter, SplitSink, marker_of, write_marker};
 pub use client::{ClientSettings, Group, GroupClient};
 pub use desired::{DESIRED_KEY, encode as encode_desired, parse as parse_desired};
@@ -37,6 +40,7 @@ pub use members_driver::{MemberDriver, MemberSettings, plan};
 pub use node_groups::NodeGroups;
 pub use platform::{Platform, Stable};
 pub use reconcile::{Roots, RootsOver};
+pub use restore::{Restored, restore, restored_marker};
 pub use roster::Roster;
 pub use service::{Outbound, Service, ServiceSettings, Status};
 pub use splitter::{SplitSettings, Splitter, should_split};

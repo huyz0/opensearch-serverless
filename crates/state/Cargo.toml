@@ -79,3 +79,6 @@ required-features = ["sim"]
 [[test]]
 name = "ranges"
 required-features = ["sim"]
+
+[[test]]
+name = "backup"

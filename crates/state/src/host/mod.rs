@@ -8,11 +8,13 @@
 //!
 //! [ADR 0904]: ../../../docs/adr/0904-the-state-role-speaks-over-the-transport.md
 
+mod export;
 mod restore;
 
 use std::io;
 use std::sync::Arc;
 
+pub use export::Export;
 pub use restore::{RestoreError, Start, restore};
 
 use crate::command::{NodeId, Reply};

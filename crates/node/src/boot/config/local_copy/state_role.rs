@@ -99,7 +99,13 @@ fn read_role(
         // A node that does not run the role is not held to its settings.
         return Ok(None);
     }
-    let resolved = settings::read(&values).map_err(|e| format!("{}: {}", e.key, e.message))?;
+    let mut resolved = settings::read(&values).map_err(|e| format!("{}: {}", e.key, e.message))?;
+    // A backup bucket's own credentials are secrets, from the environment.
+    let access = or("OSS_STATE_BACKUP_S3_ACCESS_KEY", "");
+    if !access.is_empty() {
+        let secret = or("OSS_STATE_BACKUP_S3_SECRET_KEY", "");
+        resolved.backup.credentials = Some(oss_blob::Credentials::new(&access, &secret));
+    }
     if !resolved.enabled {
         return Ok(None);
     }

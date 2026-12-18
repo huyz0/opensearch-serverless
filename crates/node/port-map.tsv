@@ -1368,3 +1368,9 @@ src/writer/merging/policy.rs	new		stock per-index merge policy keys: checks and 
 src/writer/merging/policy/tests.rs	new		tests of the per-index merge policy keys
 src/writer/merging/policy/byte_size.rs	port	libs/core/src/main/java/org/opensearch/core/common/unit/ByteSizeValue.java@3.10.0	a setting's byte size as stock parses it
 tests/roles/index_info.rs	new		the index the role tests write to, split out of writer_role.rs for size
+src/state_role/backup.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/restore.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/export.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/settings/backup.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/backup.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/backup/target.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

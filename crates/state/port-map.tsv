@@ -51,3 +51,7 @@ tests/split_point.rs	new		no Java counterpart (the Java shell keeps registers in
 tests/ranges_errors.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 tests/ranges_splits.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 tests/members_edges.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/backup.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/backup_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/host/export.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/raft/restore_term_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

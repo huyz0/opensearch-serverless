@@ -6,6 +6,9 @@
 
 #![cfg(all(feature = "reader", feature = "writer"))]
 
+#[path = "server/rustfs_rig.rs"]
+mod rustfs_rig;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -44,6 +47,15 @@ fn now_millis() -> i64 {
 }
 
 fn node(root: &Path, copies: &Path, on: bool) -> Result<Node, oss_node::boot::BootError> {
+    node_with(root, copies, on, &[])
+}
+
+fn node_with(
+    root: &Path,
+    copies: &Path,
+    on: bool,
+    extra: &[(&str, String)],
+) -> Result<Node, oss_node::boot::BootError> {
     // The host's own disk may be past stock's marks; placement by disk
     // class has tests of its own.
     let store: Arc<dyn oss_blob::BlobStore> = Arc::new(FsStore::new(root).unwrap());
@@ -69,7 +81,10 @@ fn node(root: &Path, copies: &Path, on: bool) -> Result<Node, oss_node::boot::Bo
         "OSS_LOCAL_COPY_MAX_EXTENTS" => Some("1000".to_owned()),
         "serverless.state.enabled" if on => Some("true".to_owned()),
         "serverless.state.voters" if on => Some("1=n1".to_owned()),
-        _ => None,
+        other => extra
+            .iter()
+            .find(|(k, _)| *k == other)
+            .map(|(_, v)| v.clone()),
     };
     start(&NodeConfig::from_lookup(lookup).expect("valid"))
 }
@@ -237,4 +252,138 @@ fn a_voter_boots_the_root_and_the_first_range_and_a_wiped_range_is_refused() {
         .err()
         .expect("refused");
     assert!(err.to_string().contains("has no replica here"), "{err}");
+}
+
+fn latest_set(store: &dyn oss_blob::BlobStore, key: &str) -> Option<u64> {
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 4096];
+    let mut sink = |c: &[u8]| {
+        out.extend_from_slice(c);
+        Ok(())
+    };
+    store
+        .get(key, oss_blob::ByteRange::Full, &mut buf, &mut sink)
+        .ok()?;
+    std::str::from_utf8(&out).ok()?.trim().parse().ok()
+}
+
+// docs/specs/ebs-state-role AC-50: a voter backs its groups up; its volume
+// and the cluster's bucket are lost; a new voter restores the set at its
+// first boot and serves the registers, ahead of every generation the lost
+// one handed out; booted again, it keeps them and ignores the setting.
+#[test]
+fn a_backup_set_restores_every_group_into_a_new_voter_ahead_of_the_lost_one() {
+    let backups = TempDir::new("state-bk-store");
+    let location = backups.path().display().to_string();
+    let store = [
+        ("serverless.state.backup.store", "fs".to_owned()),
+        ("serverless.state.backup.fs.location", location),
+    ];
+    let latest = || latest_set(&FsStore::new(backups.path()).unwrap(), "latest");
+    back_up_and_restore(&store, &latest);
+}
+
+// The same over S3 on a RustFS process: the twin of the test above.
+#[test]
+#[ignore = "twin: run by hand with RUSTFS_BIN"]
+fn a_backup_set_on_rustfs_restores_into_a_new_voter() {
+    let Some((_server, endpoint)) = rustfs_rig::start("state-backup") else {
+        eprintln!("skipped: RUSTFS_BIN is not set");
+        return;
+    };
+    let store = [
+        ("serverless.state.backup.store", "s3".to_owned()),
+        ("serverless.state.backup.s3.endpoint", endpoint.clone()),
+        (
+            "serverless.state.backup.s3.bucket",
+            "state-backup".to_owned(),
+        ),
+        (
+            "serverless.state.backup.s3.base_path",
+            "cluster-a".to_owned(),
+        ),
+        (
+            "OSS_STATE_BACKUP_S3_ACCESS_KEY",
+            rustfs_rig::RUSTFS_ACCESS.to_owned(),
+        ),
+        (
+            "OSS_STATE_BACKUP_S3_SECRET_KEY",
+            rustfs_rig::RUSTFS_SECRET.to_owned(),
+        ),
+    ];
+    let s3 = oss_blob::S3Store::new(oss_blob::S3Config::new(
+        &endpoint,
+        "state-backup",
+        "us-east-1",
+        oss_blob::Credentials::new(rustfs_rig::RUSTFS_ACCESS, rustfs_rig::RUSTFS_SECRET),
+    ))
+    .unwrap();
+    let latest = || latest_set(&s3, "cluster-a/latest");
+    back_up_and_restore(&store, &latest);
+}
+
+fn back_up_and_restore(store: &[(&'static str, String)], latest: &dyn Fn() -> Option<u64>) {
+    let (root, copies) = (TempDir::new("state-bk"), TempDir::new("state-bk-c"));
+    let mut backing = store.to_vec();
+    backing.push(("serverless.state.backup.enabled", "true".to_owned()));
+    backing.push((
+        "serverless.state.backup.interval_millis",
+        "10000".to_owned(),
+    ));
+    let put = Request::Op(Op::Create {
+        key: "k".into(),
+        value: b"v".to_vec(),
+        rand: 7,
+    });
+    let get = Request::Query(Query::Get { key: "k".into() });
+    let before = {
+        let node = node_with(root.path(), copies.path(), true, &backing).expect("boots");
+        assert!(matches!(
+            settled_group(&node, root.path(), 2, &put),
+            Reply::Swap(_)
+        ));
+        let Reply::Value(Some((generation, _))) = settled_group(&node, root.path(), 2, &get) else {
+            panic!("no register");
+        };
+        let until = Instant::now().checked_add(Duration::from_secs(60)).unwrap();
+        while latest().is_none() {
+            assert!(Instant::now() < until, "no backup set was written");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        generation
+    };
+    let set = latest().unwrap();
+    // The voter's volume and the cluster's bucket are gone.
+    let (root2, copies2) = (TempDir::new("state-bk2"), TempDir::new("state-bk2-c"));
+    let mut restoring = store.to_vec();
+    restoring.push(("serverless.state.backup.restore_set", set.to_string()));
+    for round in 0..2 {
+        let node = node_with(root2.path(), copies2.path(), true, &restoring).expect("boots");
+        match settled_group(&node, root2.path(), 2, &get) {
+            Reply::Value(Some((generation, v))) => {
+                assert_eq!(v, b"v", "round {round}");
+                assert_eq!(generation, before.saturating_add(1 << 40), "round {round}");
+            }
+            other => panic!("round {round}: {other:?}"),
+        }
+        // The root came back too, and serves.
+        let map = Request::Query(Query::Get {
+            key: "ranges/".into(),
+        });
+        assert!(matches!(
+            settled_group(&node, root2.path(), 1, &map),
+            Reply::Value(_)
+        ));
+    }
+    // A set that does not exist fails the boot of an empty voter.
+    let (root3, copies3) = (TempDir::new("state-bk3"), TempDir::new("state-bk3-c"));
+    let mut missing = store.to_vec();
+    missing.push((
+        "serverless.state.backup.restore_set",
+        set.saturating_add(100).to_string(),
+    ));
+    let err = node_with(root3.path(), copies3.path(), true, &missing)
+        .err()
+        .expect("refused");
+    assert!(err.to_string().contains("does not exist"), "{err}");
 }
