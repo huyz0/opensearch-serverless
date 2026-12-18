@@ -5,9 +5,9 @@ use std::net::{SocketAddr, TcpListener};
 use std::sync::Arc;
 use std::time::Duration;
 
-use oss_blob::{BlobStore, PooledStore, Shared};
+use oss_blob::{BlobStore, Shared};
 use oss_mem::{BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_meta::{DescriptorStore, PitClock, PointInTimeStore};
+use oss_meta::PitClock;
 use oss_rest::{Router, Server, ServerConfig};
 use oss_writer::bulk::BulkBudget;
 
@@ -190,7 +190,7 @@ pub fn assemble(
         .map_err(|e| AssembleError::Memory(format!("{e:?}")))?;
     let (reader, get_hedge) = reader_store(&store, budget);
     let pooled = Arc::new(
-        PooledStore::new(Shared::new(reader), buffers).with_wait(config.store_buffer_wait),
+        (config.registers.pooled(Shared::new(reader), buffers)).with_wait(config.store_buffer_wait),
     );
     let (cache, cache_records) = crate::page_cache_disk::build(config, budget)?;
     // ALLOC: startup only.
@@ -230,15 +230,19 @@ pub fn assemble(
     let role = Arc::new(role);
     let clock: PitClock = Arc::new(now_millis);
     let new_pits = || {
-        PointInTimeStore::new(Arc::clone(&store), &config.base, Arc::clone(&clock))
-            .map_err(|e| AssembleError::Store(e.to_string()))
+        (config
+            .registers
+            .pits(Arc::clone(&store), &config.base, Arc::clone(&clock)))
+        .map_err(|e| AssembleError::Store(e.to_string()))
     };
     role.set_mapping_growth(&store, config)?;
     let (pits, janitor_pits, search_pits) = (new_pits()?, new_pits()?, new_pits()?);
     search.set_point_in_time(search_pits, Arc::clone(&clock), config.pit_buffer_bytes);
     crate::admin_assemble::search_pipelines(config, &store, &search)?;
     crate::admin_assemble::stored_templates(config, &store, &search)?;
-    let descriptors = DescriptorStore::new(Arc::clone(&store), &config.base, config.delete_mode)
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(&store), &config.base, config.delete_mode)
         .map_err(|e| AssembleError::Store(e.to_string()))?;
     let pit = Arc::new(PitService::new(
         pits,

@@ -107,6 +107,8 @@ pub struct JanitorPass {
     /// one every pass ([spec](../../../../docs/specs/janitor-pin-reuse/SPEC.md)).
     pin_reuse_millis: AtomicU64,
     checkpoints: bool,
+    /// Where the shards' commit registers are.
+    registers: crate::meta_registers::MetaRegisters,
     state: Mutex<State>,
 }
 
@@ -137,6 +139,7 @@ impl JanitorPass {
             clock,
             pin_reuse_millis: AtomicU64::new(0),
             checkpoints: false,
+            registers: crate::meta_registers::MetaRegisters::default(),
             state: Mutex::new(State {
                 last_seq: 0,
                 cached: None,
@@ -153,6 +156,14 @@ impl JanitorPass {
     #[must_use]
     pub fn with_checkpoints(mut self, enabled: bool) -> Self {
         self.checkpoints = enabled;
+        self
+    }
+
+    /// Reads the shards' commit registers from `registers`; the object
+    /// store's own until this is called.
+    #[must_use]
+    pub fn with_registers(mut self, registers: crate::meta_registers::MetaRegisters) -> Self {
+        self.registers = registers;
         self
     }
 
@@ -321,6 +332,10 @@ impl JanitorPass {
         let pins = SnapshotPins::new(&cached.views, &cached.snapshotted);
         let collector = Collector::new(&*self.store, &self.base, &pins, &*self.clock, config)
             .under_snapshot(cached.seq);
+        let collector = match self.registers.elsewhere() {
+            Some(held) => collector.with_registers(held.as_ref()),
+            None => collector,
+        };
         let collector = if self.checkpoints {
             collector.with_checkpoints()
         } else {

@@ -19,8 +19,8 @@ use oss_coordinator::indices::admin::{
 };
 use oss_coordinator::route::resolve::Refusal;
 use oss_meta::{
-    AliasClock, AliasMutations, DescriptorStore, IndexLifecycle, MetaError, PitClock,
-    PointInTimeStore, ReclaimQueue, Target,
+    AliasClock, AliasMutations, DescriptorStore, IndexLifecycle, MetaError, PitClock, ReclaimQueue,
+    Target,
 };
 use oss_rest::{Exception, JSON, Meta, Method, Request, Response, RestError, RouteError, Router};
 
@@ -78,7 +78,7 @@ impl DeleteService {
     ///
     /// [`MetaError`] when the store refuses the base.
     pub fn new(
-        store: &Arc<dyn BlobStore>,
+        (registers, store): (&crate::meta_registers::MetaRegisters, &Arc<dyn BlobStore>),
         base: &str,
         mode: oss_meta::DeleteMode,
         clock: PitClock,
@@ -86,14 +86,19 @@ impl DeleteService {
         buffer_bytes: usize,
         inline_purge_max_shards: u32,
     ) -> Result<Self, MetaError> {
-        let pits = PointInTimeStore::new(Arc::clone(store), base, Arc::clone(&clock))?;
+        let pits = registers.pits(Arc::clone(store), base, Arc::clone(&clock))?;
         Ok(Self {
             // A delete is recorded in the change stripes, so a writer that
             // kept the index stops serving it within a window.
-            descriptors: DescriptorStore::new(Arc::clone(store), base, mode)?
-                .record_changes_in(oss_meta::ChangeStripes::new(Arc::clone(store), base)?),
+            descriptors: registers
+                .descriptors(Arc::clone(store), base, mode)?
+                .record_changes_in(registers.stripes(Arc::clone(store), base)?),
             queue: ReclaimQueue::new(Arc::clone(store), base)?,
-            heads: NodeHeads::new(Arc::clone(store), base)?,
+            heads: NodeHeads::new(
+                registers
+                    .head_registers(Arc::clone(store), base)
+                    .map_err(heads::meta)?,
+            ),
             pins: NodePins::new(pits, snapshots, buffer_bytes),
             clock,
             buffer_bytes,

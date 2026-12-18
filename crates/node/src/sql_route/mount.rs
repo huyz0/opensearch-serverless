@@ -5,8 +5,6 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_rest::Router;
 
-use oss_meta::DescriptorStore;
-
 use super::{AllowAll, DescriptorLister, NameGuard, SqlBackend, SqlGuard, SqlLimits, SqlService};
 use crate::assemble::{AssembleError, Config};
 use crate::search::SearchService;
@@ -34,7 +32,9 @@ pub(crate) fn mount<S: BlobStore + 'static>(
     };
     let backend: Arc<dyn SqlBackend> = Arc::clone(search) as _;
     let lister = DescriptorLister::new(
-        DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+        config
+            .registers
+            .descriptors(Arc::clone(store), &config.base, config.delete_mode)
             .map_err(|e| AssembleError::Store(e.to_string()))?,
     );
     let service = Arc::new(

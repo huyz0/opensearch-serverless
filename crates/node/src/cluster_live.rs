@@ -12,6 +12,7 @@ use oss_format::{MAX_CLUSTER_SETTINGS_BYTES, Setting as Held};
 use oss_meta::{ClusterConfig, MetaError};
 use oss_types::settings::{Live, Snapshot, Source};
 
+use crate::meta_registers::MetaRegisters;
 use crate::tail_overlay::REFRESH_VISIBILITY;
 use crate::writer::RefreshVisibility;
 
@@ -36,9 +37,14 @@ impl ClusterFeed {
     ///
     /// [`MetaError::Format`] for a base that is not empty and does not end
     /// in `/`.
-    pub fn new(store: Arc<dyn BlobStore>, base: &str, live: Arc<Live>) -> Result<Self, MetaError> {
+    pub fn new(
+        registers: &MetaRegisters,
+        store: Arc<dyn BlobStore>,
+        base: &str,
+        live: Arc<Live>,
+    ) -> Result<Self, MetaError> {
         Ok(Self {
-            config: ClusterConfig::new(store, base)?,
+            config: registers.cluster_config(store, base)?,
             live,
             // ALLOC: one buffer a node, BUFFER bytes.
             buffer: Mutex::new(vec![0u8; BUFFER]),
@@ -104,7 +110,13 @@ mod tests {
     fn feed() -> (ClusterFeed, ClusterConfig) {
         let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 28, 5));
         (
-            ClusterFeed::new(Arc::clone(&store), "", Arc::new(Live::new())).expect("feed"),
+            ClusterFeed::new(
+                &MetaRegisters::default(),
+                Arc::clone(&store),
+                "",
+                Arc::new(Live::new()),
+            )
+            .expect("feed"),
             ClusterConfig::new(store, "").expect("config"),
         )
     }

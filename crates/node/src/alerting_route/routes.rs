@@ -7,7 +7,6 @@ use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 
 use super::AlertingService;
 use crate::assemble::{AssembleError, Config};
-use oss_meta::DescriptorStore;
 
 /// The query parameters a monitor request accepts: the plugin's own, and
 /// the timeouts every admin route takes.
@@ -207,7 +206,9 @@ pub fn install(
     search: Arc<dyn crate::ad_route::WindowSearch>,
     health: Arc<super::ClusterHealth>,
 ) -> Result<Router, AssembleError> {
-    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| AssembleError::Store(e.to_string()))?;
     let service = AlertingService::new(store, &config.base)
         .with_descriptors(descriptors, config.pit_buffer_bytes)

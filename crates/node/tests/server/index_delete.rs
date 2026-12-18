@@ -1,5 +1,4 @@
-//! docs/specs/index-delete: `DELETE /{index}` with real heads and pins, and
-//! the reclaim drain.
+//! docs/specs/index-delete: `DELETE /{index}` with real heads, pins and the reclaim drain.
 
 use crate::support;
 
@@ -13,6 +12,7 @@ use oss_format::{IndexRecord, PitShard, PointInTime, ShardHead};
 use oss_mem::MemoryBudget;
 use oss_meta::{DeleteMode, DescriptorStore, PitClock, PointInTimeStore};
 use oss_node::index_delete::{DeleteService, NoSnapshots, SnapshotPins, StoreSnapshotPins, routes};
+use oss_node::meta_registers::MetaRegisters;
 use oss_rest::{Router, Server};
 use oss_testkit::budget;
 
@@ -49,7 +49,7 @@ fn rig_leaving(
     let pit_clock: PitClock = Arc::new(move || tick.load(Ordering::Relaxed));
     let dynstore: Arc<dyn BlobStore> = store.clone();
     let service = DeleteService::new(
-        &dynstore,
+        (&MetaRegisters::default(), &dynstore),
         "",
         DeleteMode::Conditional,
         pit_clock,

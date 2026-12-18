@@ -8,7 +8,7 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_format::{NodeLease, NodeLogEpoch, lease_key};
 use oss_writer::log::{NodeLogStore, NodeLogTakeover, Refusal, TakeoverError};
-use oss_writer::takeover::{HeadWriters, Predecessors};
+use oss_writer::takeover::Predecessors;
 
 use super::Takeover;
 
@@ -44,6 +44,7 @@ impl Takeover {
     /// register has no log to read, and the head keeps naming it.
     #[must_use]
     pub fn from_leases(
+        registers: &crate::meta_registers::MetaRegisters,
         store: Arc<dyn BlobStore>,
         base: &str,
         node_id: &str,
@@ -53,7 +54,7 @@ impl Takeover {
         // ALLOC: two names, once a node.
         let base = base.to_owned();
         let me = node_id.to_owned();
-        let heads = HeadWriters::new(Arc::clone(&store), &base);
+        let heads = registers.head_writers(Arc::clone(&store), &base);
         let make_store = Arc::clone(&store);
         let peek_store = Arc::clone(&store);
         let peek_base = base.clone();

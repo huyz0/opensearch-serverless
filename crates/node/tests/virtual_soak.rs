@@ -124,6 +124,7 @@ impl Run {
         let id = format!("node-{n}");
         let takeover = takeover.then(|| {
             Takeover::from_leases(
+                &oss_node::meta_registers::MetaRegisters::default(),
                 self.c.base(),
                 "",
                 &id,

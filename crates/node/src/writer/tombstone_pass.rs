@@ -29,6 +29,8 @@ pub struct TombstoneParts {
     pub store: Arc<dyn BlobStore>,
     /// The deployment's base path.
     pub base: String,
+    /// Where the deployment's registers are.
+    pub registers: crate::meta_registers::MetaRegisters,
     /// The node sweeping.
     pub node_id: String,
     /// The memory the buffer comes from.
@@ -120,11 +122,11 @@ impl TombstonePass {
         // Only a proved conditional delete is kept: a failed probe reads as
         // "not honoured", so it is tried again at the next interval.
         if state.descriptors.is_none() && (self.parts.probe)() == DeleteMode::Conditional {
-            state.descriptors = DescriptorStore::new(
+            state.descriptors = (self.parts.registers.descriptors(
                 Arc::clone(&self.parts.store),
                 &self.parts.base,
                 DeleteMode::Conditional,
-            )
+            ))
             .ok();
         }
         let Some(descriptors) = state.descriptors.as_ref() else {

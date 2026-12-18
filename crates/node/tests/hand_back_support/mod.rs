@@ -60,7 +60,14 @@ pub fn writing(names: &[String], on: bool) -> (Cluster, Node) {
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
     );
     one.role.set_hand_back(on);
     for name in names {

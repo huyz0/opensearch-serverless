@@ -65,21 +65,24 @@ pub(super) fn wire(
     (client, auth, readiness): (&Arc<Client>, &Arc<Authenticator>, &Arc<Readiness>),
     membership: &Arc<Membership>,
     clock: Arc<dyn LeaseClock>,
-    store: Arc<dyn oss_blob::BlobStore>,
+    (store, registers): (
+        Arc<dyn oss_blob::BlobStore>,
+        &crate::meta_registers::MetaRegisters,
+    ),
 ) -> Result<(), BootError> {
     // The acknowledged mark the overlay reads moves with the pipeline.
     let depth = usize::try_from(config.write_pipeline_depth).unwrap_or(1);
     assembled.role.set_pipeline_depth(depth);
     install_warm(assembled, config, slots, auth, membership)?;
     join_warm(assembled, config, (client, auth), membership, readiness);
-    let heads = oss_cluster::heads::ShardHeadStore::new(
-        store,
-        &config.base,
-        Arc::clone(&clock),
-        config.lease_ttl_millis,
-        Arc::new(oss_cluster::LivenessOracle::new(Arc::clone(membership))),
-    )
-    .map_err(|e| BootError::Cluster(format!("tail overlay: {e}")))?;
+    let heads = registers
+        .heads(
+            store,
+            &config.base,
+            (Arc::clone(&clock), config.lease_ttl_millis),
+            Arc::new(oss_cluster::LivenessOracle::new(Arc::clone(membership))),
+        )
+        .map_err(|e| BootError::Cluster(format!("tail overlay: {e}")))?;
     let heads = Arc::new(heads);
     let owners = Arc::clone(&heads);
     let parts = TailParts::over_transport(

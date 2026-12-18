@@ -14,7 +14,7 @@ use oss_format::{
     GlobalState, MAX_CLUSTER_SETTINGS_BYTES, MAX_DOC_SET_MARKER_BYTES, MAX_DOCS,
     MAX_GLOBAL_STATE_BYTES, Scalar, StateSet,
 };
-use oss_meta::{ClusterConfig, ConfigValue, DocSet, MetaError};
+use oss_meta::{ConfigValue, DocSet, MetaError};
 use oss_rest::RestError;
 
 use crate::route_util::{refuse, refused};
@@ -115,7 +115,9 @@ impl SnapshotRestoreService {
         }
         // ALLOC: the settings buffer, SETTINGS_BUF, reserved by the caller.
         let mut buf = vec![0u8; SETTINGS_BUF];
-        let ConfigValue { mut settings, .. } = ClusterConfig::new(self.store.clone(), &self.base)
+        let ConfigValue { mut settings, .. } = self
+            .registers
+            .cluster_config(self.store.clone(), &self.base)
             .and_then(|c| c.read(&mut buf))
             .map_err(|e| failed(&e))?;
         // ALLOC: one pair a setting, bounded by the state's size.
@@ -221,7 +223,9 @@ impl SnapshotRestoreService {
             .collect();
         let changes: Vec<(&str, Option<&str>)> =
             values.iter().map(|(k, v)| (*k, Some(v.as_str()))).collect();
-        let done = ClusterConfig::new(self.store.clone(), &self.base)
+        let done = self
+            .registers
+            .cluster_config(self.store.clone(), &self.base)
             .and_then(|c| c.update(&changes, &mut buf));
         match done {
             Ok(_) => report.restored = report.restored.saturating_add(changes.len()),
@@ -264,7 +268,7 @@ mod tests {
         let clock: oss_meta::PitClock = Arc::new(|| 1_700_000_000_000);
         let deletes = Arc::new(
             DeleteService::new(
-                blobs,
+                (&crate::meta_registers::MetaRegisters::default(), blobs),
                 "",
                 DeleteMode::Conditional,
                 Arc::clone(&clock),

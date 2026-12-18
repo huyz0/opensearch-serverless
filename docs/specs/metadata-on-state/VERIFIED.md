@@ -19,3 +19,6 @@
 - AC-17: `a_split_restores_its_source_from_the_register_store_it_is_given` in crates/writer/tests/it/split_build/limits.rs
 - AC-18: `the_count_reads_the_catalogs_register_store` in crates/node/src/ism_counts/tests.rs
 - AC-19: `the_hold_check_reads_the_head_from_the_catalogs_register_store` in crates/node/src/writer/split/context.rs
+- AC-20: `a_node_with_its_registers_held_elsewhere_keeps_none_in_the_bucket` in crates/node/tests/server/registers_held.rs; failed with the publisher's register store unwired (commit register missing) and with the reader's unwired (search 404)
+- AC-21: `the_default_keeps_registers_in_the_object_store`, `registers_held_elsewhere_never_land_in_the_object_store`, `a_catalog_built_on_held_registers_hands_them_on`, `every_store_builds_over_either_home`, `a_bad_base_is_refused_by_every_fallible_store` in crates/node/src/meta_registers_tests.rs
+- AC-22: `python3 scripts/selftest-checks.py` passes with the two planted violations and the allowed case for `scripts/check-register-wiring.py`

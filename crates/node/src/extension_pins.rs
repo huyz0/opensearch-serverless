@@ -64,8 +64,12 @@ impl ModulePins {
     /// # Errors
     ///
     /// A base that is not empty and does not end in `/`.
-    pub fn gated_by_the_cluster_setting(mut self) -> Result<Self, oss_meta::MetaError> {
+    pub fn gated_by_the_cluster_setting(
+        mut self,
+        registers: &crate::meta_registers::MetaRegisters,
+    ) -> Result<Self, oss_meta::MetaError> {
         self.gate = Some(ClusterFeed::new(
+            registers,
             Arc::clone(&self.store),
             &self.base,
             Arc::new(Live::new()),

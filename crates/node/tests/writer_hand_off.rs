@@ -63,7 +63,14 @@ fn full_with(
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
         wrap,
     );
     assert!(one.role.set_shard_cap(ShardCap {

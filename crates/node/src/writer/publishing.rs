@@ -51,6 +51,8 @@ pub struct Publishing {
     gates: Gates,
     ages: Mutex<HashMap<Key, PublishAge>>,
     buckets: Option<Arc<BucketWiring>>,
+    /// Where a shard of its own keeps its commit register.
+    registers: crate::meta_registers::MetaRegisters,
     /// How many times longer a shard's writes may wait, by index uuid.
     stretch: OnceLock<Stretch>,
     /// The checkpoint age when commits are staged, else none.
@@ -105,6 +107,7 @@ impl Publishing {
             // ALLOC: one entry a shard of an index that sets a refresh interval.
             ages: Mutex::new(HashMap::new()),
             buckets: None,
+            registers: crate::meta_registers::MetaRegisters::default(),
             stretch: OnceLock::new(),
             staging: None,
             swap_deadline: None,
@@ -219,6 +222,14 @@ impl Publishing {
         self
     }
 
+    /// Keeps each shard's own commit register in `registers`; the object
+    /// store's own until this is called.
+    #[must_use]
+    pub fn with_registers(mut self, registers: crate::meta_registers::MetaRegisters) -> Self {
+        self.registers = registers;
+        self
+    }
+
     /// Installs how far a shard's publish age is stretched. False when one
     /// is installed already.
     pub(super) fn set_stretch(&self, stretch: Stretch) -> bool {
@@ -319,7 +330,10 @@ impl Publishing {
                     uuid: &key.0,
                     shard: key.1,
                 };
-                let mut made = ShardPublisher::new(Arc::clone(&self.store), &self.base, &shard)
+                let mut made =
+                    (self
+                        .registers
+                        .publisher(Arc::clone(&self.store), &self.base, &shard))
                     .map_err(|e| e.to_string())?;
                 if let Some(deadline) = self.swap_deadline {
                     made.set_swap_deadline(deadline);

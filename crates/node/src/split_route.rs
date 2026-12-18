@@ -109,7 +109,7 @@ pub(crate) fn mount(
     role: &Arc<WriterRole>,
 ) -> Result<Router, crate::assemble::AssembleError> {
     let ctx = SplitContext::new(
-        Arc::clone(store),
+        (&config.registers, Arc::clone(store)),
         &config.base,
         config.delete_mode,
         &config.node_id,
@@ -120,8 +120,13 @@ pub(crate) fn mount(
     let ctx = Arc::new(ctx);
     // Publishes start splits of units past their size while splits are on.
     role.arm_splits(Arc::clone(&ctx), config.live.split.clone());
-    let cluster = ClusterFeed::new(Arc::clone(store), &config.base, Arc::new(Live::new()))
-        .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
+    let cluster = ClusterFeed::new(
+        &config.registers,
+        Arc::clone(store),
+        &config.base,
+        Arc::new(Live::new()),
+    )
+    .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
     routes(
         router,
         Arc::new(SplitService::new(Arc::clone(role), ctx, cluster)),

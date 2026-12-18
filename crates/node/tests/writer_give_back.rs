@@ -58,7 +58,14 @@ fn head(c: &Cluster) -> ShardHead {
 
 fn takeover_of(c: &Cluster, id: &str, term: i64) -> Takeover {
     let store: Arc<dyn BlobStore> = c.store.clone();
-    Takeover::from_leases(store, "", id, term, 1 << 20)
+    Takeover::from_leases(
+        &oss_node::meta_registers::MetaRegisters::default(),
+        store,
+        "",
+        id,
+        term,
+        1 << 20,
+    )
 }
 
 /// node-1 wrote `a` and `b`, published, and slept at `after(2 * IDLE)`.

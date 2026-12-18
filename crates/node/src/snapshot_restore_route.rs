@@ -25,6 +25,7 @@ use oss_meta::{
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use crate::index_delete::DeleteService;
+use crate::meta_registers::MetaRegisters;
 use crate::restore_background::BackgroundRestores;
 use crate::route_util::{flag, read_body, refuse, refused};
 use crate::stock_restore_route::StockRestoreSettings;
@@ -55,6 +56,8 @@ pub struct SnapshotRestoreService {
     pub(crate) alias_lease_millis: i64,
     pub(crate) store: Arc<dyn BlobStore>,
     pub(crate) base: String,
+    /// Where the catalog's registers are, the cluster configuration's too.
+    pub(crate) registers: MetaRegisters,
 }
 
 pub(crate) fn unavailable(e: &dyn std::fmt::Display) -> RestError {
@@ -87,10 +90,12 @@ impl SnapshotRestoreService {
         enabled: bool,
         chunk_bytes: usize,
     ) -> Self {
+        let registers = MetaRegisters::of(&descriptors);
         Self {
             enabled,
             reader: SnapshotReader::new(Arc::clone(&store), base),
-            restorer: SnapshotRestorer::new(Arc::clone(&store), base),
+            restorer: registers.snapshot_restorer(Arc::clone(&store), base),
+            registers,
             descriptors,
             deletes,
             clock,

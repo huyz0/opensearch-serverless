@@ -25,6 +25,7 @@ impl Config {
             ],
             self.commit_checkpoint_millis,
         );
+        let made = made.with_registers(self.registers.clone());
         match self.node_packs {
             Some(packs) => made.with_packs(packs),
             None => made,
@@ -52,7 +53,8 @@ impl Config {
                 },
                 Box::new(|| i64::try_from(now_millis()).unwrap_or(i64::MAX)),
             )
-            .with_checkpoints(self.janitor_checkpoints),
+            .with_checkpoints(self.janitor_checkpoints)
+            .with_registers(self.registers.clone()),
         );
         pass.set_pin_reuse_millis(self.janitor_pin_reuse_millis);
         let sweep = self.sweep;

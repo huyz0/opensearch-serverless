@@ -142,7 +142,7 @@ mod tests {
             || DescriptorStore::new(Arc::clone(&blobs), "", DeleteMode::Conditional).unwrap();
         let deletes = Arc::new(
             DeleteService::new(
-                &blobs,
+                (&crate::meta_registers::MetaRegisters::default(), &blobs),
                 "",
                 DeleteMode::Conditional,
                 Arc::clone(&clock),

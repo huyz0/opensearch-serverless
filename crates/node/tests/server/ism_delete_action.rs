@@ -15,7 +15,7 @@ fn the_runner_deletes_an_index_as_the_route_does_and_a_missing_one_is_refused() 
     let blobs: Arc<dyn BlobStore> = store.clone();
     let clock: PitClock = Arc::new(|| 1_000_000);
     let service = DeleteService::new(
-        &blobs,
+        (&oss_node::meta_registers::MetaRegisters::default(), &blobs),
         "",
         DeleteMode::Conditional,
         clock,

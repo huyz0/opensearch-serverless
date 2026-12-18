@@ -54,7 +54,14 @@ fn owner(c: &Cluster, shard: u32) -> Option<String> {
 
 fn takeover_of(c: &Cluster, id: &str, term: i64) -> Takeover {
     let store: Arc<dyn BlobStore> = c.store.clone();
-    Takeover::from_leases(store, "", id, term, 1 << 20)
+    Takeover::from_leases(
+        &oss_node::meta_registers::MetaRegisters::default(),
+        store,
+        "",
+        id,
+        term,
+        1 << 20,
+    )
 }
 
 // docs/specs/node-retire AC-3

@@ -35,7 +35,10 @@ fn rig() -> Server {
     let settings = Arc::new(SettingsService::new(descriptors(), BUF, false));
     let deletes = Arc::new(
         DeleteService::new(
-            &dynstore,
+            (
+                &oss_node::meta_registers::MetaRegisters::default(),
+                &dynstore,
+            ),
             "",
             DeleteMode::Conditional,
             clock,

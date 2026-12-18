@@ -76,6 +76,7 @@ src/cat_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/r
 src/cat_route/sizes.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestIndicesAction.java@3.10.0	the size and document columns of _cat/indices, read from each live commit only when drawn or sorted by
 src/cat_help.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestCatAction.java@3.10.0	CAT help body and route order over the CAT APIs registered on the node
 src/node_tests.rs	new		unit tests for role selection and role names
+src/role.rs	new		the roles a node binary was built with
 tests/server/security_authz/cat_help.rs	new		authorization socket assertions for the endpoint
 src/cat_shards.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestShardsAction.java@3.10.0	_cat/shards over the descriptors: a started primary a live shard, store read from each live commit only when drawn; and the shared commit reads of the cat tables
 src/cat_shards/listing.rs	port	server/src/main/java/org/opensearch/rest/action/list/RestShardsListAction.java@3.10.0	List inventory and metered logical shard pages
@@ -708,6 +709,8 @@ src/meta_hint.rs	new		a peer that changed the cluster settings or a schedule reg
 src/meta_hint/digest.rs	new		a node swaps what it has applied of each tracked topic with one random peer and reads what the peer has more of; the Java has no such action
 src/meta_hint/relay.rs	new		a hint carries an id and hops and is passed on to random peers, each node dropping one it has seen; the Java has no such action
 src/meta_hint/send.rs	new		the thread that sends a hint to random live peers, signed as every transport call; the Java has no such action
+src/meta_registers.rs	new		where a node keeps its deployment's registers, and every metadata store built over them in one place; the Java keeps them in the bucket only
+src/meta_registers_tests.rs	new		tests for the stores built over a node's registers
 src/boot/hints.rs	new		wires the change hint at boot; the Java has none
 src/boot/loops.rs	new		starts the plugin schedule loops together; the Java runs them as plugin jobs
 src/job_loop/kind.rs	new		the kind a scheduler implements and the loop that drives every kind on one pool (ADR 0103)

@@ -199,6 +199,10 @@ CASES = [
      {"scripts/run.sh": "export X='\"serverless.extensions.pins.allowed\": true'\n"}),
     (["check-analyzer-sites.py"], "a new site building a built-in analyzer",
      {"crates/reader/src/fresh.rs": "let a = Analyzer::standard(None);\n"}),
+    (["check-register-wiring.py"], "a node file building the catalog over the bucket",
+     {"crates/node/src/fresh.rs": "let d = DescriptorStore::new(store, base, mode)?;\n"}),
+    (["check-register-wiring.py"], "a node file wrapping the bucket's own registers",
+     {"crates/node/src/fresh.rs": "#[cfg(test)]\nmod tests {\n}\nlet s = BlobState::new(store);\n"}),
     (["check-harness.py"], "check script nothing runs", {"scripts/check-orphan.py": ""}),
     (["check-harness.py"], "check script named only in a comment",
      {"scripts/check-orphan.py": "", "scripts/gate.sh": "# check-orphan.py is run elsewhere\n"}),
@@ -237,6 +241,10 @@ CASES = [
 
 # (argv, description, overrides) that must pass: a rule moved, not dropped.
 OK_CASES = [
+    (["check-register-wiring.py"], "the wiring module and test code build register stores",
+     {"crates/node/src/meta_registers.rs": "let d = DescriptorStore::new(store, base, mode)?;\n",
+      "crates/node/src/fresh_tests.rs": "let d = DescriptorStore::new(store, base, mode)?;\n",
+      "crates/node/src/fresh.rs": "#[cfg(test)]\n#[test]\nfn t() {\n    ClusterConfig::new(s, b);\n}\n"}),
     (["check-analyzer-sites.py"], "a listed site and a test file build analyzers",
      {"crates/reader/src/fetch/highlight.rs": "let a = Analyzer::keyword();\n",
       "crates/reader/src/fresh_tests.rs": "let a = Analyzer::standard(None);\n"}),

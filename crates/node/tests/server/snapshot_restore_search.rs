@@ -80,7 +80,7 @@ fn admin(
     );
     let deletes = Arc::new(
         DeleteService::new(
-            blobs,
+            (&oss_node::meta_registers::MetaRegisters::default(), blobs),
             "",
             DeleteMode::Conditional,
             Arc::clone(&clock),

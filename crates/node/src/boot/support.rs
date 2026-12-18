@@ -96,7 +96,7 @@ pub(super) fn address_bytes(node_id: &str) -> [u8; 6] {
 /// The pass that removes the tombstones of deleted indexes, which the one
 /// node ranked to sweep runs once every `OSS_TOMBSTONE_SWEEP_MS`.
 pub(super) fn tombstone_pass(
-    config: &NodeConfig,
+    (config, registers): (&NodeConfig, &crate::meta_registers::MetaRegisters),
     store: &Arc<dyn BlobStore>,
     budget: &MemoryBudget,
     clock: Arc<dyn LeaseClock>,
@@ -106,6 +106,7 @@ pub(super) fn tombstone_pass(
     TombstonePass::new(
         TombstoneParts {
             store: Arc::clone(store),
+            registers: registers.clone(),
             base: config.base.clone(),
             node_id: config.node_id.clone(),
             budget: budget.clone(),
@@ -152,7 +153,7 @@ const BUCKET_MEMBER_GRACE_MILLIS: i64 = 3_600_000;
 /// The orphan-shard sweep, which the one node ranked to sweep runs once every
 /// `OSS_ORPHAN_SLICE_MS`; nothing for a budget of 0.
 pub(super) fn orphan_sweep(
-    config: &NodeConfig,
+    (config, registers): (&NodeConfig, &crate::meta_registers::MetaRegisters),
     store: &Arc<dyn BlobStore>,
     budget: &MemoryBudget,
     clock: Arc<dyn LeaseClock>,
@@ -163,6 +164,7 @@ pub(super) fn orphan_sweep(
     OrphanTimer::spawn(
         OrphanParts {
             store: Arc::clone(store),
+            registers: registers.clone(),
             base: config.base.clone(),
             node_id: config.node_id.clone(),
             budget: budget.clone(),
@@ -357,19 +359,18 @@ pub(super) fn bucket_wiring(
 
 /// The shard head store, routing bucketed members when the wiring is built.
 pub(super) fn head_store(
-    config: &NodeConfig,
+    (config, registers): (&NodeConfig, &crate::meta_registers::MetaRegisters),
     store: &Arc<dyn BlobStore>,
     clock: &Arc<dyn LeaseClock>,
     oracle: &Arc<oss_cluster::LivenessOracle>,
     buckets: Option<&Arc<crate::writer::BucketWiring>>,
 ) -> Result<Arc<oss_cluster::heads::ShardHeadStore>, BootError> {
-    let mut heads = oss_cluster::heads::ShardHeadStore::new(
+    let mut heads = (registers.heads(
         Arc::clone(store),
         &config.base,
-        Arc::clone(clock),
-        config.lease_ttl_millis,
+        (Arc::clone(clock), config.lease_ttl_millis),
         Arc::clone(oracle),
-    )
+    ))
     .map_err(cluster)?;
     if let Some(buckets) = buckets {
         heads = heads.with_bucket_heads(buckets.heads());

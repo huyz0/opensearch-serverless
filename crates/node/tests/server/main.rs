@@ -240,6 +240,7 @@ mod push_read;
 mod read_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod read_forward;
+mod registers_held;
 mod reindex_cancel;
 mod reindex_slices;
 #[cfg(all(feature = "reader", feature = "writer"))]
