@@ -18,6 +18,7 @@ mod link;
 mod members_driver;
 mod node_groups;
 mod placement;
+mod places;
 mod platform;
 mod pool;
 mod pool_admin;

@@ -55,9 +55,9 @@ The joining side: a node starts an unknown data group when the sender is a confi
 
 **Decided by a tie-break review: a fallback order in the group client; nothing is written to the root map.** Recording members in the map (the other option) would need pool-only leaders to write group 1, which only group 1's members may (`handlers.rs`), would change the 8-byte map value whose create is a split's commit point, and would still need the fallback for an entry gone stale when a leader dies between its member change and the map write. Because a pool id is the node's id in every data group (P1), any `NotLeader(Some(id))` hint can be named through the pool, so the fallback is exact enough:
 
-- Each group's client keeps its own learned member list, filled from the group's `Members.names` whenever a replica of that group answers `Query::Members`; the shared roster (group 1's members) stays the last fallback.
+- Each group's client keeps its own learned member list (at most 9), filled from the ids its `NotLeader` hints name, named through the pool; a learned member that cannot be reached is dropped, and the list is cleared when the pool changes. The shared roster (group 1's members) stays the last fallback. (As built: hints only, no `Query::Members` read, which would cost a call on the hot path.)
 - The leader is cached by id, not by position in a list.
-- Candidates in order: the cached leader, the learned members, the group's pool ranking (top `r + 2` first, then further down), then the roster, within the client's hop limit (12). When every candidate fails, the pool is read again with the roster.
+- Candidates in order: the cached leader, the learned members, the group's pool ranking (its target, then the next in its ranking, `r + 2` in all; the rest of the pool is not asked), then the roster, within the client's hop limit (12). The pool is read on a client's first use, when a hint names an id the client does not know, and after a call that found no member, at most once a second and without holding a lock across the read.
 - A split's child is narrowed to its replicas named through the pool as well as the roster.
 
 A stale candidate costs a hop, never a wrong answer (Raft and the range bounds decide). Without a pool nothing changes.

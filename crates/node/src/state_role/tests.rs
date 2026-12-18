@@ -461,6 +461,7 @@ fn a_stranger_and_a_wrong_group_are_refused_and_a_dead_group_is_an_error() {
 mod backup;
 mod breaker;
 mod members;
+mod placed;
 mod plugins;
 mod pool;
 mod quiet;

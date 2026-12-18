@@ -4,7 +4,7 @@
 //!
 //! [ADR 0904]: ../../../../docs/adr/0904-the-state-role-speaks-over-the-transport.md
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ use oss_state::{NodeId, Reply};
 use oss_transport::actions::state::{CALL_ACTION, StateFrame};
 
 use super::link::{LinkError, Peer, body_of};
+use super::places::Places;
 use super::roster::Roster;
 
 /// How a client waits and retries.
@@ -47,6 +48,12 @@ impl Default for ClientSettings {
     }
 }
 
+/// `(voter id, node id)` pairs.
+type Named = Vec<(NodeId, String)>;
+
+/// No member answered yet.
+const NO_LEADER: u64 = u64::MAX;
+
 /// A client of one group, as the register seam.
 pub struct GroupClient;
 
@@ -63,9 +70,12 @@ impl GroupClient {
             group,
             members,
             roster: None,
+            places: None,
+            heard: Mutex::new(Vec::new()),
+            likely: Mutex::new((0, None)),
             peer,
             settings,
-            leader: AtomicUsize::new(0),
+            leader: AtomicU64::new(NO_LEADER),
             down_until: Mutex::new(None),
         })
     }
@@ -77,10 +87,17 @@ pub struct Group {
     members: Vec<(NodeId, String)>,
     // The members the group itself names, when this client learns them.
     roster: Option<Arc<Roster>>,
+    // The pool, for a data group placed on it.
+    places: Option<Arc<Places>>,
+    // Members this group named in its own hints, asked before the rest.
+    heard: Mutex<Vec<(NodeId, String)>>,
+    // The pool version the likely replicas were worked out at, and them.
+    likely: Mutex<(u64, Option<Named>)>,
     peer: Arc<dyn Peer>,
     settings: ClientSettings,
-    // The member that answered last, so a steady state is one hop.
-    leader: AtomicUsize,
+    // The id of the member that answered last, so a steady state is one
+    // hop.
+    leader: AtomicU64,
     // Until when calls fail at once, after one ran out its deadline.
     down_until: Mutex<Option<Instant>>,
 }
@@ -98,11 +115,21 @@ impl Group {
             group,
             members,
             roster: None,
+            places: None,
+            heard: Mutex::new(Vec::new()),
+            likely: Mutex::new((0, None)),
             peer,
             settings,
-            leader: AtomicUsize::new(0),
+            leader: AtomicU64::new(NO_LEADER),
             down_until: Mutex::new(None),
         }
+    }
+
+    /// The same client also asking the nodes `places` puts the group on.
+    #[must_use]
+    pub fn with_places(mut self, places: Arc<Places>) -> Self {
+        self.places = Some(places);
+        self
     }
 
     /// A client of `group` asking the members `roster` holds now.
@@ -119,18 +146,87 @@ impl Group {
         }
     }
 
+    // Whom to ask, in order: members the group named, the pool's likely
+    // replicas of it, then the roster (or the fixed list).
     fn members_now(&self) -> Vec<(NodeId, String)> {
-        self.roster
+        // ALLOC: one list a call, at most 9 heard, r + 2 likely and the roster.
+        let mut all = self
+            .heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let likely = self.likely();
+        let known = self
+            .roster
             .as_ref()
-            .map_or_else(|| self.members.clone(), |r| r.members())
+            .map_or_else(|| self.members.clone(), |r| r.members());
+        for (id, node) in likely.into_iter().chain(known) {
+            if !all.iter().any(|(i, _)| *i == id) {
+                all.push((id, node));
+            }
+        }
+        all
     }
 
-    // Reads the group's configuration again, within the call's deadline;
-    // true when the list changed hands.
+    // The pool's likely replicas of this group, worked out again only when
+    // the pool changed.
+    fn likely(&self) -> Vec<(NodeId, String)> {
+        let Some(places) = &self.places else {
+            return Vec::new();
+        };
+        let (version, pool) = places.pool();
+        let mut cached = self.likely.lock().unwrap_or_else(PoisonError::into_inner);
+        if cached.0 != version || cached.1.is_none() {
+            let list = pool
+                .map(|p| Places::likely(&p, self.group))
+                .unwrap_or_default();
+            *cached = (version, Some(list));
+        }
+        cached.1.clone().unwrap_or_default()
+    }
+
+    // Reads the group's configuration and the pool again, within the
+    // call's deadline; true when either changed. Members heard under an
+    // older pool are forgotten.
     fn learn(&self, deadline: Instant) -> bool {
-        self.roster
+        let pool = self.places.as_ref().is_some_and(|p| p.refresh(deadline));
+        if pool {
+            self.heard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+        }
+        let roster = self
+            .roster
             .as_ref()
-            .is_some_and(|r| r.refresh(self.peer.as_ref(), self.settings.attempt, deadline))
+            .is_some_and(|r| r.refresh(self.peer.as_ref(), self.settings.attempt, deadline));
+        pool || roster
+    }
+
+    // Remembers a member the group named in a hint, when the pool can name
+    // it (the roster's are already asked); true when the list to ask holds
+    // it now.
+    fn hear(&self, id: NodeId) -> bool {
+        let Some(node) = self.places.as_ref().and_then(|p| p.name_of(id)) else {
+            return false;
+        };
+        let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        if heard.iter().any(|(i, _)| *i == id) {
+            return true;
+        }
+        if heard.len() >= oss_state::members::MAX_MEMBERS {
+            heard.remove(0);
+        }
+        // ALLOC: at most MAX_MEMBERS entries.
+        heard.push((id, node));
+        true
+    }
+
+    fn forget(&self, id: NodeId) {
+        self.heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(i, _)| *i != id);
     }
 
     fn pause(&self, hop: usize, deadline: Instant) {
@@ -175,10 +271,10 @@ impl Group {
         let mut count = members.len();
         // Members that could not be reached or answered since the list last changed.
         let mut failed = 0_usize;
-        let mut at = self
-            .leader
-            .load(Ordering::Relaxed)
-            .checked_rem(count)
+        let cached = self.leader.load(Ordering::Relaxed);
+        let mut at = members
+            .iter()
+            .position(|(id, _)| *id == cached)
             .unwrap_or(0);
         for hop in 0..self.settings.max_hops {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -193,9 +289,10 @@ impl Group {
                     Some(Reply::NotLeader(hint)) => {
                         // A leader this client does not know: the group has
                         // members it has not heard of.
-                        if hint.is_some_and(|h| !members.iter().any(|(id, _)| *id == h))
-                            && self.learn(deadline)
-                        {
+                        if hint.is_some_and(|h| {
+                            !members.iter().any(|(id, _)| *id == h)
+                                && (self.hear(h) || self.learn(deadline))
+                        }) {
                             let here = members.get(at).map(|(id, _)| *id);
                             members = self.members_now();
                             count = members.len();
@@ -221,7 +318,9 @@ impl Group {
                         self.pause(hop, deadline);
                     }
                     Some(reply) => {
-                        self.leader.store(at, Ordering::Relaxed);
+                        if let Some((id, _)) = members.get(at) {
+                            self.leader.store(*id, Ordering::Relaxed);
+                        }
                         return Some(reply);
                     }
                     // Answered, but unreadable: a write may have applied.
@@ -229,7 +328,14 @@ impl Group {
                     None => at = next,
                 },
                 // Nothing was sent: the next member.
-                Err(LinkError::Busy | LinkError::Unreachable) => {
+                Err(e @ (LinkError::Busy | LinkError::Unreachable)) => {
+                    // A heard member that cannot be reached is asked first
+                    // no more.
+                    if matches!(e, LinkError::Unreachable)
+                        && let Some((id, _)) = members.get(at)
+                    {
+                        self.forget(*id);
+                    }
                     failed = failed.saturating_add(1);
                     at = self.after_failures(
                         &mut members,
@@ -258,6 +364,10 @@ impl Group {
                     );
                 }
             }
+        }
+        // No member answered: the pool is read again on the next call.
+        if let Some(p) = &self.places {
+            p.expire();
         }
         None
     }
@@ -310,3 +420,6 @@ impl Exchange for Group {
         oss_blob::register::initial_generation().ok()
     }
 }
+
+#[cfg(test)]
+mod tests;

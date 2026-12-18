@@ -11,12 +11,13 @@ use std::time::{Duration, Instant};
 
 use oss_state::NodeId;
 use oss_state::command::{Query, Reply};
-use oss_state::ranges::Groups;
+use oss_state::ranges::{Groups, ROOT};
 use oss_state::store::Exchange;
 use oss_state::wire::Request;
 
 use super::client::{ClientSettings, Group};
 use super::link::Peer;
+use super::places::Places;
 use super::roster::Roster;
 
 /// Clients kept, one a group; the groups a node holds are far fewer.
@@ -25,6 +26,8 @@ const MAX_CLIENTS: usize = 256;
 /// Groups reached over the transport.
 pub struct NodeGroups {
     roster: Arc<Roster>,
+    // The pool data groups are placed on, read through group 1.
+    places: Arc<Places>,
     peer: Arc<dyn Peer>,
     settings: ClientSettings,
     clients: Mutex<HashMap<u64, Arc<Group>>>,
@@ -39,8 +42,16 @@ impl NodeGroups {
         peer: Arc<dyn Peer>,
         settings: ClientSettings,
     ) -> Self {
+        let roster = Roster::new(names);
+        let places = Arc::new(Places::new(Group::learning(
+            ROOT,
+            Arc::clone(&roster),
+            Arc::clone(&peer),
+            settings.clone(),
+        )));
         Self {
-            roster: Roster::new(names),
+            roster,
+            places,
             peer,
             settings,
             clients: Mutex::new(HashMap::new()),
@@ -63,12 +74,18 @@ impl NodeGroups {
             }
         }
         Arc::clone(map.entry(group).or_insert_with(|| {
-            Arc::new(Group::learning(
+            let client = Group::learning(
                 group,
                 Arc::clone(&self.roster),
                 Arc::clone(&self.peer),
                 self.settings.clone(),
-            ))
+            );
+            // Group 1 sits on the roster; a data group may sit on the pool.
+            Arc::new(if group == ROOT {
+                client
+            } else {
+                client.with_places(Arc::clone(&self.places))
+            })
         }))
     }
 
@@ -84,12 +101,21 @@ impl NodeGroups {
                     .unwrap_or_else(Instant::now),
             );
         }
-        let members: Vec<(NodeId, String)> = self
+        // A replica the roster does not name may be a pool node.
+        let mut members: Vec<(NodeId, String)> = self
             .roster
             .members()
             .into_iter()
             .filter(|(id, _)| replicas.contains(id))
             .collect();
+        for r in replicas {
+            if !members.iter().any(|(id, _)| id == r)
+                && let Some(node) = self.places.name_of(*r)
+            {
+                // ALLOC: at most one entry a replica.
+                members.push((*r, node));
+            }
+        }
         if members.is_empty() {
             return;
         }
@@ -98,12 +124,15 @@ impl NodeGroups {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(
                 group,
-                Arc::new(Group::new(
-                    group,
-                    members,
-                    Arc::clone(&self.peer),
-                    self.settings.clone(),
-                )),
+                Arc::new(
+                    Group::new(
+                        group,
+                        members,
+                        Arc::clone(&self.peer),
+                        self.settings.clone(),
+                    )
+                    .with_places(Arc::clone(&self.places)),
+                ),
             );
     }
 }
