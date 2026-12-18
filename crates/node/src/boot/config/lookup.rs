@@ -185,6 +185,8 @@ impl NodeConfig {
             give_back_after_millis,
             retire_timeout_millis,
             stop_drain_millis: 0,
+            replay_capacity: usize::try_from(crate::settings::lifecycle::REPLAY_CAPACITY.default())
+                .unwrap_or(65_536),
             max_shards: usize::try_from(max_shards).unwrap_or(0),
             evict_after_millis,
             evict_headroom_percent,

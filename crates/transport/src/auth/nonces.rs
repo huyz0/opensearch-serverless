@@ -1,18 +1,42 @@
 //! The replay cache: each nonce accepted, kept until its signed timestamp
-//! leaves the window.
+//! leaves the window, as a fixed-size entry (ADR 0016 decision 6).
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
+use sha2::{Digest, Sha256};
+
 use super::AuthConfig;
+
+/// The most bytes one remembered nonce costs: its 16-byte key plus a
+/// control byte, in up to three table slots a nonce (a table at seven
+/// eighths full doubles), and its expiry entry (32 bytes, `u128` aligned)
+/// in the heap, whose buffer may double too. What the cache can hold is
+/// this times its capacity, at worst.
+pub const BYTES_PER_NONCE: usize =
+    3 * (std::mem::size_of::<u128>() + 1) + 2 * std::mem::size_of::<Reverse<(i64, u128)>>();
+
+/// A (sender, nonce) pair as 16 bytes: the first half of their SHA-256, so
+/// any sender or nonce length takes the same room, and two pairs share a
+/// key with odds of one in 2^64 for every 2^32 held.
+fn key(sender: &str, nonce: &str) -> u128 {
+    let digest = Sha256::new()
+        .chain_update(sender.as_bytes())
+        .chain_update([0])
+        .chain_update(nonce.as_bytes())
+        .finalize();
+    let mut half = [0u8; 16];
+    half.copy_from_slice(digest.get(..16).unwrap_or(&[0; 16]));
+    u128::from_le_bytes(half)
+}
 
 /// Nonces accepted, each kept until its signed timestamp leaves the window.
 /// A full cache refuses new frames rather than evict a nonce that could
 /// still be replayed.
 pub(super) struct NonceCache {
-    table: HashSet<String>,
-    expirations: BinaryHeap<Reverse<(i64, String)>>,
+    table: HashSet<u128>,
+    expirations: BinaryHeap<Reverse<(i64, u128)>>,
     capacity: usize,
 }
 
@@ -27,9 +51,11 @@ impl NonceCache {
         }
     }
 
+    /// Remembers `sender`'s `nonce`, signed at `timestamp`, until `window`
+    /// after it.
     pub(super) fn remember(
         &mut self,
-        nonce: String,
+        (sender, nonce): (&str, &str),
         timestamp: i64,
         now: i64,
         window: i64,
@@ -46,13 +72,14 @@ impl NonceCache {
         let Some(expires) = timestamp.checked_add(window) else {
             return Remembered::Refused;
         };
+        let nonce = key(sender, nonce);
         if expires < now || self.table.contains(&nonce) {
             return Remembered::Refused;
         }
         if self.table.len() >= self.capacity {
             return Remembered::Full;
         }
-        self.table.insert(nonce.clone());
+        self.table.insert(nonce);
         self.expirations.push(Reverse((expires, nonce)));
         Remembered::Fresh
     }
@@ -123,6 +150,27 @@ fn log_due(last: i64, now: i64, window: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nonce_costs_at_most_115_bytes() {
+        assert_eq!(BYTES_PER_NONCE, 115);
+    }
+
+    #[test]
+    fn a_pair_is_told_apart_by_sender_and_nonce_and_whatever_their_length() {
+        let mut cache = NonceCache::new(8);
+        let fresh = |r: Remembered| matches!(r, Remembered::Fresh);
+        assert!(fresh(cache.remember(("s/1", "ab"), 0, 0, 10)));
+        assert!(!fresh(cache.remember(("s/1", "ab"), 0, 0, 10)));
+        assert!(fresh(cache.remember(("s/2", "ab"), 0, 0, 10)));
+        // The separator keeps "s/1" + "0ab" apart from "s/10" + "ab".
+        assert!(fresh(cache.remember(("s/1", "0ab"), 0, 0, 10)));
+        assert!(fresh(cache.remember(("s/10", "ab"), 0, 0, 10)));
+        let long = "f".repeat(4_096);
+        assert!(fresh(cache.remember(("s/1", &long), 0, 0, 10)));
+        assert!(!fresh(cache.remember(("s/1", &long), 0, 0, 10)));
+        assert_ne!(key("a", "b"), key("ab", ""));
+    }
 
     #[test]
     fn a_full_cache_is_logged_first_then_once_a_window() {
