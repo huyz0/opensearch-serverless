@@ -1,7 +1,8 @@
 //! What quiescing costs groups that are written now and then, and how a
 //! crashed leader is replaced (`#[cfg(test)]`, ADR 0909 P5/P8,
-//! docs/specs/ebs-state-role AC-51): three nodes on the default clocks with
-//! the watchdog on. Measurements, run by hand:
+//! docs/specs/ebs-state-role AC-51), and a soak that every group stays led
+//! under steady writes: three nodes on the default clocks with the watchdog
+//! on. Measurements, run by hand:
 //! `cargo test --release -p oss-node --lib state_role::tests::churn -- --ignored --nocapture --test-threads 1`.
 // ARITH: test times and counts are small; an overflow panics the test.
 #![allow(clippy::arithmetic_side_effects)]
@@ -279,13 +280,12 @@ fn a_crashed_leader_is_replaced_with_quiescing_off_and_on() {
 }
 
 // Steady writes for long enough that every group sees a few hundred
-// thousand replica messages between the nodes. Fails today: after about
-// two minutes with quiescing off (about four and a half at 30 ticks,
-// which sends half the messages) a third of the groups are left with
-// every replica a pre-candidate that never wins, and replica calls
-// between the nodes go unanswered.
+// thousand replica messages between the nodes. While the rig signed with
+// a frozen clock no nonce left the transport's replay cache, which filled
+// after about 300 thousand messages and then refused every signed message:
+// groups were left with every replica a pre-candidate that never wins.
 #[test]
-#[ignore = "a measurement, about 6 minutes; reproduces groups left with no leader"]
+#[ignore = "a measurement, about 6 minutes; held a full replay cache"]
 fn steady_writes_keep_every_group_led() {
     for quiet in [0_u32, 30] {
         let r = churn_for(&format!("steady-{quiet}"), quiet, Duration::from_secs(330));

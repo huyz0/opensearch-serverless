@@ -57,7 +57,8 @@ fn auth(who: &str) -> Arc<Authenticator> {
             replay_capacity: 100_000,
         },
         Arc::new(Secret),
-        Arc::new(|| 1_000_000),
+        // The wall clock: a frozen one never expires a nonce, and fills the replay cache.
+        Arc::new(oss_cluster::placement::now_millis),
     ))
 }
 
