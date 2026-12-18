@@ -74,3 +74,4 @@ src/actions/insights.rs	new		this project's own top queries call between nodes; 
 src/traffic.rs	new		frame and byte counters the server and client write once per frame; stock counts them in its TcpTransport stats
 src/server/later.rs	new		answers a handler sends after it returned (long polls); stock answers through TcpTransportChannel from any thread
 src/auth/guarded.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TransportAuthenticator.java@429b4cbc	the guarded handler, split out of auth.rs: verify, then answer now or hand the answer on to defer
+src/auth/nonces.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TransportAuthenticator.java@429b4cbc	the replay cache, split out of auth.rs: each nonce once within the window, full refuses; refusals for a full cache counted and logged once a window

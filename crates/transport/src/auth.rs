@@ -6,14 +6,14 @@
 //! Header value: `generation:sender:timestamp:nonce:mac`, nonce and mac in
 //! hex. A receiver accepts the current generation, or the previous one for
 //! one window after a rotation; a timestamp within the window of now; and
-//! each nonce once. Unlike the Java receiver, a Rust node does not accept
-//! the legacy static token: a request without a MAC is refused.
+//! each nonce once, except for an action guarded as safe to redeliver
+//! ([`Guarded::redelivery_safe`]). Unlike the Java receiver, a Rust node
+//! does not accept the legacy static token: a request without a MAC is
+//! refused.
 //!
 //! The secrets come from a [`SecretSource`] (the register is read by the
 //! layer that owns object-store access); this module makes no request.
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -23,8 +23,10 @@ use crate::exception::RemoteException;
 use crate::stream::Output;
 
 mod guarded;
+mod nonces;
 
 pub use guarded::Guarded;
+use nonces::{FullCache, NonceCache, Remembered};
 
 /// The header a forwarded request carries its authentication in.
 pub const MAC_HEADER: &str = "x-serverless-transport-mac";
@@ -108,6 +110,8 @@ pub struct Authenticator {
     clock: Clock,
     nonces: Mutex<NonceCache>,
     probe: Mutex<Probe>,
+    /// Requests refused because the replay cache was full.
+    full: FullCache,
 }
 
 impl std::fmt::Debug for Authenticator {
@@ -136,7 +140,15 @@ impl Authenticator {
             clock,
             nonces: Mutex::new(NonceCache::new(capacity)),
             probe: Mutex::new(Probe::default()),
+            full: FullCache::default(),
         }
+    }
+
+    /// Requests refused so far because the replay cache was full, not
+    /// because their nonce was seen: past `replay_capacity` requests in one
+    /// window, every request [`Authenticator::verify`] checks is refused.
+    pub fn refused_full(&self) -> u64 {
+        self.full.count()
     }
 
     /// The header value for a request to `recipient` (an [`identity`]),
@@ -194,6 +206,35 @@ impl Authenticator {
         request: &[u8],
         header: Option<&str>,
         headers: &[(String, String)],
+    ) -> Result<(), RemoteException> {
+        self.check(action, request, (header, headers), true)
+    }
+
+    /// As [`Authenticator::verify`], without the once: the nonce is not
+    /// remembered, so the same request verifies again within the window.
+    /// Only for an action whose handler takes a redelivered request as the
+    /// network's duplicate (a Raft message), so its load never fills the
+    /// replay cache the other actions need.
+    ///
+    /// # Errors
+    ///
+    /// As [`Authenticator::verify`], less the replay refusal.
+    pub fn verify_redelivery_safe(
+        &self,
+        action: &str,
+        request: &[u8],
+        header: Option<&str>,
+        headers: &[(String, String)],
+    ) -> Result<(), RemoteException> {
+        self.check(action, request, (header, headers), false)
+    }
+
+    fn check(
+        &self,
+        action: &str,
+        request: &[u8],
+        (header, headers): (Option<&str>, &[(String, String)]),
+        once: bool,
     ) -> Result<(), RemoteException> {
         let header =
             header.ok_or_else(|| refuse("forwarded request without transport authentication"))?;
@@ -258,6 +299,9 @@ impl Authenticator {
             // The Java's words, so a test that pins the refusal holds on both.
             return Err(refuse("forwarded request without a valid transport token"));
         }
+        if !once {
+            return Ok(());
+        }
         // ALLOC: one replay key per request verified, kept at most one window.
         let replay_key = format!("{}:{}", parsed.sender, parsed.nonce);
         let remembered = self
@@ -265,12 +309,17 @@ impl Authenticator {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remember(replay_key, parsed.timestamp, now, window);
-        if remembered {
-            Ok(())
-        } else {
-            Err(refuse(
+        match remembered {
+            Remembered::Fresh => Ok(()),
+            Remembered::Refused => Err(refuse(
                 "replayed forwarded request or transport replay cache full",
-            ))
+            )),
+            Remembered::Full => {
+                self.full.refused(now, &self.config);
+                Err(refuse(
+                    "replayed forwarded request or transport replay cache full",
+                ))
+            }
         }
     }
 
@@ -428,46 +477,4 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         })
         // ALLOC: as above.
         .collect()
-}
-
-/// Nonces accepted, each kept until its signed timestamp leaves the window.
-/// A full cache refuses new frames rather than evict a nonce that could
-/// still be replayed.
-struct NonceCache {
-    table: HashSet<String>,
-    expirations: BinaryHeap<Reverse<(i64, String)>>,
-    capacity: usize,
-}
-
-impl NonceCache {
-    fn new(capacity: usize) -> Self {
-        Self {
-            // ALLOC: grows to the replay capacity at most.
-            table: HashSet::new(),
-            // ALLOC: as above.
-            expirations: BinaryHeap::new(),
-            capacity,
-        }
-    }
-
-    fn remember(&mut self, nonce: String, timestamp: i64, now: i64, window: i64) -> bool {
-        while self
-            .expirations
-            .peek()
-            .is_some_and(|Reverse((expires, _))| *expires < now)
-        {
-            if let Some(Reverse((_, old))) = self.expirations.pop() {
-                self.table.remove(&old);
-            }
-        }
-        let Some(expires) = timestamp.checked_add(window) else {
-            return false;
-        };
-        if expires < now || self.table.contains(&nonce) || self.table.len() >= self.capacity {
-            return false;
-        }
-        self.table.insert(nonce.clone());
-        self.expirations.push(Reverse((expires, nonce)));
-        true
-    }
 }
