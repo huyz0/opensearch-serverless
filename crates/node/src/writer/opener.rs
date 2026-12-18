@@ -13,7 +13,7 @@ use oss_meta::DescriptorStore;
 use oss_writer::bulk::IndexInfo;
 use oss_writer::mapping::MappingInterner;
 
-use super::prepare::standby::{Standby, restore_standby};
+use super::prepare::standby::Standby;
 use oss_mem::MemoryBudget;
 
 mod adopt;
@@ -145,15 +145,7 @@ impl ShardOpener for HeadOpener {
         at: &ShardRef<'_>,
         budget: (&MemoryBudget, u64),
     ) -> Result<Option<Standby>, String> {
-        let registers = self.descriptors.registers().as_ref();
-        restore_standby(
-            registers,
-            self.store.as_ref(),
-            &self.base,
-            at,
-            self.buffer_bytes,
-            budget,
-        )
+        self.standby_restored(at, budget)
     }
 
     fn standby_on_disks(
