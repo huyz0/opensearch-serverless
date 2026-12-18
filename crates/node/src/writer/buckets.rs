@@ -48,11 +48,13 @@ pub struct BucketWiring {
 }
 
 impl BucketWiring {
-    /// The wiring over the buckets under `base`, written in the form
+    /// The wiring over the buckets under `base`, their manifests where
+    /// `registers` keeps the shards' registers, written in the form
     /// `write` names, membership read from `descriptors`, new members
     /// placed by `limits`.
     #[must_use]
     pub fn new(
+        registers: &crate::meta_registers::MetaRegisters,
         store: Arc<dyn BlobStore>,
         base: &str,
         descriptors: Arc<DescriptorStore>,
@@ -60,8 +62,6 @@ impl BucketWiring {
         write: ManifestWrite,
         limits: Limits,
     ) -> Self {
-        // The manifests sit beside the catalog's registers.
-        let registers = crate::meta_registers::MetaRegisters::of(&descriptors);
         // ALLOC: once a node.
         let assigner =
             BucketAssigner::new(registers.buckets(Arc::clone(&store), base, write), limits);

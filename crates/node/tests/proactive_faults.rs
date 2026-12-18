@@ -318,6 +318,7 @@ fn collect_after_a_pass(shared: bool) -> (u64, oss_node::writer::DeadLogReport) 
     let _ = SystemClock;
     let collecting = DeadLogPass::new(
         DeadLogParts {
+            registers: Default::default(),
             membership,
             heads,
             descriptors: Arc::clone(&c.descriptors),

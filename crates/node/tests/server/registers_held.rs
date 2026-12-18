@@ -3,7 +3,9 @@
 //! register's key to the object store: the cluster configuration, a
 //! shard's commit register, an index's descriptor, tombstone marker and
 //! change stripe, shard heads and bucket manifests all stay in the register
-//! store.
+//! store. AC-23: with only the catalog held, the catalog's registers stay
+//! out of the bucket while the configuration and the commit registers are
+//! read and written there.
 
 #![cfg(all(feature = "reader", feature = "writer"))]
 
@@ -114,10 +116,18 @@ fn held(state: &dyn StateStore, key: &str) -> bool {
         .is_some()
 }
 
-/// A node over `spy` with its registers in `state`, one shard of `docs` open.
-fn start(spy: &Arc<Spy>, state: &Arc<dyn StateStore>) -> Running {
+fn spy() -> Arc<Spy> {
+    Arc::new(Spy {
+        inner: Arc::new(Emulator::new(1 << 28, 9)),
+        keys: Mutex::new(Vec::new()),
+    })
+}
+
+/// A node over `spy` with its registers where `registers` keeps them, one
+/// shard of `docs` open.
+fn start(spy: &Arc<Spy>, registers: MetaRegisters) -> Running {
     let mut node = config();
-    node.registers = MetaRegisters::held_in(Arc::clone(state));
+    node.registers = registers;
     let budget = budget(256 << 20, 16 << 20);
     let assembled = assemble(
         &node,
@@ -143,11 +153,8 @@ fn start(spy: &Arc<Spy>, state: &Arc<dyn StateStore>) -> Running {
 #[test]
 fn a_node_with_its_registers_held_elsewhere_sends_the_bucket_none_of_them() {
     let state: Arc<dyn StateStore> = Arc::new(MemState::new(64 << 20));
-    let spy = Arc::new(Spy {
-        inner: Arc::new(Emulator::new(1 << 28, 9)),
-        keys: Mutex::new(Vec::new()),
-    });
-    let r = start(&spy, &state);
+    let spy = spy();
+    let r = start(&spy, MetaRegisters::held_in(Arc::clone(&state)));
     let put = call(
         &r,
         "PUT",
@@ -220,5 +227,93 @@ fn a_node_with_its_registers_held_elsewhere_sends_the_bucket_none_of_them() {
     assert!(
         registers.is_empty(),
         "register requests to the bucket: {registers:?}"
+    );
+}
+
+/// Waits for `docs` to publish on `r`.
+fn published(r: &Running) {
+    let started = Instant::now();
+    while r.role.newest_commit("docs-uuid", 0).is_none() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "nothing published"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_node_with_only_its_catalog_held_elsewhere_keeps_config_and_commits_in_the_bucket() {
+    let state: Arc<dyn StateStore> = Arc::new(MemState::new(64 << 20));
+    let spy = spy();
+    let r = start(&spy, MetaRegisters::catalog_in(Arc::clone(&state)));
+    let put = call(
+        &r,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"serverless.bucket":"auto"}}"#),
+    );
+    assert_eq!(put.status, 200, "{}", put.text());
+    assert_eq!(
+        call(&r, "PUT", "/docs/_doc/1", Some(r#"{"n":1}"#)).status,
+        201
+    );
+    published(&r);
+    let commit = ShardRef {
+        index: "docs",
+        uuid: "docs-uuid",
+        shard: 0,
+    }
+    .manifest_key("")
+    .expect("key");
+    let config_key = cluster_config_key("").expect("key");
+    #[cfg(feature = "coordinator")]
+    {
+        let made = call(&r, "PUT", "/fresh", None);
+        assert_eq!(made.status, 200, "{}", made.text());
+        assert!(held(
+            &*state,
+            &oss_format::descriptor_key("", "fresh").expect("key")
+        ));
+        let gone = call(&r, "DELETE", "/fresh", None);
+        assert_eq!(gone.status, 200, "{}", gone.text());
+    }
+    assert!(!held(&*state, &config_key), "the configuration stays out");
+    assert!(!held(&*state, &commit), "the commit register stays out");
+    let bucket = |key: &str| {
+        spy.inner
+            .read_register(key, &mut vec![0u8; 1 << 20])
+            .expect("reads")
+            .is_some()
+    };
+    assert!(bucket(&config_key) && bucket(&commit));
+    // The catalog names `docs` in the register store; its commit is read
+    // from the bucket.
+    let mut record = IndexRecord::new("docs", "docs-uuid", 1);
+    record.mapping = Some(Cow::Borrowed(r#"{"properties":{"n":{"type":"integer"}}}"#));
+    MetaRegisters::catalog_in(Arc::clone(&state))
+        .descriptors(
+            Arc::clone(&spy.inner) as Arc<dyn BlobStore>,
+            "",
+            DeleteMode::Conditional,
+        )
+        .expect("catalog")
+        .create(&record, 1, &mut vec![0u8; 1 << 20])
+        .expect("created");
+    let found = call(&r, "POST", "/docs/_search", Some("{}"));
+    assert_eq!(found.status, 200, "{}", found.text());
+    assert!(found.text().contains(r#""_id":"1""#), "{}", found.text());
+    let seen = spy.keys.lock().expect("keys");
+    let catalog: Vec<&String> = seen
+        .iter()
+        .filter(|k| {
+            [DESCRIPTORS_PREFIX, MARKERS_PREFIX, CHANGES_PREFIX]
+                .iter()
+                .any(|p| k.starts_with(p))
+        })
+        .collect();
+    assert!(
+        catalog.is_empty(),
+        "catalog requests to the bucket: {catalog:?}"
     );
 }

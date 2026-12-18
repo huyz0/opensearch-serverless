@@ -10,33 +10,62 @@ use crate::changes::ChangeStripes;
 
 impl DescriptorStore {
     /// This store with its registers in `state`, not the object store's,
-    /// its change stripes included; every node of a deployment must use the
-    /// same. The object store still holds the indices' data.
+    /// its change stripes and the shards' registers it names included;
+    /// every node of a deployment must use the same. The object store
+    /// still holds the indices' data.
     #[must_use]
     pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
         self.stripes = self
             .stripes
             .take()
             .map(|stripes| stripes.with_state(Arc::clone(&state)));
+        self.shard_state = Arc::clone(&state);
+        self.shards_elsewhere = true;
         self.state = state;
         self.registers_elsewhere = true;
         self
     }
 
-    /// The register store this catalog is in: where every other reader of
-    /// a deployment's registers (commit manifests, shard heads) must read
-    /// them too.
+    /// This store with the shards' registers it names (commit registers,
+    /// shard heads) in `state`, wherever the catalog is.
     #[must_use]
-    pub fn registers(&self) -> &Arc<dyn StateStore> {
-        &self.state
+    pub fn with_shard_registers(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.shard_state = state;
+        self.shards_elsewhere = true;
+        self
     }
 
-    /// Whether [`Self::registers`] is not the object store's own, so a
-    /// purge that lists and deletes a shard's blobs must remove its commit
-    /// register there too.
+    /// This store with the shards' registers it names (commit registers,
+    /// shard heads) in the object store's own, wherever the catalog is:
+    /// for a deployment that moved its catalog only.
+    #[must_use]
+    pub fn with_shard_registers_in_the_object_store(mut self) -> Self {
+        // ALLOC: one adapter a store, at its construction.
+        self.shard_state = Arc::new(oss_blob::state::BlobState::new(Arc::clone(&self.store)));
+        self.shards_elsewhere = false;
+        self
+    }
+
+    /// Whether the catalog's registers are not the object store's own.
     #[must_use]
     pub fn registers_elsewhere(&self) -> bool {
         self.registers_elsewhere
+    }
+
+    /// The register store the shards of this catalog's indices keep their
+    /// registers in (commit manifests, shard heads): where every reader of
+    /// them must read.
+    #[must_use]
+    pub fn shard_registers(&self) -> &Arc<dyn StateStore> {
+        &self.shard_state
+    }
+
+    /// Whether [`Self::shard_registers`] is not the object store's own, so a
+    /// purge that lists and deletes a shard's blobs must remove its commit
+    /// register there too.
+    #[must_use]
+    pub fn shard_registers_elsewhere(&self) -> bool {
+        self.shards_elsewhere
     }
 
     /// Records every update and delete of a descriptor in its change

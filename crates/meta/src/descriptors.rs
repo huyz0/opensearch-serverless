@@ -90,9 +90,14 @@ pub struct DescriptorStore {
     /// The registers: names, descriptors, aliases, tombstones and their
     /// markers. By default the object store's own, one call to one call.
     pub(crate) state: Arc<dyn StateStore>,
-    /// Whether `state` is not the object store's own registers, so a purge
-    /// of a shard's blobs leaves its commit register to remove.
+    /// Whether `state` is not the object store's own registers.
     pub(crate) registers_elsewhere: bool,
+    /// The shards' registers (commit registers, shard heads) of the indices
+    /// this catalog names: by default the object store's own.
+    pub(crate) shard_state: Arc<dyn StateStore>,
+    /// Whether `shard_state` is not the object store's own registers, so a
+    /// purge of a shard's blobs leaves its commit register to remove.
+    pub(crate) shards_elsewhere: bool,
     pub(crate) base: String,
     pub(crate) deletes: DeleteMode,
     stripes: Option<ChangeStripes>,
@@ -120,6 +125,9 @@ impl DescriptorStore {
             // ALLOC: one adapter a store, at its construction.
             state: Arc::new(BlobState::new(Arc::clone(&store))),
             registers_elsewhere: false,
+            // ALLOC: one adapter a store, at its construction.
+            shard_state: Arc::new(BlobState::new(Arc::clone(&store))),
+            shards_elsewhere: false,
             store,
             // ALLOC: once a store, the deployment's base.
             base: base.to_owned(),

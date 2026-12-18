@@ -325,7 +325,7 @@ impl JanitorPass {
         let pins = SnapshotPins::new(&cached.views, &cached.snapshotted);
         let collector = Collector::new(&*self.store, &self.base, &pins, &*self.clock, config)
             .under_snapshot(cached.seq);
-        let collector = match self.registers.elsewhere() {
+        let collector = match self.registers.shards_elsewhere() {
             Some(held) => collector.with_registers(held.as_ref()),
             None => collector,
         };

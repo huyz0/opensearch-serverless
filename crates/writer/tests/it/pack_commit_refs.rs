@@ -311,3 +311,39 @@ fn registers_held_elsewhere_are_read_there() {
         "only the pack's header ranges reach the object store"
     );
 }
+
+/// A deployment that moved only its catalog: the descriptor is read from
+/// the catalog's store and the commit from the shards', so a live pack is
+/// still named when the two are apart.
+#[test]
+fn a_catalog_and_commits_in_different_stores_are_each_read_in_theirs() {
+    use oss_blob::state::{MemState, StateStore};
+    let e = emulator();
+    pack(&e);
+    shard_register(&e, &commit(ORDINAL));
+    let catalog = Arc::new(MemState::new(1 << 20));
+    let json = br#"{"name":"logs","uuid":"u1","number_of_shards":1}"#;
+    let key = descriptor_key("", "logs").expect("key");
+    catalog.create(&key, json).expect("descriptor");
+    assert!(
+        !asks(&source(&e)).expect("answers"),
+        "no descriptor in the bucket"
+    );
+    assert!(asks(&source(&e).with_catalog_state(catalog)).expect("names"));
+    // The other way round: the catalog in the bucket, the commits held.
+    let e = emulator();
+    pack(&e);
+    descriptor(&e, "u1", None);
+    let shards = Arc::new(MemState::new(1 << 20));
+    let commit_key = ShardRef {
+        index: "logs",
+        uuid: "u1",
+        shard: 0,
+    }
+    .manifest_key("")
+    .expect("key");
+    shards
+        .create(&commit_key, &commit(ORDINAL))
+        .expect("commit");
+    assert!(asks(&source(&e).with_shard_state(shards)).expect("names"));
+}

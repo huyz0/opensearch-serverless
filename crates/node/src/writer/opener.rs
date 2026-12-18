@@ -143,7 +143,7 @@ impl ShardOpener for HeadOpener {
         at: &ShardRef<'_>,
         budget: (&MemoryBudget, u64),
     ) -> Result<Option<Standby>, String> {
-        let registers = self.descriptors.registers().as_ref();
+        let registers = self.descriptors.shard_registers().as_ref();
         restore_standby(
             registers,
             self.store.as_ref(),
@@ -313,7 +313,7 @@ impl HeadOpener {
             let mut reg = vec![0u8; self.buffer_bytes];
             let read = self
                 .descriptors
-                .registers()
+                .shard_registers()
                 .read(&key, &mut reg)
                 .map_err(|e| e.to_string())?;
             read.map(|r| {

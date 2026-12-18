@@ -18,7 +18,27 @@ pub(crate) fn read_register<S: BlobStore>(
     key: &str,
     max: usize,
 ) -> Result<Vec<u8>, ReaderError> {
-    if let Some(registers) = store.registers() {
+    read_from(store, store.registers(), key, max)
+}
+
+/// [`read_register`] of a catalog register (a descriptor): from the
+/// register store the catalog is in, which may not be the shards'.
+pub(crate) fn read_catalog_register<S: BlobStore>(
+    store: &PooledStore<S>,
+    key: &str,
+    max: usize,
+) -> Result<Vec<u8>, ReaderError> {
+    read_from(store, store.catalog_registers(), key, max)
+}
+
+/// A whole register from `held`, else from `store`'s object store.
+fn read_from<S: BlobStore>(
+    store: &PooledStore<S>,
+    held: Option<&std::sync::Arc<dyn StateStore>>,
+    key: &str,
+    max: usize,
+) -> Result<Vec<u8>, ReaderError> {
+    if let Some(registers) = held {
         return read_held(registers.as_ref(), key, max);
     }
     // ALLOC: one register, at most `max` bytes, checked as it fills.

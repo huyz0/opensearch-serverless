@@ -39,6 +39,8 @@ pub struct SnapshotTakeService {
     pub(crate) reader: SnapshotReader,
     pub(crate) taker: SnapshotTaker,
     pub(crate) descriptors: DescriptorStore,
+    /// Where the node's registers are: the global state's reads.
+    registers: MetaRegisters,
     pub(crate) clock: PitClock,
     pub(crate) system: Arc<LiveSystemIndices>,
     pub(crate) export: crate::stock_export_route::StockExportSettings,
@@ -84,9 +86,11 @@ pub(crate) fn captured(e: CaptureError, index: &str) -> RestError {
 }
 
 impl SnapshotTakeService {
-    /// A service over `store` under `base`, resolving indices through
-    /// `descriptors` and stamping a take from `clock`.
+    /// A service over `store` under `base`, its registers where
+    /// `registers` keeps them, resolving indices through `descriptors` and
+    /// stamping a take from `clock`.
     pub fn new(
+        registers: MetaRegisters,
         store: Arc<dyn BlobStore>,
         base: &str,
         descriptors: DescriptorStore,
@@ -94,8 +98,9 @@ impl SnapshotTakeService {
     ) -> Self {
         Self {
             reader: SnapshotReader::new(Arc::clone(&store), base),
-            taker: MetaRegisters::of(&descriptors).snapshot_taker(Arc::clone(&store), base),
+            taker: registers.snapshot_taker(Arc::clone(&store), base),
             descriptors,
+            registers,
             clock,
             system: Arc::new(LiveSystemIndices::default()),
             export: crate::stock_export_route::StockExportSettings::off(),
@@ -342,12 +347,8 @@ impl SnapshotTakeService {
             return Ok(None);
         }
         req.body().reserve(global::RESERVE_BYTES)?;
-        let reader = global::StateReader::open(
-            &MetaRegisters::of(&self.descriptors),
-            &self.store,
-            &self.base,
-        )
-        .map_err(|e| unavailable(&e))?;
+        let reader = global::StateReader::open(&self.registers, &self.store, &self.base)
+            .map_err(|e| unavailable(&e))?;
         let state = reader.capture().map_err(global::refused_state)?;
         Ok(Some(state).filter(|s| !s.is_empty()))
     }

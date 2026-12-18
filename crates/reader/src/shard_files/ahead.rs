@@ -5,7 +5,9 @@
 use oss_blob::{BlobError, BlobStore, PooledStore};
 use oss_format::{CommitManifest, PruningDigest, Register, ShardHead, descriptor_key};
 
-use super::{IndexMeta, MAX_REGISTER_BYTES, index_of, meta_of, read_register};
+use super::{
+    IndexMeta, MAX_REGISTER_BYTES, index_of, meta_of, read_catalog_register, read_register,
+};
 use crate::error::ReaderError;
 
 /// A shard's commit register as read ahead.
@@ -39,11 +41,12 @@ pub fn read_descriptor<S: BlobStore>(
     base: &str,
     index: &str,
 ) -> Result<Option<(Vec<u8>, IndexMeta)>, ReaderError> {
-    let bytes = match read_register(store, &descriptor_key(base, index)?, MAX_REGISTER_BYTES) {
-        Ok(bytes) => bytes,
-        Err(ReaderError::Blob(BlobError::NotFound)) => return Ok(None),
-        Err(e) => return Err(e),
-    };
+    let bytes =
+        match read_catalog_register(store, &descriptor_key(base, index)?, MAX_REGISTER_BYTES) {
+            Ok(bytes) => bytes,
+            Err(ReaderError::Blob(BlobError::NotFound)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
     let meta = meta_of(&index_of(&bytes)?)?;
     Ok(Some((bytes, meta)))
 }

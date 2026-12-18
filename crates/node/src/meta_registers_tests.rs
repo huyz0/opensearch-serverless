@@ -54,13 +54,14 @@ fn oracle(blob: &Arc<dyn BlobStore>) -> (Arc<dyn LeaseClock>, Arc<LivenessOracle
 fn the_default_keeps_registers_in_the_object_store() {
     let blob = bucket();
     let registers = MetaRegisters::default();
-    assert!(registers.elsewhere().is_none());
+    assert!(registers.catalog_elsewhere().is_none());
+    assert!(registers.shards_elsewhere().is_none());
     let config = registers.cluster_config(Arc::clone(&blob), BASE).unwrap();
     config
         .update(&[("a.b", Some("1"))], &mut vec![0u8; 1 << 16])
         .unwrap();
     assert!(on_bucket(&*blob, &cluster_config_key(BASE).unwrap()));
-    let state = registers.state(&blob);
+    let state = registers.shard_state(&blob);
     assert!(
         has(&*state, &cluster_config_key(BASE).unwrap()),
         "the bucket's own registers"
@@ -69,8 +70,10 @@ fn the_default_keeps_registers_in_the_object_store() {
         .descriptors(Arc::clone(&blob), BASE, DeleteMode::Conditional)
         .unwrap();
     assert!(!d.registers_elsewhere());
-    assert!(MetaRegisters::of(&d).elsewhere().is_none());
-    assert_eq!(format!("{registers:?}"), "MetaRegisters(object store)");
+    assert_eq!(
+        format!("{registers:?}"),
+        r#"MetaRegisters { catalog: "object store", config: "object store", shards: "object store" }"#
+    );
 }
 
 #[test]
@@ -89,20 +92,56 @@ fn registers_held_elsewhere_never_land_in_the_object_store() {
         assert!(has(&*state, key), "{key} in the register store");
         assert!(!on_bucket(&*blob, key), "{key} not in the bucket");
     }
-    assert!(Arc::ptr_eq(&registers.state(&blob), &state));
-    assert_eq!(format!("{registers:?}"), "MetaRegisters(elsewhere)");
+    assert!(Arc::ptr_eq(&registers.shard_state(&blob), &state));
+    assert!(Arc::ptr_eq(registers.catalog_elsewhere().unwrap(), &state));
+    assert_eq!(
+        format!("{registers:?}"),
+        r#"MetaRegisters { catalog: "elsewhere", config: "elsewhere", shards: "elsewhere" }"#
+    );
 }
 
 #[test]
-fn a_catalog_built_on_held_registers_hands_them_on() {
+fn a_catalog_held_elsewhere_leaves_the_config_and_the_shards_in_the_object_store() {
     let blob = bucket();
-    let (state, registers) = held();
+    let state: Arc<dyn StateStore> = Arc::new(MemState::new(1 << 20));
+    let registers = MetaRegisters::catalog_in(Arc::clone(&state));
     let d = registers
         .descriptors(Arc::clone(&blob), BASE, DeleteMode::Conditional)
         .unwrap();
     assert!(d.registers_elsewhere());
-    let again = MetaRegisters::of(&d);
-    assert!(Arc::ptr_eq(again.elsewhere().unwrap(), &state));
+    let stripes = registers.stripes(Arc::clone(&blob), BASE).unwrap();
+    stripes.bump("logs", ChangeKind::Changed).unwrap();
+    let stripe_key = change_stripe_key(BASE, ChangeStripes::stripe_of("logs")).unwrap();
+    assert!(has(&*state, &stripe_key) && !on_bucket(&*blob, &stripe_key));
+    let config = registers.cluster_config(Arc::clone(&blob), BASE).unwrap();
+    config
+        .update(&[("a.b", Some("1"))], &mut vec![0u8; 1 << 16])
+        .unwrap();
+    let config_key = cluster_config_key(BASE).unwrap();
+    assert!(on_bucket(&*blob, &config_key) && !has(&*state, &config_key));
+    assert!(registers.shards_elsewhere().is_none());
+    assert!(!Arc::ptr_eq(&registers.shard_state(&blob), &state));
+    let pool = oss_mem::BufferPool::new(
+        &oss_mem::MemoryBudget::new(
+            &oss_mem::BudgetConfig::new(64 << 20)
+                .with_pool(oss_mem::Pool::Transport, 8 << 20)
+                .unwrap(),
+        ),
+        oss_mem::Pool::Transport,
+        1 << 10,
+        2,
+    )
+    .unwrap();
+    let pooled = registers.pooled(Emulator::new(1 << 20, 5), pool);
+    assert!(pooled.registers().is_none());
+    assert!(Arc::ptr_eq(pooled.catalog_registers().unwrap(), &state));
+    let emulator = Arc::new(Emulator::new(16 << 20, 3));
+    let buckets = registers.buckets(emulator.clone(), BASE, ManifestWrite::Json);
+    assert!(buckets.read("b0").unwrap().is_none());
+    assert!(
+        bucket_reads(&emulator) > 0,
+        "manifests read from the bucket"
+    );
 }
 
 #[test]
@@ -239,4 +278,55 @@ fn a_pooled_store_names_the_held_registers_only() {
     assert!(Arc::ptr_eq(pooled.registers().unwrap(), &state));
     let plain = MetaRegisters::default().pooled(Emulator::new(1 << 20, 5), pool());
     assert!(plain.registers().is_none());
+}
+
+/// Runs `read` with only the catalog held, in a counted store: it reads the
+/// bucket and never the register store.
+fn reads_the_bucket_with_the_catalog_held(read: impl Fn(&MetaRegisters, Arc<dyn BlobStore>)) {
+    let emulator = Arc::new(Emulator::new(16 << 20, 3));
+    let counts = Arc::new(StateCounts::new("test"));
+    let state = MeteredState::new(Arc::new(MemState::new(1 << 20)), Arc::clone(&counts));
+    let registers = MetaRegisters::catalog_in(Arc::new(state));
+    read(&registers, emulator.clone());
+    assert_eq!(
+        counts.count(StateOp::Read),
+        0,
+        "the register store was not read"
+    );
+    assert!(bucket_reads(&emulator) > 0, "the bucket was");
+}
+
+#[test]
+fn the_shards_registers_stay_in_the_bucket_with_the_catalog_held() {
+    reads_the_bucket_with_the_catalog_held(|r, blob| {
+        let (clock, oracle) = oracle(&bucket());
+        let heads = r.heads(blob, BASE, (clock, 30_000), oracle).unwrap();
+        assert!(heads.read("logs", 0).unwrap().is_none());
+    });
+    reads_the_bucket_with_the_catalog_held(|r, blob| {
+        let heads = r.head_registers(blob, BASE).unwrap();
+        assert!(heads.read_all_of("logs", 1, "u1").unwrap().is_empty());
+    });
+    reads_the_bucket_with_the_catalog_held(|r, blob| {
+        let buckets = r.buckets(blob, BASE, ManifestWrite::Json);
+        assert!(buckets.read("b0").unwrap().is_none());
+    });
+    // What the catalog's readers of shard registers are handed.
+    reads_the_bucket_with_the_catalog_held(|r, blob| {
+        let d = r.descriptors(blob, BASE, DeleteMode::Conditional).unwrap();
+        assert!(d.registers_elsewhere() && !d.shard_registers_elsewhere());
+        let key = ShardRef {
+            index: "logs",
+            uuid: "u1",
+            shard: 0,
+        }
+        .manifest_key(BASE)
+        .unwrap();
+        assert!(
+            d.shard_registers()
+                .read(&key, &mut [0u8; 64])
+                .unwrap()
+                .is_none()
+        );
+    });
 }
