@@ -61,6 +61,8 @@ impl DescriptorStore {
                 shard,
             };
             let key = at.manifest_key(&self.base)?;
+            // Manifests and bucket manifests stay on the object store's registers,
+            // not `state`: they move with the writer's commit register.
             let Some(read) = self.store.read_register(&key, buf)? else {
                 return Ok(None);
             };

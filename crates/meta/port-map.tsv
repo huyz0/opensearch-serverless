@@ -69,3 +69,4 @@ src/directory/write.rs	new		a change to a moved set: shard swap then root swap
 src/doc_set/moved.rs	new		a flat set that moved to shards answers Moved; the Java has no such marker
 src/doc_set/names.rs	new		validate_doc_name, moved out of doc_set.rs unchanged to keep it under the size limit
 tests/descriptors/directory.rs	new		directory set request counts over the emulator
+src/descriptors/wiring.rs	new		the descriptor store's register store, change stripes and listener wiring, split out of descriptors.rs

@@ -92,9 +92,9 @@ impl DescriptorStore {
             // The markers of expired hours, a page at a time; the walk stops
             // at the first young hour, so it scales with deletes, not indexes.
             let listed = self
-                .store
+                .state
                 // LIST: markers of expired hours only, as above.
-                .list_prefix(&prefix, after.as_deref(), page, &mut |key, _| {
+                .list(&prefix, after.as_deref(), page, &mut |key, _| {
                     // ALLOC: one key, bounded as above.
                     keys.push(key.to_owned());
                 })?;
@@ -132,7 +132,7 @@ impl DescriptorStore {
                         removed(name);
                     }
                 }
-                self.store.delete(key)?;
+                self.state.remove(key)?;
             }
             // A store claiming more with an empty page would start the walk
             // over: stop instead.
@@ -159,7 +159,7 @@ impl DescriptorStore {
         let Ok(key) = self.existing_key(name) else {
             return Ok(Reaped::Kept);
         };
-        let Some(read) = self.store.read_register(&key, buf)? else {
+        let Some(read) = self.state.read(&key, buf)? else {
             return Ok(Reaped::Stale);
         };
         let value = buf.get(..read.len).unwrap_or_default();
@@ -194,11 +194,9 @@ impl DescriptorStore {
             reaping_at: claim_at,
         }
         .write(&mut claim)?;
-        let SwapOutcome::Applied(claimed) = self.store.swap_register(
-            &key,
-            read.generation,
-            claim.get(..len).unwrap_or_default(),
-        )?
+        let SwapOutcome::Applied(claimed) =
+            self.state
+                .swap(&key, read.generation, claim.get(..len).unwrap_or_default())?
         else {
             return Ok(Reaped::Kept);
         };
@@ -207,7 +205,7 @@ impl DescriptorStore {
             // claimed; a later sweep claims it afresh after the handoff.
             return Ok(Reaped::Kept);
         }
-        Ok(if self.store.delete_register(&key, claimed)? {
+        Ok(if self.state.delete(&key, claimed)? {
             Reaped::Removed
         } else {
             Reaped::Kept

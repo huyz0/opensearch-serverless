@@ -171,6 +171,34 @@ impl StateStore for MeteredState {
         // LIST: the caller's one bounded page, passed on.
         self.inner.list(prefix, start_after, max_keys, visit)
     }
+
+    /// Counted as one read.
+    fn generation(&self, key: &str) -> BlobResult<u64> {
+        self.counts.add(StateOp::Read);
+        self.inner.generation(key)
+    }
+
+    fn shaped_writes_are_native(&self) -> bool {
+        self.inner.shaped_writes_are_native()
+    }
+
+    /// One swap when the backend has its own PUT, else each register step.
+    fn put(&self, key: &str, value: &[u8]) -> BlobResult<()> {
+        if !self.inner.shaped_writes_are_native() {
+            return super::shaped::put_by_registers(self, key, value);
+        }
+        self.counts.add(StateOp::Swap);
+        self.inner.put(key, value)
+    }
+
+    /// One delete when the backend has its own DELETE, else each step.
+    fn remove(&self, key: &str) -> BlobResult<()> {
+        if !self.inner.shaped_writes_are_native() {
+            return super::shaped::remove_by_registers(self, key);
+        }
+        self.counts.add(StateOp::Delete);
+        self.inner.remove(key)
+    }
 }
 
 #[cfg(test)]

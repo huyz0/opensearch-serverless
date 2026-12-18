@@ -18,6 +18,7 @@ mod blob;
 pub mod conformance;
 mod mem;
 mod metered;
+pub mod shaped;
 
 pub use blob::BlobState;
 pub use mem::{ENTRY_OVERHEAD, MemState};
@@ -84,4 +85,51 @@ pub trait StateStore: Send + Sync {
         max_keys: usize,
         visit: &mut dyn FnMut(&str, u64),
     ) -> BlobResult<ListPage>;
+
+    /// The generation `key` holds, [`crate::register::ABSENT_GENERATION`] for none. The
+    /// default reads the value; a backend that can tell the generation
+    /// alone overrides it.
+    ///
+    /// # Errors
+    ///
+    /// The backend's.
+    fn generation(&self, key: &str) -> BlobResult<u64> {
+        shaped::generation_by_read(self, key)
+    }
+
+    /// Whether [`StateStore::put`] and [`StateStore::remove`] are one call
+    /// of the backend's own rather than the register steps of the
+    /// defaults, so a wrapper counting calls knows which to count.
+    fn shaped_writes_are_native(&self) -> bool {
+        false
+    }
+
+    /// Writes `value` at `key` whatever the register holds, as an
+    /// object-store PUT: for a value no protocol fences, such as a marker
+    /// found by listing. **A value written this way is only listed and
+    /// removed, never read**: on an object store it is a plain object, not
+    /// a register. The default creates, else swaps from the generation it
+    /// meets, at most 8 times; an object store overrides it with its own
+    /// PUT, so the request stays one.
+    ///
+    /// # Errors
+    ///
+    /// The backend's, and [`crate::BlobError::Protocol`] when racing writers kept
+    /// moving the register.
+    fn put(&self, key: &str, value: &[u8]) -> BlobResult<()> {
+        shaped::put_by_registers(self, key, value)
+    }
+
+    /// Removes the register at `key` whatever generation it holds; none
+    /// is success, as an object-store DELETE. The default deletes from the
+    /// generation it reads, at most 8 times; an object store overrides it
+    /// with its own DELETE.
+    ///
+    /// # Errors
+    ///
+    /// The backend's, and [`crate::BlobError::Protocol`] when racing writers kept
+    /// moving the register.
+    fn remove(&self, key: &str) -> BlobResult<()> {
+        shaped::remove_by_registers(self, key)
+    }
 }

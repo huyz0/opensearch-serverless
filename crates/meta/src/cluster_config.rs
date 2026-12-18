@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use oss_blob::register::ABSENT_GENERATION;
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{ClusterSettings, cluster_config_key};
 
@@ -20,7 +21,10 @@ const ATTEMPTS: u32 = 10;
 
 /// The cluster config register of one deployment.
 pub struct ClusterConfig {
+    /// The object store a change is announced for.
     store: Arc<dyn BlobStore>,
+    /// The register: by default the object store's own.
+    state: Arc<dyn StateStore>,
     key: String,
 }
 
@@ -43,9 +47,20 @@ impl ClusterConfig {
     /// `/`.
     pub fn new(store: Arc<dyn BlobStore>, base: &str) -> Result<Self, MetaError> {
         Ok(Self {
-            store,
             key: cluster_config_key(base)?,
+            // ALLOC: one adapter a deployment, at its construction.
+            state: Arc::new(BlobState::new(Arc::clone(&store))),
+            store,
         })
+    }
+
+    /// This register in `state` instead of the object store's own; changes
+    /// are still announced for the object store. Every node of a
+    /// deployment must use the same.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     /// Reads the settings, through `buf`: one request.
@@ -55,7 +70,7 @@ impl ClusterConfig {
     /// [`MetaError::Blob`] when the store fails or the value does not fit
     /// `buf`; [`MetaError::Format`] for a malformed value.
     pub fn read(&self, buf: &mut [u8]) -> Result<ConfigValue, MetaError> {
-        Ok(match self.store.read_register(&self.key, buf)? {
+        Ok(match self.state.read(&self.key, buf)? {
             Some(read) => ConfigValue {
                 generation: read.generation,
                 settings: ClusterSettings::parse(buf.get(..read.len).unwrap_or_default())?,
@@ -116,9 +131,9 @@ impl ClusterConfig {
             let len = settings.write(buf)?;
             let value = buf.get(..len).unwrap_or_default();
             let outcome = if generation == ABSENT_GENERATION {
-                self.store.create_register(&self.key, value)?
+                self.state.create(&self.key, value)?
             } else {
-                self.store.swap_register(&self.key, generation, value)?
+                self.state.swap(&self.key, generation, value)?
             };
             if matches!(outcome, SwapOutcome::Applied(_)) {
                 crate::change_hook::announce_change_in(
