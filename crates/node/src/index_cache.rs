@@ -23,6 +23,13 @@ use std::time::{Duration, Instant};
 use oss_meta::{ChangeStripes, STRIPES, Snapshot};
 use oss_writer::bulk::IndexInfo;
 
+mod watch;
+
+pub use watch::{MAX_HOLD, StripeWatch};
+
+#[cfg(test)]
+mod watch_tests;
+
 /// The most indexes kept for each stripe.
 const MAX_PER_STRIPE: usize = 8_192;
 
@@ -108,6 +115,7 @@ pub struct IndexCache {
     state: Vec<Mutex<Stripe>>,
     #[cfg(feature = "reader")]
     effort_fills: Vec<Mutex<()>>,
+    watch: Option<StripeWatch>,
 }
 
 impl IndexCache {
@@ -127,7 +135,25 @@ impl IndexCache {
             // ALLOC: one lock a stripe, once a node.
             #[cfg(feature = "reader")]
             effort_fills: (0..STRIPES).map(|_| Mutex::default()).collect(),
+            watch: None,
         }
+    }
+
+    /// Confirms stripes through `watch` as well: a stripe read once stays
+    /// confirmed while the feed names no change to it, and one the feed
+    /// names is read again at the next lookup. Only for stripes on the
+    /// store `watch` follows.
+    #[must_use]
+    pub fn with_watch(mut self, watch: StripeWatch) -> Self {
+        self.watch = Some(watch);
+        self
+    }
+
+    /// Whether the feed named `stripe` after `at`.
+    fn named_after(&self, stripe: usize, at: Instant) -> bool {
+        self.watch
+            .as_ref()
+            .is_some_and(|w| w.named_after(stripe, at))
     }
 
     pub(crate) fn invalidate(&self, name: &str) {
@@ -183,8 +209,13 @@ impl IndexCache {
             return Lookup::Uncached;
         }
         let now = (self.now)();
+        let index = ChangeStripes::stripe_of(name);
+        if let Some(watch) = &self.watch {
+            watch.touch();
+        }
         if let Some(entry) = stripe.entries.get(name)
             && now.saturating_duration_since(entry.stamp.at) < self.window
+            && !self.named_after(index, entry.stamp.at)
         {
             return project(&entry.index).map_or(Lookup::Miss(entry.stamp), Lookup::Hit);
         }
@@ -251,10 +282,25 @@ impl IndexCache {
     /// Reads the stripe again when the snapshot held is a window old, and
     /// stamps what is held. `None` when it cannot be read.
     fn refresh(&self, held: &mut Option<View>, name: &str, now: Instant) -> Option<Stamp> {
-        let stale = held
+        let index = ChangeStripes::stripe_of(name);
+        let named = held
+            .as_ref()
+            .is_some_and(|v| self.named_after(index, v.snapshot.read_started));
+        let mut stale = held
             .as_ref()
             .is_none_or(|v| now.saturating_duration_since(v.at) >= self.window);
-        if stale {
+        if stale
+            && !named
+            && let (Some(watch), Some(v)) = (&self.watch, held.as_mut())
+            && let Some(confirmed) = watch.confirm(index, v.snapshot.read_started)
+            && now.saturating_duration_since(confirmed) < self.window
+        {
+            // Unchanged to `confirmed` by the feed: aged from there, as
+            // from a read.
+            v.at = v.at.max(confirmed);
+            stale = false;
+        }
+        if stale || named {
             // One read a stripe a window, shared by every index of it.
             let snapshot = self.stripes.read(ChangeStripes::stripe_of(name)).ok()?;
             *held = Some(View { snapshot, at: now });
