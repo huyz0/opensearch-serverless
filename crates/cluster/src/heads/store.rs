@@ -79,7 +79,9 @@ impl ShardHeadStore {
 
     /// These heads in `state` instead of the object store's registers.
     /// Every node of a deployment must use the same: two stores would let
-    /// two owners hold one shard.
+    /// two owners hold one shard. Readers of these keys elsewhere still
+    /// read the object store (docs/specs/metadata-on-state), so a node
+    /// wires this only with them.
     #[must_use]
     pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
         self.state = state;

@@ -106,7 +106,9 @@ impl BucketStore {
     }
 
     /// These buckets in `state` instead of the object store's registers. Every
-    /// node of a deployment must use the same.
+    /// node of a deployment must use the same, and readers of these keys
+    /// elsewhere still read the object store (docs/specs/metadata-on-state),
+    /// so a node wires this only with them.
     #[must_use]
     pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
         self.state = state;

@@ -116,5 +116,6 @@ fn bucket_registers_live_in_state() {
     let read = buckets.read("b1").unwrap().expect("created");
     assert!(buckets.swap(&manifest, read.generation).unwrap().is_some());
     assert!(buckets.swap_open(0, read.generation, 0).unwrap());
+    assert!(buckets.read_open(0).unwrap().is_some());
     assert_eq!(blob.meter().total(), 0);
 }

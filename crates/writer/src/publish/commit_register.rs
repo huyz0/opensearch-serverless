@@ -68,7 +68,9 @@ impl OwnRegister {
     /// The register at `key` in `state`, for
     /// [`crate::publish::ShardPublisher::commit_register`]: a shard's commit
     /// register kept outside the object store. Every node of a deployment
-    /// must use the same store for it.
+    /// must use the same store for it, and the takeover's restore, the
+    /// reader and the janitor still read the object store
+    /// (docs/specs/metadata-on-state), so a node wires this only with them.
     #[must_use]
     pub fn in_state(state: Arc<dyn StateStore>, key: String) -> Self {
         Self { state, key }
