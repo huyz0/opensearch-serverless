@@ -15,13 +15,12 @@ ADR 0908 (on `feature/ebs-mode`, [link](https://github.com/huyz0/opensearch-serv
 
 - Third slice, commit manifests read or created outside the publisher: `PointInTimeStore`, `SnapshotTaker` and `SnapshotRestorer` (`oss-meta`, which `stock_restore` uses) get `with_state`; `commit_segments` and `commit_bytes` read through the descriptor store's registers (`DescriptorStore::registers`); the writer's takeover `restore` and `commit_checkpoint` take the register store as an argument, the node's opener (open, restore and standby prepare) passing its descriptor store's; the janitor's `Collector::with_registers` and `Checkpoint::with_registers` (the checkpoint slot itself stays in the object store). The node's dead-log collector passes the object store's registers until G2a.
 
-Not in these slices, and still reading, creating or deleting these keys on the object store, so **wiring a `with_state` or `in_state` alone is unsafe** until G1d's second slice moves them and G2a builds every store from one backend value. The keys can be found by a tree check, which G2a adds with this list as its shrinking allowlist:
-- commit manifests:
-  - the pack GC's `CommitReferences` (`oss-writer` `pack/commit_refs.rs`, built by the node's pack pass): it reads commits, bucket manifests and descriptors with a plain GET, and a commit it cannot see leaves a pack collectable, so **this one would delete data**;
-  - index delete's shard purge (`oss-meta` `lifecycle/shards.rs`) and the janitor's orphan purge (`orphans/purge.rs`), which list and delete the manifest with the shard's files: a register elsewhere would be left behind;
-  - the writer's split, the node's ISM counts, the node's janitor pass and dead-log collector (which build their readers on the object store's registers), the reader's search pruning (`read_commit_register`, which fails open), a cross-cluster follower reading its leader's commit (`oss-replication` `remote.rs`), and a branch's view of its parent's commits (`oss-blob` `branch`, the node's `boot/branch.rs`);
+- Fourth slice, the readers and removers whose split would delete or leak: the pack GC's `CommitReferences` gets `with_state` (descriptors, bucket manifests and commits read there, one read through a buffer kept for the source); index delete's shard purge and the janitor's orphan purge remove the commit register from the catalog's register store before the blobs when it is not the object store's own (`DescriptorStore::registers_elsewhere`): while blobs are left the orphan sweep still lists the container and finishes it, so a failure between the two leaks nothing. Reading through the register protocol, the pack GC now takes an empty object as an absent register, as every other register reader does (no writer makes one), and its reads enter the store's bounded register-version cache.
+
+Not in these slices, and still reading, creating or deleting these keys on the object store, so **wiring a `with_state` or `in_state` alone is unsafe** until G1d moves them and G2a builds every store from one backend value. The keys can be found by a tree check, which G2a adds with this list as its shrinking allowlist:
+- commit manifests: the node's pack pass (builds `CommitReferences` without `with_state`), the writer's split, the node's ISM counts, the node's janitor pass and dead-log collector (which build their readers on the object store's registers), the reader's search pruning (`read_commit_register`, which fails open), a cross-cluster follower reading its leader's commit (`oss-replication` `remote.rs`), and a branch's view of its parent's commits (`oss-blob` `branch`, the node's `boot/branch.rs`); the orphan sweep finds a container by listing the object store, so it never sees a commit register held elsewhere whose blobs are all gone (both purges remove that register first);
 - shard heads: the reader's `shard_files` (and `ahead`, `unpublished`), the node's split context;
-- descriptors: the reader's `shard_files`, `frozen`, the pack GC above, and the node's alias search.
+- descriptors: the reader's `shard_files`, `frozen`, the node's pack pass, and the node's alias search.
 
 Also not in these slices: leases and the members index (`oss-cluster`, moved on `feature/ebs-mode` where that code has diverged, as G2b), node packs, the other admin families (templates, pipelines, security doc sets, PIT states, reclaim queue), which stay on the object store; the backend setting (G2a).
 
@@ -46,6 +45,9 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-10: A takeover restore and a commit checkpoint read given the register store the publisher swapped find that commit; given the object store's registers they find none.
 - AC-11: A GC sweep given a register store holding the commit keeps the file it names and deletes the unreferenced one on its second sweep; without it the sweep reports no commit and lists nothing. A checkpoint slot given it captures the commit, and refuses on the object store's registers.
 - AC-12: Every existing test of `oss-meta`, `oss-writer`, `oss-janitor`, the node's dead-log collector and the node's writer modules passes unchanged.
+- AC-13: With the descriptor and the commit only in `MemState`, the pack GC's source given that store says a pack the commit names is named, with no whole-object GET reaching the object store; over the object store's registers it says not named. Its existing request counts are unchanged.
+- AC-14: With the catalog in `MemState`, an orphan sweep deletes the gone index's container and removes its commit register from `MemState`, and keeps a live index's; a dry run removes neither. Seen red with the removal planted to run only on a dry run.
+- AC-15: Deleting an index whose catalog is in `MemState` removes its shards' blobs and their commit registers there. Seen red with `registers_elsewhere` planted false.
 
 ## Test plan
 
@@ -59,6 +61,9 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-10: `crates/writer/tests/it/registers_on_state.rs`.
 - AC-11: `crates/janitor/tests/gc/registers.rs`.
 - AC-12: `cargo test -p oss-meta -p oss-writer -p oss-janitor`, `cargo test -p oss-node --test dead_logs`, `cargo test -p oss-node --lib writer::`.
+- AC-13: `crates/writer/tests/it/pack_commit_refs.rs`.
+- AC-14: `crates/janitor/tests/orphans/registers.rs`.
+- AC-15: `crates/meta/tests/descriptors/registers_on_state.rs`.
 
 ## S3 request budget
 

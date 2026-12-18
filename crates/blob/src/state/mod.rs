@@ -16,12 +16,14 @@
 mod blob;
 #[cfg(feature = "conformance")]
 pub mod conformance;
+mod feed;
 mod mem;
 mod metered;
 pub mod shaped;
 
 pub use blob::BlobState;
-pub use mem::{ENTRY_OVERHEAD, MemState};
+pub use feed::{MAX_WATCH_EVENTS, WatchEvent, Watched};
+pub use mem::{ENTRY_OVERHEAD, MEM_FEED_EVENTS, MemState};
 pub use metered::{MeteredState, StateCounts, StateOp};
 
 use crate::error::BlobResult;
@@ -131,5 +133,26 @@ pub trait StateStore: Send + Sync {
     /// moving the register.
     fn remove(&self, key: &str) -> BlobResult<()> {
         shaped::remove_by_registers(self, key)
+    }
+
+    /// The changes to registers under `prefix` after `after`, at most
+    /// `max`: at once when there are some, else once one lands or `hold`
+    /// has passed. `after: None` answers the head token at once, with no
+    /// events. `Ok(None)` (the default) means the backend keeps no feed,
+    /// as an object store: callers poll what they cache instead. See
+    /// [`Watched`] for what an answer covers.
+    ///
+    /// # Errors
+    ///
+    /// The backend's.
+    fn watch(
+        &self,
+        prefix: &str,
+        after: Option<u64>,
+        max: usize,
+        hold: std::time::Duration,
+    ) -> BlobResult<Option<Watched>> {
+        let _ = (prefix, after, max, hold);
+        Ok(None)
     }
 }

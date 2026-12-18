@@ -275,3 +275,39 @@ fn a_view_that_cannot_be_read_is_an_error() {
     };
     assert!(asks(&source_with(&e, broken)).is_err());
 }
+
+/// docs/specs/metadata-on-state/SPEC.md AC-13: with the catalog and the
+/// commits in another register store, the source reads them there, so a
+/// pack a commit names is never judged unnamed because the object store's
+/// registers hold nothing.
+#[test]
+fn registers_held_elsewhere_are_read_there() {
+    use oss_blob::state::{MemState, StateStore};
+    let e = emulator();
+    pack(&e);
+    let state = Arc::new(MemState::new(1 << 20));
+    let json = br#"{"name":"logs","uuid":"u1","number_of_shards":1}"#;
+    state
+        .create(&descriptor_key("", "logs").expect("key"), json)
+        .expect("descriptor");
+    let key = ShardRef {
+        index: "logs",
+        uuid: "u1",
+        shard: 0,
+    }
+    .manifest_key("")
+    .expect("key");
+    state.create(&key, &commit(ORDINAL)).expect("commit");
+    assert!(
+        !asks(&source(&e)).expect("answers"),
+        "the bucket holds none"
+    );
+    let gets = e.meter().count(S3Op::Get);
+    let elsewhere = source(&e).with_state(state);
+    assert!(asks(&elsewhere).expect("names"));
+    assert_eq!(
+        e.meter().count(S3Op::Get) - gets,
+        0,
+        "only the pack's header ranges reach the object store"
+    );
+}

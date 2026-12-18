@@ -157,6 +157,9 @@ impl Rig {
     }
 }
 
+#[path = "orphans/registers.rs"]
+mod registers;
+
 fn name(index: &str, uuid: &str, shard: u32) -> String {
     format!("{index}#{uuid}#{shard}")
 }

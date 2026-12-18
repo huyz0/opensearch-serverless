@@ -332,8 +332,12 @@ impl<'a> IndexLifecycle<'a> {
     }
 
     fn purge(&self, name: &str, uuid: &str, shards: u32) -> Result<Purged, MetaError> {
+        let registers = self
+            .descriptors
+            .registers_elsewhere
+            .then(|| self.descriptors.state.as_ref());
         shards::purge(
-            self.descriptors.store.as_ref(),
+            (self.descriptors.store.as_ref(), registers),
             &self.descriptors.base,
             self.pins,
             name,
