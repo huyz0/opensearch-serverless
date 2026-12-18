@@ -6,7 +6,7 @@ A seam is declared with `Seam::new(id, key, scope, default, providers)` from `os
 
 | Seam | Key | Scope | Providers | Declared in |
 |---|---|---|---|---|
-| `membership` | `serverless.membership.provider` | cluster-at-start | `s3-lease` (default), `kubernetes`; `plugin:<id>` is served by a loaded `membership` plugin and resolved at assembly | `crates/node/src/boot/provider.rs` |
+| `membership` | `serverless.membership.provider` | cluster-at-start | `s3-lease` (default), `seeds` (first view from `discovery.seed_hosts`, then from random peers), `kubernetes`; `plugin:<id>` is served by a loaded `membership` plugin and resolved at assembly | `crates/node/src/boot/provider.rs` |
 | `blob_store` | `OSS_STORE` | bootstrap | `fs` (default), `s3` | `crates/node/src/boot/seams.rs` |
 
 ## Scope

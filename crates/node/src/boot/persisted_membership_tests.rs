@@ -114,3 +114,11 @@ fn a_poll_period_outside_its_bounds_in_the_register_falls_back_to_the_default() 
         assert_eq!(c.membership.poll.as_millis(), 2000, "{bad}");
     }
 }
+
+#[test]
+fn the_seeds_provider_in_the_register_is_kept_without_a_warning() {
+    let set = held(&[("serverless.membership.provider", "seeds")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &set)).expect("valid");
+    assert_eq!(c.membership.provider, "seeds");
+    assert!(warnings(&env(&[]), &set).is_empty());
+}

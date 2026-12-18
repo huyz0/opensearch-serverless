@@ -14,7 +14,7 @@ pub const PROVIDER: StrSetting = StrSetting::new(
     "serverless.membership.provider",
     "s3-lease",
     Scope::Node,
-    "Which provider tells the node who might be in the fleet: s3-lease (the leases alone), kubernetes, or plugin:<id>. A name the build lacks refuses the node's start. Read at node start.",
+    "Which provider tells the node who might be in the fleet: s3-lease (the leases alone, the default), seeds (a first view from discovery.seed_hosts, then views pulled from random peers), kubernetes, or plugin:<id>. A name the build lacks refuses the node's start. Read at node start.",
 );
 
 /// `serverless.membership.poll_ms` (`OSS_MEMBERSHIP_POLL_MS`).

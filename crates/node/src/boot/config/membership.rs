@@ -16,7 +16,14 @@ pub struct Settings {
     pub poll: Duration,
     /// The Kubernetes provider's settings, read when it is the provider.
     pub kubernetes: Option<Kubernetes>,
+    /// `discovery.seed_hosts` (`OSS_DISCOVERY_SEED_HOSTS`), a bootstrap value:
+    /// the addresses a node with the `seeds` provider asks for its first
+    /// fleet view, as `host:port`. Read only with `seeds`; empty otherwise.
+    pub seeds: Vec<String>,
 }
+
+#[path = "membership_seeds.rs"]
+mod seeds;
 
 /// The prefix that names a membership plugin: `plugin:<id>`.
 pub const PLUGIN: &str = "plugin:";
@@ -98,9 +105,16 @@ pub(super) fn read(
         millis(MIN_PERIOD),
         millis(MAX_PERIOD),
     )?;
+    let seeds = if provider == oss_cluster::provider::SEEDS {
+        seeds::parse(&or("OSS_DISCOVERY_SEED_HOSTS", ""))
+            .map_err(|e| format!("OSS_DISCOVERY_SEED_HOSTS: {e}"))?
+    } else {
+        Vec::new()
+    };
     Ok(Settings {
         provider,
         poll: Duration::from_millis(poll),
         kubernetes,
+        seeds,
     })
 }
