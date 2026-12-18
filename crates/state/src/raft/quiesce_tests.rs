@@ -82,27 +82,69 @@ fn a_follower_that_sleeps_behind_is_caught() {
 }
 
 #[test]
-fn a_quiet_follower_woken_by_a_pre_vote_grants_it_at_once() {
+fn a_quiet_follower_woken_by_a_pre_vote_grants_one_once_two_heartbeats_pass_unheard() {
+    let prevote = || Input::Recv {
+        from: 2,
+        msg: Msg::PreVote {
+            term: 2,
+            last_index: 2,
+            last_term: 1,
+        },
+    };
+    let granted = |out: &[Action]| {
+        sends(out)
+            .iter()
+            .any(|(_, m)| matches!(m, Msg::PreVoteReply { granted: true, .. }))
+    };
     for (bug, grants) in [(Bug::None, true), (Bug::NoWakeOnVote, false)] {
         let mut r = follower(bug);
         sync_all(&mut r, append(2, Vec::new(), 2));
         sync_all(&mut r, quiesce(2));
-        let out = sync_all(
-            &mut r,
-            Input::Recv {
-                from: 2,
-                msg: Msg::PreVote {
-                    term: 2,
-                    last_index: 2,
-                    last_term: 1,
-                },
-            },
-        );
-        let granted = sends(&out)
-            .iter()
-            .any(|(_, m)| matches!(m, Msg::PreVoteReply { granted: true, .. }));
-        assert_eq!(granted, grants, "{bug:?}");
+        // The first campaign finds the lease still running: a live leader
+        // woken by it has two heartbeats to be heard.
+        assert!(!granted(&sync_all(&mut r, prevote())), "{bug:?}");
+        let hb = Config::default().heartbeat_ticks;
+        for _ in 0..hb.saturating_mul(2) {
+            sync_all(&mut r, Input::Tick);
+        }
+        assert_eq!(granted(&sync_all(&mut r, prevote())), grants, "{bug:?}");
     }
+}
+
+#[test]
+fn a_heartbeat_after_a_vote_wake_keeps_the_leader() {
+    let mut r = follower(Bug::None);
+    sync_all(&mut r, append(2, Vec::new(), 2));
+    sync_all(&mut r, quiesce(2));
+    let prevote = Input::Recv {
+        from: 2,
+        msg: Msg::PreVote {
+            term: 2,
+            last_index: 2,
+            last_term: 1,
+        },
+    };
+    sync_all(&mut r, prevote);
+    sync_all(&mut r, Input::Tick);
+    sync_all(&mut r, append(2, Vec::new(), 2));
+    for _ in 0..4 {
+        sync_all(&mut r, Input::Tick);
+    }
+    let out = sync_all(
+        &mut r,
+        Input::Recv {
+            from: 2,
+            msg: Msg::PreVote {
+                term: 2,
+                last_index: 2,
+                last_term: 1,
+            },
+        },
+    );
+    assert!(
+        sends(&out).is_empty(),
+        "the leader was heard: the campaign is ignored"
+    );
 }
 
 #[test]

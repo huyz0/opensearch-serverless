@@ -70,7 +70,7 @@ pub struct Sim {
     /// The virtual time, in ticks.
     pub now: u64,
     seq: u64,
-    queue: BTreeMap<(u64, u64), Event>,
+    pub(super) queue: BTreeMap<(u64, u64), Event>,
     pub(super) nodes: Vec<Node>,
     pub(super) blocked: BTreeSet<(NodeId, NodeId)>,
     pub(super) leaders: BTreeMap<u64, NodeId>,

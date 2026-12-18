@@ -127,7 +127,6 @@ fn run(groups: &GroupSet, store: &RangeStore<NodeGroups>, s: &SplitSettings, sto
     while !stop.load(Ordering::SeqCst) {
         let mut ids = groups.ids();
         ids.sort_unstable();
-        // ALLOC: one entry a group this node holds, at most max_groups.
         unchanged.retain(|g, _| ids.contains(g));
         for id in ids {
             if stop.load(Ordering::SeqCst) {
@@ -178,7 +177,11 @@ fn try_split(
         groups.ids().len(),
         s,
     ) {
-        if range.pending.is_none() {
+        // Only a group too small to split is left until it applies more:
+        // a refusal for this node's own reasons (no room for a group) may
+        // change without the group changing.
+        if range.pending.is_none() && used.saturating_mul(100) < max.saturating_mul(s.percent) {
+            // ALLOC: one entry a group this node holds, at most max_groups.
             unchanged.insert(id, status.applied);
         }
         return false;

@@ -1,8 +1,8 @@
 //! Quiet groups under simulation (ADR 0909 P5, docs/specs/ebs-state-role
 //! AC-51): an idle group stops sending, wakes for the next call, elects on
 //! the first call after its leader died, stays linearizable through
-//! crashes, and a follower that will not wake for a vote is caught (the
-//! other planted fault is fed by hand in `raft::quiesce_tests`).
+//! crashes, keeps its leader through a follower's restart, and each planted
+//! fault is caught.
 
 use oss_state::sim::{Chaos, Req, Sim, SimConfig};
 use oss_state::{Bug, NodeId, Op, Reply};
@@ -134,4 +134,54 @@ fn a_quiet_follower_that_will_not_wake_for_a_vote_is_caught() {
         first_call(&mut sim, &one, "k", 400).is_none()
     });
     assert!(stuck);
+}
+
+#[test]
+fn a_follower_restarting_in_a_quiet_group_does_not_change_the_leader() {
+    for seed in 0..20 {
+        let mut sim = Sim::new(quiet_cfg(seed, Bug::None));
+        idle(&mut sim, 300);
+        let leader = sim.leader().expect("a leader");
+        let term = sim.raft(leader).map(oss_state::Raft::term);
+        let follower = (leader + 1) % 3;
+        sim.crash(follower);
+        sim.restart(follower);
+        idle(&mut sim, 400);
+        assert_eq!(sim.leader(), Some(leader), "seed {seed}");
+        assert_eq!(
+            sim.raft(leader).map(oss_state::Raft::term),
+            term,
+            "seed {seed}"
+        );
+        sim.check_quiet();
+        sim.verdict().unwrap();
+    }
+}
+
+// Quiet the moment it is idle, over a slow network that reorders and
+// loses messages, checking every tick: whether a replica was ever caught
+// asleep behind with nothing on its way to wake it.
+fn asleep_behind(seed: u64, bug: Bug) -> bool {
+    let mut cfg = quiet_cfg(seed, bug);
+    cfg.raft.quiesce_ticks = 1;
+    cfg.delay = (1, 8);
+    cfg.drop = 150;
+    let mut sim = Sim::new(cfg);
+    sim.add_clients(2);
+    for _ in 0..10 {
+        sim.run(40, 3, &Chaos::default());
+        for _ in 0..40 {
+            sim.advance();
+            sim.check_quiet();
+        }
+    }
+    !sim.violations().is_empty()
+}
+
+#[test]
+fn a_replica_going_quiet_behind_the_commit_is_caught_and_the_checked_one_never_is() {
+    assert!((0..40).any(|seed| asleep_behind(seed, Bug::QuiesceUnchecked)));
+    for seed in 0..40 {
+        assert!(!asleep_behind(seed, Bug::None), "seed {seed}");
+    }
 }

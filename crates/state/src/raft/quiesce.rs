@@ -132,7 +132,10 @@ impl Raft {
     }
 
     /// Wakes a quiet replica. `vote` is set when a pre-vote or vote woke it:
-    /// its sender heard no leader either, so the lease is let go at once.
+    /// its sender heard no leader, so the lease is left only two heartbeats
+    /// to run. A live leader, woken by the same campaign, heartbeats within
+    /// them and the campaign fails; a dead one is replaced after about one
+    /// election timeout.
     pub(super) fn wake(&mut self, vote: bool) {
         self.idle = 0;
         self.probe = None;
@@ -150,7 +153,10 @@ impl Raft {
             // own round now.
             self.heartbeat = self.cfg.heartbeat_ticks;
         } else if vote {
-            self.elapsed = self.cfg.election_ticks;
+            self.elapsed = self
+                .cfg
+                .election_ticks
+                .saturating_sub(self.cfg.heartbeat_ticks.saturating_mul(2));
         } else {
             self.elapsed = 0;
         }

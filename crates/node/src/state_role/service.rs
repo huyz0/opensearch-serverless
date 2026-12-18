@@ -305,7 +305,16 @@ impl Service {
     /// Stops the driver and waits for it.
     pub fn stop(&self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        self.shared.wake.notify_all();
+        {
+            // Under the lock the driver checks the flag under, so a driver
+            // about to sleep cannot miss the notice.
+            let _q = self
+                .shared
+                .queues
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.shared.wake.notify_all();
+        }
         let join = self
             .join
             .lock()

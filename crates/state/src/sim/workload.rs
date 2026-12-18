@@ -54,6 +54,11 @@ impl Sim {
         self.blocked.clear();
     }
 
+    /// Blocks messages from `from` to `to`, one way.
+    pub fn block(&mut self, from: NodeId, to: NodeId) {
+        self.blocked.insert((from, to));
+    }
+
     /// Blocks messages between `a` and `b`, both ways.
     pub fn block_both(&mut self, a: NodeId, b: NodeId) {
         self.blocked.insert((a, b));

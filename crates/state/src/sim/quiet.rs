@@ -26,8 +26,9 @@ impl Sim {
     }
 
     /// Records a violation for every quiet replica of the newest term that
-    /// has applied less than the highest commit known in that term: it went
-    /// to sleep behind, and nothing would wake it to catch up. A quiet
+    /// has applied less than the highest commit known in that term and has
+    /// no message on its way to it: it went to sleep behind, and nothing
+    /// would wake it to catch up. A quiet
     /// replica of an older term is a deposed leader or its follower that
     /// has not heard of the new term yet; the first message wakes it.
     pub fn check_quiet(&mut self) {
@@ -42,8 +43,14 @@ impl Sim {
             .unwrap_or(0);
         let mut found = Vec::new();
         for (i, n) in self.nodes.iter().enumerate() {
+            let id = NodeId::try_from(i).unwrap_or(NodeId::MAX);
+            let coming = self
+                .queue
+                .values()
+                .any(|e| matches!(e, super::cluster::Event::Deliver { to, .. } if *to == id));
             if let Some(r) = n.raft.as_ref().filter(|r| r.quiet() && r.term() == term)
                 && r.applied_index() < commit
+                && !coming
             {
                 found.push(format!(
                     "replica {i} is quiet at {} behind commit {commit} in term {term}",
