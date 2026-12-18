@@ -21,9 +21,9 @@ use oss_node::boot::{Node, NodeConfig, start};
 use oss_state::command::{Op, Query, Reply};
 use oss_state::wire::{Request, decode_reply, encode_request};
 use oss_testkit::TempDir;
-use oss_transport::actions::state::{CALL_ACTION, StateFrame};
+use oss_transport::actions::state::{CALL_ACTION, REPLICA_ACTION, StateFrame};
 use oss_transport::auth::{AuthConfig, Authenticator, MAC_HEADER, SecretSource, Secrets, identity};
-use oss_transport::client::{Call, Client, ClientConfig, PeerId};
+use oss_transport::client::{Call, CallError, Client, ClientConfig, PeerId};
 use oss_transport::stream::{Input, Output};
 
 struct Fixed(Arc<Secrets>);
@@ -386,4 +386,80 @@ fn back_up_and_restore(store: &[(&'static str, String)], latest: &dyn Fn() -> Op
         .err()
         .expect("refused");
     assert!(err.to_string().contains("does not exist"), "{err}");
+}
+
+/// The message of a refusal, or `None` for an answer.
+fn refusal(result: Result<oss_transport::client::Answer, CallError>) -> Option<String> {
+    match result {
+        Ok(_) => None,
+        Err(CallError::Unauthorized(e) | CallError::Remote(e)) => {
+            Some(e.root().message.clone().unwrap_or_default())
+        }
+        Err(other) => Some(format!("{other:?}")),
+    }
+}
+
+#[test]
+fn a_resent_replica_message_is_not_refused_as_a_replay_and_a_resent_call_is() {
+    let (root, copies) = (TempDir::new("state-replay"), TempDir::new("state-replay-c"));
+    let node = node(root.path(), copies.path(), true).expect("boots");
+    let store = Arc::new(FsStore::new(root.path()).unwrap());
+    let secrets = TransportSecretStore::new(store, "", Arc::new(SystemClock))
+        .unwrap()
+        .read()
+        .unwrap();
+    let auth = Authenticator::new(
+        AuthConfig {
+            identity: identity("tester", "e1"),
+            window_millis: 60_000,
+            replay_capacity: 64,
+        },
+        Arc::new(Fixed(Arc::new(secrets))),
+        Arc::new(now_millis),
+    );
+    let budget = MemoryBudget::new(
+        &BudgetConfig::new(16 << 20)
+            .with_pool(Pool::Transport, 16 << 20)
+            .unwrap(),
+    );
+    let client = Client::new(ClientConfig::default(), budget);
+    let peer = PeerId {
+        address: node.transport_addr(),
+        ephemeral_id: Some(node.ephemeral_id().to_owned()),
+        zone: None,
+    };
+    let mut message = Vec::new();
+    StateFrame {
+        group: 1,
+        body: vec![0],
+        ..StateFrame::default()
+    }
+    .write(&mut Output::new(&mut message, 1 << 20))
+    .unwrap();
+    let twice = |action: &'static str| {
+        let mac = auth
+            .sign(action, &message, &node.transport_identity(), &[])
+            .unwrap();
+        let headers = [(MAC_HEADER.to_owned(), mac)];
+        let send = || {
+            let call = Call {
+                action,
+                headers: &headers,
+                compress: false,
+                deadline: Instant::now().checked_add(Duration::from_secs(10)).unwrap(),
+            };
+            refusal(client.call(&peer, call, |out| out.bytes(&message)))
+        };
+        (send(), send())
+    };
+    let replay = |m: &Option<String>| m.as_deref().is_some_and(|m| m.contains("replayed"));
+    // The replica action refuses a sender outside the group the same way
+    // both times, never as a replay.
+    let (first, second) = twice(REPLICA_ACTION);
+    assert!(!replay(&first) && !replay(&second), "{first:?} {second:?}");
+    assert_eq!(first, second);
+    // The call action takes a signed request once.
+    let (first, second) = twice(CALL_ACTION);
+    assert!(!replay(&first), "{first:?}");
+    assert!(replay(&second), "{second:?}");
 }

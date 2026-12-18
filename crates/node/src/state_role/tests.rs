@@ -189,7 +189,7 @@ impl Cluster {
             let mut handlers = Handlers::new();
             handlers.insert(
                 REPLICA_ACTION.to_owned(),
-                Arc::new(Guarded::new(
+                Arc::new(Guarded::redelivery_safe(
                     Arc::clone(&me),
                     ReplicaHandler::over(Arc::clone(&groups)),
                 )),

@@ -55,8 +55,12 @@ pub(super) fn register(
     };
     let groups = GroupSet::single(GROUP, Some(members), slot);
     let cluster = |e: crate::handlers::Duplicate| BootError::Cluster(e.to_string());
+    // A replica message is a Raft message, which takes a redelivered one
+    // as the network's duplicate: its nonce is not remembered, so the
+    // groups' message rate never fills the replay cache (ADR 0016
+    // amendment). Calls keep the once-only check.
     registry
-        .add(REPLICA_ACTION, ReplicaHandler::over(Arc::clone(&groups)))
+        .add_redelivery_safe(REPLICA_ACTION, ReplicaHandler::over(Arc::clone(&groups)))
         .map_err(cluster)?;
     registry
         .add(
