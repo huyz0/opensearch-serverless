@@ -295,3 +295,17 @@ fn quiesce_ticks_zero_never_sleeps() {
     assert_eq!(r.role(), Role::Leader);
     assert!(!r.quiet());
 }
+
+#[test]
+fn the_leader_reports_how_far_each_peer_is_and_a_follower_refuses() {
+    let r = leader(Bug::None);
+    assert_eq!(
+        r.answer(&Query::Progress),
+        Reply::Progress {
+            last: 1,
+            peers: vec![(1, 1, true), (2, 0, false)],
+        }
+    );
+    let f = follower(Bug::None);
+    assert!(matches!(f.answer(&Query::Progress), Reply::Refused(_)));
+}

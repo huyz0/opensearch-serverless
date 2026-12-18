@@ -23,6 +23,8 @@ use super::handlers::{Members, ServiceSlot};
 use super::link::{Peer, ReplicaOutbound};
 use super::service::{Service, ServiceSettings};
 
+mod sink;
+
 /// Told of a split by the group that applied it.
 pub trait SplitSink: Send + Sync {
     /// Group `parent` applied a split: start `child` on `replicas` from `kv`.
@@ -38,6 +40,8 @@ pub(super) struct Running {
     pub(super) service: Arc<Service>,
     pub(super) out: Arc<ReplicaOutbound>,
     pub(super) slot: Arc<ServiceSlot>,
+    // When this node started it.
+    pub(super) started: std::time::Instant,
 }
 
 /// What a child group's replica is made from.
@@ -83,6 +87,12 @@ pub struct ChildStarter {
     pub(super) known: Mutex<std::collections::HashMap<u64, Vec<NodeId>>>,
     // Joins started and not yet finished.
     pub(super) joining: Mutex<HashSet<u64>>,
+    // The pool node that introduced a group this node joins, when it is not
+    // one of the configured nodes ([ADR 0909] P3): the joiner talks to it
+    // until the group's own configuration names the rest.
+    //
+    // [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
+    pub(super) introduced: Mutex<std::collections::HashMap<u64, (NodeId, String)>>,
     pub(super) stopped: AtomicBool,
     // What the root says of a group this node was not told of.
     pub(super) verify: super::reconcile::Verify,
@@ -111,6 +121,7 @@ impl ChildStarter {
             dropped: Mutex::new(HashSet::new()),
             known: Mutex::new(std::collections::HashMap::new()),
             joining: Mutex::new(HashSet::new()),
+            introduced: Mutex::new(std::collections::HashMap::new()),
             stopped: AtomicBool::new(false),
             verify: super::reconcile::Verify::default(),
         })
@@ -257,14 +268,25 @@ impl ChildStarter {
         let host = Host::open(s.me, replicas.to_vec(), cfg, s.host.clone(), disk)
             .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
         write_marker(&marker, s.me)?;
+        let mut names = s.names.clone();
+        let introduced = self
+            .introduced
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&child);
+        if let Some(pair) = introduced
+            && !names.iter().any(|(id, n)| *id == pair.0 || *n == pair.1)
+        {
+            // ALLOC: one name beside the configured ones.
+            names.push(pair);
+        }
         let mut voters: Vec<NodeId> = host.raft().members().voters.iter().copied().collect();
         if voters.is_empty() {
             // A joiner does not know the group yet: it talks to every node
             // that may hold it, and the group's own list takes over.
-            voters = s.names.iter().map(|(id, _)| *id).collect();
+            voters = names.iter().map(|(id, _)| *id).collect();
         }
-        let peers: Vec<(NodeId, String)> = s
-            .names
+        let peers: Vec<(NodeId, String)> = names
             .iter()
             .filter(|(id, _)| *id != s.me && voters.contains(id))
             .cloned()
@@ -289,8 +311,7 @@ impl ChildStarter {
         slot.set(Arc::clone(&service));
         let members = Members {
             group: child,
-            voters: s
-                .names
+            voters: names
                 .iter()
                 .filter(|(id, _)| voters.contains(id))
                 .cloned()
@@ -318,6 +339,7 @@ impl ChildStarter {
                 service,
                 out,
                 slot,
+                started: std::time::Instant::now(),
             });
         }
         Ok(())
@@ -430,38 +452,6 @@ impl ChildStarter {
         {
             let _ = h.join();
         }
-    }
-}
-
-impl SplitSink for ChildStarter {
-    fn split_cancelled(&self, _parent: u64, child: u64) {
-        let Some(me) = self.me.upgrade() else {
-            return;
-        };
-        // Stopping a driver waits for it: not on the parent's driver.
-        let _ = thread::Builder::new()
-            .name(format!("state-drop-{child}"))
-            .spawn(move || me.drop_child(child));
-    }
-
-    fn split(&self, _parent: u64, child: u64, replicas: Vec<NodeId>, kv: Box<Kv>) {
-        self.known
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(child, replicas.clone());
-        if !replicas.contains(&self.settings.me) || self.groups.get(child).is_some() {
-            return;
-        }
-        let Some(me) = self.me.upgrade() else {
-            return;
-        };
-        // The driver must not wait for a disk: the child starts on a thread
-        // of its own.
-        let _ = thread::Builder::new()
-            .name(format!("state-child-{child}"))
-            .spawn(move || {
-                let _ = me.start(child, &replicas, Some(&kv));
-            });
     }
 }
 

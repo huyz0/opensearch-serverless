@@ -122,6 +122,19 @@ impl Raft {
             }
             // First byte: 1 while a member change is appended and not yet
             // committed, so the configuration may yet be taken back.
+            Query::Progress => {
+                if self.role != crate::Role::Leader {
+                    return Reply::Refused("only the leader knows its peers");
+                }
+                Reply::Progress {
+                    last: self.last_index(),
+                    peers: self
+                        .matched
+                        .iter()
+                        .map(|(id, m)| (*id, *m, self.active.contains(id)))
+                        .collect(),
+                }
+            }
             Query::Members => {
                 let open = self.cfg_at.last().is_some_and(|i| *i > self.commit);
                 let mut bytes = vec![u8::from(open)];

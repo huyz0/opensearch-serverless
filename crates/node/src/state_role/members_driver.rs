@@ -2,9 +2,12 @@
 //! leader of a data group makes each voter of group 1 a replica of it
 //! (learner first, promoted once caught up) and removes the ids group 1
 //! removed. Group 1 follows the operator's register of wanted members
-//! (`desired`); this thread only copies it.
+//! (`desired`); this thread only copies it. Once group 1 holds a pool
+//! (`members/pool`, [ADR 0909]), data groups move to their place in it
+//! instead ([`super::placement`]).
 //!
 //! [ADR 0905]: ../../../../docs/adr/0905-the-state-group-changes-its-members-one-server-at-a-time.md
+//! [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,6 +22,8 @@ use oss_state::{NodeId, Op};
 
 use super::groups::GroupSet;
 use super::node_groups::NodeGroups;
+use super::placement::{Planner, Progress, pool_of};
+use super::pool::POOL_KEY;
 use super::reconcile::Roots;
 
 /// Whether and how often leaders bring their groups to the root's members.
@@ -112,9 +117,15 @@ impl MemberDriver {
             .name("state-members".to_owned())
             .spawn(move || {
                 let mut stable = super::platform::Stable::default();
+                let mut planner = Planner::default();
                 while !flag.load(Ordering::SeqCst) {
                     let grow = settings.platform.as_ref().map(|p| (p, &mut stable));
-                    pass((&groups, &client, roots.as_ref(), own), grow, &flag);
+                    pass(
+                        (&groups, &client, roots.as_ref(), own),
+                        grow,
+                        &mut planner,
+                        &flag,
+                    );
                     let until = Instant::now()
                         .checked_add(settings.every)
                         .unwrap_or_else(Instant::now);
@@ -243,6 +254,18 @@ fn grow_register(
     let Some(list) = super::platform::register_list(platform, group, &adds) else {
         return;
     };
+    // A pool id is the node's id in group 1 too: a list the pool contradicts
+    // (or a pool that cannot be read) is not written.
+    let ask = Request::Query(Query::Get {
+        key: POOL_KEY.to_owned(),
+    });
+    let Some(pool) = pool_of(Some(service.call(ask, wait))) else {
+        return;
+    };
+    if pool.is_some_and(|p| super::pool::clashes(&p, list.iter().map(|(id, n)| (*id, n.as_str()))))
+    {
+        return;
+    }
     let value = super::desired::encode(&list);
     let Ok(rand) = oss_blob::register::initial_generation() else {
         return;
@@ -266,6 +289,7 @@ fn grow_register(
 fn pass(
     (groups, client, roots, own): (&GroupSet, &NodeGroups, &dyn Roots, NodeId),
     grow: Option<(&super::platform::Platform, &mut super::platform::Stable)>,
+    planner: &mut Planner,
     stop: &AtomicBool,
 ) {
     let wait = Duration::from_secs(2);
@@ -278,6 +302,8 @@ fn pass(
             leading.push((id, service));
         }
     }
+    let led: Vec<u64> = leading.iter().map(|(id, _)| *id).collect();
+    planner.keep(&led);
     if leading.is_empty() {
         return;
     }
@@ -287,6 +313,13 @@ fn pass(
     else {
         return;
     };
+    let ask = Request::Query(Query::Get {
+        key: POOL_KEY.to_owned(),
+    });
+    let Some(pool) = pool_of(client.exchange(ROOT, &ask)) else {
+        return;
+    };
+    planner.begin(pool);
     for (id, service) in leading {
         if stop.load(Ordering::SeqCst) {
             return;
@@ -295,14 +328,19 @@ fn pass(
         // reported, and asked (which wakes it) only when there is a step.
         if service.status().quiet
             && let Some(local) = service.members()
-            && plan(&Facts {
-                root: &root,
-                group: &local,
-                split_pending: false,
-                in_map: true,
-                own,
-            })
-            .is_none()
+            && planner
+                .step(
+                    id,
+                    &Facts {
+                        root: &root,
+                        group: &local,
+                        split_pending: false,
+                        in_map: true,
+                        own,
+                    },
+                    None,
+                )
+                .is_none()
         {
             continue;
         }
@@ -317,15 +355,39 @@ fn pass(
             own,
         };
         // Nothing to do is the usual case: no more reads then.
-        if plan(&facts).is_none() {
+        if planner.step(id, &facts, None).is_none() {
+            planner.note(id, &group, None);
             continue;
         }
+        // Moves need to know how far each peer is.
+        let progress = if planner.placing() {
+            let Some(p) = Progress::of(service.call(Request::Query(Query::Progress), wait)) else {
+                continue;
+            };
+            Some(p)
+        } else {
+            None
+        };
+        planner.note(id, &group, progress.as_ref());
         let Reply::Range(range) = service.call(Request::Query(Query::Range), wait) else {
             continue;
         };
         facts.split_pending = range.pending.is_some();
         facts.in_map = roots.in_map_recent(id) == Some(true);
-        if let Some(op) = plan(&facts) {
+        if let Some(op) = planner.step(id, &facts, progress.as_ref()) {
+            planner.took(&op);
+            let (change, member) = match &op {
+                MemberOp::AddLearner { id, .. } => ("add_learner", *id),
+                MemberOp::Promote { id } => ("promote", *id),
+                MemberOp::Remove { id } => ("remove", *id),
+                MemberOp::Bootstrap { .. } => ("bootstrap", 0),
+            };
+            oss_obs::info!(
+                "a state group changes its members",
+                group = id,
+                change = change,
+                member = member
+            );
             // A refusal (a change in flight, a learner not caught up) is a
             // retry on the next pass.
             let _ = service.call(Request::Op(Op::Member(op)), wait);

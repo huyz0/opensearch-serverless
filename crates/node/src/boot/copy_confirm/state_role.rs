@@ -225,13 +225,14 @@ pub(super) fn wire(
     if let Some(cost) = cost {
         cost.set_state_groups(starter.health());
     }
-    admin(Arc::new(crate::state_role::StateAdmin::new(
-        NodeGroups::new(
+    admin(Arc::new(
+        crate::state_role::StateAdmin::new(NodeGroups::new(
             state.voters.clone(),
             Arc::clone(&link) as _,
             ClientSettings::default(),
-        ),
-    )));
+        ))
+        .with_max_groups(state.resolved.split.max_groups),
+    ));
     starter.reconcile(reopened);
     // Written last: a crash before it leaves a first boot to repeat.
     if let Err(e) = mark(state) {

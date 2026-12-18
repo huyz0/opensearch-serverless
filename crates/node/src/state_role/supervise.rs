@@ -40,6 +40,7 @@ impl ChildStarter {
                 service,
                 out,
                 slot,
+                started: std::time::Instant::now(),
             });
     }
 

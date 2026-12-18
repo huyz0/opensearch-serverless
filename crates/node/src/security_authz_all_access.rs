@@ -96,6 +96,7 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_search/point_in_time/_all",
     "/_serverless/usage",
     "/_serverless/state/members",
+    "/_serverless/state/pool",
     "/_serverless/split/{index}/{unit}",
     "/_prometheus/metrics",
     "/_insights/top_queries",

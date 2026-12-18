@@ -100,6 +100,8 @@ pub enum Query {
     SplitPoint,
     /// The group's configuration: see [`Reply::Members`].
     Members,
+    /// How far the leader's peers are: see [`Reply::Progress`].
+    Progress,
     /// What changed after apply index `after`, for keys with `prefix`: at
     /// most `max` changes, in log order.
     Changes {
@@ -162,6 +164,15 @@ pub enum Reply {
     /// change is appended and not committed, then the configuration as
     /// [`crate::members::Members::encode`] writes it.
     Members(Vec<u8>),
+    /// The answer to [`Query::Progress`], from the leader: its last log
+    /// index, and for each peer the highest index it is known to hold and
+    /// whether it answered within the last election timeout.
+    Progress {
+        /// The leader's last log index.
+        last: u64,
+        /// `(peer, matched index, heard lately)`.
+        peers: Vec<(crate::NodeId, u64, bool)>,
+    },
     /// The answer to [`Query::SplitPoint`].
     SplitPoint {
         /// Bytes the registers are charged.

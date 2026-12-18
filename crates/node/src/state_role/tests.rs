@@ -462,5 +462,6 @@ mod backup;
 mod breaker;
 mod members;
 mod plugins;
+mod pool;
 mod quiet;
 mod split;

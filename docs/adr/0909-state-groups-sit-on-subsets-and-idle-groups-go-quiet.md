@@ -34,16 +34,20 @@ Every leader computes the same target with no extra state. A client cannot compu
 
 When a pool exists, `members_driver::plan` aims at the target instead of group 1's voters. One step a pass, in this order:
 
-1. Remove a learner that is not in the target, or that made no progress for 30 election timeouts (dead node, node at `max_groups`): it gives up on that node for this group. Because the target excludes the group's removed ids, the next candidate in the ranking takes its place, with no new state.
-2. If the group has more than `r` voters, remove one voter not in the target (others before the leader itself).
-3. Else promote a caught-up learner that is in the target (fewer than 7 voters).
-4. Else add a target id the group does not hold as a learner (at most 2 learners, at most 9 members), named from the pool.
+1. Remove a learner that is not in the target, or whose matched index has not moved for 10 minutes (dead node, node at `max_groups`): it gives up on that node for this group. Because the target excludes the group's removed ids, the next candidate in the ranking takes its place, with no new state.
+2. Remove a voter group 1 removed (gone for good), whatever the count.
+3. If the group has more than `r` voters, remove one voter not in the target: silent ones first, the leader itself last.
+4. At 7 voters with a caught-up target learner waiting, remove a voter not in the target first (the only time a group dips to `r - 1`, 6 of 7).
+5. Else promote the most caught-up target learner (within 64 entries of the leader's log and heard lately; fewer than 7 voters).
+6. Else add a target id the group does not hold as a learner (at most 2 learners, at most 9 members), named from the pool, skipping a node that is already a learner of another group this node leads.
 
-So a move is a swap: add, promote (`r+1` voters), remove (back to `r`). A 7-voter group with `r = 3` first shrinks to 3 by removing non-target voters (never below `r`), then swaps. The group never has fewer than `min(r, current voters)` voters and never removes a voter before its replacement votes, except to come down to `r`.
+No voter is removed unless the voters left keep a majority the leader heard from within the last election timeout (the leader counts itself). The leader's view comes from a new read `Query::Progress` (request tag 8, reply tag 18: last log index, and each peer's matched index and whether it answered lately), asked only when there is a step to take.
 
-**Throttle.** A node's driver makes at most one `AddLearner` a pass (5 s) across all the groups it leads, and a node catches up at most 2 joining groups at once (the joiner's `joining` set); a joiner refused for that reason is a learner without progress for a while, not a failure. Adding a pool node therefore moves its share of groups at about one a 5 s per leader node, each a snapshot install of up to 1 GiB in 2 MiB pieces.
+So a move is a swap: add, promote (`r+1` voters), remove (back to `r`). A 7-voter group with `r = 3` first shrinks to 3 by removing non-target voters (never below `r`), then swaps. The group never has fewer than `min(r, current voters)` voters (`r - 1` in the 7-voter swap of step 4) and never removes a voter before its replacement votes, except to come down to `r` or to drop an id group 1 removed.
 
-**Splits.** The splitter skips a group whose voters differ from its target (mid-move), as well as one with a split pending. A child starts on its parent's voters (ADR 0906 R4 unchanged) and then moves to its own target: almost every split later costs about `r` snapshot copies. A child cut does not check `max_groups`, so a split can take a node one past it.
+**Throttle.** A node's driver makes at most one `AddLearner` a pass (5 s) across all the groups it leads, and a node catches up at most 2 joining groups at once (groups it started within the last 10 minutes that have applied nothing, not failed or removed; with or without a pool); a joiner refused for that reason is a learner without progress for a while, and the 10-minute patience is sized so a queue of such learners is not given up. Adding a pool node therefore moves its share of groups at about one a 5 s per leader node, each a snapshot install of up to 1 GiB in 2 MiB pieces.
+
+**Splits.** The splitter skips a group with a learner (mid-move), as well as one with a split pending; a group still shedding voters down to `r` may split, and its child then moves like any group. A child starts on its parent's voters (ADR 0906 R4 unchanged) and then moves to its own target: almost every split later costs about `r` snapshot copies. A child cut does not check `max_groups`, so a split can take a node one past it.
 
 The joining side: a node starts an unknown data group when the sender is a configured peer **or a pool member** (pool read from group 1 through the same 1 s cache as `in_map_recent`, so a flood of frames does not drive reads of group 1), the root map names the group, and the pool maps this node's own name to its own id (`serverless.state.id`); otherwise unchanged.
 

@@ -107,6 +107,10 @@ fn map_write_ok(call: &oss_state::wire::Request, first: u64) -> bool {
             if key == super::desired::DESIRED_KEY {
                 return super::desired::parse(value).is_some();
             }
+            // The pool of nodes that may hold data groups.
+            if key == super::pool::POOL_KEY {
+                return super::pool::parse(value).is_some();
+            }
             key.starts_with("ranges/")
                 && id.is_ok_and(|id| id != oss_state::ranges::ROOT)
                 && (key != "ranges/" || id.is_ok_and(|v| v == first))
@@ -284,6 +288,25 @@ mod tests {
         assert!(!map_write_ok(&write(&2_u64.to_le_bytes()), 2));
         let delete = Request::Op(Op::Delete {
             key: super::super::DESIRED_KEY.to_owned(),
+            expected: 1,
+        });
+        assert!(!map_write_ok(&delete, 2));
+    }
+
+    #[test]
+    fn the_pool_register_takes_a_valid_pool_and_is_never_deleted() {
+        let write = |value: &[u8]| {
+            Request::Op(Op::Create {
+                key: super::super::pool::POOL_KEY.to_owned(),
+                value: value.to_vec(),
+                rand: 1,
+            })
+        };
+        assert!(map_write_ok(&write(b"replicas=1,4=a"), 2));
+        assert!(!map_write_ok(&write(b"replicas=3,4=a"), 2));
+        assert!(!map_write_ok(&write(&2_u64.to_le_bytes()), 2));
+        let delete = Request::Op(Op::Delete {
+            key: super::super::pool::POOL_KEY.to_owned(),
             expected: 1,
         });
         assert!(!map_write_ok(&delete, 2));

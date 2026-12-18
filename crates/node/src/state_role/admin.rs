@@ -31,17 +31,28 @@ type Wanted = (u64, Vec<(NodeId, String)>);
 
 /// The admin view of group 1 from this node.
 pub struct StateAdmin {
-    client: NodeGroups,
+    pub(super) client: NodeGroups,
+    pub(super) max_groups: usize,
 }
 
 impl StateAdmin {
     /// An admin over `client`.
     #[must_use]
     pub fn new(client: NodeGroups) -> Self {
-        Self { client }
+        Self {
+            client,
+            max_groups: 64,
+        }
     }
 
-    fn members(&self) -> Result<(Members, bool), AdminError> {
+    /// The same admin checking a pool against `max_groups` a node.
+    #[must_use]
+    pub fn with_max_groups(mut self, max_groups: usize) -> Self {
+        self.max_groups = max_groups;
+        self
+    }
+
+    pub(super) fn members(&self) -> Result<(Members, bool), AdminError> {
         match self.client.exchange(ROOT, &Request::Query(Query::Members)) {
             Some(Reply::Members(bytes)) => match bytes.split_first() {
                 Some((open, rest)) => Members::decode(rest)
@@ -53,7 +64,7 @@ impl StateAdmin {
         }
     }
 
-    fn wanted(&self) -> Result<Option<Wanted>, AdminError> {
+    pub(super) fn wanted(&self) -> Result<Option<Wanted>, AdminError> {
         let ask = Request::Query(Query::Get {
             key: DESIRED_KEY.to_owned(),
         });
@@ -114,6 +125,14 @@ impl StateAdmin {
     /// [`AdminError`].
     pub fn set(&self, text: &[u8]) -> Result<(), AdminError> {
         let list = parse(text).ok_or(AdminError::Invalid)?;
+        // A pool id is the node's id in group 1 too.
+        if let Some((_, pool)) = self.pool()?
+            && super::pool::clashes(&pool, list.iter().map(|(id, n)| (*id, n.as_str())))
+        {
+            return Err(AdminError::Refused(
+                "the list names an id or node of the pool otherwise",
+            ));
+        }
         let value = encode(&list);
         let rand = self.client.draw().ok_or(AdminError::Unavailable)?;
         let op = match self.wanted()? {
@@ -129,6 +148,11 @@ impl StateAdmin {
                 rand,
             },
         };
+        self.write(op)
+    }
+
+    // Writes a register of group 1.
+    pub(super) fn write(&self, op: Op) -> Result<(), AdminError> {
         match self.client.exchange(ROOT, &Request::Op(op)) {
             Some(Reply::Swap(oss_blob::register::SwapOutcome::Applied(_))) => Ok(()),
             Some(Reply::Swap(_)) => Err(AdminError::Conflict),
@@ -138,7 +162,7 @@ impl StateAdmin {
     }
 }
 
-fn escape(s: &str) -> String {
+pub(super) fn escape(s: &str) -> String {
     s.chars()
         .flat_map(|c| match c {
             '"' | '\\' => vec!['\\', c],

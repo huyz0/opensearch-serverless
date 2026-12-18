@@ -118,6 +118,8 @@ fn requests() -> Vec<Request> {
         prefix: "p/".into(),
         max: 100,
     }));
+    v.push(Request::Query(Query::Members));
+    v.push(Request::Query(Query::Progress));
     v
 }
 
@@ -163,6 +165,14 @@ fn replies() -> Vec<Reply> {
         Reply::Changes {
             events: Vec::new(),
             token: 12,
+        },
+        Reply::Progress {
+            last: 9,
+            peers: vec![(2, 9, true), (3, 4, false)],
+        },
+        Reply::Progress {
+            last: 0,
+            peers: Vec::new(),
         },
     ]
 }

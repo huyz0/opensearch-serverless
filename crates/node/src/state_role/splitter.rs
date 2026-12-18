@@ -189,9 +189,11 @@ fn try_split(
     let (Some(at), Some(draw)) = (at, store.groups().draw()) else {
         return false;
     };
-    // The group's current voters, as its driver last reported them.
+    // The group's current voters, as its driver last reported them. A group
+    // with a learner is moving between nodes: it splits once the move ends.
     let replicas = service.voters();
-    if replicas.is_empty() {
+    let moving = service.members().is_some_and(|m| !m.learners.is_empty());
+    if replicas.is_empty() || moving {
         return false;
     }
     // A child's id is a random 62-bit draw above every small id: unique to

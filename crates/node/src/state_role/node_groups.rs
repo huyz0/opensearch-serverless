@@ -47,6 +47,13 @@ impl NodeGroups {
         }
     }
 
+    /// The `(voter id, node id)` pairs this node knows: its configured
+    /// voters and the members it learned since.
+    #[must_use]
+    pub fn names(&self) -> Vec<(NodeId, String)> {
+        self.roster.members()
+    }
+
     fn client(&self, group: u64) -> Arc<Group> {
         let mut map = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
         if map.len() >= MAX_CLIENTS && !map.contains_key(&group) {

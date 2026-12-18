@@ -42,12 +42,22 @@ pub trait Roots: Send + Sync {
     fn in_map_recent(&self, group: u64) -> Option<bool> {
         self.in_map(group)
     }
+
+    /// The pool in group 1 ([ADR 0909] P1), from an answer at most a second
+    /// old when there is one: `Some(None)` when unset or unparsable, `None`
+    /// when group 1 did not answer.
+    ///
+    /// [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
+    fn pool_recent(&self) -> Option<Option<super::pool::Pool>> {
+        Some(None)
+    }
 }
 
 /// [`Roots`] over a [`RangeStore`].
 pub struct RootsOver(
     Arc<RangeStore<NodeGroups>>,
     Mutex<Option<(Instant, Vec<u64>)>>,
+    Mutex<Option<(Instant, Option<super::pool::Pool>)>>,
 );
 
 /// How long a read of the map answers the questions of unverified frames.
@@ -57,7 +67,7 @@ impl RootsOver {
     /// Questions answered by `store`.
     #[must_use]
     pub fn new(store: Arc<RangeStore<NodeGroups>>) -> Self {
-        Self(store, Mutex::new(None))
+        Self(store, Mutex::new(None), Mutex::new(None))
     }
 }
 
@@ -85,6 +95,29 @@ impl Roots for RootsOver {
         *held = Some((Instant::now(), ids));
         Some(answer)
     }
+
+    fn pool_recent(&self) -> Option<Option<super::pool::Pool>> {
+        let mut held = self.2.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, pool)) = held.as_ref()
+            && at.elapsed() < RECENT
+        {
+            return Some(pool.clone());
+        }
+        let ask = oss_state::wire::Request::Query(oss_state::command::Query::Get {
+            key: super::pool::POOL_KEY.to_owned(),
+        });
+        let pool = match oss_state::ranges::Groups::exchange(
+            self.0.groups(),
+            oss_state::ranges::ROOT,
+            &ask,
+        )? {
+            oss_state::Reply::Value(Some((_, bytes))) => super::pool::parse(&bytes),
+            oss_state::Reply::Value(None) => None,
+            _ => return None,
+        };
+        *held = Some((Instant::now(), pool.clone()));
+        Some(pool)
+    }
 }
 
 /// The root's answers, and the groups refused lately.
@@ -110,10 +143,19 @@ impl Verify {
     }
 
     // Whether `sender` may be looked into now: eight at once, then one a
-    // second. Senders are the configured nodes, so the table is fixed.
+    // second. Senders are signed cluster nodes (configured or in the pool),
+    // so the table is bounded by the cluster.
     fn allow(&self, sender: &str) -> bool {
         let mut map = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
+        if map.len() >= MAX_DENIED && !map.contains_key(sender) {
+            // Full buckets are forgotten first: a sender that comes back
+            // starts full anyway.
+            map.retain(|_, (tokens, _)| *tokens < BURST);
+            if map.len() >= MAX_DENIED {
+                return false;
+            }
+        }
         let (tokens, at) = map.entry(sender.to_owned()).or_insert((BURST, now));
         let earned = u32::try_from(
             now.saturating_duration_since(*at)
@@ -255,11 +297,58 @@ enum Check {
     Later,
 }
 
+/// Groups a node catches up at once ([ADR 0909] P3): a joiner past it is
+/// refused and asked again by the leader's next message.
+///
+/// [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
+const MAX_CATCHING_UP: usize = 2;
+
+impl ChildStarter {
+    // Groups this node started lately that have applied nothing yet:
+    // joiners still waiting for their first snapshot or entries. One that
+    // failed, was removed or waited longer than a leader's patience is not
+    // counted, so a joiner nobody serves cannot hold the slots.
+    fn catching_up(&self) -> usize {
+        self.running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|r| {
+                r.started.elapsed() < super::placement::PATIENCE
+                    && r.service.status().applied == 0
+                    && !r.service.failed()
+                    && !r.service.removed()
+            })
+            .count()
+    }
+
+    // Whether the pool lets `from` bring this node into `group`: it holds
+    // `from` and gives this node's name this node's id; `None` when group 1
+    // did not answer. Remembers `from` so the joiner talks to it.
+    fn vouch(&self, roots: &dyn Roots, group: u64, from: &str) -> Option<bool> {
+        let Some(pool) = roots.pool_recent()? else {
+            return Some(false);
+        };
+        let Some(id) = pool.id_of(from) else {
+            return Some(false);
+        };
+        if pool.id_of(&self.settings.node_id) != Some(self.settings.me) {
+            return Some(false);
+        }
+        // ALLOC: one entry a join in progress, at most max_groups.
+        self.introduced
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(group, (id, from.to_owned()));
+        Some(true)
+    }
+}
+
 impl Joiner for ChildStarter {
     fn join(&self, group: u64, from: &str) {
-        // Only a configured peer may ask, for a group not held or dropped,
-        // one at a time and while there is room: a node never grows a group
-        // on a stranger's say-so.
+        // Only a configured peer or a pool node may ask, for a group not
+        // held or dropped, one at a time and while there is room: a node
+        // never grows a group on a stranger's say-so.
         let me = self.settings.me;
         let told = self
             .known
@@ -267,12 +356,13 @@ impl Joiner for ChildStarter {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&group)
             .is_some_and(|r| r.contains(&me));
+        let configured = self.settings.names.iter().any(|(_, n)| n == from);
         let roots = self.verify.roots();
         if (!told && (roots.is_none() || self.verify.denied(group)))
             || self.groups.get(group).is_some()
             || self.is_dropped(group)
-            || !self.settings.names.iter().any(|(_, n)| n == from)
-            || (!told && !self.verify.allow(from))
+            || (!configured && roots.is_none())
+            || ((!told || !configured) && !self.verify.allow(from))
         {
             return;
         }
@@ -280,6 +370,7 @@ impl Joiner for ChildStarter {
             let mut joining = self.joining.lock().unwrap_or_else(PoisonError::into_inner);
             if joining.contains(&group)
                 || self.groups.len().saturating_add(joining.len()) >= self.settings.max_groups
+                || self.catching_up().saturating_add(joining.len()) >= MAX_CATCHING_UP
             {
                 return;
             }
@@ -288,16 +379,37 @@ impl Joiner for ChildStarter {
         let Some(me) = self.me.upgrade() else {
             return;
         };
+        // ALLOC: the sender's name, once a join.
+        let from = from.to_owned();
         let work = {
             let me = Arc::clone(&me);
             move || {
-                // A group no one told this node of must be in the root's map.
-                let named = told || roots.is_some_and(|r| r.in_map_recent(group) == Some(true));
-                if named {
-                    let _ = me.start_as(group, &[], None, true);
+                // A group no one told this node of must be in the root's map,
+                // and a sender outside the configured nodes in the pool, which
+                // must give this node its own id.
+                let named = told
+                    || roots
+                        .as_ref()
+                        .is_some_and(|r| r.in_map_recent(group) == Some(true));
+                let vouched = if configured || !named {
+                    Some(true)
                 } else {
-                    me.verify.deny(group);
+                    roots
+                        .as_ref()
+                        .and_then(|r| me.vouch(r.as_ref(), group, &from))
+                };
+                match (named, vouched) {
+                    (true, Some(true)) => {
+                        let _ = me.start_as(group, &[], None, true);
+                    }
+                    // No answer is no verdict: the next message asks again.
+                    (true, None) => {}
+                    _ => me.verify.deny(group),
                 }
+                me.introduced
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&group);
                 me.joining
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)

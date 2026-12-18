@@ -247,6 +247,7 @@ pub fn encode_request(request: &Request, out: &mut Vec<u8>) {
         Request::Query(Query::Range) => out.push(5),
         Request::Query(Query::SplitPoint) => out.push(6),
         Request::Query(Query::Members) => out.push(7),
+        Request::Query(Query::Progress) => out.push(8),
         Request::Query(Query::Changes { after, prefix, max }) => {
             out.push(4);
             put_u64(out, *after);
@@ -281,6 +282,7 @@ pub fn decode_request(bytes: &[u8]) -> Option<Request> {
         5 => Request::Query(Query::Range),
         6 => Request::Query(Query::SplitPoint),
         7 => Request::Query(Query::Members),
+        8 => Request::Query(Query::Progress),
         4 => Request::Query(Query::Changes {
             after: c.u64()?,
             prefix: get_string(&mut c)?,
@@ -375,6 +377,16 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
             out.push(17);
             put_str(out, bytes);
         }
+        Reply::Progress { last, peers } => {
+            out.push(18);
+            out.extend_from_slice(&last.to_le_bytes());
+            put_u64(out, u64::try_from(peers.len()).unwrap_or(u64::MAX));
+            for (id, matched, heard) in peers {
+                out.extend_from_slice(&id.to_le_bytes());
+                out.extend_from_slice(&matched.to_le_bytes());
+                put_bool(out, *heard);
+            }
+        }
         Reply::Moving { at, child } => {
             out.push(14);
             put_str(out, at.as_bytes());
@@ -467,6 +479,19 @@ pub fn decode_reply(bytes: &[u8]) -> Option<Reply> {
             at: get_opt_str(&mut c)?,
         },
         17 => Reply::Members(c.bytes()?.to_vec()),
+        18 => {
+            let last = c.u64()?;
+            let n = usize::try_from(c.u64()?).ok()?;
+            // A group has at most 9 members.
+            if n > crate::members::MAX_MEMBERS {
+                return None;
+            }
+            let mut peers = Vec::with_capacity(n);
+            for _ in 0..n {
+                peers.push((c.u64()?, c.u64()?, get_bool(&mut c)?));
+            }
+            Reply::Progress { last, peers }
+        }
         15 => Reply::Range(Box::new(crate::range::RangeState::decode(c.bytes()?)?)),
         14 => Reply::Moving {
             at: String::from_utf8(c.bytes()?.to_vec()).ok()?,
