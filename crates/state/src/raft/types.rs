@@ -298,6 +298,10 @@ pub enum Input {
         /// The question.
         query: Query,
     },
+    /// The host saw the leader's node leave the fleet: a quiet follower
+    /// wakes and campaigns once two heartbeats pass unheard (nothing else
+    /// would wake it). No effect on a replica that is not quiet.
+    LeaderGone,
     /// Every persist up to and including `seq` is on stable storage.
     Synced {
         /// The latest synced persist.

@@ -1380,6 +1380,7 @@ src/state_role/tests/quiet.rs	new		no Java counterpart (the Java shell keeps reg
 src/state_role/service/exit.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/service/slot.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/service/status.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/outbound.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/lease_view/seeds.rs	new		the seed addresses (discovery.seed_hosts) a node asks in turn for its first fleet view; stock reads the same key for its seed hosts provider
 src/boot/config/membership_seeds.rs	new		reads discovery.seed_hosts as host:port entries, default port 9300 as stock
 src/state_role/pool.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

@@ -136,6 +136,20 @@ impl Raft {
     /// to run. A live leader, woken by the same campaign, heartbeats within
     /// them and the campaign fails; a dead one is replaced after about one
     /// election timeout.
+    // The host says the leader's node left: a quiet follower wakes and
+    // campaigns once two heartbeats pass unheard.
+    pub(super) fn leader_gone(&mut self) {
+        if self.quiet && self.role != Role::Leader {
+            self.idle = 0;
+            self.probe = None;
+            self.quiet = false;
+            // Its own election timeout, less two heartbeats.
+            self.elapsed = self
+                .timeout
+                .saturating_sub(self.cfg.heartbeat_ticks.saturating_mul(2));
+        }
+    }
+
     pub(super) fn wake(&mut self, vote: bool) {
         self.idle = 0;
         self.probe = None;

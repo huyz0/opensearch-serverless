@@ -43,6 +43,14 @@ pub(super) fn report(
     out.members(m, own);
 }
 
+// Whether a quiet replica should hear that its leader's node left the
+// fleet ([ADR 0909] P5): nothing else wakes a quiet follower.
+//
+// [ADR 0909]: ../../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
+pub(super) fn leader_gone(raft: &Raft, own: NodeId, out: &dyn Outbound) -> bool {
+    raft.quiet() && raft.leader().is_some_and(|l| l != own && !out.present(l))
+}
+
 // Stores what the replica reports after a batch.
 pub(super) fn publish(shared: &Shared, raft: &Raft) {
     let values = [

@@ -13,26 +13,6 @@ use oss_state::host::{Host, Out};
 use oss_state::wire::{Request, encode_msg};
 use oss_state::{Input, Msg, NodeId, Reply};
 
-/// Where a replica's messages go: fire and forget. An implementation never
-/// blocks the driver; it drops a message it cannot queue.
-pub trait Outbound: Send + Sync {
-    /// Sends `body` (the wire form of one message) to voter `to`.
-    fn send(&self, to: NodeId, body: Vec<u8>);
-
-    /// The group's configuration changed (`own` is this replica's id): a
-    /// sender for each new peer.
-    fn members(&self, _members: &oss_state::members::Members, _own: NodeId) {}
-
-    /// The group applied a split: start group `child` on `replicas` from
-    /// `kv`. Called from the driver, so it must not block; it may be called
-    /// again for the same child after a restart.
-    #[allow(clippy::boxed_local)]
-    fn split(&self, _child: u64, _replicas: Vec<NodeId>, _kv: Box<oss_state::Kv>) {}
-
-    /// The split that made `child` was taken back: drop it.
-    fn split_cancelled(&self, _child: u64) {}
-}
-
 /// How a service runs.
 #[derive(Clone, Debug)]
 pub struct ServiceSettings {
@@ -369,6 +349,9 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
             inputs.push(Input::Tick);
             next_tick = now.checked_add(tick).unwrap_or(now);
         }
+        if status::leader_gone(host.raft(), own, out) {
+            inputs.push(Input::LeaderGone);
+        }
         // Peer messages go ahead of client calls.
         inputs.extend(
             peers
@@ -479,6 +462,8 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
 
 mod bounds;
 mod exit;
+mod outbound;
+pub use outbound::Outbound;
 mod export;
 mod slot;
 mod status;

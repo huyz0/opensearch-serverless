@@ -1,7 +1,8 @@
 //! Quiet groups over the real transport (`#[cfg(test)]`, ADR 0909 P5,
 //! docs/specs/ebs-state-role AC-51): three nodes whose data group goes
 //! quiet when idle, stays quiet under the member driver's passes, wakes for
-//! a call, and elects again on the first call after its leader stopped.
+//! a call, elects again on the first call after its leader stopped, and
+//! by itself once its leader's node leaves the fleet view.
 
 use super::*;
 
@@ -54,6 +55,20 @@ fn a_quiet_group_whose_leader_stopped_answers_the_next_call() {
     assert!(cluster.leader().is_none());
     store.create("b", b"2").unwrap();
     assert!(cluster.leader().is_some_and(|l| l != old));
+}
+
+#[test]
+fn a_quiet_group_whose_leaders_node_leaves_the_fleet_elects_with_no_call() {
+    let mut cluster = quiet_cluster("quiet-gone");
+    cluster.client().create("a", b"1").unwrap();
+    cluster.wait("every replica quiet", all_quiet);
+    let old = cluster.leader().unwrap();
+    cluster.stop(old);
+    // Its lease is gone from every node's view: the quiet followers wake.
+    cluster.addresses.lock().unwrap()[old] = None;
+    cluster.wait("a new leader with no call", |c| {
+        c.leader().is_some_and(|l| l != old)
+    });
 }
 
 #[test]

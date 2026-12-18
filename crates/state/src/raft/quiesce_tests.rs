@@ -309,3 +309,26 @@ fn the_leader_reports_how_far_each_peer_is_and_a_follower_refuses() {
     let f = follower(Bug::None);
     assert!(matches!(f.answer(&Query::Progress), Reply::Refused(_)));
 }
+
+#[test]
+fn a_quiet_follower_told_its_leader_is_gone_campaigns_within_two_heartbeats() {
+    let mut r = follower(Bug::None);
+    sync_all(&mut r, append(2, Vec::new(), 2));
+    sync_all(&mut r, quiesce(2));
+    assert!(r.quiet());
+    sync_all(&mut r, Input::LeaderGone);
+    assert!(!r.quiet());
+    let ticks = (0..r.cfg.election_ticks)
+        .position(|_| {
+            sends(&sync_all(&mut r, Input::Tick))
+                .iter()
+                .any(|(_, m)| matches!(m, Msg::PreVote { .. }))
+        })
+        .expect("a pre-vote");
+    let most = r.cfg.heartbeat_ticks.saturating_mul(2);
+    assert!(u32::try_from(ticks).unwrap() <= most, "{ticks} ticks");
+    // A leader, or a replica that is not quiet, takes no notice.
+    let mut l = leader(Bug::None);
+    sync_all(&mut l, Input::LeaderGone);
+    assert_eq!(l.role(), Role::Leader);
+}

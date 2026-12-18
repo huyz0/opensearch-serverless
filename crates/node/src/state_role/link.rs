@@ -60,6 +60,12 @@ pub trait Peer: Send + Sync {
         frame: &StateFrame,
         timeout: Duration,
     ) -> Result<Vec<u8>, LinkError>;
+
+    /// Whether `node` is in this node's fleet view (holds a live lease);
+    /// a peer that cannot tell says yes.
+    fn present(&self, _node: &str) -> bool {
+        true
+    }
 }
 
 /// [`Peer`] over the transport client.
@@ -83,6 +89,10 @@ impl TransportLink {
 }
 
 impl Peer for TransportLink {
+    fn present(&self, node: &str) -> bool {
+        (self.lease_of)(node).is_some()
+    }
+
     fn call(
         &self,
         node: &str,
@@ -360,6 +370,18 @@ impl Outbound for ReplicaOutbound {
 
     fn members(&self, members: &oss_state::members::Members, own: NodeId) {
         ReplicaOutbound::members(self, members, own);
+    }
+
+    fn present(&self, id: NodeId) -> bool {
+        let name = self
+            .peers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .names
+            .get(&id)
+            .cloned();
+        // A voter with no name here is one this node cannot tell about.
+        name.is_none_or(|n| self.link.present(&n))
     }
 
     fn split_cancelled(&self, child: u64) {

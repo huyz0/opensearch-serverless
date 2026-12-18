@@ -194,6 +194,7 @@ impl Raft {
         }
         match input {
             Input::Tick => self.tick(),
+            Input::LeaderGone => self.leader_gone(),
             Input::Recv { from, msg } => self.recv(from, msg),
             Input::Propose { req, op } => {
                 self.wake(false);
