@@ -120,6 +120,18 @@ fn requests() -> Vec<Request> {
     }));
     v.push(Request::Query(Query::Members));
     v.push(Request::Query(Query::Progress));
+    v.push(Request::Query(Query::Watch {
+        after: Some(7),
+        prefix: "p/".into(),
+        max: 100,
+        hold_ms: 20_000,
+    }));
+    v.push(Request::Query(Query::Watch {
+        after: None,
+        prefix: String::new(),
+        max: 1,
+        hold_ms: 0,
+    }));
     v
 }
 
@@ -173,6 +185,20 @@ fn replies() -> Vec<Reply> {
         Reply::Progress {
             last: 0,
             peers: Vec::new(),
+        },
+        Reply::Watched {
+            events: vec![Change {
+                index: 4,
+                key: "a".into(),
+                generation: Some(9),
+            }],
+            token: 4,
+            more: true,
+        },
+        Reply::Watched {
+            events: Vec::new(),
+            token: 12,
+            more: false,
         },
     ]
 }

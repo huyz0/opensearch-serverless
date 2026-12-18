@@ -8,14 +8,14 @@
 
 use oss_blob::register::SwapOutcome;
 
-use crate::command::{Change, Op, Query, Reply};
+use crate::command::{Op, Query, Reply};
 use crate::opcodec::{Cursor, get_op, put_op, put_str};
 
 mod helpers;
 use crate::raft::{Entry, Msg};
 use helpers::{
-    finish, get_bool, get_opt_str, get_progress, get_string, put_bool, put_opt_str, put_progress,
-    put_u64,
+    finish, get_bool, get_changes, get_opt_str, get_progress, get_string, get_watch, get_watched,
+    put_bool, put_changes, put_opt_str, put_progress, put_u64, put_watch, put_watched,
 };
 
 /// The most bytes a message or request may take on the wire; a larger
@@ -257,6 +257,10 @@ pub fn encode_request(request: &Request, out: &mut Vec<u8>) {
             put_str(out, prefix.as_bytes());
             put_u64(out, u64::try_from(*max).unwrap_or(u64::MAX));
         }
+        Request::Query(q @ Query::Watch { .. }) => {
+            out.push(9);
+            put_watch(out, q);
+        }
     }
 }
 
@@ -291,6 +295,7 @@ pub fn decode_request(bytes: &[u8]) -> Option<Request> {
             prefix: get_string(&mut c)?,
             max: usize::try_from(c.u64()?).ok()?,
         }),
+        9 => Request::Query(get_watch(&mut c)?),
         _ => return None,
     };
     finish(&c, request)
@@ -347,17 +352,11 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
         Reply::Changes { events, token } => {
             out.push(11);
             put_u64(out, *token);
-            out.extend_from_slice(
-                &u32::try_from(events.len())
-                    .unwrap_or(u32::MAX)
-                    .to_le_bytes(),
-            );
-            for e in events {
-                put_u64(out, e.index);
-                put_str(out, e.key.as_bytes());
-                put_bool(out, e.generation.is_some());
-                put_u64(out, e.generation.unwrap_or(0));
-            }
+            put_changes(out, events);
+        }
+        Reply::Watched { .. } => {
+            out.push(19);
+            put_watched(out, reply);
         }
         Reply::TooOld => out.push(12),
         Reply::WrongRange { start, end, epoch } => {
@@ -441,25 +440,12 @@ pub fn decode_reply(bytes: &[u8]) -> Option<Reply> {
         10 => Reply::Ambiguous,
         11 => {
             let token = c.u64()?;
-            let n = usize::try_from(u32::from_le_bytes(c.take(4)?.try_into().ok()?)).ok()?;
-            // A change takes at least 21 bytes with its lengths.
-            if n > c.0.len() / 21 {
-                return None;
+            Reply::Changes {
+                events: get_changes(&mut c)?,
+                token,
             }
-            let mut events = Vec::with_capacity(n.min(1_024));
-            for _ in 0..n {
-                let index = c.u64()?;
-                let key = get_string(&mut c)?;
-                let has = get_bool(&mut c)?;
-                let g = c.u64()?;
-                events.push(Change {
-                    index,
-                    key,
-                    generation: has.then_some(g),
-                });
-            }
-            Reply::Changes { events, token }
         }
+        19 => get_watched(&mut c)?,
         12 => Reply::TooOld,
         13 => {
             let start = get_string(&mut c)?;

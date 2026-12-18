@@ -60,19 +60,6 @@ impl Default for ServiceSettings {
     }
 }
 
-// One answer, handed from the driver to the caller waiting for it.
-struct Slot {
-    reply: Mutex<Option<Reply>>,
-    ready: Condvar,
-}
-
-impl Slot {
-    fn put(&self, reply: Reply) {
-        *self.reply.lock().unwrap_or_else(PoisonError::into_inner) = Some(reply);
-        self.ready.notify_all();
-    }
-}
-
 struct Call {
     request: Request,
     deadline: Instant,
@@ -99,6 +86,8 @@ struct Shared {
     stop: AtomicBool,
     failed: AtomicBool,
     removed: AtomicBool,
+    // Watches the driver holds now.
+    watchers: AtomicU64,
     voters: Mutex<Vec<NodeId>>,
     members: Mutex<Option<oss_state::members::Members>>,
     settings: ServiceSettings,
@@ -126,6 +115,7 @@ impl Service {
             stop: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             removed: AtomicBool::new(false),
+            watchers: AtomicU64::new(0),
             voters: Mutex::new(Vec::new()),
             members: Mutex::new(None),
             status: Default::default(),
@@ -176,17 +166,41 @@ impl Service {
     /// so the caller tries another member. A write that is not answered in
     /// time is `Ambiguous`, a query `Busy`.
     pub fn call(&self, request: Request, wait: Duration) -> Reply {
-        if self.failed() || self.removed() {
-            return Reply::NotLeader(None);
-        }
         let write = matches!(request, Request::Op(_));
-        let slot = Arc::new(Slot {
-            reply: Mutex::new(None),
-            ready: Condvar::new(),
-        });
+        let slot = Arc::new(Slot::waiting());
         let deadline = Instant::now()
             .checked_add(wait)
             .unwrap_or_else(Instant::now);
+        if let Some(refused) = self.queue(request, deadline, Arc::clone(&slot)) {
+            return refused;
+        }
+        slot.wait(deadline, write)
+    }
+
+    /// Runs `request` as [`Service::call`] does, without waiting: `hand`
+    /// takes the answer, on the driver's thread, so it must not block. A
+    /// watch whose first page is empty is held up to its `hold_ms` (and
+    /// `wait`) for a change under its prefix.
+    pub fn call_later(&self, request: Request, wait: Duration, hand: Hand) {
+        let slot = Arc::new(Slot::handing(hand));
+        let deadline = Instant::now()
+            .checked_add(wait)
+            .unwrap_or_else(Instant::now);
+        if let Some(refused) = self.queue(request, deadline, Arc::clone(&slot)) {
+            slot.put(refused);
+        }
+    }
+
+    /// Watches the driver holds now.
+    pub fn watchers(&self) -> u64 {
+        self.shared.watchers.load(Ordering::Relaxed)
+    }
+
+    // Queues a call; the answer instead when it is refused at once.
+    fn queue(&self, request: Request, deadline: Instant, slot: Arc<Slot>) -> Option<Reply> {
+        if self.failed() || self.removed() {
+            return Some(Reply::NotLeader(None));
+        }
         {
             let mut q = self
                 .shared
@@ -195,7 +209,7 @@ impl Service {
                 .unwrap_or_else(PoisonError::into_inner);
             if q.closed {
                 // The driver left: nothing was proposed.
-                return Reply::NotLeader(None);
+                return Some(Reply::NotLeader(None));
             }
             let bytes = call_bytes(&request);
             if q.calls.len() >= self.shared.settings.client_queue
@@ -206,31 +220,17 @@ impl Service {
                     self.shared.settings.queue_bytes,
                 )
             {
-                return Reply::Busy;
+                return Some(Reply::Busy);
             }
             q.call_bytes = q.call_bytes.saturating_add(bytes);
             q.calls.push_back(Call {
                 request,
                 deadline,
-                slot: Arc::clone(&slot),
+                slot,
             });
         }
         self.shared.wake.notify_one();
-        let mut held = slot.reply.lock().unwrap_or_else(PoisonError::into_inner);
-        loop {
-            if let Some(reply) = held.take() {
-                return reply;
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return if write { Reply::Ambiguous } else { Reply::Busy };
-            }
-            held = slot
-                .ready
-                .wait_timeout(held, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
-        }
+        None
     }
 
     /// What the replica last reported.
@@ -324,6 +324,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
         .unwrap_or_else(Instant::now);
     let mut pending: HashMap<u64, (Arc<Slot>, Instant, bool)> = HashMap::new();
     let mut next_req = 1u64;
+    let mut waiters = watch::Waiters::default();
     let own = host.raft().id();
     report(shared, out, host.raft().members(), own);
     while !shared.stop.load(Ordering::SeqCst) {
@@ -337,11 +338,13 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                 // A quiet group has no tick to keep: it sleeps until a
                 // message, call or export arrives, looking up once a second
                 // for a stop.
+                let now = Instant::now();
                 let wait = if host.raft().quiet() && pending.is_empty() {
                     QUIET_WAIT
                 } else {
-                    next_tick.saturating_duration_since(Instant::now())
+                    next_tick.saturating_duration_since(now)
                 };
+                let wait = waiters.cap(wait, now);
                 if !wait.is_zero() {
                     q = shared
                         .wake
@@ -379,6 +382,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
             let req = next_req;
             next_req = next_req.wrapping_add(1);
             let write = matches!(call.request, Request::Op(_));
+            waiters.asked(req, &call.request);
             pending.insert(req, (call.slot, call.deadline, write));
             inputs.push(match call.request {
                 Request::Op(op) => Input::Propose { req, op },
@@ -409,8 +413,8 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                                 removed = true;
                             }
                             Out::Reply { req, reply } => {
-                                if let Some((slot, _, _)) = pending.remove(&req) {
-                                    slot.put(reply);
+                                if let Some((slot, deadline, _)) = pending.remove(&req) {
+                                    waiters.answer(req, reply, slot, deadline, now);
                                 }
                             }
                         }
@@ -434,10 +438,15 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
         }
         status::publish(shared, host.raft());
         let now = Instant::now();
-        pending.retain(|_, (slot, deadline, write)| {
+        waiters.serve(host.raft(), now);
+        shared
+            .watchers
+            .store(waiters.count() as u64, Ordering::Relaxed);
+        pending.retain(|req, (slot, deadline, write)| {
             if *deadline > now {
                 return true;
             }
+            waiters.forget(*req);
             slot.put(if *write {
                 Reply::Ambiguous
             } else {
@@ -460,6 +469,8 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
     for call in rest {
         call.slot.put(Reply::NotLeader(None));
     }
+    waiters.close();
+    shared.watchers.store(0, Ordering::Relaxed);
     for (_, (slot, _, write)) in pending {
         slot.put(if write { Reply::Ambiguous } else { Reply::Busy });
     }
@@ -468,9 +479,13 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
 mod bounds;
 mod exit;
 mod export;
+mod slot;
 mod status;
+mod watch;
 use bounds::{admits, call_bytes};
 use exit::Exit;
+pub use slot::Hand;
+use slot::Slot;
 pub use status::Status;
 use status::report;
 

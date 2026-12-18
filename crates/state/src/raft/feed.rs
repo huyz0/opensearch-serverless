@@ -64,7 +64,8 @@ impl Feed {
     }
 
     /// The changes after `after` with `prefix`, or `None` when some may be
-    /// missing; with the token to resume from, given the apply index.
+    /// missing; with the token to resume from, given the apply index, and
+    /// whether the page was cut.
     fn since(
         &self,
         after: u64,
@@ -72,7 +73,7 @@ impl Feed {
         max: usize,
         applied: u64,
         served: &dyn Fn(&str) -> bool,
-    ) -> Option<(Vec<Change>, u64)> {
+    ) -> Option<(Vec<Change>, u64, bool)> {
         // Older than kept, or from a future this replica has not applied.
         if after < self.floor || after > applied {
             return None;
@@ -88,12 +89,12 @@ impl Feed {
             if out.len() >= max || bytes > PAGE_BYTES {
                 // More follow: resume right after the last one returned.
                 token = out.last().map_or(after, |c: &Change| c.index);
-                return Some((out, token));
+                return Some((out, token, true));
             }
             bytes = bytes.saturating_add(change.key.len().saturating_add(FIXED));
             out.push(change.clone());
         }
-        Some((out, token.max(after)))
+        Some((out, token.max(after), false))
     }
 }
 
@@ -116,10 +117,20 @@ impl Raft {
                     let r = self.kv.range();
                     !r.outside(k) && !r.frozen(k)
                 }) {
-                    Some((events, token)) => Reply::Changes { events, token },
+                    Some((events, token, _)) => Reply::Changes { events, token },
                     None => Reply::TooOld,
                 }
             }
+            Query::Watch {
+                after, prefix, max, ..
+            } => match after {
+                None => Reply::Watched {
+                    events: Vec::new(),
+                    token: self.applied,
+                    more: false,
+                },
+                Some(after) => self.watched(*after, prefix, *max),
+            },
             // First byte: 1 while a member change is appended and not yet
             // committed, so the configuration may yet be taken back.
             Query::Progress => {
@@ -144,6 +155,41 @@ impl Raft {
             other => self.kv.query(other),
         }
     }
+}
+
+impl Raft {
+    /// The answer to a watch from `after`, read from what this replica
+    /// applied: the changes under `prefix` after it, at most `max`; `TooOld`
+    /// when some may be missing or the group does not serve every key under
+    /// `prefix`. A node holding a watch asks again after each apply.
+    #[must_use]
+    pub fn watched(&self, after: u64, prefix: &str, max: usize) -> Reply {
+        if !serves_all(self.kv.range(), prefix) {
+            return Reply::TooOld;
+        }
+        let max = max.clamp(1, 10_000);
+        match self
+            .feed
+            .since(after, prefix, max, self.applied, &|_: &str| true)
+        {
+            Some((events, token, more)) => Reply::Watched {
+                events,
+                token,
+                more,
+            },
+            None => Reply::TooOld,
+        }
+    }
+}
+
+// Whether every key under `prefix` is in the group's bounds and outside a
+// frozen split: the keys under a prefix run from the prefix itself up to
+// before the first key that is not under it.
+fn serves_all(range: &crate::range::RangeState, prefix: &str) -> bool {
+    let below = |limit: &str| prefix < limit && !limit.starts_with(prefix);
+    let bounds = !range.bounded
+        || (range.start.as_str() <= prefix && range.end.as_deref().is_none_or(below));
+    bounds && range.pending.as_ref().is_none_or(|p| below(&p.at))
 }
 
 #[cfg(any(test, feature = "sim"))]

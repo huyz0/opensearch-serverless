@@ -1,7 +1,7 @@
 //! Small pieces of the byte form shared by the codecs in the parent.
 
 use crate::NodeId;
-use crate::command::Reply;
+use crate::command::{Change, Query, Reply};
 use crate::opcodec::{Cursor, put_str};
 
 pub(super) fn put_u64(out: &mut Vec<u8>, v: u64) {
@@ -66,4 +66,94 @@ pub(super) fn get_progress(c: &mut Cursor<'_>) -> Option<Reply> {
         peers.push((c.u64()?, c.u64()?, get_bool(c)?));
     }
     Some(Reply::Progress { last, peers })
+}
+
+// A count, then each change: index, key, whether it holds a generation,
+// the generation.
+pub(super) fn put_changes(out: &mut Vec<u8>, events: &[Change]) {
+    out.extend_from_slice(
+        &u32::try_from(events.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
+    for e in events {
+        put_u64(out, e.index);
+        put_str(out, e.key.as_bytes());
+        put_bool(out, e.generation.is_some());
+        put_u64(out, e.generation.unwrap_or(0));
+    }
+}
+
+pub(super) fn get_changes(c: &mut Cursor<'_>) -> Option<Vec<Change>> {
+    let n = usize::try_from(u32::from_le_bytes(c.take(4)?.try_into().ok()?)).ok()?;
+    // A change takes at least 21 bytes with its lengths.
+    if n > c.0.len() / 21 {
+        return None;
+    }
+    // ALLOC: at most one change per 21 bytes left, and 1,024 up front.
+    let mut events = Vec::with_capacity(n.min(1_024));
+    for _ in 0..n {
+        let index = c.u64()?;
+        let key = get_string(c)?;
+        let has = get_bool(c)?;
+        let g = c.u64()?;
+        events.push(Change {
+            index,
+            key,
+            generation: has.then_some(g),
+        });
+    }
+    Some(events)
+}
+
+// A watch's fields after its tag.
+pub(super) fn put_watch(out: &mut Vec<u8>, query: &Query) {
+    if let Query::Watch {
+        after,
+        prefix,
+        max,
+        hold_ms,
+    } = query
+    {
+        put_bool(out, after.is_some());
+        put_u64(out, after.unwrap_or(0));
+        put_str(out, prefix.as_bytes());
+        put_u64(out, u64::try_from(*max).unwrap_or(u64::MAX));
+        put_u64(out, *hold_ms);
+    }
+}
+
+pub(super) fn get_watch(c: &mut Cursor<'_>) -> Option<Query> {
+    let has = get_bool(c)?;
+    let after = c.u64()?;
+    Some(Query::Watch {
+        after: has.then_some(after),
+        prefix: get_string(c)?,
+        max: usize::try_from(c.u64()?).ok()?,
+        hold_ms: c.u64()?,
+    })
+}
+
+// A watch's answer after its tag: token, whether it was cut, the changes.
+pub(super) fn put_watched(out: &mut Vec<u8>, reply: &Reply) {
+    if let Reply::Watched {
+        events,
+        token,
+        more,
+    } = reply
+    {
+        put_u64(out, *token);
+        put_bool(out, *more);
+        put_changes(out, events);
+    }
+}
+
+pub(super) fn get_watched(c: &mut Cursor<'_>) -> Option<Reply> {
+    let token = c.u64()?;
+    let more = get_bool(c)?;
+    Some(Reply::Watched {
+        events: get_changes(c)?,
+        token,
+        more,
+    })
 }

@@ -140,3 +140,82 @@ fn a_token_from_the_future_is_too_old_not_echoed() {
     let ahead = r.applied_index().saturating_add(5);
     assert_eq!(changes(&mut r, 2, ahead, "", 10), Reply::TooOld);
 }
+
+fn watch(r: &mut Raft, req: u64, after: Option<u64>, prefix: &str, max: usize) -> Reply {
+    let query = Query::Watch {
+        after,
+        prefix: prefix.into(),
+        max,
+        hold_ms: 1_000,
+    };
+    reply(&sync_all(r, Input::Read { req, query }), req).expect("answered")
+}
+
+#[test]
+fn a_watch_takes_the_head_then_says_whether_its_page_was_cut() {
+    let mut r = single();
+    let Reply::Watched {
+        events,
+        token: head,
+        more,
+    } = watch(&mut r, 1, None, "a/", 10)
+    else {
+        panic!("head");
+    };
+    assert!(events.is_empty() && !more);
+    assert_eq!(head, r.applied_index());
+    for (i, k) in ["a/1", "b/1", "a/2", "a/3"].iter().enumerate() {
+        put(&mut r, u64::try_from(i).unwrap().saturating_add(2), k);
+    }
+    let Reply::Watched {
+        events,
+        token,
+        more,
+    } = watch(&mut r, 10, Some(head), "a/", 2)
+    else {
+        panic!("watch");
+    };
+    assert!(more, "two of three changes is a cut page");
+    assert_eq!(token, events[1].index);
+    let Reply::Watched {
+        events,
+        token,
+        more,
+    } = watch(&mut r, 11, Some(token), "a/", 2)
+    else {
+        panic!("watch");
+    };
+    assert!(!more);
+    assert_eq!(events.len(), 1);
+    assert_eq!(token, r.applied_index());
+    // The local read the node repeats while it holds a watch is the same.
+    assert_eq!(
+        r.watched(token, "a/", 2),
+        Reply::Watched {
+            events: Vec::new(),
+            token,
+            more: false,
+        }
+    );
+    assert_eq!(r.watched(token.saturating_add(1), "a/", 2), Reply::TooOld);
+}
+
+#[test]
+fn a_watch_on_a_prefix_the_range_does_not_wholly_serve_is_too_old() {
+    let mut r = single();
+    let init = Op::Range(crate::range::RangeOp::Init {
+        start: "b/".into(),
+        end: Some("d/x".into()),
+    });
+    sync_all(&mut r, Input::Propose { req: 1, op: init });
+    let at = r.applied_index();
+    assert!(r.kv.range().bounded);
+    // Wholly inside.
+    assert!(matches!(r.watched(at, "b/", 5), Reply::Watched { .. }));
+    assert!(matches!(r.watched(at, "c", 5), Reply::Watched { .. }));
+    // Starts before the range, runs past its end, or takes the whole space.
+    assert_eq!(r.watched(at, "a", 5), Reply::TooOld);
+    assert_eq!(r.watched(at, "b", 5), Reply::TooOld);
+    assert_eq!(r.watched(at, "d/", 5), Reply::TooOld);
+    assert_eq!(r.watched(at, "", 5), Reply::TooOld);
+}

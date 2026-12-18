@@ -265,6 +265,7 @@ impl Sim {
             | Reply::Done
             | Reply::Page { .. }
             | Reply::Changes { .. }
+            | Reply::Watched { .. }
             | Reply::WrongRange { .. }
             | Reply::Moving { .. }
             | Reply::Range(_)

@@ -465,3 +465,4 @@ mod plugins;
 mod pool;
 mod quiet;
 mod split;
+mod watch;

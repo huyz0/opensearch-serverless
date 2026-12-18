@@ -155,7 +155,14 @@ impl Group {
 impl Group {
     fn call(&self, request: &Request) -> Option<Reply> {
         let write = matches!(request, Request::Op(_));
-        let deadline = Instant::now().checked_add(self.settings.deadline)?;
+        // A held watch may take its hold on top of an ordinary call.
+        let hold = match request {
+            Request::Query(oss_state::Query::Watch { hold_ms, .. }) => {
+                Duration::from_millis((*hold_ms).min(oss_state::MAX_WATCH_HOLD_MS))
+            }
+            _ => Duration::ZERO,
+        };
+        let deadline = Instant::now().checked_add(self.settings.deadline.saturating_add(hold))?;
         // ALLOC: one request body.
         let mut body = Vec::new();
         encode_request(request, &mut body);
@@ -179,7 +186,7 @@ impl Group {
                 break;
             }
             let (_, node) = members.get(at)?;
-            let attempt = left.min(self.settings.attempt);
+            let attempt = left.min(self.settings.attempt.saturating_add(hold));
             let next = at.saturating_add(1).checked_rem(count).unwrap_or(0);
             match self.peer.call(node, CALL_ACTION, &frame, attempt) {
                 Ok(answer) => match body_of(&answer).and_then(|b| decode_reply(&b)) {

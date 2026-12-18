@@ -112,7 +112,25 @@ pub enum Query {
         /// The most changes to return.
         max: usize,
     },
+    /// What changed after apply index `after` for keys with `prefix`, held
+    /// by the node up to `hold_ms` while nothing has: see
+    /// [`Reply::Watched`]. `after` of `None` asks for the head.
+    Watch {
+        /// The resume token; `None` for the apply index now.
+        after: Option<u64>,
+        /// The key prefix; a prefix the group does not wholly serve is
+        /// `TooOld`.
+        prefix: String,
+        /// The most changes to return.
+        max: usize,
+        /// How long the node may hold the answer while nothing changed,
+        /// clamped to [`MAX_WATCH_HOLD_MS`].
+        hold_ms: u64,
+    },
 }
+
+/// The longest a [`Query::Watch`] is held.
+pub const MAX_WATCH_HOLD_MS: u64 = 20_000;
 
 /// One register's change as applied: the entry's log index and the
 /// generation the register holds now, or `None` when it was deleted.
@@ -153,6 +171,18 @@ pub enum Reply {
         events: Vec<Change>,
         /// Where to resume.
         token: u64,
+    },
+    /// The answer to [`Query::Watch`]: the changes after its token, and the
+    /// token to ask with next. When `more` is false nothing else under the
+    /// prefix changed up to `token`; when true the page was cut and `token`
+    /// is its last change's index.
+    Watched {
+        /// The changes, in log order.
+        events: Vec<Change>,
+        /// Where to resume.
+        token: u64,
+        /// Whether the page was cut.
+        more: bool,
     },
     /// The resume token is older than the changes kept: take the feed's head
     /// (a `max` of 0), list the registers again and resume from that head.

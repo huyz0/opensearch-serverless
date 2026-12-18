@@ -4,19 +4,21 @@
 //!
 //! [ADR 0904]: ../../../../docs/adr/0904-the-state-role-speaks-over-the-transport.md
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::thread;
 use std::time::Duration;
 
-use oss_state::NodeId;
 use oss_state::wire::{decode_msg, decode_request, encode_reply};
-use oss_transport::actions::state::StateFrame;
+use oss_state::{NodeId, Reply};
+use oss_transport::actions::state::{MAX_BODY_BYTES, StateFrame};
 use oss_transport::auth::{MAC_HEADER, sender_of};
 use oss_transport::exception::RemoteException;
-use oss_transport::server::{Handler, Request};
+use oss_transport::server::{Defer, Handler, Later, MAX_DEFERRED, Request};
 use oss_transport::stream::{Input, Output};
 
 use super::groups::GroupSet;
-use super::service::Service;
+use super::service::{Hand, Service};
 
 /// The group's voters: a numeric id each, and the node id that speaks for
 /// it on the transport.
@@ -188,10 +190,14 @@ impl Handler for ReplicaHandler {
     }
 }
 
-/// Answers `internal:serverless/state/call`.
+/// Answers `internal:serverless/state/call`. A watch that may be held is
+/// answered later, so it holds no worker while it waits.
 pub struct CallHandler {
     groups: Arc<GroupSet>,
     wait: Duration,
+    // Held watches' answers, written by a thread of their own so the group's
+    // driver never waits on a socket.
+    answers: Mutex<SyncSender<(Later, u64, Reply)>>,
 }
 
 impl CallHandler {
@@ -205,12 +211,36 @@ impl CallHandler {
     /// Runs calls on every group in `groups`. A range operation is taken
     /// only from a member of the group it is for.
     pub fn over(groups: Arc<GroupSet>, wait: Duration) -> Self {
-        Self { groups, wait }
+        // ALLOC: room for as many answers as the transport defers by default.
+        let (tx, rx) = mpsc::sync_channel::<(Later, u64, Reply)>(MAX_DEFERRED);
+        // Ends when the handler, and every held watch's sender, is gone.
+        let spawned = thread::Builder::new()
+            .name("state-watch-answers".to_owned())
+            .spawn(move || {
+                for (later, group, reply) in rx {
+                    match frame_bytes(group, &reply) {
+                        Ok(bytes) => later.answer(&bytes),
+                        Err(e) => later.fail(e),
+                    }
+                }
+            });
+        if spawned.is_err() {
+            oss_obs::warn!(
+                "state watch answers thread failed to start; held watches are answered with an error"
+            );
+        }
+        Self {
+            groups,
+            wait,
+            answers: Mutex::new(tx),
+        }
     }
-}
 
-impl Handler for CallHandler {
-    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+    // A verified call: its group, the request and the service to run it on.
+    fn checked(
+        &self,
+        request: &Request<'_>,
+    ) -> Result<(u64, oss_state::wire::Request, Arc<Service>), RemoteException> {
         let frame = StateFrame::read(&mut Input::new(request.message))
             .map_err(|_| bad("malformed state frame"))?;
         let entry = self
@@ -252,19 +282,103 @@ impl Handler for CallHandler {
             .slot
             .get()
             .ok_or_else(|| RemoteException::rejected("the state role is starting"))?;
-        let reply = service.call(call, self.wait);
-        // ALLOC: one reply body, at most a page of keys.
-        let mut body = Vec::new();
-        encode_reply(&reply, &mut body);
-        // After the driver has answered, a failure is not a refusal: it is
-        // not a 400, so a client never replays the write.
-        StateFrame {
-            group: frame.group,
-            body,
-            ..StateFrame::default()
+        Ok((frame.group, call, service))
+    }
+}
+
+// The bytes of `reply` as the answer to a call for `group`. After the driver
+// has answered, a failure is not a refusal: it is not a 400, so a client
+// never replays the write.
+fn write_reply(group: u64, reply: &Reply, out: &mut Output<'_>) -> Result<(), RemoteException> {
+    // ALLOC: one reply body, at most a page of keys.
+    let mut body = Vec::new();
+    encode_reply(reply, &mut body);
+    StateFrame {
+        group,
+        body,
+        ..StateFrame::default()
+    }
+    .write(out)
+    .map_err(|_| RemoteException::status("answer too large", "INTERNAL_SERVER_ERROR"))
+}
+
+// The answer's bytes, for a call answered later.
+fn frame_bytes(group: u64, reply: &Reply) -> Result<Vec<u8>, RemoteException> {
+    // ALLOC: one framed reply body, at most a page of keys.
+    let mut bytes = Vec::new();
+    write_reply(
+        group,
+        reply,
+        &mut Output::new(&mut bytes, MAX_BODY_BYTES.saturating_add(64)),
+    )?;
+    Ok(bytes)
+}
+
+// How long a watch may be held, when it is one.
+fn hold_of(call: &oss_state::wire::Request) -> Option<Duration> {
+    match call {
+        oss_state::wire::Request::Query(oss_state::Query::Watch {
+            after: Some(_),
+            hold_ms,
+            ..
+        }) if *hold_ms > 0 => Some(Duration::from_millis(
+            (*hold_ms).min(oss_state::MAX_WATCH_HOLD_MS),
+        )),
+        _ => None,
+    }
+}
+
+impl Handler for CallHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let (group, call, service) = self.checked(request)?;
+        self.answer_now(group, call, &service, out)
+    }
+
+    fn handle_or_defer(
+        &self,
+        request: &Request<'_>,
+        out: &mut Output<'_>,
+        mut defer: Defer<'_>,
+    ) -> Result<(), RemoteException> {
+        let (group, call, service) = self.checked(request)?;
+        let Some(hold) = hold_of(&call) else {
+            return self.answer_now(group, call, &service, out);
+        };
+        // Past the transport's bound the watch is answered at once.
+        let Some(later) = defer.take() else {
+            return self.answer_now(group, call, &service, out);
+        };
+        let tx = self
+            .answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let hand: Hand = Box::new(move |reply| {
+            // A full or closed channel drops the answer, which tells the
+            // caller; never a wait on the driver's thread.
+            let _ = tx.try_send((later, group, reply));
+        });
+        service.call_later(call, self.wait.saturating_add(hold), hand);
+        Ok(())
+    }
+}
+
+impl CallHandler {
+    // Runs `call` on a worker that waits for it; a watch is not held, so
+    // the worker waits no longer than for any read.
+    fn answer_now(
+        &self,
+        group: u64,
+        mut call: oss_state::wire::Request,
+        service: &Service,
+        out: &mut Output<'_>,
+    ) -> Result<(), RemoteException> {
+        if let oss_state::wire::Request::Query(oss_state::Query::Watch { hold_ms, .. }) = &mut call
+        {
+            *hold_ms = 0;
         }
-        .write(out)
-        .map_err(|_| RemoteException::status("answer too large", "INTERNAL_SERVER_ERROR"))
+        let reply = service.call(call, self.wait);
+        write_reply(group, &reply, out)
     }
 }
 

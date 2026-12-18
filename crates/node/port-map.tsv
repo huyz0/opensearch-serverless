@@ -1129,6 +1129,7 @@ src/state_role/reconcile.rs	new		no Java counterpart (the Java shell keeps regis
 src/state_role/members_driver.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/node_groups.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/split.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/watch.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/copy_gate/taken.rs	new		a successor writer keeping the commit it opens an ebs shard from, from the live predecessor then ranked nodes
 src/copy_gate/tests/taken.rs	new		tests of a successor's keep: its sources, refusals, and its first publish as an increment
 src/writer/opener/taken.rs	new		opening a taken shard on node disks: kept from holders, restored from local copies
@@ -1377,6 +1378,7 @@ src/state_role/backup/target.rs	new		no Java counterpart (the Java shell keeps r
 src/state_role/settings/quiesce.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/quiet.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/service/exit.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/slot.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/service/status.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/lease_view/seeds.rs	new		the seed addresses (discovery.seed_hosts) a node asks in turn for its first fleet view; stock reads the same key for its seed hosts provider
 src/boot/config/membership_seeds.rs	new		reads discovery.seed_hosts as host:port entries, default port 9300 as stock
@@ -1390,3 +1392,4 @@ src/state_role/members_driver/tests.rs	new		no Java counterpart (the Java shell 
 src/state_role/tests/pool.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/index_cache/watch.rs	new		the stripe watcher: a held watch on the change stripes' feed confirms cached stripes without reading them; stock has no counterpart
 src/index_cache/watch_tests.rs	new		tests of the index cache with a stripe watcher
+src/state_role/service/watch.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
