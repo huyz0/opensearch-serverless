@@ -28,9 +28,10 @@ use oss_writer::takeover::HeadWriters;
 
 /// The register stores a node's metadata lives in, one home a family: the
 /// object store's own registers by default, or one store every node of the
-/// deployment shares. The catalog (names, descriptors, change stripes,
-/// points in time), the cluster configuration and the shards' registers
-/// (heads, commit registers, bucket manifests) each have a home, so the
+/// deployment shares. The catalog (names, descriptors, change stripes), the
+/// cluster configuration and the shards' registers (heads, commit
+/// registers, bucket manifests, and the points in time and snapshots that
+/// read them) each have a home, so the
 /// catalog can move while the shards' registers stay where they publish.
 #[derive(Clone, Default)]
 pub struct MetaRegisters {
@@ -254,7 +255,12 @@ impl MetaRegisters {
         holds: Arc<dyn IndexHolds>,
     ) -> Result<CommitReferences, PackError> {
         let made = CommitReferences::new(store, base, holds)?;
-        Ok(apply(made, &self.shards, CommitReferences::with_state))
+        let made = apply(made, &self.catalog, CommitReferences::with_catalog_state);
+        Ok(apply(
+            made,
+            &self.shards,
+            CommitReferences::with_shard_state,
+        ))
     }
 
     /// The publisher of `shard` under `base`, its commit register in this
