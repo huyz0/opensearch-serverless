@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use std::sync::mpsc::Receiver;
 
+use super::later::{Defer, later_for};
 use super::{Job, Request, Shared};
 use crate::channel::HeldFrame;
 use crate::error::WireError;
@@ -162,6 +163,7 @@ pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
             version: header.version,
         };
         let compress = header.status.is_compressed();
+        let mut deferred = false;
         let result = match shared.handlers.get(action) {
             None => Err(RemoteException::action_not_found(action)),
             Some(handler) => {
@@ -171,14 +173,33 @@ pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
                     oss_obs::span::root("transport.handle", action, oss_obs::span::Kind::Server);
                 // ALLOC: the response message, at most the frame bound.
                 let mut message = Vec::new();
+                let mut make = || {
+                    later_for(
+                        shared,
+                        &job.writer,
+                        header.request_id,
+                        action,
+                        header.version,
+                        compress,
+                    )
+                };
+                let defer = Defer {
+                    make: &mut make,
+                    taken: &mut deferred,
+                };
                 handler
-                    .handle(
+                    .handle_or_defer(
                         &request,
                         &mut Output::new(&mut message, shared.config.max_frame_bytes),
+                        defer,
                     )
                     .map(|()| message)
             }
         };
+        if deferred {
+            // The handler answers through the `Later` it took, or its drop does.
+            continue;
+        }
         let sent = match result {
             Ok(message) => respond(
                 &job.writer,

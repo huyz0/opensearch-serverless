@@ -20,8 +20,11 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
 use crate::exception::RemoteException;
-use crate::server::{Handler, Request};
 use crate::stream::Output;
+
+mod guarded;
+
+pub use guarded::Guarded;
 
 /// The header a forwarded request carries its authentication in.
 pub const MAC_HEADER: &str = "x-serverless-transport-mac";
@@ -290,32 +293,6 @@ impl Authenticator {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .running = false;
-    }
-}
-
-/// A handler that verifies each request's MAC before the inner one runs.
-pub struct Guarded<H> {
-    auth: Arc<Authenticator>,
-    inner: H,
-}
-
-impl<H> Guarded<H> {
-    /// Guards `inner` with `auth`.
-    pub fn new(auth: Arc<Authenticator>, inner: H) -> Self {
-        Self { auth, inner }
-    }
-}
-
-impl<H: Handler> Handler for Guarded<H> {
-    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
-        let headers = &request.variable.request_headers;
-        self.auth.verify(
-            request.action,
-            request.message,
-            request.variable.header(MAC_HEADER),
-            headers,
-        )?;
-        self.inner.handle(request, out)
     }
 }
 
