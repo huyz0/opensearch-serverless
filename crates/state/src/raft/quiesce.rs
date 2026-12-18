@@ -140,11 +140,6 @@ impl Raft {
         }
     }
 
-    /// Wakes a quiet replica. `vote` is set when a pre-vote or vote woke it:
-    /// its sender heard no leader, so the lease is left only two heartbeats
-    /// to run. A live leader, woken by the same campaign, heartbeats within
-    /// them and the campaign fails; a dead one is replaced after about one
-    /// election timeout.
     // The host says the leader's node left: a quiet follower wakes and
     // campaigns once two heartbeats pass unheard.
     pub(super) fn leader_gone(&mut self) {
@@ -159,6 +154,21 @@ impl Raft {
         }
     }
 
+    /// Wakes for a proposal or read. A quiet follower wakes as for a vote,
+    /// with two heartbeats of its lease left: a call reaching it may mean
+    /// its leader died with its lease still live. It refuses campaigns for
+    /// those two heartbeats, so a live leader, woken by the same client's
+    /// next call or by the pre-vote, is heard and keeps the lead.
+    pub(super) fn wake_for_call(&mut self) {
+        let follower = self.quiet && self.role != Role::Leader;
+        self.wake(follower);
+    }
+
+    /// Wakes a quiet replica. `vote` is set when a pre-vote or vote woke it:
+    /// its sender heard no leader, so the lease is left only two heartbeats
+    /// to run. A live leader, woken by the same campaign, heartbeats within
+    /// them and the campaign fails; a dead one is replaced after about one
+    /// election timeout.
     pub(super) fn wake(&mut self, vote: bool) {
         self.idle = 0;
         self.probe = None;

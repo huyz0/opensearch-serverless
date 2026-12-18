@@ -148,31 +148,60 @@ fn a_heartbeat_after_a_vote_wake_keeps_the_leader() {
 }
 
 #[test]
-fn a_call_wakes_a_quiet_follower_and_its_timer_runs_again() {
-    let mut r = follower(Bug::None);
-    sync_all(&mut r, append(2, Vec::new(), 2));
-    sync_all(&mut r, quiesce(2));
-    let out = sync_all(
-        &mut r,
-        Input::Read {
-            req: 1,
-            query: Query::Members,
-        },
-    );
-    assert_eq!(
-        super::tests::reply(&out, 1),
-        Some(Reply::NotLeader(Some(0)))
-    );
-    assert!(!r.quiet());
-    let campaigned = (0..60).any(|_| {
-        sends(&sync_all(&mut r, Input::Tick))
-            .iter()
-            .any(|(_, m)| matches!(m, Msg::PreVote { .. }))
-    });
+fn a_call_wakes_a_quiet_follower_with_two_heartbeats_of_lease_left() {
+    let woken = || {
+        let mut r = follower(Bug::None);
+        sync_all(&mut r, append(2, Vec::new(), 2));
+        sync_all(&mut r, quiesce(2));
+        let out = sync_all(
+            &mut r,
+            Input::Read {
+                req: 1,
+                query: Query::Members,
+            },
+        );
+        assert_eq!(
+            super::tests::reply(&out, 1),
+            Some(Reply::NotLeader(Some(0)))
+        );
+        assert!(!r.quiet());
+        r
+    };
+    // Its leader may be dead with its lease still live: it campaigns within
+    // an election timeout and two heartbeats, not a randomised timeout.
+    let mut r = woken();
+    let (e, hb) = (r.cfg.election_ticks, r.cfg.heartbeat_ticks);
+    let most = r
+        .timeout
+        .saturating_sub(e)
+        .saturating_add(hb.saturating_mul(2));
+    let ticks = (0..e.saturating_mul(3))
+        .position(|_| {
+            sends(&sync_all(&mut r, Input::Tick))
+                .iter()
+                .any(|(_, m)| matches!(m, Msg::PreVote { .. }))
+        })
+        .expect("a woken follower that hears no leader campaigns");
+    // `ticks` counts from 0: the campaign is on tick `ticks + 1`.
     assert!(
-        campaigned,
-        "a woken follower that hears no leader campaigns"
+        u32::try_from(ticks).unwrap() < most,
+        "{ticks} ticks, at most {most}"
     );
+    // Yet its lease runs for two heartbeats: another member's campaign
+    // right after the call is refused, so a live leader is not deposed.
+    let mut r = woken();
+    let prevote = Input::Recv {
+        from: 2,
+        msg: Msg::PreVote {
+            term: 2,
+            last_index: 2,
+            last_term: 1,
+        },
+    };
+    let granted = sends(&sync_all(&mut r, prevote))
+        .iter()
+        .any(|(_, m)| matches!(m, Msg::PreVoteReply { granted: true, .. }));
+    assert!(!granted, "a campaign inside the lease");
 }
 
 // Replica 0 of three, elected with 1's vote, its first entry acknowledged

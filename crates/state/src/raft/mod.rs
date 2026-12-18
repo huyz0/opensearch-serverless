@@ -197,11 +197,11 @@ impl Raft {
             Input::LeaderGone => self.leader_gone(),
             Input::Recv { from, msg } => self.recv(from, msg),
             Input::Propose { req, op } => {
-                self.wake(false);
+                self.wake_for_call();
                 self.propose(req, op);
             }
             Input::Read { req, query } => {
-                self.wake(false);
+                self.wake_for_call();
                 self.read(req, query);
             }
             Input::Synced { seq } => self.on_synced(seq),

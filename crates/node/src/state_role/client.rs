@@ -271,6 +271,17 @@ impl Group {
         let mut count = members.len();
         // Members that could not be reached or answered since the list last changed.
         let mut failed = 0_usize;
+        // Members this call could not reach, found busy or got no answer
+        // from: a hint naming one is not followed (a leader that died with its lease
+        // live is named by its quiet followers until they elect), though
+        // the turn may still come round to it.
+        // ALLOC: at most one entry a member, bounded by `max_hops`.
+        let mut down: Vec<NodeId> = Vec::new();
+        // Of those, the ones slow to fail (sent with no answer, or
+        // unreachable only after a quarter of an attempt): passed over in
+        // turn too, unless every member was.
+        // ALLOC: as `down`.
+        let mut silent: Vec<NodeId> = Vec::new();
         let cached = self.leader.load(Ordering::Relaxed);
         let mut at = members
             .iter()
@@ -281,9 +292,20 @@ impl Group {
             if left.is_zero() || count == 0 {
                 break;
             }
+            if !members.iter().all(|(id, _)| silent.contains(id)) {
+                for _ in 0..count {
+                    match members.get(at) {
+                        Some((id, _)) if silent.contains(id) => {
+                            at = at.saturating_add(1).checked_rem(count).unwrap_or(0);
+                        }
+                        _ => break,
+                    }
+                }
+            }
             let (_, node) = members.get(at)?;
             let attempt = left.min(self.settings.attempt.saturating_add(hold));
             let next = at.saturating_add(1).checked_rem(count).unwrap_or(0);
+            let tried = Instant::now();
             match self.peer.call(node, CALL_ACTION, &frame, attempt) {
                 Ok(answer) => match body_of(&answer).and_then(|b| decode_reply(&b)) {
                     Some(Reply::NotLeader(hint)) => {
@@ -304,6 +326,7 @@ impl Group {
                         }
                         let next = at.saturating_add(1).checked_rem(count).unwrap_or(0);
                         at = hint
+                            .filter(|h| !down.contains(h))
                             .and_then(|h| members.iter().position(|(id, _)| *id == h))
                             .filter(|p| *p != at)
                             .unwrap_or_else(|| next.checked_rem(count).unwrap_or(0));
@@ -331,12 +354,26 @@ impl Group {
                 Err(e @ (LinkError::Busy | LinkError::Unreachable)) => {
                     // A heard member that cannot be reached is asked first
                     // no more.
+                    // Counted once a member: a dead one asked again each
+                    // turn does not make every member look failed.
+                    if let Some((id, _)) = members.get(at)
+                        && !down.contains(id)
+                    {
+                        down.push(*id);
+                        failed = failed.saturating_add(1);
+                    }
                     if matches!(e, LinkError::Unreachable)
                         && let Some((id, _)) = members.get(at)
                     {
                         self.forget(*id);
+                        // Unreachable only after a long wait (a host that
+                        // stopped answering): passed over in turn as well.
+                        if tried.elapsed() >= attempt.checked_div(4).unwrap_or_default()
+                            && !silent.contains(id)
+                        {
+                            silent.push(*id);
+                        }
                     }
-                    failed = failed.saturating_add(1);
                     at = self.after_failures(
                         &mut members,
                         &mut count,
@@ -353,7 +390,15 @@ impl Group {
                     if write {
                         return Some(Reply::Ambiguous);
                     }
-                    failed = failed.saturating_add(1);
+                    if let Some((id, _)) = members.get(at)
+                        && !silent.contains(id)
+                    {
+                        silent.push(*id);
+                        if !down.contains(id) {
+                            down.push(*id);
+                            failed = failed.saturating_add(1);
+                        }
+                    }
                     at = self.after_failures(
                         &mut members,
                         &mut count,

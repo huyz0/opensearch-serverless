@@ -121,3 +121,85 @@ fn a_hint_naming_a_pool_node_outside_the_likely_ones_reaches_it_and_is_kept() {
     assert!(get(&c).is_none() || c.heard.lock().unwrap().is_empty());
     assert!(c.heard.lock().unwrap().iter().all(|(i, _)| *i != hint));
 }
+
+// Node `a`, the old leader, is down; `b` and `c` still name it (quiet
+// followers that have not elected yet); `c` answers once asked twice.
+struct Stale {
+    asked: Mutex<Vec<String>>,
+    // How `a` fails.
+    fails: LinkError,
+}
+
+impl Peer for Stale {
+    fn call(
+        &self,
+        node: &str,
+        _action: &'static str,
+        _frame: &StateFrame,
+        _timeout: Duration,
+    ) -> Result<Vec<u8>, LinkError> {
+        let mut asked = self.asked.lock().unwrap();
+        asked.push(node.to_owned());
+        let times = asked.iter().filter(|n| *n == node).count();
+        let reply = match node {
+            "a" => return Err(self.fails),
+            "c" if times >= 2 => Reply::Value(None),
+            _ => Reply::NotLeader(Some(1)),
+        };
+        let mut body = Vec::new();
+        oss_state::wire::encode_reply(&reply, &mut body);
+        let mut out = Vec::new();
+        StateFrame {
+            body,
+            ..StateFrame::default()
+        }
+        .write(&mut oss_transport::stream::Output::new(&mut out, 1 << 20))
+        .expect("frame");
+        Ok(out)
+    }
+}
+
+#[test]
+fn a_hint_naming_a_member_this_call_could_not_reach_is_not_followed() {
+    // Refused, or turned away busy (its groups stopped, the process up).
+    for fails in [LinkError::Unreachable, LinkError::Busy] {
+        let nodes = Arc::new(Stale {
+            asked: Mutex::new(Vec::new()),
+            fails,
+        });
+        let c = Group::new(
+            GROUP,
+            vec![(1, "a".into()), (2, "b".into()), (3, "c".into())],
+            Arc::clone(&nodes) as Arc<dyn Peer>,
+            ClientSettings {
+                backoff: Duration::from_millis(1),
+                ..ClientSettings::default()
+            },
+        );
+        assert_eq!(get(&c), Some(Reply::Value(None)), "{fails:?}");
+        let asked = nodes.asked.lock().unwrap().clone();
+        // The dead one is asked again only when its turn comes round.
+        let dead = asked.iter().filter(|n| *n == "a").count();
+        assert!(dead <= 2, "{fails:?} {asked:?}");
+    }
+}
+
+#[test]
+fn a_member_that_took_a_whole_attempt_to_fail_is_passed_over_in_turn() {
+    let nodes = Arc::new(Stale {
+        asked: Mutex::new(Vec::new()),
+        fails: LinkError::Lost,
+    });
+    let c = Group::new(
+        GROUP,
+        vec![(1, "a".into()), (2, "b".into()), (3, "c".into())],
+        Arc::clone(&nodes) as Arc<dyn Peer>,
+        ClientSettings {
+            backoff: Duration::from_millis(1),
+            ..ClientSettings::default()
+        },
+    );
+    assert_eq!(get(&c), Some(Reply::Value(None)));
+    let asked = nodes.asked.lock().unwrap().clone();
+    assert_eq!(asked.iter().filter(|n| *n == "a").count(), 1, "{asked:?}");
+}
