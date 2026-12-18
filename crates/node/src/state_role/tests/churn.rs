@@ -15,8 +15,11 @@ use super::idle::{FIRST, boot, cpu_secs, sent};
 use super::*;
 
 const GROUPS: u64 = 100;
-const WINDOW: Duration = Duration::from_secs(40);
-// Each measurement is repeated this many times.
+// How long writes are measured, and how many times: about 2,000 writes
+// a run.
+const WINDOW: Duration = Duration::from_secs(120);
+const WRITE_RUNS: usize = 5;
+// Each failover is repeated this many times.
 const RUNS: usize = 3;
 
 // A client on the default settings, as a node's own.
@@ -47,14 +50,25 @@ fn client_with(c: &Cluster, settings: ClientSettings) -> super::super::NodeGroup
 
 // The time a create took, or none when it failed.
 fn create(groups: &super::super::NodeGroups, group: u64, key: &str) -> Option<Duration> {
+    try_create(groups, group, key).ok()
+}
+
+// The time a create took, or what came back instead and when.
+fn try_create(
+    groups: &super::super::NodeGroups,
+    group: u64,
+    key: &str,
+) -> Result<Duration, (Option<Reply>, Duration)> {
     let started = Instant::now();
     let op = Request::Op(Op::Create {
         key: key.to_owned(),
         value: b"v".to_vec(),
         rand: 1,
     });
-    let reply = groups.exchange(group, &op);
-    matches!(reply, Some(Reply::Swap(_))).then(|| started.elapsed())
+    match groups.exchange(group, &op) {
+        Some(Reply::Swap(_)) => Ok(started.elapsed()),
+        other => Err((other, started.elapsed())),
+    }
 }
 
 fn pct(sorted: &[Duration], p: usize) -> Duration {
@@ -64,7 +78,15 @@ fn pct(sorted: &[Duration], p: usize) -> Duration {
 
 // Writes each of `GROUPS` groups every 1 to 12 s (a fixed pseudo-random
 // pace) for the window: CPU cores, messages/s, write p50/p99/max.
-fn churn(tag: &str, quiet: u32) -> (f64, f64, Duration, Duration, Duration, usize) {
+fn churn(tag: &str, quiet: u32) -> (f64, f64, Duration, Duration, Duration, usize, usize) {
+    churn_for(tag, quiet, WINDOW)
+}
+
+fn churn_for(
+    tag: &str,
+    quiet: u32,
+    window: Duration,
+) -> (f64, f64, Duration, Duration, Duration, usize, usize) {
     let (cluster, _dogs) = boot(tag, quiet, GROUPS);
     let (warm, writer) = (patient(&cluster), client(&cluster));
     let mut next: Vec<Instant> = (0..GROUPS)
@@ -84,14 +106,33 @@ fn churn(tag: &str, quiet: u32) -> (f64, f64, Duration, Duration, Duration, usiz
     std::thread::sleep(Duration::from_secs(5));
     let (cpu, msgs, started) = (cpu_secs(), sent(), Instant::now());
     let (mut took, mut failed) = (Vec::new(), 0_usize);
-    while started.elapsed() < WINDOW {
+    while started.elapsed() < window {
         let now = Instant::now();
         for (g, due) in next.iter_mut().enumerate() {
             if *due <= now {
                 seq = seq.wrapping_add(1);
-                match create(&writer, FIRST.saturating_add(g as u64), &format!("k{seq}")) {
-                    Some(t) => took.push(t),
-                    None => failed += 1,
+                match try_create(&writer, FIRST.saturating_add(g as u64), &format!("k{seq}")) {
+                    Ok(t) => took.push(t),
+                    Err((reply, after)) => {
+                        println!(
+                            "group {}: {reply:?} after {after:?} at {:?}",
+                            FIRST.saturating_add(g as u64),
+                            started.elapsed()
+                        );
+                        failed += 1;
+                        // What each replica says of the first failing group.
+                        if failed == 1 {
+                            let g = FIRST.saturating_add(g as u64);
+                            for (i, m) in cluster.members.iter().enumerate() {
+                                let st = m
+                                    .groups
+                                    .get(g)
+                                    .and_then(|e| e.slot.get())
+                                    .map(|s| s.status());
+                                println!("  node {i} group {g}: {st:?}");
+                            }
+                        }
+                    }
                 }
                 let pause = seq.wrapping_mul(2_654_435_761) % 11_000 + 1_000;
                 *due = Instant::now()
@@ -103,12 +144,14 @@ fn churn(tag: &str, quiet: u32) -> (f64, f64, Duration, Duration, Duration, usiz
     }
     let secs = started.elapsed().as_secs_f64();
     took.sort_unstable();
+    let writes = took.len();
     (
         (cpu_secs() - cpu) / secs,
         (sent() - msgs) as f64 / secs,
         pct(&took, 50),
         pct(&took, 99),
         *took.last().expect("writes"),
+        writes,
         failed,
     )
 }
@@ -116,13 +159,14 @@ fn churn(tag: &str, quiet: u32) -> (f64, f64, Duration, Duration, Duration, usiz
 #[test]
 #[ignore = "a measurement: a few minutes"]
 fn sporadic_writes_with_quiescing_off_and_on() {
-    for run in 0..RUNS {
-        for quiet in [0_u32, 30, 50] {
-            let (cpu, msgs, p50, p99, max, failed) = churn(&format!("churn-{quiet}-{run}"), quiet);
+    for run in 0..WRITE_RUNS {
+        for quiet in [0_u32, 30] {
+            let (cpu, msgs, p50, p99, max, writes, failed) =
+                churn(&format!("churn-{quiet}-{run}"), quiet);
             println!(
                 "run {run}: {GROUPS} groups, each written every 1-12 s, quiesce_ticks {quiet}: \
-                 {cpu:.3} cores, {msgs:.0} messages/s, write p50 {p50:?} p99 {p99:?} max \
-                 {max:?}, {failed} failed"
+                 {cpu:.3} cores, {msgs:.0} messages/s, {writes} writes p50 {p50:?} p99 {p99:?} \
+                 max {max:?}, {failed} failed"
             );
         }
     }
@@ -138,6 +182,10 @@ enum Loss {
     // Its state groups stopped while the process still answers (each call
     // is turned away busy), its lease live.
     Stalled,
+    // The host is gone with its lease live and its address answers
+    // nothing: connections open (the kernel's backlog) and no byte ever
+    // comes back, so each call to it runs out its attempt.
+    Blackholed,
 }
 
 // Stops node 0 as `loss` says and times, with no call, until every group
@@ -169,6 +217,7 @@ fn failover(tag: &str, quiet: u32, loss: Loss) -> (Option<Duration>, Duration, u
     }
     let started = Instant::now();
     cluster.stop(0);
+    let mut _hole = None;
     match loss {
         Loss::LeaseGone => cluster.addresses.lock().unwrap()[0] = None,
         Loss::Refused => {
@@ -179,6 +228,12 @@ fn failover(tag: &str, quiet: u32, loss: Loss) -> (Option<Duration>, Duration, u
             cluster.addresses.lock().unwrap()[0] = Some(closed);
         }
         Loss::Stalled => {}
+        Loss::Blackholed => {
+            // Listening, never accepting: held until the measurement ends.
+            let hole = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+            cluster.addresses.lock().unwrap()[0] = Some(hole.local_addr().expect("an address"));
+            _hole = Some(hole);
+        }
     }
     let mut elected = None;
     while started.elapsed() < Duration::from_secs(15) {
@@ -190,9 +245,12 @@ fn failover(tag: &str, quiet: u32, loss: Loss) -> (Option<Duration>, Duration, u
     }
     let (mut worst, mut failed) = (Duration::ZERO, 0_usize);
     for g in &led {
-        match create(&rest, *g, "b") {
-            Some(t) => worst = worst.max(t),
-            None => failed += 1,
+        match try_create(&rest, *g, "b") {
+            Ok(t) => worst = worst.max(t),
+            Err((reply, after)) => {
+                println!("group {g}: {reply:?} after {after:?}");
+                failed += 1;
+            }
         }
     }
     (elected, worst, failed)
@@ -202,7 +260,12 @@ fn failover(tag: &str, quiet: u32, loss: Loss) -> (Option<Duration>, Duration, u
 #[ignore = "a measurement: a few minutes"]
 fn a_crashed_leader_is_replaced_with_quiescing_off_and_on() {
     for run in 0..RUNS {
-        for loss in [Loss::LeaseGone, Loss::Refused, Loss::Stalled] {
+        for loss in [
+            Loss::LeaseGone,
+            Loss::Refused,
+            Loss::Stalled,
+            Loss::Blackholed,
+        ] {
             for quiet in [0_u32, 30, 50] {
                 let (elected, first, failed) =
                     failover(&format!("fail-{quiet}-{loss:?}-{run}"), quiet, loss);
@@ -212,5 +275,20 @@ fn a_crashed_leader_is_replaced_with_quiescing_off_and_on() {
                 );
             }
         }
+    }
+}
+// Steady writes for long enough that every group sees a few hundred
+// thousand replica messages between the nodes. Fails today: after about
+// two minutes with quiescing off (about four and a half at 30 ticks,
+// which sends half the messages) a third of the groups are left with
+// every replica a pre-candidate that never wins, and replica calls
+// between the nodes go unanswered.
+#[test]
+#[ignore = "a measurement, about 6 minutes; reproduces groups left with no leader"]
+fn steady_writes_keep_every_group_led() {
+    for quiet in [0_u32, 30] {
+        let r = churn_for(&format!("steady-{quiet}"), quiet, Duration::from_secs(330));
+        println!("quiesce_ticks {quiet}, 330 s: {r:?}");
+        assert_eq!(r.6, 0, "quiesce_ticks {quiet}: writes failed");
     }
 }
