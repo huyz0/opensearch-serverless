@@ -617,3 +617,4 @@ src/stop_tests.rs	new		tests of the search control: its limits, installing it, t
 src/dsl/queries/string_terms.rs	port	server/src/main/java/org/opensearch/index/mapper/StringFieldType.java@3.10.0	prefixQuery, wildcardQuery and regexpQuery on string fields, normalising a normalized keyword's value
 src/mapping_served.rs	port	server/src/main/java/org/opensearch/index/mapper/KeywordFieldMapper.java@3.10.0	the reads that treat a normalised keyword's doc values as a keyword's
 src/fetch/highlight_custom_tests.rs	new		highlighting through the analyzers and normalizers an index defines
+src/shard_files/register.rs	new		reading a whole register: from the object store, or from the register store a pooled store names, framed as on the object store

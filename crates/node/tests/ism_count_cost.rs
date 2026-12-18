@@ -38,7 +38,7 @@ fn rig(shards: u32) -> (Arc<Emulator>, RegisterCounts) {
             .create_register(&at.manifest_key("").expect("key"), &value)
             .expect("registers");
     }
-    let counts = RegisterCounts::new(blobs, descriptors, "", BUF);
+    let counts = RegisterCounts::new(descriptors, "", BUF);
     (store, counts)
 }
 

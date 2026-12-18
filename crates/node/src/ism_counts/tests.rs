@@ -28,7 +28,7 @@ fn rig(shards: u32) -> Rig {
             &mut vec![0u8; BUF],
         )
         .expect("index");
-    let counts = RegisterCounts::new(blobs, descriptors, "", BUF);
+    let counts = RegisterCounts::new(descriptors, "", BUF);
     Rig { store, counts }
 }
 
@@ -83,4 +83,37 @@ fn another_uuid_or_a_missing_index_is_unknown() {
     publish(&r, 0, Some(7));
     assert!(r.counts.verify("logs", "other").unwrap().is_none());
     assert!(r.counts.verify("absent", "u1").unwrap().is_none());
+}
+
+/// docs/specs/metadata-on-state/SPEC.md AC-18: with the catalog in another
+/// register store, the count reads the descriptor and the commits there.
+#[test]
+fn the_count_reads_the_catalogs_register_store() {
+    use oss_blob::state::{MemState, StateStore};
+    let store = Arc::new(Emulator::new(1 << 24, 4));
+    let state = Arc::new(MemState::new(1 << 20));
+    let descriptors = DescriptorStore::new(
+        Arc::clone(&store) as Arc<dyn BlobStore>,
+        "",
+        DeleteMode::Conditional,
+    )
+    .expect("descriptors")
+    .with_state(Arc::clone(&state) as Arc<dyn StateStore>);
+    descriptors
+        .create(&IndexRecord::new("logs", "u1", 1), 1, &mut vec![0u8; BUF])
+        .expect("index");
+    let files: [ManifestEntry<'_>; 0] = [];
+    let value = encode_manifest_with_docs(1, None, &files, -1, -1, None, Some(7)).expect("m");
+    let key = ShardRef {
+        index: "logs",
+        uuid: "u1",
+        shard: 0,
+    }
+    .manifest_key("")
+    .expect("key");
+    state.create(&key, &value).expect("commit");
+    let counts = RegisterCounts::new(descriptors, "", BUF);
+    let seen = counts.verify("logs", "u1").unwrap().expect("known");
+    assert_eq!(seen.total, 7);
+    assert_eq!(store.meter().total(), 0);
 }

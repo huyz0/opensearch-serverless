@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use std::sync::Arc;
 
-use oss_blob::{BlobStore, ByteRange, PooledStore};
+use oss_blob::{BlobStore, PooledStore};
 use oss_format::{
     CommitManifest, FormatError, IndexDescriptor, Register, ShardRef, bucket_manifest_key,
     descriptor_key, parse_bucket_member,
@@ -26,7 +26,10 @@ use crate::shared_mapping::SharedMapping;
 
 mod ahead;
 mod meta;
+mod register;
 mod unpublished;
+
+pub(crate) use register::read_register;
 
 pub use ahead::{
     Committed, ReadAhead, RegisterAhead, committed, read_commit_register, read_descriptor,
@@ -418,34 +421,6 @@ fn never_activated<S: BlobStore>(
         Err(ReaderError::Blob(oss_blob::BlobError::NotFound)) => Ok(true),
         Err(e) => Err(e),
     }
-}
-
-/// Reads a whole register blob, refusing one over `max` bytes.
-pub(crate) fn read_register<S: BlobStore>(
-    store: &PooledStore<S>,
-    key: &str,
-    max: usize,
-) -> Result<Vec<u8>, ReaderError> {
-    // ALLOC: one register, at most `max` bytes, checked as it fills.
-    let mut out = Vec::new();
-    let mut too_large = false;
-    store
-        .get(key, ByteRange::Full, &mut |chunk: &[u8]| {
-            if out.len().saturating_add(chunk.len()) > max {
-                too_large = true;
-                return Err(oss_blob::BlobError::Stream("register too large"));
-            }
-            out.extend_from_slice(chunk);
-            Ok(())
-        })
-        .map_err(|e| {
-            if too_large {
-                ReaderError::RegisterTooLarge
-            } else {
-                e.into()
-            }
-        })?;
-    Ok(out)
 }
 
 #[cfg(test)]
