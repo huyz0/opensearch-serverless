@@ -1,0 +1,136 @@
+# 0908: EBS mode keeps index metadata and membership on the state role, not in a system index or the bucket
+
+**Status:** Accepted for the branch `feature/ebs-mode`, 2026-12-18, after two independent reviews (see "Review"). Huy asked for one ADR comparing the two ways to take index metadata off the object store (the `state` role against a system index), together with membership from the Kubernetes API or seeds and gossip.
+
+## Context
+
+[ADR 0900](0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md) moved an `ebs` index's segment bytes and write log onto node disks. Everything else it stores still goes to the bucket, as registers or blobs reached through `BlobStore` directly, not through the `StateStore` seam:
+
+| Family | Keys | How it is written | Rate |
+|---|---|---|---|
+| Names and descriptors (mappings, settings, uuid) | `indices/<name>` | register create, CAS, delete | admin: create, delete, mapping and settings change |
+| Tombstones and their hour markers | `tombstones/<hour>/<name>` | `put`, one ordered LIST walk to sweep | a delete |
+| Change stripes (what changed, for caches) | `index-changes/stripe-NN` (16) | register CAS | every catalog change |
+| Aliases, templates, data streams, security doc sets, repositories, pipelines | their own prefixes | registers, `put`, prefix LISTs | admin |
+| Cluster settings | `cluster/config/*` | register CAS | admin |
+| Transport secret (signs every node-to-node call, the state role's included) | read at boot by `TransportSecretStore` (`crates/node/src/boot/mod.rs`) | register | rotation |
+| Shard heads | `shards/...` | register create and CAS (ownership fencing) | a take, a hand-over |
+| Commit registers (manifests) | `<index>#<uuid>#<shard>/manifest` | register CAS | every publish |
+| Reclaim queue, PIT states, lifecycle markers | `reclaim/`, `pit-states/`, ... | `put`, `create_if_absent`, LIST by minute | a delete, a PIT |
+| Node leases, members index, digest | `lease-<id>`, `cluster/members/` | register CAS | 3 swaps and about 6 reads a node a minute (ADR 0113 table) |
+| Quorum log ensembles, holdings, pending repairs | `cluster/log-ensembles/`, `cluster/holdings/v2/` | through `StateStore`, on the bucket | an epoch, a placement change |
+| Plugin registers | schedules, monitors, alerts, AD marker, ip2geo | `StateStore`; `serverless.state.backend: group` puts them on the state role | plugin admin |
+
+Membership today is two things (ADR 0105, 0113). **Discovery** (who might exist, where) is already pluggable: `serverless.membership.provider` is `s3-lease`, `kubernetes` (pods behind a headless service) or `plugin:<id>`, and since 2026-12-18 a node pulls its fleet view from a peer first (`serverless.lease.peer_view`). **Liveness and the takeover gate** rest on the S3 lease registers: a successor may take a shard once the owner's lease has expired or been revoked by CAS. In the default `serverless.lease.heartbeat: verdict` mode a k=3 heartbeat ring with indirect probes revokes an unexpired lease early (`lease/early_revoke.rs`, `Membership::revoke_dead` in `lease/dead.rs`, `LivenessOracle::revoke` in `lease/oracle.rs`), so a failure detector already decides *when* a takeover starts. Safety never rests on it: the CAS on the lease, the shard head, the quorum log's seals and the commit register fence the old owner. The lease also names the write-log epochs a successor replays, and holders self-fence when they cannot renew (`lease/self_fence.rs`).
+
+The `state` role ([ADR 0902](0902-the-state-role-is-a-raft-group-of-registers.md) to [0906](0906-the-state-role-splits-its-keys-into-ranges.md)) is built: hand-written Raft under deterministic simulation, WAL and snapshots, member change one server at a time, ordered ranges with split, a poll change feed, a client over the signed transport, voters from settings, a seed list (`serverless.state.join`) or Kubernetes pods (add-only). Its registers pass the same conformance kit as S3 registers. What it does **not** have yet matters for this ADR:
+
+- **Every range sits on the same voters.** Data groups copy group 1's voters (`state_role/members_driver.rs`), at most 7 (`MAX_VOTERS`). Nothing places a range on a subset of nodes, so each voter holds the whole register set in memory.
+- **Bounds:** a group's byte cap is 1 GiB (`raft/types.rs` `max_bytes`, not the 256 MiB ADR 0903 planned), `serverless.state.max_groups` 64 a node, split off by default (`serverless.state.split.enabled: false`) and at 50% full when on. Idle groups do not quiesce: every group heartbeats every `heartbeat_ticks`.
+- **Values:** the seam's `max_value` is 16 MiB, but a transport frame is 2 MiB (ADR 0904 T1); a snapshot scan blocks applies (ADR 0903).
+- **Not built:** lease or follower reads, per-key authorization (any member may write any key), automatic removal of dead voters, migration from blob, a backup of the registers, and a refusal of mixed backends.
+
+So an `ebs` cluster still needs a bucket. Huy (2026-12-18) wants the metadata store pluggable, raised a system index as the store for index metadata, and wants membership from the Kubernetes API or seeds and gossip.
+
+### Requirements any choice must keep
+
+- Every register protocol (name claims and tombstones, alias mutations, bucket joins, change stripes, shard heads, commit registers) runs unchanged: they rest on per-key create-if-absent and CAS, with an ambiguous `Err` (ADR 0900 section 2).
+- Fencing stays conditional writes; no lock or lease decides ownership. Idle indices make no requests. Requests scale with nodes and bytes.
+- A takeover must not wait on the store it is taking over.
+- Bounded memory. Per cluster (at most 512 members, ADR 0105; the fleet at 10M tenants is about 25 clusters of 400 nodes) the registers are about 4 GB of descriptors (assumed 1 KB each, 4M indices), plus shard heads (up to 16 KB) and commit manifests (2 to 10 KB typical, up to 16,384 files, `crates/format/src/manifest.rs`): about 20 to 40 GB a cluster (estimate; G1 inventories each family's real size).
+- Losing the store's quorum must not lose the catalog with no way back.
+- Hybrid stays the default and changes nothing.
+
+## Options for index metadata
+
+**A. The `state` role.** Every register family above moves onto the range-split Raft groups through `StateStore`. Blob-shaped writes (`put`, `create_if_absent`, prefix LISTs) become register creates and swaps on the same keys.
+
+**B. A system index.** Index metadata becomes documents in a hidden `ebs` index (`.serverless-metadata`), one document a key, written with `if_seq_no`/`if_primary_term`, read by a realtime GET, listed by search.
+
+**C. Split.** Fencing and hot registers (heads, commit registers, leases, names, change stripes) on the state role; large, rarely written, searchable documents (mappings, security doc sets, templates, pipelines) in a system index.
+
+| Criterion | A: state role | B: system index | C: split |
+|---|---|---|---|
+| Bootstrap | voters from settings, seeds or Kubernetes; the transport secret must become a bootstrap value | the system index's own descriptor, heads, commit register and log ensemble must live in a smaller store first, such as the Raft root group: solvable, but it means B needs the Raft machinery anyway | two stores, both on the bootstrap path |
+| Per-key CAS with ambiguous errors (the protocols' contract) | yes, conformance kit passes | `(primary_term, seq_no)` is monotonic and quorum-log seals fence an old writer, so CAS maps, but only through the shard's one writer and with a new generation mapping for the kit | as A for fenced keys |
+| Linearizable read | ReadIndex on the range leader | only a realtime GET on the current writer; readers serve refreshed state (up to `refresh_interval` stale) | as A for fenced keys |
+| Who serves when the holder dies | another voter in 1 to 2 election timeouts; 2 of 3 zones keep serving | the shard's writer takeover: revoke plus seal and replay, seconds, during which **every** metadata write and realtime read on that shard stops | as A for heads; B's stall for documents |
+| Prefix listing (`_cat/indices`, tombstone sweep, name prefixes) | one ordered range, usually one group | a search over shards: needs a refresh to see recent writes, and key-hash routing fans out to every shard (ADR 0900 round 2 rejected that for listings) | mixed |
+| Change notification to caches | change feed per range (poll today) | none native; a search on `_seq_no` per shard, or keep the change stripes elsewhere | two mechanisms |
+| Cost per change | one Raft entry: 3 fsyncs (group-committed), 2 cross-zone messages of about the value size | one quorum-log append (2 peers) plus refresh, merges and segment copies of the document: a byte ingested costs 2.3 to 9.3 bytes of copies, 3.8 rewrites at the default (provisional, `docs/specs/ebs-merge-copies/RESULTS.md`) | both |
+| Memory | registers in memory; today the whole set on each of 3 to 7 voters (no range placement) | Lucene on disk, page cache | both |
+| Searchable metadata (find indices by setting) | no; scan by prefix | yes | yes for the documents |
+| Snapshot and restore of metadata | needs a state-role snapshot path | rides the data snapshot path once `ebs` snapshots exist (today 501) | both |
+| Stock compatibility | none needed: the catalog is internal | stock users expect system indices hidden from `_cat`, refused to plain writes, excluded from wildcards; all must be built | B's work, smaller |
+| Code moved | callers move from `BlobStore` to `StateStore` in `oss-meta`, `oss-cluster`, the writer's commit register (`writer/src/publish/commit_register.rs`), the reader's manifest reads (`reader/src/lib.rs`, `shard_files*`) and the node's bucket manifests and prune (`node/src/writer/{buckets,publishing}.rs`, `search_prune.rs`); a grep for register and blob calls (tests included) finds about 100 in meta, 40 in cluster, 50 in writer, 90 in reader, 200 in node, so G1 generates the exact list | the same call sites, plus a document mapping per family, a bootstrap store, system-index guards and seq_no-to-generation rules | both |
+
+**A system index as the authority is rejected** on three grounds. Its failover is a writer takeover that stalls every metadata write for seconds; its listings are stale (refresh) or fan out to every shard; and every small metadata write is multiplied by merges and cross-zone segment copies. Its bootstrap can be solved, but only by keeping its own registers in the Raft root group, so it needs option A's machinery anyway. Stock OpenSearch keeps index metadata in cluster state, not a system index, so B buys no compatibility either. What it offers, search over metadata, can be had as a projection.
+
+## Decision
+
+### M1. Index metadata goes on the `state` role (option A)
+
+- **One seam: `StateStore`.** Callers move onto the existing `StateStore` (with `BlobState` as the `blob` implementation, one call to one call), plus a small helper for blob-shaped `put` and `create_if_absent` (register create, or read-then-swap). No second seam. On `blob` the requests are today's, byte for byte; a test pins equal metered requests, as `a_hybrid_write_makes_the_same_requests_with_or_without_the_quorum_log` does for the log.
+- **Which store**, a node setting read at start, the same on every node (proposed name): `serverless.state.metadata.backend: blob | group` (default `blob`). `group` requires `serverless.state.backend: group` too.
+- **Mixed backends are refused, not just documented.** Two nodes on different backends would each take shard heads in their own store: two owners no CAS separates. The cluster's first `group` boot writes a formation marker in the state role, and, where a bucket is configured, a create-if-absent marker there; a node whose backend disagrees with a marker it can see refuses to boot. An acceptance test plants the mismatch.
+- **The transport secret becomes a bootstrap value** with `group` (a node-local secret file or a Kubernetes Secret, per ADR 0191), since the state role's own calls are signed with it.
+- **Keys unchanged**, so every protocol, format and fixture stays as it is. Values stay under the 2 MiB frame until the client chunks larger ones; families above that (security doc sets, AD checkpoints) move only once chunked.
+- **Change stripes stay polled** in the first slices (16 reads a poll); a long-poll on the range feed replaces them later. Idle indices make no requests.
+- **Search over metadata, if wanted later, is a projection:** a hidden index fed from the change feed, never read to decide anything. Not built here.
+
+### M2. Membership: discovery from Kubernetes or seeds with peer pull; liveness stays leases, on the state role
+
+- **Discovery** keeps ADR 0105's provider seam and adds a `seeds` provider beside `s3-lease`, `kubernetes` and `plugin:<id>`. Its address list (proposed `discovery.seed_hosts`, the stock key) is read before any setting can be read, so it is a bootstrap value (node yml or `OSS_*`, as AC-48 does for `OSS_MEMBERSHIP_K8S_*`). A joining node asks each seed for its fleet view (the peer-view pull already built), announces itself, and from then on pulls from a random peer each refresh. That is gossip as anti-entropy pull, bounded by the existing announce gap, with no push fan-out. It is not a membership protocol and does not decide liveness.
+- **Leases, the members index and the digest move with the registers**, unchanged in format, cadence and meaning. The `verdict` heartbeat ring keeps revoking early by CAS, as today. A partitioned node is fenced as today, by the conditional writes on heads, the log's epoch floor and the commit register.
+- **SWIM-style gossip as the record of liveness is rejected**, not because a failure detector may not time a takeover (the `verdict` ring already does), but because: leases on Raft remove the request cost that motivated it; without a CAS record a false suspicion causes takeover churn and nothing makes a revoke single and durable; and the lease names the epochs a successor replays, which gossip does not carry.
+- **Peer view on `group`.** Its accept rule (ADR 0113) measures the age of the last S3 read; on `group` it measures the last state read. Reading N leases is N ReadIndex reads because `list` returns lengths only; G2b adds a list-with-values call and then decides whether the digest is still worth writing.
+- **Root group bootstrap** from `serverless.state.voters`, `serverless.state.join` or Kubernetes pods (built), plus the transport secret above.
+
+### M3. Failure modes and recovery
+
+- **State quorum loss stops the cluster.** No lease renews, so every holder self-fences together; no publish, no admin change, no takeover. Today the same holds for an S3 outage, but S3's availability is not ours to engineer; the state role's is. So: voters in three zones on their own volumes, 5 voters recommended for production, and a test that loses the quorum, restores it, and checks the cluster recovers with no lost acknowledged write.
+- **Backup is a precondition.** Losing every voter with no bucket loses the catalog, and `ebs` data snapshots answer 501. A state-role snapshot export (to a repository, or to a peer cluster) and a restore test must land before `group` is allowed without a bucket.
+- **Migration:** none for existing `blob` clusters in this ADR; switching backends needs the cluster down and an offline copy tool (not built). The formation marker makes a wrong switch refuse instead of fork.
+
+### M4. What still needs an object store with `metadata.backend: group`
+
+Nothing on a running cluster that has only `ebs` indices, once the backup path exists. Hybrid indices, snapshot repositories, stock export and the S3 write log still do. A store-free node (proposed bootstrap value `serverless.store: none`) refuses every route that needs a store with 501, and a create of a `hybrid` index on such a fleet is refused.
+
+## Costs, per cluster of 400 nodes (the fleet is about 25 of these)
+
+Huy's guard (2026-12-02): show requests and CPU together for any state work. All figures are estimates; G4 measures them. Assumed: 4,000 publishes a second a cluster (the fleet's 100,000 from ADR 0900's example), manifests of 5 KB, PUT $0.005 and GET $0.0004 a thousand, cross-zone $0.02 a GB.
+
+| Item | Today (bucket) | `metadata.backend: group` |
+|---|---|---|
+| Publish (commit register swap) | 4,000 PUT/s + 4,000 GET/s: about $52,000 + $4,100 a month | 4,000 Raft writes/s; 2 other-zone copies of 5 KB = 40 MB/s, about $2,100 a month cross-zone; 3 fsyncs each, group-committed |
+| Lease renewals | 3 PUT a node a minute = 20 PUT/s, about $260 a month (`anchor` mode: 0.6 a minute) | 20 Raft writes/s, negligible |
+| Lease and members reads | with peer view on (default) about 40% of 6 GET a node a minute, about 16 GET/s | ReadIndex reads at the same counts, a leader round each, no fsync |
+| Catalog writes | admin rate, a GET plus a PUT each | admin rate, one Raft write each |
+| Idle groups | none | no quiescing: every group heartbeats both followers; at 400 groups and a 100 ms heartbeat, 8,000 small messages a second, under $50 a month but steady CPU on voters |
+| Memory | none on nodes | the whole register set on each voter (no range placement): 20 to 40 GB a voter, within `max_groups` 64 x 1 GiB only with split on |
+| Total, fleet | about $1.4M a month of S3 requests | about $55,000 a month of cross-zone bytes, plus 3 to 7 state voters a cluster |
+
+The publish row dominates both columns. If G4 finds the per-publish cross-zone bytes too high, the register can carry a manifest digest and the manifest ride the quorum log; that is a follow-up, not part of this decision.
+
+## Slices
+
+- **G1.** Callers onto `StateStore` (generated call-site list across meta, cluster, writer, reader, node); a per-family size inventory; blob backend pinned to today's metered requests.
+- **G2a.** `serverless.state.metadata.backend`, formation marker and mismatch refusal, transport secret as a bootstrap value; catalog and cluster config on `group`.
+- **G2b.** Leases, members, peer view on `group` (list-with-values); quorum-loss test.
+- **G2c.** Shard heads and commit registers on `group`, gated by G4's publish p99; a booted 3-zone fleet creating, writing, searching and deleting an `ebs` index with an empty bucket, and a zone loss in it.
+- **G3.** The `seeds` provider, booted with no Kubernetes and no bucket.
+- **G4.** Measurements: publish p99 and register latency on group against the bucket, lease rate, voter memory per GB of registers, cross-zone bytes, idle heartbeat CPU. Runs before G2c.
+- **G5.** Range placement on voter subsets and quiescing of idle groups, before a cluster's registers outgrow one voter's memory.
+- **G6.** State-role snapshot export and restore; required before `serverless.store: none`.
+- **G7.** Long-poll change feed replacing change-stripe polls.
+
+## Consequences
+
+- **Easier:** an `ebs` cluster with no object store once G6 lands; metadata reads and publishes without S3 latency (milliseconds instead of 20 to 60 ms a call); about $1.4M a month of fleet S3 requests replaced by about $55,000 of cross-zone bytes (estimates); the same code on every backend.
+- **Harder:** state voters become the most critical nodes, need their own volumes in three zones, and today hold every register in memory; a state quorum loss is a cluster outage that we, not S3, must prevent.
+- **Ruled out:** a system index as the authoritative store; gossip without a CAS record as the authority on liveness; mixed backends in one cluster.
+- **Invariants:** fencing by conditional writes holds; Raft leadership decides nothing about shard ownership; hybrid request budgets are unchanged; no new env knob beyond bootstrap values.
+
+## Review
+
+Two independent reviews (2026-12-18), each briefed with the options and the code, both **accept with changes**, agreeing on option A for metadata and leases on the state role with seeds or Kubernetes discovery; no tie-break needed. Both found a system index workable only with Raft underneath, so not worth its takeover stall, stale listings and merge amplification. Changes taken from them: the transport secret bootstrap cycle; mixed backends as a split-brain risk with a refusing marker; scope widened to writer, reader and node; no second seam beside `StateStore`; costs per cluster with publishes included (the first draft left them out and understated both columns); memory restated for voters that hold every range (1 GiB group cap, split off by default, no quiescing); the takeover gate described as it is (`verdict` revokes early) and the gossip rejection restated; peer view on `group`; failure modes, backup as a precondition and migration made explicit; the old G2 split into three; proposed names marked as proposed and bootstrap values called so.
