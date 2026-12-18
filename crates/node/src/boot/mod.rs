@@ -15,8 +15,10 @@ mod copy_confirm;
 mod edge;
 mod error;
 mod follow;
+pub(crate) mod formation;
 pub mod heartbeat;
 mod hints;
+mod homes;
 mod ip2geo_loop;
 mod ism_loop;
 mod join;
@@ -57,7 +59,7 @@ use crate::writer::{
     OrphanTimer, ShardNames, ShardOpener, Takeover,
 };
 use crate::{cluster_owner::ClusterRoutes, descriptor_routes::DescriptorRoutes, usage_route};
-use crate::{forward::BulkForwarder, read_forward::GetForwarder, state_role::group_backend};
+use crate::{forward::BulkForwarder, read_forward::GetForwarder};
 use crate::{handlers::Registry, health_route::StoreHealth, index_cache::IndexCache};
 
 pub(crate) use config::WRITE_BUFFER_PERCENT;
@@ -131,11 +133,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late_get = transport::Late::default();
     let late_slots = (late.slot(), late_get.slot());
     let (client, tap) = crate::cost_tap::client(config.zone.as_deref(), budget.clone());
-    let group = group_backend(
-        &config.state_role.group,
-        (&membership, &clock, &client, &auth),
-    );
-    let (cost, plugin_state) = crate::cost_stats::start(tap, &store, group);
+    let at = (&membership, &clock, &client, &auth);
+    let (cost, plugin_state, registers) = homes::of(config, (tap, &store), at);
     let mut registry = Registry::new(Arc::clone(&auth));
     checkpoint::register(&mut registry, source, &membership, &auth, &budget)?;
     let push_slots = push_wiring::register(&mut registry)?;
@@ -169,7 +168,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .unwrap_or_else(|| transport_server.address().to_string());
     let lease = support::own_lease(config, &ephemeral, &advertise, &inherited);
     let oracle = Arc::new(LivenessOracle::new(Arc::clone(&membership)));
-    let registers = crate::meta_registers::MetaRegisters::default();
     let catalog = || {
         (registers.descriptors(Arc::clone(&store), &config.base, DeleteMode::Tombstone))
             .map_err(cluster)

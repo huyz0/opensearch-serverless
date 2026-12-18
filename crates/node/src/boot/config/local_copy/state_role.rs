@@ -43,6 +43,9 @@ pub struct StateSection {
     /// The group's members, when `serverless.state.backend` is `group`: a
     /// node that is not a voter reaches the group through them.
     pub group: Option<Vec<(NodeId, String)>>,
+    /// Whether the catalog's registers live in the group
+    /// (`serverless.state.metadata.backend` is `group`).
+    pub metadata: bool,
 }
 
 /// The state settings: the replica, and the register backend.
@@ -75,7 +78,28 @@ pub(in crate::boot) fn read(
             ));
         }
     };
-    Ok(StateSection { role, group })
+    let metadata = match or(settings::METADATA_BACKEND.setting().key, "blob").as_str() {
+        "blob" => false,
+        "group" if group.is_some() => true,
+        "group" => {
+            return Err(format!(
+                "{}=group needs {}=group",
+                settings::METADATA_BACKEND.setting().key,
+                settings::BACKEND.setting().key
+            ));
+        }
+        other => {
+            return Err(format!(
+                "{}: [{other}] is not blob or group",
+                settings::METADATA_BACKEND.setting().key
+            ));
+        }
+    };
+    Ok(StateSection {
+        role,
+        group,
+        metadata,
+    })
 }
 
 /// The configuration, or `None` when the role is off.
@@ -291,5 +315,28 @@ mod tests {
                 .group
                 .is_none()
         );
+    }
+
+    #[test]
+    fn the_catalog_moves_to_the_group_only_with_the_plugins() {
+        let on = [
+            ("serverless.state.backend", "group"),
+            ("serverless.state.voters", "1=a,2=b,3=c"),
+            ("serverless.state.metadata.backend", "group"),
+        ];
+        assert!(section(&on).unwrap().metadata);
+        assert!(!section(&on[..2]).unwrap().metadata, "blob by default");
+        let alone = [("serverless.state.metadata.backend", "group")];
+        let refused = section(&alone).unwrap_err();
+        assert!(
+            refused.contains("serverless.state.backend=group"),
+            "{refused}"
+        );
+        let bad = [
+            ("serverless.state.backend", "group"),
+            ("serverless.state.voters", "1=a"),
+            ("serverless.state.metadata.backend", "etcd"),
+        ];
+        assert!(section(&bad).is_err());
     }
 }

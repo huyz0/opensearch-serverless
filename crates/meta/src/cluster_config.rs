@@ -145,4 +145,51 @@ impl ClusterConfig {
         }
         Err(MetaError::Contended)
     }
+
+    /// The value of `key`, written as `value` when the register holds none,
+    /// from `first`, a read already made: nothing more is read or written
+    /// when `first` holds the key. A write that loses to another update
+    /// reads again and keeps a value the other wrote, so two writers of
+    /// different values agree on one; up to 10 attempts.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::update`].
+    pub fn set_once(
+        &self,
+        key: &str,
+        value: &str,
+        first: ConfigValue,
+        buf: &mut [u8],
+    ) -> Result<String, MetaError> {
+        let mut seen = first;
+        for _ in 0..ATTEMPTS {
+            if let Some(held) = seen.settings.get(key) {
+                return Ok(match held {
+                    oss_format::Setting::Value(v) => v.clone(),
+                    // ALLOC: a list where a value belongs, named as one.
+                    oss_format::Setting::List(items) => items.join(","),
+                });
+            }
+            let mut settings = seen.settings;
+            settings.apply(&[(key, Some(value))])?;
+            let len = settings.write(buf)?;
+            let bytes = buf.get(..len).unwrap_or_default();
+            let outcome = if seen.generation == ABSENT_GENERATION {
+                self.state.create(&self.key, bytes)?
+            } else {
+                self.state.swap(&self.key, seen.generation, bytes)?
+            };
+            if matches!(outcome, SwapOutcome::Applied(_)) {
+                crate::change_hook::announce_change_in(
+                    &self.store,
+                    crate::change_hook::TOPIC_SETTINGS,
+                );
+                // ALLOC: the value written, once.
+                return Ok(value.to_owned());
+            }
+            seen = self.read(buf)?;
+        }
+        Err(MetaError::Contended)
+    }
 }

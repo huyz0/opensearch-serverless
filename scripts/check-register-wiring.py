@@ -38,6 +38,7 @@ DEFAULT = re.compile(r"\bMetaRegisters::default\(\)")
 # setting names another home), the read of the cluster configuration
 # before boot, and the assembly's defaults for tests.
 DEFAULT_SITES = {
+    "crates/node/src/boot/homes.rs",
     "crates/node/src/boot/mod.rs",
     "crates/node/src/boot/persisted.rs",
     "crates/node/src/assemble_config.rs",

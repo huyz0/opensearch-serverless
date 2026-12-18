@@ -275,6 +275,13 @@ pub fn refusals(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Resu
 ///
 /// The environment's own refusal, or a store that cannot be opened.
 pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, String> {
+    Ok(mounted(env)?.0)
+}
+
+/// [`register`], with the object store and base it was built over.
+fn mounted(
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<(ClusterConfig, Arc<dyn BlobStore>, String), String> {
     let none = oss_format::ClusterSettings::default();
     let bootstrap = NodeConfig::from_lookup(over(&env, &none))?;
     let store: Arc<dyn BlobStore> = super::branch::mounted(&bootstrap)
@@ -283,7 +290,10 @@ pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, S
     // Read before the node knows where its registers are: the object
     // store's, until a bootstrap value names another home.
     let registers = crate::meta_registers::MetaRegisters::default();
-    (registers.cluster_config(store, &bootstrap.base)).map_err(|e| e.to_string())
+    let register = registers
+        .cluster_config(Arc::clone(&store), &bootstrap.base)
+        .map_err(|e| e.to_string())?;
+    Ok((register, store, bootstrap.base))
 }
 
 /// The node's configuration: the environment for what stays there, and one
@@ -297,13 +307,13 @@ pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, S
 pub fn node_config(
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<(NodeConfig, Vec<String>), String> {
-    let register = register(&env)?;
+    let (register, store, base) = mounted(&env)?;
     // ALLOC: one buffer at start; written, a control character takes six bytes.
     let mut buf = vec![0u8; 6 * MAX_CLUSTER_SETTINGS_BYTES];
-    let held = register
+    let read = register
         .read(&mut buf)
-        .map_err(|e| format!("cluster settings: {e}"))?
-        .settings;
+        .map_err(|e| format!("cluster settings: {e}"))?;
+    let held = read.settings.clone();
     if let Some(refusal) = crate::security_setting::knobs::stale_jwt_rules(&env) {
         return Err(refusal);
     }
@@ -333,6 +343,12 @@ pub fn node_config(
     config.janitor_checkpoints = oss_janitor::settings::CHECKPOINTS
         .get(&held)
         .map_err(|e| e.message)?;
+    let bucket_catalog = || super::formation::bucket_catalog(store.as_ref(), &base);
+    let backend = (
+        config.state_role.metadata,
+        &bucket_catalog as &dyn Fn() -> _,
+    );
+    super::formation::settle(&register, read, backend, &mut buf)?;
     Ok((config, warned))
 }
 

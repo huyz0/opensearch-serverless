@@ -115,7 +115,7 @@ The publish row dominates both columns. If G4 finds the per-publish cross-zone b
 ## Slices
 
 - **G1.** Callers onto `StateStore` (generated call-site list across meta, cluster, writer, reader, node); a per-family size inventory; blob backend pinned to today's metered requests.
-- **G2a.** `serverless.state.metadata.backend`, formation marker and mismatch refusal, transport secret as a bootstrap value; catalog and cluster config on `group`.
+- **G2a.** `serverless.state.metadata.backend`, formation marker and mismatch refusal, transport secret as a bootstrap value; catalog on `group` (cluster config stays on the bucket; see the amendment).
 - **G2b.** Leases, members, peer view on `group` (list-with-values); quorum-loss test.
 - **G2c.** Shard heads and commit registers on `group`, gated by G4's publish p99; a booted 3-zone fleet creating, writing, searching and deleting an `ebs` index with an empty bucket, and a zone loss in it.
 - **G3.** The `seeds` provider, booted with no Kubernetes and no bucket.
@@ -134,3 +134,14 @@ The publish row dominates both columns. If G4 finds the per-publish cross-zone b
 ## Review
 
 Two independent reviews (2026-12-18), each briefed with the options and the code, both **accept with changes**, agreeing on option A for metadata and leases on the state role with seeds or Kubernetes discovery; no tie-break needed. Both found a system index workable only with Raft underneath, so not worth its takeover stall, stale listings and merge amplification. Changes taken from them: the transport secret bootstrap cycle; mixed backends as a split-brain risk with a refusing marker; scope widened to writer, reader and node; no second seam beside `StateStore`; costs per cluster with publishes included (the first draft left them out and understated both columns); memory restated for voters that hold every range (1 GiB group cap, split off by default, no quiescing); the takeover gate described as it is (`verdict` revokes early) and the gossip rejection restated; peer view on `group`; failure modes, backup as a precondition and migration made explicit; the old G2 split into three; proposed names marked as proposed and bootstrap values called so.
+
+## Amendment: G2a as built (2026-12-18)
+
+Two independent reviews, briefed with the code, agreed on each point; no tie-break.
+
+- **Only the catalog moves in G2a.** Descriptors, names, tombstones and change stripes go to the boot group with `serverless.state.metadata.backend: group` (which needs `serverless.state.backend: group`). Shard heads, head writers, commit registers, bucket manifests and points in time stay in the bucket until G2c.
+- **Cluster config stays in the bucket.** A node reads it in `boot/persisted.rs` before its transport exists, to pick its own settings; reading it from the group there would need the group's client before the node knows its settings. It moves when a bootstrap value can name the group before that read.
+- **The formation marker is a reserved key inside the bucket's cluster-config register** (`serverless.state.metadata.formed`), not a register of its own and not in the group. The boot read already fetches that register, so the check costs no extra read; the first node of a cluster records its backend with one conditional write, once in the cluster's lifetime, and `blob` nodes record `blob` too. A node whose backend differs from the record refuses to start, naming `serverless.state.metadata.backend`. A `group` node that finds no record first lists one key under the bucket's descriptors prefix and refuses when a catalog is there (a cluster from before the record), since the orphan sweep reading an empty group catalog would take those indices' containers for orphans. `PUT _cluster/settings` refuses the key (a value or null), `GET` does not show it, and a snapshot's global-state restore leaves it alone.
+- **No twin in the group yet.** A boot-time group call could block voters before their replicas run, and while every cluster has a bucket, the bucket's record is seen by every node. The twin comes with `serverless.store: none` (G6), when there is no bucket to hold the record.
+- **Known gaps:** the Java shell writes the cluster-config register without knowing the key, and whether it keeps the record is not checked; the transport secret is not yet a bootstrap value.
+

@@ -243,6 +243,19 @@ pub const BACKEND: StrSetting = StrSetting::new(
      list, voter or not). Set it the same on every node, and only on a cluster that is down: nothing moves existing registers and nothing yet refuses a mix.",
 );
 
+/// `serverless.state.metadata.backend`: where the catalog's registers live.
+pub const METADATA_BACKEND: StrSetting = StrSetting::new(
+    "serverless.state.metadata.backend",
+    "blob",
+    Scope::Node,
+    "Where index names, descriptors, aliases, tombstones and change stripes are kept: `blob` for \
+     the object store, `group` for the state group (needs `serverless.state.backend: group`). \
+     Shard heads, commit registers and the cluster settings stay in the object store. Set it the \
+     same on every node: the cluster records the choice of the first node to start, of any role, \
+     and a node set otherwise refuses to start. A cluster whose catalog is already in the object \
+     store and holds no record stays on `blob`. Nothing moves existing registers.",
+);
+
 /// `serverless.state.join`: the members a new replica joins.
 pub const JOIN: StrSetting = StrSetting::new(
     "serverless.state.join",
@@ -278,6 +291,7 @@ pub static SETTINGS: &[&Setting] = &[
     PLATFORM_VOTERS.setting(),
     PLATFORM_STABLE_MILLIS.setting(),
     BACKEND.setting(),
+    METADATA_BACKEND.setting(),
     ENABLED.setting(),
     TICK_MILLIS.setting(),
     ELECTION_TICKS.setting(),

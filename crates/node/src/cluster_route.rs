@@ -91,6 +91,7 @@ fn shown(settings: &ClusterSettings) -> Vec<(String, Shown)> {
     settings
         .settings()
         .iter()
+        .filter(|(key, _)| !crate::settings::formed::reserved(key))
         .map(|(key, value)| {
             let value = match value {
                 Held::Value(v) => Shown::Value(v.clone()),
@@ -312,6 +313,17 @@ impl ClusterService {
             &|flat: &[Setting]| remotes.check(flat),
         )
         .map_err(refused)?;
+        if let Some((key, _)) = settings
+            .iter()
+            .find(|(key, _)| crate::settings::formed::reserved(key))
+        {
+            return Err(refuse(
+                400,
+                "illegal_argument_exception",
+                // ALLOC: error path; the refusal's words.
+                format!("[{key}] records where the cluster keeps its metadata: no update sets it"),
+            ));
+        }
         if let Some(gate) = self.security_admin.get()
             && settings.iter().any(|(key, _)| admin_only_key(key))
             && let Some((status, body)) = gate(req)?

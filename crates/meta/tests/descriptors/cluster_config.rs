@@ -232,3 +232,40 @@ fn a_malformed_value_or_base_is_refused() {
         ));
     }
 }
+
+/// `set_once` writes a value only into a register that holds none, reads
+/// nothing more when the read it is given holds one, and keeps what a
+/// writer that got there first wrote.
+#[test]
+fn a_value_set_once_is_kept_by_every_later_writer() {
+    for b in all() {
+        let c = config(&b);
+        let mut buf = [0u8; 1024];
+        let first = c.read(&mut buf).unwrap();
+        let stale = first.clone();
+        let (wrote, sent) = counted(b.meter(), || {
+            c.set_once("k.formed", "group", first, &mut buf).unwrap()
+        });
+        assert_eq!(wrote, "group");
+        assert_eq!(sent, [(Put, 1)], "{:?}: one create", b.kind);
+        // A writer that read before the first wrote loses its write and
+        // takes the value held.
+        let (kept, sent) = counted(b.meter(), || {
+            c.set_once("k.formed", "blob", stale, &mut buf).unwrap()
+        });
+        assert_eq!(kept, "group", "{:?}", b.kind);
+        assert_eq!(
+            sent,
+            [(Get, 1), (Put, 1)],
+            "{:?}: a lost write, a re-read",
+            b.kind
+        );
+        let now = c.read(&mut buf).unwrap();
+        assert_eq!(now.settings.get("k.formed"), Some(&value("group")));
+        let (again, sent) = counted(b.meter(), || {
+            c.set_once("k.formed", "blob", now, &mut buf).unwrap()
+        });
+        assert_eq!(again, "group");
+        assert!(sent.is_empty(), "{:?}: nothing more sent: {sent:?}", b.kind);
+    }
+}
