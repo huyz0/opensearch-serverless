@@ -26,6 +26,8 @@ fn boot(root: &str, id: &str, peer_view: bool) -> Node {
                 // next refresh, and is refused for the store.
                 "OSS_LEASE_TTL_MS" => "30000",
                 "OSS_LEASE_PEER_VIEW" if peer_view => "true",
+                // Off set explicitly: on is the default.
+                "OSS_LEASE_PEER_VIEW" => "false",
                 _ => return None,
             }
             .to_owned(),

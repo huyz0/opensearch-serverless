@@ -9,7 +9,7 @@
 - `oss-cluster` gains `Membership::export_view` (the live and dead leases the node holds, the members index generation, and the age of the **store** read they derive from), `Membership::refresh_from_peer(source, max_age)` and the `ViewSource` trait. A pulled view is taken when its age is within `max_age`, its index generation is not older than the one held, and its lists are within `max_members`; expired and revoked leases in it are dropped. Otherwise the node refreshes from the store as today. The digest writer (the live member with the lowest id, when its digest is due) always refreshes from the store. At most `PULL_ATTEMPTS` (2) peers are asked.
 - `oss-transport` gains the action `internal:serverless/lease/view`: no request body; the answer carries the age, the generation and the two lease lists as their own bytes, each list bounded by `MAX_VIEW_LEASES`.
 - `oss-node` answers it (`ViewHandler`) and pulls it (`TransportViewSource`): a random live peer of the node's own zone first, else any, never itself or a revoked one, a 500 ms deadline, signed like the other lease actions. A Java node has no handler; that is no answer and costs a store read.
-- Setting `serverless.lease.peer_view` (`OSS_LEASE_PEER_VIEW`), default off, read when a node starts. With it on the lease thread calls `refresh_from_peer` with `max_age` equal to the refresh period (a third of the lifetime).
+- Setting `serverless.lease.peer_view` (`OSS_LEASE_PEER_VIEW`), default on since 2026-12-18 (off until then), read when a node starts. With it on the lease thread calls `refresh_from_peer` with `max_age` equal to the refresh period (a third of the lifetime).
 - A view is refused whole, and the store read, when it would leave a live member looking gone at this node's next refresh (Z36 of [zone-loss-takeover](../zone-loss-takeover/RESULTS.md)): a copy in it runs out within `next_refresh_millis` (the refresh period and the lease thread's longest tick) plus the skew margin, or within half a lifetime, which a store refresh would re-read; a copy live when the peer read it has run out since; it leaves out, or shows dead, a member of which this node holds a copy lasting that long; or it was read before this node last dropped a held copy for a dead notice (`forget_held_copy`). Of a live member the later of the pulled and the held copy is kept. Re-reading each short copy instead grows with nodes squared (Z35) and was dropped.
 - The first of the two pulls goes to the digest writer (`Membership::digest_writer`, the first member by id whose copy is live), whose copies are the freshest, when it is in this node's zone; otherwise, and on the second pull, a random peer as before.
 - Not changed: the lease, its renewal and cadence, the digest and who writes it, `revoke`, `is_live`, every `lease.*` row, the formats, any liveness rule. A pulled view is advisory exactly as the refreshed view is.
@@ -38,7 +38,7 @@
 - AC-21: the first pull asks the digest writer when it is another live node of this node's zone (one zone when none are named), never itself, a revoked node or one of another zone.
 - AC-22: in a booted fleet whose digest writer is stopped (it accepts connections and answers nothing), every other node's renewals land at most a period and a tick apart, and a node of its zone counts its unanswered pulls.
 - AC-23: each node counts the views it took, refused and had no answer for, the summed age of the views taken, and the views it served, shown in `serverless_cost.peer_view`.
-- AC-11: the setting is off unless set, and a value that is not a boolean refuses boot.
+- AC-11: the setting is on unless set off (off until 2026-12-18), and a value that is not a boolean refuses boot.
 
 ## Test plan
 
@@ -50,7 +50,7 @@ Rows `lease.peer_view.idle.writer_gets_per_hour`, `others_gets_per_hour` and `li
 
 ## Switch
 
-`serverless.lease.peer_view`, default off. Turned on by default only on the switch rule's measurements (a fleet run, view staleness against the refresh period).
+`serverless.lease.peer_view`, default **on** since 2026-12-18 (third default-on review, ADR 0113): the switch rule's measurements in zone-loss-takeover RESULTS Z36. Off stays a setting, read when a node starts (a rolling restart turns it off), and the off path stays tested: `boot_peer_view` and the proc rigs set it off explicitly. Before the switch could go: a booted run of 50 or more nodes measuring transport bytes, the digest writer's egress and CPU.
 
 ## Risks
 

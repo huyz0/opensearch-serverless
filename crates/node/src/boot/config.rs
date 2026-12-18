@@ -67,7 +67,7 @@ pub struct NodeConfig {
     pub lease_ttl_millis: i64,
     /// How often the node reads the fleet's leases again; unset, as often as a lease is renewed (a third of its lifetime).
     pub lease_refresh_millis: Option<u64>,
-    /// `serverless.lease.peer_view`: take the fleet view from a peer that read the store lately. Off by default.
+    /// `serverless.lease.peer_view`: take the fleet view from a peer that read the store lately. On by default.
     pub lease_peer_view: bool,
     /// How long a writer trusts an index it read before confirming it by the change stripes; zero reads every lookup.
     pub index_confirm_millis: u64,

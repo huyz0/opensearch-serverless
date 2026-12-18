@@ -10,7 +10,7 @@
 - AC-8: `a_view_round_trips_and_a_truncated_or_oversized_one_is_refused` (transport).
 - AC-9: `a_peer_of_the_own_zone_is_chosen_first_and_never_this_node_or_a_revoked_one` and `the_handler_answers_the_view_it_holds_and_refuses_before_it_has_one` (node).
 - AC-10: `a_node_taking_its_view_from_a_peer_reads_the_store_less` (node, `tests/server/boot_peer_view.rs`): 2026-12-17, 30 s leases, 20 s window: 10 GETs with the setting against 16 without, 3 runs alike. At the 900 ms leases it used before, where a tick is a whole period, views are mostly refused and the two modes were within noise (54 to 94 against 84 to 100).
-- AC-11: `the_lease_peer_view_is_off_unless_set_and_a_bad_value_is_refused` (node config).
+- AC-11: `the_lease_peer_view_is_on_unless_set_off_and_a_bad_value_is_refused` (node config; on by default since 2026-12-18).
 - AC-12: `this_nodes_own_lease_is_in_the_adopted_view_and_it_is_not_reported_as_having_left` (cluster).
 - AC-13: `a_member_that_died_naming_epochs_is_dead_in_the_adopted_view_not_missing` (cluster).
 - AC-14: `a_view_that_is_not_newer_than_the_one_held_is_refused` and `a_clock_that_went_back_withholds_the_view_until_it_is_replaced` (cluster).
@@ -25,3 +25,4 @@
 - Booted fleets (not an AC, provisional): `crates/node/tests/peer_view_procs.rs` (ignored, run by hand 2026-12-17; zone-loss-takeover RESULTS Z36): members reads a minute 185 off against 137 on at 12 nodes, 189 against 102 at 20, transport +170 KB and +440 KB a minute.
 - AC-22: `a_digest_writer_that_stops_answering_views_delays_no_renewal` (node, `tests/peer_view_procs.rs`): 2026-12-18, gaps 20.0 to 20.1 s, the stopped writer's zone peer 21.1 s; a planted 30 s pull deadline turned it red.
 - AC-23: `each_view_count_adds_apart_in_order` (cluster, `src/lease/reads.rs`), `a_view_with_a_copy_that_runs_out_before_the_next_refresh_is_refused_for_the_store` (cluster, `tests/leases/peer_view_refusals.rs`) and `members_reads_show_by_reason_once_set` (node, `src/cost_stats_tests.rs`).
+- With the setting on (2026-12-18, the default changed locally to true, not committed): the node lib tests, the `server` and `roles` binaries and every boot group of the chain (ebs, zone loss, zone verdict, frozen processes, takeovers, heartbeat, the peer view processes) ran; all passed but the three tests that pin the off default or compare against it (`the_lease_peer_view_is_off_unless_set_and_a_bad_value_is_refused`, `each_moved_knob_is_registered_and_its_default_is_the_environments`, `a_node_taking_its_view_from_a_peer_reads_the_store_less`).

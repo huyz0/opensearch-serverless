@@ -71,10 +71,11 @@ pub const LEASE_TTL: LongSetting = LongSetting::new(
 
 /// `serverless.lease.peer_view`: take the fleet view from a peer when one
 /// holds a young one, and read the store only when none does. Default
-/// `false` until measured on a fleet (the switch rule); read when a node starts.
+/// `true`, on its fleet measurements (docs/specs/peer-view); read when a
+/// node starts.
 pub const PEER_VIEW: BoolSetting = BoolSetting::new(
     "serverless.lease.peer_view",
-    false,
+    true,
     Scope::Node,
     "Take the fleet's lease view from a peer that read the store within one refresh period, \
      and read the store only when no peer has one. Read when a node starts.",
