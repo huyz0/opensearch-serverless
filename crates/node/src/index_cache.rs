@@ -215,7 +215,10 @@ impl IndexCache {
         }
         if let Some(entry) = stripe.entries.get(name)
             && now.saturating_duration_since(entry.stamp.at) < self.window
-            && !self.named_after(index, entry.stamp.at)
+            && !stripe
+                .view
+                .as_ref()
+                .is_some_and(|v| self.named_after(index, v.snapshot.read_started))
         {
             return project(&entry.index).map_or(Lookup::Miss(entry.stamp), Lookup::Hit);
         }
@@ -293,11 +296,14 @@ impl IndexCache {
             && !named
             && let (Some(watch), Some(v)) = (&self.watch, held.as_mut())
             && let Some(confirmed) = watch.confirm(index, v.snapshot.read_started)
-            && now.saturating_duration_since(confirmed) < self.window
+            // The watcher keeps real time; the cache's clock may be another.
+            && let age = Instant::now().saturating_duration_since(confirmed)
+            && age < self.window
+            && let Some(at) = now.checked_sub(age)
         {
             // Unchanged to `confirmed` by the feed: aged from there, as
             // from a read.
-            v.at = v.at.max(confirmed);
+            v.at = v.at.max(at);
             stale = false;
         }
         if stale || named {

@@ -57,8 +57,10 @@ struct Shared {
     running: AtomicBool,
     no_feed: AtomicBool,
     stopping: AtomicBool,
-    chain_start: AtomicU64,
-    confirmed: AtomicU64,
+    // The chain's start and confirmation, read and written together so a
+    // confirmation is never taken from one chain and its start from another.
+    chain: Mutex<Chain>,
+    page: usize,
     named: [AtomicU64; STRIPES],
     calls: AtomicU64,
     // Wakes a backoff sleep at stop.
@@ -72,6 +74,10 @@ impl StripeWatch {
     /// watcher answers.
     #[must_use]
     pub fn new(store: Arc<dyn StateStore>, base: &str, window: Duration) -> Self {
+        Self::build(store, base, window, PAGE)
+    }
+
+    fn build(store: Arc<dyn StateStore>, base: &str, window: Duration, page: usize) -> Self {
         let hold = window.checked_div(3).unwrap_or_default().min(MAX_HOLD);
         Self {
             shared: Arc::new(Shared {
@@ -85,13 +91,25 @@ impl StripeWatch {
                 running: AtomicBool::new(false),
                 no_feed: AtomicBool::new(false),
                 stopping: AtomicBool::new(false),
-                chain_start: AtomicU64::new(0),
-                confirmed: AtomicU64::new(0),
+                chain: Mutex::new(Chain::default()),
+                page,
                 named: std::array::from_fn(|_| AtomicU64::new(0)),
                 calls: AtomicU64::new(0),
                 sleep: (Mutex::new(()), Condvar::new()),
             }),
         }
+    }
+
+    /// A watcher asking for at most `page` changes a call, so a test can
+    /// cut pages.
+    #[cfg(test)]
+    pub(super) fn with_page(
+        store: Arc<dyn StateStore>,
+        base: &str,
+        window: Duration,
+        page: usize,
+    ) -> Self {
+        Self::build(store, base, window, page)
     }
 
     /// A lookup is using the watcher: starts it when it is not running.
@@ -122,16 +140,16 @@ impl StripeWatch {
     pub fn confirm(&self, stripe: usize, read_started: Instant) -> Option<Instant> {
         let s = &self.shared;
         let r = s.stamp_floor(read_started)?;
-        let start = s.chain_start.load(Ordering::Acquire);
-        let confirmed = s.confirmed.load(Ordering::Acquire);
-        // Loaded after `confirmed`: an answer stores its namings first.
-        // The read began after the chain started and after the stripe was
-        // last named, and the confirmation is newer than the read.
+        let chain = s.lock_chain();
+        // Loaded under the chain's lock: an answer stores its namings
+        // before it takes the lock to confirm. The read began after the
+        // chain started and after the stripe was last named, and the
+        // confirmation is newer than the read.
         let named = s.named.get(stripe)?.load(Ordering::Acquire);
-        if start == 0 || start > r || named > r || confirmed <= r {
+        if chain.start == 0 || chain.start > r || named > r || chain.confirmed <= r {
             return None;
         }
-        s.base.checked_add(Duration::from_nanos(confirmed))
+        s.base.checked_add(Duration::from_nanos(chain.confirmed))
     }
 
     /// Whether an answer named `stripe` after `at`: what was read before
@@ -158,12 +176,30 @@ impl StripeWatch {
 
 impl Drop for StripeWatch {
     fn drop(&mut self) {
+        let _held = self
+            .shared
+            .sleep
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.shared.stopping.store(true, Ordering::Release);
         self.shared.sleep.1.notify_all();
     }
 }
 
+/// A chain of answered calls: when its head answer arrived, and the send
+/// time of its last whole answer; 0 for none.
+#[derive(Default, Clone, Copy)]
+struct Chain {
+    start: Stamp,
+    confirmed: Stamp,
+}
+
 impl Shared {
+    fn lock_chain(&self) -> std::sync::MutexGuard<'_, Chain> {
+        self.chain.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// `at` in nanoseconds since the base, rounded up: at least 1.
     fn stamp(&self, at: Instant) -> Stamp {
         let n = at.saturating_duration_since(self.base).as_nanos();
@@ -178,8 +214,7 @@ impl Shared {
     }
 
     fn end_chain(&self) {
-        self.chain_start.store(0, Ordering::Release);
-        self.confirmed.store(0, Ordering::Release);
+        *self.lock_chain() = Chain::default();
     }
 
     fn idle(&self) -> bool {
@@ -200,7 +235,7 @@ impl Shared {
             } else {
                 Duration::ZERO
             };
-            match self.store.watch(&self.prefix, token, PAGE, hold) {
+            match self.store.watch(&self.prefix, token, self.page, hold) {
                 Ok(Some(Watched::Changes {
                     events,
                     token: next,
@@ -212,12 +247,17 @@ impl Shared {
                             n.fetch_max(arrived, Ordering::AcqRel);
                         }
                     }
+                    let mut chain = self.lock_chain();
                     if token.is_none() {
-                        self.chain_start.store(arrived, Ordering::Release);
+                        *chain = Chain {
+                            start: arrived,
+                            confirmed: 0,
+                        };
                     } else if !more {
                         let sent = self.stamp_floor(sent).unwrap_or(0);
-                        self.confirmed.fetch_max(sent, Ordering::AcqRel);
+                        chain.confirmed = chain.confirmed.max(sent);
                     }
+                    drop(chain);
                     token = Some(next);
                     backoff = Duration::from_secs(1);
                 }
@@ -229,10 +269,10 @@ impl Shared {
                     token = None;
                     self.end_chain();
                     let wait = self.sleep.0.lock().unwrap_or_else(PoisonError::into_inner);
-                    let _ = self.sleep.1.wait_timeout(wait, backoff);
-                    backoff = backoff
-                        .saturating_mul(2)
-                        .min(Duration::from_secs(30));
+                    let _ = self.sleep.1.wait_timeout_while(wait, backoff, |()| {
+                        !self.stopping.load(Ordering::Acquire)
+                    });
+                    backoff = backoff.saturating_mul(2).min(Duration::from_secs(30));
                 }
             }
         }

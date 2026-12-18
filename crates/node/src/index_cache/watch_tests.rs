@@ -29,6 +29,8 @@ struct Rig {
     inner: MemState,
     head_delay: Mutex<HeadDelay>,
     too_old: AtomicBool,
+    broken: AtomicBool,
+    cut: AtomicBool,
     no_feed: bool,
     watches: AtomicU64,
 }
@@ -39,6 +41,8 @@ impl Rig {
             inner: MemState::new(1 << 20),
             head_delay: Mutex::new(None),
             too_old: AtomicBool::new(false),
+            broken: AtomicBool::new(false),
+            cut: AtomicBool::new(false),
             no_feed: false,
             watches: AtomicU64::new(0),
         }
@@ -79,6 +83,20 @@ impl StateStore for Rig {
         self.watches.fetch_add(1, Ordering::SeqCst);
         if self.no_feed {
             return Ok(None);
+        }
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(oss_blob::BlobError::Unavailable);
+        }
+        if self.cut.load(Ordering::SeqCst) && after.is_some() {
+            // Every page says more follow: none covers committed state.
+            return Ok(match self.inner.watch(prefix, after, max, hold)? {
+                Some(Watched::Changes { events, token, .. }) => Some(Watched::Changes {
+                    events,
+                    token,
+                    more: true,
+                }),
+                other => other,
+            });
         }
         if self.too_old.load(Ordering::SeqCst) && after.is_some() {
             return Ok(Some(Watched::TooOld));
@@ -198,19 +216,83 @@ fn a_change_another_node_makes_is_seen_before_the_window_ends() {
     assert!(counts.count(StateOp::Read) > reads, "the stripe read again");
 }
 
+/// Keeps `watch` in use for `long`.
+fn keep_using(watch: &StripeWatch, long: Duration) {
+    let began = Instant::now();
+    while began.elapsed() < long {
+        watch.touch();
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
-fn a_broken_chain_confirms_nothing_and_the_cache_reads_as_before() {
+fn a_broken_chain_confirms_nothing_read_before_it_broke() {
+    for (name, break_it) in [
+        (
+            "an error",
+            (|r: &Rig| r.broken.store(true, Ordering::SeqCst)) as fn(&Rig),
+        ),
+        ("too old", |r: &Rig| r.too_old.store(true, Ordering::SeqCst)),
+    ] {
+        let rig = Arc::new(Rig::new());
+        let watch = StripeWatch::new(Arc::clone(&rig) as Arc<dyn StateStore>, "", WINDOW);
+        let s = stripes(Arc::clone(&rig) as Arc<dyn StateStore>);
+        let stripe = ChangeStripes::stripe_of("logs");
+        keep_using(&watch, Duration::from_millis(100));
+        let r = s.read(stripe).unwrap().read_started;
+        assert!(
+            eventually(|| {
+                watch.touch();
+                watch.confirm(stripe, r).is_some()
+            }),
+            "{name}: confirmed while whole"
+        );
+        break_it(&rig);
+        assert!(
+            eventually(|| {
+                watch.touch();
+                watch.confirm(stripe, r).is_none()
+            }),
+            "{name}: the broken chain's confirmation is gone"
+        );
+        keep_using(&watch, WINDOW * 2);
+        assert_eq!(watch.confirm(stripe, r), None, "{name}: and stays gone");
+    }
+}
+
+#[test]
+fn a_cut_page_confirms_nothing() {
     let rig = Arc::new(Rig::new());
-    let (cache, counts) = cache(&rig, WINDOW);
-    assert!(!look(&cache));
-    assert!(eventually(|| look(&cache)));
-    rig.too_old.store(true, Ordering::SeqCst);
-    // A window and a half later the old confirmation has aged out and no
-    // new one comes: the stripe is read again.
-    thread::sleep(WINDOW * 2);
-    let reads = counts.count(StateOp::Read);
-    look(&cache);
-    assert!(counts.count(StateOp::Read) > reads);
+    rig.cut.store(true, Ordering::SeqCst);
+    let watch = StripeWatch::with_page(Arc::clone(&rig) as Arc<dyn StateStore>, "", WINDOW, 1);
+    let s = stripes(Arc::clone(&rig) as Arc<dyn StateStore>);
+    let stripe = ChangeStripes::stripe_of("logs");
+    keep_using(&watch, Duration::from_millis(100));
+    let r = s.read(stripe).unwrap().read_started;
+    keep_using(&watch, WINDOW * 2);
+    assert!(
+        rig.watches.load(Ordering::SeqCst) > 2,
+        "calls were answered"
+    );
+    assert_eq!(watch.confirm(stripe, r), None);
+}
+
+#[test]
+fn a_dropped_watcher_stops_calling() {
+    let rig = Arc::new(Rig::new());
+    // A long window: only the drop can stop it soon. Holds are 1 s.
+    let watch = StripeWatch::new(
+        Arc::clone(&rig) as Arc<dyn StateStore>,
+        "",
+        Duration::from_secs(3),
+    );
+    keep_using(&watch, Duration::from_millis(100));
+    drop(watch);
+    // At most the held call in flight finishes.
+    thread::sleep(Duration::from_millis(1_500));
+    let calls = rig.watches.load(Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(rig.watches.load(Ordering::SeqCst), calls);
 }
 
 #[test]
