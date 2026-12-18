@@ -15,6 +15,7 @@ use oss_format::{NodeLease, lease_key};
 
 use super::lock;
 use super::membership::Membership;
+use super::reads::ViewCount;
 use super::refresh::Refreshed;
 use crate::error::ClusterError;
 
@@ -86,6 +87,7 @@ impl Membership {
         if snapshot.high_water.fetch_max(now, Ordering::AcqRel) > now || now < snapshot.read_at {
             return None;
         }
+        self.reads.note_view(ViewCount::Served, 1);
         Some(PeerView {
             // ALLOC: one copy of the view, bounded by max_members.
             live: snapshot.live.to_vec(),
@@ -123,13 +125,18 @@ impl Membership {
         if !writing {
             for attempt in 0..PULL_ATTEMPTS {
                 let Some(pulled) = source.pull(attempt) else {
+                    self.reads.note_view(ViewCount::Unanswered, 1);
                     continue;
                 };
                 let now = self.clock.now_millis();
                 let bounds = (max_age_millis, next_refresh_millis);
+                let age = u64::try_from(pulled.age_millis).unwrap_or(0);
                 if let Some(refreshed) = self.adopt(pulled, bounds, now) {
+                    self.reads.note_view(ViewCount::Taken, 1);
+                    self.reads.note_view(ViewCount::TakenAgeMillis, age);
                     return Ok((refreshed, Origin::Peer));
                 }
+                self.reads.note_view(ViewCount::Refused, 1);
             }
         }
         self.refresh().map(|refreshed| (refreshed, Origin::Store))

@@ -396,3 +396,5 @@ Loaded (provisional), `crates/node/tests/heartbeat_load_procs.rs` (`measure_proc
 | 5 | on | 10,103 | 132.2 ms | 12,813 | 107.6 ms | 459 | 138.8 |
 
 Members reads fall about 26% under load as idle. Write p99 by fleet pair is within 2%; search p99 swings from 3 ms to 381 ms with how many searches a fleet answered, in both modes (run noise). All reads a minute: 515, 512, 715 off (the 715 fleet answered twice the searches); 555, 460, 459 on.
+
+View counts (`serverless_cost.peer_view`, 2026-12-18), the 20-node pair again (raw: project files zone-loss/z36-peer-view-procs-20-views.txt): idle with the setting, 99.7 members reads a minute against 189.0 off; across the fleet 44.7 views taken a minute at a mean age of 2.6 s, 32.3 refused (each then a store refresh), none unanswered; the digest writer served 18.0 views a minute (0.3 a second). With one node killed: 33.3 taken at a mean age of 5.0 s, 60.7 refused, 2.7 unanswered (the killed node asked), the writer served 22.0; members reads 148.0 against 224.0 off.

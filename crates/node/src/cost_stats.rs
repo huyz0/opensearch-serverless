@@ -98,6 +98,7 @@ impl CostParts {
     /// when this node keeps copies.
     #[must_use]
     pub fn json(&self, copies: Option<(oss_blob::fs::DiskCount, u64)>) -> String {
+        let counts = self.lease_reads.get().cloned().unwrap_or_default();
         draw(
             &[self.state.json(), self.group.json()],
             &self.tap.json(),
@@ -105,7 +106,7 @@ impl CostParts {
             &copies_json(copies.unwrap_or_default()),
             self.groups.get().map(|h| h.json()),
             &self.heartbeat.json(),
-            &lease_reads_json(&self.lease_reads.get().cloned().unwrap_or_default()),
+            (&lease_reads_json(&counts), &peer_view_json(&counts)),
         )
     }
 }
@@ -160,6 +161,7 @@ pub fn stats_section(
 /// The section of a node without counters: every family, zeros.
 #[must_use]
 pub fn zeros() -> String {
+    let none = Arc::default();
     draw(
         &[
             StateCounts::new(STATE_BACKEND).json(),
@@ -170,7 +172,7 @@ pub fn zeros() -> String {
         &copies_json(Default::default()),
         None,
         &HeartbeatCounts::default().json(),
-        &lease_reads_json(&Arc::default()),
+        (&lease_reads_json(&none), &peer_view_json(&none)),
     )
 }
 
@@ -181,13 +183,13 @@ fn draw(
     copies: &str,
     groups: Option<String>,
     heartbeat: &str,
-    lease_reads: &str,
+    (lease_reads, peer_view): (&str, &str),
 ) -> String {
     // A node without the state role has no such member.
     let groups = groups.map_or_else(String::new, |g| format!(",\"state_groups\":{g}"));
     // ALLOC: one stats line a read.
     format!(
-        "{{\"state_ops\":{},\"state_group_ops\":{}{groups},\"transport\":{transport},\"disk\":{{\"quorum_log\":{replica},\"local_copies\":{copies}}},\"heartbeat\":{heartbeat},\"lease_reads\":{lease_reads}}}",
+        "{{\"state_ops\":{},\"state_group_ops\":{}{groups},\"transport\":{transport},\"disk\":{{\"quorum_log\":{replica},\"local_copies\":{copies}}},\"heartbeat\":{heartbeat},\"lease_reads\":{lease_reads},\"peer_view\":{peer_view}}}",
         state[0], state[1]
     )
 }
@@ -198,6 +200,18 @@ fn lease_reads_json(counts: &oss_cluster::LeaseReadCounts) -> String {
         .named()
         .iter()
         // ALLOC: one member a reason, thirteen, a stats read.
+        .map(|(name, count)| format!("\"{name}\":{count}"))
+        .collect();
+    // ALLOC: as above.
+    format!("{{{}}}", members.join(","))
+}
+
+/// The peer view counts, one member a count.
+fn peer_view_json(counts: &oss_cluster::LeaseReadCounts) -> String {
+    let members: Vec<String> = counts
+        .views()
+        .iter()
+        // ALLOC: one member a count, five, a stats read.
         .map(|(name, count)| format!("\"{name}\":{count}"))
         .collect();
     // ALLOC: as above.

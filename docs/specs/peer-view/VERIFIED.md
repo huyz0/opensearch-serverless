@@ -23,3 +23,5 @@
 - AC-21: `the_first_pull_of_a_refresh_asks_the_digest_writer` (cluster, `tests/leases/peer_view_refusals.rs`) and `the_digest_writer_is_asked_first_only_from_its_own_zone` (node, `src/lease_view.rs`).
 - Planted 2026-12-17: dropping the lapsed-copy check, the left-out/dead check, the dead-notice check or the half-lifetime floor each turned a test above red.
 - Booted fleets (not an AC, provisional): `crates/node/tests/peer_view_procs.rs` (ignored, run by hand 2026-12-17; zone-loss-takeover RESULTS Z36): members reads a minute 185 off against 137 on at 12 nodes, 189 against 102 at 20, transport +170 KB and +440 KB a minute.
+- AC-22: `a_digest_writer_that_stops_answering_views_delays_no_renewal` (node, `tests/peer_view_procs.rs`): 2026-12-18, gaps 20.0 to 20.1 s, the stopped writer's zone peer 21.1 s; a planted 30 s pull deadline turned it red.
+- AC-23: `each_view_count_adds_apart_in_order` (cluster, `src/lease/reads.rs`), `a_view_with_a_copy_that_runs_out_before_the_next_refresh_is_refused_for_the_store` (cluster, `tests/leases/peer_view_refusals.rs`) and `members_reads_show_by_reason_once_set` (node, `src/cost_stats_tests.rs`).

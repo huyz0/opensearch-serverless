@@ -66,10 +66,38 @@ const ALL: [(LeaseRead, &str); 13] = [
     (LeaseRead::Verdict, "verdict"),
 ];
 
-/// One counter a reason.
+/// What happened to the fleet views this node pulled from peers and
+/// answered (`serverless.lease.peer_view`), in the order
+/// [`LeaseReadCounts::views`] gives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewCount {
+    /// A pulled view taken.
+    Taken,
+    /// A pulled view refused, and the next pull or the store asked.
+    Refused,
+    /// A pull that no peer answered.
+    Unanswered,
+    /// The ages of the views taken, in millis, summed: over `Taken`, the
+    /// mean age of a view taken.
+    TakenAgeMillis,
+    /// Views this node answered to a peer's pull.
+    Served,
+}
+
+/// Every view count, in the order [`LeaseReadCounts::views`] gives them.
+const VIEWS: [(ViewCount, &str); 5] = [
+    (ViewCount::Taken, "taken"),
+    (ViewCount::Refused, "refused"),
+    (ViewCount::Unanswered, "unanswered"),
+    (ViewCount::TakenAgeMillis, "taken_age_millis"),
+    (ViewCount::Served, "served"),
+];
+
+/// One counter a reason, and the peer view counts.
 #[derive(Debug, Default)]
 pub struct LeaseReadCounts {
     counts: [AtomicU64; ALL.len()],
+    views: [AtomicU64; VIEWS.len()],
 }
 
 impl LeaseReadCounts {
@@ -92,6 +120,25 @@ impl LeaseReadCounts {
     #[must_use]
     pub fn named(&self) -> [(&'static str, u64); ALL.len()] {
         ALL.map(|(why, name)| (name, self.count(why)))
+    }
+
+    /// Adds `n` to the view count `what`.
+    pub fn note_view(&self, what: ViewCount, n: u64) {
+        if let Some(c) = self.views.get(what as usize) {
+            c.fetch_add(n, Ordering::Relaxed);
+        }
+    }
+
+    /// Every view count's name and value, in a fixed order.
+    #[must_use]
+    pub fn views(&self) -> [(&'static str, u64); VIEWS.len()] {
+        VIEWS.map(|(what, name)| {
+            let n = self
+                .views
+                .get(what as usize)
+                .map_or(0, |c| c.load(Ordering::Relaxed));
+            (name, n)
+        })
     }
 }
 
@@ -134,7 +181,7 @@ impl Membership {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL, LeaseRead, LeaseReadCounts};
+    use super::{ALL, LeaseRead, LeaseReadCounts, VIEWS, ViewCount};
 
     #[test]
     fn each_reason_counts_apart_in_order() {
@@ -151,5 +198,26 @@ mod tests {
         assert_eq!(named.first(), Some(&("writer", 1)));
         assert_eq!(named.get(5), Some(&("reap", 6)));
         assert_eq!(named.last(), Some(&("verdict", 13)));
+    }
+
+    #[test]
+    fn each_view_count_adds_apart_in_order() {
+        let counts = LeaseReadCounts::default();
+        for (at, (what, _)) in VIEWS.iter().enumerate() {
+            assert_eq!(*what as usize, at, "{what:?} out of place");
+        }
+        counts.note_view(ViewCount::Taken, 2);
+        counts.note_view(ViewCount::TakenAgeMillis, 7_000);
+        counts.note_view(ViewCount::Served, 1);
+        assert_eq!(
+            counts.views(),
+            [
+                ("taken", 2),
+                ("refused", 0),
+                ("unanswered", 0),
+                ("taken_age_millis", 7_000),
+                ("served", 1)
+            ]
+        );
     }
 }

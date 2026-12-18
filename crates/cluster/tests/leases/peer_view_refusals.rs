@@ -81,6 +81,18 @@ fn a_view_with_a_copy_that_runs_out_before_the_next_refresh_is_refused_for_the_s
     assert_eq!(origin, Origin::Peer, "45 s left, the next refresh in 10 s");
     assert_eq!(requests, 0);
     assert_eq!(live, 3);
+    let views = nodes[2].lease_reads().views();
+    assert_eq!(
+        views,
+        [
+            ("taken", 1),
+            ("refused", 1),
+            ("unanswered", 1),
+            ("taken_age_millis", 0),
+            ("served", 0)
+        ],
+        "one refused (its second pull unanswered: the source answers once), one taken at age 0"
+    );
     f.clock.advance(20_000);
     let view = nodes[0].export_view().unwrap();
     let before = f.total();

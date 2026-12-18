@@ -132,4 +132,11 @@ fn members_reads_show_by_reason_once_set() {
     let j = parse(&parts.json(None));
     assert_eq!(j["lease_reads"]["direct"], 2, "{j}");
     assert_eq!(j["lease_reads"]["index"], 0, "{j}");
+    assert_eq!(parse(&zeros())["peer_view"]["taken"], 0);
+    membership
+        .lease_reads()
+        .note_view(oss_cluster::lease::ViewCount::Served, 3);
+    let j = parse(&parts.json(None));
+    assert_eq!(j["peer_view"]["served"], 3, "{j}");
+    assert_eq!(j["peer_view"]["taken_age_millis"], 0, "{j}");
 }

@@ -36,6 +36,8 @@
 - AC-19: a view read before this node dropped a held copy for a dead notice, or showing dead a member this node holds a lasting live copy of, is refused.
 - AC-20: in the idle hours of 20 nodes every view taken keeps every node live.
 - AC-21: the first pull asks the digest writer when it is another live node of this node's zone (one zone when none are named), never itself, a revoked node or one of another zone.
+- AC-22: in a booted fleet whose digest writer is stopped (it accepts connections and answers nothing), every other node's renewals land at most a period and a tick apart, and a node of its zone counts its unanswered pulls.
+- AC-23: each node counts the views it took, refused and had no answer for, the summed age of the views taken, and the views it served, shown in `serverless_cost.peer_view`.
 - AC-11: the setting is off unless set, and a value that is not a boolean refuses boot.
 
 ## Test plan
@@ -53,6 +55,8 @@ Rows `lease.peer_view.idle.writer_gets_per_hour`, `others_gets_per_hour` and `li
 ## Risks
 
 - A pulled view is up to one refresh period older than a store read, so a view can be up to about two periods old where it was one. Nothing that decides ownership reads it; a join is announced; a death shows at expiry, a lifetime away.
+- The health route (`_cluster/health`: node count, ebs lease flags) and `_cat/nodes` read the view the node holds. With the setting on they may show a join, a clean leave or a revocation up to one refresh period (20 s) later than without it; a live member never shows gone (AC-17 to AC-19). Decided (2026-12-18): accepted as stated, not changed: both are advisory and nothing that decides ownership, takeover or a write's quorum reads them.
+- The pull runs on the lease thread before the next tick: two pulls of at most an eighth of the renewal period each (500 ms at most). A peer that accepts and never answers delays that node's ticks by up to a second; its renewals still land within a period and a tick (AC-22).
 - One node that crashes makes every taker refuse every view while its last copy runs down (about 30 to 40 s): the fleet reads the store as it would without the setting for that window.
 - The digest writer answers more pulls than other nodes; a slow or gone writer costs one 500 ms deadline before the second pull.
 - Views pass between peers but their age never resets, so no loop of stale views can outlive the bound.
