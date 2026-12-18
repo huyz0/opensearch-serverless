@@ -171,6 +171,18 @@ impl StateStore for MeteredState {
         // LIST: the caller's one bounded page, passed on.
         self.inner.list(prefix, start_after, max_keys, visit)
     }
+
+    /// Counted as one swap: one write, whatever the backend makes of it.
+    fn put(&self, key: &str, value: &[u8]) -> BlobResult<()> {
+        self.counts.add(StateOp::Swap);
+        self.inner.put(key, value)
+    }
+
+    /// Counted as one delete.
+    fn remove(&self, key: &str) -> BlobResult<()> {
+        self.counts.add(StateOp::Delete);
+        self.inner.remove(key)
+    }
 }
 
 #[cfg(test)]

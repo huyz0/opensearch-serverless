@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::StateStore;
+use crate::chunk::SliceSource;
 use crate::error::BlobResult;
 use crate::register::{RegisterRead, SwapOutcome};
 use crate::store::{BlobStore, ListPage};
@@ -60,4 +61,16 @@ impl StateStore for BlobState {
         // LIST: one page, forwarded.
         self.store.list_prefix(prefix, start_after, max_keys, visit)
     }
+
+    fn put(&self, key: &str, value: &[u8]) -> BlobResult<()> {
+        self.store
+            .put(key, &mut SliceSource::new(value), &mut [0u8; PUT_CHUNK])
+    }
+
+    fn remove(&self, key: &str) -> BlobResult<()> {
+        self.store.delete(key)
+    }
 }
+
+/// The copy buffer of [`BlobState`]'s PUT: values sent this way are small.
+const PUT_CHUNK: usize = 4096;

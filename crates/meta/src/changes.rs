@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{
     ChangeKind, ChangeStripe, MAX_CHANGE_STRIPE_BYTES, MAX_ENTRY_NAME_BYTES, change_stripe_key,
@@ -30,7 +31,8 @@ const ATTEMPTS: u32 = 64;
 
 /// The change stripes of one deployment.
 pub struct ChangeStripes {
-    store: Arc<dyn BlobStore>,
+    /// The registers the stripes live in: by default the object store's.
+    state: Arc<dyn StateStore>,
     base: String,
 }
 
@@ -83,10 +85,19 @@ impl ChangeStripes {
     pub fn new(store: Arc<dyn BlobStore>, base: &str) -> Result<Self, MetaError> {
         change_stripe_key(base, 0)?;
         Ok(Self {
-            store,
+            // ALLOC: one adapter, once a deployment.
+            state: Arc::new(BlobState::new(store)),
             // ALLOC: once a deployment, its base.
             base: base.to_owned(),
         })
+    }
+
+    /// These stripes with their registers in `state` instead of the
+    /// object store's own. Every node of a deployment must use the same.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     /// The stripe `name` hashes to, as every Java and Rust node hashes it.
@@ -117,7 +128,7 @@ impl ChangeStripes {
         let mut read = vec![0u8; MAX_CHANGE_STRIPE_BYTES];
         let mut write = vec![0u8; MAX_CHANGE_STRIPE_BYTES];
         for attempt in 0..ATTEMPTS {
-            let current = self.store.read_register(&key, &mut read)?;
+            let current = self.state.read(&key, &mut read)?;
             let mut stripe = match current {
                 Some(r) => ChangeStripe::parse(read.get(..r.len).unwrap_or_default())?,
                 None => ChangeStripe::default(),
@@ -126,8 +137,8 @@ impl ChangeStripes {
             let len = stripe.write(&mut write)?;
             let value = write.get(..len).unwrap_or_default();
             let outcome = match current {
-                Some(r) => self.store.swap_register(&key, r.generation, value)?,
-                None => self.store.create_register(&key, value)?,
+                Some(r) => self.state.swap(&key, r.generation, value)?,
+                None => self.state.create(&key, value)?,
             };
             if matches!(outcome, SwapOutcome::Applied(_)) {
                 return Ok(());
@@ -156,7 +167,7 @@ impl ChangeStripes {
         let key = change_stripe_key(&self.base, stripe)?;
         // ALLOC: one stripe read, MAX_CHANGE_STRIPE_BYTES, a read a stripe.
         let mut buf = vec![0u8; MAX_CHANGE_STRIPE_BYTES];
-        let stripe = match self.store.read_register(&key, &mut buf)? {
+        let stripe = match self.state.read(&key, &mut buf)? {
             Some(r) => ChangeStripe::parse(buf.get(..r.len).unwrap_or_default())?,
             None => ChangeStripe::default(),
         };

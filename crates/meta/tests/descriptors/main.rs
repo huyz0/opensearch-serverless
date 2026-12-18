@@ -14,6 +14,7 @@ mod alias_restore;
 mod aliases;
 mod ambiguous_swaps;
 mod budgets;
+mod catalog_on_state;
 mod changes;
 mod cluster_config;
 mod counts;

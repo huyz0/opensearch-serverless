@@ -23,8 +23,8 @@ pub use blob::BlobState;
 pub use mem::{ENTRY_OVERHEAD, MemState};
 pub use metered::{MeteredState, StateCounts, StateOp};
 
-use crate::error::BlobResult;
-use crate::register::{MAX_REGISTER_VALUE, RegisterRead, SwapOutcome};
+use crate::error::{BlobError, BlobResult};
+use crate::register::{ABSENT_GENERATION, MAX_REGISTER_VALUE, RegisterRead, SwapOutcome};
 use crate::store::ListPage;
 
 /// A store of registers: small values written only by compare-and-swap on
@@ -84,4 +84,81 @@ pub trait StateStore: Send + Sync {
         max_keys: usize,
         visit: &mut dyn FnMut(&str, u64),
     ) -> BlobResult<ListPage>;
+
+    /// Writes `value` at `key` whatever the register holds, as an
+    /// object-store PUT: for a value no protocol fences (a marker found by
+    /// listing). The default creates, else swaps from the generation it
+    /// meets, a few times; an object store overrides it with its own PUT so
+    /// the requests stay one.
+    ///
+    /// # Errors
+    ///
+    /// The backend's, and [`BlobError::Protocol`] when racing writers kept
+    /// moving the register.
+    fn put(&self, key: &str, value: &[u8]) -> BlobResult<()> {
+        let mut seen = None;
+        for _ in 0..SHAPED_ATTEMPTS {
+            let from = match seen.take() {
+                Some(generation) => generation,
+                None => generation_of(self, key)?,
+            };
+            let outcome = if from == ABSENT_GENERATION {
+                self.create(key, value)?
+            } else {
+                self.swap(key, from, value)?
+            };
+            match outcome {
+                SwapOutcome::Applied(_) => return Ok(()),
+                SwapOutcome::Conflict(held) => seen = held,
+            }
+        }
+        Err(BlobError::Protocol(
+            "register kept moving under an unconditional write",
+        ))
+    }
+
+    /// Removes the register at `key` whatever generation it holds; none
+    /// is success, as an object-store DELETE. The default deletes from the
+    /// generation it reads, a few times; an object store overrides it with
+    /// its own DELETE.
+    ///
+    /// # Errors
+    ///
+    /// The backend's, and [`BlobError::Protocol`] when racing writers kept
+    /// moving the register.
+    fn remove(&self, key: &str) -> BlobResult<()> {
+        for _ in 0..SHAPED_ATTEMPTS {
+            let held = generation_of(self, key)?;
+            if held == ABSENT_GENERATION || self.delete(key, held)? {
+                return Ok(());
+            }
+        }
+        Err(BlobError::Protocol(
+            "register kept moving under an unconditional delete",
+        ))
+    }
+}
+
+/// How often [`StateStore::put`] and [`StateStore::remove`] retry a
+/// register that moved under them.
+const SHAPED_ATTEMPTS: usize = 8;
+
+/// The generation `key` holds, [`ABSENT_GENERATION`] for none: a read into
+/// a small buffer, and into one of the backend's largest value only when
+/// the value does not fit it.
+fn generation_of<S: StateStore + ?Sized>(state: &S, key: &str) -> BlobResult<u64> {
+    let mut small = [0u8; 4096];
+    match state.read(key, &mut small) {
+        Ok(read) => Ok(read.map_or(ABSENT_GENERATION, |r| r.generation)),
+        Err(BlobError::InvalidArgument(_)) => {
+            // ALLOC: one buffer of the backend's largest value, only for a
+            // value over 4 KiB, which the callers of the default write
+            // rarely meet (markers are empty).
+            let mut large = vec![0u8; state.max_value()];
+            Ok(state
+                .read(key, &mut large)?
+                .map_or(ABSENT_GENERATION, |r| r.generation))
+        }
+        Err(e) => Err(e),
+    }
 }
