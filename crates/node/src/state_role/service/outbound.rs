@@ -22,9 +22,9 @@ pub trait Outbound: Send + Sync {
     /// The split that made `child` was taken back: drop it.
     fn split_cancelled(&self, _child: u64) {}
 
-    /// Whether the node voter `id` runs on is in this node's fleet view
-    /// (unknown: assumed there).
-    fn present(&self, _id: NodeId) -> bool {
-        true
+    /// Whether the node voter `id` runs on is in this node's fleet view;
+    /// `None` when this node cannot name it.
+    fn present(&self, _id: NodeId) -> Option<bool> {
+        Some(true)
     }
 }

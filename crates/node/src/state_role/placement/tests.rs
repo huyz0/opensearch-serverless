@@ -30,6 +30,7 @@ fn go(
         stuck,
         busy: &busy,
         may_add,
+        gone: &BTreeSet::new(),
     };
     plan_pool(pool, id, f, &room)
 }
@@ -126,6 +127,7 @@ fn no_voter_leaves_when_the_rest_would_lose_a_live_majority() {
         stuck: &none,
         busy: &none,
         may_add: true,
+        gone: &none,
     };
     assert_eq!(plan_pool(&pool, 9, &facts(&root, &g), &room), None);
     // With 4 heard again, 2 goes first (the leader 1 last).
@@ -167,6 +169,7 @@ fn a_voter_group_one_removed_leaves_even_at_r_and_a_learner_behind_is_not_promot
         stuck: &none,
         busy: &none,
         may_add: true,
+        gone: &none,
     };
     assert_eq!(plan_pool(&pool, 5, &facts(&root, &g), &room), None);
 }
@@ -217,6 +220,7 @@ fn adds_wait_their_turn_and_nothing_moves_during_a_split_or_off_the_map() {
         stuck: &none,
         busy: &busy,
         may_add: true,
+        gone: &none,
     };
     assert_eq!(
         plan_pool(&pool, id, &facts(&root, &g), &room),
@@ -302,4 +306,86 @@ fn the_planner_gives_up_a_learner_only_after_its_patience_without_progress() {
         p.step(id, &facts(&root, &members(&[1, 2, 3])), None),
         plan(&facts(&root, &members(&[1, 2, 3])))
     );
+}
+
+#[test]
+fn a_voter_on_a_node_gone_past_the_grace_is_swapped_out_and_a_brief_or_wide_absence_is_not() {
+    let pool = parse(b"replicas=3,1=a,2=b,3=c,4=d").unwrap();
+    let none = BTreeSet::new();
+    let want = target(&pool, 9, &none);
+    let group = members(&want);
+    let root = members(&[1, 2, 3]);
+    let lost = want[0];
+    let lost_node = pool.node_of(lost).unwrap().to_owned();
+    let gone: BTreeSet<NodeId> = [lost].into();
+    let room = |gone| Room {
+        progress: None,
+        stuck: &none,
+        busy: &none,
+        may_add: true,
+        gone,
+    };
+    // With the node gone, the group gains a learner on the spare node.
+    let step = plan_pool(&pool, 9, &facts(&root, &group), &room(&gone));
+    assert!(
+        matches!(&step, Some(MemberOp::AddLearner { id, .. }) if !want.contains(id)),
+        "{step:?}"
+    );
+    assert_eq!(
+        plan_pool(&pool, 9, &facts(&root, &group), &room(&none)),
+        None
+    );
+    // The planner counts absence only past the grace, only with a fresh
+    // view, and not while too many nodes are out.
+    let replace = Replace {
+        after: Some(Duration::ZERO),
+        max_absent: 1,
+    };
+    let mut planner = Planner::new(replace);
+    planner.begin(Some(pool.clone()));
+    planner.observe(true, &|n| n != lost_node);
+    assert_eq!(planner.gone, gone);
+    planner.begin(Some(pool.clone()));
+    planner.observe(false, &|n| n != lost_node);
+    assert!(planner.gone.is_empty(), "a stale view replaces nobody");
+    planner.begin(Some(pool.clone()));
+    planner.observe(true, &|n| n == "a");
+    assert!(planner.gone.is_empty(), "three out is past the brake");
+    let mut patient = Planner::new(Replace {
+        after: Some(Duration::from_secs(600)),
+        max_absent: 3,
+    });
+    patient.begin(Some(pool.clone()));
+    patient.observe(true, &|n| n != lost_node);
+    assert!(patient.gone.is_empty(), "inside the grace");
+    let mut never = Planner::new(Replace {
+        after: None,
+        max_absent: 3,
+    });
+    never.begin(Some(pool.clone()));
+    never.observe(true, &|n| n != lost_node);
+    assert!(never.gone.is_empty());
+    // Absence counts only while observed: a stale look, or a long break
+    // between looks, starts it again.
+    let grace = Duration::from_millis(40);
+    let mut watched = Planner::new(Replace {
+        after: Some(grace),
+        max_absent: 3,
+    });
+    let look = |p: &mut Planner, fresh| {
+        p.begin(Some(pool.clone()));
+        p.observe(fresh, &|n| n != lost_node);
+    };
+    look(&mut watched, true);
+    std::thread::sleep(grace * 2);
+    look(&mut watched, false);
+    look(&mut watched, true);
+    assert!(watched.gone.is_empty(), "a stale view restarts the count");
+    std::thread::sleep(grace * 2);
+    look(&mut watched, true);
+    assert_eq!(watched.gone, gone, "out past the grace, seen throughout");
+    watched.gap = grace;
+    std::thread::sleep(grace * 2);
+    look(&mut watched, true);
+    assert!(watched.gone.is_empty(), "a break between looks restarts it");
 }

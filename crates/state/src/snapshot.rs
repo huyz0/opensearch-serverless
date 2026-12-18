@@ -57,6 +57,9 @@ fn frame(kind: u8, body: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(&inner);
 }
 
+/// Bytes written between the syncs of a durable snapshot.
+const SYNC_BYTES: usize = 64 << 20;
+
 /// Writes the snapshot of `kv` at `meta` and makes it durable. A failure
 /// leaves at worst a file with no trailer, which is ignored.
 ///
@@ -87,6 +90,7 @@ pub fn write(disk: &dyn Disk, meta: Meta, kv: &Kv, sync: bool) -> io::Result<()>
     head.extend_from_slice(&range);
     frame(KIND_HEADER, &head, &mut buf);
     let (mut count, mut batch, mut batch_len) = (0u64, Vec::new(), 0usize);
+    let mut unsynced = 0usize;
     for (key, generation, value) in kv.iter() {
         batch.extend_from_slice(&u32::try_from(key.len()).unwrap_or(0).to_le_bytes());
         batch.extend_from_slice(key.as_bytes());
@@ -100,6 +104,13 @@ pub fn write(disk: &dyn Disk, meta: Meta, kv: &Kv, sync: bool) -> io::Result<()>
         if batch_len >= BATCH_BYTES {
             frame(KIND_BATCH, &batch, &mut buf);
             file.append(&buf)?;
+            unsynced = unsynced.saturating_add(buf.len());
+            // A large snapshot syncs as it goes: no single sync holds
+            // its whole size, so a node's stall check sees the disk move.
+            if sync && unsynced >= SYNC_BYTES {
+                file.sync()?;
+                unsynced = 0;
+            }
             buf.clear();
             batch.clear();
             batch_len = 0;

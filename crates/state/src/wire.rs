@@ -142,6 +142,10 @@ pub fn encode_msg(msg: &Msg, out: &mut Vec<u8>) {
             put_u64(out, *term);
             put_u64(out, *index);
         }
+        Msg::Stuck { term } => {
+            out.push(10);
+            put_u64(out, *term);
+        }
     }
 }
 
@@ -220,6 +224,7 @@ pub fn decode_msg(bytes: &[u8]) -> Option<Msg> {
             term: c.u64()?,
             index: c.u64()?,
         },
+        10 => Msg::Stuck { term: c.u64()? },
         _ => return None,
     };
     finish(&c, msg)

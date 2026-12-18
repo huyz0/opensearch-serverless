@@ -17,6 +17,7 @@ use oss_state::{NodeId, Reply};
 
 use super::members_driver::{Facts, plan};
 use super::pool::{Pool, parse, target};
+use super::settings::Replace;
 
 /// Learners a group catches up at once.
 const MAX_LEARNERS: usize = 2;
@@ -99,6 +100,9 @@ pub struct Room<'a> {
     pub busy: &'a BTreeSet<NodeId>,
     /// No learner added yet in this pass.
     pub may_add: bool,
+    /// Pool ids whose nodes have been out of the fleet view past the
+    /// grace: left out of every target, so their voters are replaced.
+    pub gone: &'a BTreeSet<NodeId>,
 }
 
 /// The step that brings `group` toward its target in `pool`, if any.
@@ -109,7 +113,13 @@ pub fn plan_pool(pool: &Pool, id: u64, f: &Facts<'_>, room: &Room<'_>) -> Option
     }
     let group = f.group;
     let p = room.progress;
-    let excluded: BTreeSet<NodeId> = group.removed.union(&f.root.removed).copied().collect();
+    let excluded: BTreeSet<NodeId> = group
+        .removed
+        .iter()
+        .chain(&f.root.removed)
+        .chain(room.gone)
+        .copied()
+        .collect();
     let want = target(pool, id, &excluded);
     // A learner given up, or one the target no longer names, leaves.
     if let Some(l) = group
@@ -170,10 +180,23 @@ pub fn pool_of(reply: Option<Reply>) -> Option<Option<Pool>> {
     }
 }
 
+// The longest break between two looks at the fleet view that still counts
+// absence as unbroken.
+const LOOK_GAP: Duration = Duration::from_secs(60);
+
 /// What a node's member driver keeps between passes when a pool exists.
 #[derive(Default)]
 pub struct Planner {
     pool: Option<Pool>,
+    replace: Replace,
+    // Each pool id seen out of the fleet view: since when, without a break.
+    absent: HashMap<NodeId, Instant>,
+    // The ids out past the grace in this pass.
+    gone: BTreeSet<NodeId>,
+    // When `absent` was last brought up to date; a longer break than `gap`
+    // since restarts every absence.
+    looked: Option<Instant>,
+    gap: Duration,
     // Each (group, learner): its matched index when last seen to move, and
     // when.
     since: HashMap<(u64, NodeId), (u64, Instant)>,
@@ -181,10 +204,70 @@ pub struct Planner {
 }
 
 impl Planner {
+    /// A planner replacing voters on absent nodes as `replace` says.
+    #[must_use]
+    pub fn new(replace: Replace) -> Self {
+        Self {
+            replace,
+            gap: LOOK_GAP,
+            ..Self::default()
+        }
+    }
+
     /// Starts a pass with the pool just read (none: groups follow group 1).
     pub fn begin(&mut self, pool: Option<Pool>) {
         self.pool = pool;
         self.added = false;
+        self.gone.clear();
+    }
+
+    /// Notes which pool nodes `present` finds in this node's fleet view;
+    /// `fresh` says the view itself is current (this node finds its own
+    /// lease), else nothing is replaced. Ids out without a break past the
+    /// grace are replaced this pass, unless more pool nodes than the brake
+    /// allows are out at once. Absence counts only while observed: a stale
+    /// view, or a break between looks longer than a minute (no group led,
+    /// group 1 or the pool unread), starts every count again, so a node
+    /// back from an outage of its own replaces nobody on the view it held.
+    pub fn observe(&mut self, fresh: bool, present: &dyn Fn(&str) -> bool) {
+        let now = Instant::now();
+        let broke = self
+            .looked
+            .is_none_or(|t| now.saturating_duration_since(t) > self.gap);
+        self.looked = Some(now);
+        let Some(pool) = &self.pool else {
+            self.absent.clear();
+            return;
+        };
+        if !fresh || broke {
+            self.absent.clear();
+        }
+        if !fresh {
+            return;
+        }
+        let out: BTreeSet<NodeId> = pool
+            .entries
+            .iter()
+            .filter(|e| !present(&e.node))
+            .map(|e| e.id)
+            .collect();
+        self.absent.retain(|id, _| out.contains(id));
+        for id in &out {
+            // ALLOC: one entry a pool node, at most 512.
+            self.absent.entry(*id).or_insert(now);
+        }
+        let Some(after) = self.replace.after else {
+            return;
+        };
+        if out.len() > self.replace.max_absent {
+            return;
+        }
+        self.gone = self
+            .absent
+            .iter()
+            .filter(|(_, since)| now.saturating_duration_since(**since) >= after)
+            .map(|(id, _)| *id)
+            .collect();
     }
 
     /// Whether a pool places the groups.
@@ -221,6 +304,7 @@ impl Planner {
             stuck: &stuck,
             busy: &busy,
             may_add: !self.added,
+            gone: &self.gone,
         };
         plan_pool(pool, id, f, &room)
     }

@@ -241,6 +241,13 @@ pub enum Msg {
         /// The leader's last index, committed and applied.
         index: u64,
     },
+    /// The sender's node finds its replica stuck (its driver inside a
+    /// batch, sync or export far too long): a quiet follower whose leader
+    /// it is in `term` wakes to replace it.
+    Stuck {
+        /// The stuck replica's term.
+        term: u64,
+    },
 }
 
 impl Msg {
@@ -267,7 +274,8 @@ impl Msg {
             | Self::SnapChunk { term, .. }
             | Self::SnapAck { term, .. }
             | Self::AppendReply { term, .. }
-            | Self::Quiesce { term, .. } => *term,
+            | Self::Quiesce { term, .. }
+            | Self::Stuck { term } => *term,
         }
     }
 }

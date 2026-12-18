@@ -332,3 +332,36 @@ fn a_quiet_follower_told_its_leader_is_gone_campaigns_within_two_heartbeats() {
     sync_all(&mut l, Input::LeaderGone);
     assert_eq!(l.role(), Role::Leader);
 }
+
+#[test]
+fn a_quiet_follower_told_by_its_leaders_node_that_it_is_stuck_campaigns() {
+    let stuck = |from: NodeId, term: u64| Input::Recv {
+        from,
+        msg: Msg::Stuck { term },
+    };
+    let quiet = || {
+        let mut r = follower(Bug::None);
+        sync_all(&mut r, append(2, Vec::new(), 2));
+        sync_all(&mut r, quiesce(2));
+        assert!(r.quiet());
+        r
+    };
+    // From another replica, or of another term: no notice.
+    let mut r = quiet();
+    sync_all(&mut r, stuck(2, 1));
+    sync_all(&mut r, stuck(0, 2));
+    assert!(r.quiet());
+    assert_eq!(r.term(), 1);
+    // From its leader in its term: it wakes and campaigns within two
+    // heartbeats.
+    sync_all(&mut r, stuck(0, 1));
+    assert!(!r.quiet());
+    let ticks = (0..r.cfg.election_ticks)
+        .position(|_| {
+            sends(&sync_all(&mut r, Input::Tick))
+                .iter()
+                .any(|(_, m)| matches!(m, Msg::PreVote { .. }))
+        })
+        .expect("a pre-vote");
+    assert!(u32::try_from(ticks).unwrap() <= r.cfg.heartbeat_ticks.saturating_mul(2));
+}

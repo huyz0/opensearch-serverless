@@ -393,6 +393,15 @@ pub(super) fn member_drivers_from(
     n: usize,
     platform: Option<super::super::Platform>,
 ) -> Vec<super::super::MemberDriver> {
+    member_drivers_with(cluster, n, platform, Default::default())
+}
+
+pub(super) fn member_drivers_with(
+    cluster: &Cluster,
+    n: usize,
+    platform: Option<super::super::Platform>,
+    replace: crate::state_role::settings::Replace,
+) -> Vec<super::super::MemberDriver> {
     (0..n)
         .map(|i| {
             let names = cluster.names.clone();
@@ -420,6 +429,7 @@ pub(super) fn member_drivers_from(
                     auto: true,
                     every: Duration::from_millis(200),
                     platform: platform.clone(),
+                    replace,
                 },
             )
             .expect("driver")

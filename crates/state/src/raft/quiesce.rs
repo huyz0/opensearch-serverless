@@ -115,6 +115,15 @@ impl Raft {
         self.probe = None;
     }
 
+    /// A quiet follower told by its leader's node that the leader is stuck
+    /// wakes as for a leader whose node left ([`Self::leader_gone`]); an
+    /// awake one's own timer already runs.
+    pub(super) fn on_stuck(&mut self, from: NodeId) {
+        if self.role == Role::Follower && self.leader == Some(from) {
+            self.leader_gone();
+        }
+    }
+
     /// A follower told to go quiet does so only if it holds, has committed
     /// and has applied what the leader has, and has nothing unsynced.
     pub(super) fn on_quiesce(&mut self, from: NodeId, index: u64) {

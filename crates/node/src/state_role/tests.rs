@@ -255,6 +255,7 @@ impl Cluster {
             ..Config::default()
         };
         let disk = FsDisk::open(&self.members[i].dir).expect("disk");
+        let (disk, clock) = super::watched(disk);
         let host = Host::open(i as NodeId, voters, cfg, self.settings.clone(), disk).expect("host");
         let peers: Vec<(NodeId, String)> = self
             .names
@@ -276,6 +277,8 @@ impl Cluster {
             Arc::clone(&outbound) as Arc<dyn Outbound>,
             ServiceSettings {
                 tick: self.timing.tick,
+                stall: self.timing.stall,
+                disk_clock: Some(clock),
                 ..ServiceSettings::default()
             },
         )
@@ -297,6 +300,7 @@ impl Cluster {
                 host: self.settings.clone(),
                 service: ServiceSettings {
                     tick: self.timing.tick,
+                    stall: self.timing.stall,
                     ..ServiceSettings::default()
                 },
                 wire_timeout: Duration::from_secs(10),
@@ -483,11 +487,13 @@ fn a_stranger_and_a_wrong_group_are_refused_and_a_dead_group_is_an_error() {
 mod backup;
 mod backup_placed;
 mod breaker;
+mod churn;
 mod idle;
 mod members;
 mod placed;
 mod plugins;
 mod pool;
 mod quiet;
+mod replace;
 mod split;
 mod watch;

@@ -266,6 +266,7 @@ impl ChildStarter {
             // The root never goes quiet: every node reads it every few seconds.
             cfg.quiesce_ticks = 0;
         }
+        let (disk, clock) = super::watched(disk);
         let host = Host::open(s.me, replicas.to_vec(), cfg, s.host.clone(), disk)
             .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
         write_marker(&marker, s.me)?;
@@ -305,7 +306,15 @@ impl ChildStarter {
             out.set_splits(me);
         }
         let service = Arc::new(
-            Service::start(host, Arc::clone(&out) as _, s.service.clone()).inspect_err(|_| {
+            Service::start(
+                host,
+                Arc::clone(&out) as _,
+                ServiceSettings {
+                    disk_clock: Some(clock),
+                    ..s.service.clone()
+                },
+            )
+            .inspect_err(|_| {
                 out.stop();
             })?,
         );

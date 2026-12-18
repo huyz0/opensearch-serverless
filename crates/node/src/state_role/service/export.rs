@@ -68,6 +68,9 @@ impl Service {
             if q.closed || self.failed() || self.removed() {
                 return Err("the replica stopped".to_owned());
             }
+            if self.stuck() {
+                return Err("the replica is stuck".to_owned());
+            }
             q.exports.push(Arc::clone(&ask));
         }
         self.shared.wake.notify_one();

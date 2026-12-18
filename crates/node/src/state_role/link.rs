@@ -372,7 +372,7 @@ impl Outbound for ReplicaOutbound {
         ReplicaOutbound::members(self, members, own);
     }
 
-    fn present(&self, id: NodeId) -> bool {
+    fn present(&self, id: NodeId) -> Option<bool> {
         let name = self
             .peers
             .read()
@@ -381,7 +381,7 @@ impl Outbound for ReplicaOutbound {
             .get(&id)
             .cloned();
         // A voter with no name here is one this node cannot tell about.
-        name.is_none_or(|n| self.link.present(&n))
+        name.map(|n| self.link.present(&n))
     }
 
     fn split_cancelled(&self, child: u64) {

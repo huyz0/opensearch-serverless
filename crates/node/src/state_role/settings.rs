@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
+use oss_state::Config;
 use oss_state::host::Settings as HostSettings;
-use oss_state::{Config, NodeId};
 use oss_types::settings::StrSetting;
 use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting, SettingError, Source};
 
@@ -13,7 +13,9 @@ use super::ServiceSettings;
 pub mod backup;
 mod platform_source;
 mod quiesce;
-pub use quiesce::QUIESCE_TICKS;
+mod voters;
+pub use quiesce::{QUIESCE_TICKS, REPLACE_AFTER_MILLIS, REPLACE_MAX_ABSENT, Replace, STALL_MILLIS};
+pub use voters::{parse_seeds, parse_voters};
 
 /// `serverless.state.enabled`: run the state role on this node.
 pub const ENABLED: BoolSetting = BoolSetting::new(
@@ -281,6 +283,9 @@ pub static SETTINGS: &[&Setting] = &[
     ELECTION_TICKS.setting(),
     HEARTBEAT_TICKS.setting(),
     QUIESCE_TICKS.setting(),
+    STALL_MILLIS.setting(),
+    REPLACE_AFTER_MILLIS.setting(),
+    REPLACE_MAX_ABSENT.setting(),
     SNAPSHOT_EVERY.setting(),
     SNAPSHOT_CHUNK_BYTES.setting(),
     PEER_QUEUE.setting(),
@@ -310,58 +315,6 @@ mod node_local_tests {
             assert!(!setting.dynamic, "{}", setting.key);
         }
     }
-}
-
-/// The voters of `text` (`id=node_id,...`).
-///
-/// # Errors
-/// A pair that does not parse, a repeated id or node, an id of 0, or a
-/// count other than 1, 3 or 5.
-pub fn parse_voters(text: &str) -> Result<Vec<(NodeId, String)>, String> {
-    let out = parse_pairs(text)?;
-    if ![1, 3, 5].contains(&out.len()) {
-        return Err(format!("{} voters; the group needs 1, 3 or 5", out.len()));
-    }
-    Ok(out)
-}
-
-/// The members of `text` (`id=node_id,...`) a joiner is pointed at: one to
-/// seven.
-///
-/// # Errors
-/// A pair that does not parse, a repeat, an id of 0, or a count outside 1
-/// to 7.
-pub fn parse_seeds(text: &str) -> Result<Vec<(NodeId, String)>, String> {
-    let out = parse_pairs(text)?;
-    if !(1..=7).contains(&out.len()) {
-        return Err(format!("{} seeds; 1 to 7 are allowed", out.len()));
-    }
-    Ok(out)
-}
-
-fn parse_pairs(text: &str) -> Result<Vec<(NodeId, String)>, String> {
-    let mut out: Vec<(NodeId, String)> = Vec::new();
-    for pair in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        let (id, node) = pair
-            .split_once('=')
-            .ok_or_else(|| format!("[{pair}] is not id=node_id"))?;
-        let id: NodeId = id
-            .trim()
-            .parse()
-            .map_err(|_| format!("[{id}] is not a number"))?;
-        let node = node.trim();
-        if id == 0 || node.is_empty() || node.contains('/') {
-            return Err(format!(
-                "[{pair}] needs a non-zero id and a node id without '/'"
-            ));
-        }
-        if out.iter().any(|(i, n)| *i == id || n == node) {
-            return Err(format!("[{pair}] repeats a voter"));
-        }
-        // ALLOC: one entry a voter, once at start.
-        out.push((id, node.to_owned()));
-    }
-    Ok(out)
 }
 
 /// What a replica runs with, from the settings.
@@ -417,6 +370,8 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
             peer_queue: count(PEER_QUEUE.get(source)?),
             client_queue: count(CLIENT_QUEUE.get(source)?),
             queue_bytes: count(QUEUE_BYTES.get(source)?),
+            stall: quiesce::stall(source, election)?,
+            disk_clock: None,
         },
         split: super::splitter::SplitSettings {
             enabled: SPLIT_ENABLED.get(source)?,
@@ -435,6 +390,7 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
                 u64::try_from(MEMBER_INTERVAL_MILLIS.get(source)?).unwrap_or(5_000),
             ),
             platform: platform_source::platform(source)?,
+            replace: quiesce::replace(source)?,
         },
         backup: backup::read(source)?,
     })

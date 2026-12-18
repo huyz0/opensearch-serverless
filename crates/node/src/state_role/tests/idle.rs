@@ -43,6 +43,7 @@ pub(super) struct Timing {
     pub(super) max_groups: usize,
     pub(super) replica_workers: usize,
     pub(super) replica_queue: usize,
+    pub(super) stall: Duration,
 }
 
 impl Default for Timing {
@@ -56,12 +57,13 @@ impl Default for Timing {
             max_groups: 8,
             replica_workers: 4,
             replica_queue: 64,
+            stall: Duration::from_secs(3),
         }
     }
 }
 
 const GROUPS: u64 = 400;
-const FIRST: u64 = 1_000;
+pub(super) const FIRST: u64 = 1_000;
 const WINDOW: Duration = Duration::from_secs(10);
 
 // User plus system CPU of this process, in clock ticks (100 a second on
@@ -84,10 +86,10 @@ fn cpu_ticks() -> u64 {
     next().saturating_add(next())
 }
 
-fn quiet_children(c: &Cluster) -> usize {
+fn quiet_children(c: &Cluster, groups: u64) -> usize {
     let mut quiet = 0_usize;
     for m in &c.members {
-        for g in FIRST..FIRST.saturating_add(GROUPS) {
+        for g in FIRST..FIRST.saturating_add(groups) {
             let status = m
                 .groups
                 .get(g)
@@ -101,8 +103,8 @@ fn quiet_children(c: &Cluster) -> usize {
     quiet
 }
 
-fn led(c: &Cluster) -> usize {
-    (FIRST..FIRST.saturating_add(GROUPS))
+fn led(c: &Cluster, groups: u64) -> usize {
+    (FIRST..FIRST.saturating_add(groups))
         .filter(|g| {
             c.members.iter().any(|m| {
                 m.groups
@@ -114,16 +116,28 @@ fn led(c: &Cluster) -> usize {
         .count()
 }
 
-// Starts the cluster with `quiet` idle ticks, the default clocks and
-// `GROUPS` empty data groups on all three nodes, then measures a window.
-fn measure(tag: &str, quiet: u32) -> (f64, f64, usize) {
+/// Replica messages sent so far, process-wide.
+pub(super) fn sent() -> u64 {
+    SENT.load(Ordering::Relaxed)
+}
+
+/// CPU seconds this process used so far.
+pub(super) fn cpu_secs() -> f64 {
+    cpu_ticks() as f64 / 100.0
+}
+
+/// A cluster on the default clocks with `quiet` idle ticks, a watchdog on
+/// every node, and `groups` empty data groups (ids from `FIRST`) on all
+/// three nodes, each led.
+pub(super) fn boot(tag: &str, quiet: u32, groups: u64) -> (Cluster, Vec<super::super::Watchdog>) {
     let timing = Timing {
         tick: Duration::from_millis(100),
         election: 10,
         heartbeat: 2,
-        max_groups: usize::try_from(GROUPS).expect("groups").saturating_add(8),
+        max_groups: usize::try_from(groups).expect("groups").saturating_add(8),
         replica_workers: 6,
         replica_queue: 4_096,
+        stall: Duration::from_secs(5),
     };
     let mut cluster = Cluster::build(tag, settings(), 0, Config::default().max_bytes, timing);
     cluster.quiet = quiet;
@@ -132,7 +146,7 @@ fn measure(tag: &str, quiet: u32) -> (f64, f64, usize) {
         cluster.start(i);
     }
     let replicas: Vec<NodeId> = cluster.names.iter().map(|(id, _)| *id).collect();
-    for g in FIRST..FIRST.saturating_add(GROUPS) {
+    for g in FIRST..FIRST.saturating_add(groups) {
         for m in &cluster.members {
             let starter = m.starter.as_ref().expect("starter");
             starter
@@ -143,10 +157,25 @@ fn measure(tag: &str, quiet: u32) -> (f64, f64, usize) {
     let until = Instant::now()
         .checked_add(Duration::from_secs(120))
         .expect("deadline");
-    while led(&cluster) < usize::try_from(GROUPS).expect("groups") {
-        assert!(Instant::now() < until, "only {} groups led", led(&cluster));
+    while led(&cluster, groups) < usize::try_from(groups).expect("groups") {
+        assert!(
+            Instant::now() < until,
+            "only {} groups led",
+            led(&cluster, groups)
+        );
         std::thread::sleep(Duration::from_millis(500));
     }
+    let dogs = cluster
+        .members
+        .iter()
+        .map(|m| super::super::Watchdog::start(Arc::clone(&m.groups)).expect("watchdog"))
+        .collect();
+    (cluster, dogs)
+}
+
+// Boots `GROUPS` idle groups with `quiet` idle ticks and measures a window.
+fn measure(tag: &str, quiet: u32) -> (f64, f64, usize) {
+    let (cluster, _dogs) = boot(tag, quiet, GROUPS);
     // Let quiet groups settle: probe, quiesce, and the drivers' long waits.
     std::thread::sleep(Duration::from_secs(10));
     let (cpu, sent) = (cpu_ticks(), SENT.load(Ordering::Relaxed));
@@ -155,7 +184,7 @@ fn measure(tag: &str, quiet: u32) -> (f64, f64, usize) {
     let secs = started.elapsed().as_secs_f64();
     let cpu = cpu_ticks().saturating_sub(cpu) as f64 / 100.0 / secs;
     let sent = SENT.load(Ordering::Relaxed).saturating_sub(sent) as f64 / secs;
-    (cpu, sent, quiet_children(&cluster))
+    (cpu, sent, quiet_children(&cluster, GROUPS))
 }
 
 #[test]

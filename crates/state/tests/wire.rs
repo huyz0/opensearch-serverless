@@ -97,6 +97,7 @@ fn msgs() -> Vec<Msg> {
             ctx: 3,
         },
         Msg::Quiesce { term: 4, index: 9 },
+        Msg::Stuck { term: 4 },
     ]
 }
 

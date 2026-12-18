@@ -128,3 +128,44 @@ fn the_splitter_leaves_a_quiet_group_that_did_not_grow_quiet() {
     }
     drop(splitters);
 }
+
+#[test]
+fn a_quiet_group_whose_leader_is_stuck_elects_with_no_call_and_turns_calls_away() {
+    let cluster = quiet_cluster("quiet-stuck");
+    cluster.client().create("a", b"1").unwrap();
+    cluster.wait("every replica quiet", all_quiet);
+    let dogs: Vec<_> = cluster
+        .members
+        .iter()
+        .map(|m| super::super::Watchdog::start(Arc::clone(&m.groups)).expect("watchdog"))
+        .collect();
+    let old = cluster.leader().unwrap();
+    let service = cluster.members[old].slot.get().expect("service");
+    // Its driver hangs in the next export, as on a disk that stopped
+    // answering, while its node keeps its lease.
+    service.hang();
+    let exporting = Arc::clone(&service);
+    let export = std::thread::spawn(move || exporting.export(Duration::from_secs(30)).is_ok());
+    // The stuck replica still reports itself leader: look past it.
+    cluster.wait("a new leader with no call", |c| {
+        (0..3).any(|i| i != old && c.status(i).is_some_and(|s| s.leader))
+    });
+    assert!(service.stuck());
+    let started = Instant::now();
+    let refused = service.call(
+        oss_state::wire::Request::Query(oss_state::Query::Get { key: "a".into() }),
+        Duration::from_secs(5),
+    );
+    assert_eq!(refused, oss_state::Reply::NotLeader(None));
+    assert!(started.elapsed() < Duration::from_millis(500));
+    let mut buf = [0_u8; 8];
+    assert_eq!(
+        cluster.client().read("a", &mut buf).unwrap().map(|r| r.len),
+        Some(1)
+    );
+    service.release();
+    assert!(export.join().expect("export"));
+    for d in &dogs {
+        d.stop();
+    }
+}

@@ -27,6 +27,12 @@ pub struct ServiceSettings {
     /// queue). The driver takes a whole queue at a time, so a group holds up
     /// to about twice this per queue while a batch is being synced.
     pub queue_bytes: usize,
+    /// How long the driver may sit in one batch, sync or export with its
+    /// disk finishing nothing before the replica counts as stuck.
+    pub stall: Duration,
+    /// When the replica's disk last finished an operation (none: a long
+    /// phase alone counts).
+    pub disk_clock: Option<Arc<super::stamped::DiskClock>>,
 }
 
 impl Default for ServiceSettings {
@@ -36,6 +42,8 @@ impl Default for ServiceSettings {
             peer_queue: 4_096,
             client_queue: 1_024,
             queue_bytes: 64 << 20,
+            stall: Duration::from_secs(5),
+            disk_clock: None,
         }
     }
 }
@@ -71,6 +79,9 @@ struct Shared {
     voters: Mutex<Vec<NodeId>>,
     members: Mutex<Option<oss_state::members::Members>>,
     settings: ServiceSettings,
+    // When the driver entered its current batch or export, and the sender
+    // a stuck replica's nudge goes through.
+    phase: stall::Phase,
 }
 
 /// A running group replica.
@@ -100,6 +111,7 @@ impl Service {
             members: Mutex::new(None),
             status: Default::default(),
             settings,
+            phase: stall::Phase::new(host.raft().id(), Arc::clone(&out)),
         });
         let driver = Arc::clone(&shared);
         let join = thread::Builder::new()
@@ -178,7 +190,7 @@ impl Service {
 
     // Queues a call; the answer instead when it is refused at once.
     fn queue(&self, request: Request, deadline: Instant, slot: Arc<Slot>) -> Option<Reply> {
-        if self.failed() || self.removed() {
+        if self.failed() || self.removed() || self.stuck() {
             return Some(Reply::NotLeader(None));
         }
         {
@@ -306,6 +318,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
     let mut next_req = 1u64;
     let mut waiters = watch::Waiters::default();
     let own = host.raft().id();
+    let mut unnamed = 0_u64;
     report(shared, out, host.raft().members(), own);
     while !shared.stop.load(Ordering::SeqCst) {
         let (peers, calls, exports) = {
@@ -349,7 +362,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
             inputs.push(Input::Tick);
             next_tick = now.checked_add(tick).unwrap_or(now);
         }
-        if status::leader_gone(host.raft(), own, out) {
+        if status::leader_gone(host.raft(), own, out, &mut unnamed) {
             inputs.push(Input::LeaderGone);
         }
         // Peer messages go ahead of client calls.
@@ -375,7 +388,8 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
         }
         if !inputs.is_empty() {
             let mut removed = false;
-            match host.batch(inputs) {
+            let batch = stall::within(shared, || host.batch(inputs));
+            match batch {
                 Ok(outs) => {
                     for o in outs {
                         match o {
@@ -416,7 +430,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                 break;
             }
         }
-        if !exports.is_empty() && export::answer(&mut host, exports) {
+        if !exports.is_empty() && stall::within(shared, || export::answer(&mut host, exports)) {
             shared.failed.store(true, Ordering::SeqCst);
             break;
         }
@@ -466,6 +480,7 @@ mod outbound;
 pub use outbound::Outbound;
 mod export;
 mod slot;
+mod stall;
 mod status;
 mod watch;
 use bounds::{admits, call_bytes};

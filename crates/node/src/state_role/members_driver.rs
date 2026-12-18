@@ -36,6 +36,11 @@ pub struct MemberSettings {
     /// The platform as the source of the wanted members of group 1; none
     /// leaves them to the operator's register.
     pub platform: Option<super::platform::Platform>,
+    /// When voters of data groups on nodes gone from the fleet view are
+    /// replaced ([ADR 0909] P8).
+    ///
+    /// [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
+    pub replace: super::settings::Replace,
 }
 
 /// Learners a group catches up at once.
@@ -117,7 +122,7 @@ impl MemberDriver {
             .name("state-members".to_owned())
             .spawn(move || {
                 let mut stable = super::platform::Stable::default();
-                let mut planner = Planner::default();
+                let mut planner = Planner::new(settings.replace);
                 while !flag.load(Ordering::SeqCst) {
                     let grow = settings.platform.as_ref().map(|p| (p, &mut stable));
                     pass(
@@ -319,7 +324,22 @@ fn pass(
     let Some(pool) = pool_of(client.exchange(ROOT, &ask)) else {
         return;
     };
+    // Voters on nodes gone from the fleet view past the grace are replaced
+    // (ADR 0909 P8); a view that does not hold this node is not trusted.
+    let peer = client.peer();
+    let own_name = pool
+        .as_ref()
+        .and_then(|p| p.node_of(own).map(str::to_owned))
+        .or_else(|| {
+            client
+                .names()
+                .into_iter()
+                .find(|(id, _)| *id == own)
+                .map(|(_, n)| n)
+        });
+    let fresh = own_name.is_some_and(|n| peer.present(&n));
     planner.begin(pool);
+    planner.observe(fresh, &|node| peer.present(node));
     for (id, service) in leading {
         if stop.load(Ordering::SeqCst) {
             return;

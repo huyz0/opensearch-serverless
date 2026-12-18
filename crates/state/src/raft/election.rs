@@ -169,6 +169,9 @@ impl Raft {
         if term > self.term {
             match &msg {
                 Msg::PreVote { .. } => {}
+                // Only a leader of this replica's own term is ever stuck
+                // for it.
+                Msg::Stuck { .. } => return,
                 Msg::PreVoteReply { granted: true, .. } => {}
                 Msg::Vote { .. } => {
                     if self.in_lease() {
@@ -258,6 +261,7 @@ impl Raft {
                 ..
             } => self.on_snap_ack(from, index, offset, done),
             Msg::Quiesce { index, .. } => self.on_quiesce(from, index),
+            Msg::Stuck { .. } => self.on_stuck(from),
         }
     }
 

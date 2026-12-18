@@ -28,7 +28,9 @@ mod roster;
 mod service;
 pub mod settings;
 mod splitter;
+mod stamped;
 mod supervise;
+mod watchdog;
 
 pub use admin::{AdminError, StateAdmin};
 pub use backend::{BOOT_GROUP, FIRST_RANGE, group_backend, group_store, transport_link};
@@ -51,6 +53,8 @@ pub use restore::{Restored, restore, restored_marker};
 pub use roster::Roster;
 pub use service::{Outbound, Service, ServiceSettings, Status};
 pub use splitter::{SplitSettings, Splitter, should_split};
+pub use stamped::{DiskClock, watched};
+pub use watchdog::Watchdog;
 
 #[cfg(test)]
 mod tests;

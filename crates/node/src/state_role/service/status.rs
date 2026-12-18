@@ -47,8 +47,25 @@ pub(super) fn report(
 // fleet ([ADR 0909] P5): nothing else wakes a quiet follower.
 //
 // [ADR 0909]: ../../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
-pub(super) fn leader_gone(raft: &Raft, own: NodeId, out: &dyn Outbound) -> bool {
-    raft.quiet() && raft.leader().is_some_and(|l| l != own && !out.present(l))
+// A leader no one here can name wakes its quiet follower once a term
+// (`unnamed` keeps the term it last did), never again in it.
+pub(super) fn leader_gone(raft: &Raft, own: NodeId, out: &dyn Outbound, unnamed: &mut u64) -> bool {
+    let Some(leader) = raft.leader().filter(|l| raft.quiet() && *l != own) else {
+        return false;
+    };
+    gone(out.present(leader), raft.term(), unnamed)
+}
+
+// Whether a leader seen as `present` in `term` counts as gone.
+fn gone(present: Option<bool>, term: u64, unnamed: &mut u64) -> bool {
+    match present {
+        Some(present) => !present,
+        None if *unnamed != term => {
+            *unnamed = term;
+            true
+        }
+        None => false,
+    }
 }
 
 // Stores what the replica reports after a batch.
@@ -62,5 +79,20 @@ pub(super) fn publish(shared: &Shared, raft: &Raft) {
     ];
     for (slot, v) in shared.status.iter().zip(values) {
         slot.store(v, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gone;
+
+    #[test]
+    fn a_leader_no_one_can_name_wakes_its_follower_once_a_term() {
+        let mut unnamed = 0;
+        assert!(!gone(Some(true), 3, &mut unnamed));
+        assert!(gone(Some(false), 3, &mut unnamed));
+        assert!(gone(None, 3, &mut unnamed));
+        assert!(!gone(None, 3, &mut unnamed));
+        assert!(gone(None, 4, &mut unnamed));
     }
 }
