@@ -383,3 +383,16 @@ Booted (provisional: one sandbox), `crates/node/tests/peer_view_procs.rs` (ignor
 | 20 | on | 102.3 | 141.3 | 729.7 |
 
 With the setting, members reads fall 26% at 12 nodes and 46% at 20, and stay lower while a killed node's lease runs down. The views add about 170 KB a minute at 12 nodes and 440 KB at 20, all asked of peers in the asker's own zone when it has one.
+
+Loaded (provisional), `crates/node/tests/heartbeat_load_procs.rs` (`measure_process_fleets_with_the_peer_view_off_and_on`, ignored, now in the shipped heartbeat mode): the Z19 fleet and load, twelve node processes, six fleets of five minutes. Raw output: project files zone-loss/z36-peer-view-loaded.txt.
+
+| fleet | peer view | bulk writes | write p99 | searches | search p99 | reads/min | under members/ /min |
+|---|---|---|---|---|---|---|---|
+| 0 | off | 9,808 | 231.0 ms | 9,270 | 380.6 ms | 515 | 191.6 |
+| 1 | on | 9,898 | 233.0 ms | 11,765 | 206.3 ms | 555 | 141.4 |
+| 2 | on | 10,041 | 133.9 ms | 12,357 | 194.5 ms | 460 | 139.8 |
+| 3 | off | 10,080 | 129.7 ms | 12,613 | 120.3 ms | 512 | 190.8 |
+| 4 | off | 10,162 | 131.0 ms | 27,756 | 3.2 ms | 715 | 187.8 |
+| 5 | on | 10,103 | 132.2 ms | 12,813 | 107.6 ms | 459 | 138.8 |
+
+Members reads fall about 26% under load as idle. Write p99 by fleet pair is within 2%; search p99 swings from 3 ms to 381 ms with how many searches a fleet answered, in both modes (run noise). All reads a minute: 515, 512, 715 off (the 715 fleet answered twice the searches); 555, 460, 459 on.

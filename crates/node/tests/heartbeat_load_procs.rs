@@ -226,7 +226,8 @@ const PEER_VIEW_FLEETS: [bool; 6] = [false, true, true, false, false, true];
 #[ignore = "a measurement: about forty minutes; run with --ignored --nocapture"]
 fn measure_process_fleets_with_the_peer_view_off_and_on() {
     for (fleet, peer_view) in PEER_VIEW_FLEETS.into_iter().enumerate() {
-        one_fleet_with(fleet, (false, peer_view), LONG_TURN, true);
+        // The shipped heartbeat mode (verdict and zone verdict on).
+        one_fleet_with(fleet, (true, peer_view), LONG_TURN, true);
     }
 }
 
