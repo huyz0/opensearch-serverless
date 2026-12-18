@@ -92,24 +92,6 @@ struct Queues {
     exports: Vec<Arc<export::Ask>>,
 }
 
-/// What a replica reports about itself, for health and metrics.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Status {
-    /// Whether it leads.
-    pub leader: bool,
-    /// Its term.
-    pub term: u64,
-    /// The last log index it applied.
-    pub applied: u64,
-    /// The last log index a snapshot covers.
-    pub snapshot: u64,
-    /// Whether the group is quiet ([ADR 0909] P5): no heartbeats sent or
-    /// awaited until something wakes it.
-    ///
-    /// [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
-    pub quiet: bool,
-}
-
 struct Shared {
     status: [AtomicU64; 5],
     queues: Mutex<Queues>,
@@ -332,17 +314,6 @@ impl Drop for Service {
     }
 }
 
-// Remembers the voters of a configuration and tells the outbound side.
-fn report(shared: &Shared, out: &dyn Outbound, m: &oss_state::members::Members, own: NodeId) {
-    *shared.voters.lock().unwrap_or_else(PoisonError::into_inner) =
-        m.voters.iter().copied().collect();
-    *shared
-        .members
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(m.clone());
-    out.members(m, own);
-}
-
 /// How long a quiet driver sleeps between looks at the stop flag.
 const QUIET_WAIT: Duration = Duration::from_secs(1);
 
@@ -461,17 +432,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
             shared.failed.store(true, Ordering::SeqCst);
             break;
         }
-        let raft = host.raft();
-        let values = [
-            u64::from(raft.role() == oss_state::Role::Leader),
-            raft.term(),
-            raft.applied_index(),
-            raft.snapshot_index(),
-            u64::from(raft.quiet()),
-        ];
-        for (slot, v) in shared.status.iter().zip(values) {
-            slot.store(v, Ordering::Relaxed);
-        }
+        status::publish(shared, host.raft());
         let now = Instant::now();
         pending.retain(|_, (slot, deadline, write)| {
             if *deadline > now {
@@ -507,8 +468,11 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
 mod bounds;
 mod exit;
 mod export;
+mod status;
 use bounds::{admits, call_bytes};
 use exit::Exit;
+pub use status::Status;
+use status::report;
 
 #[cfg(test)]
 mod queue_tests;

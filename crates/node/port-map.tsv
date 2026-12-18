@@ -1377,3 +1377,4 @@ src/state_role/backup/target.rs	new		no Java counterpart (the Java shell keeps r
 src/state_role/settings/quiesce.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/quiet.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/service/exit.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/status.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
