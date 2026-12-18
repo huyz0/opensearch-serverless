@@ -5,3 +5,6 @@
 - AC-3: `the_catalog_on_a_state_store_answers_as_on_the_bucket_with_no_request_to_it`, `with_conditional_deletes_too` in crates/meta/tests/descriptors/catalog_on_state.rs
 - AC-4: `the_catalog_on_a_state_store_answers_as_on_the_bucket_with_no_request_to_it`, `with_conditional_deletes_too` (state operations equal bucket requests plus 3 and 1)
 - AC-5: `cargo test -p oss-meta`: 349 descriptor-suite tests pass, request counts unchanged
+- AC-6: `heads_on_a_state_store_answer_as_on_the_bucket_with_none_in_it` in crates/cluster/tests/leases/heads_on_state.rs
+- AC-7: `a_publish_swaps_the_commit_register_in_state_and_puts_only_segments`, `a_takeover_settles_a_head_held_in_state`, `bucket_registers_live_in_state` in crates/writer/tests/it/registers_on_state.rs
+- AC-8: `cargo test -p oss-cluster -p oss-writer`: every test passes (16 binaries)

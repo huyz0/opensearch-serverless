@@ -70,6 +70,7 @@ mod publish_member;
 mod publish_packs;
 mod publish_packs_merge;
 mod publish_staging;
+mod registers_on_state;
 mod restore;
 mod segment_dump;
 mod segment_fixtures;

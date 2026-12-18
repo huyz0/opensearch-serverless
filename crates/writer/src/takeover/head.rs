@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_cluster::heads::shard_head_key;
 use oss_format::{MAX_SHARD_HEAD_BYTES, ShardHead};
@@ -25,7 +26,8 @@ pub enum Settled {
 
 /// A deployment's heads, for clearing the writers a take replayed.
 pub struct HeadWriters {
-    store: Arc<dyn BlobStore>,
+    /// The head registers: by default the object store's own.
+    state: Arc<dyn StateStore>,
     base: String,
 }
 
@@ -34,10 +36,19 @@ impl HeadWriters {
     #[must_use]
     pub fn new(store: Arc<dyn BlobStore>, base: &str) -> Self {
         Self {
-            store,
+            // ALLOC: one adapter, once a store.
+            state: Arc::new(BlobState::new(store)),
             // ALLOC: the base, once a store.
             base: base.to_owned(),
         }
+    }
+
+    /// These heads in `state` instead of the object store's registers. Every
+    /// node of a deployment must use the same.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     /// Stops the head of `won` naming `replayed`, while it is still `won`'s
@@ -59,11 +70,7 @@ impl HeadWriters {
         for _ in 0..2 {
             // ALLOC: one head's bytes a read, at most MAX_SHARD_HEAD_BYTES.
             let mut buf = vec![0u8; MAX_SHARD_HEAD_BYTES];
-            let Some(read) = self
-                .store
-                .read_register(&key, &mut buf)
-                .map_err(AdoptError::Head)?
-            else {
+            let Some(read) = self.state.read(&key, &mut buf).map_err(AdoptError::Head)? else {
                 return Ok(Settled::Lost);
             };
             let current = ShardHead::parse(buf.get(..read.len).unwrap_or_default())
@@ -78,8 +85,8 @@ impl HeadWriters {
             }
             let bytes = next.to_bytes().map_err(AdoptError::HeadFormat)?;
             if let SwapOutcome::Applied(_) = self
-                .store
-                .swap_register(&key, read.generation, &bytes)
+                .state
+                .swap(&key, read.generation, &bytes)
                 .map_err(AdoptError::Head)?
             {
                 return Ok(Settled::Cleared);

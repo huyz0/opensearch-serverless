@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use oss_blob::register::ABSENT_GENERATION;
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobError, BlobStore, SwapOutcome};
 use oss_format::{
     BucketEntry, BucketManifest, FormatError, ManifestCodec, bucket_manifest_key, bucket_open_key,
@@ -75,7 +76,8 @@ pub struct OpenRead {
 
 /// The buckets of one deployment, in an object store.
 pub struct BucketStore {
-    store: Arc<dyn BlobStore>,
+    /// The bucket registers: by default the object store's own.
+    state: Arc<dyn StateStore>,
     base: String,
     write: ManifestWrite,
 }
@@ -95,11 +97,20 @@ impl BucketStore {
     #[must_use]
     pub fn new(store: Arc<dyn BlobStore>, base: &str, write: ManifestWrite) -> Self {
         Self {
-            store,
+            // ALLOC: one adapter, once a store.
+            state: Arc::new(BlobState::new(store)),
             // ALLOC: one base, once a store.
             base: base.to_owned(),
             write,
         }
+    }
+
+    /// These buckets in `state` instead of the object store's registers. Every
+    /// node of a deployment must use the same.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     /// The register's bytes and generation, or `None` when there is none.
@@ -108,7 +119,7 @@ impl BucketStore {
         for size in [READ_FIRST, READ_BYTES] {
             // ALLOC: one buffer a register read, at most READ_BYTES: a node's first read of a bucket, or after a lost swap.
             let mut buf = vec![0u8; size];
-            match self.store.read_register(&key, &mut buf) {
+            match self.state.read(&key, &mut buf) {
                 Ok(Some(read)) => {
                     buf.truncate(read.len);
                     return Ok(Some((buf, read.generation)));
@@ -173,7 +184,7 @@ impl BucketStore {
         let key = bucket_manifest_key(&self.base, manifest.bucket())?;
         let bytes = self.write.encode(manifest)?;
         Ok(matches!(
-            self.store.create_register(&key, &bytes)?,
+            self.state.create(&key, &bytes)?,
             SwapOutcome::Applied(_)
         ))
     }
@@ -194,9 +205,9 @@ impl BucketStore {
         let key = bucket_manifest_key(&self.base, manifest.bucket())?;
         let bytes = self.write.encode(manifest)?;
         let outcome = if generation == ABSENT_GENERATION {
-            self.store.create_register(&key, &bytes)?
+            self.state.create(&key, &bytes)?
         } else {
-            self.store.swap_register(&key, generation, &bytes)?
+            self.state.swap(&key, generation, &bytes)?
         };
         Ok(match outcome {
             SwapOutcome::Applied(next) => Some(Swapped {
@@ -218,7 +229,7 @@ impl BucketStore {
         let key = bucket_open_key(&self.base, stripe)?;
         // ALLOC: one small buffer, a generation in decimal.
         let mut buf = vec![0u8; OPEN_READ_BYTES];
-        match self.store.read_register(&key, &mut buf) {
+        match self.state.read(&key, &mut buf) {
             Ok(Some(read)) => Ok(Some(OpenRead {
                 bucket_generation: parse_open(buf.get(..read.len).unwrap_or_default())?,
                 generation: read.generation,
@@ -250,10 +261,9 @@ impl BucketStore {
         let key = bucket_open_key(&self.base, stripe)?;
         let bytes = encode_open(bucket_generation);
         let outcome = if expected_generation == ABSENT_GENERATION {
-            self.store.create_register(&key, &bytes)?
+            self.state.create(&key, &bytes)?
         } else {
-            self.store
-                .swap_register(&key, expected_generation, &bytes)?
+            self.state.swap(&key, expected_generation, &bytes)?
         };
         Ok(matches!(outcome, SwapOutcome::Applied(_)))
     }

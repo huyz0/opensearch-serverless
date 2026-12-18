@@ -11,7 +11,9 @@ ADR 0908 (on `feature/ebs-mode`, [link](https://github.com/huyz0/opensearch-serv
 - `DescriptorStore` keeps its object store (an index's data, the key rules a layout must meet) and reaches every register through a `state`: names, descriptors, aliases, tombstones, tombstone markers, the sweep's listing and claims, name listings. `with_state` sets it; `new` keeps the object store's own registers. Its change stripes always follow its `state` (`with_state` and `record_changes_in`, in either order), so the two cannot split. Commit manifests read through it (`commit_segments`, `commit_bytes`) stay on the object store until the writer's commit register moves.
 - `ChangeStripes` and `ClusterConfig` the same, with `with_state`. `ClusterConfig` still announces a change for its object store.
 
-Not in this slice: leases and the members index (`oss-cluster`), shard heads and commit registers (writer, reader, node), the other admin families (templates, pipelines, security doc sets, PIT states, reclaim queue), which stay on the object store; the backend setting (G2a).
+- Second slice: `ShardHeadStore` and `HeadRegisters` (`oss-cluster`), the takeover's `HeadWriters`, `BucketStore` (bucket manifests and open stripes) and the publisher's `OwnRegister` (a shard's commit register) the same way: `with_state`, and `OwnRegister::in_state` for `ShardPublisher::commit_register`.
+
+Not in these slices: leases and the members index (`oss-cluster`, moved on `feature/ebs-mode` where that code has diverged, as G2b), the reader's descriptor and manifest reads and the node's direct register calls (G1d), node packs, the other admin families (templates, pipelines, security doc sets, PIT states, reclaim queue), which stay on the object store; the backend setting (G2a).
 
 ## Acceptance criteria
 
@@ -20,12 +22,18 @@ Not in this slice: leases and the members index (`oss-cluster`), shard heads and
 - AC-3: A catalog script (create, update, stale update, alias, refused create, resolve, list page, names, delete, sweep, re-create, unconditional delete, cluster setting), with tombstone and with conditional deletes, gives the same answers with its registers on `MemState` as on the bucket, and with them on `MemState` makes no request to the object store. With tombstones the sweep removes one.
 - AC-4: The same script makes exactly as many state operations on `MemState` as requests on the bucket, plus one generation read for each object-store shaped write: 3 with tombstones (the marker written, the sweep's marker removal, the unconditional delete), 1 with conditional deletes.
 - AC-5: Every existing exact request count of `oss-meta`'s descriptor suite (emulator, S3 client, filesystem) is unchanged.
+- AC-6: A heads script (two takes, a refusal while the owner lives, a release, a take-over at the next term, a read, reading, releasing and deleting an index's heads) gives the same answers with the heads on `MemState` as on the bucket, leaves no key under the heads' prefix in the bucket, and its state operations plus the bucket's lease requests equal the bucket run's requests.
+- AC-7: With the commit register on `MemState`, two publishes advance its generation by one and put only the two segment blobs in the bucket, with no read; a takeover settles a head held in `MemState`, and bucket manifests and open stripes are created, read and swapped in `MemState`, with no request to the bucket.
+- AC-8: Every existing test of `oss-cluster` and `oss-writer` passes unchanged, exact request counts included.
 
 ## Test plan
 
 - AC-1, AC-2: `crates/blob/tests/state_shaped.rs`.
 - AC-3, AC-4: `crates/meta/tests/descriptors/catalog_on_state.rs`; seen red with the stripes' `with_state` planted as a no-op (5 GETs and 5 PUTs reached the bucket), and with the per-kind expectation wrong before the sweep ran on a conditional store.
 - AC-5: `cargo test -p oss-meta`.
+- AC-6: `crates/cluster/tests/leases/heads_on_state.rs`.
+- AC-7: `crates/writer/tests/it/registers_on_state.rs`.
+- AC-8: `cargo test -p oss-cluster -p oss-writer`.
 
 ## S3 request budget
 
