@@ -23,7 +23,7 @@ pub mod staging;
 mod unowned;
 mod upload;
 
-pub use commit_register::{CommitRegister, RegisterValue};
+pub use commit_register::{CommitRegister, OwnRegister, RegisterValue};
 pub use error::PublishError;
 pub use gate::{CopyGate, GateCommit, GateVerdict};
 pub use names::segment_name;

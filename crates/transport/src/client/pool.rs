@@ -11,6 +11,29 @@ use super::socket::{GIVE_UP_EVERY, before_send};
 use super::{CallError, Client, Connection, PeerId};
 
 impl Client {
+    /// Who answers at `address`: the node id and ephemeral id its transport
+    /// handshake gave, from a socket already open there or one opened now.
+    /// For an address known before its node is, such as a seed host: a call
+    /// is signed to its recipient, so the caller learns it first.
+    ///
+    /// # Errors
+    ///
+    /// [`CallError`] when no socket can be had by `deadline`.
+    pub fn identify(
+        &self,
+        address: std::net::SocketAddr,
+        deadline: Instant,
+    ) -> Result<(String, String), CallError> {
+        let peer = PeerId {
+            address,
+            ephemeral_id: None,
+            zone: None,
+        };
+        let joined = self.connection(&peer, (deadline, &|| false))?;
+        // ALLOC: two short ids, once a seed is asked.
+        Ok((joined.node_id.clone(), joined.ephemeral_id.clone()))
+    }
+
     /// A socket to `peer` with room for another request, opened if none
     /// has, with this call counted on it under the pool's lock, so a retire
     /// never closes a socket a call was just handed.

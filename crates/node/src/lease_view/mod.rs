@@ -21,9 +21,19 @@ use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
 
+mod seeds;
+
+pub use seeds::{MAX_ADDRESSES, MAX_BACKOFF, MIN_BACKOFF, Seeds};
+
 /// The longest one pull waits for its answer; a node waits less when its
 /// renewal period is short, because the pull runs on the thread that renews.
 pub const PULL_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// How many seeds one pull asks at most, each under the pull's timeout, so a
+/// pull holds the lease thread at most this many timeouts. Seeds are asked
+/// in turn; a pull that got no view starts the seeds' backoff, so the second
+/// pull of the same refresh reads the store.
+pub const SEED_TRIES: usize = 2;
 
 /// Answers a peer's request with this node's view.
 pub struct ViewHandler(pub Arc<Membership>);
@@ -61,13 +71,15 @@ impl Handler for ViewHandler {
 
 /// Pulls a view from the digest writer first when it is in this node's
 /// zone, its copies being the freshest, then from a random live peer, one in
-/// the node's own zone when there is one.
+/// the node's own zone when there is one, or from a seed when the node knows
+/// no peer yet.
 pub struct TransportViewSource {
     client: Arc<Client>,
     auth: Arc<Authenticator>,
     membership: Arc<Membership>,
     node_id: String,
     timeout: Duration,
+    seeds: Option<Seeds>,
 }
 
 impl TransportViewSource {
@@ -86,7 +98,80 @@ impl TransportViewSource {
             membership,
             // ALLOC: this node's id, once.
             node_id: node_id.to_owned(),
+            seeds: None,
         }
+    }
+
+    /// The same source, asking a random one of `seeds` when the node's view
+    /// holds no peer: a joiner's first view, or a node that lost every peer.
+    #[must_use]
+    pub fn with_seeds(mut self, seeds: Option<Seeds>) -> Self {
+        self.seeds = seeds;
+        self
+    }
+
+    /// The view of the first of the next [`SEED_TRIES`] seeds that answers,
+    /// at any of its addresses; `None` when there is no seed, the seeds are
+    /// waiting out a round that gave nothing, or none gives a view in time.
+    /// An address that answers as this node, or as no node, is passed over.
+    fn pull_seed(&self) -> Option<PeerView> {
+        let seeds = self.seeds.as_ref()?;
+        if !seeds.due(Instant::now()) {
+            return None;
+        }
+        let view = (0..SEED_TRIES.min(seeds.len())).find_map(|_| {
+            // One timeout a seed: resolving it, each handshake and the ask share it.
+            let deadline = Instant::now().checked_add(self.timeout)?;
+            seeds.next(self.timeout).into_iter().find_map(|address| {
+                let (node_id, ephemeral_id) = self.client.identify(address, deadline).ok()?;
+                if node_id.is_empty() || node_id == self.node_id {
+                    return None;
+                }
+                self.ask(address, (&node_id, &ephemeral_id, None), deadline)
+            })
+        });
+        seeds.answered(Instant::now(), view.is_some());
+        view
+    }
+
+    /// The view of the node `node_id` (process `ephemeral_id`, in `zone`)
+    /// at `address`.
+    fn ask(
+        &self,
+        address: SocketAddr,
+        (node_id, ephemeral_id, zone): (&str, &str, Option<std::sync::Arc<str>>),
+        deadline: Instant,
+    ) -> Option<PeerView> {
+        let mac = self
+            .auth
+            .sign(VIEW_ACTION, &[], &identity(node_id, ephemeral_id), &[])?;
+        // ALLOC: the MAC header, one entry.
+        let headers = [(MAC_HEADER.to_owned(), mac)];
+        let peer = PeerId {
+            address,
+            // ALLOC: one ephemeral id a call.
+            ephemeral_id: Some(ephemeral_id.to_owned()),
+            zone,
+        };
+        let call = Call {
+            action: VIEW_ACTION,
+            headers: &headers,
+            compress: false,
+            deadline,
+        };
+        let answer = self.client.call(&peer, call, |_| Ok(())).ok()?;
+        let view = ViewResponse::read(&mut Input::new(answer.message())).ok()?;
+        let parse = |list: Vec<Vec<u8>>| {
+            list.iter()
+                .filter_map(|b| NodeLease::parse(b).ok())
+                .collect::<Vec<_>>()
+        };
+        Some(PeerView {
+            live: parse(view.live),
+            dead: parse(view.dead),
+            index_generation: view.index_generation,
+            age_millis: view.age_millis,
+        })
     }
 }
 
@@ -143,7 +228,8 @@ pub(crate) fn target<'a>(
         .or_else(|| choose(leases, me, roll))
 }
 
-fn roll() -> u64 {
+/// A random number, for which peer or seed is asked.
+pub(crate) fn roll() -> u64 {
     use std::hash::BuildHasher;
     std::collections::hash_map::RandomState::new().hash_one(Instant::now())
 }
@@ -154,42 +240,18 @@ impl ViewSource for TransportViewSource {
         let writer = (attempt == 0)
             .then(|| self.membership.digest_writer())
             .flatten();
-        let lease = target(&leases, &self.node_id, writer.as_deref(), roll())?;
+        let Some(lease) = target(&leases, &self.node_id, writer.as_deref(), roll()) else {
+            return self.pull_seed();
+        };
         let address: SocketAddr = lease.address.parse().ok()?;
-        let mac = self.auth.sign(
-            VIEW_ACTION,
-            &[],
-            &identity(&lease.node_id, &lease.ephemeral_id),
-            &[],
-        )?;
-        // ALLOC: the MAC header, one entry.
-        let headers = [(MAC_HEADER.to_owned(), mac)];
-        let peer = PeerId {
+        let deadline = Instant::now().checked_add(self.timeout)?;
+        // ALLOC: the peer's zone, one short name a call.
+        let zone = lease.zone().map(std::sync::Arc::from);
+        self.ask(
             address,
-            // ALLOC: one ephemeral id a call.
-            ephemeral_id: Some(lease.ephemeral_id.clone()),
-            // ALLOC: the peer's zone, one short name a call.
-            zone: lease.zone().map(std::sync::Arc::from),
-        };
-        let call = Call {
-            action: VIEW_ACTION,
-            headers: &headers,
-            compress: false,
-            deadline: Instant::now().checked_add(self.timeout)?,
-        };
-        let answer = self.client.call(&peer, call, |_| Ok(())).ok()?;
-        let view = ViewResponse::read(&mut Input::new(answer.message())).ok()?;
-        let parse = |list: Vec<Vec<u8>>| {
-            list.iter()
-                .filter_map(|b| NodeLease::parse(b).ok())
-                .collect::<Vec<_>>()
-        };
-        Some(PeerView {
-            live: parse(view.live),
-            dead: parse(view.dead),
-            index_generation: view.index_generation,
-            age_millis: view.age_millis,
-        })
+            (&lease.node_id, &lease.ephemeral_id, zone),
+            deadline,
+        )
     }
 }
 

@@ -155,3 +155,4 @@ src/index/shard/builders.rs	new		the options a shard is built with that reach it
 src/admission/limiter/tests.rs	new		the limiter's admission, cuts, growth and refusals, tests only
 src/log/quorum/reopen.rs	new		ending the epoch being written, or asking the append path to, and pacing its close, so a shard of this process reopens from its own log
 src/log/committer/reopen.rs	new		whether a shard this process let go of may reopen from its own log, closing the epochs that hold its entries first
+tests/it/registers_on_state.rs	new		commit register, takeover head writes and bucket registers on a state store

@@ -107,6 +107,8 @@ impl Membership {
     /// live owner never looks gone for want of a fresher copy; each attempt
     /// is numbered so a source can ask the node with the freshest copies
     /// (the digest writer) first.
+    /// A node that has never read the fleet cannot know it writes the digest,
+    /// so a joiner takes its first view from a peer or a seed.
     ///
     /// # Errors
     ///
@@ -120,7 +122,7 @@ impl Membership {
     ) -> Result<(Refreshed, Origin), ClusterError> {
         let writing = {
             let view = lock(&self.view);
-            self.writes_digest(&view, self.clock.now_millis(), None)
+            view.refreshed_at.is_some() && self.writes_digest(&view, self.clock.now_millis(), None)
         };
         if !writing {
             for attempt in 0..PULL_ATTEMPTS {

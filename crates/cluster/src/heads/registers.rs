@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{MAX_SHARD_HEAD_BYTES, ShardHead};
 
@@ -25,7 +26,8 @@ pub struct HeadAt {
 
 /// A deployment's shard head registers, for removing an index's.
 pub struct HeadRegisters {
-    store: Arc<dyn BlobStore>,
+    /// The head registers: by default the object store's own.
+    state: Arc<dyn StateStore>,
     base: String,
 }
 
@@ -39,10 +41,22 @@ impl HeadRegisters {
     pub fn new(store: Arc<dyn BlobStore>, base: &str) -> Result<Self, ClusterError> {
         oss_format::cluster_config_key(base)?;
         Ok(Self {
-            store,
+            // ALLOC: one adapter, once a store.
+            state: Arc::new(BlobState::new(store)),
             // ALLOC: the base, once a store.
             base: base.to_owned(),
         })
+    }
+
+    /// These heads in `state` instead of the object store's registers.
+    /// Every node of a deployment must use the same: two stores would let
+    /// two owners hold one shard. Readers of these keys elsewhere still
+    /// read the object store (docs/specs/metadata-on-state), so a node
+    /// wires this only with them.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     /// The head of `shard` with its generation, `None` if absent.
@@ -50,7 +64,7 @@ impl HeadRegisters {
         // ALLOC: one head's bytes a read, at most MAX_SHARD_HEAD_BYTES.
         let mut buf = vec![0u8; MAX_SHARD_HEAD_BYTES];
         let key = shard_head_key(&self.base, index, shard);
-        let Some(read) = self.store.read_register(&key, &mut buf)? else {
+        let Some(read) = self.state.read(&key, &mut buf)? else {
             return Ok(None);
         };
         let head = ShardHead::parse(buf.get(..read.len).unwrap_or_default())?;
@@ -95,7 +109,7 @@ impl HeadRegisters {
     pub fn delete_if_unchanged(&self, index: &str, heads: &[HeadAt]) -> Result<(), ClusterError> {
         for head in heads {
             let key = shard_head_key(&self.base, index, head.shard);
-            self.store.delete_register(&key, head.generation)?;
+            self.state.delete(&key, head.generation)?;
         }
         Ok(())
     }
@@ -119,9 +133,7 @@ impl HeadRegisters {
             head.owner_ephemeral_id = None;
             head.lease_expires_at_millis = 0;
             let key = shard_head_key(&self.base, index, shard);
-            let _: SwapOutcome = self
-                .store
-                .swap_register(&key, generation, &head.to_bytes()?)?;
+            let _: SwapOutcome = self.state.swap(&key, generation, &head.to_bytes()?)?;
         }
         Ok(())
     }
@@ -150,7 +162,7 @@ impl HeadRegisters {
                 continue;
             }
             let key = shard_head_key(&self.base, index, shard);
-            if self.store.delete_register(&key, generation)? {
+            if self.state.delete(&key, generation)? {
                 removed = removed.saturating_add(1);
             }
         }

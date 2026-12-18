@@ -4,9 +4,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// With `serverless.lease.peer_view` on, where a refresh asks a peer for its
-/// view first, and the oldest view it takes (the refresh period); and the
-/// cluster settings, for the digest's pace.
+/// With `serverless.lease.peer_view` on or the `seeds` membership provider,
+/// where a refresh asks a peer for its view first (with `seeds`, a seed when
+/// the node knows no peer), and the oldest view it takes (the refresh
+/// period); and the cluster settings, for the digest's pace.
 pub(crate) fn view_source(
     config: &super::super::NodeConfig,
     (client, auth): (
@@ -16,13 +17,29 @@ pub(crate) fn view_source(
     membership: &Arc<oss_cluster::lease::Membership>,
     settings: Arc<oss_types::settings::Live>,
 ) -> ViewPlan {
-    let source = config.lease_peer_view.then(|| {
+    let seeded = config.membership.provider == oss_cluster::provider::SEEDS;
+    if seeded && config.membership.seeds.is_empty() {
+        oss_obs::warn!(
+            "the seeds membership provider has no discovery.seed_hosts; the node takes views from the peers it reads"
+        );
+    }
+    let source = (config.lease_peer_view || seeded).then(|| {
         crate::lease_view::TransportViewSource::new(
             Arc::clone(client),
             Arc::clone(auth),
             Arc::clone(membership),
             &config.node_id,
             config.renew_every().checked_div(8).unwrap_or_default(),
+        )
+        .with_seeds(
+            seeded
+                .then(|| {
+                    crate::lease_view::Seeds::new(
+                        config.membership.seeds.clone(),
+                        crate::lease_view::roll(),
+                    )
+                })
+                .flatten(),
         )
     });
     let max_age = i64::try_from(config.refresh_every().as_millis()).unwrap_or(i64::MAX);
@@ -56,13 +73,11 @@ pub(crate) fn refresh(
         return None;
     }
     match source {
-        // The next refresh comes a period later, at the latest a tick after;
-        // a tick is never longer than the period.
         Some(source) => membership
             .refresh_from_peer(
                 source,
                 *max_age_millis,
-                max_age_millis.saturating_add((*max_age_millis).min(MAX_TICK_MILLIS)),
+                next_refresh_millis(*max_age_millis),
             )
             .ok()
             .map(|(refreshed, _)| refreshed),
@@ -94,4 +109,11 @@ pub(crate) fn pace(
             }
         }
     }
+}
+
+/// The longest until a node refreshes again after a refresh with a period of
+/// `max_age_millis`: the next comes a period later, at the latest a tick
+/// after, and a tick is never longer than the period.
+pub(crate) fn next_refresh_millis(max_age_millis: i64) -> i64 {
+    max_age_millis.saturating_add(max_age_millis.min(MAX_TICK_MILLIS))
 }

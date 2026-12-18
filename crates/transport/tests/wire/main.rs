@@ -14,6 +14,7 @@ mod fake_peer;
 mod forwarding;
 mod frames;
 mod held;
+mod identify;
 mod insights;
 mod lanes;
 mod loopback;

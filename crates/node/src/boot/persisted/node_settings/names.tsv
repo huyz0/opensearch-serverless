@@ -4,6 +4,7 @@
 OSS_ADVERTISE_ADDR	serverless.node.advertise_addr
 OSS_BASE	serverless.node.base
 OSS_CLUSTER	cluster.name
+OSS_DISCOVERY_SEED_HOSTS	discovery.seed_hosts
 OSS_EDGE_CONNECTION_OVERHEAD	serverless.node.edge_connection_overhead
 OSS_EDGE_GRPC_ADDR	serverless.node.edge_grpc_addr
 OSS_EDGE_GRPC_MAX_MESSAGE	serverless.node.edge_grpc_max_message

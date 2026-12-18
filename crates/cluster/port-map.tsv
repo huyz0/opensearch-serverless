@@ -84,3 +84,6 @@ src/log_ensemble.rs	new		the quorum write log's ensemble register over the state
 tests/log_ensemble.rs	new		the ensemble register: creates, conflicts, ambiguous errors, late landings, bounds
 src/lease/digest_pace.rs	new		the lease digest written twice a renewal period from a fleet size, its writer re-reading only leases due a renewal
 src/lease/reads.rs	new		each members register read (lease, index, digest) counted by the path that made it
+tests/leases/heads_on_state.rs	new		shard heads on a state store answer as on the bucket
+src/provider/seeds.rs	new		the seeds provider: views from seed addresses, then random peers (ADR 0908)
+tests/leases/peer_view_joiner.rs	new		a joiner's first view from a peer or seed (membership-seeds AC-1)

@@ -82,23 +82,30 @@ pub(super) fn register(
 /// Tells every peer the node is leaving; run before it stops serving.
 pub type Farewell = Box<dyn Fn() -> usize + Send + Sync>;
 
-/// Reads the fleet's leases once, so the node knows its peers before the
-/// first period passes, then tells them it is here on a thread of its own: a
-/// slow peer never delays start-up, and one that misses the announce reads at
-/// its next period.
+/// Reads the fleet once, so the node knows its peers before the first
+/// period passes: from a peer or a seed when `view` names a source, else from
+/// the store. Then tells them it is here on a thread of its own: a slow peer
+/// never delays start-up, and one that misses the announce reads at its next
+/// period.
 pub(super) fn announce(
-    membership: &Arc<Membership>,
+    (membership, view): (&Arc<Membership>, &super::renew::ViewPlan),
     client: Arc<Client>,
     auth: &Arc<Authenticator>,
-    node_id: &str,
+    config: &super::NodeConfig,
     ephemeral_id: &str,
 ) -> Result<Farewell, BootError> {
-    let _ = membership.refresh();
+    match &view.0 {
+        Some(source) => {
+            let next = super::renew::next_refresh_millis(view.1);
+            drop(membership.refresh_from_peer(source, view.1, next));
+        }
+        None => drop(membership.refresh()),
+    }
     let announcer = Arc::new(Announcer::new(
         client,
         Arc::clone(auth),
         Held(Arc::clone(membership)),
-        node_id,
+        &config.node_id,
         ephemeral_id,
     ));
     let joining = Arc::clone(&announcer);

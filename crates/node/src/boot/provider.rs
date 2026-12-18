@@ -142,11 +142,22 @@ pub(crate) const MEMBERSHIP: Seam<NodeConfig, dyn MembershipProvider> = Seam::ne
     "serverless.membership.provider",
     Scope::ClusterAtStart,
     "s3-lease",
-    &[("s3-lease", lease), ("kubernetes", kubernetes_provider)],
+    &[
+        ("s3-lease", lease),
+        (oss_cluster::provider::SEEDS, seeds),
+        ("kubernetes", kubernetes_provider),
+    ],
 );
 
 fn lease(_: &NodeConfig) -> Result<Arc<dyn MembershipProvider>, String> {
     by_name("s3-lease").ok_or_else(|| "this build has no lease provider".to_owned())
+}
+
+/// The seeds are asked by the lease thread's view source, not by a poll:
+/// see [`super::renew::view_source`].
+fn seeds(_: &NodeConfig) -> Result<Arc<dyn MembershipProvider>, String> {
+    by_name(oss_cluster::provider::SEEDS)
+        .ok_or_else(|| "this build has no seeds provider".to_owned())
 }
 
 fn kubernetes_provider(config: &NodeConfig) -> Result<Arc<dyn MembershipProvider>, String> {

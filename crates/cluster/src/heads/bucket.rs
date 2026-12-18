@@ -206,7 +206,7 @@ impl ShardHeadStore {
         let expires = now.saturating_add(self.lease_ttl_millis);
         let Some((generation, current)) = self.read_raw(&key)? else {
             let head = member.stored(1, node_id, ephemeral_id, expires);
-            return match self.store.create_register(&key, &head.to_bytes()?)? {
+            return match self.state.create(&key, &head.to_bytes()?)? {
                 SwapOutcome::Applied(_) => Ok(Acquisition::Won {
                     head: member.shown(index, shard, &head),
                     taken_from: None,
@@ -240,10 +240,7 @@ impl ShardHeadStore {
         );
         next.writers = current.writers.clone();
         next = next.with_writer(current.owner_node_id.as_deref());
-        match self
-            .store
-            .swap_register(&key, generation, &next.to_bytes()?)?
-        {
+        match self.state.swap(&key, generation, &next.to_bytes()?)? {
             SwapOutcome::Applied(_) => Ok(Acquisition::Won {
                 head: member.shown(index, shard, &next),
                 taken_from: current.owner_node_id.clone(),
@@ -287,8 +284,7 @@ impl ShardHeadStore {
         released.writers = current.writers.clone();
         released = released.with_writer(Some(node_id));
         Ok(matches!(
-            self.store
-                .swap_register(&key, generation, &released.to_bytes()?)?,
+            self.state.swap(&key, generation, &released.to_bytes()?)?,
             SwapOutcome::Applied(_)
         ))
     }
