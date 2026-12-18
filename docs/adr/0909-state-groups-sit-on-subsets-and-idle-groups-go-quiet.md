@@ -1,6 +1,6 @@
 # 0909: State groups sit on subsets of the state nodes, and idle groups go quiet
 
-**Status:** Accepted for the branch `feature/ebs-mode` (ADR 0908 slice G5), 2026-12-18, after two independent design reviews, both "accept with changes" (see "Review"). Client routing (P4) is settled by a tie-break review before G5c.
+**Status:** Accepted for the branch `feature/ebs-mode` (ADR 0908 slice G5), 2026-12-18, after two independent design reviews, both "accept with changes" (see "Review"). Client routing (P4) was settled by a third, tie-break review.
 
 ## Context
 
@@ -49,7 +49,14 @@ The joining side: a node starts an unknown data group when the sender is a confi
 
 ### P4. Clients find a placed group
 
-A client cannot compute a group's target exactly, `Query::Members` is a ReadIndex read only a leader answers, and group 1's members may hold none of a moved group's replicas. The reviews proposed two fixes; a tie-break review before G5c picks one: **(a)** a fallback order (members learned from the group, then the pool ranking for the group, then the roster) with the leader cached by id, not by list position; or **(b)** the group's leader records its members' names in its root map entry after each committed member change (one write to group 1 a move), so the map clients already read routes exactly. Without a pool nothing changes.
+**Decided by a tie-break review: a fallback order in the group client; nothing is written to the root map.** Recording members in the map (the other option) would need pool-only leaders to write group 1, which only group 1's members may (`handlers.rs`), would change the 8-byte map value whose create is a split's commit point, and would still need the fallback for an entry gone stale when a leader dies between its member change and the map write. Because a pool id is the node's id in every data group (P1), any `NotLeader(Some(id))` hint can be named through the pool, so the fallback is exact enough:
+
+- Each group's client keeps its own learned member list, filled from the group's `Members.names` whenever a replica of that group answers `Query::Members`; the shared roster (group 1's members) stays the last fallback.
+- The leader is cached by id, not by position in a list.
+- Candidates in order: the cached leader, the learned members, the group's pool ranking (top `r + 2` first, then further down), then the roster, within the client's hop limit (12). When every candidate fails, the pool is read again with the roster.
+- A split's child is narrowed to its replicas named through the pool as well as the roster.
+
+A stale candidate costs a hop, never a wrong answer (Raft and the range bounds decide). Without a pool nothing changes.
 
 ### P5. Quiescing: an idle group stops its heartbeats and timers
 
@@ -100,5 +107,5 @@ The backup (ADR 0910) runs on group 1's leader and exports the groups it holds. 
 
 ## Review
 
-Two independent reviews (2026-12-18), each briefed with the draft and the code, both **accept with changes**; they agreed on every point below except client routing. Changes taken: the planner deadlocked at 7 voters (promotion needs fewer than 7, removal waited for every target voter), so moves are swaps with removal down to `r` first; a learner that makes no progress is given up so a dead or full node blocks nothing; the target also excludes ids group 1 removed; a throttle on adds and catch-ups; `r` limited to odd values, pool size and zone checks, a `max_groups` check on the route, a pinned hash; quiescing off by default until wake-on-leader-loss (G5d) exists, since a leaderless idle group is a measured-in-kind downside; wake only on messages that pass `recv`'s filters and never on `Synced`/`Installed`; quiesce only when synced; the "heartbeat acknowledged after commit" condition made checkable by a probe round with a fresh `ctx`; only `active` peers counted; woken-by-pre-vote replicas wake out of lease so recovery takes one timeout, not two; the driver sleeps while quiet; the splitter skips groups whose applied index did not move, not quiet ones, and groups mid-move; a pool-only node checks the pool maps its own name to its id. Routing split between (a) a fallback order and (b) member names in the root map; a tie-break review decides before G5c.
+Two independent reviews (2026-12-18), each briefed with the draft and the code, both **accept with changes**; they agreed on every point below except client routing. Changes taken: the planner deadlocked at 7 voters (promotion needs fewer than 7, removal waited for every target voter), so moves are swaps with removal down to `r` first; a learner that makes no progress is given up so a dead or full node blocks nothing; the target also excludes ids group 1 removed; a throttle on adds and catch-ups; `r` limited to odd values, pool size and zone checks, a `max_groups` check on the route, a pinned hash; quiescing off by default until wake-on-leader-loss (G5d) exists, since a leaderless idle group is a measured-in-kind downside; wake only on messages that pass `recv`'s filters and never on `Synced`/`Installed`; quiesce only when synced; the "heartbeat acknowledged after commit" condition made checkable by a probe round with a fresh `ctx`; only `active` peers counted; woken-by-pre-vote replicas wake out of lease so recovery takes one timeout, not two; the driver sleeps while quiet; the splitter skips groups whose applied index did not move, not quiet ones, and groups mid-move; a pool-only node checks the pool maps its own name to its id. Routing split between (a) a fallback order and (b) member names in the root map; a third review, briefed with both, picked (a) with the conditions in P4: (b) needs root writes from pool-only leaders, touches the split commit point's value format, and still needs (a) for stale entries.
 
