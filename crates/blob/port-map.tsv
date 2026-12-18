@@ -84,3 +84,4 @@ src/state/mem.rs	new		MemState: registers in a bounded in-memory map, for tests 
 src/state/conformance.rs	new		the StateStore conformance kit, behind the conformance feature
 src/state/metered.rs	new		MeteredState: any StateStore's calls counted by kind for the EBS cost meter; the Java has no state seam
 src/state/metered_tests.rs	new		tests of MeteredState's counts
+src/state/shaped.rs	new		the object-store shaped writes (put, remove) by register steps, for a StateStore with no PUT or DELETE of its own; the Java has no state seam

@@ -62,6 +62,10 @@ impl StateStore for BlobState {
         self.store.list_prefix(prefix, start_after, max_keys, visit)
     }
 
+    fn shaped_writes_are_native(&self) -> bool {
+        true
+    }
+
     fn put(&self, key: &str, value: &[u8]) -> BlobResult<()> {
         self.store
             .put(key, &mut SliceSource::new(value), &mut [0u8; PUT_CHUNK])

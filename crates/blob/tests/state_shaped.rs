@@ -163,3 +163,76 @@ fn a_failed_read_is_the_callers_error() {
     ));
     assert!(matches!(Failing.remove("k"), Err(BlobError::Unavailable)));
 }
+
+#[test]
+fn metered_over_a_register_backend_counts_each_step_of_the_default() {
+    let counts = Arc::new(StateCounts::new("memory"));
+    let state = MeteredState::new(Arc::new(MemState::new(1 << 20)), Arc::clone(&counts));
+    state.put("m/a", b"").unwrap();
+    assert_eq!(
+        (counts.count(StateOp::Read), counts.count(StateOp::Create)),
+        (1, 1)
+    );
+    state.put("m/a", b"x").unwrap();
+    assert_eq!(
+        (counts.count(StateOp::Read), counts.count(StateOp::Swap)),
+        (2, 1)
+    );
+    state.remove("m/a").unwrap();
+    assert_eq!(
+        (counts.count(StateOp::Read), counts.count(StateOp::Delete)),
+        (3, 1)
+    );
+    assert_eq!(counts.total(), 6);
+}
+
+/// A backend that answers the first write with the generation it holds,
+/// recording every call.
+struct Named {
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+impl Named {
+    fn log(&self, call: String) {
+        self.calls.lock().unwrap().push(call);
+    }
+}
+
+impl StateStore for Named {
+    fn read(&self, key: &str, _: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
+        self.log(format!("read {key}"));
+        Ok(None)
+    }
+    fn swap(&self, key: &str, expected: u64, _: &[u8]) -> BlobResult<SwapOutcome> {
+        self.log(format!("swap {key} {expected}"));
+        Ok(SwapOutcome::Applied(expected.saturating_add(1)))
+    }
+    fn create(&self, key: &str, _: &[u8]) -> BlobResult<SwapOutcome> {
+        self.log(format!("create {key}"));
+        Ok(SwapOutcome::Conflict(Some(41)))
+    }
+    fn delete(&self, _: &str, _: u64) -> BlobResult<bool> {
+        unreachable!()
+    }
+    fn list(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: usize,
+        _: &mut dyn FnMut(&str, u64),
+    ) -> BlobResult<ListPage> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn a_conflict_that_names_the_generation_is_swapped_from_without_a_read() {
+    let state = Named {
+        calls: std::sync::Mutex::new(Vec::new()),
+    };
+    state.put("k", b"v").unwrap();
+    assert_eq!(
+        *state.calls.lock().unwrap(),
+        ["read k", "create k", "swap k 41"]
+    );
+}

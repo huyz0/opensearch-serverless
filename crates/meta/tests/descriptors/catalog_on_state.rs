@@ -25,25 +25,31 @@ struct Seen {
     lines: Vec<String>,
 }
 
-/// One catalog over `blob`, its registers in `state` when given.
+/// One catalog over `blob`, its registers in `state` when given. The
+/// stripes are built on the object store and follow the descriptors'
+/// registers wherever they are.
 fn catalog(
     blob: &Arc<dyn BlobStore>,
     state: Option<&Arc<dyn StateStore>>,
-) -> (DescriptorStore, ClusterConfig) {
-    let mut stripes = ChangeStripes::new(Arc::clone(blob), BASE).unwrap();
-    let mut d = DescriptorStore::new(Arc::clone(blob), BASE, DeleteMode::Tombstone).unwrap();
+    deletes: DeleteMode,
+) -> (DescriptorStore, DescriptorStore, ClusterConfig) {
+    let stripes = ChangeStripes::new(Arc::clone(blob), BASE).unwrap();
+    let mut d = DescriptorStore::new(Arc::clone(blob), BASE, deletes).unwrap();
+    // The sweep reaps only where deletes are conditional.
+    let mut sweeper =
+        DescriptorStore::new(Arc::clone(blob), BASE, DeleteMode::Conditional).unwrap();
     let mut c = ClusterConfig::new(Arc::clone(blob), BASE).unwrap();
     if let Some(state) = state {
-        stripes = stripes.with_state(Arc::clone(state));
         d = d.with_state(Arc::clone(state));
+        sweeper = sweeper.with_state(Arc::clone(state));
         c = c.with_state(Arc::clone(state));
     }
-    (d.record_changes_in(stripes), c)
+    (d.record_changes_in(stripes), sweeper, c)
 }
 
 /// Creates, updates, aliases, lists, deletes, sweeps and sets a setting,
 /// writing down every answer.
-fn script(d: &DescriptorStore, c: &ClusterConfig) -> Seen {
+fn script(d: &DescriptorStore, sweeper: &DescriptorStore, c: &ClusterConfig) -> Seen {
     let mut lines = Vec::new();
     let mut buf = vec![0u8; 8192];
     let g = d
@@ -95,7 +101,7 @@ fn script(d: &DescriptorStore, c: &ClusterConfig) -> Seen {
     let later = T0 + 7 * BUCKET_MILLIS;
     let clock = || later;
     let mut removed = Vec::new();
-    let swept = d
+    let swept = sweeper
         .sweep_tombstones(
             &Sweep {
                 now_millis: later,
@@ -131,11 +137,15 @@ fn requests(sent: &[(S3Op, u64)]) -> u64 {
     sent.iter().map(|(_, n)| n).sum()
 }
 
-#[test]
-fn the_catalog_on_a_state_store_answers_as_on_the_bucket_with_no_request_to_it() {
+/// Runs the script on the bucket and on in-memory state: same answers,
+/// no request to the object store from the second, and the state
+/// operations equal to the bucket's requests plus `extra_reads`, the
+/// generation reads of the object-store shaped writes (a PUT and a DELETE
+/// on the bucket, register steps on a register backend).
+fn compare(deletes: DeleteMode, extra_reads: u64) {
     let bucket: Arc<dyn BlobStore> = Arc::new(Emulator::new(64 << 20, 1));
-    let (d, c) = catalog(&bucket, None);
-    let (on_bucket, bucket_sent) = counted(bucket.meter(), || script(&d, &c));
+    let (d, sweeper, c) = catalog(&bucket, None, deletes);
+    let (on_bucket, bucket_sent) = counted(bucket.meter(), || script(&d, &sweeper, &c));
 
     let blob: Arc<dyn BlobStore> = Arc::new(Emulator::new(64 << 20, 1));
     let counts = Arc::new(StateCounts::new("memory"));
@@ -143,13 +153,34 @@ fn the_catalog_on_a_state_store_answers_as_on_the_bucket_with_no_request_to_it()
         Arc::new(MemState::new(64 << 20)),
         Arc::clone(&counts),
     ));
-    let (d, c) = catalog(&blob, Some(&state));
-    let (on_state, blob_sent) = counted(blob.meter(), || script(&d, &c));
+    let (d, sweeper, c) = catalog(&blob, Some(&state), deletes);
+    let (on_state, blob_sent) = counted(blob.meter(), || script(&d, &sweeper, &c));
 
     assert_eq!(on_state, on_bucket);
-    assert!(blob_sent.is_empty(), "{blob_sent:?}");
-    // One state operation for each request the bucket's registers made:
-    // the seam adds and drops nothing.
-    assert_eq!(counts.total(), requests(&bucket_sent), "{bucket_sent:?}");
+    let swept = on_state.lines.iter().find(|l| l.starts_with("swept"));
+    assert_eq!(
+        swept.is_some_and(|l| l.contains("removed: 1")),
+        deletes == DeleteMode::Tombstone,
+        "{swept:?}"
+    );
+    assert!(blob_sent.is_empty(), "{deletes:?} {blob_sent:?}");
+    assert_eq!(
+        counts.total(),
+        requests(&bucket_sent) + extra_reads,
+        "{deletes:?} {bucket_sent:?}"
+    );
     assert!(counts.total() > 20);
+}
+
+#[test]
+fn the_catalog_on_a_state_store_answers_as_on_the_bucket_with_no_request_to_it() {
+    // The marker written, the sweep removing it, and the unconditional
+    // delete.
+    compare(DeleteMode::Tombstone, 3);
+}
+
+#[test]
+fn with_conditional_deletes_too() {
+    // Only the unconditional delete.
+    compare(DeleteMode::Conditional, 1);
 }

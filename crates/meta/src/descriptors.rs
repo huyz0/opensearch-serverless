@@ -16,6 +16,7 @@
 //! writes; nothing here allocates on the request path.
 
 mod admission;
+mod wiring;
 use std::sync::Arc;
 
 use oss_blob::state::{BlobState, StateStore};
@@ -122,35 +123,6 @@ impl DescriptorStore {
             stripes: None,
             on_changed: None,
         })
-    }
-
-    /// This store with its registers in `state`, not the object store's;
-    /// every node of a deployment must use the same.
-    #[must_use]
-    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
-        self.state = state;
-        self
-    }
-
-    /// Records every update and delete of a descriptor in its change
-    /// stripe, as the Java's `recordChangesIn`. Every node of a deployment
-    /// must record them for any writer to confirm an index by its stripe.
-    /// An update then costs a stripe read and swap more, a delete two.
-    #[must_use]
-    pub fn record_changes_in(mut self, stripes: ChangeStripes) -> Self {
-        self.stripes = Some(stripes);
-        self
-    }
-
-    /// Tells `listener` the name of each record this store creates, updates
-    /// or deletes, once the change applied, as the Java's `onChanged`: a
-    /// node's routing cache forgets the name, so its next request reads
-    /// the change. One listener a store: a later call replaces it, and a
-    /// cache only sees the changes of the store wired to it.
-    #[must_use]
-    pub fn on_changed(mut self, listener: Listener) -> Self {
-        self.on_changed = Some(listener);
-        self
     }
 
     fn applied(&self, name: &str) {
