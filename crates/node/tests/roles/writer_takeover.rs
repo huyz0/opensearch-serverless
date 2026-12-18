@@ -217,8 +217,14 @@ pub(crate) fn node_built(
     if let Some(loader) = loader {
         opener = opener.with_modules(loader);
     }
-    let mut publishing =
-        Publishing::new(dynstore, "", id, Policy::new(0, 0, 250), Box::new(|| 1_000));
+    let mut publishing = Publishing::new(
+        oss_node::meta_registers::MetaRegisters::default(),
+        dynstore,
+        "",
+        id,
+        Policy::new(0, 0, 250),
+        Box::new(|| 1_000),
+    );
     if let Some(age) = staging {
         publishing = publishing.with_staging(age);
     }

@@ -19,6 +19,7 @@ use oss_mem::{MemoryBudget, Pool};
 use oss_meta::PointInTimeStore;
 
 use super::WriterRole;
+use crate::meta_registers::MetaRegisters;
 
 /// A shard this node holds: its index's name and uuid, its number, and the
 /// commit it last published.
@@ -108,7 +109,7 @@ pub struct JanitorPass {
     pin_reuse_millis: AtomicU64,
     checkpoints: bool,
     /// Where the shards' commit registers are.
-    registers: crate::meta_registers::MetaRegisters,
+    registers: MetaRegisters,
     state: Mutex<State>,
 }
 
@@ -119,7 +120,7 @@ impl JanitorPass {
     /// `budget`, and refuses to run when more than `limits.max_views`
     /// points in time are live.
     pub fn new(
-        store: Arc<dyn BlobStore>,
+        (registers, store): (MetaRegisters, Arc<dyn BlobStore>),
         base: &str,
         role: Arc<WriterRole>,
         pits: PointInTimeStore,
@@ -139,7 +140,7 @@ impl JanitorPass {
             clock,
             pin_reuse_millis: AtomicU64::new(0),
             checkpoints: false,
-            registers: crate::meta_registers::MetaRegisters::default(),
+            registers,
             state: Mutex::new(State {
                 last_seq: 0,
                 cached: None,
@@ -156,14 +157,6 @@ impl JanitorPass {
     #[must_use]
     pub fn with_checkpoints(mut self, enabled: bool) -> Self {
         self.checkpoints = enabled;
-        self
-    }
-
-    /// Reads the shards' commit registers from `registers`; the object
-    /// store's own until this is called.
-    #[must_use]
-    pub fn with_registers(mut self, registers: crate::meta_registers::MetaRegisters) -> Self {
-        self.registers = registers;
         self
     }
 

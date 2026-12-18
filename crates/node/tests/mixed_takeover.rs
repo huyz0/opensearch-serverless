@@ -244,7 +244,10 @@ fn a_live_janitor_sweep_after_the_take_deletes_no_blob_the_commit_names() {
             .expect("fits"),
     );
     let pass = JanitorPass::new(
-        c.store.clone() as Arc<dyn BlobStore>,
+        (
+            oss_node::meta_registers::MetaRegisters::default(),
+            c.store.clone() as Arc<dyn BlobStore>,
+        ),
         "",
         Arc::clone(&rust.role),
         pits,

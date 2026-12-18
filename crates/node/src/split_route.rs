@@ -97,7 +97,8 @@ pub fn routes(router: Router, service: Arc<SplitService>) -> Result<Router, Rout
 }
 
 /// Mounts the split route on `router` for `role`, over `store` as
-/// `config` names it.
+/// `config` names it; nothing, and no split armed, when the node keeps its
+/// registers outside the object store.
 ///
 /// # Errors
 ///
@@ -108,6 +109,16 @@ pub(crate) fn mount(
     store: &Arc<dyn oss_blob::BlobStore>,
     role: &Arc<WriterRole>,
 ) -> Result<Router, crate::assemble::AssembleError> {
+    if config.registers.elsewhere().is_some() {
+        // A split publishes its halves' commits to the object store's
+        // registers (docs/specs/metadata-on-state), where a node keeping
+        // its registers elsewhere would never read them: no split is armed
+        // or served until the halves publish there too.
+        oss_obs::warn!(
+            "index splits are off: the node keeps its registers outside the object store"
+        );
+        return Ok(router);
+    }
     let ctx = SplitContext::new(
         (&config.registers, Arc::clone(store)),
         &config.base,

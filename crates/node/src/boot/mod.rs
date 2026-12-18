@@ -342,7 +342,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         (&client, &auth, &readiness),
         &membership,
         Arc::clone(&clock),
-        (Arc::clone(&store), &registers),
+        (&registers, Arc::clone(&store)),
     )?;
     let following = follow::start(&assembled, &node_config, Arc::clone(&store), config)?;
     hints.follow(&following, &assembled.search);

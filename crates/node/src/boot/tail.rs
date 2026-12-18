@@ -65,9 +65,9 @@ pub(super) fn wire(
     (client, auth, readiness): (&Arc<Client>, &Arc<Authenticator>, &Arc<Readiness>),
     membership: &Arc<Membership>,
     clock: Arc<dyn LeaseClock>,
-    (store, registers): (
-        Arc<dyn oss_blob::BlobStore>,
+    (registers, store): (
         &crate::meta_registers::MetaRegisters,
+        Arc<dyn oss_blob::BlobStore>,
     ),
 ) -> Result<(), BootError> {
     // The acknowledged mark the overlay reads moves with the pipeline.

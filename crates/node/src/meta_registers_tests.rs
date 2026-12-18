@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use oss_blob::state::{MemState, StateStore};
-use oss_blob::{BlobStore, Emulator};
+use oss_blob::state::{MemState, MeteredState, StateCounts, StateOp, StateStore};
+use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_cluster::{LeaseClock, LeaseConfig, LivenessOracle, Membership, SystemClock};
 use oss_format::{ChangeKind, ShardRef, change_stripe_key, cluster_config_key};
 use oss_meta::{ChangeStripes, DeleteMode};
@@ -152,4 +152,91 @@ fn a_bad_base_is_refused_by_every_fallible_store() {
             .commit_references(Arc::clone(&blob), bad, Arc::new(NoHolds))
             .is_err()
     );
+}
+
+/// A store whose register reads are counted, and the counts.
+fn counted() -> (Arc<StateCounts>, MetaRegisters) {
+    let counts = Arc::new(StateCounts::new("test"));
+    let state = MeteredState::new(Arc::new(MemState::new(1 << 20)), Arc::clone(&counts));
+    (counts, MetaRegisters::held_in(Arc::new(state)))
+}
+
+/// The bucket's reads of any kind.
+fn bucket_reads(blob: &Emulator) -> u64 {
+    [S3Op::Get, S3Op::GetRange, S3Op::Head]
+        .into_iter()
+        .map(|op| blob.requests_under(op, ""))
+        .sum()
+}
+
+/// Runs `read` with the registers held in a counted store, then over the
+/// bucket: the first reads the register store only, the second the bucket.
+fn reads_its_home(read: impl Fn(&MetaRegisters, Arc<dyn BlobStore>)) {
+    let emulator = Arc::new(Emulator::new(16 << 20, 3));
+    let blob: Arc<dyn BlobStore> = emulator.clone();
+    let (counts, registers) = counted();
+    read(&registers, Arc::clone(&blob));
+    assert!(
+        counts.count(StateOp::Read) > 0,
+        "the register store was read"
+    );
+    assert_eq!(bucket_reads(&emulator), 0, "the bucket was not");
+    read(&MetaRegisters::default(), blob);
+    assert!(bucket_reads(&emulator) > 0, "the default reads the bucket");
+}
+
+#[test]
+fn shard_heads_read_their_home() {
+    reads_its_home(|r, blob| {
+        // The leases live apart, so only the heads' reads are counted.
+        let (clock, oracle) = oracle(&bucket());
+        let heads = r.heads(blob, BASE, (clock, 30_000), oracle).unwrap();
+        assert!(heads.read("logs", 0).unwrap().is_none());
+    });
+    reads_its_home(|r, blob| {
+        let heads = r.head_registers(blob, BASE).unwrap();
+        assert!(heads.read_all_of("logs", 1, "u1").unwrap().is_empty());
+    });
+}
+
+#[test]
+fn head_writers_read_their_home() {
+    let won = oss_format::ShardHead {
+        index: "logs".to_owned(),
+        shard: 0,
+        term: 2,
+        owner_node_id: Some("n1".to_owned()),
+        owner_ephemeral_id: Some("e1".to_owned()),
+        lease_expires_at_millis: 1,
+        index_uuid: None,
+        writers: Vec::new(),
+    };
+    reads_its_home(|r, blob| {
+        let settled = r.head_writers(blob, BASE).settle(&won, &[]).unwrap();
+        assert!(matches!(settled, oss_writer::takeover::Settled::Lost));
+    });
+}
+
+#[test]
+fn bucket_manifests_read_their_home() {
+    reads_its_home(|r, blob| {
+        let buckets = r.buckets(blob, BASE, ManifestWrite::Json);
+        assert!(buckets.read("b0").unwrap().is_none());
+    });
+}
+
+#[test]
+fn a_pooled_store_names_the_held_registers_only() {
+    use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool};
+    let budget = MemoryBudget::new(
+        &BudgetConfig::new(64 << 20)
+            .with_pool(Pool::Transport, 8 << 20)
+            .unwrap(),
+    );
+    let pool = || BufferPool::new(&budget, Pool::Transport, 1 << 10, 2).unwrap();
+    let (state, registers) = held();
+    let pooled = registers.pooled(Emulator::new(1 << 20, 5), pool());
+    assert!(Arc::ptr_eq(pooled.registers().unwrap(), &state));
+    let plain = MetaRegisters::default().pooled(Emulator::new(1 << 20, 5), pool());
+    assert!(plain.registers().is_none());
 }
