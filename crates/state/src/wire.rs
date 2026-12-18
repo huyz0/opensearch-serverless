@@ -13,7 +13,10 @@ use crate::opcodec::{Cursor, get_op, put_op, put_str};
 
 mod helpers;
 use crate::raft::{Entry, Msg};
-use helpers::{finish, get_bool, get_opt_str, get_string, put_bool, put_opt_str, put_u64};
+use helpers::{
+    finish, get_bool, get_opt_str, get_progress, get_string, put_bool, put_opt_str, put_progress,
+    put_u64,
+};
 
 /// The most bytes a message or request may take on the wire; a larger
 /// input is refused before it is read.
@@ -379,13 +382,7 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
         }
         Reply::Progress { last, peers } => {
             out.push(18);
-            out.extend_from_slice(&last.to_le_bytes());
-            put_u64(out, u64::try_from(peers.len()).unwrap_or(u64::MAX));
-            for (id, matched, heard) in peers {
-                out.extend_from_slice(&id.to_le_bytes());
-                out.extend_from_slice(&matched.to_le_bytes());
-                put_bool(out, *heard);
-            }
+            put_progress(out, *last, peers);
         }
         Reply::Moving { at, child } => {
             out.push(14);
@@ -479,19 +476,7 @@ pub fn decode_reply(bytes: &[u8]) -> Option<Reply> {
             at: get_opt_str(&mut c)?,
         },
         17 => Reply::Members(c.bytes()?.to_vec()),
-        18 => {
-            let last = c.u64()?;
-            let n = usize::try_from(c.u64()?).ok()?;
-            // A group has at most 9 members.
-            if n > crate::members::MAX_MEMBERS {
-                return None;
-            }
-            let mut peers = Vec::with_capacity(n);
-            for _ in 0..n {
-                peers.push((c.u64()?, c.u64()?, get_bool(&mut c)?));
-            }
-            Reply::Progress { last, peers }
-        }
+        18 => get_progress(&mut c)?,
         15 => Reply::Range(Box::new(crate::range::RangeState::decode(c.bytes()?)?)),
         14 => Reply::Moving {
             at: String::from_utf8(c.bytes()?.to_vec()).ok()?,
