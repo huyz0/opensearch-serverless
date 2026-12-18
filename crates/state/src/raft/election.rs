@@ -36,7 +36,7 @@ impl Raft {
                 self.heartbeat = 0;
                 self.broadcast_append();
             }
-        } else if self.elapsed >= self.timeout {
+        } else if self.elapsed >= self.soon.map_or(self.timeout, |s| s.min(self.timeout)) {
             // Only a voter campaigns: a learner, or a replica no
             // configuration names yet, waits to be led.
             if self.is_voter() {
@@ -169,9 +169,8 @@ impl Raft {
         if term > self.term {
             match &msg {
                 Msg::PreVote { .. } => {}
-                // Only a leader of this replica's own term is ever stuck
-                // for it.
-                Msg::Stuck { .. } => return,
+                // Stuck and Ping only matter within this replica's term.
+                Msg::Stuck { .. } | Msg::Ping { .. } => return,
                 Msg::PreVoteReply { granted: true, .. } => {}
                 Msg::Vote { .. } => {
                     if self.in_lease() {
@@ -216,7 +215,7 @@ impl Raft {
         // replica: answers, and the order to go quiet, do not.
         match &msg {
             Msg::PreVote { .. } | Msg::Vote { .. } => self.wake(true),
-            Msg::Append { .. } | Msg::SnapChunk { .. } => self.wake(false),
+            Msg::Append { .. } | Msg::SnapChunk { .. } | Msg::Ping { .. } => self.wake(false),
             _ => {}
         }
         match msg {
@@ -262,6 +261,8 @@ impl Raft {
             } => self.on_snap_ack(from, index, offset, done),
             Msg::Quiesce { index, .. } => self.on_quiesce(from, index),
             Msg::Stuck { .. } => self.on_stuck(from),
+            // Waking was all it asked.
+            Msg::Ping { .. } => {}
         }
     }
 

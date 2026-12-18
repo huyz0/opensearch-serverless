@@ -23,6 +23,7 @@ impl Raft {
         }
         self.leader = Some(from);
         self.elapsed = 0;
+        self.soon = None;
         let term = self.term;
         let covered = prev_index < self.snap_index;
         if prev_index > self.last_index()

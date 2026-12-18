@@ -6,7 +6,6 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use oss_state::store::{Exchange, GroupStore};
@@ -148,14 +147,14 @@ impl Group {
 
     // Whom to ask, in order: members the group named, the pool's likely
     // replicas of it, then the roster (or the fixed list).
-    fn members_now(&self) -> Vec<(NodeId, String)> {
+    fn members_now(&self, pool_by: Instant) -> Vec<(NodeId, String)> {
         // ALLOC: one list a call, at most 9 heard, r + 2 likely and the roster.
         let mut all = self
             .heard
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let likely = self.likely();
+        let likely = self.likely(pool_by);
         let known = self
             .roster
             .as_ref()
@@ -170,11 +169,11 @@ impl Group {
 
     // The pool's likely replicas of this group, worked out again only when
     // the pool changed.
-    fn likely(&self) -> Vec<(NodeId, String)> {
+    fn likely(&self, pool_by: Instant) -> Vec<(NodeId, String)> {
         let Some(places) = &self.places else {
             return Vec::new();
         };
-        let (version, pool) = places.pool();
+        let (version, pool) = places.pool_by(pool_by);
         let mut cached = self.likely.lock().unwrap_or_else(PoisonError::into_inner);
         if cached.0 != version || cached.1.is_none() {
             let list = pool
@@ -206,8 +205,8 @@ impl Group {
     // Remembers a member the group named in a hint, when the pool can name
     // it (the roster's are already asked); true when the list to ask holds
     // it now.
-    fn hear(&self, id: NodeId) -> bool {
-        let Some(node) = self.places.as_ref().and_then(|p| p.name_of(id)) else {
+    fn hear(&self, id: NodeId, pool_by: Instant) -> bool {
+        let Some(node) = self.places.as_ref().and_then(|p| p.name_of_by(id, pool_by)) else {
             return false;
         };
         let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
@@ -228,28 +227,10 @@ impl Group {
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(i, _)| *i != id);
     }
-
-    fn pause(&self, hop: usize, deadline: Instant) {
-        let shift = u32::try_from(hop.min(5)).unwrap_or(5);
-        let base = self
-            .settings
-            .backoff
-            .saturating_mul(1u32.wrapping_shl(shift));
-        // Up to half again, so callers do not move in step.
-        let jitter = oss_blob::register::initial_generation().map_or(0, |r| r % 512);
-        let extra = base
-            .saturating_mul(u32::try_from(jitter).unwrap_or(0))
-            .checked_div(1_024)
-            .unwrap_or_default();
-        let pause = base
-            .saturating_add(extra)
-            .min(deadline.saturating_duration_since(Instant::now()));
-        thread::sleep(pause);
-    }
 }
 
 impl Group {
-    fn call(&self, request: &Request) -> Option<Reply> {
+    fn call(&self, request: &Request, cap: Option<Instant>) -> Option<Reply> {
         let write = matches!(request, Request::Op(_));
         // A held watch may take its hold on top of an ordinary call.
         let hold = match request {
@@ -258,7 +239,10 @@ impl Group {
             }
             _ => Duration::ZERO,
         };
-        let deadline = Instant::now().checked_add(self.settings.deadline.saturating_add(hold))?;
+        let own = Instant::now().checked_add(self.settings.deadline.saturating_add(hold))?;
+        let deadline = cap.map_or(own, |c| c.min(own));
+        // The pool is read, when due, within half the call.
+        let pool_by = half_left(deadline);
         // ALLOC: one request body.
         let mut body = Vec::new();
         encode_request(request, &mut body);
@@ -267,7 +251,7 @@ impl Group {
             body,
             ..StateFrame::default()
         };
-        let mut members = self.members_now();
+        let mut members = self.members_now(pool_by);
         let mut count = members.len();
         // Members that could not be reached or answered since the list last changed.
         let mut failed = 0_usize;
@@ -313,10 +297,11 @@ impl Group {
                         // members it has not heard of.
                         if hint.is_some_and(|h| {
                             !members.iter().any(|(id, _)| *id == h)
-                                && (self.hear(h) || self.learn(deadline))
+                                && (self.hear(h, half_left(deadline))
+                                    || self.learn(half_left(deadline)))
                         }) {
                             let here = members.get(at).map(|(id, _)| *id);
-                            members = self.members_now();
+                            members = self.members_now(pool_by);
                             count = members.len();
                             // The order changed: `at` names this member again.
                             at = here
@@ -330,7 +315,7 @@ impl Group {
                             .and_then(|h| members.iter().position(|(id, _)| *id == h))
                             .filter(|p| *p != at)
                             .unwrap_or_else(|| next.checked_rem(count).unwrap_or(0));
-                        self.pause(hop, deadline);
+                        self.pause(hop, deadline, NOT_LEADER_PAUSE);
                     }
                     Some(Reply::Busy) => {
                         // Nothing was proposed; ask again, and ask the next
@@ -338,7 +323,7 @@ impl Group {
                         if hop % 2 == 1 {
                             at = next;
                         }
-                        self.pause(hop, deadline);
+                        self.pause(hop, deadline, Duration::MAX);
                     }
                     Some(reply) => {
                         if let Some((id, _)) = members.get(at) {
@@ -382,7 +367,7 @@ impl Group {
                         next,
                         deadline,
                     );
-                    self.pause(hop, deadline);
+                    self.pause(hop, deadline, Duration::MAX);
                 }
                 // Sent and not answered: a write may have applied, so it is
                 // never sent again; a query is safe to ask elsewhere.
@@ -428,12 +413,12 @@ impl Group {
         next: usize,
         deadline: Instant,
     ) -> usize {
-        if *failed < *count || !self.learn(deadline) {
+        if *failed < *count || !self.learn(half_left(deadline)) {
             return next;
         }
         *failed = 0;
         let was = members.get(at).map(|(id, _)| *id);
-        *members = self.members_now();
+        *members = self.members_now(half_left(deadline));
         *count = members.len();
         // The first member after the one that failed, in the new order.
         was.and_then(|w| members.iter().position(|(id, _)| *id == w))
@@ -441,8 +426,9 @@ impl Group {
     }
 }
 
-impl Exchange for Group {
-    fn exchange(&self, request: &Request) -> Option<Reply> {
+impl Group {
+    /// As [`Exchange::exchange`], ending by `cap` at the latest when given.
+    pub fn exchange_by(&self, request: &Request, cap: Option<Instant>) -> Option<Reply> {
         let down = *self
             .down_until
             .lock()
@@ -450,8 +436,14 @@ impl Exchange for Group {
         if down.is_some_and(|until| Instant::now() < until) {
             return None;
         }
-        let answer = self.call(request);
-        if answer.is_none() && !self.settings.cooldown.is_zero() {
+        // A call cut short by `cap` says nothing about the group.
+        let capped = cap.is_some_and(|c| {
+            Instant::now()
+                .checked_add(self.settings.deadline)
+                .is_none_or(|own| c < own)
+        });
+        let answer = self.call(request, cap);
+        if answer.is_none() && !capped && !self.settings.cooldown.is_zero() {
             *self
                 .down_until
                 .lock()
@@ -460,11 +452,20 @@ impl Exchange for Group {
         }
         answer
     }
+}
+
+impl Exchange for Group {
+    fn exchange(&self, request: &Request) -> Option<Reply> {
+        self.exchange_by(request, None)
+    }
 
     fn draw(&self) -> Option<u64> {
         oss_blob::register::initial_generation().ok()
     }
 }
+
+mod pace;
+use pace::{NOT_LEADER_PAUSE, half_left};
 
 #[cfg(test)]
 mod tests;

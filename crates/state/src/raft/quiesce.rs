@@ -186,10 +186,22 @@ impl Raft {
             // own round now.
             self.heartbeat = self.cfg.heartbeat_ticks;
         } else if vote {
-            self.elapsed = self
-                .cfg
-                .election_ticks
-                .saturating_sub(self.cfg.heartbeat_ticks.saturating_mul(2));
+            let hb = self.cfg.heartbeat_ticks;
+            self.elapsed = self.cfg.election_ticks.saturating_sub(hb.saturating_mul(2));
+            // It campaigns soon after its lease ends (spread over up to
+            // half an election timeout so woken followers rarely split the
+            // vote), unless its leader answers the ask first; once the
+            // leader is heard its own timeout rules again.
+            let e = self.cfg.election_ticks;
+            let spread = hb.max(e.checked_div(2).unwrap_or(0));
+            let jitter = self
+                .rand()
+                .checked_rem(u64::from(spread).saturating_add(1))
+                .unwrap_or(0);
+            self.soon = Some(e.saturating_add(u32::try_from(jitter).unwrap_or(0)));
+            if let Some(leader) = self.leader.filter(|l| *l != self.id) {
+                self.send(leader, Msg::Ping { term: self.term });
+            }
         } else {
             self.elapsed = 0;
         }

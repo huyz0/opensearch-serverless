@@ -98,6 +98,7 @@ fn msgs() -> Vec<Msg> {
         },
         Msg::Quiesce { term: 4, index: 9 },
         Msg::Stuck { term: 4 },
+        Msg::Ping { term: 4 },
     ]
 }
 

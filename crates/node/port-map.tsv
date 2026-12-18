@@ -1416,3 +1416,4 @@ src/settings/formed.rs	new		the reserved cluster-register key recording where th
 src/boot/formation.rs	new		the first start records the metadata backend; a node set otherwise refuses to start
 src/boot/formation_tests.rs	new		tests of the metadata backend record
 src/boot/homes.rs	new		where a node keeps its plugin and catalog registers, from the state settings
+src/state_role/client/pace.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

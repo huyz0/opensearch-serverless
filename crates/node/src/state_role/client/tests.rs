@@ -203,3 +203,100 @@ fn a_member_that_took_a_whole_attempt_to_fail_is_passed_over_in_turn() {
     let asked = nodes.asked.lock().unwrap().clone();
     assert_eq!(asked.iter().filter(|n| *n == "a").count(), 1, "{asked:?}");
 }
+
+// Every node is down: group 1 never answers.
+struct Down;
+
+impl Peer for Down {
+    fn call(
+        &self,
+        _node: &str,
+        _action: &'static str,
+        _frame: &StateFrame,
+        _timeout: Duration,
+    ) -> Result<Vec<u8>, LinkError> {
+        Err(LinkError::Unreachable)
+    }
+}
+
+#[test]
+fn a_first_call_while_group_one_does_not_answer_still_reaches_its_group() {
+    let slow = ClientSettings {
+        deadline: Duration::from_secs(1),
+        backoff: Duration::from_millis(100),
+        ..ClientSettings::default()
+    };
+    let root = Group::new(1, vec![(1, "r".into())], Arc::new(Down), slow.clone());
+    let nodes = Arc::new(Nodes {
+        leader: "b".into(),
+        dead: Mutex::new(Vec::new()),
+        asked: Mutex::new(Vec::new()),
+        hint: 1,
+    });
+    let c = Group::new(
+        GROUP,
+        vec![(2, "b".into())],
+        Arc::clone(&nodes) as Arc<dyn Peer>,
+        slow,
+    )
+    .with_places(Arc::new(Places::new(root)));
+    // Group 1 is given half the call; the group itself answers in the rest.
+    assert_eq!(get(&c), Some(Reply::Value(None)));
+}
+
+// One member that answers `NotLeader` with no hint until asked `times`
+// times, as a group electing does.
+struct Electing {
+    asked: Mutex<usize>,
+    times: usize,
+}
+
+impl Peer for Electing {
+    fn call(
+        &self,
+        _node: &str,
+        _action: &'static str,
+        _frame: &StateFrame,
+        _timeout: Duration,
+    ) -> Result<Vec<u8>, LinkError> {
+        let mut asked = self.asked.lock().unwrap();
+        *asked = asked.saturating_add(1);
+        let reply = if *asked > self.times {
+            Reply::Value(None)
+        } else {
+            Reply::NotLeader(None)
+        };
+        let mut body = Vec::new();
+        oss_state::wire::encode_reply(&reply, &mut body);
+        let mut out = Vec::new();
+        StateFrame {
+            body,
+            ..StateFrame::default()
+        }
+        .write(&mut oss_transport::stream::Output::new(&mut out, 1 << 20))
+        .expect("frame");
+        Ok(out)
+    }
+}
+
+#[test]
+fn pauses_after_not_leader_stay_short_so_a_new_leader_is_found_soon() {
+    let c = Group::new(
+        GROUP,
+        vec![(1, "a".into())],
+        Arc::new(Electing {
+            asked: Mutex::new(0),
+            times: 8,
+        }),
+        ClientSettings::default(),
+    );
+    let started = std::time::Instant::now();
+    assert_eq!(get(&c), Some(Reply::Value(None)));
+    // Doubling from 20 ms sleeps about 3 s before the ninth ask; capped,
+    // about 1 s.
+    assert!(
+        started.elapsed() < Duration::from_millis(2_200),
+        "{:?}",
+        started.elapsed()
+    );
+}

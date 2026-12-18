@@ -161,6 +161,12 @@ fn failover(tag: &str, quiet: u32, loss: Loss) -> (Option<Duration>, Duration, u
     let led: Vec<u64> = (FIRST..FIRST + groups)
         .filter(|g| leads(&cluster, 0, *g))
         .collect();
+    // The measured client has read the pool before the loss (this cluster
+    // runs no group 1, so a first read would wait out half a call).
+    let rest = client(&cluster);
+    if let Some(g) = (FIRST..FIRST + groups).find(|g| !led.contains(g)) {
+        assert!(create(&rest, g, "pool").is_some());
+    }
     let started = Instant::now();
     cluster.stop(0);
     match loss {
@@ -183,7 +189,6 @@ fn failover(tag: &str, quiet: u32, loss: Loss) -> (Option<Duration>, Duration, u
         std::thread::sleep(Duration::from_millis(20));
     }
     let (mut worst, mut failed) = (Duration::ZERO, 0_usize);
-    let rest = client(&cluster);
     for g in &led {
         match create(&rest, *g, "b") {
             Some(t) => worst = worst.max(t),

@@ -84,6 +84,9 @@ pub struct Raft {
     elapsed: u32,
     heartbeat: u32,
     timeout: u32,
+    // A woken quiet follower's sooner campaign tick, until its leader is
+    // heard again (ADR 0909 P8).
+    soon: Option<u32>,
     rng: u64,
     // Quiet (ADR 0909 P5): asleep, idle leader ticks, and the probe round.
     quiet: bool,
@@ -164,6 +167,7 @@ impl Raft {
             elapsed: 0,
             heartbeat: 0,
             timeout: 0,
+            soon: None,
             quiet: false,
             idle: 0,
             probe: None,
@@ -318,6 +322,7 @@ impl Raft {
             .election_ticks
             .saturating_add(u32::try_from(jitter).unwrap_or(0));
         self.elapsed = 0;
+        self.soon = None;
     }
 
     fn respond(&mut self, req: u64, reply: Reply) {

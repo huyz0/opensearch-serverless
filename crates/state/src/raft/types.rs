@@ -248,6 +248,13 @@ pub enum Msg {
         /// The stuck replica's term.
         term: u64,
     },
+    /// A quiet follower woken by a call or a campaign asks its leader in
+    /// `term`: a live leader wakes and heartbeats before the follower's
+    /// short lease runs out.
+    Ping {
+        /// The follower's term.
+        term: u64,
+    },
 }
 
 impl Msg {
@@ -275,7 +282,8 @@ impl Msg {
             | Self::SnapAck { term, .. }
             | Self::AppendReply { term, .. }
             | Self::Quiesce { term, .. }
-            | Self::Stuck { term } => *term,
+            | Self::Stuck { term }
+            | Self::Ping { term } => *term,
         }
     }
 }

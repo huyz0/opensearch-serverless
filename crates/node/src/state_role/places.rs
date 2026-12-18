@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_state::command::Query;
-use oss_state::store::Exchange;
 use oss_state::wire::Request;
 use oss_state::{NodeId, Reply};
 
@@ -35,9 +34,31 @@ struct Held {
     version: u64,
 }
 
+/// Group 1, asked for the pool by a deadline.
+trait RootRead: Send + Sync {
+    fn read(&self, request: &Request, deadline: Instant) -> Option<Reply>;
+}
+
+impl RootRead for Group {
+    fn read(&self, request: &Request, deadline: Instant) -> Option<Reply> {
+        self.exchange_by(request, Some(deadline))
+    }
+}
+
+// A group 1 that answers in its own time (tests' stand-ins).
+#[cfg(test)]
+struct Unbounded(Box<dyn oss_state::store::Exchange>);
+
+#[cfg(test)]
+impl RootRead for Unbounded {
+    fn read(&self, request: &Request, _deadline: Instant) -> Option<Reply> {
+        self.0.exchange(request)
+    }
+}
+
 /// The pool as this node's clients know it.
 pub struct Places {
-    root: Box<dyn Exchange>,
+    root: Box<dyn RootRead>,
     held: Mutex<Held>,
 }
 
@@ -45,12 +66,16 @@ impl Places {
     /// Places read through `root`, a client of group 1.
     #[must_use]
     pub fn new(root: Group) -> Self {
-        Self::over(Box::new(root))
+        Self {
+            root: Box::new(root),
+            held: Mutex::new(Held::default()),
+        }
     }
 
-    pub(super) fn over(root: Box<dyn Exchange>) -> Self {
+    #[cfg(test)]
+    pub(super) fn over(root: Box<dyn oss_state::store::Exchange>) -> Self {
         Self {
-            root,
+            root: Box::new(Unbounded(root)),
             held: Mutex::new(Held::default()),
         }
     }
@@ -74,7 +99,7 @@ impl Places {
         let ask = Request::Query(Query::Get {
             key: POOL_KEY.to_owned(),
         });
-        let read = match self.root.exchange(&ask) {
+        let read = match self.root.read(&ask, deadline) {
             Some(Reply::Value(Some((_, bytes)))) => Some(parse(&bytes).map(Arc::new)),
             Some(Reply::Value(None)) => Some(None),
             // No answer: keep what was known.
@@ -105,15 +130,22 @@ impl Places {
     /// [`Self::expire`] (at most once a second).
     #[must_use]
     pub fn pool(&self) -> (u64, Option<Arc<Pool>>) {
+        self.pool_by(
+            Instant::now()
+                .checked_add(READ_EVERY.saturating_mul(5))
+                .unwrap_or_else(Instant::now),
+        )
+    }
+
+    /// As [`Places::pool`], waiting for group 1 no later than `by`.
+    #[must_use]
+    pub fn pool_by(&self, by: Instant) -> (u64, Option<Arc<Pool>>) {
         let due = {
             let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
             held.at.is_none() || held.stale
         };
         if due {
-            let deadline = Instant::now()
-                .checked_add(READ_EVERY.saturating_mul(5))
-                .unwrap_or_else(Instant::now);
-            self.refresh(deadline);
+            self.refresh(by);
         }
         let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         (held.version, held.pool.clone())
@@ -144,6 +176,12 @@ impl Places {
     pub fn name_of(&self, id: NodeId) -> Option<String> {
         self.pool().1?.node_of(id).map(str::to_owned)
     }
+
+    /// As [`Places::name_of`], waiting for group 1 no later than `by`.
+    #[must_use]
+    pub fn name_of_by(&self, id: NodeId, by: Instant) -> Option<String> {
+        self.pool_by(by).1?.node_of(id).map(str::to_owned)
+    }
 }
 
 #[cfg(test)]
@@ -151,6 +189,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+    use oss_state::store::Exchange;
 
     // Group 1 answering with whatever `value` holds, counting the asks.
     struct Root {
