@@ -1100,3 +1100,5 @@ src/writer/merging/policy/byte_size.rs	port	libs/core/src/main/java/org/opensear
 tests/roles/index_info.rs	new		the index the role tests write to, split out of writer_role.rs for size
 src/lease_view/seeds.rs	new		the seed addresses (discovery.seed_hosts) a node asks in turn for its first fleet view; stock reads the same key for its seed hosts provider
 src/boot/config/membership_seeds.rs	new		reads discovery.seed_hosts as host:port entries, default port 9300 as stock
+src/index_cache/watch.rs	new		the stripe watcher: a held watch on the change stripes' feed confirms cached stripes without reading them; stock has no counterpart
+src/index_cache/watch_tests.rs	new		tests of the index cache with a stripe watcher
