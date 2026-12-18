@@ -45,31 +45,43 @@ pub(crate) fn read_register<S: BlobStore>(
 
 /// [`read_register`] from a register store: a read into
 /// [`REGISTER_FIRST_READ`], and one more into `max` for a larger value.
+/// The answer is exactly its length, whatever the buffer was.
 fn read_held(registers: &dyn StateStore, key: &str, max: usize) -> Result<Vec<u8>, ReaderError> {
+    // A key the store refuses is its error, never a register too large.
+    oss_blob::store::check_key(key)?;
     let first = REGISTER_FIRST_READ.min(max);
-    for size in [first, max] {
-        let room = size.saturating_sub(GENERATION_BYTES);
-        // ALLOC: one register, at most `max` bytes.
-        let mut out = vec![0u8; size];
-        let Some(value) = out.get_mut(GENERATION_BYTES..) else {
-            return Err(ReaderError::RegisterTooLarge);
-        };
-        match registers.read(key, value) {
-            Ok(Some(read)) => {
-                if let Some(head) = out.get_mut(..GENERATION_BYTES) {
-                    head.copy_from_slice(&read.generation.to_be_bytes());
-                }
-                out.truncate(GENERATION_BYTES.saturating_add(read.len.min(room)));
-                return Ok(out);
-            }
-            Ok(None) => return Err(ReaderError::Blob(BlobError::NotFound)),
-            // A larger value than this buffer: once more with room for the most.
-            Err(BlobError::InvalidArgument(_)) if size < max => {}
-            Err(BlobError::InvalidArgument(_)) => {
-                return Err(ReaderError::RegisterTooLarge);
-            }
-            Err(e) => return Err(e.into()),
-        }
+    match read_into(registers, key, first)? {
+        Some(out) => Ok(out),
+        None if first < max => read_into(registers, key, max)?.ok_or(ReaderError::RegisterTooLarge),
+        None => Err(ReaderError::RegisterTooLarge),
     }
-    Err(ReaderError::RegisterTooLarge)
+}
+
+/// One read of `key` through a scratch buffer of `size` bytes, generation
+/// included: the register framed as on the object store, `None` when its
+/// value does not fit.
+fn read_into(
+    registers: &dyn StateStore,
+    key: &str,
+    size: usize,
+) -> Result<Option<Vec<u8>>, ReaderError> {
+    let room = size.saturating_sub(GENERATION_BYTES);
+    // ALLOC: one scratch buffer a read, at most the reader's register bound.
+    let mut scratch = vec![0u8; room];
+    match registers.read(key, &mut scratch) {
+        Ok(Some(read)) => {
+            let value = scratch
+                .get(..read.len)
+                .ok_or(BlobError::Protocol("a register longer than its buffer"))?;
+            // ALLOC: the register framed, exactly its length.
+            let mut out = Vec::with_capacity(GENERATION_BYTES.saturating_add(value.len()));
+            out.extend_from_slice(&read.generation.to_be_bytes());
+            out.extend_from_slice(value);
+            Ok(Some(out))
+        }
+        Ok(None) => Err(ReaderError::Blob(BlobError::NotFound)),
+        // The key was checked: only a value larger than the buffer.
+        Err(BlobError::InvalidArgument(_)) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }

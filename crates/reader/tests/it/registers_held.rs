@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use oss_blob::state::{MemState, StateStore};
+use oss_blob::state::{MemState, MeteredState, StateCounts, StateOp, StateStore};
 use oss_blob::{BlobStore, ByteRange, S3Op};
 use oss_format::{Register, ShardRef, descriptor_key};
 use oss_reader::{ShardFiles, open_shard};
@@ -12,7 +12,10 @@ use oss_reader::{ShardFiles, open_shard};
 use crate::{BASE, INDEX, cache, counts, loaded, pooled, since};
 
 /// The fixture's descriptor and commit register moved into `state`.
-fn moved(state: &Arc<MemState>) -> Arc<oss_blob::PooledStore<oss_blob::Emulator>> {
+fn moved(
+    state: &Arc<MemState>,
+    counts: &Arc<StateCounts>,
+) -> Arc<oss_blob::PooledStore<oss_blob::Emulator>> {
     let probe = loaded(pooled());
     let descriptor = descriptor_key(BASE, INDEX).unwrap();
     let read = |key: &str| {
@@ -39,7 +42,7 @@ fn moved(state: &Arc<MemState>) -> Arc<oss_blob::PooledStore<oss_blob::Emulator>
     state
         .create(&commit, Register::parse(&commit_blob).unwrap().value)
         .unwrap();
-    let held: Arc<dyn StateStore> = state.clone();
+    let held: Arc<dyn StateStore> = Arc::new(MeteredState::new(state.clone(), Arc::clone(counts)));
     let store = loaded(pooled()).with_registers(held);
     store.store().delete(&descriptor).unwrap();
     store.store().delete(&commit).unwrap();
@@ -49,10 +52,13 @@ fn moved(state: &Arc<MemState>) -> Arc<oss_blob::PooledStore<oss_blob::Emulator>
 #[test]
 fn a_shard_opens_from_registers_held_elsewhere() {
     let state = Arc::new(MemState::new(1 << 24));
-    let store = moved(&state);
+    let reads = Arc::new(StateCounts::new("mem"));
+    let store = moved(&state, &reads);
     let before = counts(&store);
     let files = ShardFiles::open(&store, BASE, INDEX, 0).expect("open");
     assert_eq!(files.term, 2);
+    // The descriptor and the commit, one read each.
+    assert_eq!(reads.count(StateOp::Read), 2);
     assert_eq!(
         since(&store, before),
         [],
