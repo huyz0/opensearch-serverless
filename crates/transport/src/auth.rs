@@ -317,6 +317,22 @@ impl<H: Handler> Handler for Guarded<H> {
         )?;
         self.inner.handle(request, out)
     }
+
+    fn handle_or_defer(
+        &self,
+        request: &Request<'_>,
+        out: &mut Output<'_>,
+        defer: crate::server::Defer<'_>,
+    ) -> Result<(), RemoteException> {
+        let headers = &request.variable.request_headers;
+        self.auth.verify(
+            request.action,
+            request.message,
+            request.variable.header(MAC_HEADER),
+            headers,
+        )?;
+        self.inner.handle_or_defer(request, out, defer)
+    }
 }
 
 struct Fields<'a> {

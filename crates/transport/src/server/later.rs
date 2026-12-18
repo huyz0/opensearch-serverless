@@ -11,7 +11,7 @@
 
 use std::net::TcpStream;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use super::Shared;
 use super::reply::respond;
@@ -25,8 +25,14 @@ use crate::version::WireVersion;
 pub const MAX_DEFERRED: usize = 4_096;
 
 /// A request's answer, to be sent once, from any thread.
+///
+/// Sending writes to the caller's channel on the calling thread, and may
+/// block up to the server's write timeout on a peer that does not read:
+/// a thread that answers many should not let one slow peer hold the rest.
+/// It holds the server weakly: once the server is dropped, its channels
+/// are closed and an answer goes nowhere.
 pub struct Later {
-    shared: Arc<Shared>,
+    shared: Weak<Shared>,
     writer: Arc<Mutex<TcpStream>>,
     request_id: i64,
     action: String,
@@ -49,10 +55,14 @@ impl Later {
 
     fn send(&mut self, answer: Result<&[u8], RemoteException>) {
         self.answered = true;
+        let Some(shared) = self.shared.upgrade() else {
+            return;
+        };
+        let shared = &shared;
         let sent = match answer {
             Ok(message) => respond(
                 &self.writer,
-                &self.shared,
+                shared,
                 self.request_id,
                 &self.action,
                 self.version,
@@ -61,7 +71,7 @@ impl Later {
             ),
             Err(failure) => respond(
                 &self.writer,
-                &self.shared,
+                shared,
                 self.request_id,
                 &self.action,
                 self.version,
@@ -85,7 +95,9 @@ impl Drop for Later {
                 "INTERNAL_SERVER_ERROR",
             )));
         }
-        self.shared.deferred.fetch_sub(1, Ordering::AcqRel);
+        if let Some(shared) = self.shared.upgrade() {
+            shared.deferred.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -125,7 +137,7 @@ pub(super) fn later_for(
         return None;
     }
     Some(Later {
-        shared: Arc::clone(shared),
+        shared: Arc::downgrade(shared),
         writer: Arc::clone(writer),
         request_id,
         // ALLOC: one action name a deferred answer, at most MAX_DEFERRED.

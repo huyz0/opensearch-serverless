@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use oss_transport::client::{CallError, Client, ClientConfig};
 use oss_transport::exception::RemoteException;
-use oss_transport::server::{Defer, Handler, Later, MAX_DEFERRED, Request};
+use oss_transport::server::{Defer, Handler, Later, Request};
 use oss_transport::stream::{Output, TaskId};
+use oss_transport::traffic::Traffic;
 
 use crate::support::*;
 
@@ -175,5 +176,73 @@ fn past_the_bound_no_answer_is_held_for_later() {
         assert_eq!(w.join().unwrap().unwrap(), b"ok");
     }
     assert!(eventually(|| server.deferred() == 0));
-    assert_eq!(MAX_DEFERRED, 4_096);
+}
+
+#[test]
+fn an_answer_sent_later_is_one_frame() {
+    let budget = budget();
+    let (park, parked) = parked();
+    let traffic = Arc::new(Traffic::default());
+    let server = serve(
+        config().counting_in(&traffic),
+        &budget,
+        handlers(vec![("test:park", park)]),
+    );
+    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let peer = peer(&server);
+    let waiting = {
+        let (client, peer) = (Arc::clone(&client), peer.clone());
+        thread::spawn(move || call_park(&client, &peer))
+    };
+    let later = parked.recv_timeout(Duration::from_secs(10)).unwrap();
+    let before = traffic.counts().tx_count;
+    later.answer(b"once");
+    assert_eq!(waiting.join().unwrap().unwrap(), b"once");
+    assert_eq!(traffic.counts().tx_count, before + 1, "no second frame");
+    // The socket is still in step: the next call is answered as its own.
+    assert_eq!(echo(&client, &peer, b"next", false).unwrap(), b"next");
+}
+
+#[test]
+fn a_guarded_handler_hands_its_answer_on_to_defer() {
+    use oss_transport::auth::{Guarded, MAC_HEADER};
+    use oss_transport::client::Call;
+
+    use crate::macs::{K1, NOW, auth, clock, holding, secrets};
+
+    let source = holding(Some(secrets(3, K1, None)));
+    let now = clock(NOW);
+    let receiver = Arc::new(auth("node-1/eph-1", &source, &now, 16));
+    let (send, parked) = channel();
+    let budget = budget();
+    let mut map = oss_transport::server::Handlers::new();
+    map.insert(
+        "test:park".into(),
+        Arc::new(Guarded::new(receiver, Park(Mutex::new(send)))),
+    );
+    let server = serve(config(), &budget, map);
+    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let peer = peer(&server);
+    let mut request = Vec::new();
+    TaskId::EMPTY
+        .write(&mut Output::new(&mut request, 1024))
+        .unwrap();
+    let mac = auth("s/1", &source, &now, 16)
+        .sign("test:park", &request, "node-1/eph-1", &[])
+        .unwrap();
+    let waiting = thread::spawn(move || {
+        let headers = vec![(MAC_HEADER.to_owned(), mac)];
+        let call = Call {
+            action: "test:park",
+            headers: &headers,
+            compress: false,
+            deadline: Instant::now() + Duration::from_secs(5),
+        };
+        client
+            .call(&peer, call, |o| o.bytes(&request))
+            .map(|a| a.message().to_vec())
+    });
+    let later = parked.recv_timeout(Duration::from_secs(10)).unwrap();
+    later.answer(b"guarded");
+    assert_eq!(waiting.join().unwrap().unwrap(), b"guarded");
 }
