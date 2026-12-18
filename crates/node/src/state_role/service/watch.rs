@@ -4,7 +4,7 @@
 //! the replica applied, which already covers the read barrier the first
 //! page passed, so a later answer is never older than the first.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,11 +20,9 @@ pub(super) const MAX_WAITERS: usize = 4_096;
 /// Bytes the held watches take at most, prefixes and fixed parts.
 pub(super) const MAX_WAITER_BYTES: usize = 4 << 20;
 
-// What a held watch takes besides its prefix.
-const FIXED: usize = 128;
-
-// The most changes read to tell which prefixes a batch touched.
-const CHANGED_MAX: usize = 10_000;
+// What a held watch takes besides its prefix: its slot, the deferred
+// answer and its entry, rounded up.
+const FIXED: usize = 512;
 
 // What a watch asked to be held for, while its first page is read.
 struct Hold {
@@ -50,6 +48,10 @@ pub(super) struct Waiters {
     bytes: usize,
     // The apply index the held watches were last looked at.
     seen: u64,
+    // The served range's epoch and pending split when last looked at.
+    mark: Option<(u64, Option<u64>)>,
+    // Pages read again for held watches, for tests of what a batch costs.
+    rereads: u64,
 }
 
 impl Waiters {
@@ -118,43 +120,53 @@ impl Waiters {
         });
     }
 
-    /// Looks at the held watches after a batch: answers those a change
-    /// landed under, those whose hold ran out, and all of them when the
-    /// replica no longer leads.
+    /// Looks at the held watches after a batch: reads again those a change
+    /// landed under (all of them when the changes are no longer kept or the
+    /// served range moved), answers each whose page is no longer empty, and
+    /// answers those whose hold ran out, and all of them when the replica no
+    /// longer leads.
     pub(super) fn serve(&mut self, raft: &Raft, now: Instant) {
         let applied = raft.applied_index();
+        let range = raft.kv().range();
+        let mark = (range.epoch, range.pending.as_ref().map(|p| p.child));
+        let moved = self.mark.replace(mark).is_some_and(|m| m != mark);
         if self.count == 0 {
             self.seen = applied;
             return;
         }
         let leads = raft.role() == Role::Leader;
-        // The keys changed since the last look; `None` when they cannot all
-        // be read, and every held watch is read again.
-        let changed: Option<Vec<String>> = if applied == self.seen {
-            Some(Vec::new())
-        } else {
-            match raft.watched(self.seen, "", CHANGED_MAX) {
-                Reply::Watched {
-                    events,
-                    more: false,
-                    ..
-                } => Some(events.into_iter().map(|c| c.key).collect()),
-                _ => None,
-            }
-        };
+        // The held prefixes a change landed under: each prefix of each
+        // changed key, looked up.
+        let mut touched: BTreeSet<String> = BTreeSet::new();
+        let mut every = moved;
+        if applied != self.seen && !every {
+            let held = &self.held;
+            every = !raft.changed_since(self.seen, &mut |key| {
+                for (i, _) in key.char_indices().chain([(key.len(), ' ')]) {
+                    let part = &key[..i];
+                    if held.contains_key(part) && !touched.contains(part) {
+                        // ALLOC: one held prefix a batch touched, at most one
+                        // per held prefix.
+                        touched.insert(part.to_owned());
+                    }
+                }
+            });
+        }
         self.seen = applied;
         let mut gone = 0_usize;
         let mut freed = 0_usize;
         for (prefix, list) in &mut self.held {
-            let touched = changed
-                .as_ref()
-                .is_none_or(|keys| keys.iter().any(|k| k.starts_with(prefix.as_str())));
+            let read = every || touched.contains(prefix);
+            if leads && !read && list.iter().all(|w| w.deadline > now) {
+                continue;
+            }
             for w in std::mem::take(list) {
                 let open = leads && w.deadline > now;
-                if open && !touched {
+                if open && !read {
                     list.push(w);
                     continue;
                 }
+                self.rereads = self.rereads.saturating_add(1);
                 let reply = raft.watched(w.after, prefix, w.max);
                 let empty = matches!(
                     &reply,
@@ -187,6 +199,12 @@ impl Waiters {
     /// Watches held now.
     pub(super) const fn count(&self) -> usize {
         self.count
+    }
+
+    /// Pages read again for held watches since the start.
+    #[cfg(test)]
+    pub(super) const fn rereads(&self) -> u64 {
+        self.rereads
     }
 
     /// The driver is leaving: every held watch is told to ask again.
@@ -302,5 +320,79 @@ mod tests {
         let got = replies.lock().unwrap();
         assert_eq!(got.len(), 4);
         assert!(got[1..].iter().all(|r| *r == Reply::Busy));
+    }
+
+    // A single replica that leads, its range set to `start..` when given.
+    fn leader(start: Option<&str>) -> Raft {
+        use oss_state::{Config, HardState, Raft};
+        let mut r = Raft::new(
+            0,
+            vec![0],
+            Config::default(),
+            HardState::default(),
+            Vec::new(),
+        );
+        for _ in 0..40 {
+            step(&mut r, oss_state::Input::Tick);
+        }
+        if let Some(start) = start {
+            let op = oss_state::Op::Range(oss_state::range::RangeOp::Init {
+                start: start.to_owned(),
+                end: None,
+            });
+            step(&mut r, oss_state::Input::Propose { req: 900, op });
+        }
+        r
+    }
+
+    fn step(r: &mut Raft, input: oss_state::Input) {
+        let mut next = Some(input);
+        while let Some(i) = next.take() {
+            for a in r.step(i) {
+                if let oss_state::Action::Persist(p) = a {
+                    next = Some(oss_state::Input::Synced { seq: p.seq });
+                }
+            }
+        }
+    }
+
+    fn put(r: &mut Raft, req: u64, key: &str) {
+        let op = oss_state::Op::Create {
+            key: key.to_owned(),
+            value: b"v".to_vec(),
+            rand: req,
+        };
+        step(r, oss_state::Input::Propose { req, op });
+    }
+
+    #[test]
+    fn a_batch_reads_again_only_the_watches_its_changes_fall_under_in_a_split_group() {
+        let mut raft = leader(Some("b/"));
+        assert_eq!(raft.role(), Role::Leader);
+        let now = Instant::now();
+        let later = now.checked_add(Duration::from_secs(9)).unwrap();
+        let answered = Arc::new(AtomicUsize::new(0));
+        let mut w = Waiters::default();
+        let token = raft.applied_index();
+        let held = Reply::Watched {
+            events: Vec::new(),
+            token,
+            more: false,
+        };
+        for req in 0..3 {
+            w.asked(req, &ask("b/w/"));
+            w.answer(req, held.clone(), counted(&answered), later, now);
+        }
+        w.serve(&raft, now);
+        put(&mut raft, 1, "b/x/1");
+        put(&mut raft, 2, "b/w");
+        w.serve(&raft, now);
+        assert_eq!(w.rereads(), 0, "no change under b/w/");
+        assert_eq!(w.count(), 3);
+        put(&mut raft, 3, "b/w/1");
+        w.serve(&raft, now);
+        assert_eq!(w.rereads(), 3);
+        assert_eq!(w.count(), 0);
+        assert_eq!(answered.load(Ordering::SeqCst), 3);
     }
 }

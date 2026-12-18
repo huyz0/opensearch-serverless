@@ -182,6 +182,22 @@ impl Raft {
     }
 }
 
+impl Raft {
+    /// Calls `key` with each register changed after apply index `after`,
+    /// in log order, up to the apply index; false when some of those changes
+    /// are no longer kept (nothing is called then).
+    pub fn changed_since(&self, after: u64, key: &mut dyn FnMut(&str)) -> bool {
+        if after < self.feed.floor || after > self.applied {
+            return false;
+        }
+        let start = self.feed.events.partition_point(|c| c.index <= after);
+        for change in self.feed.events.iter().skip(start) {
+            key(&change.key);
+        }
+        true
+    }
+}
+
 // Whether every key under `prefix` is in the group's bounds and outside a
 // frozen split: the keys under a prefix run from the prefix itself up to
 // before the first key that is not under it.

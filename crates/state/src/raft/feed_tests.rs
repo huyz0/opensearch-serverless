@@ -219,3 +219,24 @@ fn a_watch_on_a_prefix_the_range_does_not_wholly_serve_is_too_old() {
     assert_eq!(r.watched(at, "d/", 5), Reply::TooOld);
     assert_eq!(r.watched(at, "", 5), Reply::TooOld);
 }
+
+#[test]
+fn changed_since_names_every_key_after_a_token_or_says_some_are_gone() {
+    let cfg = Config {
+        feed_events: 2,
+        ..Config::default()
+    };
+    let mut r = Raft::new(0, vec![0], cfg, HardState::default(), Vec::new());
+    for _ in 0..40 {
+        sync_all(&mut r, Input::Tick);
+    }
+    let from = r.applied_index();
+    put(&mut r, 1, "a/1");
+    put(&mut r, 2, "b/1");
+    let mut keys = Vec::new();
+    assert!(r.changed_since(from, &mut |k| keys.push(k.to_owned())));
+    assert_eq!(keys, ["a/1", "b/1"]);
+    put(&mut r, 3, "c/1");
+    assert!(!r.changed_since(from, &mut |_| panic!("nothing is named")));
+    assert!(!r.changed_since(r.applied_index().saturating_add(1), &mut |_| {}));
+}

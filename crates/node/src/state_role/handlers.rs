@@ -127,6 +127,9 @@ fn map_write_ok(call: &oss_state::wire::Request, first: u64) -> bool {
     }
 }
 
+// Threads that write held watches' answers.
+const ANSWER_THREADS: usize = 4;
+
 fn bad(why: &str) -> RemoteException {
     RemoteException::status(why, "BAD_REQUEST")
 }
@@ -197,7 +200,8 @@ pub struct CallHandler {
     wait: Duration,
     // Held watches' answers, written by a thread of their own so the group's
     // driver never waits on a socket.
-    answers: Mutex<SyncSender<(Later, u64, Reply)>>,
+    // `None` when no answer thread started: watches are then not held.
+    answers: Option<Mutex<SyncSender<(Later, u64, Reply)>>>,
 }
 
 impl CallHandler {
@@ -213,26 +217,36 @@ impl CallHandler {
     pub fn over(groups: Arc<GroupSet>, wait: Duration) -> Self {
         // ALLOC: room for as many answers as the transport defers by default.
         let (tx, rx) = mpsc::sync_channel::<(Later, u64, Reply)>(MAX_DEFERRED);
-        // Ends when the handler, and every held watch's sender, is gone.
-        let spawned = thread::Builder::new()
-            .name("state-watch-answers".to_owned())
-            .spawn(move || {
-                for (later, group, reply) in rx {
-                    match frame_bytes(group, &reply) {
-                        Ok(bytes) => later.answer(&bytes),
-                        Err(e) => later.fail(e),
+        let rx = Arc::new(Mutex::new(rx));
+        // A few threads, so one caller that stops reading holds back only
+        // the answers its thread is writing. They end when the handler, and
+        // every held watch's sender, is gone.
+        let mut started = 0_usize;
+        for _ in 0..ANSWER_THREADS {
+            let rx = Arc::clone(&rx);
+            let spawned = thread::Builder::new()
+                .name("state-watch-answers".to_owned())
+                .spawn(move || {
+                    loop {
+                        let next = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                        let Ok((later, group, reply)) = next else {
+                            return;
+                        };
+                        match frame_bytes(group, &reply) {
+                            Ok(bytes) => later.answer(&bytes),
+                            Err(e) => later.fail(e),
+                        }
                     }
-                }
-            });
-        if spawned.is_err() {
-            oss_obs::warn!(
-                "state watch answers thread failed to start; held watches are answered with an error"
-            );
+                });
+            started = started.saturating_add(usize::from(spawned.is_ok()));
+        }
+        if started == 0 {
+            oss_obs::warn!("state watch answer threads failed to start; watches are not held");
         }
         Self {
             groups,
             wait,
-            answers: Mutex::new(tx),
+            answers: (started > 0).then(|| Mutex::new(tx)),
         }
     }
 
@@ -341,15 +355,14 @@ impl Handler for CallHandler {
         mut defer: Defer<'_>,
     ) -> Result<(), RemoteException> {
         let (group, call, service) = self.checked(request)?;
-        let Some(hold) = hold_of(&call) else {
+        let (Some(hold), Some(answers)) = (hold_of(&call), self.answers.as_ref()) else {
             return self.answer_now(group, call, &service, out);
         };
         // Past the transport's bound the watch is answered at once.
         let Some(later) = defer.take() else {
             return self.answer_now(group, call, &service, out);
         };
-        let tx = self
-            .answers
+        let tx = answers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();

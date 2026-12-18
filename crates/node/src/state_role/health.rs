@@ -3,11 +3,11 @@
 //! the longest has been, and how many restarts happened. Report only: the
 //! node stays ready, because a group down on this node leaves the other
 //! replicas their quorum, and a node-wide unready would drop roles that
-//! share the process.
+//! share the process. It also counts the watches the groups hold.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Instant;
 
 /// The state groups' health on one node.
@@ -15,6 +15,8 @@ use std::time::Instant;
 pub struct Health {
     down: Mutex<HashMap<u64, Instant>>,
     restarts: AtomicU64,
+    // The groups whose held watches are counted.
+    groups: Weak<super::groups::GroupSet>,
 }
 
 /// A reading of [`Health`].
@@ -26,9 +28,20 @@ pub struct Reading {
     pub longest_down_ms: u64,
     /// Groups opened again since the node started.
     pub restarts: u64,
+    /// Watches the groups' drivers hold now.
+    pub watchers: u64,
 }
 
 impl Health {
+    /// The health of `groups`, counting the watches they hold.
+    #[must_use]
+    pub fn watching(groups: &Arc<super::groups::GroupSet>) -> Self {
+        Self {
+            groups: Arc::downgrade(groups),
+            ..Self::default()
+        }
+    }
+
     /// `group` went down now (a repeat keeps the first time).
     pub fn went_down(&self, group: u64) {
         self.down
@@ -65,6 +78,14 @@ impl Health {
             longest_down_ms: longest
                 .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
             restarts: self.restarts.load(Ordering::Relaxed),
+            watchers: self.groups.upgrade().map_or(0, |groups| {
+                groups
+                    .ids()
+                    .into_iter()
+                    .filter_map(|id| groups.get(id)?.slot.get())
+                    .map(|s| s.watchers())
+                    .sum()
+            }),
         }
     }
 
@@ -74,8 +95,8 @@ impl Health {
         let r = self.read();
         // ALLOC: one stats line a read.
         format!(
-            "{{\"down\":{},\"longest_down_ms\":{},\"restarts\":{}}}",
-            r.down, r.longest_down_ms, r.restarts
+            "{{\"down\":{},\"longest_down_ms\":{},\"restarts\":{},\"watchers\":{}}}",
+            r.down, r.longest_down_ms, r.restarts, r.watchers
         )
     }
 }
@@ -104,12 +125,13 @@ mod tests {
             Reading {
                 down: 0,
                 longest_down_ms: 0,
-                restarts: 1
+                restarts: 1,
+                watchers: 0,
             }
         );
         assert_eq!(
             h.json(),
-            "{\"down\":0,\"longest_down_ms\":0,\"restarts\":1}"
+            "{\"down\":0,\"longest_down_ms\":0,\"restarts\":1,\"watchers\":0}"
         );
     }
 }

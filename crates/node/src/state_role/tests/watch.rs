@@ -97,6 +97,12 @@ fn held_watches_take_no_transport_worker() {
         .map(|_| spawn_watch(&cluster, "w/", from, Duration::from_secs(15)))
         .collect();
     cluster.wait("every watch held", |c| held(c) == 12);
+    // The node's group health reports them.
+    let reported: u64 = (0..3)
+        .filter_map(|i| cluster.members[i].starter.as_ref())
+        .map(|s| s.health().read().watchers)
+        .sum();
+    assert_eq!(reported, 12);
     let started = Instant::now();
     store.create("other/1", b"v").unwrap();
     let mut buf = [0_u8; 8];

@@ -108,6 +108,7 @@ impl ChildStarter {
     /// A starter for `groups`, sending through `link`.
     #[must_use]
     pub fn new(groups: Arc<GroupSet>, link: Arc<dyn Peer>, settings: ChildSettings) -> Arc<Self> {
+        let health = Arc::new(super::Health::watching(&groups));
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             groups,
@@ -116,7 +117,7 @@ impl ChildStarter {
             running: Mutex::new(Vec::new()),
             starting: Mutex::new(HashSet::new()),
             down: Mutex::new(std::collections::HashMap::new()),
-            health: Arc::default(),
+            health,
             supervisor: Mutex::new(None),
             dropped: Mutex::new(HashSet::new()),
             known: Mutex::new(std::collections::HashMap::new()),

@@ -377,6 +377,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
         );
         for call in calls {
             if call.deadline <= now {
+                call.slot.put(Reply::Busy);
                 continue;
             }
             let req = next_req;
