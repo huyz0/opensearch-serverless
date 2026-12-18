@@ -114,7 +114,7 @@ pub trait StateStore: Send + Sync {
     ///
     /// # Errors
     ///
-    /// The backend's, and [`BlobError::Protocol`] when racing writers kept
+    /// The backend's, and [`crate::BlobError::Protocol`] when racing writers kept
     /// moving the register.
     fn put(&self, key: &str, value: &[u8]) -> BlobResult<()> {
         shaped::put_by_registers(self, key, value)
@@ -127,7 +127,7 @@ pub trait StateStore: Send + Sync {
     ///
     /// # Errors
     ///
-    /// The backend's, and [`BlobError::Protocol`] when racing writers kept
+    /// The backend's, and [`crate::BlobError::Protocol`] when racing writers kept
     /// moving the register.
     fn remove(&self, key: &str) -> BlobResult<()> {
         shaped::remove_by_registers(self, key)
