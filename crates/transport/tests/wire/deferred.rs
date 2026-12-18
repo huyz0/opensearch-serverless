@@ -246,3 +246,64 @@ fn a_guarded_handler_hands_its_answer_on_to_defer() {
     later.answer(b"guarded");
     assert_eq!(waiting.join().unwrap().unwrap(), b"guarded");
 }
+
+/// Answers only through `handle`, as a handler that never defers does, so
+/// the guard's own `handle` runs.
+struct Plain<H>(H);
+
+impl<H: Handler> Handler for Plain<H> {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        self.0.handle(request, out)
+    }
+}
+
+/// Answers "plain".
+struct Answer;
+
+impl Handler for Answer {
+    fn handle(&self, _: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        out.bytes(b"plain")
+            .map_err(|_| RemoteException::status("answer", "INTERNAL_SERVER_ERROR"))
+    }
+}
+
+#[test]
+fn a_guarded_handler_answers_now_a_signed_request_and_refuses_an_unsigned_one() {
+    use oss_transport::auth::{Guarded, MAC_HEADER};
+    use oss_transport::client::Call;
+
+    use crate::macs::{K1, NOW, auth, clock, holding, secrets};
+
+    let source = holding(Some(secrets(3, K1, None)));
+    let now = clock(NOW);
+    let receiver = Arc::new(auth("node-1/eph-1", &source, &now, 16));
+    let budget = budget();
+    let mut map = oss_transport::server::Handlers::new();
+    map.insert(
+        "test:plain".into(),
+        Arc::new(Plain(Guarded::new(receiver, Answer))),
+    );
+    let server = serve(config(), &budget, map);
+    let client = Client::new(ClientConfig::default(), budget.clone());
+    let peer = peer(&server);
+    let mut request = Vec::new();
+    TaskId::EMPTY
+        .write(&mut Output::new(&mut request, 1024))
+        .unwrap();
+    let mac = auth("s/1", &source, &now, 16)
+        .sign("test:plain", &request, "node-1/eph-1", &[])
+        .unwrap();
+    let ask = |headers: &[(String, String)]| {
+        let call = Call {
+            action: "test:plain",
+            headers,
+            compress: false,
+            deadline: Instant::now() + Duration::from_secs(5),
+        };
+        client
+            .call(&peer, call, |o| o.bytes(&request))
+            .map(|a| a.message().to_vec())
+    };
+    assert_eq!(ask(&[(MAC_HEADER.to_owned(), mac)]).unwrap(), b"plain");
+    assert!(ask(&[]).is_err());
+}
