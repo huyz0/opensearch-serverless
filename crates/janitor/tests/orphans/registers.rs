@@ -41,3 +41,27 @@ fn an_orphans_commit_register_held_elsewhere_goes_with_its_blobs() {
         "the orphan's commit is left behind"
     );
 }
+
+#[test]
+fn a_dry_run_leaves_a_commit_register_held_elsewhere() {
+    let rig = Rig::new();
+    let state: Arc<dyn StateStore> = Arc::new(MemState::new(1 << 20));
+    let descriptors = DescriptorStore::new(rig.store(), BASE, DeleteMode::Conditional)
+        .unwrap()
+        .with_state(Arc::clone(&state));
+    let container = name("gone", U3, 0);
+    let commit = format!("d/segments/{container}/manifest");
+    rig.put(&format!("d/segments/{container}/a"), b"x");
+    state.create(&commit, b"m").unwrap();
+    let (pit, snap) = rig.sources();
+    let dry = Config {
+        dry_run: true,
+        ..LIVE
+    };
+    let done = Sweeper::new(rig.emulator.as_ref(), &descriptors, BASE, dry, &pit, &snap)
+        .slice(100)
+        .unwrap();
+    assert_eq!(done.orphans, 1);
+    assert!(rig.exists(&container));
+    assert!(state.read(&commit, &mut [0u8; 16]).unwrap().is_some());
+}

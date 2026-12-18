@@ -90,7 +90,7 @@ pub struct Purged {
 /// Removes every blob under each unpinned shard's storage path of
 /// incarnation `uuid` of `index`: its segments, manifest and logs; with
 /// `registers` (the deployment's register store when it is not the object
-/// store's own), then the shard's commit register there. Best
+/// store's own), the shard's commit register there first. Best
 /// effort a shard, as the Java's: a failure leaves storage, which costs
 /// money, and is counted rather than failing a delete that already
 /// happened.
@@ -116,11 +116,13 @@ pub(crate) fn purge(
         let at = ShardRef { index, uuid, shard };
         let path = at.base_path(base)?;
         let commit = at.manifest_key(base)?;
-        // The commit register goes last, once the blobs it names are gone.
-        let cleared = clear(store, &path).and_then(|()| match registers {
-            Some(registers) => Ok(registers.remove(&commit)?),
+        // A commit register held elsewhere goes first: while blobs are
+        // left, the orphan sweep still lists the container and finishes it.
+        let cleared = match registers {
+            Some(registers) => registers.remove(&commit).map_err(MetaError::from),
             None => Ok(()),
-        });
+        }
+        .and_then(|()| clear(store, &path));
         if cleared.is_err() {
             purged.failed = purged.failed.saturating_add(1);
         }

@@ -12,7 +12,7 @@ use crate::JanitorError;
 /// deletes what it lists, the register last; returns how many blobs it held.
 /// A blob already gone counts as deleted: another slice's work. With
 /// `registers` (the deployment's register store when it is not the object
-/// store's own), the commit register is removed there, last.
+/// store's own), the commit register is removed there first.
 ///
 /// Cost: `max(1, ceil(b / 1000))` LISTs, `ceil(b / 1000)` DELETE batches and
 /// one DELETE of the register for `b` blobs.
@@ -22,6 +22,11 @@ pub(super) fn purge(
     dry_run: bool,
 ) -> Result<u64, JanitorError> {
     let register = format!("{prefix}{MANIFEST}");
+    // A commit register held elsewhere goes first: while blobs are left,
+    // the next cycle still lists the container and finishes it.
+    if let (Some(registers), false) = (registers, dry_run) {
+        registers.remove(&register)?;
+    }
     let mut counted = 0u64;
     let mut register_seen = false;
     let mut after: Option<String> = None;
@@ -58,9 +63,6 @@ pub(super) fn purge(
         if !dry_run {
             store.delete(&register)?;
         }
-    }
-    if let (Some(registers), false) = (registers, dry_run) {
-        registers.remove(&register)?;
     }
     Ok(counted)
 }

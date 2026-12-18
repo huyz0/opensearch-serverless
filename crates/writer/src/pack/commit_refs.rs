@@ -105,7 +105,8 @@ impl CommitReferences {
     }
 
     /// A register's value, `None` when absent: one read through a buffer
-    /// of [`MAX_REGISTER_BYTES`], kept for the next.
+    /// of [`MAX_REGISTER_BYTES`], kept for the next. An empty object reads
+    /// as absent, as every register reader takes it; no writer makes one.
     fn register(&self, key: &str) -> Result<Option<Vec<u8>>, PackError> {
         let mut buf = self.buf.lock().unwrap_or_else(PoisonError::into_inner);
         // ALLOC: one buffer a source, MAX_REGISTER_BYTES, on its first read.
