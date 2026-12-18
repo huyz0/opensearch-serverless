@@ -287,6 +287,22 @@ fn a_node_with_only_its_catalog_held_elsewhere_keeps_config_and_commits_in_the_b
             .is_some()
     };
     assert!(bucket(&config_key) && bucket(&commit));
+    // The catalog names `docs` in the register store; its commit is read
+    // from the bucket.
+    let mut record = IndexRecord::new("docs", "docs-uuid", 1);
+    record.mapping = Some(Cow::Borrowed(r#"{"properties":{"n":{"type":"integer"}}}"#));
+    MetaRegisters::catalog_in(Arc::clone(&state))
+        .descriptors(
+            Arc::clone(&spy.inner) as Arc<dyn BlobStore>,
+            "",
+            DeleteMode::Conditional,
+        )
+        .expect("catalog")
+        .create(&record, 1, &mut vec![0u8; 1 << 20])
+        .expect("created");
+    let found = call(&r, "POST", "/docs/_search", Some("{}"));
+    assert_eq!(found.status, 200, "{}", found.text());
+    assert!(found.text().contains(r#""_id":"1""#), "{}", found.text());
     let seen = spy.keys.lock().expect("keys");
     let catalog: Vec<&String> = seen
         .iter()

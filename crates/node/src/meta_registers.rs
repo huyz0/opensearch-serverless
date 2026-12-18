@@ -116,7 +116,12 @@ impl MetaRegisters {
         deletes: DeleteMode,
     ) -> Result<DescriptorStore, MetaError> {
         let made = DescriptorStore::new(store, base, deletes)?;
-        Ok(apply(made, &self.catalog, DescriptorStore::with_state))
+        let made = apply(made, &self.catalog, DescriptorStore::with_state);
+        // The shards' registers it names live in their own home.
+        Ok(match &self.shards {
+            Some(held) => made.with_shard_registers(Arc::clone(held)),
+            None => made.with_shard_registers_in_the_object_store(),
+        })
     }
 
     /// The change stripes under `base`.
@@ -159,7 +164,7 @@ impl MetaRegisters {
         clock: PitClock,
     ) -> Result<PointInTimeStore, MetaError> {
         let made = PointInTimeStore::new(store, base, clock)?;
-        Ok(apply(made, &self.catalog, PointInTimeStore::with_state))
+        Ok(apply(made, &self.shards, PointInTimeStore::with_state))
     }
 
     /// The snapshot taker under `base`.

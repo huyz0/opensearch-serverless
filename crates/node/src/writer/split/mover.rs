@@ -172,7 +172,7 @@ impl WriterRole {
                     uuid: &index.uuid,
                 };
                 build_with_format(
-                    (&ctx.store, ctx.descriptors.registers().as_ref()),
+                    (&ctx.store, ctx.descriptors.shard_registers().as_ref()),
                     &ctx.base,
                     at,
                     layout,

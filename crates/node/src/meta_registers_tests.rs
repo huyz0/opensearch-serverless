@@ -282,3 +282,54 @@ fn a_pooled_store_names_the_held_registers_only() {
     let plain = MetaRegisters::default().pooled(Emulator::new(1 << 20, 5), pool());
     assert!(plain.registers().is_none());
 }
+
+/// Runs `read` with only the catalog held, in a counted store: it reads the
+/// bucket and never the register store.
+fn reads_the_bucket_with_the_catalog_held(read: impl Fn(&MetaRegisters, Arc<dyn BlobStore>)) {
+    let emulator = Arc::new(Emulator::new(16 << 20, 3));
+    let counts = Arc::new(StateCounts::new("test"));
+    let state = MeteredState::new(Arc::new(MemState::new(1 << 20)), Arc::clone(&counts));
+    let registers = MetaRegisters::catalog_in(Arc::new(state));
+    read(&registers, emulator.clone());
+    assert_eq!(
+        counts.count(StateOp::Read),
+        0,
+        "the register store was not read"
+    );
+    assert!(bucket_reads(&emulator) > 0, "the bucket was");
+}
+
+#[test]
+fn the_shards_registers_stay_in_the_bucket_with_the_catalog_held() {
+    reads_the_bucket_with_the_catalog_held(|r, blob| {
+        let (clock, oracle) = oracle(&bucket());
+        let heads = r.heads(blob, BASE, (clock, 30_000), oracle).unwrap();
+        assert!(heads.read("logs", 0).unwrap().is_none());
+    });
+    reads_the_bucket_with_the_catalog_held(|r, blob| {
+        let heads = r.head_registers(blob, BASE).unwrap();
+        assert!(heads.read_all_of("logs", 1, "u1").unwrap().is_empty());
+    });
+    reads_the_bucket_with_the_catalog_held(|r, blob| {
+        let buckets = r.buckets(blob, BASE, ManifestWrite::Json);
+        assert!(buckets.read("b0").unwrap().is_none());
+    });
+    // What the catalog's readers of shard registers are handed.
+    reads_the_bucket_with_the_catalog_held(|r, blob| {
+        let d = r.descriptors(blob, BASE, DeleteMode::Conditional).unwrap();
+        assert!(d.registers_elsewhere() && !d.shard_registers_elsewhere());
+        let key = ShardRef {
+            index: "logs",
+            uuid: "u1",
+            shard: 0,
+        }
+        .manifest_key(BASE)
+        .unwrap();
+        assert!(
+            d.shard_registers()
+                .read(&key, &mut [0u8; 64])
+                .unwrap()
+                .is_none()
+        );
+    });
+}

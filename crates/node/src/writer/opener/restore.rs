@@ -39,7 +39,7 @@ impl HeadOpener {
             // A member with no commit yet restores nothing.
             (true, None, _) => Ok(()),
             (false, _, None) => restore(
-                self.descriptors.registers().as_ref(),
+                self.descriptors.shard_registers().as_ref(),
                 store,
                 &self.base,
                 at,
