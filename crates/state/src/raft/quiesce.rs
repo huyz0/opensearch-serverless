@@ -115,6 +115,32 @@ impl Raft {
         self.probe = None;
     }
 
+    /// Whether `msg` is a heartbeat a quiet follower heard the like of
+    /// before its leader's order to go quiet, overtaken by that order on
+    /// the way: nothing new (no entries, no newer commit, no newer `ctx`),
+    /// so it is dropped rather than wake the follower of a leader that
+    /// sends nothing more. A leader that wakes sends a newer `ctx`.
+    pub(super) fn stale_beat(&self, from: NodeId, msg: &Msg) -> bool {
+        let Msg::Append {
+            term,
+            entries,
+            commit,
+            ctx,
+            ..
+        } = msg
+        else {
+            return false;
+        };
+        self.quiet
+            && self.role == Role::Follower
+            && self.leader == Some(from)
+            && *term == self.term
+            && entries.is_empty()
+            && *commit <= self.commit
+            && self.heard.0 == self.term
+            && *ctx <= self.heard.1
+    }
+
     /// A quiet follower told by its leader's node that the leader is stuck
     /// wakes as for a leader whose node left ([`Self::leader_gone`]); an
     /// awake one's own timer already runs.
@@ -182,29 +208,39 @@ impl Raft {
         if self.role == Role::Leader {
             self.elapsed = 0;
             self.active = std::collections::BTreeSet::from([self.id]);
+            // Its heartbeats from now on are newer than any a quiet
+            // follower heard before going quiet.
+            self.ctx = inc(self.ctx);
             // Heartbeats from the next tick; a call that woke it sends its
             // own round now.
             self.heartbeat = self.cfg.heartbeat_ticks;
         } else if vote {
             let hb = self.cfg.heartbeat_ticks;
             self.elapsed = self.cfg.election_ticks.saturating_sub(hb.saturating_mul(2));
-            // It campaigns soon after its lease ends (spread over up to
-            // half an election timeout so woken followers rarely split the
-            // vote), unless its leader answers the ask first; once the
-            // leader is heard its own timeout rules again.
+            // It campaigns once a whole election timeout passes from its
+            // ask to the leader unheard, as an awake follower waits for a
+            // silent leader (give or take a heartbeat), and asks again soon
+            // if that first round goes unanswered; once the leader is heard
+            // its own timeout rules again.
             let e = self.cfg.election_ticks;
-            let spread = hb.max(e.checked_div(2).unwrap_or(0));
-            let jitter = self
-                .rand()
-                .checked_rem(u64::from(spread).saturating_add(1))
-                .unwrap_or(0);
-            self.soon = Some(e.saturating_add(u32::try_from(jitter).unwrap_or(0)));
+            let jitter = self.jitter(hb);
+            self.soon = Some(self.elapsed.saturating_add(e).saturating_add(jitter));
+            self.retry = true;
             if let Some(leader) = self.leader.filter(|l| *l != self.id) {
                 self.send(leader, Msg::Ping { term: self.term });
             }
         } else {
             self.elapsed = 0;
         }
+    }
+
+    // A random count of ticks from 0 to `most`.
+    pub(super) fn jitter(&mut self, most: u32) -> u32 {
+        let r = self
+            .rand()
+            .checked_rem(u64::from(most).saturating_add(1))
+            .unwrap_or(0);
+        u32::try_from(r).unwrap_or(0)
     }
 
     /// Leaves quiet with no wake-up work, for a change of role.

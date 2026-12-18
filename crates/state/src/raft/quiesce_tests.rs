@@ -422,11 +422,30 @@ fn a_woken_quiet_follower_asks_its_leader_and_campaigns_soon_after_its_lease() {
                 .any(|(_, m)| matches!(m, Msg::PreVote { .. }))
         })
         .expect("a campaign");
-    // Its lease of two heartbeats, then at most half an election timeout.
-    let spread = hb.max(r.cfg.election_ticks / 2);
+    // A whole election timeout from its ask unheard, as an awake follower
+    // waits, then at most a heartbeat more.
+    let e = r.cfg.election_ticks;
     let ticks = u32::try_from(ticks).unwrap();
-    assert!(ticks + 1 >= hb * 2, "{ticks} ticks: inside the lease");
-    assert!(ticks < hb * 2 + spread + 1, "{ticks} ticks");
+    assert!(
+        ticks + 1 >= e,
+        "{ticks} ticks: sooner than an awake follower"
+    );
+    assert!(ticks < e + hb + 1, "{ticks} ticks");
+    // Its pre-vote unanswered (the other follower, woken by it, is in its
+    // lease), it asks again just after that lease, not a whole timeout on.
+    let again = (0..e.saturating_mul(3))
+        .position(|_| {
+            sends(&sync_all(&mut r, Input::Tick))
+                .iter()
+                .any(|(_, m)| matches!(m, Msg::PreVote { .. }))
+        })
+        .expect("a second round");
+    let again = u32::try_from(again).unwrap();
+    assert!(
+        again + 1 > hb * 2,
+        "{again} ticks: inside the other's lease"
+    );
+    assert!(again < hb * 3 + 2, "{again} ticks");
     // Once its leader is heard, its own timeout rules again.
     let mut r = follower(Bug::None);
     sync_all(&mut r, append(2, Vec::new(), 2));

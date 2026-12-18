@@ -146,6 +146,7 @@ impl Raft {
         self.leader = Some(from);
         self.elapsed = 0;
         self.soon = None;
+        self.retry = false;
         let term = self.term;
         if self.installing == Some(index) && offset > 0 {
             // Loading the file: a late copy of a piece changes nothing.

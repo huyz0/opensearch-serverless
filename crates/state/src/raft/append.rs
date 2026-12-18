@@ -24,7 +24,11 @@ impl Raft {
         self.leader = Some(from);
         self.elapsed = 0;
         self.soon = None;
+        self.retry = false;
         let term = self.term;
+        if self.heard.0 != term || self.heard.1 < ctx {
+            self.heard = (term, ctx);
+        }
         let covered = prev_index < self.snap_index;
         if prev_index > self.last_index()
             || (!covered && self.term_at(prev_index) != Some(prev_term))

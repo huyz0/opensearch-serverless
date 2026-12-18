@@ -17,6 +17,10 @@ pub struct SimConfig {
     pub delay: (u64, u64),
     /// Fsync time, in ticks, from and to.
     pub fsync: (u64, u64),
+    /// Ticks of virtual time between two of a replica's clock ticks, drawn
+    /// for each replica at its start, from and to: replicas whose clocks
+    /// run at different rates.
+    pub skew: (u64, u64),
     /// Chance in a thousand that each unsynced write survives a crash
     /// (a prefix of them does).
     pub torn: u64,
@@ -70,6 +74,7 @@ impl SimConfig {
             dup: 0,
             delay: (1, 3),
             fsync: (1, 3),
+            skew: (1, 3),
             torn: 500,
             raft: Config {
                 seed,

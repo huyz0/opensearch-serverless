@@ -73,6 +73,7 @@ pub struct Sim {
     pub(super) queue: BTreeMap<(u64, u64), Event>,
     pub(super) nodes: Vec<Node>,
     pub(super) blocked: BTreeSet<(NodeId, NodeId)>,
+    pub(super) paused: BTreeMap<NodeId, u64>,
     pub(super) leaders: BTreeMap<u64, NodeId>,
     pub(super) applied: BTreeMap<u64, u64>,
     pub(super) state_at: BTreeMap<u64, u64>,
@@ -100,6 +101,7 @@ impl Sim {
             queue: BTreeMap::new(),
             nodes: Vec::new(),
             blocked: BTreeSet::new(),
+            paused: BTreeMap::new(),
             leaders: BTreeMap::new(),
             applied: BTreeMap::new(),
             state_at: BTreeMap::new(),
@@ -169,7 +171,8 @@ impl Sim {
         let voters = self.voters(id);
         let mut cfg = self.cfg.raft.clone();
         cfg.seed = self.cfg.seed ^ self.rng.draw();
-        let period = self.rng.range(1, 3);
+        let (lo, hi) = self.cfg.skew;
+        let period = self.rng.range(lo, hi);
         let Some(node) = self.nodes.get_mut(id as usize) else {
             return;
         };
@@ -414,6 +417,10 @@ impl Sim {
     }
 
     fn handle(&mut self, event: Event) {
+        if let Some(at) = self.held(&event) {
+            self.schedule(at.saturating_sub(self.now), event);
+            return;
+        }
         match event {
             Event::Tick { node, epoch } => {
                 let Some(n) = self.nodes.get(node as usize) else {

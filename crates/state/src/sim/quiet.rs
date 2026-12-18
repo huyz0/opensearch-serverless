@@ -4,7 +4,7 @@
 //!
 //! [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
 
-use super::cluster::Sim;
+use super::cluster::{Event, Sim};
 use crate::command::NodeId;
 
 impl Sim {
@@ -12,6 +12,26 @@ impl Sim {
     #[must_use]
     pub fn sent(&self) -> u64 {
         self.sent
+    }
+
+    /// Stalls replica `id` for `ticks`, as a paused process: nothing it is
+    /// sent is handled, its clock does not tick and its disk reports
+    /// nothing until then; all of it is handled when the pause ends.
+    pub fn pause(&mut self, id: NodeId, ticks: u64) {
+        self.paused.insert(id, self.now.saturating_add(ticks));
+    }
+
+    /// When an event for a paused replica may be handled, if not now.
+    pub(super) fn held(&self, event: &Event) -> Option<u64> {
+        let node = match event {
+            Event::Tick { node, .. }
+            | Event::SyncDone { node, .. }
+            | Event::SnapDone { node, .. }
+            | Event::Request { node, .. } => *node,
+            Event::Deliver { to, .. } => *to,
+            Event::Restart { .. } | Event::Reply { .. } => return None,
+        };
+        self.paused.get(&node).copied().filter(|at| *at > self.now)
     }
 
     /// The replicas that are up and quiet.
@@ -47,7 +67,7 @@ impl Sim {
             let coming = self
                 .queue
                 .values()
-                .any(|e| matches!(e, super::cluster::Event::Deliver { to, .. } if *to == id));
+                .any(|e| matches!(e, Event::Deliver { to, .. } if *to == id));
             if let Some(r) = n.raft.as_ref().filter(|r| r.quiet() && r.term() == term)
                 && r.applied_index() < commit
                 && !coming

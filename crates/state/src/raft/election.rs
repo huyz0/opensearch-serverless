@@ -36,7 +36,7 @@ impl Raft {
                 self.heartbeat = 0;
                 self.broadcast_append();
             }
-        } else if self.elapsed >= self.soon.map_or(self.timeout, |s| s.min(self.timeout)) {
+        } else if self.elapsed >= self.soon.unwrap_or(self.timeout) {
             // Only a voter campaigns: a learner, or a replica no
             // configuration names yet, waits to be led.
             if self.is_voter() {
@@ -62,6 +62,13 @@ impl Raft {
         self.leader = None;
         self.votes = BTreeMap::new();
         self.reset_timer();
+        if std::mem::take(&mut self.retry) {
+            // A peer woken by this round refuses it for two heartbeats.
+            let hb = self.cfg.heartbeat_ticks;
+            let at = hb.saturating_mul(2).saturating_add(1);
+            let jitter = self.jitter(hb);
+            self.soon = Some(at.saturating_add(jitter));
+        }
         let (last_index, last_term) = (self.last_index(), self.last_term());
         let term = inc(self.term);
         for peer in self.voter_peers() {
@@ -209,6 +216,9 @@ impl Raft {
                 }
                 _ => {}
             }
+            return;
+        }
+        if self.stale_beat(from, &msg) {
             return;
         }
         // Only a request that passed the filters above wakes a quiet

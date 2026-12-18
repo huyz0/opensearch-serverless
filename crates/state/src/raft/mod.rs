@@ -84,9 +84,17 @@ pub struct Raft {
     elapsed: u32,
     heartbeat: u32,
     timeout: u32,
-    // A woken quiet follower's sooner campaign tick, until its leader is
-    // heard again (ADR 0909 P8).
+    // A woken quiet follower's campaign tick, in place of its randomised
+    // timeout, until its leader is heard again (ADR 0909 P8).
     soon: Option<u32>,
+    // Whether its first campaign after such a wake, if unanswered, is
+    // retried soon (just after a peer's vote-wake lease) rather than after
+    // a whole timeout.
+    retry: bool,
+    // The term and newest `ctx` of the leader's appends heard as a
+    // follower: a quiet follower drops an older heartbeat that arrives
+    // after the order to go quiet.
+    heard: (u64, u64),
     rng: u64,
     // Quiet (ADR 0909 P5): asleep, idle leader ticks, and the probe round.
     quiet: bool,
@@ -168,6 +176,8 @@ impl Raft {
             heartbeat: 0,
             timeout: 0,
             soon: None,
+            retry: false,
+            heard: (0, 0),
             quiet: false,
             idle: 0,
             probe: None,
@@ -469,5 +479,7 @@ mod figure8_tests;
 mod quiesce_tests;
 #[cfg(test)]
 mod split_member_tests;
+#[cfg(test)]
+mod stale_beat_tests;
 #[cfg(test)]
 mod tests;
