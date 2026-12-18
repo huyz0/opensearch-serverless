@@ -109,6 +109,8 @@ pub struct DeadLogParts {
     pub heads: Arc<ShardHeadStore>,
     /// The index descriptors.
     pub descriptors: Arc<DescriptorStore>,
+    /// Where the node's registers are: the commit registers' reads.
+    pub registers: MetaRegisters,
     /// The store logs and commits are read from.
     pub store: Arc<dyn BlobStore>,
     /// The deployment's base path.
@@ -142,11 +144,7 @@ impl DeadLogPass {
         }
         Self {
             logs,
-            commits: StoreCommits::new(
-                &MetaRegisters::of(&parts.descriptors),
-                parts.store,
-                &parts.base,
-            ),
+            commits: StoreCommits::new(&parts.registers, parts.store, &parts.base),
             membership: parts.membership,
             heads: parts.heads,
             descriptors: parts.descriptors,

@@ -1,22 +1,21 @@
 //! The small reads and conversions a node start leans on.
-
 mod ramp_feed;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use oss_blob::BlobStore;
-use oss_cluster::lease::Membership;
+use oss_cluster::{LeaseClock, lease::Membership};
 use oss_format::{NodeLease, NodeLogEpoch};
+use oss_mem::MemoryBudget;
+use oss_meta::DeleteMode;
 
 use super::{BootError, NodeConfig, StoreChoice};
 use crate::cluster_owner::IndexSource;
 use crate::descriptor_routes::DescriptorRoutes;
+use crate::meta_registers::MetaRegisters;
 use crate::push_link::Leases;
 use crate::writer::{LiveLeases, OrphanParts, OrphanTimer, Routes, TombstoneParts, TombstonePass};
-use oss_cluster::LeaseClock;
-use oss_mem::MemoryBudget;
-use oss_meta::DeleteMode;
 
 /// The buffer a lease register is read through.
 const LEASE_BUFFER: usize = 1 << 16;
@@ -96,7 +95,7 @@ pub(super) fn address_bytes(node_id: &str) -> [u8; 6] {
 /// The pass that removes the tombstones of deleted indexes, which the one
 /// node ranked to sweep runs once every `OSS_TOMBSTONE_SWEEP_MS`.
 pub(super) fn tombstone_pass(
-    (config, registers): (&NodeConfig, &crate::meta_registers::MetaRegisters),
+    (config, registers): (&NodeConfig, &MetaRegisters),
     store: &Arc<dyn BlobStore>,
     budget: &MemoryBudget,
     clock: Arc<dyn LeaseClock>,
@@ -153,7 +152,7 @@ const BUCKET_MEMBER_GRACE_MILLIS: i64 = 3_600_000;
 /// The orphan-shard sweep, which the one node ranked to sweep runs once every
 /// `OSS_ORPHAN_SLICE_MS`; nothing for a budget of 0.
 pub(super) fn orphan_sweep(
-    (config, registers): (&NodeConfig, &crate::meta_registers::MetaRegisters),
+    (config, registers): (&NodeConfig, &MetaRegisters),
     store: &Arc<dyn BlobStore>,
     budget: &MemoryBudget,
     clock: Arc<dyn LeaseClock>,
@@ -334,7 +333,7 @@ pub(super) fn own_lease(
 
 /// The bucket wiring, only when `serverless.buckets.enabled` is on.
 pub(super) fn bucket_wiring(
-    config: &NodeConfig,
+    (config, registers): (&NodeConfig, &MetaRegisters),
     store: &Arc<dyn BlobStore>,
     descriptors: &Arc<oss_meta::DescriptorStore>,
     clock: &Arc<dyn LeaseClock>,
@@ -348,6 +347,7 @@ pub(super) fn bucket_wiring(
     let write = settings::manifest_write(defaults).map_err(bad)?;
     let limits = settings::limits(defaults).map_err(bad)?;
     Ok(Some(Arc::new(crate::writer::BucketWiring::new(
+        registers,
         Arc::clone(store),
         &config.base,
         Arc::clone(descriptors),
@@ -359,7 +359,7 @@ pub(super) fn bucket_wiring(
 
 /// The shard head store, routing bucketed members when the wiring is built.
 pub(super) fn head_store(
-    (config, registers): (&NodeConfig, &crate::meta_registers::MetaRegisters),
+    (config, registers): (&NodeConfig, &MetaRegisters),
     store: &Arc<dyn BlobStore>,
     clock: &Arc<dyn LeaseClock>,
     oracle: &Arc<oss_cluster::LivenessOracle>,

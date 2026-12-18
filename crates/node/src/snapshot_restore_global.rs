@@ -280,7 +280,15 @@ mod tests {
         );
         let descriptors =
             DescriptorStore::new(Arc::clone(blobs), "", DeleteMode::Conditional).unwrap();
-        SnapshotRestoreService::new(Arc::clone(blobs), "", descriptors, deletes, clock, true, 64)
+        SnapshotRestoreService::new(
+            (Default::default(), Arc::clone(blobs)),
+            "",
+            descriptors,
+            deletes,
+            clock,
+            true,
+            64,
+        )
     }
 
     // A cancelled step counts what it did not apply, asks the store for

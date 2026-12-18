@@ -109,7 +109,7 @@ pub(crate) fn mount(
     store: &Arc<dyn oss_blob::BlobStore>,
     role: &Arc<WriterRole>,
 ) -> Result<Router, crate::assemble::AssembleError> {
-    if config.registers.elsewhere().is_some() {
+    if config.registers.shards_elsewhere().is_some() {
         // A split publishes its halves' commits to the object store's
         // registers (docs/specs/metadata-on-state), where a node keeping
         // its registers elsewhere would never read them: no split is armed

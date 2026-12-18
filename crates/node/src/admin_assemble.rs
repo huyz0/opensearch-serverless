@@ -82,6 +82,7 @@ pub(crate) fn register(
                 .map_err(store_error)?;
             Some(Arc::new(
                 crate::snapshot_take_route::SnapshotTakeService::new(
+                    config.registers.clone(),
                     Arc::clone(store),
                     &config.base,
                     descriptors,

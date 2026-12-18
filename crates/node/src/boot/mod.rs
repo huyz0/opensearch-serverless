@@ -114,8 +114,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let inherited = earlier_epochs(store.as_ref(), &config.base, &config.node_id)?;
     let first_epoch = support::next_epoch(&inherited);
 
-    // The transport listens before the lease names its address; what it
-    // answers is filled in once the roles exist.
+    // The transport listens before the lease names its address; its answers wait for the roles.
     let secrets = TransportSecretStore::new(Arc::clone(&store), &config.base, Arc::clone(&clock))
         .map_err(cluster)?;
     let auth = Arc::new(Authenticator::new(
@@ -178,7 +177,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             .map_err(cluster)
     };
     let descriptors = Arc::new(catalog()?);
-    let buckets = support::bucket_wiring(config, &store, &descriptors, &clock)?;
+    let buckets = support::bucket_wiring((config, &registers), &store, &descriptors, &clock)?;
     let heads = support::head_store(
         (config, &registers),
         &store,
@@ -434,6 +433,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             membership: Arc::clone(&membership),
             heads: Arc::clone(&heads),
             descriptors: Arc::clone(&descriptors),
+            registers: registers.clone(),
             store: Arc::clone(&store),
             base: config.base.clone(),
             node_id: config.node_id.clone(),

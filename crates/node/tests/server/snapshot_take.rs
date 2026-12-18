@@ -53,6 +53,7 @@ fn rig_with(take: bool, config: BudgetConfig, system: &str) -> Rig {
     let taker = take.then(|| {
         Arc::new(
             SnapshotTakeService::new(
+                Default::default(),
                 Arc::clone(&blobs),
                 "",
                 DescriptorStore::new(Arc::clone(&blobs), "", DeleteMode::Conditional).unwrap(),

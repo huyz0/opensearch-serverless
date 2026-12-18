@@ -72,6 +72,7 @@ fn rig(collector: &str) -> Rig {
     let clock = Arc::clone(&now);
     let pass = DeadLogPass::new(
         DeadLogParts {
+            registers: Default::default(),
             membership: later,
             heads,
             descriptors: Arc::clone(&descriptors),

@@ -75,8 +75,14 @@ fn admin(
         Arc::clone(&clock),
     ));
     let taker = Arc::new(
-        SnapshotTakeService::new(Arc::clone(blobs), "", descriptors(), Arc::clone(&clock))
-            .with_capture_global_state(true),
+        SnapshotTakeService::new(
+            Default::default(),
+            Arc::clone(blobs),
+            "",
+            descriptors(),
+            Arc::clone(&clock),
+        )
+        .with_capture_global_state(true),
     );
     let deletes = Arc::new(
         DeleteService::new(
@@ -91,7 +97,7 @@ fn admin(
         .unwrap(),
     );
     let restorer = Arc::new(SnapshotRestoreService::new(
-        Arc::clone(blobs),
+        (Default::default(), Arc::clone(blobs)),
         "",
         descriptors(),
         deletes,

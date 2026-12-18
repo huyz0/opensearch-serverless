@@ -26,20 +26,33 @@ use oss_writer::pack::{CommitReferences, IndexHolds, PackError};
 use oss_writer::publish::{OwnRegister, PublishError, ShardPublisher};
 use oss_writer::takeover::HeadWriters;
 
-/// The register store a node's metadata lives in: the object store's own
-/// registers by default, or one store every node of the deployment shares.
+/// The register stores a node's metadata lives in, one home a family: the
+/// object store's own registers by default, or one store every node of the
+/// deployment shares. The catalog (names, descriptors, change stripes,
+/// points in time), the cluster configuration and the shards' registers
+/// (heads, commit registers, bucket manifests) each have a home, so the
+/// catalog can move while the shards' registers stay where they publish.
 #[derive(Clone, Default)]
 pub struct MetaRegisters {
-    held: Option<Arc<dyn StateStore>>,
+    catalog: Option<Arc<dyn StateStore>>,
+    config: Option<Arc<dyn StateStore>>,
+    shards: Option<Arc<dyn StateStore>>,
 }
 
 impl fmt::Debug for MetaRegisters {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.held.is_some() {
-            "MetaRegisters(elsewhere)"
-        } else {
-            "MetaRegisters(object store)"
-        })
+        let home = |held: &Option<Arc<dyn StateStore>>| {
+            if held.is_some() {
+                "elsewhere"
+            } else {
+                "object store"
+            }
+        };
+        f.debug_struct("MetaRegisters")
+            .field("catalog", &home(&self.catalog))
+            .field("config", &home(&self.config))
+            .field("shards", &home(&self.shards))
+            .finish()
     }
 }
 
@@ -48,31 +61,43 @@ impl MetaRegisters {
     /// a deployment must use the same store.
     #[must_use]
     pub fn held_in(state: Arc<dyn StateStore>) -> Self {
-        Self { held: Some(state) }
-    }
-
-    /// The registers `descriptors` was built with, for a part handed only
-    /// the catalog.
-    #[must_use]
-    pub fn of(descriptors: &DescriptorStore) -> Self {
         Self {
-            held: descriptors
-                .registers_elsewhere()
-                .then(|| Arc::clone(descriptors.registers())),
+            catalog: Some(Arc::clone(&state)),
+            config: Some(Arc::clone(&state)),
+            shards: Some(state),
         }
     }
 
-    /// The store the registers are in when it is not the object store.
+    /// The catalog's registers in `state`; the cluster configuration and the
+    /// shards' registers stay in the object store. Every node of a
+    /// deployment must use the same.
     #[must_use]
-    pub fn elsewhere(&self) -> Option<&Arc<dyn StateStore>> {
-        self.held.as_ref()
+    pub fn catalog_in(state: Arc<dyn StateStore>) -> Self {
+        Self {
+            catalog: Some(state),
+            ..Self::default()
+        }
     }
 
-    /// The register store over `store`: the one held elsewhere, else the
-    /// object store's own registers.
+    /// The store the catalog's registers are in when it is not the object
+    /// store.
     #[must_use]
-    pub fn state(&self, store: &Arc<dyn BlobStore>) -> Arc<dyn StateStore> {
-        match &self.held {
+    pub fn catalog_elsewhere(&self) -> Option<&Arc<dyn StateStore>> {
+        self.catalog.as_ref()
+    }
+
+    /// The store the shards' registers are in when it is not the object
+    /// store.
+    #[must_use]
+    pub fn shards_elsewhere(&self) -> Option<&Arc<dyn StateStore>> {
+        self.shards.as_ref()
+    }
+
+    /// The shards' register store over `store`: the one held elsewhere,
+    /// else the object store's own registers.
+    #[must_use]
+    pub fn shard_state(&self, store: &Arc<dyn BlobStore>) -> Arc<dyn StateStore> {
+        match &self.shards {
             Some(held) => Arc::clone(held),
             // ALLOC: one adapter a caller, once at its construction.
             None => Arc::new(BlobState::new(Arc::clone(store))),
@@ -91,7 +116,7 @@ impl MetaRegisters {
         deletes: DeleteMode,
     ) -> Result<DescriptorStore, MetaError> {
         let made = DescriptorStore::new(store, base, deletes)?;
-        Ok(self.apply(made, DescriptorStore::with_state))
+        Ok(apply(made, &self.catalog, DescriptorStore::with_state))
     }
 
     /// The change stripes under `base`.
@@ -105,7 +130,7 @@ impl MetaRegisters {
         base: &str,
     ) -> Result<ChangeStripes, MetaError> {
         let made = ChangeStripes::new(store, base)?;
-        Ok(self.apply(made, ChangeStripes::with_state))
+        Ok(apply(made, &self.catalog, ChangeStripes::with_state))
     }
 
     /// The cluster configuration under `base`.
@@ -119,7 +144,7 @@ impl MetaRegisters {
         base: &str,
     ) -> Result<ClusterConfig, MetaError> {
         let made = ClusterConfig::new(store, base)?;
-        Ok(self.apply(made, ClusterConfig::with_state))
+        Ok(apply(made, &self.config, ClusterConfig::with_state))
     }
 
     /// The points in time under `base`.
@@ -134,20 +159,25 @@ impl MetaRegisters {
         clock: PitClock,
     ) -> Result<PointInTimeStore, MetaError> {
         let made = PointInTimeStore::new(store, base, clock)?;
-        Ok(self.apply(made, PointInTimeStore::with_state))
+        Ok(apply(made, &self.catalog, PointInTimeStore::with_state))
     }
 
     /// The snapshot taker under `base`.
     #[must_use]
     pub fn snapshot_taker(&self, store: Arc<dyn BlobStore>, base: &str) -> SnapshotTaker {
-        self.apply(SnapshotTaker::new(store, base), SnapshotTaker::with_state)
+        apply(
+            SnapshotTaker::new(store, base),
+            &self.shards,
+            SnapshotTaker::with_state,
+        )
     }
 
     /// The snapshot restorer under `base`.
     #[must_use]
     pub fn snapshot_restorer(&self, store: Arc<dyn BlobStore>, base: &str) -> SnapshotRestorer {
-        self.apply(
+        apply(
             SnapshotRestorer::new(store, base),
+            &self.shards,
             SnapshotRestorer::with_state,
         )
     }
@@ -165,7 +195,7 @@ impl MetaRegisters {
         oracle: Arc<LivenessOracle>,
     ) -> Result<ShardHeadStore, ClusterError> {
         let made = ShardHeadStore::new(store, base, clock, lease_ttl_millis, oracle)?;
-        Ok(self.apply(made, ShardHeadStore::with_state))
+        Ok(apply(made, &self.shards, ShardHeadStore::with_state))
     }
 
     /// The shard heads under `base`, read and removed as plain registers.
@@ -179,13 +209,17 @@ impl MetaRegisters {
         base: &str,
     ) -> Result<HeadRegisters, ClusterError> {
         let made = HeadRegisters::new(store, base)?;
-        Ok(self.apply(made, HeadRegisters::with_state))
+        Ok(apply(made, &self.shards, HeadRegisters::with_state))
     }
 
     /// The writers' view of the shard heads under `base`.
     #[must_use]
     pub fn head_writers(&self, store: Arc<dyn BlobStore>, base: &str) -> HeadWriters {
-        self.apply(HeadWriters::new(store, base), HeadWriters::with_state)
+        apply(
+            HeadWriters::new(store, base),
+            &self.shards,
+            HeadWriters::with_state,
+        )
     }
 
     /// The bucket manifests under `base`.
@@ -196,8 +230,9 @@ impl MetaRegisters {
         base: &str,
         write: ManifestWrite,
     ) -> BucketStore {
-        self.apply(
+        apply(
             BucketStore::new(store, base, write),
+            &self.shards,
             BucketStore::with_state,
         )
     }
@@ -214,7 +249,7 @@ impl MetaRegisters {
         holds: Arc<dyn IndexHolds>,
     ) -> Result<CommitReferences, PackError> {
         let made = CommitReferences::new(store, base, holds)?;
-        Ok(self.apply(made, CommitReferences::with_state))
+        Ok(apply(made, &self.shards, CommitReferences::with_state))
     }
 
     /// The publisher of `shard` under `base`, its commit register in this
@@ -230,7 +265,7 @@ impl MetaRegisters {
         shard: &oss_format::ShardRef<'_>,
     ) -> Result<ShardPublisher, PublishError> {
         let mut made = ShardPublisher::new(store, base, shard)?;
-        if let Some(held) = &self.held {
+        if let Some(held) = &self.shards {
             // ALLOC: one register a publisher.
             let register = OwnRegister::in_state(Arc::clone(held), shard.manifest_key(base)?);
             made.commit_register(Arc::new(register));
@@ -242,15 +277,19 @@ impl MetaRegisters {
     #[must_use]
     pub fn pooled<S: BlobStore>(&self, store: S, buffers: BufferPool) -> PooledStore<S> {
         let made = PooledStore::new(store, buffers);
-        self.apply(made, PooledStore::with_registers)
+        apply(made, &self.shards, PooledStore::with_registers)
     }
+}
 
-    /// `made`, moved onto the register store held elsewhere if there is one.
-    fn apply<T>(&self, made: T, with: impl FnOnce(T, Arc<dyn StateStore>) -> T) -> T {
-        match &self.held {
-            Some(held) => with(made, Arc::clone(held)),
-            None => made,
-        }
+/// `made`, moved onto `held` if its family is kept elsewhere.
+fn apply<T>(
+    made: T,
+    held: &Option<Arc<dyn StateStore>>,
+    with: impl FnOnce(T, Arc<dyn StateStore>) -> T,
+) -> T {
+    match held {
+        Some(held) => with(made, Arc::clone(held)),
+        None => made,
     }
 }
 

@@ -35,6 +35,7 @@ pub(crate) fn rig(capture: bool) -> Rig {
         DescriptorStore::new(Arc::clone(&blobs), "", DeleteMode::Conditional).unwrap();
     let taker = Arc::new(
         SnapshotTakeService::new(
+            Default::default(),
             Arc::clone(&blobs),
             "",
             DescriptorStore::new(Arc::clone(&blobs), "", DeleteMode::Conditional).unwrap(),
