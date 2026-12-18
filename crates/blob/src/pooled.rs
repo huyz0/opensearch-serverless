@@ -8,12 +8,14 @@
 //! answers 429 or backs off instead of allocating (ADR 0004). No call here
 //! touches the global allocator.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use oss_mem::BufferPool;
 
 use crate::chunk::{ChunkSink, ChunkSource};
 use crate::error::{BlobError, BlobResult};
+use crate::state::StateStore;
 use crate::store::{BlobStore, ByteRange, CreateOutcome, GetOutcome};
 
 /// A store paired with the buffer pool its bodies stream through.
@@ -22,6 +24,18 @@ pub struct PooledStore<S> {
     store: S,
     buffers: BufferPool,
     wait: Duration,
+    registers: Option<Registers>,
+}
+
+/// The register store a reader reads its registers from, when not the
+/// object store's own.
+#[derive(Clone)]
+struct Registers(Arc<dyn StateStore>);
+
+impl std::fmt::Debug for Registers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Registers")
+    }
 }
 
 impl<S: BlobStore> PooledStore<S> {
@@ -31,7 +45,23 @@ impl<S: BlobStore> PooledStore<S> {
             store,
             buffers,
             wait: Duration::ZERO,
+            registers: None,
         }
+    }
+
+    /// Readers over this store read registers (descriptors, commits,
+    /// shard heads) from `registers` instead of the object store's own;
+    /// every node of a deployment must use the same.
+    #[must_use]
+    pub fn with_registers(mut self, registers: Arc<dyn StateStore>) -> Self {
+        self.registers = Some(Registers(registers));
+        self
+    }
+
+    /// The register store set by [`Self::with_registers`]; `None` when
+    /// registers are the object store's own.
+    pub fn registers(&self) -> Option<&Arc<dyn StateStore>> {
+        self.registers.as_ref().map(|r| &r.0)
     }
 
     /// Waits up to `wait` for a free buffer before answering

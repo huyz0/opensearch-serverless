@@ -133,8 +133,9 @@ impl SplitContext {
         // ALLOC: one head read a split, a head's bytes.
         let mut buf = vec![0u8; 1 << 16];
         let Some(read) = self
-            .store
-            .read_register(&key, &mut buf)
+            .descriptors
+            .registers()
+            .read(&key, &mut buf)
             .map_err(|e| e.to_string())?
         else {
             return Ok(false);

@@ -103,7 +103,6 @@ pub(super) fn run_policies(
         oss_meta::DeleteMode::Conditional,
     ) {
         let counts = Arc::new(crate::ism_counts::RegisterCounts::new(
-            Arc::clone(store),
             descriptors,
             &boot.base,
             node_config.pit_buffer_bytes,

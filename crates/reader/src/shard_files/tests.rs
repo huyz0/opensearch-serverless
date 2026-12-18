@@ -39,6 +39,41 @@ fn a_register_at_its_limit_is_read_and_one_byte_more_is_refused() {
 }
 
 #[test]
+fn a_register_held_elsewhere_is_read_whole_past_the_first_read_and_framed() {
+    use oss_blob::state::{MemState, StateStore};
+    let state = std::sync::Arc::new(MemState::new(1 << 20));
+    let value = vec![9u8; 70 << 10];
+    state.create("r", &value).expect("create");
+    let store = store_with("other", 1).with_registers(state.clone());
+    let max = 100 << 10;
+    let bytes = read_register(&store, "r", max).expect("read");
+    let register = Register::parse(&bytes).expect("framed");
+    assert_eq!(register.value, &value[..]);
+    let mut buf = vec![0u8; 80 << 10];
+    let generation = state
+        .read("r", &mut buf)
+        .expect("read")
+        .expect("held")
+        .generation;
+    assert_eq!(register.generation, generation);
+    // The limit counts the generation, as on the object store.
+    assert!(matches!(
+        read_register(&store, "r", value.len() + 7),
+        Err(ReaderError::RegisterTooLarge)
+    ));
+    assert_eq!(
+        read_register(&store, "r", value.len() + 8)
+            .expect("at the limit")
+            .len(),
+        value.len() + 8
+    );
+    assert!(matches!(
+        read_register(&store, "missing", max),
+        Err(ReaderError::Blob(oss_blob::BlobError::NotFound))
+    ));
+}
+
+#[test]
 fn an_empty_commit_is_empty() {
     let files = ShardFiles::of(1, BTreeMap::new());
     assert!(files.is_empty());
