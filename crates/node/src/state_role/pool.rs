@@ -265,8 +265,8 @@ mod tests {
             moved += before.iter().filter(|id| !after.contains(id)).count();
         }
         // Each of five nodes holds about 3/5 of 1,000 groups.
-        for id in 1..=5 {
-            assert!((500..700).contains(&held[id]), "{id}: {}", held[id]);
+        for (id, count) in held.iter().enumerate().skip(1).take(5) {
+            assert!((500..700).contains(count), "{id}: {count}");
         }
         // A sixth node takes about 3/6 of the replicas' worth: 500 moves.
         assert!((400..600).contains(&moved), "{moved}");
