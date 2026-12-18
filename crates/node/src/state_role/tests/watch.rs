@@ -6,15 +6,31 @@
 
 use std::thread;
 
+use oss_blob::state::{WatchEvent, Watched};
+
 use super::*;
 
-type Page = (Vec<oss_state::Change>, u64, bool);
+type Page = (Vec<WatchEvent>, u64, bool);
+
+// A whole answer of the group's feed through the register seam.
+fn page(
+    store: &oss_state::store::GroupStore<Group>,
+    prefix: &str,
+    after: Option<u64>,
+    hold: Duration,
+) -> Page {
+    match store.watch(prefix, after, 100, hold).unwrap() {
+        Some(Watched::Changes {
+            events,
+            token,
+            more,
+        }) => (events, token, more),
+        other => panic!("{other:?}"),
+    }
+}
 
 fn head(store: &oss_state::store::GroupStore<Group>, prefix: &str) -> u64 {
-    let (events, token, more) = store
-        .watch(prefix, None, 100, Duration::ZERO)
-        .unwrap()
-        .expect("served");
+    let (events, token, more) = page(store, prefix, None, Duration::ZERO);
     assert!(events.is_empty() && !more);
     token
 }
@@ -36,11 +52,8 @@ fn spawn_watch(
     let store = c.client();
     thread::spawn(move || {
         let started = Instant::now();
-        let page = store
-            .watch(prefix, Some(after), 100, hold)
-            .unwrap()
-            .expect("served");
-        (page, started.elapsed())
+        let got = page(&store, prefix, Some(after), hold);
+        (got, started.elapsed())
     })
 }
 
@@ -66,7 +79,8 @@ fn a_held_watch_is_answered_by_a_write_under_its_prefix_and_by_no_other() {
     assert!(!more);
     let keys: Vec<&str> = events.iter().map(|e| e.key.as_str()).collect();
     assert_eq!(keys, ["w/1"]);
-    assert!(token >= events[0].index);
+    assert!(token >= from);
+    assert!(events[0].generation.is_some());
     assert_eq!(held(&cluster), 0);
 }
 

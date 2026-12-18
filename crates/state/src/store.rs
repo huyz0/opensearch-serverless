@@ -7,7 +7,7 @@
 
 use oss_blob::error::{BlobError, BlobResult};
 use oss_blob::register::{RegisterRead, SwapOutcome};
-use oss_blob::state::StateStore;
+use oss_blob::state::{StateStore, WatchEvent, Watched};
 use oss_blob::store::ListPage;
 
 use crate::command::{Change, Op, Query, Reply};
@@ -75,42 +75,6 @@ impl<E: Exchange> GroupStore<E> {
         }
     }
 
-    /// Watches `prefix` from apply index `after` (`None`: the head now): the
-    /// changes after it, at most `max`, with the token to ask with next and
-    /// whether the page was cut. The leader holds the answer up to `hold`
-    /// while nothing changed (clamped to 20 s). `None` when the changes
-    /// after `after` are no longer kept or the group does not serve every
-    /// key under `prefix`.
-    ///
-    /// # Errors
-    /// The group did not answer, or answered something else.
-    pub fn watch(
-        &self,
-        prefix: &str,
-        after: Option<u64>,
-        max: usize,
-        hold: std::time::Duration,
-    ) -> BlobResult<Option<(Vec<Change>, u64, bool)>> {
-        let hold_ms = u64::try_from(hold.as_millis())
-            .unwrap_or(u64::MAX)
-            .min(crate::command::MAX_WATCH_HOLD_MS);
-        let ask = Request::Query(Query::Watch {
-            after,
-            prefix: prefix.to_owned(),
-            max,
-            hold_ms,
-        });
-        match self.ask(&ask)? {
-            Reply::Watched {
-                events,
-                token,
-                more,
-            } => Ok(Some((events, token, more))),
-            Reply::TooOld => Ok(None),
-            _ => Err(BlobError::Unavailable),
-        }
-    }
-
     /// The apply index the group is at now. A reader that lists the
     /// registers (after a `None` from [`GroupStore::changes`], or at start)
     /// takes this first and resumes from it: what the list already holds
@@ -131,6 +95,48 @@ impl<E: Exchange> GroupStore<E> {
 }
 
 impl<E: Exchange> StateStore for GroupStore<E> {
+    /// Watches `prefix` from apply index `after` (`None`: the head now).
+    /// The group's leader holds the answer up to `hold` while nothing
+    /// changed (clamped to 20 s); `TooOld` when the changes after `after`
+    /// are no longer kept or the group does not serve every key under
+    /// `prefix`.
+    fn watch(
+        &self,
+        prefix: &str,
+        after: Option<u64>,
+        max: usize,
+        hold: std::time::Duration,
+    ) -> BlobResult<Option<Watched>> {
+        let hold_ms = u64::try_from(hold.as_millis())
+            .unwrap_or(u64::MAX)
+            .min(crate::command::MAX_WATCH_HOLD_MS);
+        let ask = Request::Query(Query::Watch {
+            after,
+            prefix: prefix.to_owned(),
+            max,
+            hold_ms,
+        });
+        match self.ask(&ask)? {
+            Reply::Watched {
+                events,
+                token,
+                more,
+            } => Ok(Some(Watched::Changes {
+                events: events
+                    .into_iter()
+                    .map(|c| WatchEvent {
+                        key: c.key,
+                        generation: c.generation,
+                    })
+                    .collect(),
+                token,
+                more,
+            })),
+            Reply::TooOld => Ok(Some(Watched::TooOld)),
+            _ => Err(BlobError::Unavailable),
+        }
+    }
+
     fn read(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
         let get = Request::Query(Query::Get {
             key: key.to_owned(),
