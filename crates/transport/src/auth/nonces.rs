@@ -98,7 +98,7 @@ impl FullCache {
             .fetch_add(1, Ordering::Relaxed)
             .saturating_add(1);
         let last = self.logged.load(Ordering::Relaxed);
-        if now.saturating_sub(last) >= config.window_millis
+        if log_due(last, now, config.window_millis)
             && self
                 .logged
                 .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
@@ -111,5 +111,38 @@ impl FullCache {
                 refused_total = refused
             );
         }
+    }
+}
+
+/// Whether a full cache last logged at `last` is logged again at `now`:
+/// once a window.
+fn log_due(last: i64, now: i64, window: i64) -> bool {
+    now.saturating_sub(last) >= window
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_cache_is_logged_first_then_once_a_window() {
+        assert!(log_due(i64::MIN, 0, 60_000));
+        assert!(!log_due(1_000, 60_999, 60_000));
+        assert!(log_due(1_000, 61_000, 60_000));
+    }
+
+    #[test]
+    fn each_refusal_is_counted() {
+        let full = FullCache::default();
+        let config = AuthConfig {
+            identity: "r/1".into(),
+            window_millis: 10,
+            replay_capacity: 1,
+        };
+        for (n, now) in [0_i64, 1, 20].into_iter().enumerate() {
+            full.refused(now, &config);
+            assert_eq!(full.count(), n as u64 + 1);
+        }
+        assert_eq!(full.logged.load(Ordering::Relaxed), 20);
     }
 }

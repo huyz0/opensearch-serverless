@@ -7,8 +7,9 @@
 //! hex. A receiver accepts the current generation, or the previous one for
 //! one window after a rotation; a timestamp within the window of now; and
 //! each nonce once, except for an action guarded as safe to redeliver
-//! ([`Guarded::redelivery_safe`]). Unlike the Java receiver, a Rust node does not accept
-//! the legacy static token: a request without a MAC is refused.
+//! ([`Guarded::redelivery_safe`]). Unlike the Java receiver, a Rust node
+//! does not accept the legacy static token: a request without a MAC is
+//! refused.
 //!
 //! The secrets come from a [`SecretSource`] (the register is read by the
 //! layer that owns object-store access); this module makes no request.
