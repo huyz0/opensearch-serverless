@@ -21,7 +21,7 @@ impl HeadOpener {
         at: &ShardRef<'_>,
         budget: (&MemoryBudget, u64),
     ) -> Result<Option<Standby>, String> {
-        let registers = self.descriptors.registers().as_ref();
+        let registers = self.descriptors.shard_registers().as_ref();
         let store = self.store.as_ref();
         restore_standby(registers, store, &self.base, at, self.buffer_bytes, budget)
     }
@@ -47,7 +47,7 @@ impl HeadOpener {
         let Some(local) = gates.on_disks_store() else {
             return Ok(None);
         };
-        let registers = self.descriptors.registers().as_ref();
+        let registers = self.descriptors.shard_registers().as_ref();
         let Some(register) = read_register(registers, &self.base, at, self.buffer_bytes) else {
             return Ok(None);
         };

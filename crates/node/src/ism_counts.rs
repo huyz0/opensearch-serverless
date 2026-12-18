@@ -53,7 +53,7 @@ impl Counts for RegisterCounts {
             let key = at.manifest_key(&self.base).map_err(|e| e.to_string())?;
             let Some(read) = self
                 .descriptors
-                .registers()
+                .shard_registers()
                 .read(&key, &mut buf)
                 .map_err(|e| e.to_string())?
             else {

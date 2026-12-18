@@ -258,8 +258,8 @@ impl<'a> Sweeper<'a> {
             }
             let registers = self
                 .descriptors
-                .registers_elsewhere()
-                .then(|| self.descriptors.registers().as_ref());
+                .shard_registers_elsewhere()
+                .then(|| self.descriptors.shard_registers().as_ref());
             let blobs = purge::purge(
                 (self.store, registers),
                 &format!("{segments}{name}/"),

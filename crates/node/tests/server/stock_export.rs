@@ -133,6 +133,7 @@ fn stand_up(settings: StockExportSettings, root: PathBuf, repo: &str, pool: usiz
     ));
     let taker = Arc::new(
         SnapshotTakeService::new(
+            Default::default(),
             Arc::clone(&blobs),
             "",
             DescriptorStore::new(Arc::clone(&blobs), "", DeleteMode::Conditional).unwrap(),

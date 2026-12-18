@@ -56,6 +56,7 @@ fn rig() -> Rig {
     make("b-2", &[("u-lone", "lone")]);
     let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
     let wiring = Arc::new(BucketWiring::new(
+        &Default::default(),
         dynstore(&store),
         "",
         Arc::clone(&descriptors),

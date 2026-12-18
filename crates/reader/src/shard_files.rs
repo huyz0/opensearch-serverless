@@ -29,7 +29,7 @@ mod meta;
 mod register;
 mod unpublished;
 
-pub(crate) use register::read_register;
+pub(crate) use register::{read_catalog_register, read_register};
 
 pub use ahead::{
     Committed, ReadAhead, RegisterAhead, committed, read_commit_register, read_descriptor,
@@ -198,7 +198,11 @@ impl ShardFiles {
         let descriptor_bytes = match ahead.descriptor {
             Some(bytes) => bytes,
             None => {
-                read = read_register(store, &descriptor_key(base, index)?, MAX_REGISTER_BYTES)?;
+                read = read_catalog_register(
+                    store,
+                    &descriptor_key(base, index)?,
+                    MAX_REGISTER_BYTES,
+                )?;
                 read.as_slice()
             }
         };

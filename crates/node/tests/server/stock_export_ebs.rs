@@ -165,14 +165,20 @@ fn rig(on: bool, peers: bool, tag: &str) -> Rig {
         Arc::clone(&clock),
     ));
     let taker = Arc::new(
-        SnapshotTakeService::new(Arc::clone(&blobs), "", descriptors, clock)
-            .with_stock_export(StockExportSettings {
-                enabled: true,
-                roots: SourceRoots::parse(root.to_str().unwrap(), ""),
-                s3: None,
-                chunk_bytes: 1 << 16,
-            })
-            .with_on_disks(on_disks),
+        SnapshotTakeService::new(
+            Default::default(),
+            Arc::clone(&blobs),
+            "",
+            descriptors,
+            clock,
+        )
+        .with_stock_export(StockExportSettings {
+            enabled: true,
+            roots: SourceRoots::parse(root.to_str().unwrap(), ""),
+            s3: None,
+            chunk_bytes: 1 << 16,
+        })
+        .with_on_disks(on_disks),
     );
     let router = routes(Router::new(), &service, Some(&taker)).expect("routes");
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");

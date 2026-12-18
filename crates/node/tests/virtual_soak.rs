@@ -249,6 +249,7 @@ fn collector(run: &Run, m: &Member, term: i64) -> DeadLogPass {
     let clock = Arc::clone(&run.clock);
     DeadLogPass::new(
         DeadLogParts {
+            registers: Default::default(),
             membership: Arc::clone(&m.lease),
             heads,
             descriptors: Arc::clone(&run.c.descriptors),

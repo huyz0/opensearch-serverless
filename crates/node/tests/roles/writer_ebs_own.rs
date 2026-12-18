@@ -54,6 +54,7 @@ fn pass_of(
     let clock = Arc::clone(now);
     DeadLogPass::new(
         DeadLogParts {
+            registers: Default::default(),
             membership,
             heads: Arc::new(heads),
             descriptors: Arc::clone(&c.descriptors),

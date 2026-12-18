@@ -40,8 +40,12 @@ pub trait IndexHolds {
 /// its blobs: coarser than the files it names, and never finer.
 pub struct CommitReferences {
     store: Arc<dyn BlobStore>,
-    /// Where descriptors, bucket manifests and commits are read: the
-    /// object store's own registers unless [`Self::with_state`] says.
+    /// Where descriptors are read: the object store's own registers unless
+    /// [`Self::with_state`] or [`Self::with_catalog_state`] says.
+    catalog: Arc<dyn StateStore>,
+    /// Where bucket manifests and commits are read: the object store's own
+    /// registers unless [`Self::with_state`] or [`Self::with_shard_state`]
+    /// says.
     state: Arc<dyn StateStore>,
     /// One register read at a time, sized for the largest on first use.
     buf: Mutex<Vec<u8>>,
@@ -64,6 +68,8 @@ impl CommitReferences {
         descriptor_key(base, "probe")?;
         Ok(Self {
             // ALLOC: one adapter, once a source.
+            catalog: Arc::new(BlobState::new(Arc::clone(&store))),
+            // ALLOC: one adapter, once a source.
             state: Arc::new(BlobState::new(Arc::clone(&store))),
             buf: Mutex::new(Vec::new()),
             store,
@@ -77,6 +83,23 @@ impl CommitReferences {
     /// store's; it must be the store the catalog and the publishers write.
     #[must_use]
     pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.catalog = Arc::clone(&state);
+        self.state = state;
+        self
+    }
+
+    /// This source, reading descriptors in `state`: the store the catalog
+    /// writes, wherever the commits are.
+    #[must_use]
+    pub fn with_catalog_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.catalog = state;
+        self
+    }
+
+    /// This source, reading bucket manifests and commits in `state`: the
+    /// store the publishers write, wherever the catalog is.
+    #[must_use]
+    pub fn with_shard_state(mut self, state: Arc<dyn StateStore>) -> Self {
         self.state = state;
         self
     }
@@ -107,11 +130,11 @@ impl CommitReferences {
     /// A register's value, `None` when absent: one read through a buffer
     /// of [`MAX_REGISTER_BYTES`], kept for the next. An empty object reads
     /// as absent, as every register reader takes it; no writer makes one.
-    fn register(&self, key: &str) -> Result<Option<Vec<u8>>, PackError> {
+    fn register(&self, state: &dyn StateStore, key: &str) -> Result<Option<Vec<u8>>, PackError> {
         let mut buf = self.buf.lock().unwrap_or_else(PoisonError::into_inner);
         // ALLOC: one buffer a source, MAX_REGISTER_BYTES, on its first read.
         buf.resize(MAX_REGISTER_BYTES, 0);
-        let Some(read) = self.state.read(key, &mut buf)? else {
+        let Some(read) = state.read(key, &mut buf)? else {
             return Ok(None);
         };
         let value = buf
@@ -123,7 +146,7 @@ impl CommitReferences {
 
     /// The latest commit of one shard, `None` when there is none.
     fn commit(&self, name: &str, uuid: &str, shard: u32) -> Result<Option<Vec<u8>>, PackError> {
-        let Some(blob) = self.register(&descriptor_key(&self.base, name)?)? else {
+        let Some(blob) = self.register(&*self.catalog, &descriptor_key(&self.base, name)?)? else {
             return Ok(None);
         };
         let descriptor = match DescriptorRecord::parse(&blob)? {
@@ -132,7 +155,8 @@ impl CommitReferences {
             _ => return Ok(None),
         };
         if let Some(bucket) = descriptor.bucket.as_deref() {
-            let Some(manifest) = self.register(&bucket_manifest_key(&self.base, bucket)?)? else {
+            let key = bucket_manifest_key(&self.base, bucket)?;
+            let Some(manifest) = self.register(&*self.state, &key)? else {
                 return Ok(None);
             };
             let entry = parse_bucket_member(&manifest, uuid)?;
@@ -144,7 +168,7 @@ impl CommitReferences {
             shard,
         }
         .manifest_key(&self.base)?;
-        self.register(&key)
+        self.register(&*self.state, &key)
     }
 }
 

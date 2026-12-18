@@ -114,6 +114,7 @@ fn rig(index: &str) -> Rig {
     );
     let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
     let wiring = Arc::new(BucketWiring::new(
+        &Default::default(),
         dynstore(),
         "",
         Arc::clone(&descriptors),

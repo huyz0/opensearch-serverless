@@ -56,7 +56,7 @@ pub struct SnapshotRestoreService {
     pub(crate) alias_lease_millis: i64,
     pub(crate) store: Arc<dyn BlobStore>,
     pub(crate) base: String,
-    /// Where the catalog's registers are, the cluster configuration's too.
+    /// Where the node's registers are, family by family.
     pub(crate) registers: MetaRegisters,
 }
 
@@ -82,7 +82,7 @@ impl SnapshotRestoreService {
     /// undoes a restore that fails; each file moves through two buffers of
     /// `chunk_bytes`.
     pub fn new(
-        store: Arc<dyn BlobStore>,
+        (registers, store): (MetaRegisters, Arc<dyn BlobStore>),
         base: &str,
         descriptors: DescriptorStore,
         deletes: Arc<DeleteService>,
@@ -90,7 +90,6 @@ impl SnapshotRestoreService {
         enabled: bool,
         chunk_bytes: usize,
     ) -> Self {
-        let registers = MetaRegisters::of(&descriptors);
         Self {
             enabled,
             reader: SnapshotReader::new(Arc::clone(&store), base),

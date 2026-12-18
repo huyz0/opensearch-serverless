@@ -85,7 +85,7 @@ fn a_recorded_stock_snapshot_restores_and_answers_what_the_stock_node_answered()
     );
     let restorer = Arc::new(
         SnapshotRestoreService::new(
-            Arc::clone(&blobs),
+            (Default::default(), Arc::clone(&blobs)),
             "",
             descriptors(),
             deletes,

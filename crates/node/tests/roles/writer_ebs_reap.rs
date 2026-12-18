@@ -160,6 +160,7 @@ fn a_dead_writers_quorum_log_is_taken_proactively_then_forgotten_and_its_marker_
     // goes: by the node's dead-log pass, as its reaper.
     let dead_pass = DeadLogPass::new(
         DeadLogParts {
+            registers: Default::default(),
             membership: Arc::clone(&later),
             heads: Arc::new(heads_of(&c, &later)),
             descriptors: Arc::clone(&c.descriptors),

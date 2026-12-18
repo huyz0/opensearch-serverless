@@ -86,6 +86,7 @@ fn rig_rechecking(on: bool, holders: Option<Holders>, recheck: u64) -> Rig {
     }
     let taker = Arc::new(
         SnapshotTakeService::new(
+            Default::default(),
             Arc::clone(&blobs),
             "",
             DescriptorStore::new(Arc::clone(&blobs), "", DeleteMode::Conditional).unwrap(),

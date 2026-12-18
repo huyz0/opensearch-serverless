@@ -134,7 +134,7 @@ impl SplitContext {
         let mut buf = vec![0u8; 1 << 16];
         let Some(read) = self
             .descriptors
-            .registers()
+            .shard_registers()
             .read(&key, &mut buf)
             .map_err(|e| e.to_string())?
         else {

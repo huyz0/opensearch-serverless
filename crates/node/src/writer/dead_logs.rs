@@ -182,7 +182,7 @@ impl StoreCommits {
     pub fn new(registers: &MetaRegisters, store: Arc<dyn BlobStore>, base: &str) -> Self {
         Self {
             buckets: registers.buckets(Arc::clone(&store), base, ManifestWrite::Json),
-            registers: registers.state(&store),
+            registers: registers.shard_state(&store),
             store,
             // ALLOC: one name, once a node.
             base: base.to_owned(),

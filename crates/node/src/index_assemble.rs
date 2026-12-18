@@ -216,7 +216,7 @@ pub(crate) fn restore_routes(
         .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
     let service = crate::snapshot_restore_route::SnapshotRestoreService::new(
-        Arc::clone(store),
+        (config.registers.clone(), Arc::clone(store)),
         &config.base,
         descriptors,
         Arc::clone(deletes),

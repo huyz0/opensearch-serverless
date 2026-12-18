@@ -153,7 +153,7 @@ mod tests {
             .unwrap(),
         );
         let service = SnapshotRestoreService::new(
-            Arc::clone(&blobs),
+            (Default::default(), Arc::clone(&blobs)),
             "",
             descriptors(),
             deletes,
