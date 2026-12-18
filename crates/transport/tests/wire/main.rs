@@ -8,6 +8,7 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 mod async_search;
+mod deferred;
 mod exceptions;
 mod fake_peer;
 mod forwarding;

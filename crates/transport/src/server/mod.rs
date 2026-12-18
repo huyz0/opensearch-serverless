@@ -29,8 +29,10 @@ use crate::stream::Output;
 use crate::traffic::Traffic;
 use crate::version::WireVersion;
 
+mod later;
 mod reply;
 
+pub use later::{Defer, Later, MAX_DEFERRED};
 use reply::{answer_tcp_handshake, respond, work, write_all};
 
 /// A request a handler answers.
@@ -55,6 +57,24 @@ pub trait Handler: Send + Sync {
     ///
     /// The failure the sender gets.
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException>;
+
+    /// As [`Handler::handle`], with the choice to answer later: a handler
+    /// that takes a [`Later`] from `defer` answers through it, from any
+    /// thread, and the worker sends nothing for the request. By default it
+    /// answers now.
+    ///
+    /// # Errors
+    ///
+    /// The failure the sender gets, unless a [`Later`] was taken.
+    fn handle_or_defer(
+        &self,
+        request: &Request<'_>,
+        out: &mut Output<'_>,
+        defer: Defer<'_>,
+    ) -> Result<(), RemoteException> {
+        let _ = defer;
+        self.handle(request, out)
+    }
 }
 
 /// How the server runs.
@@ -81,6 +101,9 @@ pub struct ServerConfig {
     /// Where the frames this server reads and writes, and its open
     /// channels, are counted.
     pub traffic: Arc<Traffic>,
+    /// The most answers handlers hold to send later at once
+    /// ([`MAX_DEFERRED`] by default).
+    pub max_deferred: usize,
 }
 
 impl ServerConfig {
@@ -106,6 +129,7 @@ impl ServerConfig {
             idle_timeout: Duration::from_secs(300),
             write_timeout: Duration::from_secs(30),
             traffic: Arc::new(Traffic::default()),
+            max_deferred: MAX_DEFERRED,
         }
     }
 }
@@ -120,6 +144,8 @@ struct Shared {
     channels: AtomicUsize,
     /// Requests taken off a channel and not yet answered: queued or running.
     in_flight: AtomicUsize,
+    /// Answers handed to handlers to send later and not yet sent.
+    deferred: AtomicUsize,
     stopping: AtomicBool,
     /// A handle on every open channel's socket, so stopping closes them.
     open: Mutex<HashMap<u64, TcpStream>>,
@@ -196,6 +222,7 @@ impl Server {
             reader,
             channels: AtomicUsize::new(0),
             in_flight: AtomicUsize::new(0),
+            deferred: AtomicUsize::new(0),
             stopping: AtomicBool::new(false),
             // ALLOC: one entry per open channel, at most the channel cap.
             open: Mutex::new(HashMap::new()),
@@ -235,6 +262,12 @@ impl Server {
     /// worker or running on one.
     pub fn in_flight(&self) -> usize {
         self.shared.in_flight.load(Ordering::Acquire)
+    }
+
+    /// Answers handlers took to send later and have not sent; a stopping
+    /// server does not wait for them.
+    pub fn deferred(&self) -> usize {
+        self.shared.deferred.load(Ordering::Acquire)
     }
 }
 
