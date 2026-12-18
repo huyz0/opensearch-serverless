@@ -78,3 +78,9 @@ src/branch/live/gateway_era.rs	new		read what a source keeps from the branch gat
 src/emulator/versions.rs	new		in-memory version history with fault injection
 src/s3/versions.rs	new		signed bucket versioning and exact object version operations
 src/versions.rs	new		optional versioned journal storage interface
+src/state/mod.rs	new		the StateStore seam (ADR 0900): register operations and one bounded listing as a trait a non-blob backend can implement; the Java has no such seam
+src/state/blob.rs	new		BlobState: a BlobStore's registers behind the StateStore seam, one call to one call
+src/state/mem.rs	new		MemState: registers in a bounded in-memory map, for tests and simulation
+src/state/conformance.rs	new		the StateStore conformance kit, behind the conformance feature
+src/state/metered.rs	new		MeteredState: any StateStore's calls counted by kind for the EBS cost meter; the Java has no state seam
+src/state/metered_tests.rs	new		tests of MeteredState's counts
