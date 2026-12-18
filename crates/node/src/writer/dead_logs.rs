@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
+use oss_blob::state::{BlobState, StateStore};
 use oss_format::{NodeLogEpoch, ShardKey, ShardRef};
 use oss_janitor::JanitorError;
 use oss_janitor::node_log::{Commits, Committed, FencedLog, NodeLogs};
@@ -130,6 +131,9 @@ impl NodeLogs for StoreNodeLogs {
 /// Shards' published commits, read from their registers.
 pub struct StoreCommits {
     store: Arc<dyn BlobStore>,
+    /// The commit registers: the object store's own until the node passes
+    /// its register store (docs/specs/metadata-on-state).
+    registers: Arc<dyn StateStore>,
     buckets: BucketStore,
     base: String,
 }
@@ -140,6 +144,8 @@ impl StoreCommits {
     pub fn new(store: Arc<dyn BlobStore>, base: &str) -> Self {
         Self {
             buckets: BucketStore::new(Arc::clone(&store), base, ManifestWrite::Json),
+            // ALLOC: one adapter, once a node.
+            registers: Arc::new(BlobState::new(Arc::clone(&store))),
             store,
             // ALLOC: one name, once a node.
             base: base.to_owned(),
@@ -159,7 +165,7 @@ impl Commits for StoreCommits {
         let store = self.store.as_ref();
         let found = match bucket {
             Some(bucket) => member_checkpoint(store, &self.buckets, &self.base, bucket, &at),
-            None => commit_checkpoint(store, &self.base, &at),
+            None => commit_checkpoint(self.registers.as_ref(), store, &self.base, &at),
         };
         Ok(match found.map_err(log_error)? {
             None => Committed::Absent,

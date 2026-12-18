@@ -8,17 +8,26 @@ ADR 0908 (on `feature/ebs-mode`, [link](https://github.com/huyz0/opensearch-serv
 
 - `StateStore::put` and `StateStore::remove`: the object-store shaped writes the catalog makes outside a register protocol (a tombstone marker found by listing, an unconditional delete of a name). A value written by `put` is only listed and removed, never read. The defaults (`state::shaped`) create-or-swap and delete-from-the-generation-read, reusing a generation a conflict names, at most 8 attempts each, then `BlobError::Protocol`. `BlobState` overrides them with its store's own PUT and DELETE and says so (`shaped_writes_are_native`), so on the bucket each is still one request. `MeteredState` counts one swap or one delete over a native backend, and each register step over any other.
 - `StateStore::generation`: the generation alone, for the defaults. The default reads the value into 4 KiB, and into the backend's largest value only when it does not fit; a backend that can tell the generation alone overrides it.
-- `DescriptorStore` keeps its object store (an index's data, the key rules a layout must meet) and reaches every register through a `state`: names, descriptors, aliases, tombstones, tombstone markers, the sweep's listing and claims, name listings. `with_state` sets it; `new` keeps the object store's own registers. Its change stripes always follow its `state` (`with_state` and `record_changes_in`, in either order), so the two cannot split. Commit manifests read through it (`commit_segments`, `commit_bytes`) still read the object store (G1d).
+- `DescriptorStore` keeps its object store (an index's data, the key rules a layout must meet) and reaches every register through a `state`: names, descriptors, aliases, tombstones, tombstone markers, the sweep's listing and claims, name listings. `with_state` sets it; `new` keeps the object store's own registers. Its change stripes always follow its `state` (`with_state` and `record_changes_in`, in either order), so the two cannot split. Commit manifests read through it (`commit_segments`, `commit_bytes`) go through it too (third slice).
 - `ChangeStripes` and `ClusterConfig` the same, with `with_state`. `ClusterConfig` still announces a change for its object store.
 
 - Second slice: `ShardHeadStore` and `HeadRegisters` (`oss-cluster`), the takeover's `HeadWriters`, `BucketStore` (bucket manifests and open stripes) and the publisher's `OwnRegister` (a shard's commit register) the same way: `with_state`, and `OwnRegister::in_state` for `ShardPublisher::commit_register`.
 
-Not in these slices, and still reading or writing these keys on the object store, so **wiring a `with_state` or `in_state` alone is unsafe** until G1d moves them and G2a builds every store from one backend value:
-- commit manifests: the writer's takeover restore (`takeover/restore.rs`) and checkpoint, `oss-meta`'s `commit_segments`, `commit_bytes`, `pit/capture`, `snapshot_capture`, `snapshot_restore` and `stock_restore` (which create commit registers), the janitor's GC (`gc/mod.rs`, `gc/checkpoint.rs`), the node's opener, standby prepare and ISM counts;
-- shard heads: the reader's `shard_files` (and `ahead`, `unpublished`), the node's split context;
-- descriptors: the reader's `shard_files`, `frozen`, and the node's alias search.
+- Third slice, commit manifests read or created outside the publisher: `PointInTimeStore`, `SnapshotTaker` and `SnapshotRestorer` (`oss-meta`) get `with_state`; `commit_segments`, `commit_bytes` and `stock_restore` go through the descriptor store's registers (`DescriptorStore::registers`); the writer's takeover `restore` and `commit_checkpoint` take the register store as an argument, the node's opener passing its descriptor store's and its dead-log collector its own (the object store's, until G2a); the janitor's `Collector::with_registers`. A writer split still restores from the object store's registers.
 
-Also not in these slices: leases and the members index (`oss-cluster`, moved on `feature/ebs-mode` where that code has diverged, as G2b), the reader's descriptor and manifest reads and the node's direct register calls (G1d), node packs, the other admin families (templates, pipelines, security doc sets, PIT states, reclaim queue), which stay on the object store; the backend setting (G2a).
+Not in these slices, and still reading or writing these keys on the object store, so **wiring a `with_state` or `in_state` alone is unsafe** until G1d's second slice moves them and G2a builds every store from one backend value:
+- commit manifests: the janitor's checkpoint slot capture (`gc/checkpoint.rs`, no production caller), the writer's split, the node's standby prepare and ISM counts, and the node's janitor pass (which builds its `Collector` without `with_registers`);
+- shard heads: the reader's `shard_files` (and `ahead`, `unpublished`), the node's split context;
+- descriptors and manifests: the reader's `shard_files`, `frozen`, and the node's alias search.
+
+Also not in these slices: leases and the members index (`oss-cluster`, moved on `feature/ebs-mode` where that code has diverged, as G2b), node packs, the other admin families (templates, pipelines, security doc sets, PIT states, reclaim queue), which stay on the object store; the backend setting (G2a).
+
+## Wiring (decided for G2a)
+
+Three independent reviews of how a deployment's register store reaches every caller (2 for threading it explicitly, 1 for a process-wide table; the tie-break took the explicit form with a guard):
+- The node's assembly builds one `Arc<dyn StateStore>` from the backend setting and hands it to every store through explicit-state constructors or `with_state`; there is no process-wide lookup. A table keyed by store was refused by all three: the reader's `PooledStore<S>` and the node's wrappers (`Shared`, `UsageStore`) are different values over the same bucket, so a lookup would miss them silently.
+- `new(blob)` stays for tests and for the object-store default. A tree check refuses the defaulting constructors and `BlobState::new` in shipping code outside the node's wiring, with a planted violation in `scripts/selftest-checks.py`.
+- A node test with the registers on `MemState` fails on any object-store request under a register prefix, and a formation marker refuses a node started on the other backend.
 
 ## Acceptance criteria
 
@@ -30,6 +39,10 @@ Also not in these slices: leases and the members index (`oss-cluster`, moved on 
 - AC-6: A heads script (two takes, a refusal while the owner lives, a release, a take-over at the next term, a read, reading, releasing and deleting an index's heads) gives the same answers with the heads on `MemState` as on the bucket, leaves no key under the heads' prefix in the bucket, and its state operations plus the bucket's lease requests equal the bucket run's requests.
 - AC-7: With the commit register on `MemState`, two publishes advance its generation by one and put only the two segment blobs in the bucket, with no read; a takeover settles a head held in `MemState`, and bucket manifests and open stripes are created, read and swapped in `MemState`, with no request to the bucket. Seen red with `HeadRegisters::with_state` planted as a no-op (the heads script read 0 heads, not 2).
 - AC-8: Every existing test of `oss-cluster` and `oss-writer` passes unchanged, exact request counts included.
+- AC-9: With a shard's commit only in `MemState`, a point-in-time capture and a snapshot capture given that store read it (and fail on the object store's registers, which hold none), and a snapshot restore given it creates the restored commit there and none in the bucket, while the copied file lands in the bucket. Seen red with `SnapshotRestorer::with_state` planted as a no-op.
+- AC-10: A takeover restore given the register store the publisher swapped restores that commit; given the object store's registers it finds none.
+- AC-11: A GC sweep given a register store holding the commit keeps the file it names and deletes the unreferenced one on its second sweep; without it the sweep reports no commit and lists nothing.
+- AC-12: Every existing test of `oss-meta`, `oss-writer`, `oss-janitor`, the node's dead-log collector and the node's writer modules passes unchanged.
 
 ## Test plan
 
@@ -39,6 +52,10 @@ Also not in these slices: leases and the members index (`oss-cluster`, moved on 
 - AC-6: `crates/cluster/tests/leases/heads_on_state.rs`.
 - AC-7: `crates/writer/tests/it/registers_on_state.rs`.
 - AC-8: `cargo test -p oss-cluster -p oss-writer`.
+- AC-9: `crates/meta/tests/descriptors/registers_on_state.rs`.
+- AC-10: `crates/writer/tests/it/registers_on_state.rs`.
+- AC-11: `crates/janitor/tests/gc/registers.rs`.
+- AC-12: `cargo test -p oss-meta -p oss-writer -p oss-janitor`, `cargo test -p oss-node --test dead_logs`, `cargo test -p oss-node --lib writer::`.
 
 ## S3 request budget
 

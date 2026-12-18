@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobError, BlobStore, ByteRange, CreateOutcome, SliceSource, SwapOutcome};
 use oss_format::{FormatError, PointInTime, RELEASED, point_in_time_key, point_in_time_state_key};
 
@@ -50,6 +51,8 @@ struct Expiry {
 /// The points in time of one deployment.
 pub struct PointInTimeStore {
     store: Arc<dyn BlobStore>,
+    /// The commit registers a capture reads: by default the object store's.
+    state: Arc<dyn StateStore>,
     base: String,
     clock: PitClock,
 }
@@ -66,11 +69,21 @@ impl PointInTimeStore {
         // The base is checked once, by deriving a key from it.
         point_in_time_key(base, "AAAAAAAAAAAAAAAAAAAAAA")?;
         Ok(Self {
+            // ALLOC: one adapter, once a store.
+            state: Arc::new(BlobState::new(Arc::clone(&store))),
             store,
             // ALLOC: the base, once a store.
             base: base.to_owned(),
             clock,
         })
+    }
+
+    /// This store, reading commit registers in `state` instead of the object store's registers; every
+    /// node of a deployment must use the same.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     fn inventory_key(&self, id: &str) -> Result<String, MetaError> {

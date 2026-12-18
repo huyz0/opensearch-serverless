@@ -2,6 +2,7 @@
 //! commit's `segments_N` alone.
 
 use lucene_index::segment_infos::parse;
+use oss_blob::state::StateStore;
 use oss_blob::{BlobError, BlobStore, ByteRange, ChunkSink};
 use oss_format::{CommitManifest, ShardRef};
 
@@ -44,12 +45,13 @@ fn generation(name: &str) -> Option<i64> {
 /// A [`RestoreError`] when a request fails or the manifest or `segments_N`
 /// cannot be read.
 pub fn commit_checkpoint(
+    registers: &dyn StateStore,
     store: &dyn BlobStore,
     base: &str,
     shard: &ShardRef<'_>,
 ) -> Result<Option<Option<i64>>, RestoreError> {
     let key = shard.manifest_key(base)?;
-    let Some((value, _)) = read_manifest(store, &key)? else {
+    let Some((value, _)) = read_manifest(registers, &key)? else {
         return Ok(None);
     };
     commit_checkpoint_of(store, base, shard, &value).map(Some)

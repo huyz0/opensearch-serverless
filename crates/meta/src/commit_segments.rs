@@ -61,16 +61,14 @@ impl DescriptorStore {
                 shard,
             };
             let key = at.manifest_key(&self.base)?;
-            // Manifests and bucket manifests stay on the object store's registers,
-            // not `state`: they move with the writer's commit register.
-            let Some(read) = self.store.read_register(&key, buf)? else {
+            let Some(read) = self.state.read(&key, buf)? else {
                 return Ok(None);
             };
             let manifest = CommitManifest::parse(buf.get(..read.len).unwrap_or_default())?;
             return Ok(Some(segments_of(&manifest)));
         };
         let key = bucket_manifest_key(&self.base, bucket)?;
-        let Some(read) = self.store.read_register(&key, buf)? else {
+        let Some(read) = self.state.read(&key, buf)? else {
             return Ok(None);
         };
         // ALLOC: the member's commit, at most the register's size, one a read.

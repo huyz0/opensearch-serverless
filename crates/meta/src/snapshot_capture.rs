@@ -6,7 +6,6 @@
 //! as the record's `term`, `files` and `lengths`; the unpublished log tail is
 //! not part of a snapshot, as in the Java.
 
-use oss_blob::BlobStore;
 use oss_format::{
     AliasCapture, CommitManifest, IndexCapture, ShardCapture, ShardRef, bucket_manifest_key,
     parse_bucket_member,
@@ -184,7 +183,6 @@ impl SnapshotTaker {
         shard: u32,
         buf: &mut [u8],
     ) -> Result<ShardCapture, CaptureError> {
-        let store: &dyn BlobStore = &*self.store;
         let (key, member) = match &index.bucket {
             Some(bucket) => (
                 bucket_manifest_key(&self.base, bucket).map_err(MetaError::Format)?,
@@ -201,7 +199,7 @@ impl SnapshotTaker {
                 false,
             ),
         };
-        let Some(read) = store.read_register(&key, buf).map_err(MetaError::Blob)? else {
+        let Some(read) = self.state.read(&key, buf).map_err(MetaError::Blob)? else {
             return Err(CaptureError::NothingPublished(shard));
         };
         let value = buf.get(..read.len).unwrap_or_default();

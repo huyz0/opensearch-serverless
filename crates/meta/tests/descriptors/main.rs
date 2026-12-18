@@ -33,6 +33,7 @@ mod point_in_time_races;
 mod probe;
 mod reclaim;
 mod reclaim_modes;
+mod registers_on_state;
 mod registry_revs;
 mod repositories;
 mod restore_mark;

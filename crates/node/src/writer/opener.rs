@@ -305,8 +305,9 @@ impl HeadOpener {
             // ALLOC: one buffer a shard opened, buffer_bytes.
             let mut reg = vec![0u8; self.buffer_bytes];
             let read = self
-                .store
-                .read_register(&key, &mut reg)
+                .descriptors
+                .registers()
+                .read(&key, &mut reg)
                 .map_err(|e| e.to_string())?;
             read.map(|r| {
                 reg.truncate(r.len);
