@@ -72,9 +72,9 @@ struct Member {
     length: Option<u64>,
 }
 
-/// Copies the files of the commit `shard`'s register (in `registers`) names
-/// into `dir`, one ranged GET a blob through `buf`. `None` when the register names no
-/// commit.
+/// Copies into `dir` the files that the commit register of `shard` (in
+/// `registers`) names, one ranged GET a blob through `buf`. `None` when the
+/// register names no commit.
 ///
 /// # Errors
 ///

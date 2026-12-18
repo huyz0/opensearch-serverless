@@ -16,7 +16,7 @@ use oss_writer::bucket::{BucketStore, ManifestWrite};
 use oss_writer::index::{Expect, Shard};
 use oss_writer::mapping::Mapping;
 use oss_writer::publish::{OwnRegister, ShardPublisher};
-use oss_writer::takeover::{HeadWriters, Settled, restore};
+use oss_writer::takeover::{HeadWriters, Settled, commit_checkpoint, restore};
 
 const SHARD: ShardRef<'static> = ShardRef {
     index: "logs",
@@ -92,6 +92,17 @@ fn a_publish_swaps_the_commit_register_in_state_and_puts_only_segments() {
         &mut vec![0u8; 4096],
     );
     assert!(none.unwrap().is_none());
+    // The checkpoint a takeover reads comes from the same registers.
+    assert!(
+        commit_checkpoint(&*mem, &*blob, "", &SHARD)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        commit_checkpoint(&bucket, &*blob, "", &SHARD)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

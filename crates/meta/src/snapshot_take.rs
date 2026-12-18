@@ -117,8 +117,8 @@ impl SnapshotTaker {
         }
     }
 
-    /// This taker, reading commit registers in `state` instead of the object store's registers; every
-    /// node of a deployment must use the same.
+    /// This taker, reading commit registers in `state` instead of the object
+    /// store's registers; every node of a deployment must use the same.
     #[must_use]
     pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
         self.state = state;

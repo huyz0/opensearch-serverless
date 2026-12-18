@@ -225,6 +225,10 @@ impl<'a> Collector<'a> {
             })
         {
             let slot = Checkpoint::new(self.store, self.base, shard)?;
+            let slot = match self.registers {
+                Some(registers) => slot.with_registers(registers),
+                None => slot,
+            };
             if let Some(record) =
                 slot.inspect(buf, &mut pinned_keys, self.config.max_pinned, |key| {
                     before.contains_key(key)

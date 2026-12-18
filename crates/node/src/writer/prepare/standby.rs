@@ -5,6 +5,7 @@
 
 use lucene_store::ByteBuffersDirectory;
 use oss_blob::BlobStore;
+use oss_blob::state::StateStore;
 use oss_format::{CommitManifest, ShardRef};
 use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_writer::takeover::restore_value;
@@ -45,11 +46,11 @@ impl std::fmt::Debug for Standby {
     }
 }
 
-/// Restores the commit `at`'s register names into a new standby, reading
-/// the register through a buffer of `buffer_bytes`: one register GET, then
-/// one ranged GET a blob. The commit's bytes are reserved from `budget`'s
-/// open-indexes pool before any is read, and at most `max_bytes` are
-/// restored.
+/// Restores the files that the commit register of `at` (in `registers`)
+/// names into a new standby, reading the register through a buffer of
+/// `buffer_bytes`: one register read, then one ranged GET a blob. The
+/// commit's bytes are reserved from `budget`'s open-indexes pool before any
+/// is read, and at most `max_bytes` are restored.
 ///
 /// `None` when no standby is kept for it: no commit to restore, a file of
 /// unknown length, a commit past `max_bytes`, or the read or restore
@@ -59,6 +60,7 @@ impl std::fmt::Debug for Standby {
 ///
 /// No memory for it in the pool: the prepare is refused.
 pub(in crate::writer) fn restore_standby(
+    registers: &dyn StateStore,
     store: &dyn BlobStore,
     base: &str,
     at: &ShardRef<'_>,
@@ -70,7 +72,7 @@ pub(in crate::writer) fn restore_standby(
     };
     // ALLOC: one buffer a standby restored, buffer_bytes.
     let mut buf = vec![0u8; buffer_bytes];
-    let Ok(Some(read)) = store.read_register(&key, &mut buf) else {
+    let Ok(Some(read)) = registers.read(&key, &mut buf) else {
         return Ok(None);
     };
     buf.truncate(read.len);

@@ -1,13 +1,16 @@
 //! docs/specs/metadata-on-state/SPEC.md AC-9: point-in-time capture, snapshot
-//! capture and snapshot restore read and land shard commit registers in the
-//! store they are given, and leave the object store's registers alone.
+//! capture, snapshot restore and the catalog's commit readers read and land
+//! shard commit registers in the store they are given, and leave the object
+//! store's registers alone.
 
 use std::sync::Arc;
 
 use oss_blob::state::{MemState, StateStore};
 use oss_blob::{BlobStore, ByteRange, Emulator, SliceSource};
 use oss_format::{FileLocation, ManifestEntry, RestoreIndex, ShardRef, encode_manifest};
-use oss_meta::{CopyBuffers, DeleteMode, DescriptorStore, SnapshotRestorer, SnapshotTaker};
+use oss_meta::{
+    CaptureError, CopyBuffers, DeleteMode, DescriptorStore, SnapshotRestorer, SnapshotTaker,
+};
 
 use crate::BASE;
 use crate::point_in_time::{buf, store_of};
@@ -75,11 +78,34 @@ fn a_snapshot_capture_reads_commits_from_its_register_store() {
     publish_in(&*state, 0, 4);
     let bucket = SnapshotTaker::new(Arc::clone(&blob), BASE);
     let described = bucket.describe(&d, "logs", &mut buf()).unwrap();
-    assert!(bucket.capture_shard(&described, 0, &mut buf()).is_err());
+    assert!(matches!(
+        bucket.capture_shard(&described, 0, &mut buf()),
+        Err(CaptureError::NothingPublished(0))
+    ));
     let taker = SnapshotTaker::new(Arc::clone(&blob), BASE).with_state(Arc::clone(&state));
     let shard = taker.capture_shard(&described, 0, &mut buf()).unwrap();
     assert_eq!((shard.shard, shard.term), (0, 4));
     assert_eq!(shard.files, [("_0.si".to_owned(), "t=1".to_owned())]);
+}
+
+#[test]
+fn the_commit_readers_follow_the_catalogs_register_store() {
+    let (blob, state, bucket) = stores();
+    publish_in(&*state, 0, 3);
+    let read = |d: &DescriptorStore| {
+        (
+            d.commit_segments("logs", "u1", None, 0, &mut buf())
+                .unwrap()
+                .is_some(),
+            d.commit_bytes("logs", "u1", None, 0, &mut buf()).unwrap(),
+        )
+    };
+    // The object store's registers hold no commit: none, and 0 bytes.
+    assert_eq!(read(&bucket), (false, Some(0)));
+    let on_state = DescriptorStore::new(Arc::clone(&blob), BASE, DeleteMode::Conditional)
+        .unwrap()
+        .with_state(Arc::clone(&state));
+    assert_eq!(read(&on_state), (true, Some(7)));
 }
 
 /// A record whose index `logs` (uuid `U1`) has shard 0: `_0.si` whole in

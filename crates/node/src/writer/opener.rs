@@ -143,8 +143,15 @@ impl ShardOpener for HeadOpener {
         at: &ShardRef<'_>,
         budget: (&MemoryBudget, u64),
     ) -> Result<Option<Standby>, String> {
-        let store = self.store.as_ref();
-        restore_standby(store, &self.base, at, self.buffer_bytes, budget)
+        let registers = self.descriptors.registers().as_ref();
+        restore_standby(
+            registers,
+            self.store.as_ref(),
+            &self.base,
+            at,
+            self.buffer_bytes,
+            budget,
+        )
     }
 
     fn give_back(&self, index: &str, uuid: &str, shard: u32, term: i64) -> bool {

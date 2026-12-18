@@ -8,7 +8,7 @@
 - AC-6: `heads_on_a_state_store_answer_as_on_the_bucket_with_none_in_it` in crates/cluster/tests/leases/heads_on_state.rs
 - AC-7: `a_publish_swaps_the_commit_register_in_state_and_puts_only_segments`, `a_takeover_settles_a_head_held_in_state`, `bucket_registers_live_in_state` in crates/writer/tests/it/registers_on_state.rs
 - AC-8: `cargo test -p oss-cluster -p oss-writer`: every test passes (16 binaries)
-- AC-9: `a_point_in_time_reads_commits_from_its_register_store`, `a_snapshot_capture_reads_commits_from_its_register_store`, `a_snapshot_restore_lands_the_commit_in_its_register_store` in crates/meta/tests/descriptors/registers_on_state.rs; the restore test failed with `SnapshotRestorer::with_state` planted as a no-op
+- AC-9: `a_point_in_time_reads_commits_from_its_register_store`, `a_snapshot_capture_reads_commits_from_its_register_store`, `the_commit_readers_follow_the_catalogs_register_store`, `a_snapshot_restore_lands_the_commit_in_its_register_store` in crates/meta/tests/descriptors/registers_on_state.rs; the restore test failed with `SnapshotRestorer::with_state` planted as a no-op
 - AC-10: `a_publish_swaps_the_commit_register_in_state_and_puts_only_segments` in crates/writer/tests/it/registers_on_state.rs
-- AC-11: `a_sweep_reads_the_commit_from_the_register_store_it_is_given` in crates/janitor/tests/gc/registers.rs
-- AC-12: `cargo test -p oss-meta -p oss-janitor -p oss-writer --all-features`: every binary passes (353 descriptor-suite tests, 564 writer integration tests); `cargo test -p oss-node --all-features --test dead_logs` 2 pass, `--lib writer::` 82 pass
+- AC-11: `a_sweep_reads_the_commit_from_the_register_store_it_is_given`, `a_checkpoint_captures_the_commit_from_the_register_store_it_is_given` in crates/janitor/tests/gc/registers.rs
+- AC-12: `cargo test -p oss-meta -p oss-janitor -p oss-writer --all-features`: every binary passes (354 descriptor-suite tests, 564 writer integration tests); `cargo test -p oss-node --all-features --test dead_logs` 2 pass, `--lib writer::` 82 pass

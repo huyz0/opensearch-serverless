@@ -1,5 +1,6 @@
 use super::*;
 use oss_blob::state::{MemState, StateStore};
+use oss_janitor::gc::Checkpoint;
 
 /// The shard's commit, naming `t=1/a`, created in `state` only.
 fn commit_in(state: &dyn StateStore) {
@@ -36,4 +37,24 @@ fn a_sweep_reads_the_commit_from_the_register_store_it_is_given() {
     assert_eq!(gone.deleted, [format!("{PATH}t=1/b")]);
     assert!(rig.exists("t=1/a"));
     assert_eq!(rig.count(S3Op::List), 2);
+}
+
+#[test]
+fn a_checkpoint_captures_the_commit_from_the_register_store_it_is_given() {
+    let state = MemState::new(1 << 20);
+    commit_in(&state);
+    let mut buf = [0; 4096];
+    let other = Rig::new();
+    let bucket = Checkpoint::new(&other.store, BASE, SHARD).unwrap();
+    assert!(
+        bucket.capture(10, &mut buf).is_err(),
+        "the bucket holds no commit"
+    );
+    let rig = Rig::new();
+    let slot = Checkpoint::new(&rig.store, BASE, SHARD)
+        .unwrap()
+        .with_registers(&state);
+    let generation = slot.capture(11, &mut buf).unwrap();
+    let (_, commit) = slot.acquire(generation, 12, &mut buf).unwrap();
+    assert!(!commit.is_empty());
 }

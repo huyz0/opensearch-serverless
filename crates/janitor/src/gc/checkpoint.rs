@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use oss_blob::state::StateStore;
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{CommitManifest, FileLocation, ShardRef};
 
@@ -21,6 +22,9 @@ const HEADER: usize = 17;
 /// orphan purge. Protection covers term sweeps only.
 pub struct Checkpoint<'a> {
     store: &'a dyn BlobStore,
+    /// Where the shard's commit register is read, when not the object
+    /// store's own. The slot itself stays in the object store.
+    registers: Option<&'a dyn StateStore>,
     base: &'a str,
     shard: ShardRef<'a>,
     key: String,
@@ -41,10 +45,19 @@ impl<'a> Checkpoint<'a> {
         let key = [base, "checkpoints-v1/", &path[base.len()..], "slot"].concat();
         Ok(Self {
             store,
+            registers: None,
             base,
             shard,
             key,
         })
+    }
+
+    /// Reads the shard's commit register from `registers`, the
+    /// deployment's register store, instead of the object store's own.
+    #[must_use]
+    pub fn with_registers(mut self, registers: &'a dyn StateStore) -> Self {
+        self.registers = Some(registers);
+        self
     }
 
     /// Reserve before reading the current commit. Supply a unique durable
@@ -82,10 +95,12 @@ impl<'a> Checkpoint<'a> {
             }
         };
         let key = self.shard.manifest_key(self.base)?;
-        let read = self
-            .store
-            .read_register(&key, &mut buf[HEADER..])?
-            .ok_or(JanitorError::Refused("no published commit"))?;
+        let commit = &mut buf[HEADER..];
+        let read = match self.registers {
+            Some(registers) => registers.read(&key, commit)?,
+            None => self.store.read_register(&key, commit)?,
+        }
+        .ok_or(JanitorError::Refused("no published commit"))?;
         let end = HEADER.saturating_add(read.len);
         self.visit(&buf[HEADER..end], |_| Ok(()))?;
         buf[0] = READY;
